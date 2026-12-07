@@ -7,26 +7,31 @@
 // editor's UI font, which is proportional and offers no styling hook, so
 // nothing there can be lined up or drawn as a gauge: blocks are proportional
 // too, and rules render as one unbroken line whatever their value. Inside a
-// fenced block in the hover the font is fixed. So the numbers go in the list,
-// and the picture goes in the hover.
+// fenced block in the hover the font is fixed. So the numbers go in the hover
+// and the list carries names and who they are.
 
 "use strict";
 
-/** The first zclaude that has `switch`, `--json` status and usage. */
 /**
- * Raised whenever this extension starts calling a command an older zclaude does
- * not have. It was left at the version that first had `switch`, so an install
- * that predated `auto pick` answered that one call with an error and the
- * extension reported "no account could be chosen" — blaming the accounts for a
- * version mismatch.
+ * The first zclaude whose `list --json` carries the default login and every
+ * profile's `dir`, which is how a workspace is matched to a profile. Raised
+ * whenever this extension starts calling something an older zclaude lacks.
  */
-const MINIMUM_ZCLAUDE = "0.2.59";
+const MINIMUM_ZCLAUDE = "0.3.0";
+
+/** The name `zclaude list` gives the login plain `claude` uses. */
+const DEFAULT_LOGIN = "claude";
+
+/** The variable Claude Code's own extension honours, through its own setting. */
+const CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR";
 
 const ACTIONS = Object.freeze({
+  auto: "zclaude.action.auto",
+  useDefault: "zclaude.action.useDefault",
+  use: "zclaude.action.use",
   refresh: "zclaude.action.refresh",
   add: "zclaude.action.add",
   remove: "zclaude.action.remove",
-  restore: "zclaude.action.restore",
 });
 
 /**
@@ -82,28 +87,100 @@ const STATES = {
 const NEEDS_SIGN_IN = new Set(["unauthorized", "dead"]);
 
 /**
- * Whether the global login could be moved to this profile at all.
+ * Whether a workspace can be pointed at this profile at all.
  *
- * One predicate for three places: the row's action in the hover, the click
- * list, and — in the CLI, as `rotatable` — the scheduler's own eligibility.
- * They used to disagree. The list offered `switch` on a Z.ai row and three
- * layers below it refused, which is safe and still wrong: a list should not
- * offer what it knows will be turned down.
+ * A Z.ai profile's login is an endpoint and a key, which only reach Claude
+ * Code through the environment. Pinning one would mean writing the key into
+ * settings.json as plain text, so it is refused and the terminal is the route.
  *
  * @param {{provider?: string}} profile
- * @param {{state?: string} | undefined} usage
  * @returns {{ok: boolean, reason: string | null}}
  */
-function rotatable(profile, usage) {
+function canPin(profile) {
   if (profile?.provider === "zai") {
     return {
       ok: false,
-      reason: "its login is an endpoint and a key, which only reach Claude Code through the environment",
+      reason: "its login is an endpoint and a key, which only reach Claude Code through the terminal",
     };
   }
-  if (usage?.state === "dead") return { ok: false, reason: "its login expired" };
-  if (usage?.state === "unauthorized") return { ok: false, reason: "it is signed out" };
   return { ok: true, reason: null };
+}
+
+/** Wording for the Z.ai refusal, one spelling for the hover, the list and the command. */
+function zaiRefusal(name) {
+  return `"${name}" is a Z.ai plan. Its key would have to be written into settings as plain text, so run \`zclaude ${name}\` in a terminal instead.`;
+}
+
+/** A directory compared without a trailing slash, which settings often carry. */
+function normaliseDir(dir) {
+  const text = String(dir ?? "").trim();
+  let end = text.length;
+  while (end > 1 && (text[end - 1] === "/" || text[end - 1] === "\\")) end -= 1;
+  return text.slice(0, end);
+}
+
+/**
+ * The CLAUDE_CONFIG_DIR a `claudeCode.environmentVariables` array sets, or null.
+ * @param {unknown} variables
+ */
+function configDirOf(variables) {
+  if (!Array.isArray(variables)) return null;
+  const entry = variables.find((one) => one?.name === CONFIG_DIR_VAR);
+  return typeof entry?.value === "string" && entry.value.trim() ? entry.value : null;
+}
+
+/** The array with CLAUDE_CONFIG_DIR set to `dir` and every other entry untouched. */
+function withConfigDir(variables, dir) {
+  const list = Array.isArray(variables) ? variables : [];
+  const entry = { name: CONFIG_DIR_VAR, value: dir };
+  const first = list.findIndex((one) => one?.name === CONFIG_DIR_VAR);
+  if (first === -1) return [...list, entry];
+  // In place when it was there, so a person's own ordering survives.
+  return list.flatMap((one, index) => {
+    if (one?.name !== CONFIG_DIR_VAR) return [one];
+    return index === first ? [entry] : [];
+  });
+}
+
+/** The array without CLAUDE_CONFIG_DIR, or null when nothing is left and the setting should go. */
+function withoutConfigDir(variables) {
+  const others = (Array.isArray(variables) ? variables : []).filter((one) => one?.name !== CONFIG_DIR_VAR);
+  return others.length > 0 ? others : null;
+}
+
+/**
+ * Which profile this workspace is pinned to: the entry whose `dir` is the
+ * workspace's CLAUDE_CONFIG_DIR. Null when it sets none (the default login is
+ * in use) or sets a directory zclaude does not know.
+ */
+function pinnedProfile(variables, entries) {
+  const dir = configDirOf(variables);
+  if (!dir) return null;
+  const wanted = normaliseDir(dir);
+  const match = entries.find((entry) => entry.name !== DEFAULT_LOGIN && normaliseDir(entry.dir) === wanted);
+  return match?.name ?? null;
+}
+
+/** `{name: usage}` from `list --json --usage`, which carries usage on each entry. */
+function usageByName(entries) {
+  return Object.fromEntries(entries.filter((entry) => entry.usage).map((entry) => [entry.name, entry.usage]));
+}
+
+/** The default login's entry, which `list --json` puts first. */
+function defaultEntry(entries) {
+  return entries.find((entry) => entry.name === DEFAULT_LOGIN) ?? null;
+}
+
+/** The registered profiles: every entry but the default login. */
+function profilesOf(entries) {
+  return entries.filter((entry) => entry.name !== DEFAULT_LOGIN);
+}
+
+/** "vipinr" for vipinr@x.com, as short as a status bar item can afford. */
+function shortLabel(entry) {
+  const email = entry?.identity?.email;
+  if (email) return email.split("@", 1)[0];
+  return null;
 }
 
 const MINUTE = 60_000;
@@ -319,116 +396,100 @@ function anchor(text, command, ...args) {
  * you can do to it.
  *
  * This is the popup, and it is a hover because that is the only anchored
- * surface an extension has. VS Code renders Copilot's version of this with an
- * internal DomWidget that extensions cannot reach, and there is no API to open
- * a hover on click — so the rich view lives here and the click opens a plain
- * list for picking, which is the one thing a QuickPick is good at.
- */
-/**
- * One line about the watcher, when there is anything to say.
+ * surface an extension has. There is no API to open a hover on click, so the
+ * rich view lives here and the click opens a plain list for picking.
  *
- * Deliberately no "start it" link: starting the watcher for real means starting
- * a session, which needs a terminal, and a button that cannot do what it says
- * is worse than no button.
+ * @param {{entries?: Array<object>, pinned?: string | null, pinnedDir?: string | null, busy?: Record<string, object>, version?: string | null, now?: number, error?: string | null}} args
  */
-function autoLine(auto) {
-  if (!auto) return "";
-  if (!auto.running) {
-    const would = auto.decision?.action === "switch" ? ` It would move to ${escapeHtml(auto.decision.target)}.` : "";
-    return `$(circle-outline) Auto rotation is off.${would}`;
-  }
-  const where = auto.rotating ? "rotating" : "watching only";
-  const last = auto.daemon?.leases?.length
-    ? ` · held by ${escapeHtml(auto.daemon.leases.map((l) => l.kind).join(", "))}`
-    : "";
-  return `$(sync) Auto: ${where}${last}`;
-}
-
-function hoverPanel({ status, profiles = [], usage = {}, busy = {}, auto = null, version, now = Date.now() }) {
-  const lines = ["**zclaude** — the Claude Code account every terminal and this editor use", ""];
+function hoverPanel({
+  entries = [],
+  pinned = null,
+  pinnedDir = null,
+  busy = {},
+  version,
+  now = Date.now(),
+  error = null,
+}) {
+  const lines = ["**zclaude**: the account this workspace's Claude Code uses", ""];
   if (version !== undefined && !isSupported(version)) {
     lines.push(outdatedText(version), "", link("Update zclaude", "zclaude.pick"));
     return lines.join("\n");
   }
-  if (status?.account?.email) {
-    const org = status.account.organization ? ` · ${escapeHtml(status.account.organization)}` : "";
-    lines.push(`Signed in as **${escapeHtml(status.account.email)}**${org}`, "");
-  } else if (status?.unreadable) {
-    lines.push(`The credential could not be read: ${escapeHtml(status.unreadable)}`, "");
-  } else {
-    lines.push("Nobody is signed in.", "");
+  if (error && entries.length === 0) {
+    lines.push(`The accounts could not be read: ${escapeHtml(error)}`, "");
+    return lines.join("\n");
   }
+  lines.push(usingLine({ entries, pinned, pinnedDir }), "");
+  const profiles = profilesOf(entries);
   for (const line of sharedAccountLines(profiles)) lines.push(escapeHtml(line), "");
-  if (profiles.length > 0) {
-    lines.push(accountTable({ profiles, usage, busy, auto, active: status?.owner ?? null, now }), "");
-  }
-  const credit = profiles.map((profile) => creditsText(usage[profile.name]?.credits)).find(Boolean);
+  const usage = usageByName(entries);
+  if (entries.length > 0) lines.push(accountTable({ entries, usage, busy, pinned, now }), "");
+  const credit = entries.map((entry) => creditsText(usage[entry.name]?.credits)).find(Boolean);
   if (credit) lines.push(escapeHtml(credit), "");
-  const rotation = autoLine(auto);
-  if (rotation) lines.push(rotation, "");
   lines.push(
     [
       link("$(sync) Refresh", "zclaude.refresh"),
       link("$(add) Add", "zclaude.add"),
       link("$(trash) Remove", "zclaude.remove"),
-      link("$(history) Restore", "zclaude.restore"),
     ].join(" · "),
   );
   return lines.join("\n");
 }
 
+/** One sentence naming the account this workspace's Claude Code starts on. */
+function usingLine({ entries, pinned, pinnedDir }) {
+  if (pinned) return `This workspace uses **${escapeHtml(pinned)}**.`;
+  if (pinnedDir) {
+    return `$(warning) This workspace sets CLAUDE_CONFIG_DIR to ${escapeHtml(pinnedDir)}, which is not a zclaude profile.`;
+  }
+  const fallback = defaultEntry(entries);
+  const who = fallback && fallback.signedIn !== false ? ` (${escapeHtml(accountOf(fallback))})` : "";
+  return `This workspace uses your default login${who}.`;
+}
+
 /** The table itself, as HTML, because a hover renders one and nothing else does. */
-function accountTable({ profiles, usage, busy, active, auto, now }) {
-  const names = windowNames(profiles, usage);
+function accountTable({ entries, usage, busy, pinned, now }) {
+  const names = windowNames(entries, usage);
   const head = ["", ...names, "", ""].map((name) => `<th>${escapeHtml(name)}${GUTTER}</th>`).join("");
-  const rows = profiles.map((profile) => profileRow({ profile, usage, busy, active, names, now }));
-  return `<table><tr>${head}</tr>${autoRow({ auto, names, active })}${rows.join("")}</table>`;
+  const rows = entries.map((entry) => profileRow({ entry, usage, busy, pinned, names, now }));
+  return `<table><tr>${head}</tr>${rows.join("")}</table>`;
 }
 
-/**
- * Auto, as a row in the same table as the accounts.
- *
- * It is a profile you pick, so it belongs among the profiles rather than in a
- * setting somewhere else. It has no windows of its own — it stands for
- * whichever account has the most room — so its cells say which one that is and
- * why, which is the only thing about it worth a column.
- */
-function autoRow({ auto, names, active }) {
-  if (!auto) return "";
-  const target = auto.pick?.profile ?? null;
-  const said = target
-    ? `would use <b>${escapeHtml(target)}</b>${auto.pick?.reason ? ` · ${escapeHtml(auto.pick.reason)}` : ""}`
-    : "no account can take new work right now";
-  // Already there: nothing to offer, and saying "use" would be a link that
-  // changes nothing.
-  const action = target && target !== active ? anchor("use", "zclaude.auto") : "in use";
-  return [
-    "<tr>",
-    twoLines('<span class="codicon codicon-sparkle"></span>&nbsp;<b>Auto</b>', "least used"),
-    `<td colspan="${names.length}">${said}<br><small>&nbsp;</small>${GUTTER}</td>`,
-    twoLines("", ""),
-    twoLines(action, ""),
-    "</tr>",
-  ].join("");
-}
-
-function profileRow({ profile, usage, busy, active, names, now }) {
-  const own = usage[profile.name];
+function profileRow({ entry, usage, busy, pinned, names, now }) {
+  const own = usage[entry.name];
   const stopped = own && Object.hasOwn(STATES, own.state) ? STATES[own.state] || "no usage" : "";
   const cells = stopped
     ? `<td colspan="${names.length}">${escapeHtml(stopped)}<br><small>&nbsp;</small></td>`
     : names.map((name) => windowCell(windowOf(own, name), now)).join("");
-  const counts = busy[profile.name];
+  const counts = busy[entry.name];
   const sessions = counts?.total ? `${counts.total} ${counts.working > 0 ? "active" : "open"}` : "";
-  const tick = profile.name === active ? '<span class="codicon codicon-check"></span>&nbsp;' : "";
+  const isDefault = entry.name === DEFAULT_LOGIN;
+  const here = isDefault ? pinned === null : entry.name === pinned;
+  const tick = here ? '<span class="codicon codicon-check"></span>&nbsp;' : "";
+  const title = isDefault ? "default login" : escapeHtml(entry.name);
   return [
     "<tr>",
-    twoLines(`${tick}<b>${escapeHtml(profile.name)}</b>`, escapeHtml(organisationOf(profile))),
+    twoLines(`${tick}<b>${title}</b>`, escapeHtml(organisationOf(entry))),
     cells,
     twoLines(sessions, ""),
-    twoLines(actionFor(profile, active, own), ""),
+    actionCell({ entry, here, usage: own }),
     "</tr>",
   ].join("");
+}
+
+/** What the last column offers for one row. */
+function actionCell({ entry, here, usage }) {
+  const isDefault = entry.name === DEFAULT_LOGIN;
+  const needsSignIn = NEEDS_SIGN_IN.has(usage?.state) || (isDefault && entry.signedIn === false);
+  // A broken login is offered a way out ahead of anything else. The default
+  // login belongs to Claude Code, which asks for its own sign-in.
+  if (needsSignIn) {
+    return twoLines(isDefault ? "Claude Code asks" : anchor("sign in", "zclaude.signIn", entry.name), "");
+  }
+  if (isDefault) return twoLines(here ? "in use here" : "", "");
+  if (here) return twoLines("in use here", anchor("use default", "zclaude.useDefault"));
+  if (!canPin(entry).ok) return twoLines("terminal", "");
+  return twoLines(anchor("use here", "zclaude.useHere", entry.name), "");
 }
 
 /**
@@ -487,86 +548,100 @@ function sharedAccountLines(profiles) {
   return lines;
 }
 
-function actionFor(profile, active, usage) {
-  // A broken login is the one thing worth offering ahead of a switch: switching
-  // to it would put an account in the slot that cannot answer, and the row
-  // would otherwise say "login expired" with no way out of the editor.
-  if (NEEDS_SIGN_IN.has(usage?.state)) return anchor("sign in", "zclaude.signIn", profile.name);
-  if (profile.name === active) return "in use";
-  if (!rotatable(profile, usage).ok) return "terminal";
-  return anchor("switch", "zclaude.switchTo", profile.name);
-}
-
 /**
- * The status bar: whose account this is, behind the name of the thing showing
- * it. The name comes first because a status bar is a row of other people's
- * icons, and a generic person glyph with an address beside it identifies
- * nothing.
+ * The status bar: the profile this workspace is pinned to, else the default
+ * login's account. The name comes first because a status bar is a row of other
+ * people's icons, and a bare address identifies nothing.
+ * @param {{entries?: Array<object>, pinned?: string | null, pinnedDir?: string | null, version?: string | null}} [args]
  */
-function statusBarText(status, version, auto = null) {
+function statusBarText({ entries = [], pinned = null, pinnedDir = null, version } = {}) {
   if (version !== undefined && !isSupported(version)) return "zc $(warning)";
-  if (!status) return "zc";
-  if (status.unreadable) return "zc $(warning)";
-  const email = status.account?.email;
-  if (!email) return "zc $(circle-slash)";
-  // A marker only while the login is genuinely being moved for you, so the
-  // account name on screen can be expected to change. A watcher that is only
-  // watching gets nothing: a permanent extra glyph is noise, and one that spins
-  // for ever is the most irritating thing an extension can do.
-  const rotating = auto?.running && auto.rotating ? "$(sync) " : "";
-  return `zc ${rotating}$(account) ${email.split("@", 1)[0]}`;
+  if (pinned) return `zc ${pinned}`;
+  if (pinnedDir) return "zc $(question)";
+  const fallback = defaultEntry(entries);
+  if (!fallback) return "zc";
+  if (fallback.signedIn === false) return "zc $(circle-slash)";
+  return `zc ${shortLabel(fallback) ?? "default"}`;
 }
 
 /**
- * The picker's contents: every profile, then the things you can do.
- * @param {{profiles?: Array<object>, active?: string | null, usage?: Record<string, object>, loading?: boolean, busy?: Record<string, object>}} args
+ * The click list: Auto, the default login, every profile, then the actions.
+ *
+ * @param {{entries?: Array<object>, pinned?: string | null, auto?: {profile?: string, reason?: string} | null, busy?: Record<string, object>}} args
  */
-function quickPickItems({ profiles = [], active = null, usage = {}, loading = false, busy = {} }) {
-  const rows = profiles.map((profile) => {
-    const current = profile.name === active;
-    const numbers = usageText(usage[profile.name]);
-    const running = busyText(busy[profile.name]);
-    const can = rotatable(profile, usage[profile.name]);
+function quickPickItems({ entries = [], pinned = null, auto = null, busy = {} }) {
+  const usage = usageByName(entries);
+  const mark = (here) => (here ? "$(check) " : "$(blank) ");
+  const running = (name) => busyText(busy[name]);
+  const rows = entries.map((entry) => {
+    const isDefault = entry.name === DEFAULT_LOGIN;
+    const here = isDefault ? pinned === null : entry.name === pinned;
+    const can = canPin(entry);
+    const twin = entry.sameAccountAs ?? [];
+    const drifted =
+      entry.binding?.state === "drifted"
+        ? `$(warning) signed in as ${entry.binding.signedInAs}, not ${entry.binding.boundTo}`
+        : null;
+    const detail = [
+      can.ok ? null : `$(circle-slash) ${can.reason}`,
+      drifted,
+      twin.length > 0 ? `$(warning) the same account as ${twin.join(", ")}` : null,
+    ].filter(Boolean);
     return {
-      label: `${current ? "$(check) " : "$(blank) "}${profile.name}`,
-      description: [accountOf(profile), running].filter(Boolean).join(" ".repeat(3)),
-      // The reason takes the detail line when there is one, because a row the
-      // list will refuse should say so before it is picked, not after.
-      detail: can.ok ? numbers || (loading ? "$(sync~spin) checking usage…" : "") : `$(circle-slash) ${can.reason}`,
-      profile: profile.name,
-      picked: current,
-      switchable: can.ok && !current,
+      label: `${mark(here)}${isDefault ? "Default login" : entry.name}`,
+      description: [accountOf(entry), running(entry.name)].filter(Boolean).join(" ".repeat(3)),
+      detail: detail.join("  ") || undefined,
+      action: isDefault ? ACTIONS.useDefault : ACTIONS.use,
+      name: entry.name,
+      usable: can.ok,
       reason: can.reason,
+      here,
+      needsSignIn: NEEDS_SIGN_IN.has(usage[entry.name]?.state),
     };
   });
   return [
+    {
+      label: "$(sparkle) Auto",
+      description: auto?.profile ? `would use ${auto.profile}` : "the account with the most room",
+      detail: auto?.reason ?? "picks whichever account has the most room left",
+      action: ACTIONS.auto,
+    },
     ...rows,
     { label: "", kind: -1 },
     { label: "$(sync) Refresh usage", action: ACTIONS.refresh },
     { label: "$(add) Add a profile…", action: ACTIONS.add, detail: "opens a terminal: signing in needs one" },
     { label: "$(trash) Remove a profile…", action: ACTIONS.remove },
-    { label: "$(history) Restore the previous login", action: ACTIONS.restore },
   ];
 }
 
 module.exports = {
   ACTIONS,
-  rotatable,
+  CONFIG_DIR_VAR,
+  DEFAULT_LOGIN,
+  MINIMUM_ZCLAUDE,
   accountOf,
   bar,
-  escapeHtml,
-  severity,
   busyText,
+  canPin,
   compareVersions,
+  configDirOf,
   countdown,
   creditsText,
+  defaultEntry,
+  escapeHtml,
   hoverPanel,
   isSupported,
   localTime,
-  MINIMUM_ZCLAUDE,
-  sharedAccountLines,
   outdatedText,
+  pinnedProfile,
+  profilesOf,
   quickPickItems,
+  severity,
+  sharedAccountLines,
   statusBarText,
+  usageByName,
   usageText,
+  withConfigDir,
+  withoutConfigDir,
+  zaiRefusal,
 };

@@ -1,6 +1,86 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+**zclaude no longer writes your default Claude Code login, and no longer copies a credential between
+stores.** Each profile is its own `CLAUDE_CONFIG_DIR` with its own login lineage, and zclaude's job is
+to start `claude` inside one. This removes the machinery that moved logins around, because that
+machinery was the source of the bugs it was written to manage.
+
+Anthropic refresh tokens are single-use and rotate. A login copied into two Keychain items has two
+refreshers, and one of them gets `invalid_grant` and signs out (the same race behind
+[anthropics/claude-code#61923](https://github.com/anthropics/claude-code/issues/61923)). `switch` and
+`auto` put one login in two places by design. They also assumed zclaude was the only writer of the
+global slot: any login made outside it, `claude /login` included, changed the slot under zclaude and
+left its records wrong. On the owner's machine the slot held one account while zclaude believed another
+was in it, and the background watcher made 622,000 polls and 238 "captures" over the mismatch. With
+nothing global written there is no state to fall out of step.
+
+### What went, and what replaced it
+
+| Removed                                                                                    | Replacement                                                                           |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| the switch command, with status, restore, capture, dry-run and the backups it kept         | `zclaude profile shell <name>` or `eval "$(zclaude profile env <name>)"` for a terminal; "use here" in the VS Code item for an editor |
+| the --switch flag                                                                          | the same                                                                              |
+| the auto subcommands status, pick, config, edit, run, off, attach and detach; the --auto flag; the watcher, its leases and `~/.zclaude/auto.json` | `zclaude pick` says what Auto would launch; `zclaude auto` launches it; the router fails over mid-session |
+| the built-in `zai` profile                                                                 | `zclaude add glm --provider zai`; a Z.ai plan is a named profile like any other       |
+| the top-level login and logout commands, and the --login and --no-store flags              | `zclaude profile login <name>` and `zclaude profile logout <name>`                    |
+| hand-written `~/.zclaude/profiles/*.env` profiles                                          | `zclaude add`; project values go in `./.zclaude/env`                                  |
+| `ZAI_API_KEY` read at launch                                                               | read only by `zclaude add <name> --provider zai` where there is no terminal           |
+| the renewal job's capture-back step                                                        | nothing: one login now lives in one place, so there is nothing to take back           |
+| `ZCLAUDE_AUTO_DAEMON`, `ZCLAUDE_NO_STORE`, the auto watcher's flags (`--daemon`, `--self-lease`, `--pid`) | nothing                                                         |
+
+### New commands
+
+- `zclaude add [name]` creates a profile and signs it in as part of adding it. A sign-in that does not
+  finish removes the half-made profile; `--no-login` skips the sign-in. Trusted folders come along
+  when settings are shared, and MCP servers are asked about only when there are some.
+- `zclaude remove [name]` shows a picker when no name is given. It refuses a profile with a running
+  session unless `--force`, and needs `--yes` without a terminal. It deletes the profile's login and
+  directory.
+- `zclaude list` shows your default login first, as a read-only row of its own, then each profile.
+- `zclaude rename <old> <new>` changes the name only. The directory and the login stay, because Claude
+  Code names the Keychain item after the directory path.
+- `zclaude pick [--class <c>] [--json]` prints which profile Auto would launch, and why.
+- `zclaude auto` and the Auto row in the menu launch the Anthropic profile with the most room, ranked
+  by plan size times headroom, with the tightest window binding and a 95% ceiling. The router's
+  `"profile": "auto"` target uses the same ranking from `src/accounts/rank.js`.
+- `a` in the launch menu adds a profile.
+- Z.ai is only ever a named profile: `zclaude add glm --provider zai`, with `--api-key` to paste a key.
+  Router `zai` targets use `zaiProfile`, or the first Z.ai profile when none is named.
+- `zclaude sessions` now attributes sessions zclaude did not start by reading each claude process's
+  `CLAUDE_CONFIG_DIR` (`ps -wwE` on macOS, `/proc/<pid>/environ` on Linux), where before they were all
+  assumed to be on the global login.
+- VS Code extension 0.7.0 shows every account and its usage. "Use here" pins a workspace's Claude Code
+  to a profile by writing `CLAUDE_CONFIG_DIR` (absolute path) into Claude Code's own
+  `claudeCode.environmentVariables` workspace setting, which needs Claude Code 2.1.284 or newer; "use
+  default" removes it. It never moves the global login.
+
+### Fixes
+
+- A login made outside zclaude no longer confuses it, because it keeps no record of the global slot.
+- The runaway watcher is gone with the watcher (622,000 polls on one machine).
+- A Z.ai profile was reported as an Anthropic account in `list` and in the usage table; it now reads
+  `z.ai coding plan` and never takes part in Auto.
+- `--console` was parsed under the wrong key and never reached `claude auth login`. It does now.
+- The usage parser reads the newer `limits[]` payload (`session`, `weekly_all`, `weekly_scoped`) when
+  the flat `five_hour` and `seven_day` fields are absent, so per-model weekly caps show up on accounts
+  Anthropic has moved to it.
+
+### Breaking changes
+
+- Scripts that call the switch command, the auto subcommands or the top-level login and logout fail.
+  Use the replacements in the table above.
+- A profile is no longer a thing you can hold in `~/.zclaude/profiles/<name>.env`; run `zclaude add`.
+- A Z.ai key in `ZAI_API_KEY` no longer starts a session by itself; add a Z.ai profile first.
+- Plain `claude` and the editor stay on whatever login `claude /login` last made. To use another
+  account, start a shell with `zclaude profile shell`, or use "use here" in the editor.
+- The VS Code extension 0.7.0 needs zclaude 0.3.0 and the reverse; update both.
+- A profile that an older version filled by copying the global login shares its refresh token with it.
+  zclaude will not refresh that copy; run `zclaude profile login <name>` to give it a login of its own.
+
+The entries below were written before the 0.3.0 release and ship in it.
+
 
 **glm-5.4 is the default primary model, with Z.ai's own auto-compact cap for it.**
 Z.ai's coding plan now serves glm-5.4 with a 1M context window, so it joins

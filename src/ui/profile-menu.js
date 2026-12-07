@@ -85,11 +85,11 @@ export function renderUsageDetail(usage, now = Date.now(), columns = 80) {
 
 /** The lines under the list: what is happening and which keys do what. */
 export function renderFooter({ loading, count, total, usageEnabled, canSignIn = false }) {
-  if (!usageEnabled) return "↑↓ move · enter launch";
-  // The key only appears on a row that needs it. A key listed on every row that
-  // does nothing on most of them teaches people to stop reading the footer.
+  if (!usageEnabled) return "↑↓ move · enter launch · a add a profile";
+  // The sign-in key only appears on a row that needs it. A key listed on every
+  // row that does nothing on most of them teaches people to stop reading.
   const signIn = canSignIn ? " · s sign in" : "";
-  const keys = `↑↓ move · enter launch · r refresh${signIn}`;
+  const keys = `↑↓ move · enter launch · a add a profile · r refresh${signIn}`;
   if (loading) return `${keys}   (usage ${count}/${total})`;
   return count === total ? keys : `${keys} (some usage missing)`;
 }
@@ -112,6 +112,7 @@ const menuPrompt = createPrompt((config, done) => {
   const [, setTick] = useState(0);
   const [frame, setFrame] = useState(0);
   const [done_, setDone] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     const unsubscribe = store ? store.subscribe(() => setTick((value) => value + 1)) : noop;
@@ -139,6 +140,12 @@ const menuPrompt = createPrompt((config, done) => {
     if (key.name === "s" && hintFor(cursor)?.here) {
       setDone(true);
       done({ id: profiles[cursor].id, action: "signIn" });
+      return;
+    }
+    if (key.name === "a") {
+      setAdding(true);
+      setDone(true);
+      done({ id: null, action: "add" });
       return;
     }
     if (isUpKey(key)) setCursor((cursor - 1 + profiles.length) % profiles.length);
@@ -174,7 +181,10 @@ const menuPrompt = createPrompt((config, done) => {
     return index === cursor ? paint(marked, "cyan", process.stderr) : marked;
   });
   const header = paint("?", "cyan", process.stderr);
-  if (done_) return `${header} What do you want to launch? ${paint(profiles[cursor].label, "cyan", process.stderr)}`;
+  if (done_) {
+    const chosen = adding ? "a new profile" : profiles[cursor].label;
+    return `${header} What do you want to launch? ${paint(chosen, "cyan", process.stderr)}`;
+  }
   const columnNames = paint(`  ${table.header}`, "grey", process.stderr);
   const hint = hintFor(cursor);
   const detail = paint(
@@ -199,7 +209,7 @@ const menuPrompt = createPrompt((config, done) => {
 /**
  * @param {MenuProfile[]} profiles
  * @param {{defaultId?: string, store?: object, usageEnabled?: boolean, busy?: Map<string, object>}} [options]
- * @returns {Promise<{id: string, action: "launch" | "signIn"}>} what to do, and to which profile
+ * @returns {Promise<{id: string | null, action: "launch" | "signIn" | "add"}>} what to do, and to which profile
  */
 export function chooseProfileWithUsage(profiles, { defaultId, store, usageEnabled = true, busy } = {}) {
   return guard(menuPrompt({ profiles, defaultId, store, usageEnabled, busy }, { signal: withSignal() }));

@@ -1,21 +1,6 @@
-// Claude Code's own advisory locks, so a swap never lands in the middle of one
-// of its writes.
-//
-// The protocol is npm `proper-lockfile`, verified against the 2.1.274 bundle
-// (`oauth_refresh.lock` appears there) and documented by claude-swap, which
-// read it out of 2.1.218:
-//
-//   - the lock is a DIRECTORY; mkdir's atomicity is the mutex
-//   - the credential path takes two, in order: <configDir>/.oauth_refresh.lock
-//     then the legacy <configDir>.lock, kept for tools like this one
-//   - credential locks are stale after 60s and touched every 5s
-//   - the config lock (<config file>.lock) is stale after 10s
-//
-// The race this closes is real: Claude Code's refresh reads the credential,
-// talks to the token endpoint and saves, all under these locks. A swap landing
-// inside that window would be overwritten by the refreshed *old* account — and
-// the backup taken a moment earlier would hold a refresh token the server has
-// already rotated away.
+// Directory locks: mkdir's atomicity is the mutex, the protocol npm
+// `proper-lockfile` and Claude Code itself use. zclaude takes them around its
+// own refreshes and around the usage cache.
 //
 // A lock younger than its staleness belongs to a live holder and is never
 // stolen: the holder may be stalled on a slow network while still legitimately
@@ -122,31 +107,12 @@ export async function withLocks(locks, run, { timeoutMs = DEFAULT_TIMEOUT_MS } =
 }
 
 /**
- * The three locks a swap needs, in the order Claude Code takes them.
- * @param {{configDir: string, configFile: string}} paths
- */
-export function swapLocks({ configDir, configFile }) {
-  return [
-    { dir: `${configDir}/.oauth_refresh.lock`, staleMs: CREDENTIAL_STALE_MS },
-    { dir: `${configDir}.lock`, staleMs: CREDENTIAL_STALE_MS },
-    { dir: `${configFile}.lock`, staleMs: CONFIG_STALE_MS },
-  ];
-}
-
-/**
- * zclaude's own lock, taken around anything that moves a credential between
- * stores. Claude Code's three locks cover the global slot and nothing else, so
- * two zclaude operations touching a *profile's* Keychain item — a renewal
- * writing a refreshed token while a switch reads the same profile to copy it
- * into the slot — are not exclusive without this. The window is small and the
- * damage is not: the slot gets a token the server has already rotated away, and
- * the account is logged out at its next refresh.
- *
- * It is taken *before* Claude Code's locks, always, so two callers can never
- * take the same pair in opposite orders.
+ * zclaude's own lock, taken around every refresh it performs. The renewal job,
+ * the router and a usage lookup can all decide a profile's token needs
+ * refreshing at once; only one of them may spend the refresh token.
  * @param {NodeJS.ProcessEnv} [env]
  */
-export function credentialsLock(env = process.env) {
+function credentialsLock(env = process.env) {
   return { dir: join(zclaudeHome(env), "credentials.lock"), staleMs: CREDENTIAL_STALE_MS };
 }
 

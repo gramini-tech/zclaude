@@ -1,16 +1,14 @@
-// The `oauthAccount` block of Claude Code's config file, and nothing else in it.
+// The `oauthAccount` block of a Claude Code config file, and nothing else in it.
 //
-// That file is the one place zclaude writes inside Claude Code's own state, and
-// it is not a small file: about 90 keys and 90 KB on a working machine, holding
-// every project's trust and tool permissions, the MCP servers, the machine id
-// and a pile of caches. Claude Code reads the account identity from it and
-// trusts it — a token refresh merges profile fields but never rewrites the
-// email, the account uuid or the organisation — so a swap that moves the
-// credential without moving this block leaves the wrong name on screen.
+// Claude Code keeps the signed-in account's identity there (email, account and
+// organisation uuids, seat and plan tier) beside about ninety other keys:
+// project trust, tool permissions, MCP servers, the machine id. zclaude reads
+// the block to say which account a login is, and writes it in one place only:
+// putting a profile's own previous identity back when a sign-in landed on the
+// wrong account. The default login's `~/.claude.json` is never written.
 //
-// The rule that follows is absolute: read, replace exactly one key, write back.
-// claude-swap shipped the other version once, replacing the file with a slot's
-// snapshot, and it took `projects`, `mcpServers` and `userID` with it.
+// Any write is read, replace exactly one key, write back. Replacing the file
+// wholesale is how a tool loses somebody's `projects` and `mcpServers`.
 
 import { chmod, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -21,18 +19,13 @@ import { log } from "../logger.js";
 const CONFIG_BASENAME = ".claude.json";
 
 /**
- * Claude Code's global config file, at `~/.claude.json`. It lives beside the
- * default config directory rather than inside it.
+ * The default login's config file, `~/.claude.json`, beside the default config
+ * directory rather than inside it.
  *
- * CLAUDE_CONFIG_DIR is deliberately ignored. The global slot is the default
- * installation's login: the Keychain item with no directory hash, which that
- * variable does not move either. Reading the config file through it and the
- * credential from the fixed item pairs one account's identity with another
- * account's token, and everything that pairs the two then acts on the wrong
- * account. `switch capture` run from inside a `zclaude <profile>` session did
- * exactly that: it decided the pinned profile owned the global login and wrote
- * the global account's credential over that profile's own, which is a login
- * destroyed on every run, not a race.
+ * CLAUDE_CONFIG_DIR is deliberately ignored: this names the default login, and
+ * the shell running zclaude may itself be inside a profile session with the
+ * variable set. Pairing a profile's identity with the default Keychain item is
+ * how an earlier version wrote one account's credential over another's.
  * @param {NodeJS.ProcessEnv} [env]
  */
 export function configFilePath(env = process.env) {
@@ -53,7 +46,7 @@ export function configFileIn(dir) {
  * refuse rather than write over something it does not understand.
  * @param {string} path
  */
-export async function readConfig(path) {
+async function readConfig(path) {
   let text;
   try {
     text = await readFile(path, "utf8");
@@ -116,14 +109,6 @@ export function sameAccountGroups(accounts) {
     seen.set(key, names);
   }
   return [...seen.values()].filter((names) => names.length > 1);
-}
-
-/** Whether two identity blocks name the same account in the same organisation. */
-export function sameAccount(a, b) {
-  const left = describeIdentity(a);
-  const right = describeIdentity(b);
-  if (!left || !right) return false;
-  return left.accountUuid === right.accountUuid && left.organizationUuid === right.organizationUuid;
 }
 
 /**

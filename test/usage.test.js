@@ -356,7 +356,7 @@ describe("usage for a profile", () => {
 
       const usage = await usageFor(record(dir), { env, fetchImpl, security: keychain(blobs), now: NOW });
       assert.equal(usage.state, "stale-token");
-      assert.match(usage.detail, /global login/u);
+      assert.match(usage.detail, /default Claude Code login/u);
       assert.equal(fetchImpl.calls.length, 0);
     } finally {
       await home.cleanup();

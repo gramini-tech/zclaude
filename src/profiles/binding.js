@@ -24,8 +24,8 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 
 import { log } from "../logger.js";
-import { readCredential, removeCredential, writeCredential } from "../swap/keychain.js";
-import { configFileIn, readIdentityBlock, writeIdentityBlock } from "../swap/identity.js";
+import { readCredential, removeCredential, writeCredential } from "../credentials/keychain.js";
+import { configFileIn, readIdentityBlock, writeIdentityBlock } from "../credentials/identity.js";
 import { claudeCredentialService, credentialFilePath } from "./keychain-name.js";
 import { accountLabel, credentialLocation } from "./probe.js";
 
@@ -120,7 +120,7 @@ export function boundElsewhere(others, binding) {
  * a Keychain item to lose. Judging restorability by the Keychain alone made
  * every rollback on Linux decline a rollback it could have done.
  * @param {{name: string, dir: string}} record
- * @param {{env?: NodeJS.ProcessEnv, security?: import("../swap/keychain.js").SecurityRunner, platform?: NodeJS.Platform}} [options]
+ * @param {{env?: NodeJS.ProcessEnv, security?: import("../credentials/keychain.js").SecurityRunner, platform?: NodeJS.Platform}} [options]
  */
 export async function snapshotLogin(record, { env = process.env, security, platform = process.platform } = {}) {
   const service = claudeCredentialService(record.dir);
@@ -155,7 +155,7 @@ export async function snapshotLogin(record, { env = process.env, security, platf
  * a partial restore is reported rather than counted as success.
  * @param {{dir: string}} record
  * @param {Awaited<ReturnType<typeof snapshotLogin>> | null} snapshot
- * @param {{env?: NodeJS.ProcessEnv, security?: import("../swap/keychain.js").SecurityRunner}} [options]
+ * @param {{env?: NodeJS.ProcessEnv, security?: import("../credentials/keychain.js").SecurityRunner}} [options]
  */
 export async function restoreLogin(record, snapshot, { env = process.env, security } = {}) {
   if (!snapshot?.restorable) return false;

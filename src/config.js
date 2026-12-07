@@ -77,16 +77,6 @@ export function zaiConfig(env = process.env) {
   };
 }
 
-export function isZaiBaseUrl(url) {
-  if (typeof url !== "string") return false;
-  try {
-    const host = new URL(url).hostname;
-    return host === "api.z.ai" || host === "open.bigmodel.cn";
-  } catch {
-    return false;
-  }
-}
-
 export function zclaudeHome(env = process.env) {
   const configured = pick(env, "ZCLAUDE_HOME", "");
   if (configured) return configured;

@@ -1,7 +1,7 @@
 // A bearer token for one target, per request, without becoming a second
 // refresher.
 //
-// `swap/lineage.js` holds the invariant this file is built around: an Anthropic
+// `credentials/lineage.js` holds the invariant this file is built around: an Anthropic
 // login has room for exactly one refresher, because the server rotates the
 // refresh token on every use and retires the old one at once. The router is not
 // that refresher for anything Claude Code is still holding. What it does
@@ -12,8 +12,8 @@
 //
 //   - A 401 from an upstream is expected rather than exceptional. The retry
 //     layer re-reads the store once and tries again before blaming the account.
-//   - `refreshLineage` answering "not-ours" is the normal case for the global
-//     slot and for any profile with a live session, not a failure.
+//   - `refreshLineage` answering "not-ours" is the normal case for any profile
+//     with a live session, not a failure.
 //
 // Two caching rules keep it honest. Nothing is read from the Keychain twice for
 // concurrent requests, because `security` is a subprocess that can take tens of
@@ -24,9 +24,10 @@
 import { log } from "../logger.js";
 import { claudeCredentialService } from "../profiles/keychain-name.js";
 import { registerSecret } from "../redact.js";
-import { parseCredential, readCredential } from "../swap/keychain.js";
-import { lineageOf, refreshLineage } from "../swap/lineage.js";
-import { explicitZaiKey, loadCredential } from "../store.js";
+import { parseCredential, readCredential } from "../credentials/keychain.js";
+import { lineageOf, refreshLineage } from "../credentials/lineage.js";
+import { firstZaiProfile } from "../profiles/registry.js";
+import { loadCredential } from "../store.js";
 import { needsRefresh } from "../usage/anthropic.js";
 
 /** However long a token claims, it is re-read at least this often. */
@@ -47,7 +48,7 @@ const REFUSED_MS = 15_000;
 /**
  * A token source for one router process.
  *
- * @param {{env?: NodeJS.ProcessEnv, security?: import("../swap/keychain.js").SecurityRunner, fetchImpl?: typeof fetch}} [deps]
+ * @param {{env?: NodeJS.ProcessEnv, security?: import("../credentials/keychain.js").SecurityRunner, fetchImpl?: typeof fetch}} [deps]
  */
 export function createTokenCache({ env = process.env, security, fetchImpl } = {}) {
   /** @type {Map<string, {answer: TokenAnswer, until: number}>} */
@@ -55,8 +56,7 @@ export function createTokenCache({ env = process.env, security, fetchImpl } = {}
   /** @type {Map<string, Promise<TokenAnswer>>} */
   const inFlight = new Map();
 
-  const keyFor = (target) =>
-    target.kind === "zai" ? `zai:${target.zaiProfile ?? "default"}` : `anthropic:${target.profile}`;
+  const keyFor = (target) => (target.kind === "zai" ? `zai:${target.zaiProfile ?? ""}` : `anthropic:${target.profile}`);
 
   function remember(key, answer, now) {
     const ttl =
@@ -71,15 +71,15 @@ export function createTokenCache({ env = process.env, security, fetchImpl } = {}
   }
 
   /**
-   * The Z.ai key for a target. Precedence matches every other Z.ai surface:
-   * the environment outranks a stored key.
+   * The Z.ai key for a target: the profile it names, or the first Z.ai profile
+   * when it names none.
    */
   async function zaiToken(target) {
-    const explicit = explicitZaiKey(env);
-    if (explicit) return { state: /** @type {const} */ ("ok"), value: explicit, expiresAt: Infinity, detail: null };
-    const stored = await loadCredential({ env, profile: target.zaiProfile ?? null }).catch(() => null);
+    const profile = target.zaiProfile ?? (await firstZaiProfile(env).catch(() => null));
+    if (!profile) return { state: /** @type {const} */ ("unauthorized"), detail: "there is no Z.ai profile" };
+    const stored = await loadCredential({ env, profile }).catch(() => null);
     if (!stored?.apiKey) {
-      return { state: /** @type {const} */ ("unauthorized"), detail: "no Z.ai key is stored for this target" };
+      return { state: /** @type {const} */ ("unauthorized"), detail: `"${profile}" has no Z.ai key stored` };
     }
     registerSecret(stored.apiKey);
     return { state: /** @type {const} */ ("ok"), value: stored.apiKey, expiresAt: Infinity, detail: null };
@@ -118,9 +118,9 @@ export function createTokenCache({ env = process.env, security, fetchImpl } = {}
 
     const refreshed = await refreshLineage(lineageOf(blob), { env, security, fetchImpl, signal, now });
     if (refreshed.state === "not-ours") {
-      // The normal case, not a failure: the global slot and any profile with a
-      // live session belong to Claude Code, which refreshes them on its own
-      // clock. Spend what is left rather than racing it.
+      // The normal case, not a failure: a profile with a live session belongs to
+      // that Claude Code, which refreshes it on its own clock. Spend what is
+      // left rather than racing it.
       log.debug("router", "left this login to its owner", { profile: target.profile, reason: refreshed.detail });
       if (!usable) return { state: /** @type {const} */ ("stale-token"), detail: refreshed.detail };
       registerSecret(blob.claudeAiOauth.accessToken);

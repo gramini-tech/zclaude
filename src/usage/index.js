@@ -12,9 +12,9 @@ import { dirname, join } from "node:path";
 import { zaiConfig, zclaudeHome } from "../config.js";
 import { log } from "../logger.js";
 import { claudeCredentialService } from "../profiles/keychain-name.js";
-import { describeCredential, parseCredential, readCredential } from "../swap/keychain.js";
-import { lineageOf, refreshLineage } from "../swap/lineage.js";
-import { acquire } from "../swap/locks.js";
+import { describeCredential, parseCredential, readCredential } from "../credentials/keychain.js";
+import { lineageOf, refreshLineage } from "../credentials/lineage.js";
+import { acquire } from "../credentials/locks.js";
 import { loadCredential } from "../store.js";
 import { fetchQuota } from "../zai.js";
 import { fetchUsage, needsRefresh, normaliseUsage } from "./anthropic.js";
@@ -128,12 +128,9 @@ const NEEDS_SIGN_IN = new Set(["unauthorized", "dead"]);
  * --usage`, `doctor` and the editor's hover — and a row that says "login
  * expired" without saying what to do about it is a dead end in all four.
  *
- * Three answers, because the rows are not the same kind of thing. A registered
- * profile is signed in by name. The built-in Z.ai row has a key rather than an
- * account, so it goes through `zclaude login`. And the built-in Claude row is
- * the default installation's own login, which Claude Code owns and asks for
- * itself: there is nothing for zclaude to run, and saying otherwise would send
- * somebody looking for a command that does not exist.
+ * Two answers. A registered profile is signed in by name. The `claude` row is
+ * the default login, which Claude Code owns and asks for itself: there is
+ * nothing for zclaude to run, and zclaude never signs that login in or out.
  *
  * @param {object | null} usage
  * @param {string | {id?: string, name?: string, builtin?: boolean}} profile
@@ -149,7 +146,6 @@ export function signInHint(usage, profile) {
     const command = `zclaude profile login ${name}`;
     return { command, why, how: `run \`${command}\``, here: true };
   }
-  if (name === "zai") return { command: "zclaude login", why, how: "run `zclaude login`", here: true };
   return { command: null, why, how: "launch it; Claude Code asks for a login itself", here: false };
 }
 
@@ -210,12 +206,7 @@ function empty(state, detail = null) {
 // ------------------------------------------------------------------- Z.ai
 
 async function zaiUsage(record, { env, fetchImpl, signal, now }) {
-  // The built-in Z.ai profile keeps its key in the default slot, so the record
-  // says which one to read rather than assuming the profile's own name.
-  const stored = await loadCredential({
-    env,
-    profile: record.zaiProfile === undefined ? record.name : record.zaiProfile,
-  });
+  const stored = await loadCredential({ env, profile: record.name });
   if (!stored) return empty("unauthorized");
   const quota = await fetchQuota(stored.apiKey, zaiConfig(env), { fetchImpl, signal });
   if (!quota) return empty("offline");
@@ -246,13 +237,13 @@ async function zaiUsage(record, { env, fetchImpl, signal, now }) {
  *
  * The refresh goes through the lineage layer rather than straight to the token
  * endpoint, because reading usage is not worth signing somebody out of their
- * editor. If this account also holds the global login, or a session is running
- * on it, another client mints its next token and this one spends what is left
- * of the current one instead.
+ * editor. For the default login, or a profile with a session running, another
+ * client mints the next token and this one spends what is left of the current
+ * one instead.
  */
 async function freshCredential(record, { env, fetchImpl, signal, allowRefresh, now, security }) {
-  // The global login's item carries no directory hash, so a record may name the
-  // service outright instead of deriving it.
+  // The default login's item carries no directory hash, so a record may name
+  // the service outright instead of deriving it.
   const service = record.credentialService ?? claudeCredentialService(record.dir);
   let raw;
   try {
@@ -316,7 +307,6 @@ async function anthropicUsage(record, options) {
  * @property {string} provider "anthropic" or "zai"
  * @property {string} [dir] the profile's config directory, for an Anthropic login
  * @property {string} [credentialService] overrides the service derived from `dir`
- * @property {string | null} [zaiProfile] which stored Z.ai key to read
  */
 
 /**
@@ -548,7 +538,7 @@ export async function usageForAll(records, options = {}) {
 /**
  * What a profile's stored credential looks like, without reading its secret twice.
  * @param {{provider: string, dir?: string, credentialService?: string}} record
- * @param {{env?: NodeJS.ProcessEnv, now?: number, security?: import("../swap/keychain.js").SecurityRunner}} [options]
+ * @param {{env?: NodeJS.ProcessEnv, now?: number, security?: import("../credentials/keychain.js").SecurityRunner}} [options]
  */
 export async function credentialHealth(record, { env = process.env, now = Date.now(), security } = {}) {
   if (record.provider === "zai") return null;

@@ -5,18 +5,31 @@ import { input, select } from "@inquirer/prompts";
 
 import { guard, withSignal } from "./prompt.js";
 
-/** @returns {Promise<string>} */
-export function askProfileName(suggestion = "") {
-  return guard(
+/**
+ * The profile's name, checked as it is typed so a bad one is corrected in
+ * place rather than ending the whole flow.
+ * @param {(name: string) => string} check returns the name as stored, or throws why not
+ * @returns {Promise<string>}
+ */
+export async function askProfileName(check, suggestion = "") {
+  const typed = await guard(
     input(
       {
-        message: "Name for this profile (you will type it as --profile <name>):",
+        message: "Name for this profile (you will run it as `zclaude <name>`):",
         default: suggestion,
-        validate: (value) => (String(value).trim() ? true : "A name is required."),
+        validate: (value) => {
+          try {
+            check(value);
+            return true;
+          } catch (error) {
+            return error.message;
+          }
+        },
       },
       { signal: withSignal() },
     ),
   );
+  return check(typed);
 }
 
 /** @returns {Promise<"anthropic" | "zai">} */
@@ -97,30 +110,21 @@ export function askCopyMcp(names, withSecrets) {
   );
 }
 
-export function askCopyTrust(count) {
+/**
+ * Which profile to remove, for `zclaude remove` with no name.
+ * @param {Array<{name: string, description: string}>} profiles
+ * @returns {Promise<string>}
+ */
+export function askWhichToRemove(profiles) {
   return guard(
     select(
       {
-        message: `Trust the ${count} folder${count === 1 ? "" : "s"} you already trust, so this profile does not ask again?`,
-        choices: [
-          { name: "Yes", value: true },
-          { name: "No, ask me per folder", value: false },
-        ],
-      },
-      { signal: withSignal() },
-    ),
-  );
-}
-
-export function askSignIn(name) {
-  return guard(
-    select(
-      {
-        message: `Sign in to "${name}" now?`,
-        choices: [
-          { name: "Yes, open the sign-in flow", value: true },
-          { name: "Later", value: false },
-        ],
+        message: "Which profile do you want to remove?",
+        choices: profiles.map((profile) => ({
+          name: profile.name,
+          value: profile.name,
+          description: profile.description,
+        })),
       },
       { signal: withSignal() },
     ),

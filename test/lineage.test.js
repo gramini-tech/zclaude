@@ -18,7 +18,7 @@ import {
   lineageOf,
   refreshLineage,
   refreshRight,
-} from "../src/swap/lineage.js";
+} from "../src/credentials/lineage.js";
 import { tempHome } from "./helpers.js";
 
 const NOW = 1_800_000_000_000;
@@ -60,7 +60,7 @@ const ROTATED = { access_token: "next-access", refresh_token: "sk-ant-ort-next",
 /**
  * A machine with a global slot and however many profiles are asked for, each
  * one holding the lineage it is given. Two profiles can be handed the same
- * lineage, which is exactly what a switch leaves behind.
+ * lineage, which is what a hand copy or an older zclaude's switch leaves behind.
  */
 async function machine({ slot = null, profiles = {}, refuseWrite = new Set() } = {}) {
   const home = await tempHome();
@@ -95,7 +95,7 @@ describe("the stores a login lives in", () => {
     try {
       const stores = await credentialStores({ env, security });
       const names = stores.map((store) => store.name).toSorted((a, b) => a.localeCompare(b));
-      assert.deepEqual(names, ["spare", "the global login", "work"]);
+      assert.deepEqual(names, ["spare", "the default login", "work"]);
       assert.equal(stores[0].kind, "slot");
       assert.equal(stores[0].service, DEFAULT_CREDENTIAL_SERVICE);
       const work = stores.find((store) => store.name === "work");
@@ -136,10 +136,10 @@ describe("the right to refresh a login", () => {
       const stores = await credentialStores({ env, security });
       const right = refreshRight(lineageFor("alpha"), stores, { busy: new Set() });
       assert.equal(right.allowed, false);
-      assert.match(right.reason, /global login/u);
+      assert.match(right.reason, /default Claude Code login/u);
       assert.deepEqual(
         right.holders.map((store) => store.name),
-        ["the global login", "work"],
+        ["the default login", "work"],
       );
     } finally {
       await home.cleanup();
@@ -230,7 +230,7 @@ describe("refreshing a login", () => {
       };
       const result = await refreshLineage(lineageFor("alpha"), { env, security, fetchImpl, now: NOW });
       assert.equal(result.state, "not-ours");
-      assert.match(result.detail, /global login/u);
+      assert.match(result.detail, /default Claude Code login/u);
       assert.deepEqual(result.written, []);
       assert.equal(stored(items, dirs.work).refreshToken, "sk-ant-ort-alpha");
     } finally {

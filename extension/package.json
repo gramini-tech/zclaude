@@ -1,12 +1,12 @@
 {
   "name": "zclaude",
   "displayName": "zclaude",
-  "description": "Switch the Claude Code account from the status bar, with each plan's remaining usage.",
+  "description": "Shows each Claude Code account's remaining usage and picks which account this workspace's Claude Code uses.",
   "author": {
     "name": "Gramini Labs",
     "url": "https://gramini.com"
   },
-  "version": "0.6.6",
+  "version": "0.7.0",
   "publisher": "gramini-labs",
   "license": "MIT",
   "repository": {
@@ -33,15 +33,19 @@
     "commands": [
       {
         "command": "zclaude.pick",
-        "title": "zclaude: Switch the Claude Code account"
+        "title": "zclaude: Choose the Claude Code account for this workspace"
       },
       {
         "command": "zclaude.refresh",
         "title": "zclaude: Refresh usage"
       },
       {
-        "command": "zclaude.switchTo",
-        "title": "zclaude: Switch to a named profile"
+        "command": "zclaude.useHere",
+        "title": "zclaude: Use a named profile in this workspace"
+      },
+      {
+        "command": "zclaude.useDefault",
+        "title": "zclaude: Use the default login in this workspace"
       },
       {
         "command": "zclaude.signIn",
@@ -54,10 +58,6 @@
       {
         "command": "zclaude.remove",
         "title": "zclaude: Remove a profile"
-      },
-      {
-        "command": "zclaude.restore",
-        "title": "zclaude: Restore the previous login"
       }
     ],
     "configuration": {
@@ -71,7 +71,7 @@
         "zclaude.showUsage": {
           "type": "boolean",
           "default": true,
-          "description": "Show each account's remaining 5-hour, weekly and per-model usage in the list."
+          "description": "Show each account's remaining 5-hour, weekly and per-model usage in the hover."
         }
       }
     }

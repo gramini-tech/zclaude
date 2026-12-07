@@ -11,23 +11,19 @@
 //     by Claude Code itself and this does nothing to it.
 //   - it works one profile at a time, and the first dead refresh lineage ends
 //     the run rather than marching through the rest.
-//   - it never mints a token for a login something else is holding. An account
-//     that is also the global login, or that has a session running, is Claude
-//     Code's to refresh; rotating it from here retires the token the editor
-//     extension is still carrying, and Claude Code answers that by signing out.
-//     It does read the global slot once, to take a rotated token back into the
-//     profile that owns the account, because otherwise that profile's own copy
-//     is the one the server rejects.
+//   - it never mints a token for a login something else is holding. A profile
+//     with a session running is Claude Code's to refresh; rotating it from here
+//     retires the token that session is carrying, and Claude Code answers that
+//     by signing out.
 //   - a Keychain that will not answer stops the run with a message instead of
 //     being retried in a loop.
 
 import { log } from "../logger.js";
 import { claudeCredentialService } from "../profiles/keychain-name.js";
 import { listRegistered } from "../profiles/registry.js";
-import { captureBack } from "../swap/index.js";
-import { refreshLineage } from "../swap/lineage.js";
-import { withCredentialsLock } from "../swap/locks.js";
-import { parseCredential, readCredential } from "../swap/keychain.js";
+import { refreshLineage } from "../credentials/lineage.js";
+import { withCredentialsLock } from "../credentials/locks.js";
+import { parseCredential, readCredential } from "../credentials/keychain.js";
 import { isQuarantined, readRenewState, tokenFingerprint, withoutProfile, writeRenewState } from "./state.js";
 
 /** Refresh anything expiring inside this window; leave the rest alone. */
@@ -35,7 +31,7 @@ export const HORIZON_MS = 2 * 60 * 60 * 1000;
 
 /**
  * Run one pass.
- * @param {{env?: NodeJS.ProcessEnv, security?: import("../swap/keychain.js").SecurityRunner, fetchImpl?: typeof fetch, now?: number, horizonMs?: number, force?: boolean}} [options]
+ * @param {{env?: NodeJS.ProcessEnv, security?: import("../credentials/keychain.js").SecurityRunner, fetchImpl?: typeof fetch, now?: number, horizonMs?: number, force?: boolean}} [options]
  */
 export async function runRenewal({
   env = process.env,
@@ -54,22 +50,9 @@ export async function runRenewal({
   // would rotate a token that is already the current one.
   const done = new Set();
 
-  // A profile whose account is also the global login goes stale on its own:
-  // Claude Code refreshes the token in the slot as it works and the server
-  // rotates the refresh token, leaving the profile's copy a generation behind
-  // and rejected. Taking the live one back first is what stops this job then
-  // quarantining a profile that was never actually broken.
-  const captured = await captureBack({ env, security }).catch((error) => {
-    log.debug("renew", "capture-back skipped", { error });
-    return { captured: false, reason: error.message, profile: null };
-  });
-  if (captured.captured) log.info("renew", "captured the live login back", { profile: captured.profile });
-
   for (const profile of profiles) {
-    // Held across the read, the refresh and the write-back of this one profile.
-    // A switch copying this same profile into the global slot must not read its
-    // credential between the refresh and the store, or the slot gets the token
-    // the server has just rotated away.
+    // Held across the read, the refresh and the write-back of this one profile,
+    // so the router or a usage lookup cannot refresh the same login in between.
     const seen = state;
     const outcome = await withCredentialsLock(
       () => renewOne(profile, { env, security, fetchImpl, now, horizonMs, force, state: seen, done }),
@@ -87,7 +70,6 @@ export async function runRenewal({
 
   const finished = {
     ...state,
-    captured: captured.captured ? captured.profile : null,
     lastRun: new Date(now).toISOString(),
     results: Object.fromEntries(
       results.map((entry) => [entry.profile, { state: entry.state_, at: new Date(now).toISOString() }]),

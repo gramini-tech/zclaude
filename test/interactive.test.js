@@ -86,9 +86,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
     assert.equal(code, 0);
     const out = clean(await readFile(log, "utf8"));
     assert.match(out, /What do you want to launch\?/u);
-    // The name column is sized for the numbers, so a long built-in label is
-    // cut in the table and spelled out on the detail line under the cursor.
-    assert.match(out, /Claude Code \+ Z\.ai …/u);
+    assert.match(out, /a add a profile/u, "adding a profile is one key away");
     assert.equal((await readFile(capture, "utf8")).trim(), "ran --from-test");
   });
 
@@ -108,13 +106,13 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
     });
     const out = clean(await readFile(log, "utf8"));
     assert.equal(code, 0, out.slice(-400));
-    assert.match(out, /usage \d\/2/u, "the footer counts the answers in");
+    assert.match(out, /usage \d\/1/u, "the footer counts the answers in");
     assert.match(out, /r refresh/u);
     assert.match(out, /sign in to see usage/u, "a row says why it has no numbers");
     assert.equal((await readFile(capture, "utf8")).trim(), "ran --usage-menu");
   });
 
-  it("login --api-key continues into the wizard and launches claude", async () => {
+  it("adds a Z.ai profile from a pasted key, then the first launch runs the model wizard", async () => {
     const key = "0123456789abcdef0123.ABCDEFGHIJKLMNOPQRSTUV";
     const zai = createServer((request, response) => {
       response.writeHead(200, { "Content-Type": "application/json" });
@@ -127,26 +125,35 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
     await new Promise((resolve) => {
       zai.listen(0, "127.0.0.1", resolve);
     });
+    const zaiEnv = { ...env, ZCLAUDE_BASE_URL: `http://127.0.0.1:${zai.address().port}` };
     try {
-      const log = join(home.dir, "login.log");
+      const addLog = join(home.dir, "add-glm.log");
+      const added = await runInPty({
+        args: ["add", "glm", "--provider", "zai", "--share", "none", "--api-key"],
+        env: zaiEnv,
+        keys: [[1500, `${key}\r`]],
+        log: addLog,
+      });
+      const addOut = clean(await readFile(addLog, "utf8"));
+      assert.equal(added, 0, addOut.slice(-600));
+      assert.match(addOut, /Created "glm"/u);
+      assert.match(addOut, /stored in file/u);
+
+      const log = join(home.dir, "glm-launch.log");
       await writeFile(capture, "");
-      const keys = [
-        [1500, `${key}\r`], // paste the key
-        [1500, "\r"], // launch now (default)
-        [1200, "\r"], // primary model
-        [800, "\r"], // subagent model
-        [800, "\r"], // fast model
-        [800, "\r"], // save as user default
-      ];
       const code = await runInPty({
-        args: ["login", "--api-key"],
-        env: { ...env, ZCLAUDE_BASE_URL: `http://127.0.0.1:${zai.address().port}` },
-        keys,
+        args: ["glm"],
+        env: zaiEnv,
+        keys: [
+          [1500, "\r"], // primary model
+          [800, "\r"], // subagent model
+          [800, "\r"], // fast model
+          [800, "\r"], // save as user default
+        ],
         log,
       });
       const out = clean(await readFile(log, "utf8"));
       assert.equal(code, 0, out.slice(-600));
-      assert.match(out, /Launch Claude Code on Z\.ai now\?/u);
       assert.match(out, /Primary model/u);
       assert.match(out, /Saved to .*settings/u);
       assert.equal((await readFile(capture, "utf8")).trim(), "ran");
@@ -157,7 +164,6 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
   });
 
   it("profile add walks the wizard and registers the profile", async () => {
-    const down = `${String.fromCodePoint(27)}[B`;
     const log = join(home.dir, "profile-add.log");
     const code = await runInPty({
       args: ["profile", "add"],
@@ -166,7 +172,6 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
         [1500, "work\r"], // name
         [1200, "\r"], // provider: an Anthropic account
         [1000, "\r"], // sharing: settings and history
-        [1000, `${down}\r`], // sign in: later
       ],
       log,
     });
@@ -175,8 +180,8 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
     assert.match(out, /Name for this profile/u);
     assert.match(out, /What does this profile sign in to\?/u);
     assert.match(out, /What should this profile share/u);
-    assert.match(out, /Sign in to "work" now\?/u);
-    assert.match(out, /Created profile "work"/u);
+    assert.match(out, /Created "work"/u);
+    assert.match(out, /Signing in to "work"/u, "adding a profile signs it in, with no extra question");
     const registry = JSON.parse(await readFile(join(env.ZCLAUDE_HOME, "profiles.json"), "utf8"));
     assert.equal(registry.profiles.work.provider, "anthropic");
     assert.deepEqual(registry.profiles.work.share, { config: true, history: true });
@@ -195,8 +200,8 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
       env,
       keys: [
         [1800, down], // off the Auto row...
-        [400, down], // ...past the built-in Claude row...
-        [400, down], // ...past the built-in Z.ai row, onto "work"
+        [400, down], // ...past the default login, past "glm"...
+        [400, down], // ...onto "work"
         [600, "s"],
       ],
       log,
@@ -214,7 +219,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
     // A row rather than a mode: picking Auto is the same kind of choice as
     // picking a profile, and says "whichever has the most room" instead of
     // naming one. Nothing is signed in in this scratch home, so it falls back
-    // to the global login rather than refusing.
+    // to the default login rather than refusing.
     const log = join(home.dir, "auto-menu.log");
     await writeFile(capture, "");
     const code = await runInPty({ args: ["--", "--auto-menu"], env, keys: [[1800, "\r"]], log });
@@ -251,14 +256,13 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
     });
     const out = clean(await readFile(log, "utf8"));
     assert.equal(code, 130, out.slice(-400));
-    assert.match(out, /Remove profile "work"\?/u);
-    assert.match(out, /left alone/u, "the prompt says what survives; it wraps in a narrow terminal");
+    assert.match(out, /Remove "work"\?/u);
+    assert.match(out, /stays/u, "the prompt says what survives; it wraps in a narrow terminal");
     const registry = JSON.parse(await readFile(join(env.ZCLAUDE_HOME, "profiles.json"), "utf8"));
     assert.ok(registry.profiles.work, "the profile survives a cancelled removal");
   });
 
   it("asks what to do about a settings env block, and honours both answers", async () => {
-    const key = "0123456789abcdef0123.ABCDEFGHIJKLMNOPQRSTUV";
     const down = `${String.fromCodePoint(27)}[B`;
     const zai = createServer((request, response) => {
       response.writeHead(200, { "Content-Type": "application/json" });
@@ -271,14 +275,16 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
     await new Promise((resolve) => {
       zai.listen(0, "127.0.0.1", resolve);
     });
-    const settings = join(home.dir, ".claude", "settings.json");
+    // The Z.ai profile added above: its own config directory holds the user
+    // tier Claude Code will read, so that is where the conflict goes.
+    const profileHome = join(env.ZCLAUDE_HOME, "profiles", "glm", "home");
+    const settings = join(profileHome, "settings.json");
     try {
-      await mkdir(join(home.dir, ".claude"), { recursive: true });
+      await mkdir(profileHome, { recursive: true });
       await writeFile(settings, JSON.stringify({ env: { ANTHROPIC_MODEL: "claude-opus-4" } }));
       await writeFile(capture, "");
       const conflictEnv = {
         ...env,
-        ZAI_API_KEY: key,
         ZCLAUDE_BASE_URL: `http://127.0.0.1:${zai.address().port}`,
         ZCLAUDE_MODEL: "glm-5.3",
         ZCLAUDE_SUBAGENT_MODEL: "glm-5.3-flash",
@@ -286,7 +292,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
       };
       const quitLog = join(home.dir, "conflict-quit.log");
       const quit = await runInPty({
-        args: ["--profile", "zai", "--", "--conflict"],
+        args: ["--profile", "glm", "--", "--conflict"],
         env: conflictEnv,
         keys: [[2500, "\r"]], // the default: quit and edit the file
         log: quitLog,
@@ -304,7 +310,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
 
       const launchLog = join(home.dir, "conflict-launch.log");
       const launched = await runInPty({
-        args: ["--profile", "zai", "--", "--anyway"],
+        args: ["--profile", "glm", "--", "--anyway"],
         env: conflictEnv,
         keys: [[2500, `${down}\r`]], // launch anyway
         log: launchLog,

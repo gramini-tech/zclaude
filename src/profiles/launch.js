@@ -17,6 +17,15 @@ import { uninstall as unschedule } from "../renew/schedule.js";
 import { readRenewState, withoutProfile, writeRenewState } from "../renew/state.js";
 import { listRegistered, putRegistered, removeRegistered } from "./registry.js";
 
+/**
+ * The default login's directory, `~/.claude`. CLAUDE_CONFIG_DIR is ignored on
+ * purpose: this names the login plain `claude` uses, and the shell asking may
+ * itself be inside a profile session with the variable set.
+ */
+export function defaultLoginDir(env = process.env) {
+  return canonicalConfigDir(join(env.HOME || homedir(), ".claude"));
+}
+
 /** Claude Code's own configuration directory, which profiles borrow from. */
 export function defaultConfigDir(env = process.env) {
   const configured = typeof env.CLAUDE_CONFIG_DIR === "string" ? env.CLAUDE_CONFIG_DIR.trim() : "";
@@ -37,9 +46,9 @@ export async function createProfile({
   env = process.env,
   platform = process.platform,
 }) {
-  const taken = (await listRegistered(env)).map((profile) => profile.name);
-  const validated = validateProfileName(name, { platform, taken });
-  const configDir = profileConfigDir(validated, env);
+  const existing = await listRegistered(env);
+  const validated = validateProfileName(name, { platform, taken: existing.map((profile) => profile.name) });
+  const configDir = await freeConfigDir(validated, existing, env);
   await mkdir(configDir, { recursive: true, mode: 0o700 });
 
   const defaultDir = defaultConfigDir(env);
@@ -56,11 +65,31 @@ export async function createProfile({
 }
 
 /**
+ * A config directory for a new profile that no existing profile is using. A
+ * renamed profile keeps the directory it was created with, so a new profile
+ * taking the old name gets a suffix rather than another profile's login.
+ */
+async function freeConfigDir(name, existing, env) {
+  const used = new Set(existing.map((profile) => dirname(profile.dir)));
+  for (let attempt = 1; attempt < 100; attempt += 1) {
+    const candidate = attempt === 1 ? name : `${name}-${attempt}`;
+    const root = profileRoot(candidate, env);
+    const present = await stat(root)
+      .then(() => true)
+      .catch(() => false);
+    if (!present && !used.has(root)) return profileConfigDir(candidate, env);
+  }
+  throw new Error(`No free directory for "${name}" under ${dirname(profileRoot(name, env))}.`);
+}
+
+/**
  * Delete a profile's directory and registry entry. The shares inside it are
  * symlinks, so removing the directory never reaches what they point at.
+ * @param {{name: string, dir: string}} record
  */
-export async function deleteProfile(name, env = process.env, { platform = process.platform } = {}) {
-  const root = profileRoot(name, env);
+export async function deleteProfile(record, env = process.env, { platform = process.platform } = {}) {
+  const { name } = record;
+  const root = dirname(canonicalConfigDir(record.dir));
   await rm(root, { recursive: true, force: true });
   const removed = await removeRegistered(name, env);
   await writeRenewState(withoutProfile(await readRenewState(env), name), env).catch(() => {});

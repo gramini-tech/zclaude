@@ -12,7 +12,7 @@
 // about the request and stripped from the id, and the header layer turns it
 // back into the beta that actually means it.
 
-import { classOf } from "../auto/cost.js";
+import { classOf } from "../accounts/model-class.js";
 import { normalizeModelId } from "../config.js";
 
 /** A class every route table has an entry for, including the one `classOf` cannot name. */

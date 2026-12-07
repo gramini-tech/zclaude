@@ -103,7 +103,7 @@ export function parseCallback(input, expectedState) {
   if (state && !statesMatch(state, expectedState)) {
     throw authError(
       "OAuth state mismatch: the callback belongs to a different login attempt.",
-      "Start `zclaude login` again and use the URL from that browser window.",
+      "Start `zclaude profile login` again and use the URL from that browser window.",
     );
   }
   return { code, state: state || expectedState };
@@ -135,7 +135,7 @@ export async function exchangeCode({ code, state }, config, { fetchImpl, signal 
     );
   } catch (error) {
     if (error?.exitCode === EXIT.AUTH && !error.hint) {
-      error.hint = "Authorization codes are single-use and expire quickly. Run `zclaude login` again.";
+      error.hint = "Authorization codes are single-use and expire quickly. Run `zclaude profile login` again.";
     }
     throw error;
   }

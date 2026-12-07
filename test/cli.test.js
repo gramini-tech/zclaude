@@ -23,15 +23,21 @@ describe("parseArgs", () => {
     ],
     [["-p", "hi", "--verbose"], { command: "launch", options: {}, passthrough: ["-p", "hi", "--verbose"] }],
     [
-      ["login", "--api-key", "--no-store"],
-      { command: "login", options: { apiKey: true, noStore: true }, passthrough: [] },
+      ["add", "glm", "--provider", "zai", "--api-key", "--no-login"],
+      { command: "add", options: { args: ["glm"], provider: "zai", apiKey: true, noLogin: true }, passthrough: [] },
     ],
+    [["rename", "work", "acme"], { command: "rename", options: { args: ["work", "acme"] }, passthrough: [] }],
+    [["pick", "--class", "fable"], { command: "pick", options: { class: "fable" }, passthrough: [] }],
     [["status", "--json"], { command: "status", options: { json: true }, passthrough: [] }],
-    [["logout"], { command: "logout", options: {}, passthrough: [] }],
+    // Removed commands are claude's words now, which is to say a launch.
+    [["logout"], { command: "launch", options: {}, passthrough: ["logout"] }],
     [["models"], { command: "models", options: {}, passthrough: [] }],
     [["--help"], { command: "help", options: {}, passthrough: [] }],
     [["-V"], { command: "version", options: {}, passthrough: [] }],
-    [["--customize", "--login"], { command: "launch", options: { reconfigure: true, login: true }, passthrough: [] }],
+    [
+      ["--customize", "--console"],
+      { command: "launch", options: { reconfigure: true, console: true }, passthrough: [] },
+    ],
     [
       ["--verbose", "--subagent-model=glm-5", "--fast-model", "f"],
       { command: "launch", options: { verbose: true, subagentModel: "glm-5", fastModel: "f" }, passthrough: [] },
@@ -55,24 +61,12 @@ describe("parseArgs", () => {
       assert.deepEqual(parseArgs(argv), expected);
     });
   }
-  it("takes --auto before a profile, and hands it to claude after one", () => {
-    // The reason `--auto` is a flag rather than a subcommand: after a command
-    // group the parser rejects any unknown `-` argument, so `zclaude auto
-    // --resume <id>` would die on the flag somebody starting a long session is
-    // most likely to type. As a flag it composes with everything already there.
-    assert.equal(parseArgs(["--auto", "work"]).options.auto, true);
-    assert.equal(parseArgs(["--auto", "work"]).options.profile ?? "work", "work");
-    const after = parseArgs(["work", "--auto"]);
-    assert.equal(after.options.auto, undefined, "after a profile name it is claude's");
-    assert.ok(after.passthrough.includes("--auto"));
-  });
-
   it("rejects a value flag without a value", () => {
     assert.throws(() => parseArgs(["--profile"]), /needs a value/u);
     assert.throws(() => parseArgs(["--model", "--verbose"]), /needs a value/u);
   });
   it("rejects unknown arguments after a subcommand", () => {
-    assert.throws(() => parseArgs(["login", "--bogus"]), /Unknown argument/u);
+    assert.throws(() => parseArgs(["pick", "--bogus"]), /Unknown argument/u);
     assert.throws(() => parseArgs(["status", "extra"]), /Unknown argument/u);
     assert.throws(() => parseArgs(["profile", "--bogus"]), /Unknown argument/u);
   });

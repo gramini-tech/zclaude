@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>zclaude — run Claude Code on more than one account</title>
+    <title>zclaude: run Claude Code on more than one account</title>
     <meta
       name="description"
       content="Claude Code keeps one login. zclaude runs your accounts side by side, shows what is left on each, and carries a session across them when a five-hour limit hits."
@@ -11,7 +11,7 @@
     <meta name="color-scheme" content="dark light" />
     <link rel="canonical" href="https://gramini-tech.github.io/zclaude/" />
     <link rel="icon" href="site/favicon.svg" type="image/svg+xml" />
-    <meta property="og:title" content="zclaude — run Claude Code on more than one account" />
+    <meta property="og:title" content="zclaude: run Claude Code on more than one account" />
     <meta
       property="og:description"
       content="Two Claude plans you can only use one at a time, and a five-hour limit that stops you. zclaude runs every account at once and keeps a session going across them. Open source, MIT."
@@ -52,7 +52,7 @@
           Claude Code keeps one login. If you have a work seat and a personal plan, you sign in and out all day to use
           both. And when the five-hour window runs out, you wait for it. zclaude runs your accounts side by side, shows
           what is left on each, and can carry one session across them, so work continues on the next account instead of
-          stopping.
+          stopping. It never touches your default login, so a sign-in made anywhere else cannot confuse it.
         </p>
 
         <div class="install" id="install">
@@ -140,7 +140,8 @@
           its own config directory. The account you were already signed into carries on working in VS Code and in plain
           <code>claude</code>.
         </p>
-        <pre class="code"><code>zclaude profile add work     # sign in, once
+        <pre class="code"><code>zclaude add work             # creates the profile and signs it in
+zclaude add personal
 zclaude work                 # terminal one
 zclaude personal             # terminal two</code></pre>
 
@@ -168,7 +169,7 @@ zclaude router route opus work         # the hard turns stay on Claude</code></p
           Claude Code says nothing about your remaining quota until it stops you. This is every account's five-hour
           window, its week, each model metered separately, and the time each one comes back in your own zone.
         </p>
-        <pre class="code"><code>$ zclaude profile list --usage
+        <pre class="code"><code>$ zclaude list --usage
 work      anthropic  you@company.com · Acme Inc
           5 hours       80%  resets in 2h 30m (07:50 pm)
           week          21%  resets in 6d 7h (Thu, 24 Sept, 12:30 am)
@@ -177,8 +178,9 @@ personal  anthropic  you@gmail.com · personal
           5 hours        3%  resets in 4h 10m (09:30 pm)
           week          12%</code></pre>
         <p>
-          The same table is in the menu while you pick a profile, and in a VS Code status bar item that switches
-          accounts from a hover.
+          The same table is in the menu while you pick a profile, and in a VS Code status bar item that shows every
+          account from a hover. <code>zclaude auto</code> launches whichever Anthropic profile has the most room,
+          counted in work rather than percent, so 3% of a Max 20x seat beats 55% of a 5x one.
         </p>
       </section>
 
@@ -206,7 +208,7 @@ personal  anthropic  you@gmail.com · personal
 <span class="dim">19:41:07</span> <span class="ok">200</span> opus    any<span class="dim">→</span><span class="sel">personal</span>   7204ms <span class="dim">2 tries</span>
 <span class="dim">19:32:45</span> <span class="ok">200</span> sonnet  any<span class="dim">→</span><span class="sel">work</span>       3454ms
 <span class="dim">19:32:45</span> <span class="ok">200</span> sonnet  any<span class="dim">→</span><span class="sel">personal</span>   1380ms
-<span class="dim">19:31:02</span> <span class="ok">200</span> haiku   glm-fast<span class="dim">→</span><span class="sel">zai</span>  412ms
+<span class="dim">19:31:02</span> <span class="ok">200</span> haiku   glm-fast<span class="dim">→</span><span class="sel">glm</span>  412ms
 <span class="dim">19:30:51</span> <span class="ok">200</span> opus    work<span class="dim">→</span><span class="sel">work</span>       8129ms</pre>
           </div>
         </div>
@@ -230,15 +232,17 @@ personal  anthropic  you@gmail.com · personal
           <li>
             <h3>A status bar item for VS Code</h3>
             <p>
-              Shows the signed-in account and every plan's usage. One click moves the global login. Installs into VS
-              Code, Insiders, Cursor, Windsurf and VSCodium.
+              Shows every account and its usage. "Use here" points that workspace's Claude Code at a profile, and "use
+              default" undoes it; the global login never moves. Installs into VS Code, Insiders, Cursor, Windsurf and
+              VSCodium.
             </p>
           </li>
           <li>
             <h3>What is already running</h3>
             <p>
-              <code>zclaude sessions</code> lists the sessions on this machine and which account each is spending, so
-              you do not start a third one on an account two are already using.
+              <code>zclaude sessions</code> lists the sessions on this machine and which account each is spending,
+              including ones zclaude did not start: it reads each process's config directory. You do not start a third
+              one on an account two are already using.
             </p>
           </li>
           <li>
@@ -249,10 +253,10 @@ personal  anthropic  you@gmail.com · personal
             </p>
           </li>
           <li>
-            <h3>A switch for the whole machine</h3>
+            <h3>A shell where plain claude is a profile</h3>
             <p>
-              <code>zclaude switch work</code> moves the one login plain <code>claude</code> and the extension share.
-              Backed up first, and <code>--restore</code> puts it back.
+              <code>zclaude profile shell work</code> opens a subshell in which <code>claude</code> is that account.
+              Leave it and you are back where you started. Nothing global is written.
             </p>
           </li>
           <li>
@@ -286,11 +290,13 @@ personal  anthropic  you@gmail.com · personal
                 <td>Skip the menu. Anything after the name goes to <code>claude</code>.</td>
               </tr>
               <tr>
-                <td><code>zclaude profile add</code></td>
-                <td>Set up another account and sign in to it.</td>
+                <td><code>zclaude add</code></td>
+                <td>
+                  Set up another account and sign in to it. <code>remove</code> and <code>rename</code> do the rest.
+                </td>
               </tr>
               <tr>
-                <td><code>zclaude profile list --usage</code></td>
+                <td><code>zclaude list --usage</code></td>
                 <td>Every account, with what is left on each.</td>
               </tr>
               <tr>
@@ -310,8 +316,8 @@ personal  anthropic  you@gmail.com · personal
                 <td>A page on loopback to edit the table and watch the log.</td>
               </tr>
               <tr>
-                <td><code>zclaude switch work</code></td>
-                <td>Move the machine's login. <code>switch --restore</code> undoes it.</td>
+                <td><code>zclaude auto</code></td>
+                <td>Launch the Anthropic profile with the most room. <code>zclaude pick</code> says which, and why.</td>
               </tr>
               <tr>
                 <td><code>zclaude sessions</code></td>
@@ -385,9 +391,32 @@ personal  anthropic  you@gmail.com · personal
         <details>
           <summary>Will this sign me out of VS Code?</summary>
           <p>
-            No. The extension uses your default login, which adding a profile and signing in to it never touch. The one
-            thing that moves it is <code>zclaude switch</code>, which you ask for by name and can undo with
-            <code>zclaude switch --restore</code>.
+            No. The extension uses your default login unless you point a workspace at a profile, and zclaude never
+            writes that login: not the Keychain item <code>Claude Code-credentials</code>, not
+            <code>~/.claude.json</code>. "Use here" in the extension sets <code>CLAUDE_CONFIG_DIR</code> for one
+            workspace and "use default" removes it again.
+          </p>
+        </details>
+
+        <details>
+          <summary>Why does zclaude never touch my default login?</summary>
+          <p>
+            Anthropic refresh tokens are single-use and rotate. Copy one login into two Keychain items and you have two
+            refreshers; the one that loses the race gets <code>invalid_grant</code> and Claude Code signs out (see
+            <a href="https://github.com/anthropics/claude-code/issues/61923">anthropics/claude-code#61923</a>). Earlier
+            versions copied credentials between the default slot and profiles, and a login made outside zclaude, by
+            <code>claude /login</code> for example, then changed the slot under it. Now each profile is its own config
+            directory with its own lineage, and nothing is copied.
+          </p>
+        </details>
+
+        <details>
+          <summary>I used the old switch or auto commands. What do I run now?</summary>
+          <p>
+            For a terminal, <code>zclaude profile shell work</code>, or <code>eval "$(zclaude profile env work)"</code>.
+            For the editor, "use here" in the VS Code item. For failover in the middle of a session, the router. To
+            start new work on the account with the most room, <code>zclaude auto</code>. The watcher, the leases and
+            <code>auto.json</code> are gone.
           </p>
         </details>
 
@@ -433,8 +462,8 @@ personal  anthropic  you@gmail.com · personal
           <summary>I use one email for a company seat and a personal plan. One profile or two?</summary>
           <p>
             Two. They are separate organizations with separate billing and separate usage, and Claude Code stores them
-            as different logins. <code>zclaude profile list</code> prints the organization after the address, so the
-            company name and <code>personal</code> tell the two rows apart.
+            as different logins. <code>zclaude list</code> prints the organization after the address, so the company
+            name and <code>personal</code> tell the two rows apart.
           </p>
         </details>
 
@@ -443,9 +472,8 @@ personal  anthropic  you@gmail.com · personal
           <p>
             It never writes <code>~/.claude/settings.json</code> or your project's <code>.claude</code> folder. It reads
             them, to set a new profile up like your normal one and to warn you about an <code>env</code> block that
-            would override a session. The exception is the switch you ask for by name, which replaces the stored
-            credential and one key of <code>~/.claude.json</code>, both backed up and both restorable. A test hashes the
-            directory before and after a run.
+            would override a session. It never writes your default login either, and a test hashes the directory before
+            and after a run.
           </p>
         </details>
 
@@ -463,7 +491,7 @@ personal  anthropic  you@gmail.com · personal
           <summary>Where are my credentials kept?</summary>
           <p>
             Anthropic logins are stored by Claude Code itself, in the macOS Keychain, one item per profile. zclaude
-            reads one only to move it where you asked or to ask how much quota is left. A Z.ai key goes in the Keychain
+            reads one only to ask how much quota is left, and never copies one anywhere. A Z.ai key goes in the Keychain
             under the service name <code>zclaude</code>, written over stdin so it never appears in a process listing. On
             Linux, both fall back to a 0600 file inside the profile.
           </p>

@@ -160,3 +160,27 @@ export async function removeRegistered(name, env = process.env) {
   log.info("profile", "profile unregistered", { name });
   return true;
 }
+
+/**
+ * Give a profile a new name. Only the registry changes: the directory, and so
+ * the Keychain item Claude Code derives from its path, stays where it is.
+ * @returns {Promise<ProfileRecord | null>} the renamed record, or null when `from` does not exist
+ */
+export async function renameRegistered(from, to, env = process.env) {
+  const registry = await readRegistry(env);
+  const current = registry.profiles[from];
+  if (!current) return null;
+  delete registry.profiles[from];
+  registry.profiles[to] = { ...current, name: to };
+  await writeRegistry(registry, env);
+  log.info("profile", "profile renamed", { from, to });
+  return registry.profiles[to];
+}
+
+/**
+ * The Z.ai profile a route means when it names none: the first by name. Null
+ * when there is no Z.ai profile at all.
+ */
+export async function firstZaiProfile(env = process.env) {
+  return (await listRegistered(env)).find((record) => record.provider === "zai")?.name ?? null;
+}

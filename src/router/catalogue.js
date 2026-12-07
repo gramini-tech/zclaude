@@ -18,7 +18,7 @@
 //              fallback table for those.
 //
 // Two rules hold this together. It never mints a token: listing models is not
-// worth spending a refresh, and `swap/lineage.js` explains at length why a
+// worth spending a refresh, and `credentials/lineage.js` explains at length why a
 // second refresher is how people get signed out. And it never fails a caller:
 // an unreachable provider answers from the pinned table with `source` saying
 // so, because a route editor that shows nothing is worse than one that shows
@@ -31,8 +31,8 @@ import { contextWindowFor, MODEL_CONTEXT_WINDOWS, zaiConfig, zclaudeHome } from 
 import { request } from "../http.js";
 import { log } from "../logger.js";
 import { listRegistered } from "../profiles/registry.js";
-import { explicitZaiKey, loadCredential } from "../store.js";
-import { credentialStores } from "../swap/lineage.js";
+import { loadCredential } from "../store.js";
+import { credentialStores } from "../credentials/lineage.js";
 import { BETA_HEADER } from "../usage/anthropic.js";
 
 export const PROVIDERS = Object.freeze(["anthropic", "zai"]);
@@ -221,10 +221,7 @@ async function fetchAnthropic({ env, security, fetchImpl, signal, now }) {
  * the distinction matters: the ids are current even when the windows are not.
  */
 async function fetchZai({ env, fetchImpl, signal, now }) {
-  // Same precedence as every other Z.ai surface: an environment key outranks a
-  // stored one, and a profile's key is the last resort.
-  const stored = await loadCredential({ env }).catch(() => null);
-  const key = explicitZaiKey(env) || stored?.apiKey || (await firstZaiKey(env));
+  const key = await firstZaiKey(env);
   if (!key) return fallbackFor("zai", "no Z.ai key is stored");
   const config = zaiConfig(env);
   let response;
@@ -262,7 +259,7 @@ async function fetchZai({ env, fetchImpl, signal, now }) {
   };
 }
 
-/** A key from any Z.ai profile, for a machine where the default slot is empty. */
+/** A key from any Z.ai profile: the model list is the same for every plan key. */
 async function firstZaiKey(env) {
   const records = await listRegistered(env).catch(() => []);
   for (const record of records) {
@@ -305,7 +302,7 @@ async function writeCache(providers, env) {
 /**
  * Every model a provider has, newest first.
  *
- * @param {{provider: string, env?: NodeJS.ProcessEnv, security?: import("../swap/keychain.js").SecurityRunner, fetchImpl?: typeof fetch, signal?: AbortSignal, now?: number, ttlMs?: number, force?: boolean}} options
+ * @param {{provider: string, env?: NodeJS.ProcessEnv, security?: import("../credentials/keychain.js").SecurityRunner, fetchImpl?: typeof fetch, signal?: AbortSignal, now?: number, ttlMs?: number, force?: boolean}} options
  * @returns {Promise<Catalogue>}
  */
 export async function listModels({

@@ -8,7 +8,7 @@ import { mkdir, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { acquire, CONFIG_STALE_MS, CREDENTIAL_STALE_MS, swapLocks, withLocks } from "../src/swap/locks.js";
+import { acquire, CONFIG_STALE_MS, CREDENTIAL_STALE_MS, withLocks } from "../src/credentials/locks.js";
 import { tempHome } from "./helpers.js";
 
 const exists = (path) =>
@@ -68,19 +68,7 @@ describe("one lock", () => {
   });
 });
 
-describe("the set a swap takes", () => {
-  it("is the refresh lock, the legacy lock and the config lock, in that order", () => {
-    const locks = swapLocks({ configDir: "/home/x/.claude", configFile: "/home/x/.claude.json" });
-    assert.deepEqual(
-      locks.map((lock) => lock.dir),
-      ["/home/x/.claude/.oauth_refresh.lock", "/home/x/.claude.lock", "/home/x/.claude.json.lock"],
-    );
-    assert.deepEqual(
-      locks.map((lock) => lock.staleMs),
-      [CREDENTIAL_STALE_MS, CREDENTIAL_STALE_MS, CONFIG_STALE_MS],
-    );
-  });
-
+describe("several locks at once", () => {
   it("holds them all during the work and releases every one afterwards", async () => {
     const home = await tempHome();
     try {

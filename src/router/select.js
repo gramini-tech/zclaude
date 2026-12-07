@@ -9,20 +9,13 @@
 // subprocesses and possibly a network call before a single byte moves. Ranking
 // against a snapshot is microseconds.
 //
-// Correct: this ranks with `rank()` and never with `decide()`. `decide()`
-// carries dwell, a re-entry cooldown and a switch budget, which are anti-thrash
-// rules for moving the global Keychain slot. That is an expensive, racy
-// operation and deserves them. A router has no slot to move and can serve two
-// accounts in the same millisecond, so importing those rules would make it
-// refuse a perfectly good account on the grounds that it was left too recently.
-//
 // A penalty is a time-boxed skip held in memory. It is never a change to the
 // registry: an account that hit its window at noon is fine again at five, and
 // writing that down would outlive the fact.
 
 import { log } from "../logger.js";
-import { rank, rotatable } from "../auto/policy.js";
-import { inventory } from "../auto/inventory.js";
+import { rank } from "../accounts/rank.js";
+import { inventory } from "../accounts/inventory.js";
 import { getRegistered } from "../profiles/registry.js";
 
 /** How often the snapshot is refreshed when nothing forces it. */
@@ -114,10 +107,10 @@ export function createSelector({
       if (penalised(entry.profile, now) || excluded.has(entry.profile)) return [];
       return [{ ...entry, record }];
     }
-    const ranked = rank(snapshot.accounts, klass, { now });
+    const ranked = rank(snapshot.accounts, klass);
     const out = [];
     for (const { account } of ranked) {
-      const skip = penalised(account.name, now) || excluded.has(account.name) || !rotatable(account).ok;
+      const skip = penalised(account.name, now) || excluded.has(account.name);
       if (skip) continue;
       const record = await getRegistered(account.name, env).catch(() => null);
       if (record) out.push({ ...entry, profile: account.name, record });

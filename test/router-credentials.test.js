@@ -116,7 +116,7 @@ describe("a token for an Anthropic target", () => {
       const cache = createTokenCache({ env, security: fakeKeychain(items), fetchImpl: mockFetch(() => null) });
       const answer = await cache.tokenFor(target, { now: NOW });
       assert.equal(answer.state, "stale-token");
-      assert.match(answer.detail, /global login/u);
+      assert.match(answer.detail, /default Claude Code login/u);
     } finally {
       await home.cleanup();
     }
@@ -258,48 +258,53 @@ describe("how often the keychain is asked", () => {
 });
 
 describe("a token for a Z.ai target", () => {
-  it("prefers a key from the environment, as every other Z.ai surface does", async () => {
+  const KEY = "0123456789abcdef0123.ABCDEFGHIJKLMNOPQRSTUV";
+  const envFor = (home) => ({
+    HOME: home.dir,
+    ZCLAUDE_HOME: join(home.dir, ".zclaude"),
+    USER: "tester",
+    ZCLAUDE_NO_KEYCHAIN: "1",
+  });
+  async function zaiProfile(env, name, key = KEY) {
+    const root = join(env.ZCLAUDE_HOME, "profiles", name);
+    await putRegistered({ name, provider: "zai", dir: join(root, "home") }, env);
+    await mkdir(root, { recursive: true });
+    if (key) await writeFile(join(root, "zai-credentials.json"), JSON.stringify({ version: 1, apiKey: key }));
+  }
+
+  it("says so when there is no Z.ai profile at all, whatever the environment holds", async () => {
     const home = await tempHome();
     try {
-      const env = {
-        HOME: home.dir,
-        ZCLAUDE_HOME: join(home.dir, ".zclaude"),
-        USER: "tester",
-        ZAI_API_KEY: "from-the-environment",
-      };
-      const cache = createTokenCache({ env, fetchImpl: mockFetch(() => null) });
-      const answer = await cache.tokenFor({ kind: "zai", zaiProfile: null }, { now: NOW });
-      assert.equal(answer.state, "ok");
-      assert.equal(answer.value, "from-the-environment");
+      const env = { ...envFor(home), ZAI_API_KEY: "from-the-environment" };
+      const answer = await createTokenCache({ env, fetchImpl: mockFetch(() => null) }).tokenFor(
+        { kind: "zai", zaiProfile: null },
+        { now: NOW },
+      );
+      assert.equal(answer.state, "unauthorized");
+      assert.match(answer.detail, /no Z\.ai profile/u);
     } finally {
       await home.cleanup();
     }
   });
 
-  it("reads a stored key, and says so when there is none", async () => {
+  it("uses the profile a target names, or the first Z.ai profile when it names none", async () => {
     const home = await tempHome();
     try {
-      const env = {
-        HOME: home.dir,
-        ZCLAUDE_HOME: join(home.dir, ".zclaude"),
-        USER: "tester",
-        ZCLAUDE_NO_KEYCHAIN: "1",
-      };
+      const env = envFor(home);
+      await zaiProfile(env, "beta", "fedcba9876543210fedc.VUTSRQPONMLKJIHGFEDCBA");
+      await zaiProfile(env, "alpha");
+      await zaiProfile(env, "empty", null);
       const cache = createTokenCache({ env, fetchImpl: mockFetch(() => null) });
-      const missing = await cache.tokenFor({ kind: "zai", zaiProfile: null }, { now: NOW });
-      assert.equal(missing.state, "unauthorized");
-      assert.match(missing.detail, /no Z\.ai key/u);
-
-      const dir = join(home.dir, ".zclaude");
-      await mkdir(dir, { recursive: true });
-      await writeFile(
-        join(dir, "credentials.json"),
-        JSON.stringify({ version: 1, apiKey: "0123456789abcdef0123.ABCDEFGHIJKLMNOPQRSTUV" }),
+      assert.equal(
+        (await cache.tokenFor({ kind: "zai", zaiProfile: null }, { now: NOW })).value,
+        KEY,
+        "alpha is first",
       );
-      const fresh = createTokenCache({ env, fetchImpl: mockFetch(() => null) });
-      const found = await fresh.tokenFor({ kind: "zai", zaiProfile: null }, { now: NOW });
-      assert.equal(found.state, "ok");
-      assert.match(found.value, /^0123456789/u);
+      const named = await cache.tokenFor({ kind: "zai", zaiProfile: "beta" }, { now: NOW });
+      assert.match(named.value, /^fedcba/u);
+      const missing = await cache.tokenFor({ kind: "zai", zaiProfile: "empty" }, { now: NOW });
+      assert.equal(missing.state, "unauthorized");
+      assert.match(missing.detail, /"empty" has no Z\.ai key stored/u);
     } finally {
       await home.cleanup();
     }

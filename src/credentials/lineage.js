@@ -1,35 +1,32 @@
 // Who may mint the next token for a login, and where that token has to land.
 //
-// One Anthropic account's login is a *lineage*: an access token, and the
-// refresh token that mints the next pair. Anthropic rotates the refresh token
-// on every use and retires the old one immediately, so a lineage has room for
-// exactly one refresher. zclaude copies credentials between stores — the global
-// Keychain item Claude Code reads, each profile's own item, and the plaintext
-// file Claude Code falls back to — which puts one lineage in two places
-// routinely, and either copy refreshing kills the other. What the loser sees is
-// `invalid_grant`, and what Claude Code does about it is sign out.
+// One Anthropic login is a *lineage*: an access token, and the refresh token
+// that mints the next pair. Anthropic rotates the refresh token on every use
+// and retires the old one at once, so a lineage has room for exactly one
+// refresher; the loser of a race gets `invalid_grant`, and Claude Code answers
+// that by signing out.
 //
-// That is not a race a lock can close. Claude Code's VS Code extension keeps
-// the credential it read in memory and refreshes on its own clock without
-// taking any lock at all (anthropics/claude-code#61923, closed as not planned),
-// so a lock only makes zclaude and the `claude` CLI agree while the editor is
-// still holding a refresh token zclaude has already spent. Two rules replace
-// it:
+// zclaude never copies a credential from one store to another, so each lineage
+// lives in exactly one config directory: the default login's, or one profile's.
+// Inside that directory it can sit in two places, the Keychain item and the
+// plaintext `.credentials.json` Claude Code falls back to, and Claude Code reads
+// both and prefers whichever is unexpired (anthropics/claude-code#98334). Two
+// rules follow:
 //
 //   1. zclaude refreshes a lineage only when nothing else can be holding it.
-//      The global slot belongs to Claude Code — the CLI, the editor extension
-//      and the desktop app all read it — and so does any profile with a live
-//      session. Both are read-only here, however close to expiry they are.
-//   2. When zclaude does refresh, the new credential goes into every store that
-//      held the old one, in one pass, before anything else runs. A store left
-//      behind is holding a token the server has already retired, and nothing
-//      later can tell that from a login that was never signed in.
+//      The default login belongs to Claude Code (the CLI, the editor extension
+//      and the desktop app all read it), and so does any profile with a live
+//      session, started by zclaude or not. Both are read-only here. A lock
+//      cannot replace this rule: the VS Code extension refreshes on its own
+//      clock without taking any (anthropics/claude-code#61923).
+//   2. When zclaude does refresh, the new credential goes into every copy that
+//      held the old one, Keychain and file, before anything else runs. The file
+//      is only written when it already exists; creating one would put on disk a
+//      secret the Keychain was keeping off it.
 //
-// The plaintext file is included because Claude Code reads both stores and
-// prefers whichever is unexpired (anthropics/claude-code#98334 has the read
-// order): updating the Keychain alone lets a stale file win. It is only ever
-// written when it already exists — creating one would put on disk a secret the
-// Keychain was keeping off it.
+// The default login is still read here, as a guard: a login copied into a
+// profile by hand, or by an older zclaude, shares its lineage, and refreshing
+// that copy would sign the default login out.
 
 import { chmod, readFile, rename, writeFile } from "node:fs/promises";
 
@@ -37,7 +34,7 @@ import { log } from "../logger.js";
 import { claudeCredentialService, credentialFilePath, DEFAULT_CREDENTIAL_SERVICE } from "../profiles/keychain-name.js";
 import { listRegistered } from "../profiles/registry.js";
 import { tokenFingerprint } from "../renew/state.js";
-import { byProfile, liveSessions } from "../sessions/index.js";
+import { allSessions, byProfile } from "../sessions/index.js";
 import { refreshCredential } from "../usage/anthropic.js";
 import { configFilePath } from "./identity.js";
 import { parseCredential, readCredential, writeCredential } from "./keychain.js";
@@ -46,7 +43,7 @@ import { withCredentialsLock } from "./locks.js";
 /**
  * @typedef {object} Store
  * @property {"slot" | "profile"} kind
- * @property {string} name the profile's name, or "the global login"
+ * @property {string} name the profile's name, or "the default login"
  * @property {string} service the Keychain service holding it
  * @property {string} file the plaintext fallback beside its config directory
  * @property {object | null} blob the parsed credential, or null
@@ -76,7 +73,7 @@ async function readStore(store, { env, security }) {
 }
 
 /**
- * Every store that could hold an Anthropic credential: the global slot, and one
+ * Every store that could hold an Anthropic credential: the default login, and one
  * per registered Anthropic profile.
  * @param {{env?: NodeJS.ProcessEnv, security?: import("./keychain.js").SecurityRunner, records?: object[] | null}} [options]
  * @returns {Promise<Store[]>}
@@ -86,9 +83,9 @@ export async function credentialStores({ env = process.env, security, records = 
   const places = [
     {
       kind: "slot",
-      name: "the global login",
+      name: "the default login",
       service: DEFAULT_CREDENTIAL_SERVICE,
-      // The slot's own directory, which CLAUDE_CONFIG_DIR does not move.
+      // The default login's directory, which CLAUDE_CONFIG_DIR does not move.
       file: credentialFilePath(configFilePath(env).replace(/\.json$/u, "")),
     },
     ...registered
@@ -131,8 +128,11 @@ export function holdersOf(stores, lineage) {
  */
 export async function busyProfiles({ env = process.env, now = Date.now() } = {}) {
   try {
-    const live = await liveSessions({ env, now, reap: false });
-    return new Set(byProfile(live.filter((session) => session.routed !== true)).keys());
+    const live = await allSessions({ env, now, reap: false });
+    // The default login is never refreshed here whoever is running on it, so
+    // its sessions say nothing about any profile.
+    const holding = live.filter((session) => session.routed !== true && session.profile !== "claude");
+    return new Set(byProfile(holding).keys());
   } catch (error) {
     log.debug("swap", "live sessions could not be read", { error });
     return null;
@@ -155,7 +155,7 @@ export function refreshRight(lineage, stores, { busy = null } = {}) {
     return {
       allowed: false,
       reason:
-        "this account holds the global login, which Claude Code and the editor extension refresh on their own clock",
+        "this login is also the default Claude Code login, which Claude Code and the editor extension refresh on their own clock",
       holders,
     };
   }

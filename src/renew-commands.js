@@ -83,11 +83,6 @@ async function cmdStatus({ env, options, platform }) {
   for (const [name, entry] of quarantined) {
     lines.push(`${label(name)}needs signing in again ${grey(`since ${entry.at}`)}`);
   }
-  if (state.captured) {
-    lines.push(
-      `${label("captured")}took the live login back into "${state.captured}", which also holds the global slot`,
-    );
-  }
   if (state.rotates !== null) {
     lines.push(
       `${label("rotation")}${state.rotates ? "your account rotates refresh tokens, so renewing keeps the lineage alive" : "your account keeps the same refresh token across renewals"}`,
@@ -105,7 +100,7 @@ export const RENEW_SUBCOMMANDS = Object.freeze(Object.keys(SUBCOMMANDS));
 
 /**
  * @param {{options: object, env: NodeJS.ProcessEnv}} context
- * @param {{security?: import("./swap/keychain.js").SecurityRunner, fetchImpl?: typeof fetch, platform?: NodeJS.Platform}} [deps]
+ * @param {{security?: import("./credentials/keychain.js").SecurityRunner, fetchImpl?: typeof fetch, platform?: NodeJS.Platform}} [deps]
  */
 export function cmdRenewGroup(context, deps = {}) {
   const [sub = "status", ...rest] = context.options.args ?? [];

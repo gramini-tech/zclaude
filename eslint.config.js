@@ -141,7 +141,7 @@ const strictCore = {
 
 export default [
   {
-    ignores: ["node_modules/**", "coverage/**", "*.tgz"],
+    ignores: ["node_modules/**", "coverage/**", "tmp/**", "*.tgz"],
   },
   js.configs.recommended,
   n.configs["flat/recommended-module"],

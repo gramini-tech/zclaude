@@ -19,7 +19,6 @@ const items = require("../extension/src/items.js");
 const { hoverPanel } = items;
 const cli = require("../extension/src/cli.js");
 
-const profile = (name, extra = {}) => ({ name, provider: "anthropic", account: `${name}@example.com`, ...extra });
 const usage = (fiveHour, weekly, scoped = []) => ({
   state: "ok",
   fiveHour: { pct: fiveHour },
@@ -27,54 +26,153 @@ const usage = (fiveHour, weekly, scoped = []) => ({
   scoped,
 });
 
+const DEFAULT_DIR = "/home/me/.claude";
+const defaultLogin = (extra = {}) => ({
+  name: "claude",
+  builtin: true,
+  provider: "anthropic",
+  dir: DEFAULT_DIR,
+  signedIn: true,
+  identity: { email: "me@example.com" },
+  account: "me@example.com · Acme",
+  ...extra,
+});
+const entry = (name, extra = {}) => ({
+  name,
+  provider: "anthropic",
+  dir: `/home/me/.zclaude/profiles/${name}`,
+  signedIn: true,
+  account: `${name}@example.com`,
+  sameAccountAs: [],
+  ...extra,
+});
+const env = (...pairs) => pairs.map(([name, value]) => ({ name, value }));
+
+describe("which profile a workspace is pinned to", () => {
+  const entries = [defaultLogin(), entry("work"), entry("home")];
+
+  it("matches the CLAUDE_CONFIG_DIR in the settings array to a profile's dir", () => {
+    const variables = env(["FOO", "1"], ["CLAUDE_CONFIG_DIR", "/home/me/.zclaude/profiles/home"]);
+    assert.equal(items.pinnedProfile(variables, entries), "home");
+  });
+
+  it("ignores a trailing slash, which settings often carry", () => {
+    assert.equal(items.pinnedProfile(env(["CLAUDE_CONFIG_DIR", "/home/me/.zclaude/profiles/work/"]), entries), "work");
+  });
+
+  it("is null with no entry, an empty one, no array at all, or a directory zclaude does not know", () => {
+    assert.equal(items.pinnedProfile(env(["FOO", "1"]), entries), null);
+    assert.equal(items.pinnedProfile(env(["CLAUDE_CONFIG_DIR", ""]), entries), null);
+    assert.equal(items.pinnedProfile(undefined, entries), null);
+    assert.equal(items.pinnedProfile(env(["CLAUDE_CONFIG_DIR", "/elsewhere"]), entries), null);
+    assert.equal(items.configDirOf(env(["CLAUDE_CONFIG_DIR", "/elsewhere"])), "/elsewhere");
+  });
+
+  it("never reports the default login as a pin, whatever its dir is set to", () => {
+    assert.equal(items.pinnedProfile(env(["CLAUDE_CONFIG_DIR", DEFAULT_DIR]), entries), null);
+  });
+});
+
+describe("rewriting claudeCode.environmentVariables", () => {
+  it("adds the entry and keeps every other one", () => {
+    const next = items.withConfigDir(env(["A", "1"], ["B", "2"]), "/d");
+    assert.deepEqual(next, env(["A", "1"], ["B", "2"], ["CLAUDE_CONFIG_DIR", "/d"]));
+    assert.deepEqual(items.withConfigDir(undefined, "/d"), env(["CLAUDE_CONFIG_DIR", "/d"]));
+  });
+
+  it("replaces the entry in place, so a person's ordering survives", () => {
+    const next = items.withConfigDir(env(["A", "1"], ["CLAUDE_CONFIG_DIR", "/old"], ["B", "2"]), "/new");
+    assert.deepEqual(next, env(["A", "1"], ["CLAUDE_CONFIG_DIR", "/new"], ["B", "2"]));
+  });
+
+  it("removes only that entry, and returns null when nothing is left", () => {
+    assert.deepEqual(items.withoutConfigDir(env(["A", "1"], ["CLAUDE_CONFIG_DIR", "/d"])), env(["A", "1"]));
+    assert.equal(items.withoutConfigDir(env(["CLAUDE_CONFIG_DIR", "/d"])), null);
+    assert.equal(items.withoutConfigDir(undefined), null);
+  });
+});
+
 describe("the picker's contents", () => {
-  it("puts a tick on the active profile and the account beside each one", () => {
-    const rows = items.quickPickItems({ profiles: [profile("work"), profile("home")], active: "home" });
-    assert.match(rows[0].label, /^\$\(blank\) work$/u);
-    assert.match(rows[1].label, /^\$\(check\) home$/u);
-    assert.equal(rows[1].description, "home@example.com");
-    assert.equal(rows[1].picked, true);
-    assert.equal(rows[1].switchable, false, "the active one is not worth switching to");
+  const entries = [defaultLogin(), entry("work"), entry("home")];
+
+  it("leads with Auto, then the default login, then each profile", () => {
+    const rows = items.quickPickItems({ entries, pinned: null });
+    assert.equal(rows[0].action, items.ACTIONS.auto);
+    assert.match(rows[1].label, /Default login$/u);
+    assert.equal(rows[1].action, items.ACTIONS.useDefault);
+    assert.deepEqual(
+      rows.slice(2, 4).map((row) => row.name),
+      ["work", "home"],
+    );
+    assert.ok(rows.slice(2, 4).every((row) => row.action === items.ACTIONS.use));
   });
 
-  it("always offers refresh, add, remove and restore, after a separator", () => {
-    const rows = items.quickPickItems({ profiles: [profile("work")] });
-    const actions = rows.filter((row) => row.action).map((row) => row.action);
-    assert.deepEqual(actions, [items.ACTIONS.refresh, items.ACTIONS.add, items.ACTIONS.remove, items.ACTIONS.restore]);
-    assert.equal(rows[1].kind, -1, "a separator sits between the profiles and the actions");
+  it("ticks the default login when nothing is pinned, and the pinned profile otherwise", () => {
+    const unpinned = items.quickPickItems({ entries, pinned: null });
+    assert.match(unpinned[1].label, /^\$\(check\) /u);
+    const pinned = items.quickPickItems({ entries, pinned: "home" });
+    assert.match(pinned[1].label, /^\$\(blank\) /u);
+    assert.match(pinned[3].label, /^\$\(check\) home$/u);
+    assert.equal(pinned[3].here, true);
+    assert.equal(pinned[2].description, "work@example.com");
   });
 
-  it("offers them even with no profiles at all, so a first one can be added", () => {
-    const rows = items.quickPickItems({});
-    assert.ok(rows.some((row) => row.action === items.ACTIONS.add));
+  it("describes Auto from `pick --json`", () => {
+    const rows = items.quickPickItems({ entries, auto: { profile: "home", reason: "the most room" } });
+    assert.equal(rows[0].description, "would use home");
+    assert.equal(rows[0].detail, "the most room");
   });
 
-  it("shows a spinner on a row whose numbers have not arrived", () => {
-    const [row] = items.quickPickItems({ profiles: [profile("work")], loading: true });
-    assert.match(row.detail, /checking usage/u);
+  it("always offers refresh, add and remove after a separator, and nothing about switching", () => {
+    const rows = items.quickPickItems({ entries });
+    const actions = rows.filter((row) => row.kind !== -1).map((row) => row.action);
+    assert.deepEqual(actions.slice(-3), [items.ACTIONS.refresh, items.ACTIONS.add, items.ACTIONS.remove]);
+    assert.equal(rows.filter((row) => row.kind === -1).length, 1);
+    assert.doesNotMatch(JSON.stringify(rows), /restore|switch/iu);
   });
 
-  it("shows the numbers once they have, and nothing that cannot render", () => {
-    const [row] = items.quickPickItems({
-      profiles: [profile("work")],
-      usage: { work: usage(12, 61, [{ name: "Fable", pct: 91 }]) },
-    });
-    // Numbers only. A gauge drawn in the list's proportional font says nothing
-    // about its value, and a clock after each window runs off the end.
-    assert.equal(row.detail, "5h 12% · wk 61% · Fable 91%");
+  it("offers them even with no accounts at all, so a first one can be added", () => {
+    assert.ok(items.quickPickItems({}).some((row) => row.action === items.ACTIONS.add));
   });
 
-  it("marks a Z.ai profile as not switchable, because its login is an environment", () => {
-    const [row] = items.quickPickItems({ profiles: [profile("chinese", { provider: "zai", account: null })] });
-    assert.equal(row.switchable, false);
+  it("says before the pick that a Z.ai profile cannot be used here", () => {
+    const rows = items.quickPickItems({ entries: [entry("chinese", { provider: "zai", account: null })] });
+    const row = rows.find((one) => one.name === "chinese");
+    assert.equal(row.usable, false);
+    assert.match(row.detail, /endpoint and a key/u);
     assert.equal(row.description, "Z.ai coding plan");
+  });
+
+  it("flags a profile whose login is out, so picking it signs it in", () => {
+    const rows = items.quickPickItems({ entries: [{ ...entry("work"), usage: { state: "dead" } }] });
+    assert.equal(rows.find((one) => one.name === "work").needsSignIn, true);
+  });
+
+  it("says when two names are one account or a profile is signed in as someone else", () => {
+    const rows = items.quickPickItems({
+      entries: [
+        entry("a", { sameAccountAs: ["b"] }),
+        entry("c", { binding: { state: "drifted", boundTo: "x", signedInAs: "y" } }),
+      ],
+    });
+    assert.match(rows.find((one) => one.name === "a").detail, /the same account as b/u);
+    assert.match(rows.find((one) => one.name === "c").detail, /signed in as y, not x/u);
   });
 
   it("does not repeat zclaude's 'signed out' for a Z.ai profile, which has no Anthropic login", () => {
-    const [row] = items.quickPickItems({
-      profiles: [profile("chinese", { provider: "zai", account: "signed out" })],
+    const rows = items.quickPickItems({ entries: [entry("chinese", { provider: "zai", account: "signed out" })] });
+    assert.equal(rows.find((one) => one.name === "chinese").description, "Z.ai coding plan");
+  });
+
+  it("puts how busy an account is beside it", () => {
+    const rows = items.quickPickItems({
+      entries: [entry("work")],
+      busy: { work: { working: 1, idle: 0, unknown: 0, total: 1 } },
     });
-    assert.equal(row.description, "Z.ai coding plan");
+    assert.match(
+      rows.find((one) => one.name === "work").description,
+      /work@example\.com {3}\$\(circle-filled\) running/u,
+    );
   });
 });
 
@@ -120,14 +218,6 @@ describe("an account that is already busy", () => {
     assert.equal(items.busyText(undefined), "");
     assert.equal(items.busyText({ working: 0, idle: 0, unknown: 0, total: 0 }), "");
   });
-
-  it("puts it beside the account, where the choice is made", () => {
-    const [row] = items.quickPickItems({
-      profiles: [profile("work")],
-      busy: { work: { working: 1, idle: 0, unknown: 0, total: 1 } },
-    });
-    assert.match(row.description, /work@example\.com {3}\$\(circle-filled\) running/u);
-  });
 });
 
 describe("usage as a line", () => {
@@ -163,7 +253,9 @@ describe("which zclaude it needs", () => {
   it("accepts the minimum and anything above it", () => {
     assert.equal(items.isSupported(items.MINIMUM_ZCLAUDE), true);
     assert.equal(items.isSupported("9.9.9"), true);
-    assert.equal(items.isSupported("0.2.14"), false, "0.2.14 predates `switch`");
+    assert.equal(items.isSupported("0.2.99"), false, "0.2.x still has `switch` and no `dir` in `list --json`");
+    assert.equal(items.MINIMUM_ZCLAUDE, "0.3.0");
+    assert.equal(items.isSupported("0.2.14"), false);
     assert.equal(items.isSupported(null), false);
   });
 
@@ -171,50 +263,41 @@ describe("which zclaude it needs", () => {
     assert.match(items.outdatedText("0.2.14"), /zclaude 0\.2\.14 is older than 0\.\d+\.\d+/u);
     assert.match(items.outdatedText(null), /needs zclaude 0\.\d+\.\d+ or newer/u);
   });
-
   it("marks the status bar and the hover rather than showing a wrong account", () => {
-    assert.equal(items.statusBarText({ account: { email: "a@b.com" } }, "0.2.14"), "zc $(warning)");
-    assert.match(items.hoverPanel({ status: null, version: "0.2.14" }), /older than/u);
+    assert.equal(items.statusBarText({ entries: [defaultLogin()], version: "0.2.14" }), "zc $(warning)");
+    assert.match(items.hoverPanel({ version: "0.2.14" }), /older than/u);
     // Without a version the checks stay out of the way, which is what every
     // other caller wants.
-    assert.equal(items.statusBarText({ account: { email: "a@b.com" } }), "zc $(account) a");
+    assert.equal(items.statusBarText({ entries: [defaultLogin()] }), "zc me");
   });
 });
 
 describe("the status bar", () => {
-  // Reported: the item read "$(account) vipinr", which in a row of other
-  // people's icons looks like somebody's username and says nothing about which
-  // extension put it there.
-  it("says whose extension it is before it says whose account", () => {
-    const text = items.statusBarText({ account: { email: "vipinr@gramini.com" } });
+  const entries = [defaultLogin(), entry("work")];
+
+  it("names the pinned profile, behind the name of the extension", () => {
+    assert.equal(items.statusBarText({ entries, pinned: "work" }), "zc work");
+  });
+
+  it("falls back to the default login's account when nothing is pinned", () => {
+    const text = items.statusBarText({ entries, pinned: null });
     assert.ok(text.startsWith("zc "), `"${text}" does not identify itself`);
-    assert.match(text, /vipinr$/u, "the local part of the address still fits");
+    assert.equal(text, "zc me");
   });
 
-  it("falls back to the bare name when nobody is signed in or nothing is known", () => {
-    assert.equal(items.statusBarText(null), "zc");
-    assert.match(items.statusBarText({ account: null }), /^zc\b/u);
+  it("falls back to 'default' when the default login has no address", () => {
+    assert.equal(items.statusBarText({ entries: [defaultLogin({ identity: null })] }), "zc default");
   });
 
-  it("marks a credential it could not read, rather than claiming nobody is signed in", () => {
-    assert.equal(items.statusBarText({ unreadable: "the Keychain is locked" }), "zc $(warning)");
+  it("marks a signed-out default login, an unknown pinned directory and an old zclaude", () => {
+    assert.equal(items.statusBarText({ entries: [defaultLogin({ signedIn: false })] }), "zc $(circle-slash)");
+    assert.equal(items.statusBarText({ entries, pinnedDir: "/elsewhere" }), "zc $(question)");
+    assert.equal(items.statusBarText({ entries, pinned: "work", version: "0.2.14" }), "zc $(warning)");
   });
 
-  it("names the account and marks which profile holds it", () => {
-    const text = items.hoverPanel({
-      status: { account: { email: "a@b.com", organization: "Acme" }, owner: "work" },
-      profiles: [{ name: "work", provider: "anthropic" }],
-      usage: { work: usage(1, 2, [{ name: "Fable", pct: 3 }]) },
-      version: "9.9.9",
-    });
-    assert.match(text, /Signed in as \*\*a@b\.com\*\* · Acme/u);
-    assert.match(text, /codicon-check"><\/span>&nbsp;<b>work<\/b>/u);
-  });
-
-  it("says so plainly when the credential could not be read", () => {
-    const hover = (status) => items.hoverPanel({ status, version: "9.9.9" });
-    assert.match(hover({ unreadable: "the Keychain is locked" }), /could not be read: the Keychain/u);
-    assert.match(hover(null), /Nobody is signed in/u);
+  it("is the bare name when nothing is known", () => {
+    assert.equal(items.statusBarText(), "zc");
+    assert.equal(items.statusBarText({ entries: [] }), "zc");
   });
 });
 
@@ -256,9 +339,11 @@ describe("when a window comes back", () => {
 
   it("draws the bar and the clock in the hover, where both fit", () => {
     const text = items.hoverPanel({
-      status: null,
-      profiles: [{ name: "work", provider: "anthropic" }],
-      usage: { work: { state: "ok", fiveHour: { pct: 78, resetsAt: at(2 * 3_600_000) }, weekly: null, scoped: [] } },
+      entries: [
+        entry("work", {
+          usage: { state: "ok", fiveHour: { pct: 78, resetsAt: at(2 * 3_600_000) }, weekly: null, scoped: [] },
+        }),
+      ],
       version: "9.9.9",
       now: NOW,
     });
@@ -282,157 +367,129 @@ describe("credits", () => {
   });
 });
 
-describe("what can hold the global login", () => {
-  // One predicate for the hover's action, the click list and — as `rotatable`
-  // in the CLI — the scheduler's eligibility. They used to disagree.
-  it("refuses a Z.ai profile, whose login never reaches the credential store", () => {
-    const said = items.rotatable({ provider: "zai" }, { state: "ok" });
+describe("what a workspace can be pointed at", () => {
+  it("refuses a Z.ai profile, whose key would have to be written into settings as text", () => {
+    const said = items.canPin({ provider: "zai" });
     assert.equal(said.ok, false);
     assert.match(said.reason, /endpoint and a key/u);
+    assert.match(items.zaiRefusal("chinese"), /run `zclaude chinese` in a terminal/u);
   });
 
-  it("refuses an account whose login cannot answer", () => {
-    assert.equal(items.rotatable({ provider: "anthropic" }, { state: "dead" }).ok, false);
-    assert.equal(items.rotatable({ provider: "anthropic" }, { state: "unauthorized" }).ok, false);
-  });
-
-  it("allows a healthy Anthropic profile, and one whose numbers merely failed to arrive", () => {
-    assert.equal(items.rotatable({ provider: "anthropic" }, { state: "ok" }).ok, true);
-    // "offline" is a lookup that did not answer, which says nothing about the
-    // login itself.
-    assert.equal(items.rotatable({ provider: "anthropic" }, { state: "offline" }).ok, true);
-    assert.equal(items.rotatable({ provider: "anthropic" }, undefined).ok, true);
+  it("allows an Anthropic profile", () => {
+    assert.equal(items.canPin({ provider: "anthropic" }).ok, true);
   });
 });
 
 describe("the hover panel", () => {
-  const profiles = [
-    { name: "chinese", provider: "zai" },
-    { name: "gramini", provider: "anthropic" },
-    { name: "max", provider: "anthropic" },
-  ];
   const PANEL_NOW = 1_800_000_000_000;
   const window = (pct) => ({ pct, resetsAt: PANEL_NOW + 3_600_000 });
-  const usage = {
-    chinese: { state: "ok", fiveHour: window(21), weekly: window(72), scoped: [] },
-    gramini: { state: "ok", fiveHour: window(66), weekly: window(33), scoped: [{ name: "Fable", ...window(54) }] },
-    max: { state: "ok", fiveHour: window(5), weekly: window(3), scoped: [{ name: "Fable", ...window(4) }] },
-  };
-  const status = { account: { email: "a@b.com", organization: "Acme" }, owner: "gramini" };
+  const entries = [
+    defaultLogin({ usage: { state: "ok", fiveHour: window(40), weekly: window(10), scoped: [] } }),
+    entry("chinese", {
+      provider: "zai",
+      account: null,
+      usage: { state: "ok", fiveHour: window(21), weekly: window(72), scoped: [] },
+    }),
+    entry("gramini", {
+      account: "g@x.com · Gramini",
+      usage: { state: "ok", fiveHour: window(66), weekly: window(33), scoped: [{ name: "Fable", ...window(54) }] },
+    }),
+    entry("max", {
+      usage: { state: "ok", fiveHour: window(5), weekly: window(3), scoped: [{ name: "Fable", ...window(4) }] },
+    }),
+  ];
   const panel = (extra = {}) =>
-    hoverPanel({ status, profiles, usage, busy: {}, version: "9.9.9", now: PANEL_NOW, ...extra });
+    hoverPanel({ entries, pinned: "gramini", busy: {}, version: "9.9.9", now: PANEL_NOW, ...extra });
+  const withUsage = (name, usage) => entries.map((one) => (one.name === name ? { ...one, usage } : one));
 
-  it("puts Auto in the table with the accounts, saying which one it would use", () => {
-    // It is a profile you pick, so it belongs among the profiles rather than in
-    // a setting somewhere else. Having it only in the click list is what made
-    // it look absent: the hover is where the accounts are.
-    const text = panel({ auto: { pick: { profile: "max", reason: "starting on the emptiest account" } } });
-    assert.match(text, /<b>Auto<\/b>/u);
-    assert.match(text, /would use <b>max<\/b> · starting on the emptiest account/u);
-    assert.match(text, /href="command:zclaude\.auto">use<\/a>/u);
+  it("says which account this workspace uses", () => {
+    assert.match(panel(), /This workspace uses \*\*gramini\*\*\./u);
+    assert.match(panel({ pinned: null }), /This workspace uses your default login \(me@example\.com · Acme\)\./u);
+    assert.match(panel({ pinned: null, pinnedDir: "/elsewhere" }), /\/elsewhere, which is not a zclaude profile/u);
+  });
+
+  it("puts the default login first, labelled as such, with its own usage", () => {
+    const text = panel({ pinned: null });
+    const rows = text.split("<tr>").slice(2);
+    assert.match(rows[0], /<b>default login<\/b>/u);
+    assert.match(rows[0], /&nbsp;40%<br><small>1h<\/small>/u);
+    assert.match(rows[0], /codicon-check/u, "it is ticked while nothing is pinned");
+    assert.doesNotMatch(panel().split("<tr>", 3)[2], /codicon-check/u, "and not ticked while a profile is pinned");
+  });
+
+  it("gives the default login no link of its own: Claude Code asks for its sign-in", () => {
+    const out = panel({ entries: [defaultLogin({ signedIn: false, usage: { state: "unauthorized" } })], pinned: null });
+    assert.match(out, /Claude Code asks/u);
+    assert.doesNotMatch(out, /zclaude\.signIn/u);
+  });
+
+  it("offers `use here` on every Anthropic row but the pinned one", () => {
+    const text = panel();
+    assert.match(text, /<a href="command:zclaude\.useHere\?%5B%22max%22%5D">use here<\/a>/u);
+    assert.doesNotMatch(text, /useHere\?%5B%22gramini%22%5D/u, "gramini is the pinned one");
+    assert.doesNotMatch(text, /useHere\?%5B%22chinese%22%5D/u, "a Z.ai login cannot be pinned");
+    assert.match(text, /<td>terminal<br>/u);
+  });
+
+  it("marks the pinned row `in use here` with a `use default` link", () => {
+    const text = panel();
+    assert.match(text, /codicon codicon-check"><\/span>&nbsp;<b>gramini<\/b>/u);
+    assert.match(text, /<td>in use here<br><small><a href="command:zclaude\.useDefault">use default<\/a><\/small>/u);
+    assert.doesNotMatch(panel({ pinned: null }), /zclaude\.useDefault/u);
+  });
+
+  it("offers a sign-in on a broken profile login, ahead of `use here`", () => {
+    const text = panel({ entries: withUsage("max", { state: "dead", fiveHour: null, weekly: null, scoped: [] }) });
+    assert.match(text, /login expired/u);
+    assert.match(text, /href="command:zclaude\.signIn\?%5B%22max%22%5D">sign in<\/a>/u);
+    assert.doesNotMatch(text, /useHere\?%5B%22max%22%5D/u);
+  });
+
+  it("still offers `use here` to an account whose numbers merely failed to arrive", () => {
+    const text = panel({ entries: withUsage("max", { state: "offline", fiveHour: null, weekly: null, scoped: [] }) });
+    assert.match(text, /useHere\?%5B%22max%22%5D/u);
+    assert.doesNotMatch(text, /zclaude\.signIn/u);
   });
 
   // One address can hold a company seat and a personal subscription, which are
-  // two accounts with two quotas. Two profiles signed in to the *same* one are
-  // not: every number matches, and matching numbers with nothing said about
-  // them read as a fault in the numbers.
+  // two accounts with two quotas. Two profiles signed in to the same one report
+  // one quota, and matching numbers with nothing said about them read as a fault.
   it("says when two profiles are one account, once per pair", () => {
     const twinned = [
-      { name: "gramini", provider: "anthropic" },
-      { name: "hoomanely", provider: "anthropic", sameAccountAs: ["max"] },
-      { name: "max", provider: "anthropic", sameAccountAs: ["hoomanely"] },
+      defaultLogin(),
+      entry("gramini"),
+      entry("hoomanely", { sameAccountAs: ["max"] }),
+      entry("max", { sameAccountAs: ["hoomanely"] }),
     ];
-    const text = panel({ profiles: twinned });
+    const text = panel({ entries: twinned });
     assert.match(text, /hoomanely and max are one account, so those rows report one quota/u);
-    assert.equal(text.match(/are one account/gu).length, 1, "one line for the pair, not one per row");
-    // The organisation is identical on both, so the cell that normally tells
-    // two profiles apart has to say something else.
+    assert.equal(text.match(/are one account/gu).length, 1);
     assert.match(text, /same as max/u);
     assert.match(text, /same as hoomanely/u);
   });
 
   it("says when a profile is holding an account it is not for", () => {
     const text = panel({
-      profiles: [
-        {
-          name: "max",
-          provider: "anthropic",
-          binding: { state: "drifted", boundTo: "me@x.y · personal", signedInAs: "me@x.y · Acme" },
-        },
+      entries: [
+        defaultLogin(),
+        entry("max", { binding: { state: "drifted", boundTo: "me@x.y · personal", signedInAs: "me@x.y · Acme" } }),
       ],
     });
     assert.match(text, /max is for me@x\.y · personal but is signed in as me@x\.y · Acme/u);
-    assert.match(text, /wrong account/u, "the cell that normally carries the organisation says so too");
+    assert.match(text, /wrong account/u);
   });
 
-  it("keeps the organisation under the name when the accounts are genuinely different", () => {
-    const text = panel({
-      profiles: [{ name: "max", provider: "anthropic", account: "a@b.com · Acme", sameAccountAs: [] }],
-    });
-    assert.match(text, /Acme/u);
+  it("keeps the organisation under the name when the accounts are different", () => {
+    const text = panel({ entries: [entry("max", { account: "a@b.com · Acme" })] });
+    assert.match(text, /<b>max<\/b><br><small>Acme<\/small>/u);
+    assert.doesNotMatch(text, /<small>a@b\.com · Acme<\/small>/u);
     assert.doesNotMatch(text, /are one account/u);
   });
 
-  it("does not offer Auto as an action when it would pick the account already in use", () => {
-    // A link that changes nothing is worse than no link.
-    const text = panel({ auto: { pick: { profile: "gramini", reason: "starting on the emptiest account" } } });
-    assert.match(text, /would use <b>gramini<\/b>/u);
-    assert.doesNotMatch(text, /command:zclaude\.auto/u);
-  });
-
-  it("says so plainly when nothing can take new work", () => {
-    const text = panel({ auto: { pick: null } });
-    assert.match(text, /no account can take new work right now/u);
-  });
-
-  it("says what the watcher is doing, and never offers to start it", () => {
-    // Starting it for real means starting a session, which needs a terminal. A
-    // button that cannot do what it says is worse than no button.
-    const off = panel({ auto: { running: false, decision: { action: "switch", target: "max" } } });
-    assert.match(off, /Auto rotation is off\./u);
-    assert.match(off, /It would move to max\./u);
-    assert.doesNotMatch(off, /command:zclaude\.autoStart/u);
-
-    const watching = panel({ auto: { running: true, rotating: false, daemon: { leases: [{ kind: "vscode" }] } } });
-    assert.match(watching, /Auto: watching only/u);
-    assert.match(watching, /held by vscode/u);
-
-    const going = panel({ auto: { running: true, rotating: true, daemon: { leases: [{ kind: "session" }] } } });
-    assert.match(going, /Auto: rotating/u);
-
-    assert.doesNotMatch(panel(), /Auto/u, "and nothing at all when zclaude is too old to answer");
-  });
-
-  it("offers a sign-in on a broken login, ahead of a switch it could not honour", () => {
-    // Switching to an account whose token the server has rejected would put a
-    // login in the slot that cannot answer. And the row would otherwise read
-    // "login expired" with no way out of the editor at all.
-    const broken = { ...usage, max: { state: "dead", fiveHour: null, weekly: null, scoped: [] } };
-    const text = panel({ usage: broken });
-    assert.match(text, /login expired/u);
-    assert.match(text, /href="command:zclaude\.signIn\?%5B%22max%22%5D">sign in<\/a>/u);
-    assert.doesNotMatch(text, /zclaude\.switchTo\?%5B%22max%22%5D/u, "no switch offered to an account that is out");
-  });
-
-  it("still offers a switch to an account whose numbers merely failed to arrive", () => {
-    // "offline" is a lookup that did not answer, which a sign-in does not fix.
-    const offline = { ...usage, max: { state: "offline", fiveHour: null, weekly: null, scoped: [] } };
-    const text = panel({ usage: offline });
-    assert.match(text, /zclaude\.switchTo\?%5B%22max%22%5D/u);
-    assert.doesNotMatch(text, /zclaude\.signIn/u);
-  });
-
-  it("lays the accounts out as a table, which is what a hover can render", () => {
+  it("lays the accounts out as a table with a bar and a reset in every window", () => {
     const text = panel();
     assert.match(text, /<table>/u);
     for (const label of ["5 hours", "week", "Fable"]) assert.match(text, new RegExp(`<th>${label}`, "u"));
-  });
-
-  it("gives every window a bar and a reset, and a missing one a dash", () => {
-    const text = panel();
-    // Two lines in every cell, and exactly two: cells of different heights
-    // settle at different baselines, and a hover cell cannot be told how to
-    // align. The clock is the second line, in <small>.
     assert.match(text, /&nbsp;66%<br><small>1h<\/small>/u);
     const cells = [...text.matchAll(/<td[^>]*>(.*?)<\/td>/gu)].map((match) => match[1]);
     assert.ok(
@@ -440,67 +497,40 @@ describe("the hover panel", () => {
       "every cell is two lines, or the rows do not line up",
     );
     assert.match(text, /<td>–<br>/u, "chinese has no Fable window");
-  });
-
-  it("puts the organisation under the name, which is what tells two apart", () => {
-    const text = panel({
-      profiles: [
-        { name: "work", provider: "anthropic", account: "a@b.com · Acme" },
-        { name: "mine", provider: "anthropic", account: "a@b.com · personal" },
-      ],
-      usage: {},
-    });
-    assert.match(text, /<b>work<\/b><br><small>Acme<\/small>/u);
-    assert.match(text, /<b>mine<\/b><br><small>personal<\/small>/u);
-    // The full address is named above the table; repeating it on every row
-    // would make the first column wider than the numbers.
-    assert.doesNotMatch(text, /<small>a@b\.com · Acme<\/small>/u);
-  });
-
-  it("does not let a clock break across lines", () => {
-    const text = panel();
     assert.doesNotMatch(text, /<small>\d+[a-z] \d+[a-z]<\/small>/u, "a plain space there would wrap");
   });
 
-  it("offers switch as a command link, on the accounts that can take one", () => {
-    const text = panel();
-    assert.match(text, /<a href="command:zclaude\.switchTo\?%5B%22max%22%5D">switch<\/a>/u);
-    assert.doesNotMatch(text, /switchTo\?%5B%22gramini%22%5D/u, "gramini is already in use");
-    assert.doesNotMatch(text, /switchTo\?%5B%22chinese%22%5D/u, "a Z.ai login cannot be switched to");
-    assert.match(text, /<td>terminal<br>/u);
-  });
-
-  it("marks the account in the global slot", () => {
-    assert.match(panel(), /codicon codicon-check"><\/span>&nbsp;<b>gramini<\/b>/u);
-  });
-
-  it("counts sessions in their own column", () => {
+  it("counts sessions in their own column, for the default login too", () => {
     assert.match(panel({ busy: { max: { total: 2, working: 1 } } }), /<td>2 active<br>/u);
+    assert.match(panel({ busy: { claude: { total: 1, working: 0 } } }), /<td>1 open<br>/u);
   });
 
   it("says why a row has no numbers instead of drawing an empty bar", () => {
-    const text = panel({ usage: { ...usage, gramini: { state: "unauthorized" } } });
-    assert.match(text, /sign in to see usage/u);
+    assert.match(panel({ entries: withUsage("gramini", { state: "unauthorized" }) }), /sign in to see usage/u);
   });
 
-  it("carries the other four commands as links", () => {
+  it("carries refresh, add and remove as links, and no switching or restoring", () => {
     const text = panel();
-    for (const command of ["refresh", "add", "remove", "restore"]) {
+    for (const command of ["refresh", "add", "remove"])
       assert.match(text, new RegExp(`command:zclaude\\.${command}`, "u"));
-    }
+    assert.doesNotMatch(text, /switch|restore|[Aa]uto/u);
   });
 
   it("drops the table entirely when zclaude is too old to fill it", () => {
-    const text = hoverPanel({ status, profiles, usage, version: "0.0.1" });
+    const text = hoverPanel({ entries, version: "0.0.1" });
     assert.doesNotMatch(text, /<table>/u);
     assert.match(text, /older than/u);
+  });
+
+  it("says why when the list could not be read at all", () => {
+    assert.match(hoverPanel({ entries: [], error: "exit 2", version: "9.9.9" }), /could not be read: exit 2/u);
   });
 
   // An account name is an email address and an organisation: somebody else's
   // text, arriving over the network, going into a document.
   it("escapes what it is given rather than trusting it", () => {
     assert.equal(items.escapeHtml('<img src=x onerror="go()">'), "&lt;img src=x onerror=&quot;go()&quot;&gt;");
-    const text = panel({ profiles: [{ name: "<script>evil</script>", provider: "anthropic" }], usage: {} });
+    const text = panel({ entries: [entry("<script>evil</script>")], pinned: null });
     assert.doesNotMatch(text, /<script>evil/u);
     assert.match(text, /&lt;script&gt;evil/u);
   });

@@ -12,14 +12,13 @@ import { describe, it } from "node:test";
 import { buildPlainEnv, buildProfileEnv, buildZaiEnv } from "../src/claude.js";
 import { COMMAND_NAMES, HELP } from "../src/cli.js";
 import { PROFILE_SUBCOMMANDS } from "../src/profile-commands.js";
-import { AUTO_SUBCOMMANDS } from "../src/auto-commands.js";
 import { RENEW_SUBCOMMANDS, selfBinary } from "../src/renew-commands.js";
 import { ROUTER_SUBCOMMANDS } from "../src/router-commands.js";
-import { SWITCH_SUBCOMMANDS } from "../src/swap-commands.js";
 import { VSCODE_SUBCOMMANDS } from "../src/vscode-commands.js";
 import { EDITORS, EXTENSION_ID, packagedVersion, vsixPath } from "../src/vscode/index.js";
 import { vsixContents } from "../scripts/build-extension.js";
 import { CLAUDE_COMMANDS } from "../src/profiles/paths.js";
+import { BUILTIN_PROFILES } from "../src/profiles.js";
 import { CALLBACK_SCHEME, CONSOLE_KEYS_URL, DEFAULT_MODELS, MODEL_CONTEXT_WINDOWS, zaiConfig } from "../src/config.js";
 import { ANTHROPIC_MODELS_URL, DEFAULT_TTL_MS as CATALOGUE_TTL_MS, PROVIDERS } from "../src/router/catalogue.js";
 import { EXIT } from "../src/errors.js";
@@ -118,14 +117,14 @@ describe("installer contract", () => {
 
 // The files allowed to write Claude Code's own state, and the exact line each
 // one may name a Claude path on. This list is the whole permission: everything
-// else under src/ may only read. `switch` is the reason it is not empty — it
-// moves the login the user asked it to move — and the behavioural proof that it
-// touches nothing else lives in test/swap.test.js, which hashes ~/.claude and
-// deep-compares every other key of the config file.
+// else under src/ may only read. identity.js is on it for one write: putting a
+// profile's own previous identity back into that profile's config file when a
+// sign-in landed on the wrong account (binding.test.js). The default login's
+// `~/.claude.json` is never written by anything.
 const WRITE_ALLOWED = new Map([
   // The basename it writes, and the comment lines that explain which file that
   // is. Code that named any other Claude path would not match.
-  ["swap/identity.js", /^(const CONFIG_BASENAME = "\.claude\.json";| \* .*~\/\.claude\.json[^"]*)$/u],
+  ["credentials/identity.js", /^(const CONFIG_BASENAME = "\.claude\.json";|(\/\/| \*) .*~\/\.claude\.json[^"]*)$/u],
 ]);
 
 describe("claude config boundary", () => {
@@ -134,12 +133,12 @@ describe("claude config boundary", () => {
       // [...map.keys()] rather than .keys().toArray(): Iterator helpers are
       // Node 22, and the test matrix still covers Node 20.
       [...WRITE_ALLOWED.keys()],
-      ["swap/identity.js"],
-      "adding a writer here is a deliberate act; say why in the commit and prove it in test/swap.test.js",
+      ["credentials/identity.js"],
+      "adding a writer here is a deliberate act; say why in the commit and prove it in a test",
     );
   });
 
-  it("source never writes to Claude Code's own files, apart from the swap; the rest are reads", async () => {
+  it("source never writes to Claude Code's own files, apart from a profile's identity rollback", async () => {
     const dir = join(root, "src");
     const files = (await readdir(dir, { recursive: true })).filter((name) => name.endsWith(".js"));
     const writers =
@@ -283,30 +282,11 @@ describe("documentation contract", () => {
     }
   });
 
-  it("every switch subcommand is listed in --help and the README", async () => {
-    const readme = await readFile(join(root, "README.md"), "utf8");
-    for (const sub of SWITCH_SUBCOMMANDS) {
-      // Two spellings by design: `switch --status` reads better as a flag,
-      // `switch capture` as a verb. Either one counts as documented.
-      const shown = (text) => text.includes(`switch ${sub}`) || text.includes(`switch --${sub}`);
-      assert.ok(shown(HELP), `switch ${sub} missing from --help`);
-      assert.ok(shown(readme), `switch ${sub} missing from README`);
-    }
-  });
-
   it("every renew subcommand is listed in --help and the README", async () => {
     const readme = await readFile(join(root, "README.md"), "utf8");
     for (const sub of RENEW_SUBCOMMANDS) {
       assert.ok(HELP.includes(`renew ${sub}`), `renew ${sub} missing from --help`);
       assert.ok(readme.includes(`renew ${sub}`), `renew ${sub} missing from README`);
-    }
-  });
-
-  it("every auto subcommand is listed in --help and the README", async () => {
-    const readme = await readFile(join(root, "README.md"), "utf8");
-    for (const sub of AUTO_SUBCOMMANDS) {
-      assert.ok(HELP.includes(`auto ${sub}`), `auto ${sub} missing from --help`);
-      assert.ok(readme.includes(`auto ${sub}`), `auto ${sub} missing from README`);
     }
   });
 
@@ -388,10 +368,12 @@ describe("documentation contract", () => {
 
   it("every profile subcommand is listed in --help and the README", async () => {
     const readme = await readFile(join(root, "README.md"), "utf8");
+    // add, list, remove and rename are shown in their short form.
+    const short = new Set(["add", "list", "remove", "rename"]);
     for (const sub of PROFILE_SUBCOMMANDS) {
-      if (sub === "ls" || sub === "rm") continue; // aliases of list and remove
-      assert.ok(HELP.includes(`profile ${sub}`), `profile ${sub} missing from --help`);
-      assert.ok(readme.includes(`profile ${sub}`), `profile ${sub} missing from README`);
+      const shown = (text) => text.includes(`profile ${sub}`) || (short.has(sub) && text.includes(`zclaude ${sub}`));
+      assert.ok(shown(HELP), `profile ${sub} missing from --help`);
+      assert.ok(shown(readme), `profile ${sub} missing from README`);
     }
   });
 
@@ -414,7 +396,9 @@ describe("documentation contract", () => {
     // start one, and claude's own commands, because those pass through. A
     // word that is none of the three is an invented command and fails.
     const examples = ["work", "company", "client", "personal", "glm", "glm-work", "glm2"];
-    const known = new Set([...COMMAND_NAMES, ...PROFILE_SUBCOMMANDS, ...CLAUDE_COMMANDS, ...examples]);
+    // The two built-in profiles are launched by name too.
+    const builtins = BUILTIN_PROFILES.map((profile) => profile.id);
+    const known = new Set([...COMMAND_NAMES, ...PROFILE_SUBCOMMANDS, ...CLAUDE_COMMANDS, ...builtins, ...examples]);
     let checked = 0;
     for (const line of lines) {
       for (const [, sub] of line.matchAll(/\bzclaude profile (?! )([a-z][a-z-]+)/gu)) {

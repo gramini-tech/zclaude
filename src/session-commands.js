@@ -6,9 +6,7 @@
 // already there and one of them has been asleep since lunch.
 
 import { EXIT } from "./errors.js";
-import { accountLabel } from "./profiles/probe.js";
-import { byProfile, liveSessions, untrackedSessions } from "./sessions/index.js";
-import { swapStatus } from "./swap/index.js";
+import { allSessions, byProfile } from "./sessions/index.js";
 import { elapsed } from "./usage/when.js";
 import { info, paint } from "./ui/log.js";
 
@@ -19,29 +17,11 @@ const STATE_TEXT = Object.freeze({
 });
 
 /**
- * Everything running, ours and otherwise.
- * @param {{env?: NodeJS.ProcessEnv, now?: number, security?: object, psImpl?: (args: string[]) => Promise<string>}} [options]
- */
-export async function collectSessions({ env = process.env, now = Date.now(), security, psImpl } = {}) {
-  const ours = await liveSessions({ env, now });
-  // Anything zclaude did not start is on the global login, so who holds that
-  // decides which account those sessions are spending.
-  const status = await swapStatus({ env, security }).catch(() => null);
-  const others = await untrackedSessions({
-    ours,
-    owner: status?.owner ?? null,
-    account: accountLabel(status?.account) ?? null,
-    psImpl,
-  });
-  return [...ours, ...others];
-}
-
-/**
  * @param {{options: object, env: NodeJS.ProcessEnv}} context
- * @param {{now?: number, security?: object, psImpl?: (args: string[]) => Promise<string>}} [deps]
+ * @param {{now?: number, psImpl?: (args: string[]) => Promise<string>, dirOf?: (pid: number, known: string[]) => Promise<string | null>}} [deps]
  */
-export async function cmdSessions({ options, env }, { now = Date.now(), security, psImpl } = {}) {
-  const sessions = await collectSessions({ env, now, security, psImpl });
+export async function cmdSessions({ options, env }, { now = Date.now(), psImpl, dirOf } = {}) {
+  const sessions = await allSessions({ env, now, psImpl, dirOf });
   if (options.json) {
     process.stdout.write(`${JSON.stringify({ sessions, byProfile: [...byProfile(sessions)] }, null, 2)}\n`);
     return EXIT.OK;

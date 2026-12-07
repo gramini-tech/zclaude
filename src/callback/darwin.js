@@ -182,7 +182,7 @@ async function unregisterApp(runner, appPath) {
 
 /**
  * Clean up after a previous login that did not finish. Throws when another
- * zclaude login is still alive and waiting.
+ * Z.ai sign-in is still alive and waiting.
  */
 export async function recoverStaleHandler({ env = process.env, home = homedir(), runner = defaultRunner } = {}) {
   const path = journalPath(env);
@@ -192,7 +192,7 @@ export async function recoverStaleHandler({ env = process.env, home = homedir(),
     return;
   }
   if (record.pid !== process.pid && processAlive(record.pid)) {
-    throw new ZclaudeError(`Another zclaude login (pid ${record.pid}) is already waiting for the browser.`, {
+    throw new ZclaudeError(`Another Z.ai sign-in (pid ${record.pid}) is already waiting for the browser.`, {
       hint: "Finish or cancel that login first.",
     });
   }

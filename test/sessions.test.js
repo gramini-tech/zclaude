@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { activityState, IDLE_AFTER_MS, lastActivity, projectSlug } from "../src/sessions/activity.js";
-import { claudeProcesses, pidExists, startToken, stillRunning } from "../src/sessions/liveness.js";
+import { claudeProcesses, pidExists, processConfigDir, startToken, stillRunning } from "../src/sessions/liveness.js";
 import { busyMarker, byProfile, liveSessions, untrackedSessions } from "../src/sessions/index.js";
 import { forgetSession, readSessions, recordSession, sessionsDir } from "../src/sessions/store.js";
 import { tempHome } from "./helpers.js";
@@ -252,15 +252,56 @@ describe("what is live", () => {
     }
   });
 
-  it("puts everything it did not start on the account holding the global login", async () => {
-    const ours = [{ pid: process.pid }];
-    const others = await untrackedSessions({ ours, owner: "gramini", account: "me@x.y" });
-    assert.ok(others.every((session) => session.profile === "gramini"));
+  it("attributes what it did not start by the config directory each process has", async () => {
+    const psImpl = async () =>
+      ["101 claude", "102 /usr/local/bin/claude --resume x", "103 claude", "104 claude"].join("\n");
+    const dirs = { 101: "", 102: "/p/work/home", 103: null, 104: "/somewhere/else" };
+    const others = await untrackedSessions({
+      ours: [{ pid: process.pid }],
+      profiles: [{ name: "work", dir: "/p/work/home" }],
+      psImpl,
+      dirOf: async (pid) => dirs[pid],
+    });
+    const byPid = Object.fromEntries(others.map((session) => [session.pid, session.profile]));
+    assert.deepEqual(byPid, { 101: "claude", 102: "work", 103: null, 104: null });
     assert.ok(others.every((session) => session.tracked === false && session.state === "unknown"));
-    assert.ok(
-      others.every((session) => session.pid !== process.pid),
-      "our own process is not somebody else's session",
-    );
+  });
+
+  it("never counts its own process as somebody else's session", async () => {
+    const others = await untrackedSessions({
+      ours: [],
+      psImpl: async () => `${process.pid} claude\n`,
+      dirOf: async () => "",
+    });
+    assert.deepEqual(others, []);
+  });
+});
+
+describe("reading which login a process is on", () => {
+  it("finds a profile directory in the environment ps shows on macOS, spaces and all", async () => {
+    const dir = "/Users/me/My Profiles/work/home";
+    const psImpl = async () => `claude --resume x PATH=/bin CLAUDE_CONFIG_DIR=${dir} TERM=xterm\n`;
+    assert.equal(await processConfigDir(42, { known: [dir], platform: "darwin", psImpl }), dir);
+  });
+
+  it("reads no variable as the default login, and an unreadable process as unknown", async () => {
+    assert.equal(await processConfigDir(42, { platform: "darwin", psImpl: async () => "claude PATH=/bin\n" }), "");
+    assert.equal(await processConfigDir(42, { platform: "darwin", psImpl: async () => "" }), null);
+    assert.equal(await processConfigDir(-1, { platform: "darwin", psImpl: async () => "x" }), null);
+    assert.equal(await processConfigDir(42, { platform: "win32" }), null);
+  });
+
+  it("reads /proc/<pid>/environ on Linux", async () => {
+    const readImpl = async (path) => {
+      assert.equal(path, "/proc/42/environ");
+      return "PATH=/bin\0CLAUDE_CONFIG_DIR=/p/work/home\0TERM=x\0";
+    };
+    assert.equal(await processConfigDir(42, { platform: "linux", readImpl }), "/p/work/home");
+    assert.equal(await processConfigDir(42, { platform: "linux", readImpl: async () => "PATH=/bin\0" }), "");
+    const denied = async () => {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    };
+    assert.equal(await processConfigDir(42, { platform: "linux", readImpl: denied }), null);
   });
 });
 

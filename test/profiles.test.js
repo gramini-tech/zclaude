@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { BUILTIN_PROFILES, findProfile, getProfile, listProfiles, takeProfileArgument } from "../src/profiles.js";
+import { putRegistered } from "../src/profiles/registry.js";
 import { isolatedEnv, tempHome } from "./helpers.js";
 
 describe("profiles", () => {
@@ -12,48 +13,47 @@ describe("profiles", () => {
   before(async () => {
     home = await tempHome();
     env = isolatedEnv(home.dir);
-    const dir = join(env.ZCLAUDE_HOME, "profiles");
-    await mkdir(dir, { recursive: true });
-    await writeFile(
-      join(dir, "work.env"),
-      "# name: Work MCP\n# description: adds MCP env\nMY_MCP_TOKEN=abc\nZCLAUDE_ZAI=1\n",
-    );
-    await writeFile(join(dir, "plain.env"), "FOO=bar\n");
-    await writeFile(join(dir, "zai.env"), "FOO=reserved\n");
-    await writeFile(join(dir, "bad name.env"), "FOO=x\n");
-    await writeFile(join(dir, "notes.txt"), "ignored\n");
+    await putRegistered({ name: "work", provider: "anthropic", dir: join(home.dir, "p", "work", "home") }, env);
+    await putRegistered({ name: "glm", provider: "zai", dir: join(home.dir, "p", "glm", "home") }, env);
+    // A file the old environment-only profiles used. It is not a profile.
+    await mkdir(join(env.ZCLAUDE_HOME, "profiles"), { recursive: true });
+    await writeFile(join(env.ZCLAUDE_HOME, "profiles", "plain.env"), "FOO=bar\n");
   });
   after(() => home.cleanup());
 
-  it("lists built-ins first, then valid user profiles", async () => {
+  it("lists the two built-ins first, then every registered profile and nothing else", async () => {
     const profiles = await listProfiles(env);
     assert.deepEqual(
-      profiles.slice(0, BUILTIN_PROFILES.length).map((p) => p.id),
+      profiles.map((p) => p.id),
+      ["auto", "claude", "glm", "work"],
+    );
+    const glm = profiles.find((p) => p.id === "glm");
+    assert.equal(glm.zai, true);
+    assert.equal(glm.description, "Z.ai GLM Coding Plan");
+    const work = profiles.find((p) => p.id === "work");
+    assert.equal(work.zai, false);
+    assert.equal(work.configDir, join(home.dir, "p", "work", "home"));
+  });
+
+  it("returns the built-ins when nothing is registered", async () => {
+    const profiles = await listProfiles(isolatedEnv(join(home.dir, "nothing")));
+    assert.deepEqual(
+      profiles.map((p) => p.id),
       BUILTIN_PROFILES.map((p) => p.id),
     );
-    assert.deepEqual(
-      profiles.slice(BUILTIN_PROFILES.length).map((p) => p.id),
-      ["plain", "work"],
+    assert.ok(
+      profiles.some((profile) => profile.meta),
+      "Auto is always offered",
     );
-    const work = profiles.find((p) => p.id === "work");
-    assert.equal(work.label, "Work MCP");
-    assert.equal(work.description, "adds MCP env");
-    assert.equal(work.zai, true);
-    assert.deepEqual(work.env, { MY_MCP_TOKEN: "abc" });
-    const plain = profiles.find((p) => p.id === "plain");
-    assert.equal(plain.zai, false);
-    assert.equal(plain.label, "plain");
+    assert.ok(
+      profiles.every((profile) => !profile.zai),
+      "there is no built-in Z.ai entry",
+    );
   });
-  it("returns built-ins when the directory is missing", async () => {
-    const profiles = await listProfiles(isolatedEnv(join(home.dir, "nothing")));
-    assert.equal(profiles.length, BUILTIN_PROFILES.length);
-    assert.ok(profiles.some((profile) => profile.zai));
-    // Auto stands for an account chosen at launch rather than a fixed one, so
-    // it is always offered: there is nothing about it that can be missing.
-    assert.ok(profiles.some((profile) => profile.meta));
-  });
+
   it("getProfile finds by id", async () => {
-    assert.equal((await getProfile("zai", env)).builtin, true);
+    assert.equal((await getProfile("claude", env)).builtin, true);
+    assert.equal((await getProfile("glm", env)).builtin, false);
     assert.equal(await getProfile("missing", env), null);
   });
 });

@@ -50,7 +50,7 @@ function translateFailure(error, controller, timeoutMs) {
   if (error instanceof CallbackTimeout) {
     return authError(
       `Timed out after ${Math.round(timeoutMs / 1000)}s waiting for the browser to finish signing in.`,
-      "Run `zclaude login` again, or set ZCLAUDE_LOGIN_TIMEOUT to wait longer.",
+      "Run `zclaude profile login` again, or set ZCLAUDE_LOGIN_TIMEOUT to wait longer.",
     );
   }
   if (controller.signal.aborted && controller.signal.reason instanceof InterruptedError)
@@ -97,7 +97,7 @@ export async function receiveCallback({
   if (!native && !pasteAvailable) {
     throw usageError(
       "No way to receive the authorization code: not running in an interactive terminal.",
-      "Run `zclaude login` from a terminal, or set ZAI_API_KEY for non-interactive use.",
+      "Sign in from a terminal, or pass the key in ZAI_API_KEY where there is none.",
     );
   }
 

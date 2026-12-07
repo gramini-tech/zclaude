@@ -93,6 +93,10 @@ describe("end to end", () => {
       ZC_CAPTURE: captureFile,
       NO_COLOR: "1",
     };
+    // A Z.ai profile, added the way a script would: the key arrives once in
+    // ZAI_API_KEY, is checked against Z.ai, and is stored under the profile.
+    const added = await run(["add", "zai", "--provider", "zai", "--share", "none"], { ...env, ZAI_API_KEY: GOOD_KEY });
+    assert.equal(added.code, 0, added.stderr);
   });
   after(async () => {
     zai.server.close();
@@ -104,7 +108,6 @@ describe("end to end", () => {
   it("launches claude on Z.ai with the documented environment and passes arguments through", async () => {
     const result = await run(["--profile", "zai", "-p", "hello world"], {
       ...env,
-      ZAI_API_KEY: GOOD_KEY,
       ANTHROPIC_API_KEY: "sk-ant-should-vanish",
     });
     assert.equal(result.code, 0, result.stderr);
@@ -123,14 +126,13 @@ describe("end to end", () => {
   it("writes a redacted run log that a post-mortem can read back", async () => {
     const result = await run(["--profile", "zai", "-p", "logged"], {
       ...env,
-      ZAI_API_KEY: GOOD_KEY,
       ZCLAUDE_LOG_LEVEL: "trace",
     });
     assert.equal(result.code, 0, result.stderr);
     const shown = await run(["log"], env);
     assert.equal(shown.code, 0, shown.stderr);
     assert.match(shown.stdout, /run started/u);
-    assert.match(shown.stdout, /credential resolved.*"source":"env"/u);
+    assert.match(shown.stdout, /credential resolved.*"source":"file"/u);
     assert.match(shown.stdout, /spawning claude/u);
     assert.match(shown.stdout, /claude exited.*"code":0/u);
     assert.match(shown.stdout, /http +response.*"status":200/u);
@@ -145,14 +147,13 @@ describe("end to end", () => {
     );
     const pathOnly = await run(["log", "--path"], env);
     assert.match(pathOnly.stdout.trim(), /zclaude-\d{8}-\d{6}-\d{3}-\d+\.log$/u);
-    const failed = await run(["--profile", "zai"], { ...env, ZAI_API_KEY: "0123456789abcdef0123.badbadbadbadbadbad" });
+    const failed = await run(["--profile", "nope"], env);
     assert.match(failed.stderr, /Run log: .*zclaude-.*\.log/u);
-    const quiet = await run(["--profile", "zai", "--quiet"], { ...env, ZAI_API_KEY: GOOD_KEY });
+    const quiet = await run(["--profile", "zai", "--quiet"], env);
     assert.equal(quiet.code, 0);
     assert.doesNotMatch(quiet.stderr, /Launching claude/u);
     const none = await run(["--profile", "zai", "--no-log"], {
       ...env,
-      ZAI_API_KEY: GOOD_KEY,
       ZCLAUDE_LOG_DIR: join(home.dir, "nologs"),
     });
     assert.equal(none.code, 0);
@@ -160,7 +161,9 @@ describe("end to end", () => {
   });
 
   it("never modifies Claude Code's own config files; everything reaches claude through the environment", async () => {
-    const claudeDir = join(home.dir, ".claude");
+    // The Z.ai profile's own config directory is where its user-tier settings
+    // live, so that is where a conflicting env block has to be to apply.
+    const claudeDir = join(env.ZCLAUDE_HOME, "profiles", "zai", "home");
     await mkdir(claudeDir, { recursive: true });
     const settings = join(claudeDir, "settings.json");
     const legacy = join(home.dir, ".claude.json");
@@ -173,14 +176,13 @@ describe("end to end", () => {
     await writeFile(settings, settingsText);
     await writeFile(legacy, legacyText);
     const before = listing(await readdir(claudeDir));
-    const refused = await run(["--profile", "zai", "-p", "untouched"], { ...env, ZAI_API_KEY: GOOD_KEY });
+    const refused = await run(["--profile", "zai", "-p", "untouched"], env);
     assert.equal(refused.code, 2, "a conflicting env block stops a non-interactive launch");
     assert.match(refused.stderr, /ANTHROPIC_BASE_URL: settings\.json has https:\/\/elsewhere\.example/u);
     assert.match(refused.stderr, /never edits Claude Code's files/u);
     assert.doesNotMatch(refused.stderr, /CLAUDE_CODE_SUBAGENT_MODEL/u, "the sonnet alias is not a conflict");
     const result = await run(["--profile", "zai", "-p", "untouched"], {
       ...env,
-      ZAI_API_KEY: GOOD_KEY,
       ZCLAUDE_ALLOW_SETTINGS_OVERRIDE: "1",
     });
     assert.equal(result.code, 0, result.stderr);
@@ -196,14 +198,14 @@ describe("end to end", () => {
         env: { ANTHROPIC_BASE_URL: `${zai.base}/api/anthropic`, CLAUDE_CODE_SUBAGENT_MODEL: "sonnet" },
       }),
     );
-    const matching = await run(["--profile", "zai", "-p", "same"], { ...env, ZAI_API_KEY: GOOD_KEY });
+    const matching = await run(["--profile", "zai", "-p", "same"], env);
     assert.equal(matching.code, 0, "identical values and aliases are not conflicts");
-    await rm(claudeDir, { recursive: true, force: true });
+    await rm(settings, { force: true });
     await rm(legacy, { force: true });
   });
 
   it("propagates claude's exit code", async () => {
-    const result = await run(["--profile", "zai"], { ...env, ZAI_API_KEY: GOOD_KEY, ZC_EXIT: "7" });
+    const result = await run(["--profile", "zai"], { ...env, ZC_EXIT: "7" });
     assert.equal(result.code, 7);
   });
 
@@ -233,7 +235,7 @@ describe("end to end", () => {
       join(env.ZCLAUDE_HOME, "settings"),
       "ZCLAUDE_MODEL=glm-5.3\nZCLAUDE_FAST_MODEL=glm-5.3-flash\nMY_EXTRA=from-user\nONLY_USER=1\n",
     );
-    const result = await run([], { ...env, ZAI_API_KEY: GOOD_KEY }, { cwd });
+    const result = await run([], env, { cwd });
     assert.equal(result.code, 0, result.stderr);
     const got = await capture();
     assert.equal(got.env.ANTHROPIC_MODEL, "glm-5.2[1m]");
@@ -253,18 +255,23 @@ describe("end to end", () => {
     assert.match(flag.stderr, /Unknown profile "their-profile"/u, "an explicit flag is still an error");
   });
 
-  it("exits 5 when ZAI_API_KEY is rejected and never launches claude", async () => {
+  it("exits 5 when the key for a new Z.ai profile is rejected, and keeps no half-made profile", async () => {
     await writeFile(captureFile, "{}");
-    const result = await run(["--profile", "zai"], { ...env, ZAI_API_KEY: "0123456789abcdef0123.badbadbadbadbadbad" });
-    assert.equal(result.code, 5);
+    const result = await run(["add", "bad", "--provider", "zai"], {
+      ...env,
+      ZAI_API_KEY: "0123456789abcdef0123.badbadbadbadbadbad",
+    });
+    assert.equal(result.code, 5, result.stderr);
     assert.match(result.stderr, /rejected ZAI_API_KEY \(HTTP 401: bad key\)/u);
+    assert.match(result.stderr, /Removed the unfinished profile "bad"/u);
+    const names = JSON.parse((await run(["list", "--json"], env)).stdout).map((row) => row.name);
+    assert.ok(!names.includes("bad"), "the failed add left nothing behind");
     assert.equal(await readFile(captureFile, "utf8"), "{}");
   });
 
   it("warns but still launches when Z.ai is unreachable", async () => {
     const result = await run(["--profile", "zai"], {
       ...env,
-      ZAI_API_KEY: GOOD_KEY,
       ZCLAUDE_BASE_URL: "http://127.0.0.1:1",
     });
     assert.equal(result.code, 0, result.stderr);
@@ -273,9 +280,11 @@ describe("end to end", () => {
   });
 
   it("exits 4 without a credential in a non-interactive session", async () => {
-    const result = await run(["--profile", "zai"], env);
+    assert.equal((await run(["add", "nokey", "--provider", "zai", "--no-login"], env)).code, 0);
+    const result = await run(["--profile", "nokey"], env);
     assert.equal(result.code, 4);
-    assert.match(result.stderr, /No Z\.ai credential is available/u);
+    assert.match(result.stderr, /Profile "nokey" has no Z\.ai key stored/u);
+    assert.equal((await run(["remove", "nokey", "--yes"], env)).code, 0);
   });
 
   it("exits 2 for an unknown profile and 3 when claude is missing", async () => {
@@ -285,15 +294,14 @@ describe("end to end", () => {
     assert.match(missing.stderr, /claude\.ai\/install\.sh/u);
   });
 
-  it("routes a custom ZCLAUDE_ZAI=1 profile through Z.ai with its env", async () => {
+  it("treats a hand-written ~/.zclaude/profiles/*.env file as nothing at all", async () => {
     const dir = join(env.ZCLAUDE_HOME, "profiles");
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, "team.env"), "# name: Team\nZCLAUDE_ZAI=1\nTEAM_TOKEN=abc\n");
-    const result = await run(["--profile", "team"], { ...env, ZAI_API_KEY: GOOD_KEY });
-    assert.equal(result.code, 0, result.stderr);
-    const got = await capture();
-    assert.equal(got.env.TEAM_TOKEN, "abc");
-    assert.equal(got.env.ANTHROPIC_AUTH_TOKEN, GOOD_KEY);
+    const result = await run(["--profile", "team"], env);
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /Unknown profile "team"/u);
+    await rm(join(dir, "team.env"));
   });
 
   it("a named profile launches claude in its own config directory and leaves ~/.claude alone", async () => {
@@ -309,10 +317,13 @@ describe("end to end", () => {
 
     const added = await run(["profile", "add", "work", "--provider", "anthropic", "--yes"], env);
     assert.equal(added.code, 0, added.stderr);
-    assert.match(added.stderr, /Created profile "work"/u);
+    assert.match(added.stderr, /Created "work"/u);
 
     const listed = await run(["profile", "list", "--json"], env);
-    const [record] = JSON.parse(listed.stdout);
+    const [builtin, ...rows] = JSON.parse(listed.stdout);
+    assert.equal(builtin.name, "claude");
+    assert.equal(builtin.builtin, true, "the default login is listed first, as itself");
+    const record = rows.find((row) => row.name === "work");
     assert.equal(record.name, "work");
     assert.equal(record.provider, "anthropic");
     assert.deepEqual(record.share, { config: true, history: true });
@@ -343,19 +354,22 @@ describe("end to end", () => {
     const status = await run(["status", "--json"], env);
     const report = JSON.parse(status.stdout);
     assert.deepEqual(
-      report.namedProfiles.map((profile) => profile.name),
-      ["work"],
+      report.profiles.map((profile) => profile.name),
+      ["work", "zai"],
     );
     assert.equal(report.inheritedConfigDir, null);
     const statusText = await run(["status"], env);
-    assert.match(statusText.stdout, /profiles\s+auto, claude, zai, work/u);
-    assert.match(statusText.stdout, /work anthropic · signed out · shares config \+ history/u);
+    assert.match(statusText.stdout, /profiles\s+work anthropic · signed out · shares config \+ history/u);
+    assert.match(statusText.stdout, /zai zai · z\.ai coding plan · shares nothing/u);
     const pinned = await run(["status"], { ...env, CLAUDE_CONFIG_DIR: "/pinned/elsewhere" });
     assert.match(pinned.stdout, /config dir\s+\/pinned\/elsewhere .*inherited from this shell/u);
 
     const removed = await run(["profile", "remove", "work", "--yes"], env);
     assert.equal(removed.code, 0, removed.stderr);
-    assert.equal(JSON.parse((await run(["profile", "list", "--json"], env)).stdout).length, 0);
+    assert.deepEqual(
+      JSON.parse((await run(["profile", "list", "--json"], env)).stdout).map((row) => row.name),
+      ["claude", "zai"],
+    );
     assert.deepEqual(
       listing(await readdir(claudeDir)),
       before,
@@ -434,12 +448,11 @@ describe("end to end", () => {
     await rm(join(home.dir, ".claude"), { recursive: true, force: true });
   });
 
-  it("a Z.ai profile keeps its own key and ignores ZAI_API_KEY from the shell", async () => {
-    const added = await run(["profile", "add", "glm", "--provider", "zai", "--share", "none", "--yes"], env);
+  it("a Z.ai profile with no key stored says so, and doctor names it", async () => {
+    const added = await run(["profile", "add", "glm", "--provider", "zai", "--share", "none", "--no-login"], env);
     assert.equal(added.code, 0, added.stderr);
-    const result = await run(["--profile", "glm", "-p", "x"], { ...env, ZAI_API_KEY: GOOD_KEY });
+    const result = await run(["--profile", "glm", "-p", "x"], env);
     assert.equal(result.code, 4);
-    assert.match(result.stderr, /ZAI_API_KEY is ignored for profile "glm"/u);
     assert.match(result.stderr, /Profile "glm" has no Z\.ai key stored/u);
     const doctor = await run(["profile", "doctor"], env);
     assert.equal(doctor.code, 0, doctor.stderr);
@@ -448,7 +461,7 @@ describe("end to end", () => {
   });
 
   it("a Z.ai profile launches on its own key, its own directory and the shared settings", async () => {
-    await run(["profile", "add", "glm", "--provider", "zai", "--share", "none", "--yes"], env);
+    await run(["profile", "add", "glm", "--provider", "zai", "--share", "none", "--no-login"], env);
     const root = join(env.ZCLAUDE_HOME, "profiles", "glm");
     // What an interactive `zclaude profile login glm` would leave behind on a
     // machine without a Keychain.
@@ -459,10 +472,10 @@ describe("end to end", () => {
     );
     await writeFile(join(root, "zai-profile.json"), JSON.stringify({ version: 1, email: "glm@x.y" }), { mode: 0o600 });
 
-    const result = await run(["--profile", "glm", "-p", "hi"], { ...env, ZAI_API_KEY: "" });
+    const result = await run(["--profile", "glm", "-p", "hi"], env);
     assert.equal(result.code, 0, result.stderr);
     const got = await capture();
-    assert.equal(got.env.ANTHROPIC_AUTH_TOKEN, GOOD_KEY, "the profile's own key, not the shell's");
+    assert.equal(got.env.ANTHROPIC_AUTH_TOKEN, GOOD_KEY, "the profile's own key");
     assert.equal(got.env.ANTHROPIC_BASE_URL, `${zai.base}/api/anthropic`);
     assert.equal(got.env.CLAUDE_CONFIG_DIR, join(root, "home"));
     assert.equal(got.env.ANTHROPIC_MODEL, "glm-5.3[1m]");
@@ -481,7 +494,7 @@ describe("end to end", () => {
   });
 
   it("forgets a profile's stored key when Z.ai rejects it, and says a sign-in is needed", async () => {
-    await run(["profile", "add", "stale", "--provider", "zai", "--share", "none", "--yes"], env);
+    await run(["profile", "add", "stale", "--provider", "zai", "--share", "none", "--no-login"], env);
     const credentials = join(env.ZCLAUDE_HOME, "profiles", "stale", "zai-credentials.json");
     await writeFile(
       credentials,
@@ -492,46 +505,36 @@ describe("end to end", () => {
     const result = await run(["--profile", "stale", "-p", "x"], env);
     assert.equal(result.code, 4);
     assert.match(result.stderr, /The stored Z\.ai key for "stale" was rejected \(HTTP 401/u);
-    assert.match(result.stderr, /Run `zclaude profile login stale` interactively/u, "the hint names the profile");
+    assert.match(result.stderr, /Run `zclaude profile login stale`/u, "the hint names the profile");
     await assert.rejects(readFile(credentials), /ENOENT/u, "a rejected key is not kept");
     assert.equal(await readFile(captureFile, "utf8"), "{}", "claude never started");
     assert.equal((await run(["profile", "remove", "stale", "--yes"], env)).code, 0);
   });
 
-  it("status --json, models and logout work non-interactively", async () => {
-    const status = await run(["status", "--json"], { ...env, ZAI_API_KEY: GOOD_KEY });
+  it("status --json and models work non-interactively, and the removed commands are gone", async () => {
+    const status = await run(["status", "--json"], env);
     assert.equal(status.code, 0, status.stderr);
     const report = JSON.parse(status.stdout);
-    assert.equal(report.credential.source, "env");
-    assert.equal(report.credential.status, "valid");
-    assert.equal(report.credential.key, "****STUV");
-    assert.equal(report.quota.level, "pro");
     assert.equal(report.claude.version, "fake-claude 9.9.9");
-    assert.deepEqual(report.profiles.slice(0, 3), ["auto", "claude", "zai"]);
+    assert.deepEqual(
+      report.profiles.map((profile) => [profile.name, profile.provider]),
+      [["zai", "zai"]],
+    );
+    assert.equal("credential" in report, false, "there is no built-in Z.ai key to report");
 
     // `models` asks each provider for its own list rather than printing a
     // table. The ids are whatever the fake Z.ai server returns, so this asserts
     // the shape and the source, never a particular model.
-    const models = await run(["models"], { ...env, ZAI_API_KEY: GOOD_KEY });
+    const models = await run(["models"], env);
     assert.equal(models.code, 0, models.stderr);
     assert.match(models.stdout, /^zai {2}\(live: \d+ models\)$/mu);
     assert.match(models.stdout, /^ {2}glm-5\.3 +1M context/mu);
+    assert.match(models.stdout, /^anthropic {2}\(fallback: /mu);
 
-    const text = await run(["status"], { ...env, ZAI_API_KEY: GOOD_KEY });
-    assert.match(text.stdout, /credential {2}env \*{4}STUV/u);
-
-    const logout = await run(["logout"], env);
-    assert.equal(logout.code, 0);
-    assert.match(logout.stderr, /No stored Z\.ai credential/u);
-    // With nothing signed in, `models` used to exit 4. It now answers: each
-    // provider reports what it has and, when it could not be asked, why. Z.ai
-    // still lists here because the call above cached a live answer, and ids
-    // that were real a moment ago beat a table that never knew them.
-    const noKey = await run(["models"], env);
-    assert.equal(noKey.code, 0, noKey.stderr);
-    assert.match(noKey.stdout, /^zai {2}\(cached\)$/mu);
-    assert.match(noKey.stdout, /^anthropic {2}\(fallback: /mu);
-    assert.match(noKey.stdout, /^ {2}nothing to list$/mu, "and an empty provider says so rather than inventing one");
+    for (const removed of ["login", "logout", "switch"]) {
+      const result = await run([removed], env);
+      assert.equal(result.code, 2, `\`zclaude ${removed}\` is gone and reads as a launch with no terminal`);
+    }
   });
 
   it("self-install installs globally and verifies the command really runs", async () => {

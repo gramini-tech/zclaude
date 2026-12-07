@@ -46,22 +46,38 @@ export const CLAUDE_COMMANDS = Object.freeze([
   "worktree",
 ]);
 
-/** Ids that belong to the built-in profiles or would read as a keyword. */
+/** zclaude's own commands, which take the word in front of everything else. */
+export const OWN_COMMANDS = Object.freeze([
+  "profile",
+  "add",
+  "remove",
+  "list",
+  "rename",
+  "pick",
+  "renew",
+  "router",
+  "vscode",
+  "sessions",
+  "status",
+  "models",
+  "log",
+  "self-install",
+  "self-update",
+  "self-uninstall",
+  "help",
+]);
+
+/**
+ * Names a profile cannot have: the two built-ins, words that read as keywords,
+ * and every command either tool owns, since `zclaude <name>` launches a profile.
+ */
 export const RESERVED_NAMES = Object.freeze([
   "claude",
-  "zai",
+  "auto",
   "default",
   "none",
   "all",
-  "list",
-  "add",
-  // zclaude's own commands: `zclaude <name>` starts a profile, so a profile
-  // called "switch" would shadow `zclaude switch`.
-  "switch",
-  "vscode",
-  "renew",
-  "auto",
-  "router",
+  ...OWN_COMMANDS,
   ...CLAUDE_COMMANDS,
 ]);
 

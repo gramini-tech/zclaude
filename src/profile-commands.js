@@ -1,16 +1,20 @@
-// The `zclaude profile` command group.
+// The `zclaude profile` command group, and its shortcuts `zclaude add`,
+// `remove`, `list` and `rename`.
 //
-// Kept out of cli.js because it is a self-contained surface: create, inspect,
-// sign in and remove profiles. The Z.ai sign-in flow is injected rather than
-// imported, so this module never has to reach back into the launcher.
+// A profile is a config directory with its own login. Adding one creates the
+// directory and signs it in; a sign-in that does not finish takes the new
+// profile away again, so a half-made profile never lingers. The Z.ai sign-in
+// is injected rather than imported, so this module never reaches back into the
+// launcher.
 
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
+import { dirname } from "node:path";
 
 import { buildProfileEnv, overridingAuthVars, requireClaude, runClaude } from "./claude.js";
 import { MANAGED_SETTINGS_PATHS } from "./claude-settings.js";
 import { CONSOLE_KEYS_URL } from "./config.js";
-import { EXIT, InterruptedError, usageError } from "./errors.js";
+import { EXIT, InterruptedError, usageError, ZclaudeError } from "./errors.js";
 import { log } from "./logger.js";
 import {
   accountState,
@@ -21,19 +25,27 @@ import {
   sameBinding,
   snapshotLogin,
 } from "./profiles/binding.js";
-import { claudeCredentialService } from "./profiles/keychain-name.js";
-import { createProfile, defaultConfigDir, deleteProfile, prepareLaunch } from "./profiles/launch.js";
-import { canonicalConfigDir, CLAUDE_COMMANDS } from "./profiles/paths.js";
+import { claudeCredentialService, credentialFilePath, DEFAULT_CREDENTIAL_SERVICE } from "./profiles/keychain-name.js";
+import { createProfile, defaultConfigDir, defaultLoginDir, deleteProfile, prepareLaunch } from "./profiles/launch.js";
+import { canonicalConfigDir, CLAUDE_COMMANDS, validateProfileName } from "./profiles/paths.js";
 import { accountLabel, authStatus, forgetCredential, probeProfile, readIdentity } from "./profiles/probe.js";
-import { getRegistered, listRegistered, patchRegistered, PROVIDERS } from "./profiles/registry.js";
+import { getRegistered, listRegistered, patchRegistered, PROVIDERS, renameRegistered } from "./profiles/registry.js";
 import { mcpServersWithSecrets, readDefaultConfig, trustedProjects } from "./profiles/seed.js";
 import { detachedShares } from "./profiles/share.js";
-import { deleteCredential, loadCredential } from "./store.js";
-import { credentialHealth, formatCredits, formatUsage, signInHint, usageForAll, usageRows } from "./usage/index.js";
-import { configFileIn, sameAccountGroups } from "./swap/identity.js";
-import { swapStatus } from "./swap/index.js";
+import { loadRouterConfig } from "./router/config.js";
+import { deleteCredential, loadCredential, readState, writeState } from "./store.js";
+import { formatCredits, formatUsage, signInHint, usageForAll, usageRows } from "./usage/index.js";
+import {
+  configFileIn,
+  configFilePath,
+  describeIdentity,
+  readIdentityBlock,
+  sameAccountGroups,
+} from "./credentials/identity.js";
+import { credentialExists } from "./credentials/keychain.js";
+import { allSessions } from "./sessions/index.js";
 import { info, mask, paint, success, warn } from "./ui/log.js";
-import { askCopyMcp, askCopyTrust, askProfileName, askProvider, askSharing, askSignIn } from "./ui/profile-wizard.js";
+import { askCopyMcp, askProfileName, askProvider, askSharing, askWhichToRemove } from "./ui/profile-wizard.js";
 import { confirmChoice } from "./ui/wizard.js";
 
 const SHARE_CHOICES = Object.freeze({
@@ -168,8 +180,7 @@ function judgeSignIn({ record, found, taken, rebind }) {
  */
 async function signIn(record, { options, env, zaiLogin, interactive }) {
   if (record.provider === "zai") {
-    if (!interactive) throw usageError("Signing in to Z.ai needs an interactive terminal.");
-    await zaiLogin({ env, options, profile: record.name });
+    await zaiLogin({ env, options, profile: record.name, interactive });
     return EXIT.OK;
   }
   const bin = requireClaude({ env });
@@ -232,52 +243,112 @@ async function refuseSignIn(record, { snapshot, env, why, fix = null }) {
 
 // ---------------------------------------------------------------------- add
 
-async function cmdAdd({ args, options, env, interactive, zaiLogin }) {
+/** A name as it will be stored, or a usage error saying why it cannot be. */
+function nameChecker(taken) {
+  return (raw) => validateProfileName(raw, { taken });
+}
+
+/**
+ * Create a profile and sign it in. Returns the profile's name, or throws when
+ * the sign-in did not finish, in which case the profile is gone again.
+ *
+ * Asks only what it must: a name, a provider, and what to share. Trusted
+ * folders come along whenever settings are shared, and MCP servers are asked
+ * about only when there are some, naming the ones that carry secrets.
+ */
+async function addProfile({ args, options, env, interactive, zaiLogin }) {
   const [given] = args;
   if (!interactive && (!given || !options.provider)) {
     throw usageError(
-      "Creating a profile without a terminal needs both a name and a provider.",
-      "Example: zclaude profile add work --provider anthropic --share all --yes",
+      "Adding a profile without a terminal needs both a name and a provider.",
+      "Example: zclaude add work --provider anthropic --no-login",
     );
   }
-  const name = given || (await askProfileName());
+  const taken = (await listRegistered(env)).map((profile) => profile.name);
+  const check = nameChecker(taken);
+  const name = given ? check(given) : await askProfileName(check);
   const provider = parseProvider(options.provider) ?? (await askProvider());
   const share = parseShare(options.share) ?? (interactive ? await askSharing() : { config: true, history: true });
 
-  const defaultDir = defaultConfigDir(env);
-  const source = await readDefaultConfig(defaultDir);
+  const source = await readDefaultConfig(defaultConfigDir(env));
   const servers = Object.keys(source?.mcpServers ?? {});
-  const trusted = trustedProjects(source);
   const mcp =
     interactive && servers.length > 0 ? await askCopyMcp(servers, mcpServersWithSecrets(source?.mcpServers)) : false;
-  const trust = interactive && trusted.length > 0 ? await askCopyTrust(trusted.length) : false;
+  const trust = share.config && trustedProjects(source).length > 0;
 
   const { record } = await createProfile({ name, provider, share, mcp, trust, env });
-  success(`Created profile "${record.name}" (${providerLabel(record.provider)}).`);
-  info(`  config dir   ${record.dir}`);
-  info(`  shares       ${describeShare(record.share)}`);
-  if (share.history)
-    info("  Shared history means /resume and --continue can reach sessions started under another profile.");
+  success(`Created "${record.name}" (${providerLabel(record.provider)}), sharing ${describeShare(record.share)}.`);
+  log.info("profile", "added", { name: record.name, dir: record.dir });
 
-  const now = interactive ? await askSignIn(record.name) : false;
-  if (!now) {
-    info(
-      `Sign in later with \`zclaude profile login ${record.name}\`, or just run \`zclaude --profile ${record.name}\`.`,
-    );
-    return EXIT.OK;
+  // Without a terminal an Anthropic sign-in has no browser to come back to.
+  const zaiKeyGiven = provider === "zai" && Boolean(env.ZAI_API_KEY?.trim());
+  if (options.noLogin || (!interactive && !zaiKeyGiven)) {
+    info(`Sign it in with \`zclaude profile login ${record.name}\`, or just run \`zclaude ${record.name}\`.`);
+    return record.name;
   }
-  return signIn(record, { options, env, zaiLogin, interactive });
+  await firstSignIn(record, { options, env, zaiLogin, interactive });
+  return record.name;
+}
+
+/** Sign a new profile in, or take it away again when that does not finish. */
+async function firstSignIn(record, context) {
+  let code;
+  try {
+    code = await signIn(record, context);
+  } catch (error) {
+    await undoAdd(record, context.env);
+    throw error;
+  }
+  if (code === EXIT.OK) return;
+  await undoAdd(record, context.env);
+  throw new ZclaudeError(`"${record.name}" was not added, because its sign-in did not finish.`, {
+    exitCode: code,
+    hint: `Run \`zclaude add ${record.name}\` to try again, or add --no-login to sign in later.`,
+  });
+}
+
+/** Take a profile whose first sign-in failed away again, login and all. */
+async function undoAdd(record, env) {
+  if (record.provider === "zai") await deleteCredential({ env, profile: record.name }).catch(() => {});
+  else await forgetCredential(record.dir).catch(() => false);
+  await deleteProfile(record, env).catch((error) =>
+    warn(`Could not remove the unfinished "${record.name}": ${error.message}`),
+  );
+  info(`Removed the unfinished profile "${record.name}".`);
+}
+
+async function cmdAdd(context) {
+  await addProfile(context);
+  return EXIT.OK;
+}
+
+/**
+ * The add flow for the launch menu: asks for everything, signs in, and answers
+ * with the new profile's name so the launch can carry on into it.
+ * @param {{env: NodeJS.ProcessEnv, zaiLogin: Function}} context
+ */
+export function addProfileInteractively({ env, zaiLogin }) {
+  return addProfile({ args: [], options: {}, env, interactive: true, zaiLogin });
 }
 
 // --------------------------------------------------------------------- list
 
+/**
+ * Every profile with what its directory says about its login. A Z.ai profile
+ * is a key, not an account: an Anthropic login its directory happens to hold
+ * is never used by it, so it is not reported as its identity.
+ */
 async function profileRows(env) {
   const records = await listRegistered(env);
   const probes = await Promise.all(records.map((record) => probeProfile(record)));
-  return records.map((record, index) => ({ record, probe: probes[index] }));
+  return records.map((record, index) => ({
+    record,
+    probe: record.provider === "zai" ? { ...probes[index], identity: null } : probes[index],
+  }));
 }
 
-function signedInText(probe) {
+function signedInText(probe, record = null) {
+  if (record?.provider === "zai") return "z.ai coding plan";
   if (probe.signedIn === "unknown") return "unknown (keychain locked?)";
   if (!probe.signedIn) return "signed out";
   return accountLabel(probe.identity) ?? `signed in (${probe.credential})`;
@@ -323,7 +394,7 @@ export async function profileSummaries(env) {
     signedIn: probe.signedIn,
     identity: probe.identity,
     credential: probe.credential,
-    account: signedInText(probe),
+    account: signedInText(probe, record),
     sameAccountAs: shared.get(record.name) ?? [],
     binding: bindingSummary(record, probe.identity),
   }));
@@ -350,81 +421,146 @@ function usageRecordsFor(rows) {
   return rows.map(({ record }) => ({ name: record.name, provider: record.provider, dir: record.dir }));
 }
 
+/**
+ * The default login as a row of its own: the login plain `claude` and the
+ * editor use, which zclaude reads and never changes. Listed first, so every
+ * account on the machine is in one place.
+ */
+async function defaultLoginSummary(env, { platform = process.platform } = {}) {
+  const dir = defaultLoginDir(env);
+  const identity = describeIdentity(await readIdentityBlock(configFilePath(env)));
+  /** @type {boolean | "unknown"} */
+  let signedIn = await stat(credentialFilePath(dir))
+    .then(() => true)
+    .catch(() => false);
+  if (!signedIn && platform === "darwin") {
+    signedIn = await credentialExists({ service: DEFAULT_CREDENTIAL_SERVICE, env }).catch(() => "unknown");
+  }
+  return {
+    name: "claude",
+    builtin: true,
+    provider: "anthropic",
+    dir,
+    signedIn,
+    identity,
+    account: accountLabel(identity) ?? (signedIn === true ? "signed in" : "not signed in"),
+  };
+}
+
 async function cmdList({ env, options }) {
   const rows = await profileRows(env);
+  const builtin = await defaultLoginSummary(env);
   // Usage costs a network call per profile, so it happens only when asked for.
-  const usage = options.usage ? await usageForAll(usageRecordsFor(rows), { env, force: Boolean(options.force) }) : null;
+  const usage = options.usage
+    ? await usageForAll(
+        [
+          { name: "claude", provider: "anthropic", dir: builtin.dir, credentialService: DEFAULT_CREDENTIAL_SERVICE },
+          ...usageRecordsFor(rows),
+        ],
+        { env, force: Boolean(options.force) },
+      )
+    : null;
   if (options.json) {
-    const summaries = await profileSummaries(env);
+    const summaries = [builtin, ...(await profileSummaries(env))];
     const payload = usage ? summaries.map((row) => ({ ...row, usage: usage[row.name] ?? null })) : summaries;
     process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
-    return EXIT.OK;
-  }
-  if (rows.length === 0) {
-    info("No profiles yet. Create one with `zclaude profile add`.");
-    info("The built-in `claude` and `zai` entries always work and need no profile.");
     return EXIT.OK;
   }
   // Columns are sized from the content: an account is an email plus its
   // organization, which is how two profiles on one login stay distinguishable,
   // and that is wider than any fixed guess.
-  const printed = rows.map(({ record, probe }) => ({ record, account: signedInText(probe) }));
-  const width = Math.max(...printed.map(({ record }) => record.name.length), 4);
-  const accountWidth = Math.max(...printed.map(({ account }) => account.length), 12);
+  const printed = [
+    { name: "claude", provider: "default", account: builtin.account, share: null, row: null },
+    ...rows.map(({ record, probe }) => ({
+      name: record.name,
+      provider: record.provider,
+      account: signedInText(probe, record),
+      share: record.share,
+      row: { record, probe },
+    })),
+  ];
+  const width = Math.max(...printed.map((one) => one.name.length), 4);
+  const accountWidth = Math.max(...printed.map((one) => one.account.length), 12);
   const grey = (text) => paint(text, "grey", process.stdout);
   const shared = sharedAccounts(rows);
-  const probeOf = new Map(rows.map(({ record, probe }) => [record.name, probe.identity]));
-  for (const { record, account } of printed) {
+  const indent = " ".repeat(width + 2);
+  for (const one of printed) {
+    const tail = one.share ? `shares ${describeShare(one.share)}` : "your default login, never changed by zclaude";
     process.stdout.write(
-      `${record.name.padEnd(width)}  ${record.provider.padEnd(9)} ${account.padEnd(accountWidth)}  ${grey(`shares ${describeShare(record.share)}`)}\n`,
+      `${one.name.padEnd(width)}  ${one.provider.padEnd(9)} ${one.account.padEnd(accountWidth)}  ${grey(tail)}\n`,
     );
     // Two profiles on one account report one quota, so their rows carry the
     // same numbers. Said here, that is a fact; left unsaid it reads as a bug.
-    const twin = shared.get(record.name) ?? [];
-    if (twin.length > 0) {
+    const twin = shared.get(one.name) ?? [];
+    if (one.row && twin.length > 0) {
       process.stdout.write(
-        `${" ".repeat(width + 2)}${grey(`the same account as ${twin.join(", ")}, so both rows report one quota`)}\n`,
+        `${indent}${grey(`the same account as ${twin.join(", ")}, so both rows report one quota`)}\n`,
       );
     }
-    const binding = bindingSummary(record, probeOf.get(record.name));
-    if (binding.state === "drifted") {
+    const binding = one.row ? bindingSummary(one.row.record, one.row.probe.identity) : null;
+    if (binding?.state === "drifted") {
       process.stdout.write(
-        `${" ".repeat(width + 2)}${grey(`signed in to the wrong account: this profile is for ${binding.boundTo}`)}\n`,
+        `${indent}${grey(`signed in to the wrong account: this profile is for ${binding.boundTo}`)}\n`,
       );
     }
-    // Lines of their own rather than a wider row: an account plus an
-    // organization plus three windows and their reset times does not fit in 80
-    // columns, and this is the surface with room to spell them out.
-    if (!usage) continue;
-    const indent = " ".repeat(width + 2);
-    const windows = usageRows(usage[record.name]);
-    if (windows.length === 0) {
-      const numbers = formatUsage(usage[record.name]);
-      if (numbers) process.stdout.write(`${indent}${grey(numbers)}\n`);
-      // "login expired" on its own leaves you to go and look up the cure.
-      const hint = signInHint(usage[record.name], record.name);
-      if (hint) process.stdout.write(`${indent}${grey(`fix it: ${hint.how}`)}\n`);
-      continue;
-    }
-    for (const window of windows) {
-      const text = `${window.label.padEnd(12)} ${String(window.pct).padStart(3)}%  ${window.resets}`.trimEnd();
-      process.stdout.write(`${indent}${grey(text)}\n`);
-    }
-    const credits = formatCredits(usage[record.name]?.credits);
-    if (credits) process.stdout.write(`${indent}${grey(credits)}\n`);
+    if (usage) writeUsageLines(usage[one.name], one.name, { indent, grey, builtin: !one.row });
   }
+  if (rows.length === 0) info("No profiles yet. `zclaude add` makes one.");
   return EXIT.OK;
+}
+
+/**
+ * A row's usage on lines of its own: an account plus three windows and their
+ * reset times does not fit in 80 columns, and this is the surface with room.
+ */
+function writeUsageLines(usage, name, { indent, grey, builtin }) {
+  const windows = usageRows(usage);
+  if (windows.length === 0) {
+    const numbers = formatUsage(usage);
+    if (numbers) process.stdout.write(`${indent}${grey(numbers)}\n`);
+    // "login expired" on its own leaves you to go and look up the cure.
+    const hint = signInHint(usage, builtin ? { id: name, builtin: true } : name);
+    if (hint) process.stdout.write(`${indent}${grey(`fix it: ${hint.how}`)}\n`);
+    return;
+  }
+  for (const window of windows) {
+    const text = `${window.label.padEnd(12)} ${String(window.pct).padStart(3)}%  ${window.resets}`.trimEnd();
+    process.stdout.write(`${indent}${grey(text)}\n`);
+  }
+  const credits = formatCredits(usage?.credits);
+  if (credits) process.stdout.write(`${indent}${grey(credits)}\n`);
 }
 
 // --------------------------------------------------------------------- show
 
+/** A profile's probe; a Z.ai profile is a key, so an Anthropic login its directory holds is unused. */
+async function probeFor(record) {
+  const probe = await probeProfile(record);
+  return record.provider === "zai" ? { ...probe, identity: null } : probe;
+}
+
+/** Where an Anthropic profile's login lives, and whose it is. */
+function anthropicLoginLines(probe, payload, { label, grey }) {
+  return [
+    `${label("credential")}${probe.credential} ${grey(`(service ${payload.credentialService})`)}`,
+    probe.identity?.email
+      ? `${label("signed in as")}${probe.identity.email}`
+      : `${label("signed in")}${signedInText(probe)}`,
+  ];
+}
+
+/** What `claude auth status` says about an Anthropic profile, or null. */
+function anthropicAuth(record, bin, env) {
+  return bin && record.provider === "anthropic" ? authStatus(record.dir, { bin, env }) : Promise.resolve(null);
+}
+
 async function cmdShow({ args, env, options }) {
   const record = await requireProfile(args[0], env);
-  const probe = await probeProfile(record);
+  const probe = await probeFor(record);
   const detached = await detachedShares({ configDir: record.dir, share: record.share });
   const zai = record.provider === "zai" ? await loadCredential({ env, profile: record.name }) : null;
   const bin = claudeOrNull(env);
-  const auth = bin ? await authStatus(record.dir, { bin, env }) : null;
+  const auth = await anthropicAuth(record, bin, env);
   const payload = {
     name: record.name,
     provider: record.provider,
@@ -450,10 +586,7 @@ async function cmdShow({ args, env, options }) {
     `${label("provider")}${providerLabel(record.provider)}`,
     `${label("config dir")}${record.dir}`,
     `${label("shares")}${describeShare(record.share)}`,
-    `${label("credential")}${probe.credential} ${grey(`(service ${payload.credentialService})`)}`,
-    probe.identity?.email
-      ? `${label("signed in as")}${probe.identity.email}`
-      : `${label("signed in")}${signedInText(probe)}`,
+    ...(record.provider === "anthropic" ? anthropicLoginLines(probe, payload, { label, grey }) : []),
     probe.identity?.organization ? `${label("organization")}${probe.identity.organization}` : null,
     payload.binding.boundTo ? `${label("is for")}${payload.binding.boundTo}` : null,
     payload.binding.state === "drifted"
@@ -557,11 +690,47 @@ async function cmdLogoutProfile({ args, env }) {
 
 // ------------------------------------------------------------------- remove
 
+/** Sessions running on a profile right now, started by zclaude or not. */
+async function sessionsOn(name, env) {
+  const sessions = await allSessions({ env, reap: false }).catch(() => []);
+  return sessions.filter((session) => session.profile === name);
+}
+
+/**
+ * Remove a profile: its login, its directory and its registry entry. Shared
+ * items are symlinks into ~/.claude, so removing the directory never reaches
+ * them. A profile with a session running is refused without --force: deleting
+ * the directory under a live Claude Code would leave it writing into nothing.
+ */
 async function cmdRemove({ args, options, env, interactive, platform = process.platform }) {
-  const record = await requireProfile(args[0], env);
+  let [name] = args;
+  if (!name) {
+    const records = await listRegistered(env);
+    if (records.length === 0) {
+      info("There are no profiles to remove.");
+      return EXIT.OK;
+    }
+    if (!interactive) throw usageError("Which profile?", "Example: zclaude remove work --yes");
+    const summaries = await profileSummaries(env);
+    name = await askWhichToRemove(
+      summaries.map((row) => ({ name: row.name, description: `${row.provider} · ${row.account}` })),
+    );
+  }
+  const record = await requireProfile(name, env);
+  const running = await sessionsOn(record.name, env);
+  if (running.length > 0 && !options.force) {
+    throw usageError(
+      `"${record.name}" has ${running.length} session${running.length === 1 ? "" : "s"} running (pid ${running.map((one) => one.pid).join(", ")}).`,
+      `Quit ${running.length === 1 ? "it" : "them"} first, or pass --force to remove it anyway.`,
+    );
+  }
   if (interactive && !options.yes) {
+    const what =
+      record.provider === "zai"
+        ? "its stored Z.ai key, settings and transcripts"
+        : "its login, settings and transcripts kept in the profile";
     const choice = await confirmChoice(
-      `Remove profile "${record.name}"? Its login, transcripts and settings are deleted. Shared items and ~/.claude are left alone.`,
+      `Remove "${record.name}"? This deletes ${what} (${dirname(record.dir)}). Anything it shares with ~/.claude stays.`,
       [
         { name: "No, keep it", value: "keep" },
         { name: `Yes, remove "${record.name}"`, value: "remove" },
@@ -570,18 +739,60 @@ async function cmdRemove({ args, options, env, interactive, platform = process.p
     );
     if (choice !== "remove") throw new InterruptedError("Nothing was removed.");
   } else if (!interactive && !options.yes) {
-    throw usageError("Removing a profile without a terminal needs --yes.");
+    throw usageError(
+      "Removing a profile without a terminal needs --yes.",
+      `Example: zclaude remove ${record.name} --yes`,
+    );
   }
   if (record.provider === "zai") {
     const { removed } = await deleteCredential({ env, profile: record.name });
     if (removed.length > 0) info(`Removed the Z.ai key from: ${removed.join(", ")}.`);
-  } else {
-    const forgotten = await forgetCredential(record.dir, { platform });
-    if (forgotten) info(`Removed the Claude Code credential item (${claudeCredentialService(record.dir)}).`);
+    info(`The key still exists on your Z.ai account; revoke it at ${CONSOLE_KEYS_URL} if you no longer need it.`);
+  } else if (await forgetCredential(record.dir, { platform })) {
+    info(`Removed the Claude Code login (${claudeCredentialService(record.dir)}).`);
   }
-  const { root } = await deleteProfile(record.name, env);
+  const { root } = await deleteProfile(record, env);
   success(`Removed "${record.name}" and ${root}.`);
   return EXIT.OK;
+}
+
+// ------------------------------------------------------------------- rename
+
+/**
+ * Rename a profile. Its directory keeps the path it was created with, because
+ * Claude Code names the profile's Keychain item after that path: moving it
+ * would sign the profile out.
+ */
+async function cmdRename({ args, env }) {
+  const [from, to] = args;
+  if (!from || !to)
+    throw usageError("Rename needs the current name and the new one.", "Example: zclaude rename work acme");
+  const record = await requireProfile(from, env);
+  const taken = (await listRegistered(env)).map((profile) => profile.name).filter((one) => one !== record.name);
+  const name = validateProfileName(to, { taken });
+  if (name === record.name) {
+    info(`"${record.name}" already has that name.`);
+    return EXIT.OK;
+  }
+  await renameRegistered(record.name, name, env);
+  const state = await readState(env).catch(() => ({}));
+  if (state.lastProfile === record.name) await writeState({ lastProfile: name }, env).catch(() => {});
+  success(`"${record.name}" is now "${name}". Its login and directory are unchanged.`);
+  const routes = await routesNaming(record.name, env);
+  if (routes.length > 0) {
+    warn(
+      `The router's ${routes.join(", ")} still name "${record.name}". Point them at "${name}" with \`zclaude router route\`.`,
+    );
+  }
+  return EXIT.OK;
+}
+
+/** Router targets that name a profile, so a rename can say which went stale. */
+async function routesNaming(name, env) {
+  const { config } = await loadRouterConfig({ env }).catch(() => ({ config: { targets: {} } }));
+  return Object.entries(config.targets ?? {})
+    .filter(([, target]) => target.profile === name || target.zaiProfile === name)
+    .map(([target]) => `target "${target}"`);
 }
 
 // -------------------------------------------------------------- shell / env
@@ -713,50 +924,6 @@ async function environmentChecks(env) {
 }
 
 /**
- * Until 0.2.23 the built-in Z.ai entry, finding no key of its own, searched the
- * Keychain by service alone and adopted whichever item answered — a profile's.
- * The lookup no longer does that, but a copy it already made stays where it is,
- * quietly showing one plan's quota under two names.
- */
-async function checkSharedZaiKey(records, env) {
-  const builtin = await loadCredential({ env });
-  if (!builtin) return [];
-  const zaiProfiles = records.filter((entry) => entry.provider === "zai");
-  for (const record of zaiProfiles) {
-    const theirs = await loadCredential({ env, profile: record.name });
-    if (theirs?.apiKey !== builtin.apiKey) continue;
-    return [
-      {
-        what: `The built-in Z.ai entry holds the same key as the "${record.name}" profile`,
-        fix: `Both rows then report one plan's usage. \`zclaude logout\` removes the built-in copy and leaves "${record.name}" alone.`,
-      },
-    ];
-  }
-  return [];
-}
-
-/**
- * A profile whose account is also the global login, holding a credential the
- * slot has moved past. Claude Code refreshes the slot as it works and the
- * server rotates the refresh token, so the profile's own copy stops working —
- * which looks exactly like an expired login until you know why.
- */
-async function checkOvertakenByTheSlot(env) {
-  const status = await swapStatus({ env }).catch(() => null);
-  if (!status?.owner || !status.credential) return [];
-  const record = await getRegistered(status.owner, env);
-  if (!record) return [];
-  const theirs = await credentialHealth({ provider: "anthropic", dir: record.dir }, { env });
-  if (!theirs || !theirs.accessExpired || status.credential.accessExpired) return [];
-  return [
-    {
-      what: `"${status.owner}" holds the global login, and its own stored copy has fallen behind`,
-      fix: "Claude Code rotates the token in the slot as it works. `zclaude switch capture` puts the live one back; the renewal job does it on its own schedule.",
-    },
-  ];
-}
-
-/**
  * Two profiles signed in to one account. Legitimate for a moment — the same
  * login registered twice — but they share a quota, so rotation between them
  * moves nothing and their usage rows match to the percentage point. It is
@@ -806,10 +973,8 @@ async function cmdDoctor({ env, options }) {
   /** @type {{what: string, fix?: string}[]} */
   const found = [
     ...(await environmentChecks(env)),
-    ...(await checkSharedZaiKey(records, env)),
     ...(await checkSharedAccounts(env)),
     ...(await checkDrift(records)),
-    ...(await checkOvertakenByTheSlot(env)),
   ];
   for (const record of records) found.push(...(await checkProfile(record, env)));
 
@@ -878,12 +1043,11 @@ function reportPreparation(prepared, record) {
 const SUBCOMMANDS = {
   add: cmdAdd,
   list: cmdList,
-  ls: cmdList,
   show: cmdShow,
   login: cmdLoginProfile,
   logout: cmdLogoutProfile,
   remove: cmdRemove,
-  rm: cmdRemove,
+  rename: cmdRename,
   shell: cmdShell,
   env: cmdEnv,
   doctor: cmdDoctor,

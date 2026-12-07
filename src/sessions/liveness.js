@@ -8,6 +8,7 @@
 // the whole feature would be worse than not having it.
 
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 
 import { log } from "../logger.js";
 
@@ -71,9 +72,8 @@ const NOT_A_SESSION = ["--chrome-native-host", "mcp serve", "--version", "auth "
 /**
  * Every claude CLI process running for this user, as {pid, command}. Used to
  * notice the sessions zclaude did not start: a plain `claude` in another
- * terminal, or the editor's extension. Those all use the *global* login, which
- * is what makes them attributable at all — their config directory is not
- * readable from outside the process on macOS, but they cannot have one.
+ * terminal, or the editor's extension. `processConfigDir` then says which
+ * login each one is on.
  * @param {{psImpl?: (args: string[]) => Promise<string>}} [options]
  */
 export async function claudeProcesses({ psImpl = ps } = {}) {
@@ -92,4 +92,39 @@ export async function claudeProcesses({ psImpl = ps } = {}) {
   }
   log.debug("sessions", "claude processes seen", { count: found.length });
   return found;
+}
+
+/**
+ * The CLAUDE_CONFIG_DIR a running process was started with: a path, "" when it
+ * has none (the default login), or null when its environment cannot be read.
+ *
+ * A process's environment is readable by the user who owns it: `ps -E` on
+ * macOS appends it to the command line, Linux keeps it NUL-separated in
+ * /proc/<pid>/environ. The `ps` form is a flat string, so a value is matched
+ * against the directories it could be rather than parsed: a profile directory
+ * is a known string, and an unknown one is reported as "some directory".
+ * @param {number} pid
+ * @param {{known?: string[], platform?: NodeJS.Platform, psImpl?: typeof ps, readImpl?: (path: string) => Promise<string>}} [options]
+ * @returns {Promise<string | null>}
+ */
+export async function processConfigDir(
+  pid,
+  { known = [], platform = process.platform, psImpl = ps, readImpl = (path) => readFile(path, "latin1") } = {},
+) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  if (platform === "linux") {
+    const raw = await readImpl(`/proc/${pid}/environ`).catch(() => null);
+    if (raw === null) return null;
+    const entry = raw.split("\0").find((line) => line.startsWith("CLAUDE_CONFIG_DIR="));
+    return entry ? entry.slice("CLAUDE_CONFIG_DIR=".length) : "";
+  }
+  if (platform !== "darwin") return null;
+  const out = (await psImpl(["-wwE", "-o", "command=", "-p", String(pid)])).trim();
+  if (!out) return null;
+  const marker = " CLAUDE_CONFIG_DIR=";
+  const at = out.indexOf(marker);
+  if (at === -1) return "";
+  const rest = out.slice(at + marker.length);
+  const exact = known.toSorted((a, b) => b.length - a.length).find((dir) => rest === dir || rest.startsWith(`${dir} `));
+  return exact ?? rest.split(" ", 1)[0];
 }

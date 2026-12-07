@@ -159,7 +159,7 @@ describe("profile lifecycle", () => {
     try {
       const { record } = await createProfile({ name: "work", provider: "anthropic", env, platform: "linux" });
       const before = await snapshot(claudeDir);
-      await deleteProfile(record.name, env);
+      await deleteProfile(record, env);
       assert.equal(await getRegistered("work", env), null);
       await assert.rejects(stat(record.dir));
       assert.deepEqual(await snapshot(claudeDir), before, "the shared originals survive");
@@ -175,7 +175,7 @@ describe("profile lifecycle", () => {
         createProfile({ name: "../escape", provider: "anthropic", env, platform: "linux" }),
         /not a valid profile name|reserved/u,
       );
-      await assert.rejects(createProfile({ name: "zai", provider: "zai", env, platform: "linux" }), /reserved/u);
+      await assert.rejects(createProfile({ name: "auto", provider: "zai", env, platform: "linux" }), /reserved/u);
     } finally {
       await home.cleanup();
     }

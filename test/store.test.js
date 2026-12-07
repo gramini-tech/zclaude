@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
+import { putRegistered, renameRegistered } from "../src/profiles/registry.js";
 import {
   deleteCredential,
   keychainAvailable,
@@ -13,12 +15,21 @@ import {
 } from "../src/store.js";
 import { isolatedEnv, tempHome } from "./helpers.js";
 
+/** A registered Z.ai profile, whose key lives beside its directory. */
+async function zaiProfile(env, name) {
+  const dir = join(env.ZCLAUDE_HOME, "profiles", name, "home");
+  await putRegistered({ name, provider: "zai", dir }, env);
+  return join(env.ZCLAUDE_HOME, "profiles", name);
+}
+
 describe("file store", () => {
   let home;
   let env;
+  let root;
   before(async () => {
     home = await tempHome();
     env = isolatedEnv(home.dir);
+    root = await zaiProfile(env, "glm");
   });
   after(() => home.cleanup());
 
@@ -28,71 +39,68 @@ describe("file store", () => {
     assert.equal(keychainAvailable({}, "darwin"), true);
   });
 
-  it("saves 0600, loads, and deletes", async () => {
-    assert.equal(await loadCredential({ env, platform: "linux" }), null);
+  it("refuses a key that belongs to no profile", async () => {
+    await assert.rejects(loadCredential({ env, platform: "linux", profile: "" }), /named profile/u);
+  });
+
+  it("saves 0600 in the profile's directory, loads, and deletes", async () => {
+    const options = { env, platform: "linux", profile: "glm" };
+    assert.equal(await loadCredential(options), null);
     const { location } = await saveCredential(
       { apiKey: "abcdefghijklmnop.secretsecretsecret", email: "a@b.c", keyName: "zclaude" },
-      { env, platform: "linux" },
+      options,
     );
     assert.equal(location, "file");
-    const paths = storePaths(env);
-    assert.equal((await stat(paths.credentialsFile)).mode & 0o777, 0o600);
-    assert.equal((await stat(paths.home)).mode & 0o777, 0o700);
-    const loaded = await loadCredential({ env, platform: "linux" });
+    assert.equal((await stat(join(root, "zai-credentials.json"))).mode & 0o777, 0o600);
+    const loaded = await loadCredential(options);
     assert.equal(loaded.apiKey, "abcdefghijklmnop.secretsecretsecret");
     assert.equal(loaded.source, "file");
     assert.equal(loaded.email, "a@b.c");
-    const profile = JSON.parse(await readFile(paths.profileFile, "utf8"));
-    assert.equal(profile.location, "file");
-    assert.equal(profile.email, "a@b.c");
-    assert.equal("apiKey" in profile, false);
-    const { removed } = await deleteCredential({ env, platform: "linux" });
+    const meta = JSON.parse(await readFile(join(root, "zai-profile.json"), "utf8"));
+    assert.equal(meta.location, "file");
+    assert.equal("apiKey" in meta, false);
+    const { removed } = await deleteCredential(options);
     assert.deepEqual(removed, ["file"]);
-    assert.equal(await loadCredential({ env, platform: "linux" }), null);
-    assert.deepEqual((await deleteCredential({ env, platform: "linux" })).removed, []);
+    assert.equal(await loadCredential(options), null);
+    assert.deepEqual((await deleteCredential(options)).removed, []);
   });
 
   it("treats a corrupt credentials file as absent", async () => {
-    await writeFile(storePaths(env).credentialsFile, "{not json");
-    assert.equal(await loadCredential({ env, platform: "linux" }), null);
-    await deleteCredential({ env, platform: "linux" });
+    await writeFile(join(root, "zai-credentials.json"), "{not json");
+    assert.equal(await loadCredential({ env, platform: "linux", profile: "glm" }), null);
+    await deleteCredential({ env, platform: "linux", profile: "glm" });
   });
 
   it("state survives round trips", async () => {
-    await writeState({ lastProfile: "zai" }, env);
+    await writeState({ lastProfile: "glm" }, env);
     await writeState({ other: 1 }, env);
-    assert.deepEqual(await readState(env), { lastProfile: "zai", other: 1 });
+    assert.deepEqual(await readState(env), { lastProfile: "glm", other: 1 });
+    assert.equal(storePaths(env).home, env.ZCLAUDE_HOME);
   });
 });
 
 describe("keychain wrapper", () => {
-  // Accounts matter now: one item per profile under the single zclaude service.
+  // isolatedEnv turns the Keychain off; these tests drive a fake one.
+  const keychainEnv = (dir) => ({ ...isolatedEnv(dir), ZCLAUDE_NO_KEYCHAIN: "" });
+  // One item per profile under the single zclaude service; every call names its account.
   function fakeSecurity(store) {
-    const accountOf = (args) => {
-      const index = args.indexOf("-a");
-      return index === -1 ? null : args[index + 1];
-    };
-    const pick = (account) => {
-      if (account !== null) return store.has(account) ? account : null;
-      const [first] = store.keys();
-      return first ?? null;
-    };
+    const accountOf = (args) => args[args.indexOf("-a") + 1];
     return async (args, { stdinText } = {}) => {
       if (args[0] === "find-generic-password") {
-        const key = pick(accountOf(args));
-        return key === null
-          ? { code: 44, stdout: "", stderr: "not found" }
-          : { code: 0, stdout: `${store.get(key)}\n`, stderr: "" };
+        assert.ok(args.includes("-a"), "a lookup by service alone answers with any item");
+        const key = accountOf(args);
+        return store.has(key)
+          ? { code: 0, stdout: `${store.get(key)}\n`, stderr: "" }
+          : { code: 44, stdout: "", stderr: "not found" };
       }
       if (args[0] === "delete-generic-password") {
-        const key = pick(accountOf(args));
-        if (key === null) return { code: 44, stdout: "", stderr: "" };
+        const key = accountOf(args);
+        if (!store.has(key)) return { code: 44, stdout: "", stderr: "" };
         store.delete(key);
         return { code: 0, stdout: "", stderr: "" };
       }
       if (args[0] === "-i") {
-        const account = stdinText.match(/-a "([^"]+)"/u)[1];
-        store.set(account, stdinText.match(/-w "([^"]+)"/u)[1]);
+        store.set(stdinText.match(/-a "([^"]+)"/u)[1], stdinText.match(/-w "([^"]+)"/u)[1]);
         store.commands = [...(store.commands ?? []), stdinText];
         return { code: 0, stdout: "", stderr: "" };
       }
@@ -100,27 +108,27 @@ describe("keychain wrapper", () => {
     };
   }
 
-  it("stores through stdin, reads back and deletes", async () => {
+  it("stores through stdin under the profile's directory name, reads back and deletes", async () => {
     const home = await tempHome();
     try {
-      const env = { HOME: home.dir, ZCLAUDE_HOME: `${home.dir}/.zclaude` };
+      const env = keychainEnv(home.dir);
+      await zaiProfile(env, "glm");
       const store = new Map();
-      const security = fakeSecurity(store);
+      const options = { env, platform: "darwin", security: fakeSecurity(store), profile: "glm" };
       const { location } = await saveCredential(
         { apiKey: "abcdefghijklmnop.secretsecretsecret", email: "me@x.y" },
-        { env, platform: "darwin", security },
+        options,
       );
       assert.equal(location, "keychain");
       assert.match(
         store.commands.at(-1),
-        /add-generic-password -a "zai:default" -s "zclaude" -w "abcdefghijklmnop.secretsecretsecret" -U/u,
+        /add-generic-password -a "zai:glm" -s "zclaude" -w "abcdefghijklmnop.secretsecretsecret" -U/u,
       );
-      const loaded = await loadCredential({ env, platform: "darwin", security });
+      const loaded = await loadCredential(options);
       assert.equal(loaded.source, "keychain");
       assert.equal(loaded.email, "me@x.y");
-      const { removed } = await deleteCredential({ env, platform: "darwin", security });
-      assert.deepEqual(removed, ["keychain"]);
-      assert.equal(await loadCredential({ env, platform: "darwin", security }), null);
+      assert.deepEqual((await deleteCredential(options)).removed, ["keychain"]);
+      assert.equal(await loadCredential(options), null);
     } finally {
       await home.cleanup();
     }
@@ -129,88 +137,33 @@ describe("keychain wrapper", () => {
   it("keeps one key per profile and leaves the others alone", async () => {
     const home = await tempHome();
     try {
-      const env = { HOME: home.dir, ZCLAUDE_HOME: `${home.dir}/.zclaude` };
+      const env = keychainEnv(home.dir);
+      await zaiProfile(env, "one");
+      await zaiProfile(env, "two");
       const store = new Map();
-      const security = fakeSecurity(store);
-      const options = { env, platform: "darwin", security };
-      await saveCredential({ apiKey: "aaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaa", email: "one@x.y" }, options);
-      await saveCredential(
-        { apiKey: "bbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbb", email: "two@x.y" },
-        { ...options, profile: "work" },
-      );
-      // Node 20 has no Iterator#toArray, and the spread form trips the lint
-      // rule that prefers it, so these go through the Map API instead.
-      assert.equal(store.size, 2);
-      assert.ok(store.has("zai:default") && store.has("zai:work"));
-      assert.equal((await loadCredential(options)).email, "one@x.y");
-      assert.equal((await loadCredential({ ...options, profile: "work" })).email, "two@x.y");
-
-      await deleteCredential({ ...options, profile: "work" });
-      assert.equal(store.size, 1);
-      assert.ok(store.has("zai:default"));
-      assert.equal(await loadCredential({ ...options, profile: "work" }), null);
-      assert.equal((await loadCredential(options)).email, "one@x.y");
+      const options = { env, platform: "darwin", security: fakeSecurity(store) };
+      await saveCredential({ apiKey: "aaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaa" }, { ...options, profile: "one" });
+      await saveCredential({ apiKey: "bbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbb" }, { ...options, profile: "two" });
+      assert.ok(store.has("zai:one") && store.has("zai:two"));
+      await deleteCredential({ ...options, profile: "two" });
+      assert.ok(store.has("zai:one") && !store.has("zai:two"));
+      assert.equal((await loadCredential({ ...options, profile: "one" })).apiKey, "aaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaa");
     } finally {
       await home.cleanup();
     }
   });
 
-  it("moves a key stored before profiles existed onto the default account", async () => {
+  it("finds a renamed profile's key where it always was", async () => {
     const home = await tempHome();
     try {
-      const env = { HOME: home.dir, ZCLAUDE_HOME: `${home.dir}/.zclaude` };
-      const store = new Map([["me@x.y", "cccccccccccccccc.cccccccccccccccc"]]);
-      const security = fakeSecurity(store);
-      await mkdir(`${home.dir}/.zclaude`, { recursive: true });
-      await writeFile(`${home.dir}/.zclaude/profile.json`, JSON.stringify({ email: "me@x.y" }));
-      const loaded = await loadCredential({ env, platform: "darwin", security });
-      assert.equal(loaded.apiKey, "cccccccccccccccc.cccccccccccccccc");
-      assert.equal(store.size, 1);
-      assert.ok(store.has("zai:default"));
-    } finally {
-      await home.cleanup();
-    }
-  });
-
-  // The bug this replaces: with no key of its own, the built-in entry searched
-  // the Keychain by service alone, which answers with any item carrying it —
-  // so it adopted a profile's key and reported that plan's usage as its own.
-  it("never adopts a profile's key as the built-in one", async () => {
-    const home = await tempHome();
-    try {
-      const env = { HOME: home.dir, ZCLAUDE_HOME: `${home.dir}/.zclaude` };
-      const store = new Map([["zai:chinese", "dddddddddddddddd.dddddddddddddddd"]]);
-      const security = fakeSecurity(store);
-      // The metadata of a login whose own key is gone, which is what makes the
-      // built-in look for a legacy item at all.
-      await mkdir(`${home.dir}/.zclaude`, { recursive: true });
-      await writeFile(`${home.dir}/.zclaude/profile.json`, JSON.stringify({ email: "me@x.y" }));
-
-      assert.equal(await loadCredential({ env, platform: "darwin", security }), null);
-      assert.equal(store.size, 1, "the profile's key was copied somewhere");
-      assert.ok(store.has("zai:chinese") && !store.has("zai:default"));
-      // The profile itself still works, which is the other half of the claim.
-      assert.equal(
-        (await loadCredential({ env, platform: "darwin", security, profile: "chinese" })).apiKey,
-        "dddddddddddddddd.dddddddddddddddd",
-      );
-    } finally {
-      await home.cleanup();
-    }
-  });
-
-  it("still finds a pre-profiles key stored under the literal default account", async () => {
-    const home = await tempHome();
-    try {
-      const env = { HOME: home.dir, ZCLAUDE_HOME: `${home.dir}/.zclaude` };
-      // A login that never recorded an email stored its key under "default".
-      const store = new Map([["default", "eeeeeeeeeeeeeeee.eeeeeeeeeeeeeeee"]]);
-      const security = fakeSecurity(store);
-      await mkdir(`${home.dir}/.zclaude`, { recursive: true });
-      await writeFile(`${home.dir}/.zclaude/profile.json`, JSON.stringify({ email: "" }));
-      const loaded = await loadCredential({ env, platform: "darwin", security });
-      assert.equal(loaded.apiKey, "eeeeeeeeeeeeeeee.eeeeeeeeeeeeeeee");
-      assert.ok(store.has("zai:default") && !store.has("default"));
+      const env = keychainEnv(home.dir);
+      await zaiProfile(env, "glm");
+      const store = new Map();
+      const options = { env, platform: "darwin", security: fakeSecurity(store) };
+      await saveCredential({ apiKey: "cccccccccccccccc.cccccccccccccccc" }, { ...options, profile: "glm" });
+      await renameRegistered("glm", "plan", env);
+      assert.equal((await loadCredential({ ...options, profile: "plan" })).apiKey, "cccccccccccccccc.cccccccccccccccc");
+      assert.deepEqual([...store.keys()], ["zai:glm"], "nothing was moved or copied");
     } finally {
       await home.cleanup();
     }
@@ -219,15 +172,12 @@ describe("keychain wrapper", () => {
   it("falls back to the file when the keychain fails", async () => {
     const home = await tempHome();
     try {
-      const env = { HOME: home.dir, ZCLAUDE_HOME: `${home.dir}/.zclaude` };
+      const env = keychainEnv(home.dir);
+      await zaiProfile(env, "glm");
       const security = async () => ({ code: 1, stdout: "", stderr: "User interaction is not allowed." });
-      const { location } = await saveCredential(
-        { apiKey: "abcdefghijklmnop.secretsecretsecret" },
-        { env, platform: "darwin", security },
-      );
-      assert.equal(location, "file");
-      const loaded = await loadCredential({ env, platform: "darwin", security });
-      assert.equal(loaded.source, "file");
+      const options = { env, platform: "darwin", security, profile: "glm" };
+      assert.equal((await saveCredential({ apiKey: "abcdefghijklmnop.secretsecretsecret" }, options)).location, "file");
+      assert.equal((await loadCredential(options)).source, "file");
     } finally {
       await home.cleanup();
     }

@@ -7,9 +7,11 @@
 // Claude". That is why every answer is cached and a Retry-After is obeyed.
 //
 // Windows come back in two shapes. `five_hour` and `seven_day` are the classic
-// pair. Per-model weekly limits (Fable is metered separately from the rest)
-// arrive in a `limits` array, each entry naming its model, so they are read
-// from there rather than guessed.
+// pair, with `utilization` as a 0-100 percentage. The newer `limits` array
+// carries the same windows as `kind: "session"` and `"weekly_all"`, plus
+// per-model weekly limits (`"weekly_scoped"`, naming the model) with `percent`.
+// Anthropic is moving to the array, and payloads with only the array exist, so
+// the flat pair is preferred when present and the array fills in when not.
 
 import { request } from "../http.js";
 import { log } from "../logger.js";
@@ -105,6 +107,13 @@ function creditsFrom(raw) {
   };
 }
 
+/** One entry of the `limits` array as a window, or null when it carries no number. */
+function limitWindow(limit) {
+  const pct = Number(limit?.percent);
+  if (!limit || limit.percent === null || !Number.isFinite(pct)) return null;
+  return { pct, resetsAt: resetTime(limit.resets_at), severity: severityOf(limit) };
+}
+
 /** normal, warning or critical, as the endpoint grades it. */
 function severityOf(limit) {
   const severity = limit?.severity;
@@ -116,16 +125,15 @@ function severityOf(limit) {
  * @param {object} data
  */
 export function normaliseUsage(data) {
-  const fiveHour = windowFrom(data?.five_hour);
-  const weekly = windowFrom(data?.seven_day);
+  const limits = Array.isArray(data?.limits) ? data.limits : [];
+  const fiveHour = windowFrom(data?.five_hour) ?? limitWindow(limits.find((limit) => limit?.kind === "session"));
+  const weekly = windowFrom(data?.seven_day) ?? limitWindow(limits.find((limit) => limit?.kind === "weekly_all"));
   const scoped = [];
-  if (Array.isArray(data?.limits)) {
-    for (const limit of data.limits) {
-      const name = limit?.scope?.model?.display_name;
-      const pct = Number(limit?.percent);
-      if (typeof name !== "string" || !Number.isFinite(pct)) continue;
-      scoped.push({ name, pct, resetsAt: resetTime(limit.resets_at), severity: severityOf(limit) });
-    }
+  for (const limit of limits) {
+    const name = limit?.scope?.model?.display_name;
+    const window = limitWindow(limit);
+    if (typeof name !== "string" || !window) continue;
+    scoped.push({ name, ...window });
   }
   const credits = creditsFrom(data?.extra_usage);
   if (!fiveHour && !weekly && scoped.length === 0) return null;

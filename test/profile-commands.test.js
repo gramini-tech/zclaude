@@ -133,11 +133,11 @@ describe("profile commands", () => {
 
   it("creates a profile, lists it and shows the detail", async () => {
     const created = await addWork();
-    assert.match(created.err, /Created profile "work"/u);
-    assert.match(created.err, /Sign in later with `zclaude profile login work`/u);
+    assert.match(created.err, /Created "work"/u);
+    assert.match(created.err, /Sign it in with `zclaude profile login work`/u);
 
     const listed = await profile(["list"], { json: true });
-    const [record] = JSON.parse(listed.out);
+    const [, record] = JSON.parse(listed.out);
     assert.equal(record.name, "work");
     assert.equal(record.provider, "anthropic");
     assert.equal(record.signedIn, false);
@@ -160,15 +160,24 @@ describe("profile commands", () => {
   it("reports an empty list as an invitation rather than an error", async () => {
     const empty = await profile(["list"]);
     assert.match(empty.err, /No profiles yet/u);
-    assert.equal(JSON.parse((await profile(["list"], { json: true })).out).length, 0);
+    // The default login is always listed, first, and never as a profile.
+    const listed = JSON.parse((await profile(["list"], { json: true })).out);
+    assert.deepEqual(
+      listed.map((row) => [row.name, row.builtin === true]),
+      [["claude", true]],
+    );
   });
 
   it("refuses a duplicate name and a reserved one", async () => {
     await addWork();
     assert.match((await rejects(() => addWork())).message, /A profile named "work" already exists/u);
-    assert.match((await rejects(() => profile(["add", "zai"], { provider: "zai" }))).message, /"zai" is reserved/u);
+    assert.match((await rejects(() => profile(["add", "auto"], { provider: "zai" }))).message, /"auto" is reserved/u);
     assert.match(
-      (await rejects(() => profile(["add", "work"], { provider: "martian" }))).message,
+      (await rejects(() => profile(["add", "rename"], { provider: "zai" }))).message,
+      /"rename" is reserved/u,
+    );
+    assert.match(
+      (await rejects(() => profile(["add", "third"], { provider: "martian" }))).message,
       /--provider does not accept/u,
     );
     assert.match(
@@ -194,7 +203,7 @@ describe("profile commands", () => {
     assert.equal(result.value, 4);
     assert.match(result.err, /exited with 4/u);
     assert.match(result.err, /zclaude profile login work/u, "it says how to try again");
-    assert.equal(JSON.parse((await profile(["list"], { json: true })).out)[0].signedIn, false);
+    assert.equal(JSON.parse((await profile(["list"], { json: true })).out).find((row) => !row.builtin).signedIn, false);
   });
 
   it("shows the account after a sign-in, from the profile's own files and from claude", async () => {
@@ -202,7 +211,7 @@ describe("profile commands", () => {
     const signedIn = await profile(["login", "work"]);
     assert.match(signedIn.err, /"work" is signed in as me@x\.y/u);
 
-    const listed = JSON.parse((await profile(["list"], { json: true })).out)[0];
+    const listed = JSON.parse((await profile(["list"], { json: true })).out).find((row) => !row.builtin);
     assert.equal(listed.signedIn, true);
     assert.equal(listed.identity.email, "me@x.y");
 
@@ -381,7 +390,10 @@ describe("profile commands", () => {
       zaiCalls.map((call) => call.profile),
       ["glm"],
     );
-    assert.match((await rejects(() => profile(["login", "glm"]))).message, /needs an interactive terminal/u);
+    // Without a terminal the sign-in is the Z.ai flow's to refuse or to take
+    // from ZAI_API_KEY, so it is handed over with interactive set to false.
+    await profile(["login", "glm"]);
+    assert.equal(zaiCalls.at(-1).interactive, false);
   });
 
   it("logs a Z.ai profile out and says when there was nothing to remove", async () => {
@@ -412,6 +424,49 @@ describe("profile commands", () => {
     assert.equal(await getRegistered("work", env), null);
     await assert.rejects(stat(record.dir));
     assert.equal(await readFile(join(home.dir, ".claude", "agents", "reviewer.md"), "utf8"), "agent\n");
+  });
+
+  it("takes a profile away again when its first sign-in does not finish", async () => {
+    env.ZC_LOGIN_FAILS = "1";
+    const failed = await rejects(() =>
+      profile(["add", "work"], { provider: "anthropic", interactive: true, share: "all" }),
+    );
+    assert.match(failed.message, /"work" was not added, because its sign-in did not finish/u);
+    assert.equal(await getRegistered("work", env), null, "no half-made profile is left behind");
+    await assert.rejects(stat(join(env.ZCLAUDE_HOME, "profiles", "work")), { code: "ENOENT" });
+    delete env.ZC_LOGIN_FAILS;
+  });
+
+  it("signs a new profile in as part of adding it, unless told not to", async () => {
+    const added = await profile(["add", "work"], { provider: "anthropic", interactive: true, share: "all" });
+    assert.equal(added.value, 0);
+    assert.match(await readFile(claudeCalls, "utf8"), /^auth login \| /mu);
+    await profile(["add", "later"], { provider: "anthropic", interactive: true, share: "all", noLogin: true });
+    assert.ok(await getRegistered("later", env));
+    assert.equal((await readFile(claudeCalls, "utf8")).trim().split("\n").length, 1, "--no-login signs nothing in");
+  });
+
+  it("renames a profile without moving its directory or its login", async () => {
+    await addWork();
+    const before = await getRegistered("work", env);
+    const renamed = await profile(["rename", "work", "acme"]);
+    assert.equal(renamed.value, 0);
+    assert.equal(await getRegistered("work", env), null);
+    const after = await getRegistered("acme", env);
+    assert.equal(after.dir, before.dir, "the Keychain item is named after the directory, so it stays");
+    assert.match((await rejects(() => profile(["rename", "acme", "auto"]))).message, /reserved/u);
+    assert.match((await rejects(() => profile(["rename", "acme"]))).message, /current name and the new one/u);
+
+    // A new profile taking the old name gets a directory of its own, never the
+    // renamed profile's.
+    await addWork();
+    const fresh = await getRegistered("work", env);
+    assert.notEqual(fresh.dir, after.dir);
+  });
+
+  it("asks which profile to remove only when there is a terminal to ask on", async () => {
+    await addWork();
+    assert.match((await rejects(() => profile(["remove"]))).message, /Which profile\?/u);
   });
 
   it("prints exports with the warning on stderr, and refuses a subshell without a terminal", async () => {
@@ -459,54 +514,6 @@ describe("profile commands", () => {
     assert.match(result.err, /glm: no Z\.ai key stored/u);
   });
 
-  // The built-in entry used to adopt a profile's Z.ai key, which showed one
-  // plan's usage under two names. The lookup no longer does that; a copy it
-  // already made is what this reports.
-  it("doctor spots the built-in Z.ai entry holding a profile's key", async () => {
-    await profile(["add", "glm"], { provider: "zai" });
-    const key = "0123456789abcdef0123.ABCDEFGHIJKLMNOPQRSTUV";
-    await saveCredential({ apiKey: key, email: "me@x.y" }, { env, profile: "glm" });
-    const quiet = await profile(["doctor"]);
-    assert.doesNotMatch(quiet.err, /same key/u, "a profile with its own key is nobody's business");
-
-    await saveCredential({ apiKey: key, email: "me@x.y" }, { env });
-    const result = await profile(["doctor"]);
-    assert.match(result.err, /built-in Z\.ai entry holds the same key as the "glm" profile/u);
-    assert.match(result.err, /`zclaude logout` removes the built-in copy and leaves "glm" alone/u);
-  });
-
-  it("doctor says nothing when the built-in key is a different plan", async () => {
-    await profile(["add", "glm"], { provider: "zai" });
-    await saveCredential(
-      { apiKey: "0123456789abcdef0123.ABCDEFGHIJKLMNOPQRSTUV", email: "one@x.y" },
-      { env, profile: "glm" },
-    );
-    await saveCredential({ apiKey: "fedcba9876543210fedc.VUTSRQPONMLKJIHGFEDCBA", email: "two@x.y" }, { env });
-    const result = await profile(["doctor"]);
-    assert.doesNotMatch(result.err, /same key/u);
-  });
-
-  // Seen on a real machine: the profile that also holds the global login had
-  // its token rotated by Claude Code, and its own copy was then rejected. That
-  // reads as "login expired" and is nothing of the sort.
-  it("doctor spots a profile the global slot has moved past", async () => {
-    await addWork();
-    const record = await getRegistered("work", env);
-    const account = {
-      accountUuid: "uuid-1",
-      emailAddress: "me@x.y",
-      organizationUuid: "org-1",
-      organizationName: "Acme",
-    };
-    await writeFile(join(home.dir, ".claude.json"), JSON.stringify({ oauthAccount: account }));
-    await writeFile(join(record.dir, ".claude.json"), JSON.stringify({ oauthAccount: account }));
-    const result = await profile(["doctor"]);
-    // Without a Keychain the credentials cannot be compared, so this asserts
-    // the check runs and stays quiet rather than inventing a problem.
-    assert.doesNotMatch(result.err, /fallen behind/u);
-    assert.equal(result.value, 0);
-  });
-
   // One address can hold two accounts: a company seat and a personal
   // subscription are separate organisations with separate quotas. Two profiles
   // signed in to the *same* one are a mistake, and the only sign of it is two
@@ -531,7 +538,7 @@ describe("profile commands", () => {
     // Same address, two organisations: two accounts, and nothing to report.
     const apart = await profile(["doctor"]);
     assert.doesNotMatch(apart.err, /the same account/u);
-    const listedApart = JSON.parse((await profile(["list"], { json: true })).out);
+    const listedApart = JSON.parse((await profile(["list"], { json: true })).out).filter((row) => !row.builtin);
     assert.deepEqual(
       listedApart.map((row) => row.sameAccountAs),
       [[], []],
@@ -546,7 +553,7 @@ describe("profile commands", () => {
     assert.match(together.err, /spare and work are signed in to the same account/u);
     assert.match(together.err, /pick the other organisation/u);
 
-    const listed = JSON.parse((await profile(["list"], { json: true })).out);
+    const listed = JSON.parse((await profile(["list"], { json: true })).out).filter((row) => !row.builtin);
     assert.deepEqual(Object.fromEntries(listed.map((row) => [row.name, row.sameAccountAs])), {
       spare: ["work"],
       work: ["spare"],
@@ -621,7 +628,7 @@ describe("profile commands", () => {
   it("creates a usable profile on a machine with no Claude Code setup at all", async () => {
     await rm(join(home.dir, ".claude"), { recursive: true, force: true });
     const created = await profile(["add", "fresh"], { provider: "anthropic", share: "all" });
-    assert.match(created.err, /Created profile "fresh"/u);
+    assert.match(created.err, /Created "fresh"/u);
     assert.doesNotMatch(created.err, /error|failed/iu, "nothing to share is not a problem");
     const record = await getRegistered("fresh", env);
     const seeded = JSON.parse(await readFile(join(record.dir, ".claude.json"), "utf8"));

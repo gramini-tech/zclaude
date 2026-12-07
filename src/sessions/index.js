@@ -5,10 +5,9 @@
 //
 //   1. Sessions zclaude started. Recorded at launch, removed at exit, verified
 //      against the process that claims to be them.
-//   2. Sessions it did not. A plain `claude`, or the editor's extension. Their
-//      config directory cannot be read from outside the process on macOS, but
-//      they cannot have one — anything zclaude did not start is on the global
-//      login, so it counts against whichever profile owns that.
+//   2. Sessions it did not. A plain `claude`, or the editor's extension. Each
+//      one's CLAUDE_CONFIG_DIR is read from its environment: a profile's
+//      directory means that profile, none means the default login (`claude`).
 //   3. How long each has been quiet, so an open-but-idle terminal is not
 //      mistaken for one burning through the window.
 //
@@ -16,7 +15,8 @@
 // your desktop, and both spend the same account.
 
 import { activityState, lastActivity } from "./activity.js";
-import { claudeProcesses, stillRunning } from "./liveness.js";
+import { listRegistered } from "../profiles/registry.js";
+import { claudeProcesses, processConfigDir, stillRunning } from "./liveness.js";
 import { forgetSession, readSessions } from "./store.js";
 
 /**
@@ -31,7 +31,6 @@ import { forgetSession, readSessions } from "./store.js";
  * @property {"working" | "idle" | "unknown"} state
  * @property {boolean} tracked false for one zclaude did not start
  * @property {string | null} host the machine that started it
- * @property {boolean} auto whether it asked to be rotated between accounts
  * @property {boolean} [routed] whether it reaches Anthropic through the local router
  */
 
@@ -68,7 +67,6 @@ export async function liveSessions({ env = process.env, now = Date.now(), reap =
         cwd: record.cwd,
         startedAt: record.startedAt,
         host: record.host ?? null,
-        auto: record.auto === true,
         // Rebuilt field by field rather than spread, so a key added to the
         // record is invisible here until it is named. `routed` was: without
         // this line `busyProfiles` filtered on a property that was never
@@ -84,35 +82,52 @@ export async function liveSessions({ env = process.env, now = Date.now(), reap =
 }
 
 /**
- * Sessions zclaude did not start, which are all on the global login.
- * @param {{ours: LiveSession[], owner?: string | null, account?: string | null, psImpl?: (args: string[]) => Promise<string>}} args
+ * Sessions zclaude did not start, attributed by the config directory each was
+ * started with: a profile's directory is that profile, none is the default
+ * login (`claude`), and an environment that cannot be read is unattributed.
+ * @param {{ours: LiveSession[], profiles?: Array<{name: string, dir: string}>, psImpl?: (args: string[]) => Promise<string>, dirOf?: (pid: number, known: string[]) => Promise<string | null>}} args
  * @returns {Promise<LiveSession[]>}
  */
-export async function untrackedSessions({ ours, owner = null, account = null, psImpl }) {
+export async function untrackedSessions({ ours, profiles = [], psImpl, dirOf }) {
   const mine = new Set([process.pid, ...ours.map((session) => session.pid)]);
   const processes = await claudeProcesses(psImpl ? { psImpl } : {});
-  return processes
-    .filter((entry) => !mine.has(entry.pid))
-    .map((entry) => ({
-      id: `pid:${entry.pid}`,
-      profile: owner,
-      account,
-      pid: entry.pid,
-      cwd: null,
-      // Nothing zclaude started, so nothing zclaude routed.
-      routed: false,
-      // Nothing outside the process says when it last did anything, and its
-      // transcript cannot be told from any other session's on the same login.
-      startedAt: 0,
-      host: null,
-      // Never. A session zclaude did not start never asked to be rotated, and
-      // this is the marker anything deciding whether it may move the global
-      // login reads.
-      auto: false,
-      lastActiveAt: 0,
-      state: "unknown",
-      tracked: false,
-    }));
+  const known = profiles.map((profile) => profile.dir);
+  const lookup = dirOf ?? ((pid, dirs) => processConfigDir(pid, { known: dirs, ...(psImpl && { psImpl }) }));
+  const found = processes.filter((entry) => !mine.has(entry.pid));
+  return Promise.all(
+    found.map(async (entry) => {
+      const dir = await lookup(entry.pid, known).catch(() => null);
+      const owner = dir === "" ? "claude" : (profiles.find((profile) => profile.dir === dir)?.name ?? null);
+      return {
+        id: `pid:${entry.pid}`,
+        profile: owner,
+        account: null,
+        pid: entry.pid,
+        cwd: null,
+        // Nothing zclaude started, so nothing zclaude routed.
+        routed: false,
+        // Nothing outside the process says when it last did anything.
+        startedAt: 0,
+        host: null,
+        lastActiveAt: 0,
+        state: /** @type {const} */ ("unknown"),
+        tracked: false,
+      };
+    }),
+  );
+}
+
+/**
+ * Everything running on this machine: what zclaude started, and what it did
+ * not, each attributed to a profile where that can be established.
+ * @param {{env?: NodeJS.ProcessEnv, now?: number, reap?: boolean, psImpl?: (args: string[]) => Promise<string>, dirOf?: (pid: number, known: string[]) => Promise<string | null>}} [options]
+ * @returns {Promise<LiveSession[]>}
+ */
+export async function allSessions({ env = process.env, now = Date.now(), reap = true, psImpl, dirOf } = {}) {
+  const ours = await liveSessions({ env, now, reap });
+  const profiles = await listRegistered(env).catch(() => []);
+  const others = await untrackedSessions({ ours, profiles, psImpl, dirOf }).catch(() => []);
+  return [...ours, ...others];
 }
 
 /**

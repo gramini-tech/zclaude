@@ -80,14 +80,7 @@ describe("a row in the picker", () => {
     assert.match(line, /login expired — press s, or run `zclaude profile login gramini`/u);
   });
 
-  it("knows the built-in rows are not profiles it can sign in by name", () => {
-    // `zclaude profile login zai` would fail: the built-in rows are not
-    // registered profiles, and offering a command that cannot work is worse
-    // than offering nothing.
-    const zai = signInHint({ state: "unauthorized" }, { id: "zai", builtin: true });
-    assert.equal(zai.command, "zclaude login");
-    assert.equal(zai.here, true);
-
+  it("knows the default login is not a profile it can sign in by name", () => {
     // The default installation's login belongs to Claude Code, which asks for
     // it the moment you launch. There is nothing for zclaude to run.
     const claude = signInHint({ state: "dead" }, { id: "claude", builtin: true });
@@ -142,7 +135,7 @@ describe("the line under the list", () => {
 
   it("does not offer a refresh key when usage is off", () => {
     const footer = renderFooter({ loading: false, count: 0, total: 3, usageEnabled: false });
-    assert.equal(footer, "↑↓ move · enter launch");
+    assert.equal(footer, "↑↓ move · enter launch · a add a profile");
   });
 });
 
@@ -152,24 +145,26 @@ describe("what the picker asks the usage layer for", () => {
   it("points the built-in entries at the right credentials", () => {
     const records = usageRecords(
       [
+        { id: "auto", meta: true },
         { id: "claude" },
-        { id: "zai" },
         { id: "work", provider: "anthropic", configDir: "/home/x/.zclaude/profiles/work/home" },
         { id: "glm", provider: "zai", configDir: "/home/x/.zclaude/profiles/glm/home" },
-        { id: "legacy-env-file" },
       ],
       env,
     );
     const byName = Object.fromEntries(records.map((record) => [record.name, record]));
 
-    // The global login's item has no directory hash, so it is named outright.
+    // The default login's item has no directory hash, so it is named outright,
+    // and its directory is ~/.claude even inside a shell with CLAUDE_CONFIG_DIR.
     assert.equal(byName.claude.credentialService, DEFAULT_CREDENTIAL_SERVICE);
     assert.equal(byName.claude.dir, join("/home/x", ".claude"));
-    // The built-in Z.ai entry uses the key in the default slot, not one named "zai".
-    assert.equal(byName.zai.zaiProfile, null);
+    assert.equal(
+      usageRecords([{ id: "claude" }], { ...env, CLAUDE_CONFIG_DIR: "/elsewhere" })[0].dir,
+      join("/home/x", ".claude"),
+    );
     assert.equal(byName.work.dir, "/home/x/.zclaude/profiles/work/home");
     assert.equal(byName.work.credentialService, undefined, "a profile's service is derived from its directory");
     assert.equal(byName.glm.provider, "zai");
-    assert.equal(byName["legacy-env-file"], undefined, "an env-file profile has no login of its own");
+    assert.equal(byName.auto, undefined, "Auto has no account of its own");
   });
 });
