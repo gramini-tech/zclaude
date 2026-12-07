@@ -209,7 +209,8 @@ Profiles (each is its own Claude Code config directory and its own login)
 
 Everything else
   zclaude router status [--json]               where each class of model goes, and whether one is serving
-  zclaude router on [--session-only]           route sessions started by zclaude (--machine-wide is refused)
+  zclaude router on [--yes] [--session-only]   route sessions started by zclaude; asks you to accept the
+                                               account risk first (see README); --machine-wide is refused
   zclaude router off                           stop routing new launches
   zclaude router route <class> [target...]     send a class somewhere; one target pins it there
   zclaude router models [--json] [--force]     what each provider publishes now
@@ -251,7 +252,7 @@ Options (before any claude argument or profile name)
   --api-key                    Z.ai sign-in: paste a key instead of the browser flow
   --no-browser, --paste        Z.ai sign-in: print the URL; paste the redirect back
   --rebind                     profile login: accept an account other than the one the profile is for
-  --yes                        remove: do not ask; --force also removes a profile in use
+  --yes                        remove: do not ask (--force also removes one in use); router on: accept the risk
   --reconfigure                Z.ai launch: run the model wizard again (alias --customize)
   --model <id>                 primary model (Z.ai profile; forwarded to claude otherwise)
   --subagent-model <id>        Z.ai subagent model
@@ -978,7 +979,7 @@ const COMMAND_HANDLERS = {
   profile: cmdProfileGroup,
   ...Object.fromEntries(Object.keys(PROFILE_SHORTCUTS).map((command) => [command, profileShortcut(command)])),
   renew: cmdRenewGroup,
-  router: cmdRouterGroup,
+  router: (context) => cmdRouterGroup(context, { interactive: isInteractive() }),
   vscode: cmdVscodeGroup,
   sessions: cmdSessions,
   launch: cmdLaunch,

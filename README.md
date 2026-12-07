@@ -105,7 +105,9 @@ zclaude personal                 # terminal two
 ```
 
 **Carry on past a limit.** Turn the router on and a session picks an account for every request
-instead of once at startup. When one account's window fills, the next request goes to another.
+instead of once at startup. When one account's window fills, the next request goes to another. Read
+[the risk to your accounts](#before-you-turn-it-on-the-risk-to-your-accounts) first: Anthropic's
+terms restrict exactly this, and `zclaude router on` asks you to accept that before it does anything.
 
 ```sh
 zclaude router on
@@ -470,6 +472,36 @@ by a different provider, in the same session as the ones above it.
 Nothing routes until `zclaude router on`. Editing `~/.zclaude/router.json` by hand is expected: the
 file carries its own `_readme`, and a value out of range is clamped with a warning rather than
 rejected.
+
+### Before you turn it on: the risk to your accounts
+
+Routing an Anthropic class means your Claude subscription logins (Pro, Max, Team) answer through a
+local proxy. The request still reaches Anthropic, but it is sent by zclaude's process carrying the
+profile's access token, and the client is no longer Claude Code.
+
+Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says
+subscription OAuth is intended for ordinary use of Claude Code and Anthropic's own apps, and that
+third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" or
+"route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users".
+[better-ccflare](https://github.com/tombii/better-ccflare), a proxy that load-balances subscription
+accounts the same way, warns in its README that Anthropic bans accounts used outside Claude Code.
+
+zclaude cannot tell you whether your own use is allowed, and an account that gets suspended is yours,
+with whatever work and history it holds. So:
+
+- `zclaude router on` prints this, then asks you to accept it; the answer defaults to no. Without a
+  terminal it needs `--yes`, which is the record that somebody read it.
+- `zclaude router status` carries a `risk` line for as long as any class routes to Anthropic.
+- A table that only sends work to Z.ai uses a Z.ai key, touches no Anthropic login, and is turned
+  on without the question.
+- Launching a profile without the router runs the unmodified `claude` with its own login, which is
+  the setup Anthropic documents for several accounts. None of this applies to it.
+
+Two smaller things zclaude does with a subscription login outside Claude Code, router or not: it asks
+`api.anthropic.com/api/oauth/usage` how much of a plan is left (only when you ask for usage, cached
+for a minute), and the renewal job refreshes a login nothing else is holding, using Claude Code's
+public client id. Both are read-only or bookkeeping and low in volume. They are still zclaude acting
+as the client, and `ZCLAUDE_NO_USAGE=1` plus `zclaude renew uninstall` turn both off.
 
 ### Why this is different from picking a profile
 
@@ -1325,6 +1357,10 @@ an Anthropic profile in needs a browser and so a terminal.
   `~/.zclaude`, so it is removed by name. `--keep-config` keeps the profiles, and therefore their
   logins. Your default login is never touched.
 - The key travels only to `api.z.ai`, `zcode.z.ai` and `chat.z.ai`. No telemetry.
+- **Routing Anthropic traffic carries an account risk** that no setting removes: Anthropic's terms
+  restrict third parties intermediating subscription credentials. See
+  [Before you turn it on](#before-you-turn-it-on-the-risk-to-your-accounts). Routing is off until
+  you accept that, per machine, with `zclaude router on`.
 - **The router binds `127.0.0.1` and nothing else**, with no setting that changes it in any mode, and
   a contract test asserts no other address appears in its source. A `Host` header that does not name
   it is refused, which is what stops a page on someone else's domain resolving to 127.0.0.1 and

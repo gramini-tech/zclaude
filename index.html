@@ -149,7 +149,8 @@ zclaude personal             # terminal two</code></pre>
         <p>
           Turn the router on and a session picks an account for every request instead of once at startup. When one
           account's window fills, the next request goes to another. You do not restart anything, and you do not lose the
-          conversation.
+          conversation. Read <a href="#router-risk">the risk to your accounts</a> first: Anthropic's terms restrict
+          this, and <code>zclaude router on</code> asks you to accept that before it does anything.
         </p>
         <pre class="code"><code>zclaude router on
 zclaude work</code></pre>
@@ -223,6 +224,23 @@ personal  anthropic  you@gmail.com · personal
           would throw away the prompt cache, which is most of what an agent turn costs. No model version appears in the
           table: a Z.ai target says <code>latest</code> or <code>latest:fast</code>, resolved against what the provider
           publishes at the moment you send the request.
+        </p>
+        <h3 id="router-risk">Before you turn it on: the risk to your accounts</h3>
+        <p>
+          Routing an Anthropic class means your Claude subscription logins answer through a local proxy: the request is
+          sent by zclaude's process with the profile's access token, and the client is no longer Claude Code.
+          Anthropic's <a href="https://code.claude.com/docs/en/legal-and-compliance">legal and compliance page</a> says
+          third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" or "route
+          requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users", and
+          <a href="https://github.com/tombii/better-ccflare">better-ccflare</a>, a proxy that does the same, warns that
+          Anthropic bans accounts used outside Claude Code.
+        </p>
+        <p>
+          zclaude cannot tell you whether your own use is allowed, and a suspended account is yours. So routing stays
+          off until you accept this in <code>zclaude router on</code> (the answer defaults to no; scripts pass
+          <code>--yes</code>), and <code>zclaude router status</code> keeps saying so while any class routes to
+          Anthropic. Routing only to Z.ai uses a Z.ai key and is not affected, and launching a profile without the
+          router runs the unmodified <code>claude</code> with its own login, which is the setup Anthropic documents.
         </p>
       </section>
 

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, describe, it } from "node:test";
 
-import { ROUTER_SUBCOMMANDS, cmdRouterGroup } from "../src/router-commands.js";
+import { ROUTER_RISK, ROUTER_SUBCOMMANDS, TERMS_URL, cmdRouterGroup, routesAnthropic } from "../src/router-commands.js";
 import { DEFAULT_ROUTER_CONFIG, ROUTE_CLASSES, loadRouterConfig, routerConfigPath } from "../src/router/config.js";
 import { putRegistered, removeRegistered } from "../src/profiles/registry.js";
 
@@ -103,10 +103,51 @@ describe("zclaude router route", () => {
 describe("zclaude router on and off", () => {
   it("turns routing on, and off again", async () => {
     await run(["config", "init"]);
-    await run(["on"]);
+    await run(["on"], { yes: true });
     assert.equal((await loadRouterConfig({ env })).config.enabled, true);
     await run(["off"]);
     assert.equal((await loadRouterConfig({ env })).config.enabled, false);
+  });
+
+  it("will not route Anthropic accounts until the risk is accepted", async () => {
+    await run(["config", "init"]);
+    // The default table sends every class to "any", an Anthropic target, so a
+    // script has to say --yes and a terminal is asked.
+    assert.equal(routesAnthropic((await loadRouterConfig({ env })).config), true);
+    await assert.rejects(run(["on"]), (error) => /not turned on/u.test(error.message) && /--yes/u.test(error.hint));
+    assert.equal((await loadRouterConfig({ env })).config.enabled, false, "nothing was turned on");
+    const { out } = await run(["status"]);
+    assert.match(out, /risk\s+Anthropic traffic is proxied with your subscription logins/u);
+    assert.equal(JSON.parse((await run(["status"], { json: true })).out).routesAnthropic, true);
+  });
+
+  it("names Anthropic's own terms in the warning, by link", () => {
+    assert.equal(TERMS_URL, "https://code.claude.com/docs/en/legal-and-compliance");
+    assert.ok(ROUTER_RISK.some((line) => line.includes(TERMS_URL)));
+    assert.ok(ROUTER_RISK.some((line) => /intermediate Claude\.ai credentials/u.test(line)));
+  });
+
+  it("asks nothing of a table that only routes to Z.ai", async () => {
+    await writeFile(
+      routerConfigPath(env),
+      JSON.stringify({
+        version: 1,
+        targets: { glm: { kind: "zai", model: "latest" } },
+        routes: {
+          fable: { to: ["glm"] },
+          opus: { to: ["glm"] },
+          sonnet: { to: ["glm"] },
+          haiku: { to: ["glm"] },
+          unknown: { to: ["glm"] },
+        },
+      }),
+      "utf8",
+    );
+    assert.equal(routesAnthropic((await loadRouterConfig({ env })).config), false);
+    assert.equal((await run(["on"])).code, 0);
+    assert.equal((await loadRouterConfig({ env })).config.enabled, true);
+    await run(["off"]);
+    await rm(routerConfigPath(env), { force: true });
   });
 
   it("refuses machine-wide, and says why rather than pretending", async () => {
@@ -136,7 +177,7 @@ describe("zclaude router on and off", () => {
 
   it("accepts --session-only, which is the only mode there is", async () => {
     await run(["config", "init"]);
-    const { code } = await run(["on"], { sessionOnly: true });
+    const { code } = await run(["on"], { sessionOnly: true, yes: true });
     assert.equal(code, 0);
     assert.equal((await loadRouterConfig({ env })).config.enabled, true);
     await run(["off"]);

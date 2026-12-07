@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.1
+
+**The router now says what it risks before it routes an Anthropic account.** It sends your
+subscription logins through a local proxy, so requests reach Anthropic from zclaude's process rather
+than from Claude Code, and Anthropic's
+[legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) restricts third
+parties intermediating Claude.ai credentials or routing requests through Pro and Max plan
+credentials. Users of a similar proxy, better-ccflare, report accounts banned for it.
+
+- `zclaude router on` prints the warning with that link and asks you to accept it, defaulting to no.
+  Without a terminal it refuses unless `--yes` is passed.
+- `zclaude router status` shows a `risk` line, and `--json` a `routesAnthropic` field, while any
+  class routes to an Anthropic target.
+- A table that only routes to Z.ai is turned on without the question: it uses a Z.ai key and no
+  Anthropic login.
+- The README and the website have a "Before you turn it on" section, which also names the two
+  smaller things zclaude does with a subscription login outside Claude Code (usage lookups and the
+  renewal job) and how to turn each off.
+
 ## 0.3.0
 
 **zclaude no longer writes your default Claude Code login, and no longer copies a credential between

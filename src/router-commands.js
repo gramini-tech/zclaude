@@ -24,10 +24,11 @@ import {
 } from "./router/config.js";
 import { probe, readRouterState, routerUrl, serve, stopRouter } from "./router/service.js";
 import { candidatesFor, validateRouteTable } from "./router/table.js";
-import { EXIT, usageError } from "./errors.js";
+import { EXIT, InterruptedError, usageError } from "./errors.js";
 import { log } from "./logger.js";
 import { listRegistered } from "./profiles/registry.js";
 import { info, paint, success, warn } from "./ui/log.js";
+import { confirmChoice } from "./ui/wizard.js";
 
 const grey = (text) => paint(text, "grey", process.stdout);
 const label = (text) => grey(text.padEnd(10));
@@ -72,12 +73,17 @@ async function cmdStatus({ env, options }) {
   if (options.json) {
     const running = state ? { pid: state.pid, port: state.port, live: Boolean(health), health } : null;
     process.stdout.write(
-      `${JSON.stringify({ mode: config.mode, enabled: config.enabled, config: { path, exists, warnings }, running, targets: config.targets, routes: table }, null, 2)}\n`,
+      `${JSON.stringify({ mode: config.mode, enabled: config.enabled, routesAnthropic: routesAnthropic(config), config: { path, exists, warnings }, running, targets: config.targets, routes: table }, null, 2)}\n`,
     );
     return EXIT.OK;
   }
 
   process.stdout.write(`${label("mode")}${config.mode} ${grey("(machine-wide interception is not built)")}\n`);
+  if (routesAnthropic(config)) {
+    process.stdout.write(
+      `${label("risk")}${grey(`Anthropic traffic is proxied with your subscription logins, which Anthropic's terms restrict: ${TERMS_URL}`)}\n`,
+    );
+  }
   if (state && health) {
     process.stdout.write(
       `${label("serving")}${routerUrl(state)} ${grey(`pid ${state.pid}, ${health.served} served`)}\n`,
@@ -259,7 +265,53 @@ async function cmdOpen({ env, options }) {
  * written today keeps working when a machine-wide mode exists and stops meaning
  * something different the day it arrives.
  */
-async function cmdOn({ env, options }) {
+export const TERMS_URL = "https://code.claude.com/docs/en/legal-and-compliance";
+
+/**
+ * What routing an Anthropic class risks, said before it is turned on.
+ *
+ * The router is a local proxy: a routed session's requests reach Anthropic
+ * through zclaude's process, carrying the access token of whichever profile
+ * answers. That is zclaude acting as the client with a subscription login,
+ * which Anthropic's terms address directly. Plain `zclaude <profile>` launches
+ * the unmodified `claude` with its own login and is not what this is about.
+ */
+export const ROUTER_RISK = Object.freeze([
+  "The router puts your Claude subscription logins (Pro, Max, Team) behind a local proxy: requests reach Anthropic from zclaude's process, not from Claude Code.",
+  `Anthropic's terms say third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" or "route requests through Free, Pro, Max, or Ultra plan credentials": ${TERMS_URL}`,
+  "better-ccflare, a proxy that does the same thing, warns that Anthropic bans subscription accounts used outside Claude Code. zclaude cannot tell you whether your own use is allowed, and an account it gets actioned is yours.",
+  "Routes that only send work to Z.ai use a Z.ai key and are not affected. Launching a profile without the router runs the unmodified claude and is not affected either.",
+]);
+
+/** Whether any class of model would reach Anthropic through the router. */
+export function routesAnthropic(config) {
+  return ROUTE_CLASSES.some((klass) => candidatesFor(config, klass).targets.some((one) => one.kind === "anthropic"));
+}
+
+/**
+ * Say what routing risks, and take a yes before turning it on. A terminal is
+ * asked, defaulting to no; a script has to pass --yes, which is the record
+ * that somebody read this.
+ */
+async function acceptRisk({ options, interactive }) {
+  warn(ROUTER_RISK[0]);
+  for (const line of ROUTER_RISK.slice(1)) info(`  ${line}`);
+  if (options.yes) return;
+  if (!interactive) {
+    throw usageError("Routing was not turned on.", "Pass --yes to turn it on having read the above.");
+  }
+  const choice = await confirmChoice(
+    "Turn routing on for your Anthropic accounts anyway?",
+    [
+      { name: "No, leave it off", value: "no" },
+      { name: "Yes, I accept the risk to these accounts", value: "yes" },
+    ],
+    "no",
+  );
+  if (choice !== "yes") throw new InterruptedError("Routing was left off.");
+}
+
+async function cmdOn({ env, options, interactive = false }) {
   if (options.machineWide) {
     throw usageError(
       "Machine-wide routing is not built.",
@@ -275,6 +327,7 @@ async function cmdOn({ env, options }) {
     for (const problem of errors) warn(`${problem.path}: ${problem.message}`);
     throw usageError("The route table has problems, so routing was not turned on.", `Edit ${routerConfigPath(env)}.`);
   }
+  if (routesAnthropic(config)) await acceptRisk({ options, interactive });
   await writeRouterConfig({ ...config, enabled: true }, { env });
   success("Routing is on for sessions started by zclaude.");
   info("Plain `claude`, other terminals and the editor extension are untouched.");
@@ -329,7 +382,7 @@ export const ROUTER_SUBCOMMANDS = Object.freeze(Object.keys(SUBCOMMANDS));
 
 /**
  * @param {{options: object, env: NodeJS.ProcessEnv}} context
- * @param {{security?: object, fetchImpl?: typeof fetch}} [deps]
+ * @param {{security?: object, fetchImpl?: typeof fetch, interactive?: boolean}} [deps]
  */
 export function cmdRouterGroup(context, deps = {}) {
   const [sub = "status", ...rest] = context.options.args ?? [];
