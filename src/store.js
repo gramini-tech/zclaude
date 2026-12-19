@@ -1,24 +1,20 @@
 // Z.ai keys, one per Z.ai profile, and zclaude's small state file.
 //
 // macOS: login Keychain through the `security` CLI (service "zclaude", account
-// "zai:<profile>"), with the secret passed over stdin so it never shows up in
-// `ps`. Elsewhere, or when the Keychain is unavailable: a 0600 JSON file in the
-// profile's own directory.
+// "zai:<profile>", credentials/keychain.js), with the secret passed over stdin
+// so it never shows up in `ps`. Elsewhere, or when the Keychain is unavailable:
+// a 0600 JSON file in the profile's own directory.
 
-import { spawn } from "node:child_process";
-import { timingSafeEqual } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { flag, zclaudeHome } from "./config.js";
 import { profileRoot } from "./profiles/paths.js";
 import { getRegistered } from "./profiles/registry.js";
+import { readCredential, removeCredential, runSecurity, writeCredential } from "./credentials/keychain.js";
 import { log } from "./logger.js";
 import { registerSecret } from "./redact.js";
 import { debug, warn } from "./ui/log.js";
-
-const KEYCHAIN_SERVICE = "zclaude";
-const KEYCHAIN_NOT_FOUND = 44;
 
 export function storePaths(env = process.env) {
   const home = zclaudeHome(env);
@@ -40,33 +36,6 @@ export async function ensureHome(env = process.env) {
 }
 
 // ---------------------------------------------------------------- utilities
-
-/**
- * @param {string[]} args
- * @param {{stdinText?: string}} [options]
- * @returns {Promise<{code: number, stdout: string, stderr: string}>}
- */
-function runSecurity(args, { stdinText } = {}) {
-  return new Promise((resolve) => {
-    const child = spawn("security", args, { stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("error", (error) => resolve({ code: -1, stdout, stderr: error.message }));
-    child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
-    if (stdinText !== undefined) child.stdin.write(stdinText);
-    child.stdin.end();
-  });
-}
-
-function keychainQuote(value) {
-  return `"${String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-}
 
 export function keychainAvailable(env = process.env, platform = process.platform) {
   return platform === "darwin" && !flag(env, "ZCLAUDE_NO_KEYCHAIN");
@@ -93,40 +62,12 @@ async function keyHome(profile, env = process.env) {
   };
 }
 
-async function keychainFind(security, account) {
-  const result = await security(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"]);
-  if (result.code === KEYCHAIN_NOT_FOUND) return null;
-  if (result.code !== 0)
-    throw new Error(`security find-generic-password failed: ${result.stderr.trim() || `exit ${result.code}`}`);
-  const secret = result.stdout.replace(/\r?\n$/u, "");
-  return secret || null;
-}
+/** The Keychain item a profile's Z.ai key is, named by the account. */
+const KEY_ITEM = Object.freeze({ service: "zclaude" });
 
-async function keychainDeleteAll(security, account) {
-  let removed = 0;
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    const result = await security(["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account]);
-    if (result.code === KEYCHAIN_NOT_FOUND) break;
-    if (result.code !== 0)
-      throw new Error(`security delete-generic-password failed: ${result.stderr.trim() || `exit ${result.code}`}`);
-    removed += 1;
-  }
-  return removed;
-}
-
-async function keychainAdd(account, secret, security) {
-  await keychainDeleteAll(security, account);
-  // Interactive mode reads commands from stdin, keeping the secret out of argv.
-  const command = `add-generic-password -a ${keychainQuote(account)} -s ${keychainQuote(KEYCHAIN_SERVICE)} -w ${keychainQuote(secret)} -U\n`;
-  const result = await security(["-i"], { stdinText: command });
-  if (result.code !== 0 || /error|failed/iu.test(result.stderr)) {
-    throw new Error(`security add-generic-password failed: ${result.stderr.trim() || `exit ${result.code}`}`);
-  }
-  const stored = Buffer.from(String((await keychainFind(security, account)) ?? ""));
-  const expected = Buffer.from(secret);
-  if (stored.length !== expected.length || !timingSafeEqual(stored, expected)) {
-    throw new Error("Keychain read-back did not match the stored secret.");
-  }
+/** The one Keychain item an account has, removed; 1 when there was one. */
+async function keychainDelete(account, env, security) {
+  return (await removeCredential({ ...KEY_ITEM, account, env, security })) ? 1 : 0;
 }
 
 // --------------------------------------------------------------- json files
@@ -141,15 +82,31 @@ export async function readJson(path) {
   }
 }
 
-export async function writeJsonAtomic(path, value, { mode = 0o600 } = {}) {
+/**
+ * Write a file whole or not at all (a temporary file renamed over the target),
+ * making the target's directory first: every caller writes into a directory of
+ * zclaude's own that a fresh machine does not have yet, and three sync paths
+ * once failed with ENOENT on a new machine for want of it. The one atomic
+ * writer: nothing else writes a temp file and renames it.
+ * @param {string} path
+ * @param {string} text
+ * @param {{mode?: number}} [options]
+ */
+export async function writeTextAtomic(path, text, { mode = 0o600 } = {}) {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode });
+  await writeFile(tmp, text, { mode });
   try {
     await chmod(tmp, mode);
   } catch {
     // best effort on platforms without POSIX modes
   }
   await rename(tmp, path);
+}
+
+/** JSON, pretty and newline-terminated, through the one atomic writer. */
+export async function writeJsonAtomic(path, value, options) {
+  await writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`, options);
 }
 
 export async function readState(env = process.env) {
@@ -162,20 +119,18 @@ export async function writeState(patch, env = process.env) {
   await writeJsonAtomic(storePaths(env).stateFile, { ...current, ...patch });
 }
 
-/** The keychain half of a lookup. A failure falls back to the file store. */
-async function keychainSecret(security, account) {
-  try {
-    const secret = await keychainFind(security, account);
-    if (!secret) log.debug("store", "no keychain item", { service: KEYCHAIN_SERVICE, account });
-    return secret;
-  } catch (error) {
-    log.warn("store", "keychain lookup failed", { error });
-    warn(`Keychain lookup failed (${error.message}); falling back to the file store.`);
-    return null;
-  }
+/**
+ * The Keychain half of a lookup, where macOS keeps the key. A Keychain that
+ * cannot be read (locked, no user session) is an error said as one: the key is
+ * never looked for in a file it was never written to.
+ */
+async function keychainSecret(account, env, security) {
+  const secret = await readCredential({ ...KEY_ITEM, account, env, security });
+  if (!secret) log.debug("store", "no keychain item", { ...KEY_ITEM, account });
+  return secret;
 }
 
-/** The file half of a lookup, used off macOS and when the Keychain declines. */
+/** The file half of a lookup: where the key lives off macOS. */
 async function fileCredential(file, meta) {
   const record = await readJson(file);
   const apiKey = typeof record?.apiKey === "string" ? record.apiKey.trim() : "";
@@ -221,15 +176,12 @@ export async function loadCredential({
   const paths = await keyHome(profileName, env);
   const profile = (await readJson(paths.profileFile)) ?? {};
   const meta = { email: profile.email ?? "", userId: profile.userId ?? "", keyName: profile.keyName ?? "" };
-  if (keychainAvailable(env, platform)) {
-    const secret = await keychainSecret(security, paths.account);
-    if (secret) {
-      registerSecret(secret);
-      log.info("store", "credential loaded", { source: "keychain", email: meta.email || null });
-      return { apiKey: secret, source: "keychain", ...meta };
-    }
-  }
-  return fileCredential(paths.credentialsFile, meta);
+  if (!keychainAvailable(env, platform)) return fileCredential(paths.credentialsFile, meta);
+  const secret = await keychainSecret(paths.account, env, security);
+  if (!secret) return null;
+  registerSecret(secret);
+  log.info("store", "credential loaded", { source: "keychain", email: meta.email || null });
+  return { apiKey: secret, source: "keychain", ...meta };
 }
 
 /** Persist a credential. Returns { location } = "keychain" | "file". */
@@ -241,18 +193,13 @@ export async function saveCredential(
   registerSecret(apiKey);
   await ensureHome(env);
   const paths = await keyHome(profile, env);
-  await mkdir(dirname(paths.credentialsFile), { recursive: true, mode: 0o700 });
-  let location = "file";
-  if (keychainAvailable(env, platform)) {
-    try {
-      await keychainAdd(paths.account, apiKey, security);
-      location = "keychain";
-      await rm(paths.credentialsFile, { force: true });
-    } catch (error) {
-      warn(`Could not store the key in the macOS Keychain (${error.message}); using ${paths.credentialsFile} instead.`);
-    }
-  }
-  if (location === "file") {
+  // macOS keeps the key in the Keychain and nowhere else: a Keychain that
+  // refuses the write fails the save rather than putting the key on disk.
+  const location = keychainAvailable(env, platform) ? "keychain" : "file";
+  if (location === "keychain") {
+    await keychainDelete(paths.account, env, security);
+    await writeCredential({ ...KEY_ITEM, account: paths.account, secret: apiKey, env, security });
+  } else {
     await writeJsonAtomic(paths.credentialsFile, {
       version: 1,
       apiKey,
@@ -291,7 +238,7 @@ export async function deleteCredential({
   const paths = await keyHome(profile, env);
   if (keychainAvailable(env, platform)) {
     try {
-      const count = await keychainDeleteAll(security, paths.account);
+      const count = await keychainDelete(paths.account, env, security);
       if (count > 0) removed.push("keychain");
     } catch (error) {
       warn(`Keychain cleanup failed: ${error.message}`);

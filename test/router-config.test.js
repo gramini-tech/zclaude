@@ -64,61 +64,6 @@ describe("reading target kinds", () => {
   });
 });
 
-describe("an endpoint target, which is a profile now", () => {
-  for (const [why, entry, url] of [
-    [
-      "with a url",
-      { kind: "endpoint", url: "http://ml.lan:8000", model: "qwen3", contextWindow: 32_768, tools: true },
-      "http://ml.lan:8000",
-    ],
-    ["with no url", { kind: "endpoint", model: "m" }, "<url>"],
-    ["with nothing but its kind", { kind: "endpoint" }, "<url>"],
-  ]) {
-    it(`is dropped ${why}, and the warning says what replaces it`, async () => {
-      const { config, warnings, ok } = await load({
-        version: 2,
-        targets: { vllm: entry, glm: { kind: "zai", model: "latest" } },
-        routes: { haiku: { to: ["vllm", "glm", "session"] } },
-      });
-      assert.equal(config.targets.vllm, undefined, "nothing of it is kept");
-      assert.ok(config.targets.glm && config.targets.session && config.targets.alternates, "the rest stand");
-      assert.equal(ok, false);
-      assert.equal(warnings.length, 2, warnings.join(" | "));
-      assert.equal(
-        warnings[0],
-        `target "vllm" is an endpoint; servers are profiles now: \`zclaude account add vllm --provider vllm --url ${url}\`, then remove it from this file.`,
-      );
-      assert.deepEqual(
-        config.routes.haiku.to,
-        ["glm", "session"],
-        "a route naming it loses that name and keeps the rest",
-      );
-      assert.match(warnings[1], /route "haiku" names target "vllm", which does not exist/u);
-    });
-  }
-
-  it("names the target as it was written, with whatever it had for a url", async () => {
-    for (const [name, url, shown] of [
-      ["ml.gramini", "http://ml.gramini.lan:8000", "http://ml.gramini.lan:8000"],
-      ["with-dash_and.dots", 8000, "8000"],
-      ["spaced name", null, "<url>"],
-    ]) {
-      const { warnings } = await load({ version: 2, targets: { [name]: { kind: "endpoint", url } } });
-      assert.equal(
-        warnings[0],
-        `target "${name}" is an endpoint; servers are profiles now: \`zclaude account add ${name} --provider vllm --url ${shown}\`, then remove it from this file.`,
-      );
-    }
-  });
-
-  it("does not touch an alternates target, which is where those servers are reached through", async () => {
-    const { config, warnings, ok } = await load({ version: 2, targets: { all: { kind: "alternates" } } });
-    assert.deepEqual(config.targets.all, { kind: "alternates" });
-    assert.equal(ok, true);
-    assert.deepEqual(warnings, []);
-  });
-});
-
 describe("the Anthropic mode", () => {
   it("reads sticky and balanced, falls back to sticky, and draws no warning", async () => {
     const balanced = await load({ version: 2, anthropic: "balanced" });
@@ -129,33 +74,26 @@ describe("the Anthropic mode", () => {
   });
 });
 
-describe("an older table", () => {
-  it("keeps its targets but takes the default routes, and says why once", async () => {
-    const { config, warnings } = await load({
-      version: 1,
-      targets: { glm: { kind: "zai", model: "latest" }, work: { kind: "anthropic", profile: "work" } },
-      routes: { opus: { to: ["work"] }, sonnet: { to: ["glm"] } },
-    });
-    assert.ok(config.targets.glm && config.targets.work);
-    assert.deepEqual(config.routes.opus.to, ["session"]);
-    assert.deepEqual(config.routes.sonnet.to, ["alternates", "session"]);
-    assert.equal(warnings.filter((warning) => warning.includes("older zclaude")).length, 1);
+describe("a table of another version", () => {
+  it("is not read at all: the defaults stand, and the warning says how to write a current one", async () => {
+    for (const version of [1, 3, undefined]) {
+      const { config, warnings, ok } = await load({
+        version,
+        targets: { glm: { kind: "zai", model: "latest" } },
+        routes: { opus: { to: ["glm"] } },
+      });
+      assert.equal(ok, false);
+      assert.deepEqual(config.routes, DEFAULT_ROUTER_CONFIG.routes);
+      assert.equal(config.targets.glm, undefined, "nothing of it is kept");
+      assert.equal(warnings.length, 1, warnings.join(" | "));
+      assert.match(warnings[0], /router config --init/u);
+    }
   });
 
-  it("says nothing about routes when the old table had none, and treats no version as old", async () => {
-    const { warnings } = await load({ version: 1 });
-    assert.ok(warnings.every((warning) => !warning.includes("older zclaude")));
-    assert.deepEqual((await load({ routes: { opus: { to: ["any"] } } })).config.routes.opus.to, ["session"]);
-  });
-
-  it("reads a version-2 table's own routes, keeping the default for an unlisted class", async () => {
-    const { config } = await load({
-      version: 2,
-      targets: { glm: { kind: "zai", model: "latest" } },
-      routes: { haiku: { to: ["glm", "session"] } },
-    });
-    assert.deepEqual(config.routes.haiku.to, ["glm", "session"]);
-    assert.deepEqual(config.routes.sonnet.to, ["alternates", "session"]);
+  it("drops a target of a kind the router does not have", async () => {
+    const { config, warnings } = await load({ version: 2, targets: { vllm: { kind: "endpoint", url: "http://x" } } });
+    assert.equal(config.targets.vllm, undefined);
+    assert.match(warnings[0], /target "vllm" has no usable kind/u);
   });
 });
 

@@ -7,13 +7,14 @@ const OVERVIEW = `zclaude ${VERSION}: several Claude Code accounts on one machin
 Start Claude Code                                                  zclaude help start
   zclaude                         choose an account from a menu, then start claude
   zclaude <account> [args]        start claude on that account (a profile, auto, or claude)
+  claude                          with the shims: the same account, started without Node
 
 Switch accounts for every session                                  zclaude help switch
   zclaude use [account]           show or set the account new sessions start on, everywhere
   zclaude pin [account]           give this folder an account of its own
 
 Manage accounts                                                    zclaude help account
-  zclaude account add|list|show|login|logout|rename|remove|rebind|check|shell|env|best
+  zclaude account add|list|show|login|logout|rename|remove|rebind|check|shell|env
 
 See usage and what is running                                      zclaude help usage
   zclaude usage                   each account's five-hour and weekly windows, and when they reset
@@ -22,11 +23,16 @@ See usage and what is running                                      zclaude help 
 Route requests across accounts and models                          zclaude help router
   zclaude router on|off|status|log ...
 
+Sync your profiles to your other machines                          zclaude help sync
+  zclaude sync on|status|now|approve|deny|token|off ...
+
 Connect zclaude to this machine                                    zclaude help setup
   zclaude setup [shims|editor|renewal] [--remove]
 
 zclaude itself                                                     zclaude help self
   zclaude self info|log|update|uninstall
+  zclaude off                     the kill switch: every claude on your default login, no override
+  zclaude on                      put back what \`zclaude off\` turned off
 
 Any other word goes to claude unchanged: \`zclaude mcp list\` is \`claude mcp list\`, and
 \`zclaude -- --help\` is claude's own help. \`zclaude help <topic>\` explains a journey in full.
@@ -48,6 +54,11 @@ const TOPICS = Object.freeze({
   hooks, plugins and history unless you said otherwise, so a conversation continues on any of
   them: \`zclaude work -c\`.
 
+  With the shims in place (\`zclaude setup shims\`) a plain \`claude\` starts the same way. The
+  shim reads the account from a small table zclaude rewrites whenever the active account, a
+  pin, a profile or the routing changes, and runs claude itself: Node starts only for a session
+  an editor starts, the menu, and zclaude's own commands.
+
   Options zclaude takes before the account or --:
     --model <id>       the model for this session
     --no-usage         the menu without its usage lookup (no network calls)
@@ -57,7 +68,7 @@ const TOPICS = Object.freeze({
   For a Z.ai account, which runs GLM models in Claude Code:
     --model <id>, --subagent-model <id>, --fast-model <id>
                        the GLM model for the main agent, for subagents, and for quick helpers
-    --reconfigure      choose those models again (also --customize)
+    --reconfigure      choose those models again
 `,
 
   switch: `Switch accounts for every session
@@ -102,8 +113,6 @@ const TOPICS = Object.freeze({
   zclaude account check [--fix]   check every profile and this shell; --fix relinks shares
   zclaude account shell <name>    a terminal where plain \`claude\` is that account, until you exit
   zclaude account env <name>      the same variables, printed for a script to evaluate
-  zclaude account best [--class c] which account Auto would choose, and why (--class: opus,
-                                  sonnet, haiku, fable)
 
   Most commands take --json for scripts.
 `,
@@ -130,20 +139,51 @@ const TOPICS = Object.freeze({
                                   alternates first. Asks you to accept the risk first (--yes)
   zclaude router on --balanced    the main agent is spread across all your Anthropic accounts by
                                   the room each has, steering off any account near a limit
-  zclaude router off              sessions go straight to Anthropic from their next turn
+  zclaude router off              sessions go straight to Anthropic from their next turn, on the
+                                  account in use (\`auto\` is settled to the account it last ran
+                                  on); the router exits by itself once nothing has used it for ten
+                                  minutes. \`zclaude off\` is the switch back to the default login
   zclaude router status [--json]  the mode, the alternates and whether each answers
   zclaude router log [-n 50]      every routed request: class, who answered, model, tokens;
                                   --summary adds them up
   zclaude router models [--force] what each provider publishes now
   zclaude router route <class> [target...]   change where a class goes (the table is
-                                  ~/.zclaude/router.json; \`router config show\` prints it)
+                                  ~/.zclaude/router.json; \`router config\` prints it)
+  zclaude router config [--init]  the route table and its file; --init writes the defaults there
   zclaude router open [--print]   the local page: the table and a live log, loopback only
-  zclaude router serve [--port n] run the router in this terminal (the service runs this)
-  zclaude router stop             stop it
 
   A conversation stays on the account or model that holds its prompt cache for as long as the
   cache lives. Claude Code's permission checks always go to Anthropic. The router keeps no
   prompts and no responses. See the README's "Before you turn it on" for the account risk.
+`,
+
+  sync: `Sync your profiles to your other machines
+
+  zclaude sync on [--no-browser]  sign in with Google; the first machine sets a recovery passphrase,
+                                  and every other one is approved by a machine already syncing
+                                  (or takes that passphrase). --no-browser over SSH: paste back the
+                                  address the browser lands on
+  zclaude sync approve [machine]  let a machine that asked to join have your profiles; compare the
+                                  code it shows with the one here
+  zclaude sync deny <machine>     refuse a machine's request
+  zclaude sync status [--json]    on or off, as which Google account, and the last round
+  zclaude sync now                one round now; a background service runs one every 30 seconds
+  zclaude sync token <account>    give a Claude account a one-year token (claude setup-token),
+                                  which is what syncs for it
+  zclaude sync off                stop syncing on this machine; profiles stay as they are
+  zclaude sync off --forget       also delete this machine's journal from the vault
+  zclaude sync off --erase [--yes] delete the whole vault from Drive, for every machine
+
+  What syncs: profiles, Z.ai keys, Claude accounts' one-year tokens, local model servers, the
+  router table, the active account and folder pins (a pin applies where its folder exists).
+  Never: your default login, usage, sessions, logs, the Google sign-in and the vault key.
+
+  Everything is encrypted on this machine (AES-256-GCM under a vault key that only your machines
+  hold: a joining machine receives it sealed to its own device key, and the recovery passphrase
+  opens a copy wrapped with scrypt) and kept in a private zclaude folder in your own Google Drive. Gramini runs no server
+  for it and never receives it: https://gramini.com/privacy/zclaude
+  Environment: ZCLAUDE_GOOGLE_CLIENT_ID and ZCLAUDE_GOOGLE_CLIENT_SECRET use an OAuth client of
+  your own.
 `,
 
   setup: `Connect zclaude to this machine
@@ -165,9 +205,19 @@ const TOPICS = Object.freeze({
   zclaude self uninstall          remove zclaude, its profiles, their logins and everything it put
                                   on the machine; --keep-config keeps ~/.zclaude
   zclaude self install            install globally with npm (from npx)
+  zclaude off                     the kill switch: every new claude, in a terminal or an editor,
+                                  starts on your default login as if zclaude were not installed.
+                                  Routing goes off (the router finishes its open sessions first),
+                                  and the shims, their PATH line and the editor setting go. Open
+                                  editor sessions move at their next turn boundary. Profiles, the
+                                  renewal and sync stay. If zclaude itself cannot run, creating
+                                  the file ~/.zclaude/off has the same effect on every shim
+  zclaude on                      put back what \`zclaude off\` turned off: the shims, and routing
+                                  in the mode it was in
 
-  The claude shims run \`zclaude exec\`, with --wrapper when an editor starts the session; it
-  is not for people.
+  The \`claude\` shim starts claude itself. \`zclaude exec\` is the Node path: what an editor's
+  wrapper runs (with --wrapper), and what a terminal falls back to when the shim's table is
+  missing or stale. Neither is for people.
 
   Run-log options on any command: --log-level <level>, --log-file <path>, --no-log.
   Environment: ZCLAUDE_HOME (default ~/.zclaude), ZCLAUDE_CLAUDE_BIN, ZCLAUDE_PROFILE (the

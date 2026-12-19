@@ -20,30 +20,13 @@ import { claudeSettingsTiers, describeConflicts, SESSION_KEYS, settingsConflicts
 import { flag, VERSION, zaiConfig, zclaudeHome } from "./config.js";
 import { EXIT, InterruptedError, usageError } from "./errors.js";
 import { configureLogger, formatEntry, listLogs, log, logFilePath, readLog } from "./logger.js";
-import { pick } from "./accounts/rank.js";
-import { cmdPin, cmdUse } from "./account-commands.js";
 import { DEFAULT_ACCOUNT, resolveAccount } from "./active.js";
 import { isShim } from "./global.js";
 import { notPrimary } from "./profiles/local.js";
-import { relay as relayEditorSession } from "./handover.js";
-import { inventory } from "./accounts/inventory.js";
-import { cmdAccountGroup, cmdApiGroup, cmdSelfGroup, cmdSetupGroup } from "./command-groups.js";
-import { helpText } from "./help.js";
-import {
-  addProfileInteractively,
-  cmdProfile,
-  describeShare,
-  launchContext,
-  profileSummaries,
-  signInProfile,
-} from "./profile-commands.js";
-import { cmdRouterGroup } from "./router-commands.js";
-import { cmdSelfInstall, cmdSelfUninstall, cmdSelfUpdate } from "./self-commands.js";
+import { ownCustomHeaders, routingInject } from "./router/inject.js";
 import { findProfile, listProfiles, takeProfileArgument } from "./profiles.js";
 import { defaultLoginDir } from "./profiles/launch.js";
 import { OWN_COMMANDS } from "./profiles/paths.js";
-import { allSessions, byAccount, liveSessions } from "./sessions/index.js";
-import { cmdSessions } from "./session-commands.js";
 import { getRegistered } from "./profiles/registry.js";
 import {
   extraEnv,
@@ -57,26 +40,23 @@ import {
   writeSettingsFile,
 } from "./settings.js";
 import { readState, writeState } from "./store.js";
-import { printBanner } from "./ui/banner.js";
 import { debug, info, mask, paint, setQuiet, setVerbose, success, warn } from "./ui/log.js";
-import { chooseProfile } from "./ui/menu.js";
-import { chooseProfileWithUsage } from "./ui/profile-menu.js";
-import { createUsageStore } from "./usage/store.js";
 import { defaultLoginRecord, usageKeyOf } from "./usage/index.js";
-import { chooseSaveLocation, confirmChoice, knownModels, runModelWizard } from "./ui/wizard.js";
-import { checkForUpdate } from "./update.js";
 import { loadRouterConfig } from "./router/config.js";
-import { ensureRouter } from "./router/service.js";
-import { ROUTER_TOKEN_HEADER } from "./router/server.js";
-import { fetchQuota, formatQuota, quotaExhausted } from "./zai.js";
-import { resolveZaiKey, zaiSignIn } from "./zai-login.js";
+
+// Every launch, editor sessions included, starts in this file, so it imports
+// only what the launch itself needs. A command's own code, the menus, the
+// wizard, the router's process and Z.ai's client load when they are used.
+const profileCommands = () => import("./profile-commands.js");
+/** @type {(...args: Parameters<typeof import("./zai-login.js").zaiSignIn>) => ReturnType<typeof import("./zai-login.js").zaiSignIn>} */
+const zaiSignIn = async (...args) => (await import("./zai-login.js")).zaiSignIn(...args);
 
 // ------------------------------------------------------------------ parsing
 
 export const COMMAND_NAMES = OWN_COMMANDS;
 const COMMANDS = new Set(COMMAND_NAMES);
 // Commands that take their own subcommand and names, collected into options.args.
-const COMMAND_GROUPS = new Set(["account", "router", "setup", "self", "use", "pin", "help", "api"]);
+const COMMAND_GROUPS = new Set(["account", "router", "sync", "setup", "self", "use", "pin", "help", "api"]);
 const VALUE_FLAGS = Object.freeze({
   "--account": "profile",
   "--provider": "provider",
@@ -88,7 +68,6 @@ const VALUE_FLAGS = Object.freeze({
   "--model": "model",
   "--subagent-model": "subagentModel",
   "--fast-model": "fastModel",
-  "--port": "port",
   "--dir": "dir",
   "--url": "url",
   "-n": "number",
@@ -96,7 +75,6 @@ const VALUE_FLAGS = Object.freeze({
 const BOOL_FLAGS = Object.freeze({
   "--no-banner": "noBanner",
   "--reconfigure": "reconfigure",
-  "--customize": "reconfigure",
   "--no-login": "noLogin",
   "--no-browser": "noBrowser",
   "--paste": "paste",
@@ -120,7 +98,10 @@ const BOOL_FLAGS = Object.freeze({
   "--wrapper": "wrapper",
   "--balanced": "balanced",
   "--remove": "remove",
+  "--init": "init",
   "--summary": "summary",
+  "--forget": "forget",
+  "--erase": "erase",
 });
 
 /** Parse `--flag value` or `--flag=value`; returns { key, value, consumed }. */
@@ -194,10 +175,9 @@ export function parseArgs(argv) {
   return { command: command ?? "launch", options, passthrough };
 }
 
-export { ALL_HELP as HELP } from "./help.js";
-
 /** `zclaude help [topic]`, and `--help` after a command: that journey's page, or the overview. */
-function cmdHelp({ options }) {
+async function cmdHelp({ options }) {
+  const { helpText } = await import("./help.js");
   process.stdout.write(helpText(options.args?.[0]));
   return EXIT.OK;
 }
@@ -248,6 +228,7 @@ async function resolveSettingsConflict({ env, childEnv, cwd, interactive, lenien
     );
   }
   process.stderr.write(`${explanation}\n`);
+  const { confirmChoice } = await import("./ui/wizard.js");
   const choice = await confirmChoice(
     "Claude Code will apply those settings values. What do you want to do?",
     [
@@ -280,6 +261,7 @@ async function maybeRunWizard({ options, env, layered, interactive, models, avai
     return models;
   }
   if (availableModels.length === 0) warn("Could not fetch the model list from Z.ai; showing known models instead.");
+  const { chooseSaveLocation, knownModels, runModelWizard } = await import("./ui/wizard.js");
   const chosen = await runModelWizard({
     models: availableModels.length > 0 ? availableModels : knownModels(),
     current: models,
@@ -360,8 +342,14 @@ const PROFILE_SOURCES = Object.freeze({
  */
 async function askWhichProfile({ profiles, store, usageEnabled, busy, state, env, interactive }) {
   const picked = store
-    ? await chooseProfileWithUsage(profiles, { defaultId: state.lastProfile, store, usageEnabled, busy })
-    : { id: await chooseProfile(profiles, { defaultId: state.lastProfile }), action: "launch" };
+    ? await (
+        await import("./ui/profile-menu.js")
+      ).chooseProfileWithUsage(profiles, { defaultId: state.lastProfile, store, usageEnabled, busy })
+    : {
+        id: await (await import("./ui/menu.js")).chooseProfile(profiles, { defaultId: state.lastProfile }),
+        action: "launch",
+      };
+  const { addProfileInteractively, signInProfile } = await profileCommands();
   if (picked.action === "add") {
     const added = await addProfileInteractively({ env, zaiLogin: zaiSignIn });
     return { id: added, action: "launch", added: true };
@@ -388,6 +376,10 @@ async function pickProfile({
   now = Date.now(),
   force = false,
 } = {}) {
+  const [{ inventory }, { pick }] = await Promise.all([
+    import("./accounts/inventory.js"),
+    import("./accounts/rank.js"),
+  ]);
   const { accounts } = await inventory({ env, security, fetchImpl, now, force });
   return { ...pick(accounts, klass, { now }), accounts, klass };
 }
@@ -433,7 +425,9 @@ async function selectProfile({ options, env, layered, interactive, profiles }) {
     const usageEnabled = usageWanted({ options, env, interactive });
     // The fetch starts before the prompt and is never awaited: the list has to
     // be on screen and usable while the numbers are still arriving.
-    const store = usageEnabled ? createUsageStore(usageRecords(profiles, env), { env }) : null;
+    const store = usageEnabled
+      ? (await import("./usage/store.js")).createUsageStore(usageRecords(profiles, env), { env })
+      : null;
     store?.load().catch((error) => debug(`usage not loaded: ${error.message}`));
     const busy = flag(env, "ZCLAUDE_NO_SESSIONS")
       ? new Map()
@@ -464,10 +458,11 @@ async function cmdLaunch({ options, passthrough, env, cwd }) {
   const interactive = isInteractive();
   const layered = await loadLayeredConfig({ cwd, env });
   reportWarnings(layered);
-  if (interactive && !options.noBanner && !flag(env, "ZCLAUDE_NO_BANNER")) printBanner({ env });
+  if (interactive && !options.noBanner && !flag(env, "ZCLAUDE_NO_BANNER"))
+    (await import("./ui/banner.js")).printBanner({ env });
 
   if (interactive) {
-    const newer = await checkForUpdate({ env });
+    const newer = await (await import("./update.js")).checkForUpdate({ env });
     if (newer) info(`zclaude ${newer} is available (you have ${VERSION}). Update with: zclaude self update`);
   }
   // `zclaude work` is `zclaude --account work`; anything that is not a profile
@@ -494,7 +489,11 @@ async function cmdLaunch({ options, passthrough, env, cwd }) {
  * conflict is reported and the session still starts. `forwardSignals` passes
  * SIGTERM and friends on to claude, for a parent that signals this process
  * alone; a terminal signals the whole group, and forwarding there would hand
- * claude every Ctrl-C twice.
+ * claude every Ctrl-C twice. `routing` left out is decided here (maybeRoute);
+ * null is a caller's decision that this session goes unrouted.
+ * @param {{bin: string, profile: any, claudeInput: string[], options: any, env: NodeJS.ProcessEnv, cwd: string,
+ *   layered: any, interactive: boolean, lenient?: boolean, forwardSignals?: boolean, onSpawn?: () => void,
+ *   relay?: any, routing?: any}} launch
  */
 async function launchProfile({
   bin,
@@ -509,17 +508,25 @@ async function launchProfile({
   forwardSignals = false,
   onSpawn = () => {},
   relay = null,
-  routing: givenRouting = null,
+  routing: givenRouting,
 }) {
-  const extra = extraEnv(layered);
   // A registered profile brings its own config directory; the default login
   // brings none, and must not, because setting CLAUDE_CONFIG_DIR at all moves
   // Claude Code off the default login.
   const record = profile.configDir ? await getRegistered(profile.id, env) : null;
+  const extra = extraEnv(layered);
   // A Z.ai profile points at one endpoint with one key, so there is nothing for
   // the router to choose between.
-  const routing = givenRouting ?? (profile.zai ? null : await maybeRoute({ env, interactive, profile: profile.id }));
-  const prepared = record ? await launchContext(record, env, { inject: routing?.inject ?? null }) : null;
+  // undefined: decide here; null: the caller decided on no router.
+  const routing =
+    givenRouting !== undefined
+      ? givenRouting
+      : profile.zai
+        ? null
+        : await maybeRoute({ env, interactive, profile: profile.id });
+  const prepared = record
+    ? await (await profileCommands()).launchContext(record, env, { inject: routing?.inject ?? null })
+    : null;
   const accountKey = await usageKeyOf(
     record ? { name: record.name, provider: record.provider, dir: record.dir } : defaultLoginRecord(env),
   );
@@ -542,6 +549,7 @@ async function launchProfile({
   };
 
   if (!profile.zai) return launchAnthropic({ ...context, interactive });
+  const { resolveZaiKey } = await import("./zai-login.js");
   const credential = await resolveZaiKey({ options, env, interactive, profile: profile.id });
   return launchZai({ ...context, layered, interactive, credential });
 }
@@ -571,9 +579,21 @@ async function cmdExec({ options, passthrough, env, cwd }) {
   if (depth > 8) throw usageError("zclaude exec is calling itself; is a shim set as ZCLAUDE_CLAUDE_BIN?");
   const childBase = { ...env, ZCLAUDE_EXEC_DEPTH: String(depth) };
   const forwardSignals = !process.stdin.isTTY;
+  // The kill switch (kill-switch.js): claude as the environment has it, which
+  // is the default login unless the shell chose otherwise itself.
+  const { isOff } = await import("./kill-switch.js");
+  if (isOff(env)) {
+    log.info("exec", "zclaude is off; claude started untouched");
+    return runClaude(bin, args, childBase, { forwardSignals });
+  }
   let spawned = false;
   const onSpawn = () => {
     spawned = true;
+    // The shim's table, rebuilt now that claude is running, so it never delays
+    // this launch; the next plain `claude` then starts without Node.
+    import("./launch-build.js")
+      .then(({ refreshLaunchTable }) => refreshLaunchTable({ env }))
+      .catch((error) => log.warn("launch", "launch table not written", { error }));
   };
   try {
     const { source, account } = await resolveAccount({ env, cwd });
@@ -592,12 +612,22 @@ async function cmdExec({ options, passthrough, env, cwd }) {
     // An editor session speaks stream-json and can be moved to a new account
     // at a turn boundary (handover.js); a terminal session belongs to its tty.
     const editor = Boolean(options.wrapper) && args.includes("stream-json");
-    // What this session was started with: its account, and whether routing
-    // was on. A change to either moves it at its next turn boundary.
+    // What this session was started with: its account, whether routing was
+    // on, and whether it reached the router. A change to the first two moves
+    // it at its next turn boundary, and so does its router going away: a
+    // session pointed at a router that is gone can only fail until it is
+    // restarted, and the restart starts it unrouted on the same account.
     const routedAtStart = await routingOn(env);
+    const routing = profile.zai ? null : await maybeRoute({ env, interactive: false, profile: profile.id });
+    const { readRouterState } = await import("./router/state.js");
     const wanted = async () => {
       const now = await resolveAccount({ env, cwd });
       if (now.source === "inherited") return false;
+      if (isOff(env)) return true;
+      if (routing && !(await readRouterState(env))) {
+        log.warn("exec", "the router this session used is gone; moving it at the next turn boundary");
+        return true;
+      }
       return now.account !== account || (await routingOn(env)) !== routedAtStart;
     };
     return await launchProfile({
@@ -612,7 +642,8 @@ async function cmdExec({ options, passthrough, env, cwd }) {
       lenient: true,
       forwardSignals,
       onSpawn,
-      relay: editor ? (child) => relayEditorSession(child, { wanted }) : null,
+      relay: editor ? await editorRelay(wanted) : null,
+      routing,
     });
   } catch (error) {
     // Every editor session and every plain `claude` starts here, so a zclaude
@@ -624,6 +655,12 @@ async function cmdExec({ options, passthrough, env, cwd }) {
     log.error("exec", "account choice failed; claude started as the environment has it", { error });
     return runClaude(bin, args, childBase, { forwardSignals });
   }
+}
+
+/** The hand-over relay for an editor session, which a terminal session never loads. */
+async function editorRelay(wanted) {
+  const { relay } = await import("./handover.js");
+  return (child) => relay(child, { wanted });
 }
 
 /** The Anthropic path: build the child environment, check it, and hand over. */
@@ -682,6 +719,7 @@ async function maybeRoute({ env, interactive, profile }) {
   if (!config.enabled) return null;
   if (interactive) for (const warning of warnings) warn(warning);
 
+  const { ensureRouter } = await import("./router/state.js");
   const started = await ensureRouter({ env }).catch((error) => {
     log.warn("router", "launch continued unrouted", { error });
     return null;
@@ -690,14 +728,7 @@ async function maybeRoute({ env, interactive, profile }) {
     warn("The router is not answering, so this session goes straight to Anthropic. `zclaude router status` says why.");
     return null;
   }
-  const own = await customHeadersSet(env);
-  const ours = [`${ROUTER_TOKEN_HEADER}: ${started.token}`, `x-zclaude-profile: ${profile}`];
-  const inject = {
-    ANTHROPIC_BASE_URL: started.url,
-    ANTHROPIC_CUSTOM_HEADERS: [...own.filter((line) => !/^x-zclaude-/iu.test(line)), ...ours].join("\n"),
-    ZCLAUDE_ROUTER: String(new URL(started.url).port),
-    ENABLE_TOOL_SEARCH: "true",
-  };
+  const inject = routingInject({ url: started.url, token: started.token, profile, own: await ownCustomHeaders(env) });
   log.info("router", "session routed", { url: started.url, adopted: started.adopted, anthropic: config.anthropic });
   if (interactive) {
     info(`Routing through ${started.url}${started.adopted ? "" : " (started for this session)"}.`);
@@ -712,23 +743,9 @@ async function maybeRoute({ env, interactive, profile }) {
   };
 }
 
-/** Custom headers the person already sends, from the environment and their own settings. */
 /** Whether new sessions are routed now. */
 async function routingOn(env) {
   return (await loadRouterConfig({ env })).config.enabled === true;
-}
-
-async function customHeadersSet(env) {
-  const tiers = await claudeSettingsTiers({ env: { ...env, CLAUDE_CONFIG_DIR: "" }, cwd: process.cwd() }).catch(
-    () => [],
-  );
-  const fromSettings = tiers.find((tier) => tier.tier === "user")?.block?.ANTHROPIC_CUSTOM_HEADERS;
-  return [env.ANTHROPIC_CUSTOM_HEADERS, fromSettings]
-    .filter((value) => typeof value === "string" && value.trim())
-    .flatMap((value) => value.split("\n"))
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .filter((line, index, all) => all.indexOf(line) === index);
 }
 
 /**
@@ -782,6 +799,7 @@ async function launchZai({
   });
 
   if (credential.check && credential.check.status !== "rejected") {
+    const { fetchQuota, formatQuota, quotaExhausted } = await import("./zai.js");
     const quota = await fetchQuota(credential.apiKey, config);
     const line = formatQuota(quota);
     if (line) (quotaExhausted(quota) ? warn : info)(line);
@@ -833,6 +851,7 @@ function describeSession({ profile, prepared, env, cwd, routed = false, accountK
  * rather than by the name a session was started under.
  */
 async function busyByName(profiles, env) {
+  const { allSessions, byAccount } = await import("./sessions/index.js");
   const counts = byAccount(await allSessions({ env }));
   const out = new Map();
   for (const record of usageRecords(profiles, env)) {
@@ -845,6 +864,7 @@ async function busyByName(profiles, env) {
 async function warnIfBusy(session, env, interactive) {
   if (!interactive || flag(env, "ZCLAUDE_NO_SESSIONS")) return;
   try {
+    const { liveSessions } = await import("./sessions/index.js");
     const sessions = await liveSessions({ env });
     const mine = sessions.filter((entry) => entry.accountKey === session.accountKey);
     if (mine.length === 0) return;
@@ -902,6 +922,7 @@ function optionalClaude(env) {
 async function gatherStatus({ options, env, cwd }) {
   const layered = await loadLayeredConfig({ cwd, env });
   const bin = optionalClaude(env);
+  const { profileSummaries } = await profileCommands();
   const [version, named, tiers] = await Promise.all([
     bin ? claudeVersion(bin) : null,
     profileSummaries(env),
@@ -948,7 +969,7 @@ function statusJson(status) {
   };
 }
 
-function statusText(status) {
+function statusText(status, describeShare) {
   const grey = (text) => paint(text, "grey", process.stdout);
   const label = (text) => grey(text.padEnd(12));
   const { layered, models, claude } = status;
@@ -983,7 +1004,10 @@ function statusText(status) {
 
 async function cmdStatus(context) {
   const status = await gatherStatus(context);
-  process.stdout.write(context.options.json ? `${JSON.stringify(statusJson(status), null, 2)}\n` : statusText(status));
+  const { describeShare } = await profileCommands();
+  process.stdout.write(
+    context.options.json ? `${JSON.stringify(statusJson(status), null, 2)}\n` : statusText(status, describeShare),
+  );
   return EXIT.OK;
 }
 
@@ -1019,30 +1043,50 @@ async function cmdVersion({ env }) {
   return EXIT.OK;
 }
 
+/** The commands that work without Claude Code installed: help, the version, and zclaude's own update, info and removal. */
+// The kill switch is among them: turning zclaude off must never depend on anything else being right.
+const WITHOUT_CLAUDE = new Set(["help", "version", "self", "off", "on"]);
+
+/**
+ * One entry per command word, each loading its own module when it runs. A
+ * group's handler names the module it lives in, so `zclaude sync` never loads
+ * the router and a launch loads neither.
+ */
+const groups = () => import("./command-groups.js");
 const COMMAND_HANDLERS = {
   help: cmdHelp,
   version: cmdVersion,
-  use: cmdUse,
-  pin: cmdPin,
-  account: (context) => cmdAccountGroup(context, { zaiLogin: zaiSignIn, interactive: isInteractive(), best: cmdPick }),
-  usage: (context) =>
-    cmdProfile(
+  use: async (context) => (await import("./account-commands.js")).cmdUse(context),
+  pin: async (context) => (await import("./account-commands.js")).cmdPin(context),
+  account: async (context) =>
+    (await groups()).cmdAccountGroup(context, { zaiLogin: zaiSignIn, interactive: isInteractive(), best: cmdPick }),
+  usage: async (context) =>
+    (await profileCommands()).cmdProfile(
       { ...context, options: { ...context.options, usage: true, args: ["list"] } },
       { zaiLogin: zaiSignIn, interactive: isInteractive() },
     ),
-  sessions: cmdSessions,
-  router: (context) => cmdRouterGroup(context, { interactive: isInteractive() }),
-  setup: cmdSetupGroup,
-  self: (context) =>
-    cmdSelfGroup(context, {
+  sessions: async (context) => (await import("./session-commands.js")).cmdSessions(context),
+  router: async (context) =>
+    (await import("./router-commands.js")).cmdRouterGroup(context, { interactive: isInteractive() }),
+  sync: async (context) => (await import("./sync-commands.js")).cmdSyncGroup(context, { interactive: isInteractive() }),
+  setup: async (context) => (await groups()).cmdSetupGroup(context),
+  self: async (context) => {
+    const self = await import("./self-commands.js");
+    return (await groups()).cmdSelfGroup(context, {
       info: cmdStatus,
       log: cmdLog,
-      update: cmdSelfUpdate,
-      uninstall: cmdSelfUninstall,
-      install: cmdSelfInstall,
-    }),
+      update: self.cmdSelfUpdate,
+      uninstall: self.cmdSelfUninstall,
+      install: self.cmdSelfInstall,
+    });
+  },
   exec: cmdExec,
-  api: (context) => cmdApiGroup(context, COMMAND_HANDLERS),
+  off: async (context) => (await import("./kill-switch.js")).cmdOff(context),
+  on: async (context) =>
+    (await import("./kill-switch.js")).cmdOn(context, {
+      routerOn: async (inner) => (await import("./router-commands.js")).cmdRouterGroup(inner, { interactive: false }),
+    }),
+  api: async (context) => (await groups()).cmdApiGroup(context, COMMAND_HANDLERS),
   launch: cmdLaunch,
 };
 
@@ -1057,18 +1101,27 @@ export function main(argv, { env = process.env, cwd = process.cwd() } = {}) {
   }
   // `self log` reads the previous run's log, so it must not start one of its own.
   const readingLog = parsed.command === "self" && parsed.options.args?.[0] === "log";
+  // The editor polls `api` every few seconds; a run log for each would push
+  // the launches worth reading out of the ones kept. A verb that changes
+  // something turns its log back on (command-groups.js API_VERBS). ZCLAUDE_LOG
+  // naming a file, or --log-file, logs them all.
+  const editorCall = parsed.command === "api" && !env.ZCLAUDE_LOG && !parsed.options.logFile;
   if (!readingLog) {
     configureLogger({
       env,
       argv,
       level: parsed.options.logLevel,
       file: parsed.options.logFile,
-      disabled: Boolean(parsed.options.noLog),
+      disabled: Boolean(parsed.options.noLog) || editorCall,
     });
   }
   setVerbose(Boolean(parsed.options.verbose));
   setQuiet(Boolean(parsed.options.quiet));
   log.info("cli", "command", { command: parsed.command, options: parsed.options, passthrough: parsed.passthrough });
   const handler = COMMAND_HANDLERS[parsed.command] ?? cmdLaunch;
+  // zclaude does nothing without Claude Code, so every command but help, the
+  // version and zclaude's own self-maintenance says so at once (a path lookup,
+  // no process started). The editor reads the same refusal through `api`.
+  if (!WITHOUT_CLAUDE.has(parsed.command)) requireClaude({ env });
   return handler({ ...parsed, env, cwd });
 }

@@ -9,10 +9,10 @@
 
 import { byAccount, liveSessions } from "../sessions/index.js";
 import { listRegistered } from "../profiles/registry.js";
-import { claudeCredentialService } from "../profiles/keychain-name.js";
 import { isQuarantined, readRenewState, tokenFingerprint } from "../renew/state.js";
 import { accountKey, configFileIn, describeIdentity, readIdentityBlock } from "../credentials/identity.js";
-import { describeCredential, parseCredential, readCredential } from "../credentials/keychain.js";
+import { describeCredential, parseCredential } from "../credentials/keychain.js";
+import { readLogin } from "../profiles/probe.js";
 import { usageForAll } from "../usage/index.js";
 
 /**
@@ -38,33 +38,72 @@ function weightOf(credential, identity) {
   return { weight: fallback ?? 1, tier: credential?.rateLimitTier ?? identity?.tier ?? null, known: false };
 }
 
-async function describeProfile(record, { env, security, renewState }) {
-  const identity = describeIdentity(await readIdentityBlock(configFileIn(record.dir)));
-  if (record.provider !== "anthropic") return { identity, credential: null, quarantined: false };
-  const service = claudeCredentialService(record.dir);
-  const blob = parseCredential(await readCredential({ service, env, security }).catch(() => null));
-  const credential = blob ? describeCredential(blob) : null;
-  const fingerprint = tokenFingerprint(blob?.claudeAiOauth?.refreshToken);
-  return { identity, credential, quarantined: isQuarantined(renewState, record.name, fingerprint) };
+/**
+ * One read of a profile: its identity block, and its login read once from the
+ * Keychain (the text included, for the usage lookup).
+ */
+async function describeProfile(record, { env, security, platform, renewState }) {
+  const [block, login] = await Promise.all([
+    readIdentityBlock(configFileIn(record.dir)).catch(() => null),
+    readLogin(record.dir, { env, security, platform }),
+  ]);
+  const blob = parseCredential(login.secret);
+  return {
+    identity: describeIdentity(block),
+    where: login.where,
+    secret: login.secret,
+    credential: blob ? describeCredential(blob) : null,
+    quarantined: isQuarantined(renewState, record.name, tokenFingerprint(blob?.claudeAiOauth?.refreshToken)),
+  };
+}
+
+/** What the usage layer needs for a profile described above: it reads none of it again. */
+function usageRecordOf({ record, identity, where, secret }) {
+  return {
+    name: record.name,
+    provider: record.provider,
+    dir: record.dir,
+    probe: { identity, credential: where, secret },
+  };
 }
 
 /**
  * The whole picture, ready for `rank`.
  *
- * @param {{env?: NodeJS.ProcessEnv, security?: object, fetchImpl?: typeof fetch, now?: number, force?: boolean}} [options]
+ * Every file and Keychain item is read once per call: the registry, the renewal
+ * state, and per profile its identity and its credential. The usage lookup is
+ * handed all of it (`records`, and each record's `probe`), so a cache miss costs
+ * the network call and nothing else.
+ *
+ * @param {{env?: NodeJS.ProcessEnv, security?: object, fetchImpl?: typeof fetch, now?: number, force?: boolean, records?: object[] | null, platform?: NodeJS.Platform}} [options]
  * @returns {Promise<{accounts: object[], sessions: Map<string, object>}>}
  */
-export async function inventory({ env = process.env, security, fetchImpl, now = Date.now(), force = false } = {}) {
-  const records = (await listRegistered(env)).filter((record) => record.provider === "anthropic");
+export async function inventory({
+  env = process.env,
+  security,
+  fetchImpl,
+  now = Date.now(),
+  force = false,
+  records: given = null,
+  platform = process.platform,
+} = {}) {
+  const records = (given ?? (await listRegistered(env))).filter((record) => record.provider === "anthropic");
   const renewState = await readRenewState(env);
   const described = await Promise.all(
-    records.map(async (record) => ({ record, ...(await describeProfile(record, { env, security, renewState })) })),
+    records.map(async (record) => ({
+      record,
+      ...(await describeProfile(record, { env, security, platform, renewState })),
+    })),
   );
-  const usage = await usageForAll(
-    described.map(({ record }) => ({ name: record.name, provider: record.provider, dir: record.dir })),
-    { env, fetchImpl, now, security, force },
-  );
-  const sessions = await liveSessions({ env, now })
+  const usage = await usageForAll(described.map(usageRecordOf), {
+    env,
+    fetchImpl,
+    now,
+    security,
+    force,
+    records,
+  });
+  const sessions = await liveSessions({ env, now, activity: false })
     .then(byAccount)
     .catch(() => new Map());
   return { accounts: described.map((one) => accountFrom(one, { usage, sessions })), sessions };

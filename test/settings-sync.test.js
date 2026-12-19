@@ -160,7 +160,7 @@ describe("syncSettings", () => {
   it("writes the filtered copy and a base snapshot on first sync", async () => {
     await writeFile(sourcePath(), JSON.stringify(rich));
     const result = await sync("zai");
-    assert.deepEqual([result.folded, result.preserved, result.error], [[], null, null]);
+    assert.deepEqual([result.folded, result.error], [[], null]);
     assert.equal(result.path, homePath());
     const copy = await read(homePath());
     assert.equal(copy.env.ANTHROPIC_MODEL, undefined);
@@ -252,15 +252,15 @@ describe("syncSettings", () => {
     assert.deepEqual(await read(sourcePath()), { model: "opus", env: { KEEP: "2" } });
   });
 
-  it("sets an unmanaged profile settings.json aside, once, instead of merging it blind", async () => {
+  it("writes neither copy again when nothing changed", async () => {
     await writeFile(sourcePath(), JSON.stringify({ a: 1 }));
-    await writeFile(homePath(), JSON.stringify({ mine: true }));
-    const result = await sync();
-    assert.equal(result.preserved, join(profileRootDir, "settings.before-sharing.json"));
-    assert.deepEqual(await read(result.preserved), { mine: true });
-    assert.deepEqual(await read(homePath()), { a: 1 });
-    assert.deepEqual(await read(sourcePath()), { a: 1 }, "nothing leaked into the default");
-    assert.equal((await sync()).preserved, null, "managed from now on");
+    await sync();
+    const past = new Date(0);
+    await utimes(homePath(), past, past);
+    await utimes(basePath(), past, past);
+    await sync();
+    assert.equal((await stat(homePath())).mtimeMs, 0, "the profile's copy untouched");
+    assert.equal((await stat(basePath())).mtimeMs, 0, "the base untouched");
   });
 
   it("refuses to sync from, or fold into, a default that is not valid JSON", async () => {
@@ -285,12 +285,6 @@ describe("syncSettings", () => {
     assert.equal((await lstat(homePath())).isSymbolicLink(), false);
     assert.deepEqual(await read(homePath()), { a: 1 });
     assert.deepEqual(await read(sourcePath()), { a: 1 });
-  });
-
-  it("removes the legacy shared-settings.json", async () => {
-    await writeFile(join(profileRootDir, "shared-settings.json"), "{}");
-    await sync();
-    assert.equal((await readdir(profileRootDir)).includes("shared-settings.json"), false);
   });
 
   it("keeps the mode of a copy the person tightened", async () => {

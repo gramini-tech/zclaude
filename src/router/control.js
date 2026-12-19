@@ -18,7 +18,7 @@
 // needs an Origin that is us, a JSON content type, and a CSRF header matching
 // the cookie, which is three independent reasons a cross-site form post fails.
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,7 @@ import { listAllModels } from "./catalogue.js";
 import { HOST, ROUTE_CLASSES, loadRouterConfig, writeRouterConfig } from "./config.js";
 import { listRegistered } from "../profiles/registry.js";
 import { validateRouteTable } from "./table.js";
+import { tokenMatches } from "./inject.js";
 
 /** A ticket is for the moment between `router open` and the browser opening. */
 const TICKET_MS = 60_000;
@@ -49,11 +50,6 @@ const ASSETS = Object.freeze({
 // satisfies this, so it costs nothing and closes an injection route.
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
-
-function equal(a, b) {
-  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
-  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
-}
 
 /** The cookies on a request, as a map. Nothing here needs a library. */
 export function parseCookies(header) {
@@ -111,7 +107,7 @@ export function createControl({
   /** Who is asking: the CLI with its bearer, the page with its cookie, nobody. */
   function principal(req) {
     const authorization = req.headers.authorization ?? "";
-    if (authorization.startsWith("Bearer ") && equal(authorization.slice(7).trim(), token)) {
+    if (authorization.startsWith("Bearer ") && tokenMatches(authorization.slice(7).trim(), token)) {
       return { kind: "cli", csrf: null };
     }
     const id = parseCookies(req.headers.cookie).get(COOKIE);
@@ -133,7 +129,7 @@ export function createControl({
     if (!String(req.headers["content-type"] ?? "").includes("application/json")) {
       return { ok: false, why: "a JSON content type is required" };
     }
-    if (!equal(String(req.headers["x-zclaude-csrf"] ?? ""), who.csrf ?? "")) {
+    if (!tokenMatches(String(req.headers["x-zclaude-csrf"] ?? ""), who.csrf ?? "")) {
       return { ok: false, why: "the CSRF header did not match this session" };
     }
     return { ok: true };
@@ -205,7 +201,7 @@ export function createControl({
     live = loaded.config;
     const snapshot = selector.snapshot();
     return {
-      router: { port, mode: live.mode, enabled: live.enabled, pid: process.pid },
+      router: { port, mode: live.anthropic, enabled: live.enabled, pid: process.pid },
       config: { path: loaded.path, exists: loaded.exists, warnings: loaded.warnings },
       classes: ROUTE_CLASSES,
       targets: live.targets,

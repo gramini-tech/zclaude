@@ -30,8 +30,10 @@ import {
 import { agentPath, unitPath } from "../src/router/daemon.js";
 import { DEFAULT_ROUTER_CONFIG, ROUTE_CLASSES, loadRouterConfig, routerConfigPath } from "../src/router/config.js";
 import { appendLedgerEntry } from "../src/router/ledger-file.js";
-import { routerStatePath } from "../src/router/service.js";
+import { routerStatePath } from "../src/router/state.js";
 import { putRegistered, registryPath, removeRegistered } from "../src/profiles/registry.js";
+import { readAccounts, setActive } from "../src/active.js";
+import { recordSession } from "../src/sessions/store.js";
 import { captureOutput } from "./helpers.js";
 
 const home = await mkdtemp(join(tmpdir(), "zclaude-router-cli-"));
@@ -390,7 +392,7 @@ describe("zclaude router route", () => {
   });
 
   it("writes a chain, and the file keeps its explanation", async () => {
-    await run(["config", "init"]);
+    await run(["config"], { init: true });
     const { code } = await run(["route", "haiku", "alternates"]);
     assert.equal(code, 0);
     const written = JSON.parse(await readFile(routerConfigPath(env), "utf8"));
@@ -556,6 +558,35 @@ describe("zclaude router off", () => {
   });
 });
 
+describe("zclaude router off and the account sessions start on", () => {
+  it("settles `auto` to the account the newest session started on", async () => {
+    for (const name of ["work", "home"])
+      await putRegistered({ name, provider: "anthropic", dir: join(home, name) }, env);
+    await setActive("auto", env);
+    await recordSession({ profile: "work", account: "w", pid: 1, configDir: "", cwd: home }, { env, now: 1000 });
+    await recordSession({ profile: "home", account: "h", pid: 2, configDir: "", cwd: home }, { env, now: 2000 });
+    try {
+      const { err } = await run(["off"]);
+      assert.equal((await readAccounts(env)).active, "home");
+      assert.match(err, /start on home without the router/u);
+    } finally {
+      await rm(join(home, "sessions"), { recursive: true, force: true });
+      await rm(join(home, "accounts.json"), { force: true });
+    }
+  });
+
+  it("leaves an account someone chose where it is", async () => {
+    await putRegistered({ name: "work", provider: "anthropic", dir: join(home, "work") }, env);
+    await setActive("work", env);
+    try {
+      await run(["off"]);
+      assert.equal((await readAccounts(env)).active, "work");
+    } finally {
+      await rm(join(home, "accounts.json"), { force: true });
+    }
+  });
+});
+
 describe("zclaude router serve", () => {
   /** Wait for the router's state file, which serve writes once it listens. */
   async function listening() {
@@ -626,22 +657,30 @@ describe("zclaude router serve", () => {
 });
 
 describe("zclaude router config", () => {
-  it("prints the path", async () => {
-    const { out } = await run(["config", "path"]);
-    assert.equal(out.trim(), routerConfigPath(env));
+  it("prints where the table lives and the table in effect, marked when it is only the defaults", async () => {
+    const { out } = await run(["config"]);
+    const [where, ...table] = out.trim().split("\n");
+    assert.equal(where, `${routerConfigPath(env)}  (defaults; not written yet)`);
+    assert.deepEqual(JSON.parse(table.join("\n")), (await loadRouterConfig({ env })).config);
+    const written = await run(["config"], { json: true });
+    const body = JSON.parse(written.out);
+    assert.equal(body.path, routerConfigPath(env));
+    assert.equal(body.exists, false);
   });
 
-  it("writes the defaults once, and leaves an existing file alone", async () => {
-    const first = await run(["config", "init"]);
+  it("--init writes the defaults once, and leaves an existing file alone", async () => {
+    const first = await run(["config"], { init: true });
     assert.equal(first.code, 0);
     await run(["route", "opus", "session"]);
-    await run(["config", "init"]);
+    await run(["config"], { init: true });
     const kept = JSON.parse(await readFile(routerConfigPath(env), "utf8"));
     assert.deepEqual(kept.routes.opus.to, ["session"]);
+    assert.equal((await run(["config"])).out.split("\n", 1)[0], routerConfigPath(env));
   });
 
-  it("refuses an action it does not have", async () => {
-    await assert.rejects(run(["config", "reticulate"]), /is not a command/u);
+  it("takes no subcommand: show, path and init as words are refused", async () => {
+    for (const word of ["show", "path", "init", "reticulate"])
+      await assert.rejects(run(["config", word]), /takes no subcommand/u);
   });
 });
 
@@ -734,19 +773,22 @@ describe("the group itself", () => {
   });
 
   it("exports exactly the subcommands the help and README document", () => {
-    const sorted = [...ROUTER_SUBCOMMANDS].toSorted((a, b) => a.localeCompare(b));
-    assert.deepEqual(sorted, [
-      "config",
-      "log",
-      "models",
-      "off",
-      "on",
-      "open",
-      "route",
-      "routes",
-      "serve",
-      "status",
-      "stop",
-    ]);
+    assert.deepEqual(
+      [...ROUTER_SUBCOMMANDS].toSorted((a, b) => a.localeCompare(b)),
+      ["config", "log", "models", "off", "on", "open", "route", "status"],
+    );
+  });
+
+  it("names those and only those when a word is not one, and the removed words are not ones either", async () => {
+    await assert.rejects(run(["teleport"]), (error) => {
+      assert.equal(error.hint, `One of: ${ROUTER_SUBCOMMANDS.join(", ")}.`);
+      return true;
+    });
+    for (const gone of ["routes", "stop"])
+      await assert.rejects(run([gone]), (error) => {
+        assert.match(error.message, /is not a command/u);
+        assert.ok(!error.hint.includes(gone), error.hint);
+        return true;
+      });
   });
 });

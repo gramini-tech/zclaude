@@ -113,7 +113,7 @@ describe("zclaude setup renewal and self renew", () => {
       assert.match(reported.out, new RegExp(agentPath(env).replaceAll(/[/.]/gu, "\\$&"), "u"));
 
       const removed = await renew("remove", { env, security });
-      assert.match(removed.err, /Removed: .*com\.zclaude\.renew\.plist/u);
+      assert.match(removed.err, /Removed: .*com\.zclaude\.renew\.[0-9a-f]{8}\.plist/u);
       assert.match((await renew("remove", { env, security })).err, /Nothing was scheduled/u);
     } finally {
       await home.cleanup();

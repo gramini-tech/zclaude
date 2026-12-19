@@ -1,9 +1,13 @@
-// Claude Code's own credential item, handled in the exact shapes Claude Code
-// uses itself. Read from the 2.1.274 bundle:
+// The macOS Keychain items zclaude reads and writes, through one runner.
+//
+// One item per login, handled in the exact shapes Claude Code uses itself (read
+// from the 2.1.274 bundle):
 //
 //   read    security find-generic-password -a <user> -w -s <service>
 //   write   add-generic-password -U -a <user> -s <service> -X <hex>   (over `security -i`)
 //   delete  security delete-generic-password -a <user> -s <service>
+//
+// Z.ai keys (store.js) are the same items under another service and account.
 //
 // Three details are not cosmetic. The account is the OS username, not the
 // signed-in email, so an item written under any other account name is invisible
@@ -12,13 +16,14 @@
 // stdin with a 4096-byte buffer, so a command past the limit is truncated
 // mid-argument and silently leaves the previous item in place; past it we pass
 // the hex in argv instead, which is worse for privacy than stdin and far better
-// than a corrupted credential.
+// than a corrupted credential. It also exits 0 when a command inside it fails,
+// so its stderr is read as well, and every write is read back.
 //
 // The binary is pinned to /usr/bin/security rather than resolved through PATH:
 // this reads secrets, and an attacker-controlled `security` earlier on PATH
-// must not be able to intercept them. Pinning also keeps macOS quiet — Keychain
-// access is bound to the reading executable, and Claude Code created these
-// items with this same binary, so no prompt appears.
+// must not be able to intercept them. Pinning also keeps macOS quiet, since
+// Keychain access is bound to the reading executable, and Claude Code created
+// these items with this same binary, so no prompt appears.
 
 import { spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
@@ -34,13 +39,16 @@ const TIMEOUT_MS = 5000;
 const USERNAME_PATTERN = /^[\w.-]+$/u;
 
 /**
- * The `security` runner, injectable so tests never touch a real Keychain.
+ * The `security` runner: the one in this codebase, injectable so tests never
+ * touch a real Keychain.
  * @typedef {(args: string[], options?: {stdinText?: string}) => Promise<{code: number, stdout: string, stderr: string}>} SecurityRunner
  */
 
 /**
  * The account name Claude Code keys its item under: $USER, then the OS user,
  * then a fixed fallback. A divergent value would address a different item.
+ * Every function here addresses an item as `{ service, account }`, with this
+ * as the account unless the caller names one (store.js: `zai:<profile>`).
  */
 export function credentialAccount(env = process.env, userInfo = null) {
   const candidates = [env.USER, env.LOGNAME, userInfo?.username];
@@ -55,7 +63,7 @@ export function credentialAccount(env = process.env, userInfo = null) {
  * @param {{stdinText?: string}} [options]
  * @returns {Promise<{code: number, stdout: string, stderr: string}>}
  */
-function runSecurity(args, { stdinText } = {}) {
+export function runSecurity(args, { stdinText } = {}) {
   return new Promise((resolve) => {
     const child = spawn(SECURITY_BIN, args, { stdio: ["pipe", "pipe", "pipe"], timeout: TIMEOUT_MS });
     let stdout = "";
@@ -84,10 +92,14 @@ function quote(value) {
  * locked or refusing Keychain looks exactly like a missing item, and treating
  * the two alike is how a tool decides someone is signed out and overwrites
  * their login.
- * @param {{service: string, env?: NodeJS.ProcessEnv, security?: typeof runSecurity}} args
+ * @param {{service: string, account?: string, env?: NodeJS.ProcessEnv, security?: SecurityRunner}} args
  */
-export async function readCredential({ service, env = process.env, security = runSecurity }) {
-  const account = credentialAccount(env);
+export async function readCredential({
+  service,
+  env = process.env,
+  account = credentialAccount(env),
+  security = runSecurity,
+}) {
   const result = await security(["find-generic-password", "-a", account, "-w", "-s", service]);
   if (result.code === NOT_FOUND) return null;
   if (result.code !== 0) {
@@ -99,31 +111,32 @@ export async function readCredential({ service, env = process.env, security = ru
   return secret;
 }
 
-/** Whether an item exists, without decrypting it. Never prompts. */
-export async function credentialExists({ service, env = process.env, security = runSecurity }) {
-  const result = await security(["find-generic-password", "-a", credentialAccount(env), "-s", service]);
-  return result.code === 0;
-}
-
 /**
  * Write a secret and read it back before reporting success. The read-back is
  * the whole point: `security -i` can truncate a long line and report nothing,
  * and this is a credential, so "probably written" is not good enough.
+ * @param {{service: string, account?: string, secret: string, env?: NodeJS.ProcessEnv, security?: SecurityRunner}} args
  */
-export async function writeCredential({ service, secret, env = process.env, security = runSecurity }) {
+export async function writeCredential({
+  service,
+  secret,
+  env = process.env,
+  account = credentialAccount(env),
+  security = runSecurity,
+}) {
   if (!secret) throw new Error("writeCredential: a secret is required");
   registerSecret(secret);
-  const account = credentialAccount(env);
   const hex = Buffer.from(secret, "utf8").toString("hex");
   const command = `add-generic-password -U -a ${quote(account)} -s ${quote(service)} -X ${hex}\n`;
   const viaStdin = Buffer.byteLength(command, "utf8") <= STDIN_LINE_LIMIT;
   const result = viaStdin
     ? await security(["-i"], { stdinText: command })
     : await security(["add-generic-password", "-U", "-a", account, "-s", service, "-X", hex]);
-  if (result.code !== 0) {
+  // `security -i` exits 0 when the command it ran failed, so its stderr counts.
+  if (result.code !== 0 || (viaStdin && /error|failed/iu.test(result.stderr))) {
     throw new Error(`Could not write the ${service} item: ${result.stderr.trim() || `security exited ${result.code}`}`);
   }
-  const stored = Buffer.from((await readCredential({ service, env, security })) ?? "");
+  const stored = Buffer.from((await readCredential({ service, account, env, security })) ?? "");
   const expected = Buffer.from(secret);
   if (stored.length !== expected.length || !timingSafeEqual(stored, expected)) {
     throw new Error(`The ${service} item did not read back as written; nothing was changed elsewhere.`);
@@ -132,9 +145,18 @@ export async function writeCredential({ service, secret, env = process.env, secu
   return { service, viaStdin };
 }
 
-/** Remove an item. A missing item is success. */
-export async function removeCredential({ service, env = process.env, security = runSecurity }) {
-  const result = await security(["delete-generic-password", "-a", credentialAccount(env), "-s", service]);
+/**
+ * Remove an item. Answers whether there was one; a missing item is not an
+ * error, anything else is.
+ * @param {{service: string, account?: string, env?: NodeJS.ProcessEnv, security?: SecurityRunner}} args
+ */
+export async function removeCredential({
+  service,
+  env = process.env,
+  account = credentialAccount(env),
+  security = runSecurity,
+}) {
+  const result = await security(["delete-generic-password", "-a", account, "-s", service]);
   if (result.code === 0 || result.code === NOT_FOUND) return result.code === 0;
   throw new Error(`Could not remove the ${service} item: ${result.stderr.trim() || `security exited ${result.code}`}`);
 }
@@ -178,8 +200,8 @@ export function describeCredential(blob, now = Date.now()) {
     subscriptionType: typeof oauth.subscriptionType === "string" ? oauth.subscriptionType : null,
     // How large this plan's allowance is, as Anthropic names it:
     // "default_claude_max_5x", "default_claude_max_20x", and so on. It is the
-    // only machine-readable statement of plan size on the credential —
-    // `subscriptionType` says "team" for a 5x seat and a 20x seat alike — so
+    // only machine-readable statement of plan size on the credential
+    // (`subscriptionType` says "team" for a 5x seat and a 20x seat alike), so
     // anything comparing accounts of different sizes has to read this.
     rateLimitTier: typeof oauth.rateLimitTier === "string" ? oauth.rateLimitTier : null,
     scopes: Array.isArray(oauth.scopes) ? oauth.scopes : [],

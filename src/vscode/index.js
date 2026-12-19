@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { log } from "../logger.js";
+import { spawnable } from "../win-spawn.js";
 
 /** publisher.name from extension/package.json: what `code` calls it. */
 export const EXTENSION_ID = "gramini-labs.zclaude";
@@ -131,8 +132,17 @@ export async function findEditors({ env = process.env, platform = process.platfo
  * @param {{env?: NodeJS.ProcessEnv, timeoutMs?: number}} [options]
  */
 function run(command, args, { env, timeoutMs = 120_000 } = {}) {
+  // On Windows the editor's CLI is a batch file (code.cmd), which Node starts
+  // only through cmd.exe, with its arguments escaped (win-spawn.js).
+  const start = spawnable(command, args);
   return new Promise((resolve) => {
-    execFile(command, args, { env, timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
+    const options = {
+      env,
+      timeout: timeoutMs,
+      windowsHide: true,
+      windowsVerbatimArguments: start.windowsVerbatimArguments,
+    };
+    execFile(start.command, start.args, options, (error, stdout, stderr) => {
       resolve({ ok: !error, code: error?.code ?? 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
     });
   });

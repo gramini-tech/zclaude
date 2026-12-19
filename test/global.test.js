@@ -65,8 +65,20 @@ describe("claude shims", () => {
     assert.match(terminal, /bin\/zclaude\.js'/u, "and zclaude's own entry file");
   });
 
-  it("refuses on Windows", async () => {
-    await assert.rejects(installShims({ env, platform: "win32" }), /macOS and Linux/u);
+  it("on Windows writes batch shims that honour the kill switch, and puts their folder on the user PATH", async () => {
+    const asked = [];
+    const run = async (command, args) => {
+      asked.push([command, ...args].join(" "));
+      return { ok: true };
+    };
+    const done = await installShims({ env, platform: "win32", node: "C:/node/node.exe", run });
+    const names = (await readdir(done.dir)).toSorted(byName);
+    assert.deepEqual(names, ["claude-vscode-wrapper.cmd", "claude.cmd"]);
+    assert.match(await readFile(join(done.dir, "claude.cmd"), "utf8"), /if exist ".*off" goto slow/u);
+    assert.ok(
+      asked.some((line) => line.startsWith("powershell.exe")),
+      "the user PATH is set through PowerShell",
+    );
   });
 
   it("the shim runs the installing Node on the entry file with the mode and every argument", async () => {

@@ -9,9 +9,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { bindingFrom } from "../src/credentials/identity.js";
 import {
   accountState,
-  bindingFrom,
   boundElsewhere,
   describeBinding,
   restoreLogin,

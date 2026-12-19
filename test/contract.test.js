@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
 import { buildPlainEnv, buildProfileEnv, buildZaiEnv } from "../src/claude.js";
-import { COMMAND_NAMES, HELP } from "../src/cli.js";
+import { COMMAND_NAMES } from "../src/cli.js";
+import { ALL_HELP as HELP } from "../src/help.js";
 import { cmdAccountGroup, cmdSelfGroup, cmdSetupGroup } from "../src/command-groups.js";
 import { selfBinary } from "../src/renew-commands.js";
 import { ROUTER_SUBCOMMANDS } from "../src/router-commands.js";
@@ -323,13 +324,17 @@ describe("documentation contract", () => {
     setup: cmdSetupGroup,
     self: cmdSelfGroup,
   };
+  // Verbs that work for a script or a service and are in no help page:
+  // `account best` is `api best`'s command, `self renew` the renewal job's.
+  const UNLISTED = Object.freeze({ account: ["best"], self: ["renew"] });
 
   it("every account, setup and self subcommand is on a help line and in the README, under its group", async () => {
     const readme = await readFile(join(root, "README.md"), "utf8");
     for (const [group, call] of Object.entries(GROUPS)) {
       const words = wordsOf(group, call);
       assert.ok(words.length >= 3, `${group} has words`);
-      for (const word of words) {
+      const listed = words.filter((one) => !(UNLISTED[group] ?? []).includes(one));
+      for (const word of listed) {
         // A group's words may be shown as `zclaude account add|list|...` or one per line.
         const shown = (text) =>
           new RegExp(`zclaude ${group}[^\\n]*\\b${word}\\b|zclaude ${group} ${word}\\b`, "u").test(text);
@@ -342,12 +347,12 @@ describe("documentation contract", () => {
   it("every router subcommand is listed in --help and the README", async () => {
     const readme = await readFile(join(root, "README.md"), "utf8");
     for (const sub of ROUTER_SUBCOMMANDS) {
-      // `routes` is the same command as `status` under a name that reads
-      // better in a sentence, so either spelling counts as documented.
-      const shown = (text) => text.includes(`router ${sub}`) || (sub === "routes" && text.includes("router status"));
-      assert.ok(shown(HELP), `router ${sub} missing from --help`);
-      assert.ok(shown(readme), `router ${sub} missing from README`);
+      assert.ok(HELP.includes(`router ${sub}`), `router ${sub} missing from --help`);
+      assert.ok(readme.includes(`router ${sub}`), `router ${sub} missing from README`);
     }
+    // The internal verb and the removed ones are in neither.
+    for (const gone of ["router serve", "router stop", "router routes", "router config show", "router config path"])
+      for (const text of [HELP, readme]) assert.ok(!text.includes(gone), `${gone} is still documented`);
   });
 
   it("schedules this installation rather than whatever is on PATH", () => {
@@ -394,8 +399,8 @@ describe("documentation contract", () => {
     }
   });
 
-  // The installer removes the extension without running zclaude, because the
-  // app directory may already be gone, so it carries its own copy of the list.
+  // The installer installs the extension before zclaude can run, so it carries
+  // its own copy of the list; removing it is `zclaude self uninstall`'s.
   it("the installer looks for the same editors the CLI does", async () => {
     const installer = await readFile(join(root, "install.sh"), "utf8");
     const listed = installer.match(/for id in ([a-z -]+); do/u)?.[1]?.split(" ");
@@ -404,7 +409,6 @@ describe("documentation contract", () => {
       EDITORS.map((editor) => editor.id),
     );
     for (const editor of EDITORS) assert.ok(installer.includes(editor.app), `${editor.app} missing from install.sh`);
-    assert.ok(installer.includes(`--uninstall-extension ${EXTENSION_ID}`));
   });
 
   // The other direction: the docs must not invent a command. Only text the
@@ -435,8 +439,8 @@ describe("documentation contract", () => {
     for (const line of lines) {
       for (const [, group, sub] of line.matchAll(/\bzclaude (account|setup|self|router) (?! )([a-z][a-z-]+)/gu)) {
         checked += 1;
-        // `self renew` is the renewal job's own entry and is deliberately unlisted.
-        const valid = groupWords[group].includes(sub) || (group === "self" && sub === "renew");
+        // The unlisted verbs (above) are implemented and deliberately undocumented.
+        const valid = groupWords[group].includes(sub);
         assert.ok(valid, `\`zclaude ${group} ${sub}\` is documented but not implemented`);
       }
       for (const [, word] of line.matchAll(/\bzclaude (?! )(?!(?:account|setup|self|router)\b)([a-z][a-z-]+)/gu)) {

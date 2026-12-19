@@ -11,6 +11,7 @@ import { installRenewal, removeRenewal, renewalStatus, renewNow } from "./renew-
 import { editorStatus, installEditor, removeEditor } from "./vscode-commands.js";
 import { shimStatus } from "./global.js";
 import { info, paint } from "./ui/log.js";
+import { configureLogger, logFilePath } from "./logger.js";
 
 /** `account <sub>`: what `profile-commands.js` calls its subcommands, plus `best`. */
 const ACCOUNT_SUBCOMMANDS = Object.freeze([
@@ -106,6 +107,10 @@ export function cmdSelfGroup(context, handlers) {
  * cannot be, so it speaks these verbs, which never change meaning. Each is the
  * human command it stands for, with --json and, where the person already
  * answered in the editor, --yes.
+ *
+ * The editor polls the reading verbs every few seconds, so those write no run
+ * log (cli.js main); a verb that changes something (`changes`) does, since
+ * that log is how a change made from the editor is traced afterwards.
  */
 export const API_VERBS = Object.freeze({
   accounts: { command: "account", args: ["list"] },
@@ -113,13 +118,20 @@ export const API_VERBS = Object.freeze({
   sessions: { command: "sessions", args: [] },
   state: { command: "use", args: [] },
   router: { command: "router", args: ["status"] },
-  use: { command: "use", args: [], takes: 1 },
-  pin: { command: "pin", args: [], takes: 1 },
-  unpin: { command: "pin", args: [], extra: { clear: true } },
-  shims: { command: "setup", args: ["shims"] },
-  "router-on": { command: "router", args: ["on"], extra: { yes: true } },
-  "router-off": { command: "router", args: ["off"] },
-  remove: { command: "account", args: ["remove"], takes: 1, extra: { yes: true } },
+  use: { command: "use", args: [], takes: 1, changes: true },
+  pin: { command: "pin", args: [], takes: 1, changes: true },
+  unpin: { command: "pin", args: [], extra: { clear: true }, changes: true },
+  shims: { command: "setup", args: ["shims"], changes: true },
+  "router-on": { command: "router", args: ["on"], extra: { yes: true }, changes: true },
+  "router-off": { command: "router", args: ["off"], changes: true },
+  sync: { command: "sync", args: ["status"] },
+  "sync-now": { command: "sync", args: ["now"], changes: true },
+  "sync-off": { command: "sync", args: ["off"], changes: true },
+  "sync-approve": { command: "sync", args: ["approve"], takes: 1, extra: { yes: true }, changes: true },
+  "sync-deny": { command: "sync", args: ["deny"], takes: 1, changes: true },
+  remove: { command: "account", args: ["remove"], takes: 1, extra: { yes: true }, changes: true },
+  off: { command: "off", args: [], changes: true },
+  on: { command: "on", args: [], changes: true },
 });
 
 /**
@@ -134,6 +146,7 @@ export function cmdApiGroup(context, handlers) {
   const takes = spec.takes ?? 0;
   if (given.length !== takes)
     throw usageError(`\`zclaude api ${verb}\` takes ${takes} argument${takes === 1 ? "" : "s"}.`);
+  if (spec.changes && !logFilePath()) configureLogger({ env: context.env, argv: ["api", verb, ...given] });
   const options = { ...context.options, ...spec.extra, json: true, args: [...spec.args, ...given] };
   return handlers[spec.command]({ ...context, command: spec.command, options });
 }

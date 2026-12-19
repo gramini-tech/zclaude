@@ -76,18 +76,34 @@ describe("launchd", () => {
     ]);
   });
 
-  it("loadAgent falls back to the legacy load, and reports what bootstrap said when both fail", async () => {
-    const legacy = await loadAgent("com.x.y", "/p/x.plist", { env: { ...env, STUB_FAIL: "bootstrap" } });
-    assert.deepEqual(legacy, { ok: true, detail: null });
-    assert.ok((await calls()).includes("launchctl load -w /p/x.plist"));
-    const failed = await loadAgent("com.x.y", "/p/x.plist", { env: { ...env, STUB_FAIL: "/p/x.plist" } });
-    assert.equal(failed.ok, false);
-    assert.match(failed.detail, /refused: bootstrap/u);
+  it("loadAgent tries a bootstrap again while launchd is still booting the old job out (error 5)", async () => {
+    // Refuses the first two bootstraps the way launchd does in that window, then loads.
+    const count = join(home, "bootstraps");
+    const busy = join(home, "busy-bin");
+    await mkdir(busy, { recursive: true });
+    await writeFile(
+      join(busy, "launchctl"),
+      `#!/bin/sh\nPATH=/usr/bin:/bin\necho "launchctl $@" >> "${log}"\ncase "$1" in bootstrap) n=$(cat "${count}" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${count}"; if [ $n -le 2 ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi;; esac\nexit 0\n`,
+    );
+    await chmod(join(busy, "launchctl"), 0o755);
+    const loaded = await loadAgent("com.x.y", "/p/x.plist", { env: { ...env, PATH: busy }, retryMs: 1 });
+    assert.deepEqual(loaded, { ok: true, detail: null });
+    assert.equal((await calls()).filter((line) => line.startsWith("launchctl bootstrap")).length, 3);
   });
 
-  it("unloadAgent boots out and unloads, and never throws when it was not loaded", async () => {
-    await unloadAgent("com.x.y", "/p/x.plist", { env: { ...env, STUB_FAIL: "com.x.y" } });
-    assert.deepEqual(await calls(), [`launchctl bootout ${launchdDomain()}/com.x.y`, "launchctl unload /p/x.plist"]);
+  it("loadAgent reports what bootstrap said when it fails, and tries nothing else", async () => {
+    const failed = await loadAgent("com.x.y", "/p/x.plist", { env: { ...env, STUB_FAIL: "bootstrap" } });
+    assert.equal(failed.ok, false);
+    assert.match(failed.detail, /refused: bootstrap/u);
+    assert.ok(
+      (await calls()).every((call) => !call.includes(" load ")),
+      "no launchctl load",
+    );
+  });
+
+  it("unloadAgent boots out, and never throws when it was not loaded", async () => {
+    await unloadAgent("com.x.y", { env: { ...env, STUB_FAIL: "com.x.y" } });
+    assert.deepEqual(await calls(), [`launchctl bootout ${launchdDomain()}/com.x.y`]);
   });
 });
 

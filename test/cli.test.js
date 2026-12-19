@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { HELP, main, parseArgs, usageRecords } from "../src/cli.js";
-import { cmdAccountGroup, cmdSelfGroup, cmdSetupGroup } from "../src/command-groups.js";
-import { helpText } from "../src/help.js";
+import { main, parseArgs, usageRecords } from "../src/cli.js";
+import { ALL_HELP as HELP, helpText } from "../src/help.js";
+import { configureLogger, logFilePath } from "../src/logger.js";
 import { defaultLoginRecord } from "../src/usage/index.js";
-import { captureOutput } from "./helpers.js";
+import { captureOutput, tempHome } from "./helpers.js";
 
 describe("parseArgs", () => {
   const cases = [
@@ -100,9 +100,12 @@ describe("parseArgs", () => {
     [["--help"], { command: "help", options: { args: [] }, passthrough: [] }],
     [["-V"], { command: "version", options: {}, passthrough: [] }],
     [
-      ["--customize", "--console"],
+      ["--reconfigure", "--console"],
       { command: "launch", options: { reconfigure: true, console: true }, passthrough: [] },
     ],
+    // --customize was --reconfigure under a second name; it is claude's word now.
+    [["--customize", "work"], { command: "launch", options: {}, passthrough: ["--customize", "work"] }],
+    [["router", "config", "--init"], { command: "router", options: { args: ["config"], init: true }, passthrough: [] }],
     [
       ["--verbose", "--subagent-model=glm-5", "--fast-model", "f"],
       { command: "launch", options: { verbose: true, subagentModel: "glm-5", fastModel: "f" }, passthrough: [] },
@@ -181,6 +184,25 @@ describe("parseArgs", () => {
   });
 });
 
+describe("the run log", () => {
+  // The editor calls `api` on every change it sees; each call writing a run
+  // log would push the launches worth keeping out of the thirty kept.
+  it("is not written for an api call unless a log file is named", async () => {
+    const home = await tempHome();
+    try {
+      const env = { HOME: home.dir, ZCLAUDE_HOME: home.dir, ZCLAUDE_CLAUDE_BIN: process.execPath, PATH: "" };
+      await assert.rejects(() => main(["api", "no-such-verb"], { env }));
+      assert.equal(logFilePath(), null);
+      const file = `${home.dir}/api.log`;
+      await assert.rejects(() => main(["api", "no-such-verb"], { env: { ...env, ZCLAUDE_LOG: file } }));
+      assert.equal(logFilePath(), file);
+    } finally {
+      configureLogger({ env: {}, disabled: true });
+      await home.cleanup();
+    }
+  });
+});
+
 describe("usageRecords", () => {
   const env = { HOME: "/home/tester" };
 
@@ -222,7 +244,7 @@ async function printed(argv) {
 }
 
 describe("help pages", () => {
-  const topics = ["start", "switch", "account", "usage", "router", "setup", "self"];
+  const topics = ["start", "switch", "account", "usage", "router", "sync", "setup", "self"];
 
   it("`help` is the overview, and it names every journey's page", async () => {
     const { code, out } = await printed(["help"]);
@@ -259,98 +281,5 @@ describe("help pages", () => {
 
   it("an unknown topic falls back to the overview rather than an empty page", async () => {
     assert.equal((await printed(["help", "nonsense"])).out, helpText());
-  });
-});
-
-describe("the command groups", () => {
-  const env = { ...process.env, NO_COLOR: "1" };
-  const context = (args, extra = {}) => ({ options: { args, ...extra }, env });
-  const listed = (work, group, words) => {
-    assert.throws(work, (error) => {
-      assert.equal(error.message, `\`zclaude ${group} nonsense\` is not a command.`);
-      for (const word of words) assert.ok(error.hint.includes(word), `${word} is listed in: ${error.hint}`);
-      return true;
-    });
-  };
-
-  it("`account` with nothing, or a subcommand it does not have, is a usage error listing the valid ones", () => {
-    const deps = { zaiLogin: async () => 0, interactive: false, best: async () => 0 };
-    const words = [
-      "add",
-      "list",
-      "show",
-      "login",
-      "logout",
-      "rename",
-      "remove",
-      "rebind",
-      "check",
-      "shell",
-      "env",
-      "best",
-    ];
-    listed(() => cmdAccountGroup(context(["nonsense"]), deps), "account", words);
-    assert.throws(() => cmdAccountGroup(context([]), deps), /needs a subcommand/u);
-  });
-
-  it("`account best` goes to the picker with the rest of its arguments, not to the profile handlers", async () => {
-    let seen = null;
-    const code = await cmdAccountGroup(context(["best"], { class: "fable" }), {
-      zaiLogin: async () => 1,
-      interactive: false,
-      best: async (given) => {
-        seen = given.options;
-        return 7;
-      },
-    });
-    assert.equal(code, 7);
-    assert.equal(seen.class, "fable");
-    assert.deepEqual(seen.args, []);
-  });
-
-  it("`setup` names its parts when given one it does not have, and takes one part at a time", async () => {
-    assert.throws(
-      () => cmdSetupGroup(context(["nonsense"])),
-      (error) => /not a part/u.test(error.message) && /shims, editor, renewal/u.test(error.hint),
-    );
-    assert.throws(() => cmdSetupGroup(context(["shims", "editor"])), /one part at a time/u);
-  });
-
-  it("`self` reaches the handler named, hands it the rest, and lists the valid ones otherwise", async () => {
-    const calls = [];
-    const handlers = Object.fromEntries(
-      ["info", "log", "update", "uninstall", "install"].map((name) => [
-        name,
-        async (given) => {
-          calls.push([name, given.options.args]);
-          return 0;
-        },
-      ]),
-    );
-    for (const name of Object.keys(handlers)) await cmdSelfGroup(context([name, "x"]), handlers);
-    assert.deepEqual(
-      calls,
-      Object.keys(handlers).map((name) => [name, ["x"]]),
-    );
-    listed(() => cmdSelfGroup(context(["nonsense"]), handlers), "self", [
-      "info",
-      "log",
-      "update",
-      "uninstall",
-      "install",
-    ]);
-    assert.throws(() => cmdSelfGroup(context([]), handlers), /needs a subcommand/u);
-    assert.equal(calls.length, 5, "an unknown word called no handler");
-  });
-
-  it("`self renew` is the renewal job's entry and is not one of the listed subcommands", async () => {
-    const handlers = {};
-    let hint = "";
-    try {
-      cmdSelfGroup(context(["nonsense"]), handlers);
-    } catch (error) {
-      ({ hint } = error);
-    }
-    assert.ok(!hint.includes("renew"));
   });
 });

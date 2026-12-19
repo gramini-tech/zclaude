@@ -1,5 +1,114 @@
 # Changelog
 
+## 0.5.0
+
+### Sync your profiles to every machine
+
+`zclaude sync on` signs in with Google (on this machine, PKCE; Gramini runs no server in the path).
+The first machine sets a recovery passphrase once, typed twice. Every other machine joins when a
+machine already syncing approves it: it publishes a request with its label and public key and shows
+a six-digit code, and `zclaude sync approve` (or the VS Code item's notification) shows the same
+label and code on the other screen to compare before allowing. The vault key then reaches the
+joining machine sealed to its own device key, used once and deleted; a request expires after fifteen
+minutes and `zclaude sync deny` refuses one sooner. The recovery passphrase joins a machine when no
+machine that syncs is at hand.
+
+From then on every profile, Z.ai key, Claude account's one-year token, local model server, the router
+table, the active account and folder pins are the same on every machine, kept in step by a background
+service (launchd or systemd) that checks Drive's change feed every 30 seconds. Everything is encrypted
+on the machine (AES-256-GCM under a random vault key; a copy wrapped with scrypt under the recovery
+passphrase) and stored in Drive's app data folder (`drive.appdata`). Machine labels, public keys and
+join requests sit there in the clear and open nothing. Each machine writes only its own journal, and
+merging by hybrid logical clock gives every machine the same state with no server and no locks.
+`zclaude sync token <account>` runs `claude setup-token` for a Claude account; on a machine where
+that profile has no login of its own, the token is installed as its login (its own credential item,
+never `CLAUDE_CODE_OAUTH_TOKEN`), and a real login is never replaced. `sync status`, `sync now`,
+`sync off`, with `--forget` to also remove this machine's journal and `--erase` the whole vault;
+`zclaude help sync` has all of it. The VS Code item (0.12.0) shows sync's state, offers each join
+request with its code, and starts, runs and stops sync.
+
+### A plain `claude` starts without Node
+
+The `claude` shim resolves the account itself from a small table (`~/.zclaude/launch.env`, a batch
+file on Windows) that zclaude rewrites whenever the active account, a pin, a profile or the routing
+changes. It walks up from the folder to the deepest pin, exports the profile's config directory
+(never for the default login) and the router's variables, and runs claude directly: a `claude`
+through the shim starts about as fast as the plain one, where Node cost about 55 ms before zclaude
+ran a line. Node runs for a session an editor starts (the wrapper, which hands a session over at a
+turn boundary), the menu, zclaude's own commands, and the cases the table cannot answer (a Z.ai
+profile, a stale `auto` pick, routing on with the router not running, a missing table, which the
+next `zclaude exec` rewrites). Every write that would change an answer removes the table.
+
+### A kill switch
+
+`zclaude off` puts every claude on the machine back on Claude Code's own default login, as if zclaude
+were not installed: it turns routing off (the router finishes the sessions still on it, so nothing
+open is cut) and removes the shims, their PATH line and the editors' process wrapper setting. Open
+editor sessions move at their next turn boundary. `zclaude on` puts back what it turned off,
+routing in the mode it was in. Both shims honour the marker file `~/.zclaude/off` without starting
+Node, so `touch ~/.zclaude/off` switches off a zclaude that cannot run at all. The VS Code item has
+"zclaude: Turn zclaude off" and "Turn zclaude back on", and a row in its menu.
+
+### Routing off keeps your account; a lost router heals
+
+- `router off` leaves sessions on the account in use, without the router. `auto`, which chooses per
+  session by the room each account has, is settled to the account the newest session started on.
+  Only the kill switch goes back to the default login.
+- An editor session whose router has gone away (a crash, an unloaded service) moves at its next turn
+  boundary and starts again unrouted on the same account, where it used to fail every request until
+  it was restarted. A launch that finds the router down loads its service again, which a plain
+  start cannot do for a service that was unloaded, before it starts unrouted.
+- Loading a service retries while launchd is still taking the old job down (`Bootstrap failed: 5`),
+  which left the router down after a restart.
+- The router's old-generation heap cap (48 MB) is gone: the router takes request bodies up to
+  64 MB, and one of them would have ended the process and every session's stream with it.
+
+### Nothing zclaude runs under another home reaches this machine's services
+
+launchd labels, systemd units, the crontab and the Keychain belong to the user, not to `HOME`. A
+zclaude run under any home other than the account's own `~/.zclaude` (a test, an installer check)
+now names its services `com.zclaude.router.<8 hex>`, `zclaude-router-<8 hex>.service` and so on, so
+it can only reach its own; on 19 Dec 2026 an installer test's uninstall booted out the live router
+and cut every routed session. Removing a profile's Claude Code login honours `ZCLAUDE_NO_KEYCHAIN`
+like every other Keychain call, and the installer tests stub every service manager and editor.
+
+### A smaller command line
+
+- `router routes` is gone (`router status` says the same) and `router stop` is gone: after
+  `router off` the router serves the sessions still pointed at it and stops by itself ten minutes
+  after the last one, and `router off` says so.
+- `router config show|path|init` is `router config [--init]`: it prints where the table lives and
+  the table in effect; `--init` writes the defaults there.
+- `--customize` is gone (`--reconfigure` was always the word). The hidden `router serve` takes no
+  `--port` any more; the service runs it as installed.
+- `router serve`, `sync watch` and `self renew` are what the services run. They work and are in no
+  help page, no README and no "One of:" list. `account best` is the editor's `api best` and is
+  unlisted in the same way.
+- Every command but `help`, `version` and `self` refuses, with the install command to run, while
+  Claude Code is missing (exit 3), instead of failing later.
+- On Windows, a `claude.cmd` is started through the shell with its arguments escaped.
+
+### Docs
+
+The README is about 460 lines shorter: the command reference is a pointer to `zclaude help`, the
+migration notes from 0.3.0, the Auto ranking rules and the model table are gone, and what remains
+describes sync by approval, the launch table and one router for the machine. The broken routing
+anchor is fixed in the README and the extension's README; the website gained a sync section and
+lost the "Use here" pinning that 0.4.0 replaced.
+
+### Also
+
+- The router service and the sync service are one service definition (`src/daemon.js`), and the
+  router's log directory now honours `ZCLAUDE_LOG_DIR`, as every other log does.
+- `sync` is a reserved name, so no profile can shadow the command.
+- The install one-liner is also served at `https://gramini.com/zclaude/install`.
+- Run logs from the last day are all kept (up to 1000), past `ZCLAUDE_LOG_KEEP`: the editor's
+  status calls once pushed the minutes before an incident out within minutes. Those polling `api`
+  calls write no run log; an `api` call that changes something does.
+- `self uninstall --keep-config` keeps the profiles' logins along with the profiles.
+- An install from a local checkout leaves its gitignored `tmp/` behind, and an installer copy under
+  a home reached through a symlink is recognised as one.
+
 ## 0.4.1
 
 ### Local model servers are profiles

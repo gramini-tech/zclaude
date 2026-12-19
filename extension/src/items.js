@@ -36,6 +36,7 @@ const ACTIONS = Object.freeze({
   routerSticky: "zclaude.action.routerSticky",
   routerBalanced: "zclaude.action.routerBalanced",
   routerOff: "zclaude.action.routerOff",
+  off: "zclaude.action.off",
   pin: "zclaude.action.pin",
   unpin: "zclaude.action.unpin",
   refresh: "zclaude.action.refresh",
@@ -411,7 +412,7 @@ function anchor(text, command, ...args) {
  * surface an extension has. There is no API to open a hover on click, so the
  * rich view lives here and the click opens a plain list for picking.
  *
- * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, busy?: Record<string, object>, version?: string | null, now?: number, error?: string | null, router?: object | null}} args
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, busy?: Record<string, object>, version?: string | null, now?: number, error?: string | null, router?: object | null, sync?: object | null, editorClaude?: boolean}} args
  */
 function hoverPanel({
   entries = [],
@@ -421,6 +422,8 @@ function hoverPanel({
   now = Date.now(),
   error = null,
   router = null,
+  sync = null,
+  editorClaude = true,
 }) {
   const lines = ["**zclaude**: the account Claude Code sessions start on", ""];
   if (version !== undefined && !isSupported(version)) {
@@ -432,12 +435,14 @@ function hoverPanel({
     return lines.join("\n");
   }
   lines.push(usingLine({ entries, chosen }), "");
-  const routing = routerLine(router);
-  if (routing) lines.push(routing, "");
-  const changed = defaultLoginChange(entries, now);
-  if (changed) lines.push(changed, "");
-  const profiles = profilesOf(entries);
-  for (const line of sharedAccountLines(profiles)) lines.push(escapeHtml(line), "");
+  if (!editorClaude) {
+    lines.push(
+      `$(warning) The Claude Code extension is not installed in this editor, so there are no sessions here for zclaude to switch. ${link("Install it", "workbench.extensions.search", CLAUDE_CODE_EXTENSION)}`,
+      "",
+    );
+  }
+  const status = statusLines({ entries, router, sync, now });
+  for (const line of status) lines.push(line, "");
   const usage = usageByName(entries);
   const current = chosen?.account ?? DEFAULT_LOGIN;
   if (entries.length > 0)
@@ -452,6 +457,14 @@ function hoverPanel({
     ].join(" · "),
   );
   return lines.join("\n");
+}
+
+/** The lines between "where sessions start" and the table: router, sync, a changed default login, shared accounts. */
+function statusLines({ entries, router, sync, now }) {
+  const lines = [routerLine(router), syncLine(sync, now), defaultLoginChange(entries, now)].filter(Boolean);
+  const shared = sharedAccountLines(profilesOf(entries));
+  for (const line of shared) lines.push(escapeHtml(line));
+  return lines;
 }
 
 /** What a new session here starts on, and whether that reaches the editor at all. */
@@ -666,6 +679,52 @@ function routerLine(router) {
   return `Router: on, ${mode}${helpers}.${now} ${link("Turn it off", "zclaude.routerOff")}`;
 }
 
+/** Claude Code's own VS Code extension, whose sessions zclaude chooses the account for. */
+const CLAUDE_CODE_EXTENSION = "anthropic.claude-code";
+
+/** Whether zclaude answered that Claude Code is not installed (its exit 3 message). */
+function claudeMissing(error) {
+  return typeof error === "string" && error.includes("`claude` command was not found");
+}
+
+/** The hover when Claude Code is missing: zclaude has nothing to do without it. */
+function claudeMissingPanel() {
+  return [
+    "**zclaude** needs Claude Code, which is not installed on this machine.",
+    "",
+    "Install it, then reload this window:",
+    "",
+    "`curl -fsSL https://claude.ai/install.sh | bash`",
+  ].join("\n");
+}
+
+/** How long ago, short: "12 s ago", "4 min ago", "3 h ago". */
+function ago(iso, now = Date.now()) {
+  const at = Date.parse(iso ?? "");
+  if (!Number.isFinite(at)) return "";
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  if (seconds < 90) return `${seconds} s ago`;
+  if (seconds < 90 * 60) return `${Math.round(seconds / 60)} min ago`;
+  return `${Math.round(seconds / 3600)} h ago`;
+}
+
+/**
+ * One line on sync, from \`zclaude sync status --json\`: off with the way to turn
+ * it on, or on as whom and when it last synced, with its actions. Null from a
+ * zclaude that has no sync.
+ * @param {{enabled?: boolean, email?: string | null, lastSync?: string | null, lastError?: string | null} | null} sync
+ */
+function syncLine(sync, now = Date.now()) {
+  if (!sync) return null;
+  if (!sync.enabled) {
+    return `Sync: off. ${link("Sign in with Google", "zclaude.syncOn")} to keep your profiles the same on your other machines, encrypted in your own Drive.`;
+  }
+  const who = sync.email ? ` as ${escapeHtml(sync.email)}` : "";
+  const when = sync.lastSync ? `, last synced ${ago(sync.lastSync, now)}` : "";
+  const trouble = sync.lastError ? `\n\n$(warning) The last round failed: ${escapeHtml(sync.lastError)}` : "";
+  return `Sync: on${who}${when}. ${link("Sync now", "zclaude.syncNow")} · ${link("Sign out", "zclaude.syncOff")}${trouble}`;
+}
+
 /** The router's rows in the click list: the modes it is not in, and off. */
 function routerItems(router) {
   if (!router) return [];
@@ -685,9 +744,15 @@ function routerItems(router) {
     },
     {
       label: `${current === "off" ? "$(check) " : "$(blank) "}$(circle-slash) Router: off`,
-      description: "every session straight to Anthropic",
+      description: "each session on the account in use, straight to Anthropic",
       action: ACTIONS.routerOff,
       here: current === "off",
+    },
+    {
+      label: "$(blank) $(debug-disconnect) Turn zclaude off",
+      description: "the kill switch: every session on your default login, as if zclaude were not installed",
+      action: ACTIONS.off,
+      here: false,
     },
   ];
   return [{ label: "Router", kind: -1 }, ...rows];
@@ -753,6 +818,9 @@ function quickPickItems({ entries = [], chosen = null, folder = null, auto = nul
 }
 
 module.exports = {
+  CLAUDE_CODE_EXTENSION,
+  claudeMissing,
+  claudeMissingPanel,
   ACTIONS,
   AUTO,
   CONFIG_DIR_VAR,
@@ -782,6 +850,7 @@ module.exports = {
   severity,
   sharedAccountLines,
   statusBarText,
+  syncLine,
   usageByName,
   usageText,
   withoutConfigDir,

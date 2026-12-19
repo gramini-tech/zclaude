@@ -9,6 +9,7 @@
 // live-updating menu is worse than a missing column: the cursor moves by lines,
 // so a row that takes two lines puts the highlight in the wrong place.
 
+import { STATE_TEXT } from "./text.js";
 import { countdown } from "./when.js";
 
 const CELLS = 10;
@@ -25,14 +26,8 @@ const MAX_NAME = 20;
 /** And never cut below this, or the rows stop being distinguishable. */
 const MIN_NAME = 8;
 
-const STATE_TEXT = Object.freeze({
-  unauthorized: "sign in to see usage",
-  dead: "login expired",
-  throttled: "rate limited",
-  offline: "unavailable",
-  unknown: "no usage",
-  stale: "",
-});
+/** A reading that says nothing is spelled out here, where a blank cell reads as a bug. */
+const NOTHING_READ = "no usage";
 
 /**
  * A window as a bar.
@@ -139,10 +134,11 @@ export function layout(rows, { columns = 80, now = Date.now(), nameWidth, maxNam
   ];
 
   const laid = rows.map((row) => {
-    const state = STATE_TEXT[row.usage?.state];
+    // The one vocabulary (index.js STATE_TEXT); `stale` carries numbers and says nothing.
+    const state = row.usage?.state === "unknown" ? NOTHING_READ : STATE_TEXT[row.usage?.state];
     const windows = shown.map((window) => windowOf(row.usage, window.key));
     const cells =
-      state === undefined || row.usage?.state === "ok" || row.usage?.state === "stale"
+      state === undefined
         ? windows.map((window, index) =>
             cell(window, { timed: timedAt(index), bars: keep.bars, now }).padEnd(columnWidth(index)),
           )

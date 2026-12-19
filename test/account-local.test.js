@@ -285,7 +285,13 @@ describe("a model server at a terminal (pseudo-terminal)", { skip: !hasScript() 
     capture = join(home.dir, "ran.txt");
     await writeFile(join(bin, "claude"), `#!/bin/sh\necho "ran $*" > "${capture}"\n`);
     await chmod(join(bin, "claude"), 0o755);
-    env = isolatedEnv(home.dir, { ZCLAUDE_NO_UPDATE_CHECK: "1", NO_COLOR: "1", ZCLAUDE_NO_LOG: "1" });
+    // The CLI refuses without a `claude` to run, so the fake one is named here too.
+    env = isolatedEnv(home.dir, {
+      ZCLAUDE_NO_UPDATE_CHECK: "1",
+      NO_COLOR: "1",
+      ZCLAUDE_NO_LOG: "1",
+      ZCLAUDE_CLAUDE_BIN: join(bin, "claude"),
+    });
     await runZclaude(["account", "add", "work", "--provider", "anthropic", "--no-login", "--yes"], env, {
       cwd: home.dir,
     });

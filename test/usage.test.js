@@ -17,7 +17,6 @@ import {
   USAGE_URL,
 } from "../src/usage/anthropic.js";
 import {
-  credentialHealth,
   formatCredits,
   formatUsage,
   readCache,
@@ -28,6 +27,7 @@ import {
 } from "../src/usage/index.js";
 import { claudeCredentialService, DEFAULT_CREDENTIAL_SERVICE } from "../src/profiles/keychain-name.js";
 import { putRegistered } from "../src/profiles/registry.js";
+import { redact, registerSecret } from "../src/redact.js";
 import { tempHome } from "./helpers.js";
 
 const NOW = 1_800_000_000_000;
@@ -224,6 +224,32 @@ describe("refreshing a token", () => {
     const result = await refreshCredential(credential(), { fetchImpl, now: NOW });
     assert.equal(result.rotated, true);
     assert.equal(result.blob.claudeAiOauth.refreshToken, "sk-ant-ort-cccc");
+  });
+
+  it("stops redacting a refresh token the server rotated away", async () => {
+    const oldToken = credential().claudeAiOauth.refreshToken;
+    const fetchImpl = fakeFetch(() =>
+      Response.json({ access_token: "new-access-0001", expires_in: 3600, refresh_token: "sk-ant-ort-rotated-0001" }),
+    );
+    registerSecret(oldToken);
+    assert.notEqual(redact(`token ${oldToken}`), `token ${oldToken}`, "the token in use is redacted");
+    const result = await refreshCredential(credential(), { fetchImpl, now: NOW });
+    assert.equal(result.rotated, true);
+    assert.equal(redact(`token ${oldToken}`), `token ${oldToken}`, "the retired token is let go");
+    assert.notEqual(
+      redact(`token ${result.blob.claudeAiOauth.refreshToken}`),
+      `token ${result.blob.claudeAiOauth.refreshToken}`,
+      "the token now in use is redacted",
+    );
+  });
+
+  it("keeps redacting a refresh token the server left in place", async () => {
+    const token = credential().claudeAiOauth.refreshToken;
+    const fetchImpl = fakeFetch(() => Response.json({ access_token: "new-access-0002", expires_in: 3600 }));
+    await refreshCredential(credential(), { fetchImpl, now: NOW });
+    const result = await refreshCredential(credential(), { fetchImpl, now: NOW });
+    assert.equal(result.rotated, false);
+    assert.notEqual(redact(`token ${token}`), `token ${token}`);
   });
 
   it("calls a refused grant dead only when the server says so", async () => {
@@ -611,27 +637,6 @@ describe("usage for a profile", () => {
     } finally {
       await home.cleanup();
     }
-  });
-});
-
-describe("the health of a stored credential", () => {
-  it("reports expiry without the secret, and nothing for a Z.ai profile", async () => {
-    const { claudeCredentialService } = await import("../src/profiles/keychain-name.js");
-    const dir = "/tmp/profile-health";
-    const blobs = new Map([[claudeCredentialService(dir), JSON.stringify(credential())]]);
-    const security = async (args) => {
-      const found = blobs.get(args[args.indexOf("-s") + 1]);
-      return found ? { code: 0, stdout: `${found}\n`, stderr: "" } : { code: 44, stdout: "", stderr: "" };
-    };
-    const health = await credentialHealth(
-      { name: "work", provider: "anthropic", dir },
-      { env: { USER: "tester" }, now: NOW, security },
-    );
-    assert.equal(health.subscriptionType, "max");
-    assert.equal(health.hasRefreshToken, true);
-    assert.equal(health.accessExpired, false);
-    assert.doesNotMatch(JSON.stringify(health), /sk-ant/u);
-    assert.equal(await credentialHealth({ name: "glm", provider: "zai" }, {}), null);
   });
 });
 

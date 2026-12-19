@@ -44,6 +44,8 @@ function stubVscode() {
 
   const vscode = {
     StatusBarAlignment: { Left: 1, Right: 2 },
+    // Claude Code's own extension is present, as it is wherever zclaude is used in an editor.
+    extensions: { getExtension: (id) => (id === "anthropic.claude-code" ? { id } : undefined) },
     MarkdownString: class {
       constructor(value) {
         this.value = value;
@@ -246,6 +248,16 @@ const answers = (extra = {}) => {
         return ["router", "off"];
       case "remove":
         return ["account", "remove", ...rest];
+      case "sync":
+        return ["sync", "status"];
+      case "sync-now":
+        return ["sync", "now"];
+      case "sync-off":
+        return ["sync", "off"];
+      case "sync-approve":
+        return ["sync", "approve", ...rest];
+      case "sync-deny":
+        return ["sync", "deny", ...rest];
       default:
         throw new Error(`the extension sent an unknown api verb: ${verb}`);
     }
@@ -269,6 +281,7 @@ const answers = (extra = {}) => {
       if (args[0] === "sessions") return { sessions: [], byProfile: [["work", { total: 1, working: 1 }]] };
       if (args[0] === "use") return structuredClone(state);
       if (args[0] === "router") return structuredClone(extra.router ?? ROUTER_OFF);
+      if (args[0] === "sync") return structuredClone(extra.sync ?? { enabled: false });
       return null;
     },
     ...extra,
@@ -386,7 +399,7 @@ describe("the extension in a window", () => {
     const verbs = new Set(loaded.asked.map((args) => args[1]));
     assert.deepEqual(
       [...verbs].toSorted((a, b) => a.localeCompare(b)),
-      ["accounts", "best", "router", "sessions", "state"],
+      ["accounts", "best", "router", "sessions", "state", "sync"],
     );
     assert.ok(
       loaded.asked.some((args) => args.join(" ") === "api router"),

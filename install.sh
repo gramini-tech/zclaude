@@ -27,12 +27,8 @@
 #   ZCLAUDE_INSTALL_NO_RENEW   set to 1 to skip the background token renewal
 #   ZCLAUDE_NO_KEYCHAIN        set to 1 to leave the macOS Keychain items alone
 #
-#   install.sh --uninstall     removes everything: the app, the private Node, the
-#                              command, ~/.zclaude (settings, logs and profiles),
-#                              the Keychain items (the Z.ai keys and each
-#                              profile's Claude Code login), the token-renewal
-#                              schedule, the VS Code status bar item and the
-#                              PATH line this script added.
+#   install.sh --uninstall     runs `zclaude self uninstall`, which removes
+#                              everything zclaude put on the machine.
 #                              Add --keep-config to keep ~/.zclaude.
 set -euo pipefail
 
@@ -100,57 +96,14 @@ choose_bin_dir() {
 if [ -z "$BIN_DIR" ]; then BIN_DIR="$(choose_bin_dir)"; fi
 
 # ---------------------------------------------------------------- uninstall
-remove_links() {
-  local candidate target
-  for candidate in "$BIN_DIR" "$HOME/.local/bin" "$HOME/bin"; do
-    [ -L "$candidate/zclaude" ] || continue
-    target="$(readlink "$candidate/zclaude")"
-    case "$target" in
-      *"/.zclaude/app/zclaude" | "$APP_DIR"*) rm -f "$candidate/zclaude" && info "Removed $candidate/zclaude" ;;
-      *) : ;;
-    esac
-  done
-}
-
-remove_path_lines() {
-  local rc
-  for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
-    [ -f "$rc" ] || continue
-    grep -Fq "# added by the zclaude installer" "$rc" || continue
-    # grep exits 1 when nothing is left, which is a valid result here.
-    grep -Fv "# added by the zclaude installer" "$rc" >"$rc.zclaude-tmp" || true
-    if [ -f "$rc.zclaude-tmp" ]; then
-      mv "$rc.zclaude-tmp" "$rc"
-      info "Removed the PATH line from $rc"
-    fi
-  done
-}
-
-# The renewal job lives outside ~/.zclaude — a LaunchAgent, a systemd user
-# timer or a crontab line — so removing the directory would leave it waking up
-# for ever to call a binary that is gone.
-remove_schedule() {
-  local agent="$HOME/Library/LaunchAgents/com.zclaude.renew.plist"
-  if [ -f "$agent" ]; then
-    launchctl bootout "gui/$(id -u)/com.zclaude.renew" >/dev/null 2>&1 || true
-    launchctl unload "$agent" >/dev/null 2>&1 || true
-    rm -f "$agent"
-    info "Removed the renewal schedule (launchd)"
-  fi
-  local timer="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/zclaude-renew.timer"
-  if [ -f "$timer" ]; then
-    systemctl --user disable --now zclaude-renew.timer >/dev/null 2>&1 || true
-    rm -f "$timer" "${timer%.timer}.service"
-    systemctl --user daemon-reload >/dev/null 2>&1 || true
-    info "Removed the renewal schedule (systemd)"
-  fi
-  if command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -q "# zclaude renew"; then
-    crontab -l 2>/dev/null | grep -v "# zclaude renew" | crontab - || true
-    info "Removed the renewal schedule (crontab)"
-  fi
-  return 0
-}
-
+# zclaude removes itself (`zclaude self uninstall`): every profile's login, its
+# services, the claude shims, the editor extension, the app with its private
+# Node, this script's link and its PATH line. One implementation, in Node.
+if [ "${1:-}" = "--uninstall" ]; then
+  [ -x "$APP_DIR/zclaude" ] || die "No zclaude installation in $APP_DIR to remove."
+  shift
+  exec "$APP_DIR/zclaude" self uninstall "$@"
+fi
 # Every VS Code-shaped editor's CLI on this machine. PATH first, then the
 # standard install locations, because a GUI install does not put `code` on PATH
 # until you ask it to.
@@ -183,80 +136,6 @@ find_editors() {
   done
 }
 
-# The extension lives in the editor's own extension directory, which removing
-# ~/.zclaude does not touch. This runs before the app directory goes, and does
-# not depend on it, so it works even from a half-removed install.
-remove_vscode_extension() {
-  local editor removed=0
-  while IFS= read -r editor; do
-    [ -n "$editor" ] || continue
-    if "$editor" --uninstall-extension gramini-labs.zclaude >/dev/null 2>&1; then
-      removed=$((removed + 1))
-    fi
-  done <<<"$(find_editors)"
-  [ "$removed" -gt 0 ] && info "Removed the status bar item from $removed editor(s)"
-  return 0
-}
-
-remove_keychain() {
-  [ "$PLATFORM" = "darwin" ] || return 0
-  [ -n "${ZCLAUDE_NO_KEYCHAIN:-}" ] && return 0
-  command -v security >/dev/null 2>&1 || return 0
-  local removed=0
-  while security delete-generic-password -s zclaude >/dev/null 2>&1; do
-    removed=$((removed + 1))
-    [ "$removed" -gt 10 ] && break
-  done
-  [ "$removed" -gt 0 ] && info "Removed the zclaude item from your Keychain"
-  return 0
-}
-
-# Claude Code keeps each profile's login in its own Keychain item, keyed by
-# that profile's config directory. Those items sit outside ~/.zclaude, so they
-# have to be removed by name or they outlive the uninstall. The service names
-# are recorded in the registry when the profile is created.
-remove_profile_credentials() {
-  [ "$PLATFORM" = "darwin" ] || return 0
-  if [ -n "${ZCLAUDE_NO_KEYCHAIN:-}" ]; then return 0; fi
-  command -v security >/dev/null 2>&1 || return 0
-  local registry="$ZCLAUDE_HOME/profiles.json"
-  [ -f "$registry" ] || return 0
-  local services removed=0 service
-  services="$(grep -o '"credentialService": *"[^"]*"' "$registry" | sed 's/.*: *"//; s/"$//' || true)"
-  [ -n "$services" ] || return 0
-  while IFS= read -r service; do
-    [ -n "$service" ] || continue
-    if security delete-generic-password -s "$service" >/dev/null 2>&1; then
-      removed=$((removed + 1))
-    fi
-  done <<<"$services"
-  if [ "$removed" -gt 0 ]; then
-    info "Signed $removed profile(s) out of Claude Code"
-  fi
-  return 0
-}
-
-if [ "${1:-}" = "--uninstall" ]; then
-  KEEP_CONFIG=""
-  [ "${2:-}" = "--keep-config" ] && KEEP_CONFIG=1
-  info "Removing zclaude from this machine"
-  remove_vscode_extension
-  rm -rf "$APP_DIR" "$NODE_DIR"
-  remove_links
-  remove_path_lines
-  remove_keychain
-  if [ -n "$KEEP_CONFIG" ]; then
-    info "Kept $ZCLAUDE_HOME (settings, logs and profiles)."
-  else
-    remove_profile_credentials
-    remove_schedule
-    rm -rf "$ZCLAUDE_HOME"
-    info "Removed $ZCLAUDE_HOME (settings, logs, profiles, any credential file)."
-  fi
-  ok "zclaude is gone from this machine."
-  info "The API key still exists on your Z.ai account. Revoke it at https://z.ai/manage-apikey/apikey-list if you no longer need it."
-  exit 0
-fi
 if [ -n "${1:-}" ]; then die "Unknown argument: $1 (only --uninstall [--keep-config] is supported)"; fi
 
 # --------------------------------------------------------------------- node
@@ -340,7 +219,8 @@ copy_source() {
   local from="$1" to="$2" archive="$WORK/source.tar" attempt=1
   while [ "$attempt" -le 2 ]; do
     rm -f "$archive"
-    if tar -C "$from" --exclude=node_modules --exclude=.git --exclude=coverage \
+    # ./tmp is a checkout's gitignored scratch (drafts, logs, audit rigs): never part of zclaude.
+    if tar -C "$from" --exclude=node_modules --exclude=.git --exclude=coverage --exclude=./tmp \
       --exclude='*.tgz' --exclude=.DS_Store -cf "$archive" . 2>"$WORK/tar.err"; then
       if tar -C "$to" -xf "$archive" 2>"$WORK/tar.err"; then
         rm -f "$archive"

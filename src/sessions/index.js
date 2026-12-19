@@ -16,7 +16,7 @@
 
 import { activityState, lastActivity } from "./activity.js";
 import { listRegistered } from "../profiles/registry.js";
-import { claudeProcesses, processConfigDir, stillRunning } from "./liveness.js";
+import { claudeProcesses, processConfigDir, runningRecords } from "./liveness.js";
 import { forgetSession, readSessions } from "./store.js";
 
 /**
@@ -43,23 +43,22 @@ import { forgetSession, readSessions } from "./store.js";
  * noticed, so the directory cannot grow without bound however many terminals
  * were closed with the window button.
  *
- * @param {{env?: NodeJS.ProcessEnv, now?: number, reap?: boolean}} [options]
+ * @param {{env?: NodeJS.ProcessEnv, now?: number, reap?: boolean, activity?: boolean}} [options]
  * @returns {Promise<LiveSession[]>}
  */
-export async function liveSessions({ env = process.env, now = Date.now(), reap = true } = {}) {
+export async function liveSessions({ env = process.env, now = Date.now(), reap = true, activity = true } = {}) {
   const records = await readSessions({ env });
-  const checked = await Promise.all(records.map(async (record) => ({ record, alive: await stillRunning(record) })));
-  const live = [];
-  for (const { record, alive } of checked) {
-    if (!alive) {
-      if (reap) await forgetSession(record.id, { env });
-      continue;
-    }
-    live.push(record);
+  const answers = await runningRecords(records);
+  const checked = records.map((record, index) => ({ record, alive: answers[index] }));
+  const live = checked.filter((one) => one.alive).map((one) => one.record);
+  if (reap) {
+    await Promise.all(checked.filter((one) => !one.alive).map((one) => forgetSession(one.record.id, { env })));
   }
   const withActivity = await Promise.all(
     live.map(async (record) => {
-      const lastActiveAt = await lastActivity(record);
+      // A caller that only counts sessions (the router's ranking) skips the
+      // transcript scan that tells working from idle.
+      const lastActiveAt = activity ? await lastActivity(record) : 0;
       return {
         id: record.id,
         profile: record.profile,

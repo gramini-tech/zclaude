@@ -6,7 +6,7 @@
     "name": "Gramini Labs",
     "url": "https://gramini.com"
   },
-  "version": "0.11.0",
+  "version": "0.12.0",
   "publisher": "gramini-labs",
   "license": "MIT",
   "repository": {
@@ -74,6 +74,26 @@
       {
         "command": "zclaude.routerOff",
         "title": "zclaude: Turn the multi-provider router off"
+      },
+      {
+        "command": "zclaude.off",
+        "title": "zclaude: Turn zclaude off (every session on your default login)"
+      },
+      {
+        "command": "zclaude.on",
+        "title": "zclaude: Turn zclaude back on"
+      },
+      {
+        "command": "zclaude.syncOn",
+        "title": "zclaude: Sync profiles with your other machines (sign in with Google)"
+      },
+      {
+        "command": "zclaude.syncNow",
+        "title": "zclaude: Sync now"
+      },
+      {
+        "command": "zclaude.syncOff",
+        "title": "zclaude: Stop syncing on this machine"
       }
     ],
     "configuration": {

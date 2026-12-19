@@ -19,11 +19,9 @@
 //     being retried in a loop.
 
 import { log } from "../logger.js";
-import { claudeCredentialService } from "../profiles/keychain-name.js";
 import { listRegistered } from "../profiles/registry.js";
-import { refreshLineage } from "../credentials/lineage.js";
+import { readStore, refreshLineage, storeOf } from "../credentials/lineage.js";
 import { withCredentialsLock } from "../credentials/locks.js";
-import { parseCredential, readCredential } from "../credentials/keychain.js";
 import { isQuarantined, readRenewState, tokenFingerprint, withoutProfile, writeRenewState } from "./state.js";
 
 /** Refresh anything expiring inside this window; leave the rest alone. */
@@ -53,9 +51,12 @@ export async function runRenewal({
   for (const profile of profiles) {
     // Held across the read, the refresh and the write-back of this one profile,
     // so the router or a usage lookup cannot refresh the same login in between.
+    // `records` is the registry as read above: the refresh decision inside the
+    // lock reads every store again, but not the registry a second time.
     const seen = state;
     const outcome = await withCredentialsLock(
-      () => renewOne(profile, { env, security, fetchImpl, now, horizonMs, force, state: seen, done }),
+      () =>
+        renewOne(profile, { env, security, fetchImpl, now, horizonMs, force, state: seen, done, records: profiles }),
       { env },
     );
     const written = outcome.written ?? [];
@@ -83,18 +84,16 @@ export async function runRenewal({
   return { results, stopped, rotates: finished.rotates };
 }
 
-async function renewOne(profile, { env, security, fetchImpl, now, horizonMs, force, state, done }) {
+async function renewOne(profile, { env, security, fetchImpl, now, horizonMs, force, state, done, records }) {
   if (done.has(profile.name)) return { state_: "in-step" };
-  const service = claudeCredentialService(profile.dir);
-  let raw;
-  try {
-    raw = await readCredential({ service, env, security });
-  } catch (error) {
+  // Read under the lock (lineage.js readStore): this profile's store, both copies.
+  const store = await readStore(storeOf(profile), { env, security });
+  if (store.unreadable) {
     // The Keychain refused: locked, or running somewhere it cannot prompt.
     // Nothing else in this run will fare better, so stop and say so once.
-    return { state_: "keychain-unreadable", detail: error.message, stop: true, reason: error.message };
+    return { state_: "keychain-unreadable", detail: store.unreadable, stop: true, reason: store.unreadable };
   }
-  const blob = parseCredential(raw);
+  const { blob } = store;
   if (!blob) return { state_: "no-login" };
 
   const fingerprint = tokenFingerprint(blob.claudeAiOauth.refreshToken);
@@ -107,8 +106,17 @@ async function renewOne(profile, { env, security, fetchImpl, now, horizonMs, for
 
   // One entry point for minting a token: it decides whether this lineage is
   // ours to refresh at all, and writes the answer into every store that held
-  // the old one. We are already inside the credentials lock.
-  const refreshed = await refreshLineage(fingerprint, { env, security, fetchImpl, now, locked: true });
+  // the old one. We are already inside the credentials lock; `known` is the
+  // store just read, so it is not read a second time.
+  const refreshed = await refreshLineage(fingerprint, {
+    env,
+    security,
+    fetchImpl,
+    now,
+    locked: true,
+    records,
+    known: store,
+  });
   if (refreshed.state === "not-ours") return { state_: "in-use", detail: refreshed.detail };
   if (refreshed.state === "dead") {
     const quarantined = {

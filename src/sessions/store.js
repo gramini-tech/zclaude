@@ -36,10 +36,7 @@ export function sessionsDir(env = process.env) {
  *   holds no OAuth credential of its own and is not a refresher
  */
 
-// Extra keys are added to version 1 rather than bumping it. `readSessions`
-// discards any record whose version it does not recognise, so an older zclaude
-// on the same machine would stop reaping new records and leave orphans that
-// make every account look permanently busy.
+// Every record is version 1; `readSessions` discards any other.
 
 /**
  * Write the record for a session that is starting.

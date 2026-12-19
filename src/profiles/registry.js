@@ -4,10 +4,13 @@
 // ZCLAUDE_HOME later cannot silently move a profile and orphan its credentials.
 // A damaged file is reported and treated as empty; it never stops a launch.
 
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
+import { bindingFrom } from "../credentials/identity.js";
 import { zclaudeHome } from "../config.js";
+import { invalidateLaunchTable } from "../launch-table.js";
+import { writeJsonAtomic } from "../store.js";
 import { log } from "../logger.js";
 import { warn } from "../ui/log.js";
 import { canonicalConfigDir, profileConfigDir } from "./paths.js";
@@ -36,7 +39,6 @@ export function registryPath(env = process.env) {
  * @property {"anthropic" | "zai" | "vllm"} provider
  * @property {string} dir canonical CLAUDE_CONFIG_DIR for this profile
  * @property {{config: boolean, history: boolean}} share
- * @property {string} [credentialService] derived at creation, for diagnostics
  * @property {string} [createdAt]
  * @property {string} [label]
  * @property {import("./binding.js").Binding | null} [account] which account this profile is for
@@ -46,22 +48,11 @@ export function registryPath(env = process.env) {
  * @property {"haiku" | "sonnet" | "opus" | "fable"} [equivalent] the Claude class that model stands in for
  */
 
-/**
- * The account a profile is for. Both uuids or nothing: one of them alone
- * cannot tell a company seat from a personal plan on the same address, which
- * is the pair this binding exists to keep apart.
- */
+/** The account a profile is for, with when it was bound; nothing when it names no account. */
 function sanitizeBinding(account) {
-  const accountUuid = typeof account?.accountUuid === "string" ? account.accountUuid : "";
-  const organizationUuid = typeof account?.organizationUuid === "string" ? account.organizationUuid : "";
-  if (!accountUuid || !organizationUuid) return null;
-  return {
-    accountUuid,
-    organizationUuid,
-    email: typeof account.email === "string" ? account.email : null,
-    organization: typeof account.organization === "string" ? account.organization : null,
-    boundAt: typeof account.boundAt === "string" ? account.boundAt : undefined,
-  };
+  const binding = bindingFrom(account);
+  if (!binding) return null;
+  return { ...binding, boundAt: typeof account.boundAt === "string" ? account.boundAt : undefined };
 }
 
 /** A local server's record: a URL, where it is, one model and the class it stands in for. */
@@ -103,7 +94,6 @@ function sanitize(entry, name) {
     provider,
     dir,
     share: { config: share.config !== false, history: share.history !== false },
-    credentialService: typeof entry.credentialService === "string" ? entry.credentialService : undefined,
     createdAt: typeof entry.createdAt === "string" ? entry.createdAt : undefined,
     label: typeof entry.label === "string" ? entry.label : undefined,
     account: sanitizeBinding(entry.account),
@@ -140,11 +130,10 @@ export async function readRegistry(env = process.env) {
 
 async function writeRegistry(registry, env = process.env) {
   const path = registryPath(env);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify({ ...registry, version: REGISTRY_VERSION }, null, 2)}\n`, { mode: 0o600 });
-  await chmod(tmp, 0o600).catch(() => {});
-  await rename(tmp, path);
+  await writeJsonAtomic(path, { ...registry, version: REGISTRY_VERSION });
+  // The launch table (launch-table.js) is built from the registry, so a change
+  // here makes the next `claude` launch rebuild it.
+  await invalidateLaunchTable(env);
   return path;
 }
 
@@ -162,7 +151,7 @@ export async function getRegistered(name, env = process.env) {
 /**
  * Add or replace a profile. The directory defaults to the standard layout but
  * is stored explicitly so it stays put.
- * @param {{name: string, provider: string, share?: {config?: boolean, history?: boolean}, dir?: string, credentialService?: string, label?: string, account?: object | null, url?: string, network?: string, model?: object, equivalent?: string}} entry
+ * @param {{name: string, provider: string, share?: {config?: boolean, history?: boolean}, dir?: string, label?: string, account?: object | null, url?: string, network?: string, model?: object, equivalent?: string}} entry
  */
 export async function putRegistered(entry, env = process.env) {
   const registry = await readRegistry(env);
@@ -183,7 +172,6 @@ export async function putRegistered(entry, env = process.env) {
     provider: PROVIDERS.includes(entry.provider) ? entry.provider : "anthropic",
     dir,
     share: { config: entry.share?.config !== false, history: entry.share?.history !== false },
-    credentialService: entry.credentialService,
     createdAt: registry.profiles[entry.name]?.createdAt ?? new Date().toISOString(),
     label: entry.label,
     // Kept across a re-register: which account a profile is for outlives any

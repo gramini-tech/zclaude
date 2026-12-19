@@ -65,34 +65,51 @@ export function createSelector({
   intervalMs = SNAPSHOT_MS,
   inventoryImpl = inventory,
 } = {}) {
-  /** @type {{accounts: object[], zai: string[], local: object[], at: number}} */
-  let snapshot = { accounts: [], zai: [], local: [], at: 0 };
+  /** @type {{accounts: object[], zai: string[], local: object[], records: Map<string, object>, at: number}} */
+  let snapshot = { accounts: [], zai: [], local: [], records: new Map(), at: 0 };
   /** @type {Map<string, {until: number, why: string}>} */
   const penalties = new Map();
   /** @type {Promise<void> | null} */
   let refreshing = null;
-  /** @type {Map<string, {ok: boolean, at: number, check: Promise<boolean> | null}>} */
+  /** @type {Map<string, {ok: boolean, at: number, check: Promise<boolean> | null, answered: boolean}>} */
   const health = new Map();
 
-  /** Whether an endpoint answered its model list lately, asked at most once per window. */
-  async function endpointUp(entry, now) {
+  /** Ask an endpoint for its model list once; concurrent askers share the one probe. */
+  function probeEndpoint(entry, now) {
     const known = health.get(entry.name);
-    if (known && now - known.at < ENDPOINT_HEALTH_MS) return known.check ?? known.ok;
+    if (known?.check) return known.check;
     const check = (async () => {
+      let ok;
       try {
-        const response = await (fetchImpl ?? fetch)(`${entry.url}/v1/models`, {
+        ({ ok } = await (fetchImpl ?? fetch)(`${entry.url}/v1/models`, {
           signal: AbortSignal.timeout(ENDPOINT_PROBE_TIMEOUT_MS),
-        });
-        return response.ok;
+        }));
       } catch {
-        return false;
+        ok = false;
       }
+      health.set(entry.name, { ok, at: now, check: null, answered: true });
+      if (!ok) log.info("router", "endpoint unreachable; skipping it for now", { endpoint: entry.name });
+      return ok;
     })();
-    health.set(entry.name, { ok: known?.ok ?? false, at: now, check });
-    const ok = await check;
-    health.set(entry.name, { ok, at: now, check: null });
-    if (!ok) log.info("router", "endpoint unreachable; skipping it for now", { endpoint: entry.name });
-    return ok;
+    // `answered` stays false until a first probe returns, so every request that
+    // arrives during that first probe waits on it rather than reading "down".
+    health.set(entry.name, { ok: known?.ok ?? false, at: known?.at ?? now, check, answered: known?.answered ?? false });
+    return check;
+  }
+
+  /**
+   * Whether an endpoint answered its model list lately. Only the first ask
+   * waits on the probe; after that a request is answered from the last result
+   * and a stale one is renewed in the background, so a server that went quiet
+   * never holds a request for the probe's timeout. A server that is up by the
+   * last probe but fails the request is penalised by the handler and passed
+   * over, so the stale answer costs at most that one attempt.
+   */
+  function endpointUp(entry, now) {
+    const known = health.get(entry.name);
+    if (!known?.answered) return probeEndpoint(entry, now);
+    if (now - known.at >= ENDPOINT_HEALTH_MS && !known.check) probeEndpoint(entry, now).catch(() => {});
+    return known.ok;
   }
 
   async function expandEndpoint(entry, { now, excluded, request }) {
@@ -144,6 +161,15 @@ export function createSelector({
     return out;
   }
 
+  /**
+   * A profile's registry record from the snapshot taken with the accounts, so
+   * a request reads no file. A profile registered since that snapshot is read
+   * once from the registry rather than refused.
+   */
+  async function registeredRecord(name) {
+    return snapshot.records.get(name) ?? (await getRegistered(name, env).catch(() => null));
+  }
+
   async function refresh({ now = Date.now(), force = false } = {}) {
     if (!force && now - snapshot.at < intervalMs) return snapshot;
     if (refreshing) {
@@ -160,7 +186,8 @@ export function createSelector({
         // the alternates never reads the registry on the request path.
         const zai = registered.filter((record) => record.provider === "zai").map((record) => record.name);
         const local = registered.filter((record) => record.provider === "vllm");
-        snapshot = { accounts: taken.accounts ?? [], zai, local, at: now };
+        const records = new Map(registered.map((record) => /** @type {[string, object]} */ ([record.name, record])));
+        snapshot = { accounts: taken.accounts ?? [], zai, local, records, at: now };
       } catch (error) {
         // A snapshot that cannot be taken is not a reason to refuse traffic.
         // The last one stands, and a pinned target does not need one at all.
@@ -226,7 +253,7 @@ export function createSelector({
       return [{ ...entry, record: null }];
     }
     if (entry.profile !== "auto") {
-      const record = await getRegistered(entry.profile, env).catch(() => null);
+      const record = await registeredRecord(entry.profile);
       if (!record) {
         // Named rather than skipped in silence: a route pointing at a profile
         // that was removed should say so, once, rather than look like an empty
@@ -242,7 +269,7 @@ export function createSelector({
     for (const { account } of ranked) {
       const skip = penalised(account.name, now) || excluded.has(account.name);
       if (skip) continue;
-      const record = await getRegistered(account.name, env).catch(() => null);
+      const record = await registeredRecord(account.name);
       if (record) out.push({ ...entry, profile: account.name, record });
     }
     return out;
@@ -250,6 +277,8 @@ export function createSelector({
 
   return {
     refresh,
+    /** A profile's registry record, from the snapshot when it holds one. */
+    record: registeredRecord,
     snapshot: () => ({
       ...snapshot,
       accounts: [...snapshot.accounts],

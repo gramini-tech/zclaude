@@ -1,4 +1,4 @@
-// The `zclaude account` command group (its handlers in profile-commands.js), called in process so the error and
+// The `zclaude account` command group (entry profile-commands.js, handlers under profiles/commands/), called in process so the error and
 // cancellation paths are exercised as well as the happy ones. Terminal output
 // is captured rather than printed, and the Z.ai sign-in is injected.
 
@@ -7,7 +7,9 @@ import { chmod, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from "nod
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { cmdProfile, exportLines, forgetAllProfiles, signInProfile } from "../src/profile-commands.js";
+import { cmdProfile, forgetAllProfiles, signInProfile } from "../src/profile-commands.js";
+import { exportLines } from "../src/profiles/commands/shell.js";
+import { claudeCredentialService } from "../src/profiles/keychain-name.js";
 import { getRegistered, listRegistered, putRegistered } from "../src/profiles/registry.js";
 import { loadCredential, readState, saveCredential } from "../src/store.js";
 import { captureOutput, tempHome } from "./helpers.js";
@@ -633,6 +635,39 @@ describe("profile commands", () => {
     assert.deepEqual(result.profiles, ["glm", "work"]);
     assert.deepEqual(result.forgotten, ["glm (Z.ai key)"]);
     assert.equal(await loadCredential({ env, platform: "linux", profile: "glm" }), null);
+  });
+
+  it("on macOS removes each Claude login item and each Z.ai key from the Keychain it is given", async () => {
+    await addWork();
+    await profile(["add", "glm"], { provider: "zai" });
+    const record = await getRegistered("work", env);
+    const asked = [];
+    const held = new Set([claudeCredentialService(record.dir), "zclaude"]);
+    // A Keychain holding one item per service: the first delete finds it, the next does not.
+    const security = async (args) => {
+      const service = args[args.indexOf("-s") + 1];
+      asked.push(service);
+      return { code: held.delete(service) ? 0 : 44, stdout: "", stderr: "" };
+    };
+    const result = await forgetAllProfiles({ ...env, ZCLAUDE_NO_KEYCHAIN: "" }, { platform: "darwin", security });
+    assert.ok(asked.includes(claudeCredentialService(record.dir)), "the work login was asked for by its service");
+    assert.ok(asked.includes("zclaude"), "the Z.ai key too");
+    assert.deepEqual(
+      result.forgotten.toSorted((a, b) => a.localeCompare(b)),
+      ["glm (Z.ai key)", `work (${claudeCredentialService(record.dir)})`],
+    );
+  });
+
+  it("with ZCLAUDE_NO_KEYCHAIN never reaches the Keychain, which belongs to the user and not to HOME", async () => {
+    await addWork();
+    const reached = [];
+    const security = async (args) => {
+      reached.push(args);
+      return { code: 44, stdout: "", stderr: "" };
+    };
+    const result = await forgetAllProfiles(env, { platform: "darwin", security });
+    assert.deepEqual(reached, [], "the Keychain was never asked");
+    assert.deepEqual(result.forgotten, []);
   });
 
   it("warns when a launch has to recreate a directory that was deleted", async () => {

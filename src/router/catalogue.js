@@ -379,14 +379,3 @@ export function resolveModel(selector, catalogue) {
     return { id: wanted, matched: "none", detail: "the provider list could not be read; using the id as written" };
   return { id, matched: "replaced", detail: `"${wanted}" is no longer listed; using ${id}` };
 }
-
-/**
- * The context window for a model, preferring what the provider said.
- *
- * `contextWindowFor` in config.js answers from the pinned table and is kept as
- * the floor. This is the same question asked of the live list first.
- */
-export function windowFor(id, catalogue) {
-  const found = catalogue?.models?.find((model) => model.id === id);
-  return found?.contextWindow ?? contextWindowFor(id);
-}

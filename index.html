@@ -36,6 +36,8 @@
         <nav aria-label="Sections">
           <a href="#install">Install</a>
           <a href="#uses">What it's for</a>
+          <a href="#router">Routing</a>
+          <a href="#sync">Sync</a>
           <a href="#commands">Commands</a>
           <a href="#limits">Limits</a>
           <a href="#faq">FAQ</a>
@@ -188,9 +190,9 @@ personal  anthropic  you@gmail.com · personal
       <section class="wrap demo" id="router" aria-labelledby="router-title">
         <h2 id="router-title">How the routing works</h2>
         <p>
-          A small proxy runs on <code>127.0.0.1</code> for the length of a session. Every request Claude Code sends
-          already says which class of model it wants, so the router reads that, looks it up in a table you control, and
-          sends it to the account or provider named there.
+          One small proxy runs on <code>127.0.0.1</code> for the whole machine, kept running by the operating system.
+          Every request Claude Code sends already says which class of model it wants, so the router reads that, looks it
+          up in a table you control, and sends it to the account or provider named there.
         </p>
         <div class="terminals">
           <div class="terminal" role="img" aria-label="Setting up the route table">
@@ -244,15 +246,35 @@ personal  anthropic  you@gmail.com · personal
         </p>
       </section>
 
+      <section class="wrap usage" id="sync" aria-labelledby="sync-title">
+        <h2 id="sync-title">The same profiles on every machine</h2>
+        <p>
+          Turn on sync and every profile, with its credential, the router's table, your active account and your folder
+          pins, is the same on each of your machines and stays the same as you change any of it on any of them. Sign in
+          with Google once per machine. The first machine sets a recovery passphrase; every other one joins when a
+          machine already syncing approves it, after you compare a six-digit code shown on both screens.
+        </p>
+        <pre class="code"><code>zclaude sync on          # on the first machine: sign in, set a recovery passphrase
+zclaude sync on          # on the next one: it shows a code and waits
+zclaude sync approve     # on a machine already syncing: same code, then allow it</code></pre>
+        <p>
+          Everything is encrypted on your machine before it reaches a private folder in your own Google Drive, under a
+          key that only your machines hold. Gramini runs no server for sync and never receives any of it. Machine names,
+          public keys and join requests sit in that folder unencrypted; they open nothing.
+          <code>zclaude sync off</code> stops it on this machine, <code>--forget</code> also removes its journal and
+          <code>--erase</code> deletes the whole vault. Details: <code>zclaude help sync</code>.
+        </p>
+      </section>
+
       <section class="wrap features" aria-labelledby="features-title">
         <h2 id="features-title">Also in the box</h2>
         <ul class="grid">
           <li>
             <h3>A status bar item for VS Code</h3>
             <p>
-              Shows every account and its usage. "Use here" points that workspace's Claude Code at a profile, and "use
-              default" undoes it; the global login never moves. Installs into VS Code, Insiders, Cursor, Windsurf and
-              VSCodium.
+              Shows every account and its usage, switches the machine's account, and pins this folder to one of them.
+              Sessions already open move at their next turn, with no reload. Installs into VS Code, Insiders, Cursor,
+              Windsurf and VSCodium.
             </p>
           </li>
           <li>
@@ -319,7 +341,17 @@ personal  anthropic  you@gmail.com · personal
               </tr>
               <tr>
                 <td><code>zclaude router on</code></td>
-                <td>Route the sessions you start. <code>router off</code> stops.</td>
+                <td>
+                  Route the sessions you start. <code>router off</code> stops, keeping each session on the account in
+                  use.
+                </td>
+              </tr>
+              <tr>
+                <td><code>zclaude off</code></td>
+                <td>
+                  The kill switch: every new claude on your default login, as if zclaude were not installed.
+                  <code>zclaude on</code> puts it back.
+                </td>
               </tr>
               <tr>
                 <td><code>zclaude router route sonnet glm</code></td>
@@ -335,10 +367,7 @@ personal  anthropic  you@gmail.com · personal
               </tr>
               <tr>
                 <td><code>zclaude auto</code></td>
-                <td>
-                  Launch the Anthropic profile with the most room. <code>zclaude account best</code> says which, and
-                  why.
-                </td>
+                <td>Launch the Anthropic profile with the most room.</td>
               </tr>
               <tr>
                 <td><code>zclaude sessions</code></td>
@@ -351,6 +380,10 @@ personal  anthropic  you@gmail.com · personal
               <tr>
                 <td><code>zclaude account check</code></td>
                 <td>Check every profile and this shell.</td>
+              </tr>
+              <tr>
+                <td><code>zclaude sync on</code></td>
+                <td>Sign in with Google; the first machine sets a recovery passphrase, the rest are approved by it.</td>
               </tr>
               <tr>
                 <td><code>zclaude -- --help</code></td>
@@ -370,10 +403,9 @@ personal  anthropic  you@gmail.com · personal
             are still worth having; the routing is not.
           </li>
           <li>
-            <strong>Routing covers the sessions you start with zclaude.</strong> Plain <code>claude</code>, your editor
-            and anything else on the machine go straight to Anthropic as before. Routing everything would mean writing
-            your Claude Code settings and making a local process something every editor window depends on. That is
-            designed and not built.
+            <strong>Routing covers the sessions started on this machine.</strong> With the claude shims installed that
+            is every new <code>claude</code>, in terminals and editors alike; without them, only the ones started
+            through zclaude. When the router is not answering, a session starts unrouted.
           </li>
           <li>
             <strong>It never logs your prompts.</strong> The router records the class, the account, the model id, the
@@ -412,10 +444,10 @@ personal  anthropic  you@gmail.com · personal
         <details>
           <summary>Will this sign me out of VS Code?</summary>
           <p>
-            No. The extension uses your default login unless you point a workspace at a profile, and zclaude never
-            writes that login: not the Keychain item <code>Claude Code-credentials</code>, not
-            <code>~/.claude.json</code>. "Use here" in the extension sets <code>CLAUDE_CONFIG_DIR</code> for one
-            workspace and "use default" removes it again.
+            No. The VS Code extension uses your default login unless you pick another account or pin the folder to one,
+            and zclaude never writes that login: not the Keychain item <code>Claude Code-credentials</code>, not
+            <code>~/.claude.json</code>. A pin is a folder in <code>zclaude pin</code>'s list; nothing names a profile
+            in a workspace's settings.
           </p>
         </details>
 
@@ -435,9 +467,20 @@ personal  anthropic  you@gmail.com · personal
           <summary>I used the old switch or auto commands. What do I run now?</summary>
           <p>
             For a terminal, <code>zclaude account shell work</code>, or <code>eval "$(zclaude account env work)"</code>.
-            For the editor, "use here" in the VS Code item. For failover in the middle of a session, the router. To
-            start new work on the account with the most room, <code>zclaude auto</code>. The watcher, the leases and
-            <code>auto.json</code> are gone.
+            For the editor, pick the account in the VS Code item or pin the folder. For failover in the middle of a
+            session, the router. To start new work on the account with the most room, <code>zclaude auto</code>. The
+            watcher, the leases and <code>auto.json</code> are gone.
+          </p>
+        </details>
+
+        <details>
+          <summary>What does sync store, and who can read it?</summary>
+          <p>
+            Your profiles, Z.ai keys and Claude accounts' one-year tokens, the router table, the active account and
+            folder pins, encrypted on your machine (AES-256-GCM) and kept in a private folder in your own Google Drive.
+            Only your machines hold the key: each has its own device key, a joining machine receives the vault key
+            sealed to it when you approve the join, and the recovery passphrase you set once opens a wrapped copy.
+            Gramini runs no server for sync and never receives any of it.
           </p>
         </details>
 
@@ -491,10 +534,12 @@ personal  anthropic  you@gmail.com · personal
         <details>
           <summary>Does it change my Claude Code settings?</summary>
           <p>
-            It never writes <code>~/.claude/settings.json</code> or your project's <code>.claude</code> folder. It reads
-            them, to set a new profile up like your normal one and to warn you about an <code>env</code> block that
-            would override a session. It never writes your default login either, and a test hashes the directory before
-            and after a run.
+            Not your project's <code>.claude</code> folder. A profile that shares settings gets a filtered copy of your
+            <code>settings.json</code>, and a change you make inside a profile (<code>/model</code>,
+            <code>/permissions</code>) is folded back into your own file, so settings keep one home. It reads them to
+            set a new profile up like your normal one and to warn you about an <code>env</code> block that would
+            override a session. It never writes your default login, and a test hashes the directory before and after a
+            run.
           </p>
         </details>
 
@@ -524,6 +569,16 @@ personal  anthropic  you@gmail.com · personal
             A Mac or a Linux machine and Claude Code. The curl installer adds Claude Code if it is missing, and Node.js
             only if yours is older than 20.17. Routing to GLM models needs a Z.ai Coding Plan; everything else works
             with Claude accounts alone.
+          </p>
+        </details>
+
+        <details>
+          <summary>How do I take zclaude out of the way without removing it?</summary>
+          <p>
+            <code>zclaude off</code>. Every new claude, in a terminal or an editor, starts on your default login:
+            routing goes off once the sessions on it finish, and the shims, their PATH line and the editor setting are
+            removed. Profiles and their logins stay, and <code>zclaude on</code> puts back the rest. If zclaude itself
+            will not run, <code>touch ~/.zclaude/off</code> does the same for every shim.
           </p>
         </details>
 

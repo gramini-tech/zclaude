@@ -3,8 +3,9 @@
 // One router for the machine (router/daemon.js), which every session started
 // through zclaude talks to: `zclaude <profile>`, a plain `claude` through the
 // shim, every editor panel through the wrapper. Sessions never depend on a
-// router being up: one that is not answering leaves a launch unrouted, and a
-// session moves off a router that was turned off at its next turn boundary.
+// router being up: one that is not answering leaves a launch unrouted. After
+// `router off` it goes on serving the sessions still pointed at it and exits
+// by itself once nothing has for ten minutes.
 //
 // What it does: the main agent stays on each session's own account (sticky)
 // or is spread across all your accounts by the room each has (balanced), and
@@ -21,27 +22,25 @@ import {
   routerConfigPath,
   writeRouterConfig,
 } from "./router/config.js";
-import { ensureRouter, probe, readRouterState, routerUrl, serve, stopRouter } from "./router/service.js";
+import { ensureRouter, probe, readRouterState, routerUrl } from "./router/state.js";
 import { installDaemon } from "./router/daemon.js";
-import { zclaudeHome } from "./config.js";
 import { candidatesFor, validateRouteTable } from "./router/table.js";
 import { readLedgerFile } from "./router/ledger-file.js";
 import { readServing } from "./router/serving.js";
 import { formatSummary, summarise } from "./router/report.js";
 import { EXIT, InterruptedError, usageError } from "./errors.js";
-import { log } from "./logger.js";
+import { log, logsDir } from "./logger.js";
 import { listRegistered } from "./profiles/registry.js";
+import { AUTO_ACCOUNT, DEFAULT_ACCOUNT, readAccounts, setActive } from "./active.js";
+import { readSessions } from "./sessions/store.js";
+import { inventory } from "./accounts/inventory.js";
+import { pick } from "./accounts/rank.js";
 import { describeModel, describeNetwork } from "./profiles/local.js";
 import { info, paint, success, warn } from "./ui/log.js";
 import { confirmChoice } from "./ui/wizard.js";
 
 const grey = (text) => paint(text, "grey", process.stdout);
 const label = (text) => grey(text.padEnd(10));
-
-/** Where the router service writes its output. */
-function logsDirOf(env) {
-  return `${zclaudeHome(env)}/logs`;
-}
 
 /** How a target reads in a chain, short enough to fit several on a line. */
 function describeTarget(target, anthropic = "sticky") {
@@ -157,7 +156,7 @@ async function cmdStatus({ env, options }) {
     process.stdout.write(`${label("serving")}${grey(`recorded at ${routerUrl(state)}, but it is not answering`)}\n`);
   } else {
     process.stdout.write(`${label("serving")}${grey("nothing shared is running")}\n`);
-    info("`zclaude router serve` starts one; a launch without it routes inside its own zclaude.");
+    info("The next launch while routing is on starts it; `zclaude router status` says whether it is answering.");
   }
   process.stdout.write(`${label("table")}${path}${exists ? "" : grey("  (defaults; not written yet)")}\n`);
   for (const warning of warnings) warn(warning);
@@ -271,11 +270,14 @@ async function cmdModels({ env, options, security, fetchImpl }) {
 const IDLE_EXIT_MS = 10 * 60_000;
 
 /**
- * `zclaude router serve`: be the machine's router, which is what the service
- * runs. Once routing is turned off and nothing has been served for a while,
- * it exits cleanly, and the service manager leaves it down until `router on`.
+ * `zclaude router serve`: be the machine's router. The service runs this
+ * (router/daemon.js); it is in no help page and no "One of:" list. Once routing
+ * is turned off and nothing has been served for a while it exits cleanly, and
+ * the service manager leaves a clean exit down until `router on`.
  */
 async function cmdServe({ env, options, security, fetchImpl }) {
+  // The router itself loads only here, so `router status` and the rest stay light.
+  const { serve } = await import("./router/service.js");
   const started = await serve({
     env,
     security,
@@ -297,13 +299,6 @@ async function cmdServe({ env, options, security, fetchImpl }) {
   idle.unref?.();
   await started.until();
   clearInterval(idle);
-  return EXIT.OK;
-}
-
-async function cmdStop({ env }) {
-  const stopped = await stopRouter({ env });
-  if (stopped.stopped) success(`Stopped the router (pid ${stopped.pid}).`);
-  else info(`Nothing stopped: ${stopped.reason}.`);
   return EXIT.OK;
 }
 
@@ -369,24 +364,8 @@ async function cmdOpen({ env, options }) {
 
 // ------------------------------------------------------------------ on / off
 
-/**
- * Turn routing on for launches from this machine.
- *
- * `--session-only` is accepted and is the only mode there is, so a script
- * written today keeps working when a machine-wide mode exists and stops meaning
- * something different the day it arrives.
- */
 export const TERMS_URL = "https://code.claude.com/docs/en/legal-and-compliance";
 
-/**
- * What routing an Anthropic class risks, said before it is turned on.
- *
- * The router is a local proxy: a routed session's requests reach Anthropic
- * through zclaude's process, carrying the access token of whichever profile
- * answers. That is zclaude acting as the client with a subscription login,
- * which Anthropic's terms address directly. Plain `zclaude <profile>` launches
- * the unmodified `claude` with its own login and is not what this is about.
- */
 /**
  * What passthrough routing risks. The session's own login goes to Anthropic
  * unchanged and zclaude never reads it, but it does travel through a process
@@ -450,7 +429,7 @@ async function cmdOn({ env, options, interactive = false }) {
   }
   await acceptRisk({ options, interactive, balanced: anthropic === "balanced" });
   await writeRouterConfig(next, { env });
-  const daemon = await installDaemon({ env, logDir: logsDirOf(env) });
+  const daemon = await installDaemon({ env, logDir: logsDir(env) });
   if (!daemon.installed) warn(`The router service did not start (${daemon.detail ?? daemon.mechanism}).`);
   else if (!(await ensureRouter({ env })))
     warn("The router service is installed but not answering yet; `zclaude router status` checks again.");
@@ -466,52 +445,99 @@ async function cmdOn({ env, options, interactive = false }) {
   return EXIT.OK;
 }
 
+/**
+ * The account `auto` last stood for: the profile the newest recorded session
+ * started on, or, with none, the one auto would choose now.
+ * @returns {Promise<string | null>}
+ */
+async function lastUsedAccount(env, { now = Date.now() } = {}) {
+  const known = new Set(
+    (await listRegistered(env)).filter((one) => one.provider === "anthropic").map((one) => one.name),
+  );
+  known.add(DEFAULT_ACCOUNT);
+  const newest = (await readSessions({ env }))
+    .filter((one) => known.has(one.profile))
+    .toSorted((a, b) => b.startedAt - a.startedAt)[0];
+  if (newest) return newest.profile;
+  const { accounts } = await inventory({ env, now });
+  return pick(accounts ?? [], "opus", { now }).target ?? null;
+}
+
+/**
+ * Routing off: new sessions start unrouted on the account in use. `auto`
+ * chooses per session by the room each account has, which is the router's
+ * kind of decision, so it is settled to the account it last stood for and the
+ * account stays put until someone chooses another. Only the kill switch
+ * (`zclaude off`) goes back to the default login.
+ */
 async function cmdOff({ env }) {
   const { config } = await loadRouterConfig({ env });
   await writeRouterConfig({ ...config, enabled: false }, { env });
+  let on = (await readAccounts(env)).active;
+  if (on === AUTO_ACCOUNT) {
+    const last = await lastUsedAccount(env).catch((error) => {
+      log.warn("router", "no last account for auto", { error });
+      return null;
+    });
+    if (last) {
+      await setActive(last, env);
+      on = last;
+    }
+  }
   success(
-    "Routing is off. New sessions go straight to Anthropic; open editor sessions move over at their next turn boundary.",
+    `Routing is off. New sessions start on ${on} without the router; open editor sessions move over at their next turn boundary.`,
   );
-  const state = await readRouterState(env);
-  if (state) info("A shared router is still serving; `zclaude router stop` ends it.");
+  if (await readRouterState(env))
+    info(
+      "The router goes on serving sessions still pointed at it, and stops by itself ten minutes after the last one.",
+    );
   return EXIT.OK;
 }
 
 // -------------------------------------------------------------------- config
 
+/**
+ * `router config [--init]`: the route table and the file it lives in. --init
+ * writes the defaults to that file and leaves a file already there alone.
+ */
 async function cmdConfig({ env, args, options }) {
-  const [action = "show"] = args;
-  if (action === "path") {
-    process.stdout.write(`${routerConfigPath(env)}\n`);
-    return EXIT.OK;
-  }
-  if (action === "init") {
+  if (args.length > 0)
+    throw usageError(
+      "`zclaude router config` takes no subcommand.",
+      "It prints the route table; --init writes it to its file.",
+    );
+  if (options.init) {
     const written = await initRouterConfig({ env, force: Boolean(options.force) });
     if (written.written) success(`Wrote ${written.path}.`);
     else info(`${written.path} was left alone: ${written.reason}.`);
     return EXIT.OK;
   }
-  if (action !== "show")
-    throw usageError(`\`zclaude router config ${action}\` is not a command.`, "One of: show, init, path.");
   const loaded = await loadRouterConfig({ env });
-  process.stdout.write(`${JSON.stringify(options.json ? loaded : loaded.config, null, 2)}\n`);
+  // With --json the whole answer, which carries the path and any warning; the
+  // table alone otherwise, on the line after where it lives.
+  if (options.json) process.stdout.write(`${JSON.stringify(loaded, null, 2)}\n`);
+  else
+    process.stdout.write(
+      `${routerConfigPath(env)}${loaded.exists ? "" : grey("  (defaults; not written yet)")}\n${JSON.stringify(loaded.config, null, 2)}\n`,
+    );
   return EXIT.OK;
 }
 
+// `serve` is what the router service runs (router/daemon.js). It works and is
+// in no help page, README or "One of:" list, like `sync watch` and `self renew`.
 const SUBCOMMANDS = {
   status: cmdStatus,
   on: cmdOn,
   off: cmdOff,
-  routes: cmdStatus,
   route: cmdRoute,
   models: cmdModels,
   serve: cmdServe,
-  stop: cmdStop,
   log: cmdLog,
   open: cmdOpen,
   config: cmdConfig,
 };
-export const ROUTER_SUBCOMMANDS = Object.freeze(Object.keys(SUBCOMMANDS));
+/** The subcommands a person is offered, which the help and the README document. */
+export const ROUTER_SUBCOMMANDS = Object.freeze(Object.keys(SUBCOMMANDS).filter((sub) => sub !== "serve"));
 
 /**
  * @param {{options: object, env: NodeJS.ProcessEnv}} context

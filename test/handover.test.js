@@ -348,6 +348,9 @@ describe("exec --wrapper, end to end", () => {
       PATH: `/usr/bin:/bin:${join(process.execPath, "..")}`,
       HOME: home.dir,
       ZCLAUDE_HOME: join(home.dir, ".zclaude"),
+      // Every command but help, version and self refuses while `claude` is not
+      // to be found, so the fake one is named.
+      ZCLAUDE_CLAUDE_BIN: claude,
       ZCLAUDE_NO_KEYCHAIN: "1",
       ZCLAUDE_NO_UPDATE_CHECK: "1",
       ZCLAUDE_LOG: "off",

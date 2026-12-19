@@ -12,7 +12,7 @@ import {
   registryPath,
   removeRegistered,
 } from "../src/profiles/registry.js";
-import { accountLabel, credentialLocation, probeProfile, readIdentity } from "../src/profiles/probe.js";
+import { accountLabel, probeProfile, readIdentity } from "../src/profiles/probe.js";
 import { isolatedEnv, tempHome } from "./helpers.js";
 
 describe("profile registry", () => {
@@ -128,21 +128,50 @@ describe("profile probe", () => {
       seat: "team_tier_1",
       accountUuid: "uuid-1",
       organizationUuid: "org-1",
+      tier: null,
+      organizationTier: null,
     });
     await writeFile(join(dir, ".claude.json"), "{broken");
     assert.equal(await readIdentity(dir), null);
   });
 
-  it("finds the credential in the keychain, in a file, or not at all", async () => {
+  it("finds the credential in the keychain, in a file, or not at all, with one read", async () => {
     const dir = join(home.dir, "cred-home");
     await mkdir(dir, { recursive: true });
-    assert.equal(await credentialLocation(dir, { platform: "darwin", security: fakeSecurity(0) }), "keychain");
-    assert.equal(await credentialLocation(dir, { platform: "darwin", security: fakeSecurity(44) }), "none");
-    assert.equal(await credentialLocation(dir, { platform: "linux", security: fakeSecurity(44) }), "none");
-    await writeFile(join(dir, ".credentials.json"), "{}");
-    assert.equal(await credentialLocation(dir, { platform: "linux", security: fakeSecurity(44) }), "file");
+    const keychain = async () => ({
+      code: 0,
+      stdout: `${JSON.stringify({ claudeAiOauth: { accessToken: "a-token" } })}\n`,
+      stderr: "",
+    });
+    let reads = 0;
+    const counting = async () => {
+      reads += 1;
+      return keychain();
+    };
+    const probe = await probeProfile({ name: "a", dir }, { platform: "darwin", security: counting });
+    assert.equal(probe.credential, "keychain");
+    assert.equal(probe.signedIn, true);
     assert.equal(
-      await credentialLocation(dir, { platform: "darwin", security: fakeSecurity(44) }),
+      probe.secret,
+      JSON.stringify({ claudeAiOauth: { accessToken: "a-token" } }),
+      "the token comes back with the answer",
+    );
+    assert.equal(reads, 1, "one read answers signed-in, location and token");
+    assert.equal(
+      (await probeProfile({ name: "b", dir }, { platform: "darwin", security: fakeSecurity(44) })).credential,
+      "none",
+    );
+    assert.equal(
+      (await probeProfile({ name: "c", dir }, { platform: "linux", security: fakeSecurity(44) })).credential,
+      "none",
+    );
+    await writeFile(join(dir, ".credentials.json"), "{}");
+    assert.equal(
+      (await probeProfile({ name: "d", dir }, { platform: "linux", security: fakeSecurity(44) })).credential,
+      "file",
+    );
+    assert.equal(
+      (await probeProfile({ name: "e", dir }, { platform: "darwin", security: fakeSecurity(44) })).credential,
       "file",
       "macOS falls back to a plaintext file when the keychain has nothing",
     );
@@ -157,11 +186,13 @@ describe("profile probe", () => {
     assert.match(probe.service, /^Claude Code-credentials-[0-9a-f]{8}$/u);
   });
 
-  it("reports signed in when a credential exists", async () => {
-    const dir = join(home.dir, "signedin-home");
+  it("reports signed out when the keychain has nothing to give", async () => {
+    const dir = join(home.dir, "signedout-home");
     await mkdir(dir, { recursive: true });
-    const probe = await probeProfile({ name: "y", dir }, { platform: "darwin", security: fakeSecurity(0) });
-    assert.equal(probe.signedIn, true);
+    const empty = async () => ({ code: 0, stdout: "", stderr: "" });
+    const probe = await probeProfile({ name: "y", dir }, { platform: "darwin", security: empty });
+    assert.equal(probe.signedIn, false);
+    assert.equal(probe.secret, null);
   });
 });
 

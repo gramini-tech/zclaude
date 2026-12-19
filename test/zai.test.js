@@ -78,7 +78,7 @@ describe("quota", () => {
     assert.equal(quota.level, "pro");
     assert.equal(quota.limits.length, 3);
     const line = formatQuota(quota);
-    assert.match(line, /^Z\.ai GLM Coding Plan \(pro\) · 5h tokens 12% · time 100% \(resets in \d+d\)$/u);
+    assert.match(line, /^Z\.ai GLM Coding Plan \(pro\) · 5h tokens 12% · time 100% \(resets in \d+d[ \dh]*\)$/u);
     assert.equal(quotaExhausted(quota), true);
   });
   it("formats the coding-plan credit windows the way Z.ai reports them", () => {

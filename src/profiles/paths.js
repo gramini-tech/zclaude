@@ -54,11 +54,14 @@ export const OWN_COMMANDS = Object.freeze([
   "usage",
   "sessions",
   "router",
+  "sync",
   "setup",
   "self",
   "help",
   "exec",
   "api",
+  "off",
+  "on",
 ]);
 
 /**

@@ -6,8 +6,8 @@
 // console). Both are filterable through the environment or CLI flags; see
 // configureLogger().
 
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, write, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { flag, VERSION, zclaudeHome } from "./config.js";
 import { redact } from "./redact.js";
@@ -37,6 +37,15 @@ const CATEGORIES = Object.freeze([
   "router",
 ]);
 const DEFAULT_KEEP = 30;
+/**
+ * A run log this young is kept whatever the count: an incident is read from
+ * the hour it happened, and a burst of runs (an editor starting sessions, a
+ * test pass) once pushed the minutes before a router outage out of a count of
+ * thirty within minutes (19 Dec 2026). MAX_RUN_LOGS bounds the directory when
+ * something runs zclaude in a loop; a run log is a few KB.
+ */
+const RECENT_MS = 24 * 60 * 60 * 1000;
+const MAX_RUN_LOGS = 1000;
 const DEFAULT_LEVEL = "debug";
 
 const state = {
@@ -45,6 +54,12 @@ const state = {
   include: null,
   exclude: new Set(),
   file: null,
+  /** The run log, opened once: one open per run rather than one per line. */
+  fd: null,
+  /** Lines waiting for the next write, and the batch the kernel is writing now. */
+  pending: [],
+  writing: null,
+  exitHooked: false,
   started: Date.now(),
   failed: false,
   seq: 0,
@@ -100,8 +115,22 @@ export function listLogs(env = process.env) {
   }
 }
 
-function prune(env, keep) {
-  const stale = listLogs(env).slice(Math.max(keep - 1, 0));
+/** When a run log's name says it started, as local time (stamp), or 0 for a name that does not parse. */
+function startedAt(path) {
+  const match = /zclaude-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-/u.exec(path);
+  if (!match) return 0;
+  const [, year, month, day, hour, minute, second] = match.map(Number);
+  return new Date(year, month - 1, day, hour, minute, second).getTime();
+}
+
+/**
+ * Keep the newest `keep` run logs (this run's among them: it is open by the
+ * time this runs) and every one from the last RECENT_MS, up to MAX_RUN_LOGS.
+ */
+function prune(env, keep, now = Date.now()) {
+  const stale = listLogs(env).filter(
+    (path, index) => index >= Math.max(keep, 1) && (index >= MAX_RUN_LOGS || now - startedAt(path) >= RECENT_MS),
+  );
   for (const path of stale) {
     try {
       unlinkSync(path);
@@ -144,14 +173,116 @@ function applyFilters({ env, level, categories }) {
   state.seq = 0;
 }
 
-/** Pick the file for this run; creates the directory and prunes old runs. */
+/**
+ * Pick the file for this run. Old runs are pruned on the next turn of the event
+ * loop, so the directory listing and the deletes never sit in front of the
+ * command this run is for. The file is opened by its first line (`fdFor`).
+ */
 function openRunFile({ env, file, envTarget }) {
   const explicit = file || (envTarget.toLowerCase() === "off" ? "" : envTarget);
   if (explicit) return explicit;
   const keep = Number(env.ZCLAUDE_LOG_KEEP) > 0 ? Math.floor(Number(env.ZCLAUDE_LOG_KEEP)) : DEFAULT_KEEP;
-  mkdirSync(logsDir(env), { recursive: true, mode: 0o700 });
-  prune(env, keep);
+  setImmediate(() => prune(env, keep));
   return join(logsDir(env), `zclaude-${stamp(new Date())}-${process.pid}.log`);
+}
+
+/**
+ * The run log's descriptor, opened by the first line written: one open a run,
+ * and none for a run that logs nothing. Its directory is made only when the
+ * open finds it missing.
+ */
+function fdFor() {
+  if (state.fd !== null) return state.fd;
+  const path = /** @type {string} */ (state.file);
+  try {
+    state.fd = openSync(path, "a", 0o600);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== "ENOENT") throw error;
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    state.fd = openSync(path, "a", 0o600);
+  }
+  return state.fd;
+}
+
+/**
+ * Write what is waiting, off the event loop: one write per batch, never one per
+ * line, and never a synchronous call on a path a request or a launch waits on.
+ * The router logs through here, so a blocking write would stall every request
+ * in flight behind it.
+ */
+function drain() {
+  if (state.writing !== null || state.pending.length === 0 || state.file === null) return;
+  let fd;
+  try {
+    fd = fdFor();
+  } catch (error) {
+    disable(error);
+    return;
+  }
+  const batch = state.pending.join("");
+  state.pending = [];
+  state.writing = batch;
+  write(fd, batch, null, "utf8", (error) => {
+    // A file closed or flushed meanwhile has taken this batch over already.
+    if (state.fd !== fd || state.writing !== batch) return;
+    state.writing = null;
+    if (error) {
+      disable(error);
+      return;
+    }
+    drain();
+    if (state.writing === null) for (const resolve of settled.splice(0)) resolve();
+  });
+}
+
+/** @type {Array<(value?: unknown) => void>} */
+const settled = [];
+
+/** Resolves once every line logged so far is on disk. */
+export function logSettled() {
+  if (state.writing === null && state.pending.length === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    settled.push(resolve);
+  });
+}
+
+/**
+ * Everything not yet on disk, written now. The process is ending (`exit`
+ * handlers cannot wait), or a reader in this process wants the file whole. A
+ * batch still in the kernel's hands is written again rather than risked: a
+ * repeated line carries the same `seq`, a lost one is gone.
+ */
+export function flushLog() {
+  if (state.file === null) return;
+  const rest = (state.writing ?? "") + state.pending.join("");
+  state.pending = [];
+  state.writing = null;
+  try {
+    if (rest) writeSync(fdFor(), rest);
+  } catch (error) {
+    disable(error);
+  }
+  for (const resolve of settled.splice(0)) resolve();
+}
+
+function disable(error) {
+  state.enabled = false;
+  state.pending = [];
+  if (state.failed) return;
+  state.failed = true;
+  process.stderr.write(`zclaude: run log disabled (${error.message})\n`);
+}
+
+function closeRunFile() {
+  flushLog();
+  state.file = null;
+  if (state.fd === null) return;
+  try {
+    closeSync(state.fd);
+  } catch {
+    // already closed
+  }
+  state.fd = null;
 }
 
 /**
@@ -162,6 +293,7 @@ export function configureLogger({ env = process.env, level, file, disabled, cate
   const envTarget = typeof env.ZCLAUDE_LOG === "string" ? env.ZCLAUDE_LOG.trim() : "";
   const off = disabled || flag(env, "ZCLAUDE_NO_LOG") || envTarget.toLowerCase() === "off";
   applyFilters({ env, level, categories });
+  closeRunFile();
   if (off || state.level < 0) {
     state.enabled = false;
     state.file = null;
@@ -169,6 +301,10 @@ export function configureLogger({ env = process.env, level, file, disabled, cate
   }
   try {
     state.file = openRunFile({ env, file, envTarget });
+    if (!state.exitHooked) {
+      state.exitHooked = true;
+      process.on("exit", flushLog);
+    }
     state.enabled = true;
   } catch (error) {
     state.enabled = false;
@@ -220,15 +356,8 @@ function emit(level, category, message, fields) {
     msg: String(message),
     ...(fields && sanitize(fields)),
   };
-  try {
-    appendFileSync(state.file, `${redact(JSON.stringify(entry))}\n`, { mode: 0o600 });
-  } catch (error) {
-    state.enabled = false;
-    if (!state.failed) {
-      state.failed = true;
-      process.stderr.write(`zclaude: run log disabled (${error.message})\n`);
-    }
-  }
+  state.pending.push(`${redact(JSON.stringify(entry))}\n`);
+  drain();
 }
 
 export const log = Object.freeze({

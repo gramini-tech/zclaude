@@ -7,10 +7,11 @@
 // clears the quarantine by itself.
 
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { zclaudeHome } from "../config.js";
+import { writeJsonAtomic } from "../store.js";
 
 function renewStatePath(env = process.env) {
   return join(zclaudeHome(env), "renew.json");
@@ -37,12 +38,7 @@ export async function readRenewState(env = process.env) {
 }
 
 export async function writeRenewState(state, env = process.env) {
-  const path = renewStatePath(env);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await chmod(tmp, 0o600).catch(() => {});
-  await rename(tmp, path);
+  await writeJsonAtomic(renewStatePath(env), state);
   return state;
 }
 

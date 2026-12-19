@@ -12,7 +12,23 @@
 // HTTP 200 and an error envelope, and that has to be classified before anything
 // is committed to the client.
 
+import { Agent, fetch as undiciFetch } from "undici";
+
 import { log } from "../logger.js";
+
+/**
+ * How long an idle upstream connection stays open. A session's requests come
+ * seconds apart (a turn, then tool calls), and Node's fetch closes an idle
+ * connection after 4 s, so most requests paid a new TCP and TLS handshake: about
+ * 40 ms to api.anthropic.com, ten times the router's own work per request
+ * (measured, tmp/audit/report-router.md). Two minutes covers the gaps of a
+ * working session; the cap bounds how long one connection is reused.
+ */
+const KEEP_ALIVE_MS = 120_000;
+const pool = new Agent({ keepAliveTimeout: KEEP_ALIVE_MS, keepAliveMaxTimeout: 10 * 60_000 });
+
+/** fetch through the router's own connection pool. */
+const pooledFetch = (url, init) => undiciFetch(url, { ...init, dispatcher: pool });
 
 /**
  * @typedef {object} Upstream
@@ -43,7 +59,7 @@ export async function forward({
   body = null,
   signal,
   timeoutMs = 600_000,
-  fetchImpl = fetch,
+  fetchImpl = pooledFetch,
 }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error("the upstream took too long")), timeoutMs);

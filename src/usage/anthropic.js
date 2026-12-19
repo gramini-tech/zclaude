@@ -15,7 +15,7 @@
 
 import { request } from "../http.js";
 import { log } from "../logger.js";
-import { registerSecret } from "../redact.js";
+import { forgetSecret, registerSecret } from "../redact.js";
 import { resetTime } from "./when.js";
 
 export const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
@@ -185,6 +185,11 @@ export async function refreshCredential(blob, { fetchImpl, signal, timeoutMs = 1
   if (typeof payload.access_token !== "string")
     return { state: "transient", detail: "no access token in the response" };
   const rotated = typeof payload.refresh_token === "string" && payload.refresh_token !== refreshToken;
+  // The server retired the old refresh token with this answer, so it can no
+  // longer be used and is no longer worth redacting: a long-lived router's set
+  // would otherwise grow with every renewal. The new one is registered by
+  // applyGrant.
+  if (rotated) forgetSecret(refreshToken);
   const next = applyGrant(oauth, payload, { now, rotated });
   log.info("usage", "token refreshed", { rotated, expiresInS: Number(payload.expires_in) || null });
   return { state: "ok", blob: { ...blob, claudeAiOauth: next }, rotated };

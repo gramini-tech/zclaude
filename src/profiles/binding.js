@@ -13,7 +13,7 @@
 // So a profile records which account it is for, by both uuids, the first time
 // it is signed in. After that the binding is the profile's identity and a
 // sign-in that lands somewhere else is undone rather than accepted. The
-// alternative is a tool whose whole promise — this name is this plan — holds
+// alternative is a tool whose whole promise (this name is this plan) holds
 // only until somebody misreads a browser dialog.
 //
 // Rolling back is honest only when the old login can actually be put back, so
@@ -23,11 +23,11 @@
 
 import { readFile, rm, writeFile } from "node:fs/promises";
 
+import { bindingFrom, configFileIn, readIdentityBlock, writeIdentityBlock } from "../credentials/identity.js";
 import { log } from "../logger.js";
-import { readCredential, removeCredential, writeCredential } from "../credentials/keychain.js";
-import { configFileIn, readIdentityBlock, writeIdentityBlock } from "../credentials/identity.js";
+import { removeCredential, writeCredential } from "../credentials/keychain.js";
 import { claudeCredentialService, credentialFilePath } from "./keychain-name.js";
-import { accountLabel, credentialLocation } from "./probe.js";
+import { accountLabel, readLogin } from "./probe.js";
 
 /**
  * @typedef {object} Binding
@@ -37,26 +37,6 @@ import { accountLabel, credentialLocation } from "./probe.js";
  * @property {string | null} organization
  * @property {string} [boundAt]
  */
-
-/**
- * The binding an identity block implies, or null when it cannot name an
- * account. Both uuids are required: one of them alone is the case this exists
- * to catch, because two accounts on one address share the account uuid and
- * differ only by organisation.
- * @param {{accountUuid?: string | null, organizationUuid?: string | null, email?: string | null, organization?: string | null} | null} identity
- * @returns {Binding | null}
- */
-export function bindingFrom(identity) {
-  const accountUuid = typeof identity?.accountUuid === "string" ? identity.accountUuid : "";
-  const organizationUuid = typeof identity?.organizationUuid === "string" ? identity.organizationUuid : "";
-  if (!accountUuid || !organizationUuid) return null;
-  return {
-    accountUuid,
-    organizationUuid,
-    email: identity?.email ?? null,
-    organization: identity?.organization ?? null,
-  };
-}
 
 /** Whether two bindings name one account. Uuids only; the labels are decoration. */
 export function sameBinding(a, b) {
@@ -116,37 +96,26 @@ export function boundElsewhere(others, binding) {
  *
  * Where that login lives decides what has to be read. A machine with no
  * Keychain keeps it in a plaintext file beside the config directory, and
- * failing to run `security` there is not a loss of anything — there was never
+ * failing to run `security` there is not a loss of anything: there was never
  * a Keychain item to lose. Judging restorability by the Keychain alone made
  * every rollback on Linux decline a rollback it could have done.
  * @param {{name: string, dir: string}} record
  * @param {{env?: NodeJS.ProcessEnv, security?: import("../credentials/keychain.js").SecurityRunner, platform?: NodeJS.Platform}} [options]
  */
 export async function snapshotLogin(record, { env = process.env, security, platform = process.platform } = {}) {
-  const service = claudeCredentialService(record.dir);
   const file = credentialFilePath(record.dir);
   // "unknown" is the only answer that means a rollback cannot be promised: a
   // Keychain that refused looks exactly like an item that is not there.
-  const where = await credentialLocation(record.dir, { platform, ...(security && { security }) });
-  let credential = null;
-  let restorable = where !== "unknown";
-  if (where === "keychain") {
-    try {
-      credential = await readCredential({ service, env, security });
-    } catch (error) {
-      log.debug("profile", "no rollback available for this sign-in", { name: record.name, error });
-      restorable = false;
-    }
-  }
+  const login = await readLogin(record.dir, { platform, env, ...(security && { security }) });
   return {
-    service,
+    service: claudeCredentialService(record.dir),
     file,
-    where,
+    where: login.where,
     hasKeychain: platform === "darwin",
-    credential,
+    credential: login.where === "keychain" ? login.secret : null,
     fileText: await readFile(file, "utf8").catch(() => null),
     identity: await readIdentityBlock(configFileIn(record.dir)),
-    restorable,
+    restorable: login.where !== "unknown",
   };
 }
 

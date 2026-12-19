@@ -8,7 +8,7 @@ import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/pr
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 
-import { describeShare, parseShare } from "../src/profile-commands.js";
+import { describeShare, parseShare } from "../src/profiles/commands/shared.js";
 import { createProfile, defaultConfigDir, deleteProfile, prepareLaunch } from "../src/profiles/launch.js";
 import { getRegistered } from "../src/profiles/registry.js";
 import { HISTORY_DIRS, SHARED_DIRS } from "../src/profiles/share.js";
@@ -117,7 +117,7 @@ describe("profile lifecycle", () => {
       const base = await readFile(join(dirname(record.dir), "settings.base.json"), "utf8");
       assert.deepEqual(JSON.parse(base), shared);
       assert.deepEqual(prepared.detached, []);
-      assert.deepEqual([prepared.folded, prepared.preserved, prepared.settingsError], [[], null, null]);
+      assert.deepEqual([prepared.folded, prepared.settingsError], [[], null]);
       assert.equal("removedSettings" in prepared, false);
     } finally {
       await home.cleanup();

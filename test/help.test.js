@@ -17,6 +17,7 @@ const JOURNEYS = Object.freeze({
   account: "Manage accounts",
   usage: "See usage and what is running",
   router: "Route requests across accounts and models",
+  sync: "Sync your profiles to your other machines",
   setup: "Connect zclaude to this machine",
   self: "zclaude itself",
 });
@@ -37,6 +38,15 @@ const GROUP_WORDS = {
   setup: await listed(() => cmdSetupGroup({ options: { args: ["frobnicate"] }, env })),
   self: await listed(() => cmdSelfGroup({ options: { args: [] }, env }, {})),
 };
+
+/**
+ * Verbs that work and are offered to nobody: what a service or a script runs.
+ * `account best` is `api best`'s command, for the editor; the rest are run by
+ * the services. Each is kept out of the help, and the tests below leave it out
+ * of the words a help page has to show.
+ */
+const HIDDEN = Object.freeze({ account: ["best"], router: ["serve"], self: ["renew"], sync: ["watch"] });
+const shown = (group) => GROUP_WORDS[group].filter((word) => !(HIDDEN[group] ?? []).includes(word));
 
 /** The flag names of `VALUE_FLAGS` and `BOOL_FLAGS` in cli.js; neither is exported. */
 async function parserFlags() {
@@ -75,7 +85,7 @@ describe("the help overview", () => {
   });
 
   it("lists every account subcommand and every setup part in its lines", () => {
-    for (const word of GROUP_WORDS.account) assert.match(overview, new RegExp(`\\b${word}\\b`, "u"), word);
+    for (const word of shown("account")) assert.match(overview, new RegExp(`\\b${word}\\b`, "u"), word);
     for (const word of GROUP_WORDS.setup) assert.match(overview, new RegExp(`\\b${word}\\b`, "u"), word);
   });
 });
@@ -102,9 +112,17 @@ describe("the help pages", () => {
     const expect = {
       start: [/zclaude auto/u, /zclaude claude/u, /--account <name>/u, /--model <id>/u],
       switch: [/zclaude use <account>/u, /zclaude use auto/u, /zclaude pin <account>/u, /pin --clear/u],
-      account: GROUP_WORDS.account.map((word) => new RegExp(`zclaude account ${word}\\b`, "u")),
+      account: shown("account").map((word) => new RegExp(`zclaude account ${word}\\b`, "u")),
       usage: [/zclaude usage/u, /zclaude sessions/u],
-      router: [/router on/u, /router off/u, /router status/u, /--balanced/u, /router log/u],
+      router: [
+        /router on/u,
+        /router off/u,
+        /router status/u,
+        /--balanced/u,
+        /router log/u,
+        /router config \[--init\]/u,
+      ],
+      sync: [/zclaude sync on/u, /zclaude sync approve/u, /zclaude sync status/u, /zclaude sync off/u],
       setup: [...GROUP_WORDS.setup.map((word) => new RegExp(`zclaude setup ${word}\\b`, "u")), /--remove/u],
       self: [/self info/u, /self log/u, /self update/u, /self uninstall/u, /self install/u],
     };
@@ -171,6 +189,7 @@ describe("the help against the parser", () => {
       if (!second || second.startsWith("<") || !Object.hasOwn(GROUP_WORDS, first)) continue;
       for (const word of second.replaceAll(/[[\]]/gu, "").split("|")) {
         assert.ok(GROUP_WORDS[first].includes(word), `"${phrase}": ${word} is not a ${first} subcommand`);
+        assert.ok(!(HIDDEN[first] ?? []).includes(word), `"${phrase}": ${word} is deliberately unlisted`);
       }
     }
   });
@@ -197,7 +216,16 @@ describe("the help against the parser", () => {
     for (const topic of TOPICS) for (const pattern of gone) assert.doesNotMatch(helpText(topic), pattern, topic);
   });
 
-  it("keeps the hidden `self renew` out of the help", () => {
-    assert.doesNotMatch(ALL_HELP, /self renew/u);
+  it("keeps the verbs nobody is meant to type out of the help", () => {
+    const patterns = [
+      /account best/u,
+      /router serve/u,
+      /router stop/u,
+      /router routes/u,
+      /sync watch/u,
+      /self renew/u,
+      /--customize/u,
+    ];
+    for (const pattern of patterns) assert.doesNotMatch(ALL_HELP, pattern, `${pattern} is in the help`);
   });
 });

@@ -22,14 +22,14 @@
 // Everything a request does lives in handler.js. This file accepts, checks,
 // dispatches, and gets out of the way.
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 
 import { log } from "../logger.js";
-import { registerSecret } from "../redact.js";
 import { HOST, ROUTE_CLASSES } from "./config.js";
 import { errorBody } from "./hold.js";
 import { handleMessages } from "./handler.js";
+import { mintToken } from "./state.js";
+import { ROUTER_TOKEN_HEADER, tokenMatches } from "./inject.js";
 
 /** SSE is long-lived; a short keep-alive would cut idle connections needlessly. */
 const KEEP_ALIVE_MS = 65_000;
@@ -45,24 +45,7 @@ export function passthroughOnly(config) {
   return { ...config, anthropic: "sticky", targets: { session: { kind: "session" } }, routes };
 }
 
-/** A token that means "zclaude launched this", and nothing else. */
-export function mintToken() {
-  const token = `zcr_${randomBytes(32).toString("base64url")}`;
-  registerSecret(token);
-  return token;
-}
-
-/** Constant-time, and length-safe: a mismatch must not be a length oracle. */
-export function tokenMatches(given, expected) {
-  if (typeof given !== "string" || typeof expected !== "string") return false;
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
-
 /** The header a session proves itself with, sent through ANTHROPIC_CUSTOM_HEADERS. */
-export const ROUTER_TOKEN_HEADER = "x-zclaude-token";
 
 /**
  * The router token a request carries. It travels in a header of its own

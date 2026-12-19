@@ -16,19 +16,16 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { parseCookies } from "../src/router/control.js";
+import { applyConfig, serve, throttledObserver } from "../src/router/service.js";
 import {
   ensureRouter,
-  throttledObserver,
   probe,
   readRouterState,
-  applyConfig,
   routerDir,
   routerStatePath,
   routerToken,
   routerUrl,
-  serve,
-  stopRouter,
-} from "../src/router/service.js";
+} from "../src/router/state.js";
 import { DEFAULT_ROUTER_CONFIG, writeRouterConfig } from "../src/router/config.js";
 import { readLedgerFile } from "../src/router/ledger-file.js";
 import { putRegistered } from "../src/profiles/registry.js";
@@ -88,12 +85,6 @@ describe("a shared router", () => {
       await running.close();
     }
     assert.equal(await readRouterState(env), null);
-  });
-
-  it("reports nothing to stop when nothing is running", async () => {
-    const stopped = await stopRouter({ env });
-    assert.equal(stopped.stopped, false);
-    assert.match(stopped.reason, /nothing is running/u);
   });
 
   it("refuses a port that something else already holds, rather than moving", async () => {
@@ -432,18 +423,6 @@ describe("the admission token", () => {
       const two = await routerToken({ ...env, ZCLAUDE_HOME: join(env.HOME, "other") });
       assert.notEqual(one, two);
       assert.equal(await readFile(join(env.HOME, "other", "router", "token"), "utf8"), `${two}\n`);
-    } finally {
-      await cleanup();
-    }
-  });
-
-  it("is adopted from a router zclaude 0.4.0 left running, so a token its sessions hold still admits them", async () => {
-    const { env, cleanup } = await ownHome();
-    try {
-      const held = `zcr_${"adopted".repeat(4)}`;
-      await recordRunning(env, held);
-      assert.equal(await routerToken(env), held);
-      assert.equal(await readFile(tokenFile(env), "utf8"), `${held}\n`, "and kept on disk for the next start");
     } finally {
       await cleanup();
     }

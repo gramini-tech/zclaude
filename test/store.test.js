@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -100,7 +100,11 @@ describe("keychain wrapper", () => {
         return { code: 0, stdout: "", stderr: "" };
       }
       if (args[0] === "-i") {
-        store.set(stdinText.match(/-a "([^"]+)"/u)[1], stdinText.match(/-w "([^"]+)"/u)[1]);
+        // Written as hex (credentials/keychain.js), the same as a Claude Code item.
+        store.set(
+          stdinText.match(/-a "([^"]+)"/u)[1],
+          Buffer.from(stdinText.match(/-X ([\da-f]+)/u)[1], "hex").toString("utf8"),
+        );
         store.commands = [...(store.commands ?? []), stdinText];
         return { code: 0, stdout: "", stderr: "" };
       }
@@ -122,10 +126,12 @@ describe("keychain wrapper", () => {
       assert.equal(location, "keychain");
       assert.match(
         store.commands.at(-1),
-        /add-generic-password -a "zai:glm" -s "zclaude" -w "abcdefghijklmnop.secretsecretsecret" -U/u,
+        /add-generic-password -U -a "zai:glm" -s "zclaude" -X [\da-f]+/u,
+        "the secret reaches `security` as hex over stdin, never in argv",
       );
       const loaded = await loadCredential(options);
       assert.equal(loaded.source, "keychain");
+      assert.equal(loaded.apiKey, "abcdefghijklmnop.secretsecretsecret");
       assert.equal(loaded.email, "me@x.y");
       assert.deepEqual((await deleteCredential(options)).removed, ["keychain"]);
       assert.equal(await loadCredential(options), null);
@@ -169,15 +175,20 @@ describe("keychain wrapper", () => {
     }
   });
 
-  it("falls back to the file when the keychain fails", async () => {
+  it("fails when the Keychain refuses, and never puts the key in a file instead", async () => {
     const home = await tempHome();
     try {
       const env = keychainEnv(home.dir);
       await zaiProfile(env, "glm");
       const security = async () => ({ code: 1, stdout: "", stderr: "User interaction is not allowed." });
       const options = { env, platform: "darwin", security, profile: "glm" };
-      assert.equal((await saveCredential({ apiKey: "abcdefghijklmnop.secretsecretsecret" }, options)).location, "file");
-      assert.equal((await loadCredential(options)).source, "file");
+      await assert.rejects(saveCredential({ apiKey: "abcdefghijklmnop.secretsecretsecret" }, options));
+      await assert.rejects(loadCredential(options));
+      const paths = await readdir(join(env.ZCLAUDE_HOME), { recursive: true });
+      assert.ok(
+        paths.every((path) => !path.endsWith("credentials.json")),
+        "no key file anywhere",
+      );
     } finally {
       await home.cleanup();
     }

@@ -735,7 +735,8 @@ describe("end to end with the router", () => {
     assert.match(result.stderr, /router is not answering/u);
     const got = await capture();
     assert.equal(got.env.ANTHROPIC_BASE_URL, undefined, "no private router was started in its place");
-    assert.match(await readFile(stubLog, "utf8"), /(launchctl kickstart|systemctl --user start)/u);
+    // Loaded again rather than only kickstarted: a booted-out agent cannot be kickstarted.
+    assert.match(await readFile(stubLog, "utf8"), /(launchctl bootstrap|systemctl --user enable --now)/u);
   });
 
   it("an editor session started with routing off is handed over once routing is turned on", async () => {

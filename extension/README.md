@@ -24,25 +24,35 @@ machine's account. The list also carries:
 - **Pin this folder to an account…** or, on a pinned folder, **Unpin this folder**.
 - **Refresh usage** fetches past the cache. This is the retry when the usage API errored.
 - **Add a profile…** opens a terminal running `zclaude account add`, because signing in needs a browser.
-- **Remove a profile…** runs `zclaude account remove <name> --yes` behind a confirmation.
+- **Remove a profile…** runs the account removal behind a confirmation.
 
-After any switch it offers **Restart sessions now**. Sessions already open keep the account they
-started on until their process restarts; restarting the extension host restarts them, and Claude
-Code's `continueAfterReload` carries each one on from where it was, on the new account.
+After a switch, sessions already open move to the new account at their next turn boundary, with no
+reload: the wrapper `zclaude setup shims` installs relays each panel's claude and ends it there, and
+the panel's next message starts a new claude on the new account, resuming the same transcript.
+
+With [sync](https://github.com/gramini-tech/zclaude#sync-the-same-profiles-on-every-machine) on, the
+item shows sync's state and, when another machine asks to join, a notification with that machine's
+label and six-digit code and **Allow** / **Deny**: allow it only if the other screen shows the same
+code. It polls for requests only while sync is on. Commands also turn the router on and off and start,
+run and stop sync.
+
+**zclaude: Turn zclaude off** (also the last row of the item's menu) is the kill switch: every new
+Claude Code session, here and in every terminal, starts on your default login as if zclaude were not
+installed, and the sessions open here move at their next turn boundary. **zclaude: Turn zclaude back
+on** restores the shims and routing as they were.
 
 ## How the editor reaches the account
 
 Every zclaude profile is its own `CLAUDE_CONFIG_DIR` with its own login. `zclaude setup shims`
 writes a wrapper, `~/.zclaude/bin/claude-vscode-wrapper`, and points Claude Code's
 `claudeCode.claudeProcessWrapper` user setting at it in every installed editor. Claude Code reads that
-setting for each session it starts, so this works without a reload, and before this extension is
-even updated. Claude Code then starts every session through
-the wrapper, which runs `zclaude exec`: the folder's pin, else the machine's active account, decides
-the config directory, and the bundled claude starts in it. Nothing names a profile in your settings,
-and Z.ai profiles work too, since their key goes into the process environment.
+setting for each session it starts, so this works without a reload. The wrapper runs `zclaude exec`:
+the folder's pin, else the machine's active account, decides the config directory, and the bundled
+claude starts in it. Nothing names a profile in your settings, and Z.ai profiles work too, since their
+key goes into the process environment.
 
-A wrapper someone else set is left alone. `zclaude setup shims --remove` removes zclaude's own. This
-extension never writes that setting: the CLI is its one writer.
+A wrapper someone else set is left alone. `zclaude setup shims --remove` removes zclaude's own. The
+CLI is the one writer of that setting: this extension only asks it to.
 
 zclaude 0.3 pinned a workspace with a `CLAUDE_CONFIG_DIR` entry in `claudeCode.environmentVariables`.
 Current Claude Code reads that setting from user settings only, so a workspace entry did nothing. The
@@ -63,10 +73,10 @@ curl -fsSL https://gramini-tech.github.io/zclaude/install | bash
 npm install -g github:gramini-tech/zclaude
 ```
 
-When it finds an older one the item says so and offers `zclaude self update`. The extension shells out
-to `zclaude account list --json`, `zclaude sessions --json`, `zclaude account best --json` and `zclaude use --json`
-and renders the answers; every change it makes is a `zclaude use` or `zclaude pin` command.
-It holds no credential logic of its own: every Keychain read happens in zclaude, which is also where
+When it finds an older one the item says so and offers `zclaude self update`. The extension speaks to
+zclaude only through `zclaude api <verb>`, a reserved command group that no profile can shadow, and
+renders the answers; every change it makes is a `use`, a `pin`, a router switch or a sync command. It
+holds no credential logic of its own: every Keychain read happens in zclaude, which is also where
 the tests for that live.
 
 If VS Code was started from the dock on macOS its `PATH` is not your shell's, so the extension also
@@ -87,9 +97,9 @@ cannot find zclaude, set `zclaude.path`.
   as an account to use or pin.
 - Two profiles signed in to one account report one quota, so their rows show the same numbers. The hover
   says so above the table.
-- Routing a single session across several accounts is done in the terminal, described under
-  [routing](https://github.com/gramini-tech/zclaude#routing-one-session-across-accounts-and-providers)
-  in the main README; the status bar does not drive it.
+- How the router chooses an account for each request is described under
+  [routing](https://github.com/gramini-tech/zclaude#routing-one-router-your-accounts-and-your-own-models)
+  in the main README; the item's commands only turn it on and off.
 - Installing or updating the extension needs a window reload; VS Code offers it.
 
 ## Licence

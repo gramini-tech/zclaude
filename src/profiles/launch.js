@@ -9,7 +9,6 @@ import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 
 import { log } from "../logger.js";
-import { claudeCredentialService } from "./keychain-name.js";
 import { canonicalConfigDir, profileConfigDir, profileRoot, profilesRoot, validateProfileName } from "./paths.js";
 import { buildSeed, readDefaultConfig, writeSeed } from "./seed.js";
 import { detachedShares, linkShares } from "./share.js";
@@ -64,10 +63,7 @@ export async function createProfile({
   await writeSeed(configDir, buildSeed(source, { mcp, trust }));
   const linked = await linkShares({ defaultDir, configDir, share });
 
-  const record = await putRegistered(
-    { name: validated, provider, share, dir: configDir, credentialService: claudeCredentialService(configDir) },
-    env,
-  );
+  const record = await putRegistered({ name: validated, provider, share, dir: configDir }, env);
   log.info("profile", "profile created", { name: validated, provider, share, linked: linked.linked });
   return { record, linked, seededFrom: defaultDir };
 }
@@ -125,7 +121,7 @@ export async function deleteProfile(record, env = process.env, { platform = proc
  * @param {object} record
  * @param {NodeJS.ProcessEnv} [env]
  * @param {{inject?: Record<string, string> | null}} [options]
- * @returns {Promise<{configDir: string, claudeArgs: string[], occupied: string[], adopted: string[], kept: string[], detached: string[], folded: string[], preserved: string | null, settingsError: string | null, recreated: boolean}>}
+ * @returns {Promise<{configDir: string, claudeArgs: string[], occupied: string[], adopted: string[], kept: string[], detached: string[], folded: string[], settingsError: string | null, recreated: boolean}>}
  */
 export async function prepareLaunch(record, env = process.env, { inject = null } = {}) {
   const configDir = canonicalConfigDir(record.dir);
@@ -146,7 +142,6 @@ export async function prepareLaunch(record, env = process.env, { inject = null }
     kept: [],
     detached: [],
     folded: [],
-    preserved: null,
     settingsError: null,
     recreated,
   };
@@ -162,7 +157,7 @@ export async function prepareLaunch(record, env = process.env, { inject = null }
       profileRootDir: dirname(configDir),
       provider: record.provider,
     });
-    Object.assign(result, { folded: synced.folded, preserved: synced.preserved, settingsError: synced.error });
+    Object.assign(result, { folded: synced.folded, settingsError: synced.error });
   }
   // Only what must beat the project's own settings goes on the command line;
   // the shared settings are the profile's user tier, read however it starts.

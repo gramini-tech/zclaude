@@ -19,6 +19,7 @@
 
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { log } from "../logger.js";
 import { rewriteBody, serializeBody } from "./body.js";
@@ -82,10 +83,13 @@ async function attemptOnce({ target, request, parsed, buffer, req, path, deps, s
   }
 
   const resolved = target.kind === "zai" ? await resolveModel(target, deps, request) : null;
-  const { body: next } = parsed
+  const { body: next, changes } = parsed
     ? rewriteBody(parsed, target, { resolvedModel: resolved, normalized: request.normalized })
-    : { body: null };
-  const sending = next ? serializeBody(next) : { text: buffer.toString("utf8"), bytes: buffer.length };
+    : { body: null, changes: [] };
+  // A rewrite that changed nothing sends the bytes the client sent, so the
+  // common case (an Anthropic account, same model) never re-serialises the body.
+  const sending =
+    next && changes.length > 0 ? serializeBody(next) : { text: buffer.toString("utf8"), bytes: buffer.length };
 
   const upstream = await forward({
     url: urlFor(target, path, deps.bases),
@@ -208,11 +212,6 @@ function sessionDecision(target, upstream, own, general) {
     why: `the session's own login answered ${upstream.status}`,
   };
 }
-
-const sleep = (ms) =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 
 /**
  * Work through the chain until something answers or nothing is left.
@@ -534,9 +533,8 @@ async function commit({ res, answer, target, request, deps, startedAt, attemptIn
 
   const tap = createUsageTap();
   try {
-    // `Readable.from`, not `Readable.fromWeb`: the latter is Node 22. A web
-    // ReadableStream is async-iterable, which is all this needs and is stable
-    // on the version floor this package supports.
+    // `Readable.from` over the web stream's async iterator: `Readable.fromWeb`
+    // is still marked experimental on the Node 20 floor this package supports.
     await pipeline(Readable.from(upstream.body), tap.stream, res);
   } catch (error) {
     // A failure after the first byte is a truncated stream, never a failover.

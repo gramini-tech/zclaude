@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -37,6 +38,22 @@ describe("versions", () => {
 describe("install kind", () => {
   const home = "/Users/someone";
   const env = { HOME: home };
+  it("knows the installer's copy under a HOME reached through a symlink", async () => {
+    const real = await tempHome();
+    const link = join(real.dir, "..", `link-${process.pid}`);
+    await mkdir(join(real.dir, ".zclaude", "app", "bin"), { recursive: true });
+    await writeFile(join(real.dir, ".zclaude", "app", "bin", "zclaude.js"), "");
+    await symlink(real.dir, link);
+    try {
+      // The script resolves to the real path; the home it is compared with is the link.
+      const scriptPath = join(link, ".zclaude", "app", "bin", "zclaude.js");
+      assert.equal(detectInstallKind({ scriptPath, env: { HOME: link }, home: link }), "installer");
+    } finally {
+      await rm(link, { force: true });
+      await real.cleanup();
+    }
+  });
+
   it("recognises the curl installer, npm and a checkout", () => {
     assert.equal(detectInstallKind({ scriptPath: `${home}/.zclaude/app/bin/zclaude.js`, env, home }), "installer");
     assert.equal(
@@ -109,28 +126,25 @@ describe("update check", () => {
 describe("looking up the newest version", () => {
   // raw.githubusercontent serves a cached copy for several minutes, so a
   // version pushed moments ago reads as the previous one. The contents API
-  // answers with the file as it is now, and is asked first.
-  it("asks the API first, and never reads raw when the API answers", async () => {
+  // answers with the file as it is now, and is the one source.
+  it("asks the contents API, once, and nothing else", async () => {
     const seen = [];
     const fetchImpl = async (url) => {
       seen.push(String(url));
       return Response.json({ version: "9.9.9" });
     };
-    assert.equal(await fetchLatestVersion({ fetchImpl, now: 1234 }), "9.9.9");
+    assert.equal(await fetchLatestVersion({ fetchImpl }), "9.9.9");
     assert.deepEqual(seen, ["https://api.github.com/repos/gramini-tech/zclaude/contents/package.json?ref=main"]);
   });
 
-  it("falls back to raw when the API is rate limited", async () => {
+  it("answers null when the API is rate limited, and asks nowhere else", async () => {
     const seen = [];
     const fetchImpl = async (url) => {
       seen.push(String(url));
-      return String(url).includes("api.github.com")
-        ? Response.json({ message: "API rate limit exceeded" }, { status: 403 })
-        : Response.json({ version: "8.8.8" });
+      return Response.json({ message: "API rate limit exceeded" }, { status: 403 });
     };
-    assert.equal(await fetchLatestVersion({ fetchImpl, now: 1234 }), "8.8.8");
-    assert.equal(seen.length, 2);
-    assert.match(seen[1], /raw\.githubusercontent\.com\/gramini-tech\/zclaude\/main\/package\.json\?t=1234$/u);
+    assert.equal(await fetchLatestVersion({ fetchImpl }), null);
+    assert.equal(seen.length, 1);
   });
 
   it("returns null for anything that is not a version, and for a failure", async () => {

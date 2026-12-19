@@ -10,7 +10,9 @@ import { join } from "node:path";
 import { after, beforeEach, describe, it } from "node:test";
 
 import { agentPath, installDaemon, unitPath } from "../src/router/daemon.js";
+import { putRegistered } from "../src/profiles/registry.js";
 import { cmdSelfUninstall } from "../src/self-commands.js";
+import { loadCredential, saveCredential } from "../src/store.js";
 
 const home = await mkdtemp(join(tmpdir(), "zclaude-self-uninstall-"));
 const bin = join(home, "stubs");
@@ -77,8 +79,14 @@ describe("self-uninstall and the router service", () => {
       return;
     }
     await rm(log, { force: true });
+    await putRegistered({ name: "glm", provider: "zai", dir: join(home, "glm") }, env);
+    await saveCredential(
+      { apiKey: "0123456789abcdef0123.ABCDEFGHIJKLMNOPQRSTUV", email: "z@x.y" },
+      { env, profile: "glm" },
+    );
     await quietly(() => cmdSelfUninstall({ options: { keepConfig: true }, env }));
     assert.ok(await stat(env.ZCLAUDE_HOME));
     assert.ok(await stat(service()), "kept settings keep the service too");
+    assert.ok(await loadCredential({ env, profile: "glm" }), "a kept profile keeps its login");
   });
 });

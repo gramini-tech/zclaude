@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { activityState, IDLE_AFTER_MS, lastActivity, projectSlug } from "../src/sessions/activity.js";
-import { claudeProcesses, pidExists, processConfigDir, startToken, stillRunning } from "../src/sessions/liveness.js";
+import { claudeProcesses, pidExists, processConfigDir, runningRecords, startToken } from "../src/sessions/liveness.js";
 import { busyMarker, byAccount, byProfile, liveSessions, untrackedSessions } from "../src/sessions/index.js";
 import { forgetSession, readSessions, recordSession, sessionsDir } from "../src/sessions/store.js";
 import { tempHome } from "./helpers.js";
@@ -102,16 +102,34 @@ describe("is it still running", () => {
   // last week that names a live pid must not claim an account is busy.
   it("refuses a recycled pid whose process started at a different time", async () => {
     const kill = () => true;
-    const psImpl = async () => "Thu Sep 17 14:00:00 2026\n";
+    const psImpl = async () => "  4321 Thu Sep 17 14:00:00 2026\n";
     const record = { pid: 4321, startToken: "Thu Sep 10 09:00:00 2026" };
-    assert.equal(await stillRunning(record, { kill, psImpl }), false);
-    assert.equal(await stillRunning({ ...record, startToken: "Thu Sep 17 14:00:00 2026" }, { kill, psImpl }), true);
+    assert.deepEqual(await runningRecords([record], { kill, psImpl }), [false]);
+    assert.deepEqual(await runningRecords([{ ...record, startToken: "Thu Sep 17 14:00:00 2026" }], { kill, psImpl }), [
+      true,
+    ]);
   });
 
-  it("trusts the pid alone for a record written before tokens existed", async () => {
+  it("asks ps once for every record, and matches each answer to its own pid", async () => {
+    const kill = () => true;
+    const calls = [];
+    const psImpl = async (args) => {
+      calls.push(args);
+      return "  11 Mon Dec 14 10:00:00 2026\n  22 Tue Dec 15 11:00:00 2026\n";
+    };
+    const records = [
+      { pid: 11, startToken: "Mon Dec 14 10:00:00 2026" },
+      { pid: 22, startToken: "Mon Dec 14 10:00:00 2026" },
+      { pid: 33, startToken: "Wed Dec 16 12:00:00 2026" },
+    ];
+    assert.deepEqual(await runningRecords(records, { kill, psImpl }), [true, false, false]);
+    assert.deepEqual(calls, [["-o", "pid=,lstart=", "-p", "11,22,33"]]);
+  });
+
+  it("trusts the pid alone for a record whose start time ps could not give", async () => {
     const kill = () => true;
     const psImpl = async () => "";
-    assert.equal(await stillRunning({ pid: 4321 }, { kill, psImpl }), true);
+    assert.deepEqual(await runningRecords([{ pid: 4321 }], { kill, psImpl }), [true]);
   });
 
   it("says no when the pid is gone, without asking ps at all", async () => {
@@ -123,8 +141,13 @@ describe("is it still running", () => {
       asked = true;
       return "";
     };
-    assert.equal(await stillRunning({ pid: 4321, startToken: "x" }, { kill, psImpl }), false);
+    assert.deepEqual(await runningRecords([{ pid: 4321, startToken: "x" }], { kill, psImpl }), [false]);
     assert.equal(asked, false);
+  });
+
+  it("reads the start time of a real process the way the record stores it", async () => {
+    const token = await startToken(process.pid);
+    assert.deepEqual(await runningRecords([{ pid: process.pid, startToken: token }]), [true]);
   });
 
   it("reads a start time for a real process", async () => {

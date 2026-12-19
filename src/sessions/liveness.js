@@ -50,19 +50,32 @@ export function pidExists(pid, { kill = process.kill } = {}) {
 }
 
 /**
- * Whether a recorded session is the process it claims to be.
- * @param {{pid: number, startToken?: string}} record
+ * Which recorded sessions are the processes they claim to be: the pid exists
+ * (a signal, no process started), and it started when the record says. Every
+ * survivor's start time comes from one `ps` call, however many there are.
+ * @param {Array<{pid: number, startToken?: string}>} records
  * @param {{kill?: typeof process.kill, psImpl?: typeof ps}} [options]
- * @returns {Promise<boolean>}
+ * @returns {Promise<boolean[]>} one answer per record, in order
  */
-export async function stillRunning(record, options = {}) {
-  if (!pidExists(record?.pid, options)) return false;
-  // An older record without a token is trusted on the pid alone rather than
-  // discarded: it was written by a version that did not capture one.
-  if (!record.startToken) return true;
-  const token = await startToken(record.pid, options);
-  // Not a secret comparison: this is a timestamp printed by `ps`.
-  return token !== null && token === record.startToken;
+export async function runningRecords(records, { kill, psImpl = ps } = {}) {
+  const seen = records.map((record) => ({ record, there: pidExists(record?.pid, kill ? { kill } : {}) }));
+  const asked = seen.filter((one) => one.there && one.record.startToken).map((one) => one.record.pid);
+  const started = new Map();
+  if (asked.length > 0) {
+    const out = await psImpl(["-o", "pid=,lstart=", "-p", asked.join(",")]);
+    for (const line of out.split("\n")) {
+      const match = /^\s*(\d+)\s+(\S.*\S)\s*$/u.exec(line);
+      if (match) started.set(Number(match[1]), match[2]);
+    }
+  }
+  return seen.map(({ record, there }) => {
+    if (!there) return false;
+    // A record whose start time `ps` could not give when it was written is
+    // trusted on the pid alone.
+    if (!record.startToken) return true;
+    // Not a secret comparison: this is a timestamp printed by `ps`.
+    return started.get(record.pid) === record.startToken;
+  });
 }
 
 /** The claude CLI, as opposed to the desktop app or a helper that never ends. */

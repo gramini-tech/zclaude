@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_ROUTER_CONFIG } from "../src/router/config.js";
-import { configureLogger, readLog } from "../src/logger.js";
+import { configureLogger, logSettled, readLog } from "../src/logger.js";
 import { DEFAULT_BODY_CAP, handleMessages, readBody } from "../src/router/handler.js";
 import { QUOTA_HEADERS } from "../src/router/retry.js";
 import { collectingResponse, fakeRequest, fakeUpstream, sseBody, streamingResponse } from "./router-fixtures.js";
@@ -642,10 +642,12 @@ describe("what a stream said it cost", () => {
     const file = join(home, "run.log");
     configureLogger({ env: {}, file, level: "warn" });
     // A log with nothing written has no file yet.
-    const warnings = () =>
-      (existsSync(file) ? readLog(file) : [])
+    const warnings = async () => {
+      await logSettled();
+      return (existsSync(file) ? readLog(file) : [])
         .filter((entry) => entry.level === "warn")
         .map((entry) => ({ msg: entry.msg, ...entry }));
+    };
     try {
       return await body(warnings);
     } finally {
@@ -667,7 +669,7 @@ describe("what a stream said it cost", () => {
       const { out, deps } = await send(() => streamingResponse(mute));
       assert.equal(out.status(), 200);
       assert.equal(deps.recorded.at(-1).usage, null, "zero tokens would read as a free turn in every report");
-      const said = warnings().filter((one) => one.msg === "a stream carried no usage event");
+      const said = (await warnings()).filter((one) => one.msg === "a stream carried no usage event");
       assert.equal(said.length, 1);
       assert.equal(said[0].target, "work");
       assert.match(said[0].sample, /^data: \{"type":"content_block_delta"/u);
@@ -683,7 +685,7 @@ describe("what a stream said it cost", () => {
       );
       assert.equal(out.status(), 400);
       assert.deepEqual(deps.recorded.at(-1).usage, { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 });
-      assert.ok(warnings().every((one) => one.msg !== "a stream carried no usage event"));
+      assert.ok((await warnings()).every((one) => one.msg !== "a stream carried no usage event"));
     });
   });
 
@@ -691,7 +693,7 @@ describe("what a stream said it cost", () => {
     await withLog(async (warnings) => {
       const { deps } = await send(() => streamingResponse(sseBody({ input: 3, output: 4 })));
       assert.deepEqual(deps.recorded.at(-1).usage, { input: 3, output: 4, cacheRead: 0, cacheCreation: 0 });
-      assert.ok(warnings().every((one) => one.msg !== "a stream carried no usage event"));
+      assert.ok((await warnings()).every((one) => one.msg !== "a stream carried no usage event"));
     });
   });
 });

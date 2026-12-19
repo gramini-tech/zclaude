@@ -20,11 +20,13 @@
 // currently publishes, so a table written today still means "the current model"
 // next year.
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { zclaudeHome } from "../config.js";
 import { log } from "../logger.js";
+import { invalidateLaunchTable } from "../launch-table.js";
+import { writeJsonAtomic } from "../store.js";
 
 /** The classes a request can be, matching `classOf` plus the one it cannot name. */
 export const ROUTE_CLASSES = Object.freeze(["fable", "opus", "sonnet", "haiku", "unknown"]);
@@ -78,7 +80,6 @@ export const DEFAULT_ROUTER_CONFIG = Object.freeze({
   ]),
   version: CONFIG_VERSION,
   enabled: false,
-  mode: "session",
   anthropic: "sticky",
   port: 34_317,
   targets: Object.freeze({
@@ -125,14 +126,6 @@ function bounded(value, { min, max, fallback, key, warnings }) {
 function readTarget(name, entry, warnings) {
   const kind = TARGET_KINDS.includes(entry?.kind) ? entry.kind : null;
   const text = (value) => (typeof value === "string" && value.trim() ? value.trim() : null);
-  if (entry?.kind === "endpoint") {
-    // 0.4.0's router-table endpoints are local profiles now, kept with the
-    // other profiles rather than in this file.
-    warnings.push(
-      `target "${name}" is an endpoint; servers are profiles now: \`zclaude account add ${name} --provider vllm --url ${entry.url ?? "<url>"}\`, then remove it from this file.`,
-    );
-    return null;
-  }
   if (!kind) {
     warnings.push(`target "${name}" has no usable kind, so it was dropped.`);
     return null;
@@ -186,7 +179,6 @@ const KNOWN_KEYS = new Set([
   "_readme",
   "version",
   "enabled",
-  "mode",
   "anthropic",
   "port",
   "targets",
@@ -225,16 +217,16 @@ export async function loadRouterConfig({ env = process.env } = {}) {
     return { config: { ...DEFAULT_ROUTER_CONFIG }, path, exists, ok: false, warnings };
   }
 
+  // One format is read: a table of any other version is not converted, it is
+  // replaced by the defaults until it is written again.
+  if (raw.version !== CONFIG_VERSION) {
+    warnings.push(
+      `${path} is version ${raw.version ?? "none"}, not ${CONFIG_VERSION}, so the built-in defaults are in use. \`zclaude router config --init\` writes a current one.`,
+    );
+    return { config: { ...DEFAULT_ROUTER_CONFIG }, path, exists, ok: false, warnings };
+  }
   const targets = { ...DEFAULT_ROUTER_CONFIG.targets, ...readTargets(raw.targets, warnings) };
-  // A version-1 table routed everything to account rotation, which is now the
-  // opt-in mode. Its targets stay; its routes give way to the default, once.
-  const current = raw.version === CONFIG_VERSION;
-  if (!current && raw.routes)
-    warnings.push("the route table is from an older zclaude; its routes now use the default.");
-  const routes = {
-    ...DEFAULT_ROUTER_CONFIG.routes,
-    ...(current && readRoutes(raw.routes, targets, warnings)),
-  };
+  const routes = { ...DEFAULT_ROUTER_CONFIG.routes, ...readRoutes(raw.routes, targets, warnings) };
 
   for (const key of Object.keys(raw)) {
     if (!KNOWN_KEYS.has(key)) warnings.push(`${key} is not a setting the router knows, so it was ignored.`);
@@ -245,10 +237,6 @@ export async function loadRouterConfig({ env = process.env } = {}) {
     targets,
     routes,
     enabled: raw.enabled === true,
-    // Only ever "session" for now. A machine-wide mode writes into Claude
-    // Code's own settings and is not built; reading one here would let a file
-    // claim a state the code cannot honour.
-    mode: "session",
     anthropic: ANTHROPIC_MODES.includes(raw.anthropic) ? raw.anthropic : DEFAULT_ROUTER_CONFIG.anthropic,
     port: bounded(raw.port, { min: 1024, max: 65_535, fallback: DEFAULT_ROUTER_CONFIG.port, key: "port", warnings }),
     ...readNumbers(raw, warnings),
@@ -341,10 +329,9 @@ export async function writeRouterConfig(config, { env = process.env } = {}) {
   const path = routerConfigPath(env);
   const { _readme, ...rest } = config;
   const body = { _readme: _readme ?? DEFAULT_ROUTER_CONFIG._readme, ...rest };
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
-  await rename(tmp, path);
+  await writeJsonAtomic(path, body);
+  // Whether sessions are routed is part of the shim's table.
+  await invalidateLaunchTable(env);
   log.info("router", "route table written", { path });
   return path;
 }

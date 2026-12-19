@@ -25,12 +25,13 @@
 //      secret the Keychain was keeping off it.
 //
 // The default login is still read here, as a guard: a login copied into a
-// profile by hand, or by an older zclaude, shares its lineage, and refreshing
+// profile by hand shares its lineage, and refreshing
 // that copy would sign the default login out.
 
-import { chmod, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
 import { log } from "../logger.js";
+import { writeTextAtomic } from "../store.js";
 import { claudeCredentialService, credentialFilePath, DEFAULT_CREDENTIAL_SERVICE } from "../profiles/keychain-name.js";
 import { listRegistered } from "../profiles/registry.js";
 import { tokenFingerprint } from "../renew/state.js";
@@ -57,7 +58,14 @@ export function lineageOf(blob) {
   return tokenFingerprint(blob?.claudeAiOauth?.refreshToken);
 }
 
-async function readStore(store, { env, security }) {
+/**
+ * One store as it stands: its credential from each copy that answers, and why
+ * the Keychain would not when it did not.
+ * @param {{kind: "slot" | "profile", name: string, service: string, file: string}} store
+ * @param {{env?: NodeJS.ProcessEnv, security?: import("./keychain.js").SecurityRunner}} [options]
+ * @returns {Promise<Store>}
+ */
+export async function readStore(store, { env = process.env, security } = {}) {
   let raw = null;
   let unreadable = null;
   try {
@@ -72,32 +80,39 @@ async function readStore(store, { env, security }) {
   return { ...store, blob, unreadable, lineage: lineageOf(blob), fileLineage: lineageOf(fileBlob) };
 }
 
+/** Where an Anthropic profile's login lives, before anything is read from it. */
+export function storeOf(record) {
+  return {
+    kind: /** @type {const} */ ("profile"),
+    name: record.name,
+    service: claudeCredentialService(record.dir),
+    file: credentialFilePath(record.dir),
+  };
+}
+
 /**
  * Every store that could hold an Anthropic credential: the default login, and one
  * per registered Anthropic profile.
- * @param {{env?: NodeJS.ProcessEnv, security?: import("./keychain.js").SecurityRunner, records?: object[] | null}} [options]
+ *
+ * `records` spares a second read of the registry for a caller that has it, and
+ * `known` a store a caller has just read itself under the lock it holds
+ * (renew/job.js), in place of this read.
+ * @param {{env?: NodeJS.ProcessEnv, security?: import("./keychain.js").SecurityRunner, records?: object[] | null, known?: Map<string, Store> | null}} [options]
  * @returns {Promise<Store[]>}
  */
-export async function credentialStores({ env = process.env, security, records = null } = {}) {
+export async function credentialStores({ env = process.env, security, records = null, known = null } = {}) {
   const registered = records ?? (await listRegistered(env));
   const places = [
     {
-      kind: "slot",
+      kind: /** @type {const} */ ("slot"),
       name: "the default login",
       service: DEFAULT_CREDENTIAL_SERVICE,
       // The default login's directory, which CLAUDE_CONFIG_DIR does not move.
       file: credentialFilePath(configFilePath(env).replace(/\.json$/u, "")),
     },
-    ...registered
-      .filter((record) => record.provider === "anthropic")
-      .map((record) => ({
-        kind: "profile",
-        name: record.name,
-        service: claudeCredentialService(record.dir),
-        file: credentialFilePath(record.dir),
-      })),
+    ...registered.filter((record) => record.provider === "anthropic").map(storeOf),
   ];
-  return Promise.all(places.map((place) => readStore(place, { env, security })));
+  return Promise.all(places.map((place) => known?.get(place.name) ?? readStore(place, { env, security })));
 }
 
 /** Every store holding one lineage, in either of its two copies. */
@@ -178,14 +193,6 @@ export function refreshRight(lineage, stores, { busy = null } = {}) {
   };
 }
 
-/** Write the plaintext fallback, atomically and only where one already is. */
-async function writeCredentialFile(path, secret) {
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${secret}\n`, { mode: 0o600 });
-  await chmod(tmp, 0o600).catch(() => {});
-  await rename(tmp, path);
-}
-
 /**
  * @typedef {object} RefreshOutcome
  * @property {"ok" | "dead" | "transient" | "not-ours"} state
@@ -221,7 +228,9 @@ async function refreshAndFanOut(holders, lineage, { env, security, fetchImpl, si
   for (const store of holders) {
     try {
       if (store.lineage === lineage) await writeCredential({ service: store.service, secret, env, security });
-      if (store.fileLineage === lineage) await writeCredentialFile(store.file, secret);
+      // Only where a file already is: creating one would put on disk a secret
+      // the Keychain was keeping off it.
+      if (store.fileLineage === lineage) await writeTextAtomic(store.file, `${secret}\n`);
       written.push(store.name);
     } catch (error) {
       failed.push({ store: store.name, detail: error.message });
@@ -239,19 +248,36 @@ async function refreshAndFanOut(holders, lineage, { env, security, fetchImpl, si
  * `locked` is for a caller already inside the credentials lock; taking a lock
  * you hold spins until the timeout and then reports itself as somebody else's.
  *
+ * `records` is a registry a caller already read, and `known` a store it read
+ * itself inside the lock it holds (renew/job.js).
+ *
  * @param {string | null} lineage
- * @param {{env?: NodeJS.ProcessEnv, security?: import("./keychain.js").SecurityRunner, fetchImpl?: typeof fetch, signal?: AbortSignal, now?: number, locked?: boolean, records?: object[] | null}} [options]
+ * @param {{env?: NodeJS.ProcessEnv, security?: import("./keychain.js").SecurityRunner, fetchImpl?: typeof fetch, signal?: AbortSignal, now?: number, locked?: boolean, records?: object[] | null, known?: Store | null}} [options]
  * @returns {Promise<RefreshOutcome>}
  */
 export function refreshLineage(
   lineage,
-  { env = process.env, security, fetchImpl, signal, now = Date.now(), locked = false, records = null } = {},
+  {
+    env = process.env,
+    security,
+    fetchImpl,
+    signal,
+    now = Date.now(),
+    locked = false,
+    records = null,
+    known = null,
+  } = {},
 ) {
   /** @returns {Promise<RefreshOutcome>} */
   const run = async () => {
     // Read inside the lock, not before it: the decision about who owns this
     // lineage is only worth anything if nothing can move it in between.
-    const stores = await credentialStores({ env, security, records });
+    const stores = await credentialStores({
+      env,
+      security,
+      records,
+      known: known ? new Map([[known.name, known]]) : null,
+    });
     const busy = await busyProfiles({ env, now });
     const right = refreshRight(lineage, stores, { busy });
     if (!right.allowed) {

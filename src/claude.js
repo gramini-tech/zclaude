@@ -12,6 +12,10 @@ import { EXIT, noClaudeError, ZclaudeError } from "./errors.js";
 import { log } from "./logger.js";
 import { startToken } from "./sessions/liveness.js";
 import { forgetSession, recordSession } from "./sessions/store.js";
+import { spawnable } from "./win-spawn.js";
+
+/** Environment variables whose values can carry a credential, and so are never logged. */
+const SECRET_ENV = /TOKEN|KEY|SECRET|HEADERS|PASSWORD/u;
 
 const INSTALL_HINT = [
   "Install Claude Code first:",
@@ -200,22 +204,31 @@ export function runClaude(
   { platform = process.platform, session, trackerEnv, forwardSignals = false, onSpawn, relay } = {},
 ) {
   return new Promise((resolve, reject) => {
-    const useShell = platform === "win32" && /\.(cmd|bat)$/iu.test(bin);
+    // A Windows batch file (claude.cmd from npm) starts through cmd.exe with its
+    // arguments escaped, never through a bare shell that would split them.
+    const start = spawnable(bin, args, { platform });
     const startedAt = Date.now();
     log.info("claude", "spawning claude", {
       bin,
       args,
-      shell: useShell,
+      shell: start.command !== bin,
       env: Object.keys(env)
         .filter((key) => /^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR|API_TIMEOUT_MS)/u.test(key))
         .toSorted((a, b) => a.localeCompare(b))
-        .map((key) => (key === "ANTHROPIC_AUTH_TOKEN" ? `${key}=<redacted>` : `${key}=${env[key]}`)),
+        // A value that can carry a credential is never written: the auth token, an
+        // API key, and the custom headers, which carry the router's admission token.
+        .map((key) => (SECRET_ENV.test(key) ? `${key}=<redacted>` : `${key}=${env[key]}`)),
     });
     let child;
     try {
       /** @type {import("node:child_process").StdioOptions} */
       const stdio = relay ? ["pipe", "pipe", "inherit"] : "inherit";
-      child = spawn(bin, args, { stdio, env, shell: useShell, windowsHide: false });
+      child = spawn(start.command, start.args, {
+        stdio,
+        env,
+        windowsHide: false,
+        windowsVerbatimArguments: start.windowsVerbatimArguments,
+      });
       relay?.(child);
     } catch (error) {
       reject(new ZclaudeError(`Could not start claude: ${error.message}`, { exitCode: EXIT.NO_CLAUDE, cause: error }));

@@ -8,12 +8,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 
+import { agentPath as renewAgentPath, timerPaths } from "../src/renew/schedule.js";
+import { EDITORS } from "../src/vscode/index.js";
 import { tempHome } from "./helpers.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const skip = process.platform === "win32" ? "bash installer is not for Windows" : false;
-// Keychain items only exist on macOS; elsewhere the installer skips that work.
-const macOnly = process.platform === "darwin" ? false : "Keychain cleanup is macOS only";
 
 function sh(args, env) {
   return new Promise((resolve) => {
@@ -28,8 +28,25 @@ describe("install.sh", { skip }, () => {
   let env;
   before(async () => {
     home = await tempHome();
+    // The machine's service managers and editors, stubbed first on PATH. The
+    // uninstall boots services out by label and calls every editor CLI it can
+    // find, and labels and the crontab belong to the user, not to HOME: with
+    // the real tools a run here reached the live router (19 Dec 2026, every
+    // routed session cut). Services are also scoped to the zclaude home now
+    // (os-service.js serviceScope); this keeps the tests off the machine
+    // altogether. An editor stub says it has no zclaude, as a real one would.
+    const stubs = join(home.dir, "machine-stubs");
+    await mkdir(stubs, { recursive: true });
+    for (const tool of ["launchctl", "systemctl", "crontab"]) {
+      await writeFile(join(stubs, tool), "#!/bin/sh\nexit 0\n");
+      await chmod(join(stubs, tool), 0o755);
+    }
+    for (const editor of EDITORS) {
+      await writeFile(join(stubs, editor.id), `#!/bin/sh\necho "Extension is not installed." >&2\nexit 1\n`);
+      await chmod(join(stubs, editor.id), 0o755);
+    }
     env = {
-      PATH: process.env.PATH,
+      PATH: `${stubs}:${process.env.PATH}`,
       HOME: home.dir,
       ZCLAUDE_INSTALL_SOURCE: root,
       ZCLAUDE_INSTALL_NO_CLAUDE: "1",
@@ -53,6 +70,8 @@ describe("install.sh", { skip }, () => {
     const link = join(home.dir, ".local", "bin", "zclaude");
     assert.equal(await readlink(link), join(home.dir, ".zclaude", "app", "zclaude"));
     assert.ok((await stat(join(home.dir, ".zclaude", "app", "node_modules", "@inquirer"))).isDirectory());
+    // The checkout's gitignored scratch stays behind: it is never part of zclaude.
+    await assert.rejects(stat(join(home.dir, ".zclaude", "app", "tmp")), /ENOENT/u);
     const version = await new Promise((resolve) => {
       execFile(
         link,
@@ -84,7 +103,7 @@ describe("install.sh", { skip }, () => {
 
   it("links into a directory already on PATH so the command works at once", async () => {
     const binDir = join(home.dir, ".local", "bin");
-    const onPath = await sh([join(root, "install.sh")], { ...env, PATH: `${binDir}:${process.env.PATH}` });
+    const onPath = await sh([join(root, "install.sh")], { ...env, PATH: `${binDir}:${env.PATH}` });
     assert.equal(onPath.code, 0, onPath.stderr);
     assert.match(onPath.stderr, /Ready\. Run: zclaude/u);
     assert.equal(await readlink(join(binDir, "zclaude")), join(home.dir, ".zclaude", "app", "zclaude"));
@@ -104,75 +123,10 @@ describe("install.sh", { skip }, () => {
   // Each profile's Claude Code login lives in a Keychain item outside
   // ~/.zclaude, so removing the directory is not enough. `security` is faked
   // here: the real one would prompt, and there is nothing to delete anyway.
-  it("signs every profile out of Claude Code when it removes the config", { skip: macOnly }, async () => {
-    await sh([join(root, "install.sh")], env);
-    const fakeBin = join(home.dir, "fake-bin");
-    const calls = join(home.dir, "security-calls.txt");
-    await mkdir(fakeBin, { recursive: true });
-    await writeFile(join(fakeBin, "security"), `#!/bin/sh\necho "$*" >> "${calls}"\nexit 0\n`);
-    await chmod(join(fakeBin, "security"), 0o755);
-    await mkdir(join(home.dir, ".zclaude"), { recursive: true });
-    await writeFile(
-      join(home.dir, ".zclaude", "profiles.json"),
-      JSON.stringify(
-        {
-          version: 1,
-          profiles: {
-            work: {
-              name: "work",
-              provider: "anthropic",
-              dir: "/x/work",
-              credentialService: "Claude Code-credentials-aaaaaaaa",
-            },
-            personal: {
-              name: "personal",
-              provider: "anthropic",
-              dir: "/x/p",
-              credentialService: "Claude Code-credentials-bbbbbbbb",
-            },
-          },
-        },
-        null,
-        2,
-      ),
-    );
-    const keychainEnv = { ...env, PATH: `${fakeBin}:${env.PATH}`, ZCLAUDE_NO_KEYCHAIN: "" };
-    const gone = await sh([join(root, "install.sh"), "--uninstall"], keychainEnv);
-    assert.equal(gone.code, 0, gone.stderr);
-    const recorded = (await readFile(calls, "utf8")).trim().split("\n");
-    assert.ok(
-      recorded.includes("delete-generic-password -s Claude Code-credentials-aaaaaaaa"),
-      `wanted the work item removed, got: ${recorded.join(" | ")}`,
-    );
-    assert.ok(recorded.includes("delete-generic-password -s Claude Code-credentials-bbbbbbbb"));
-    assert.ok(recorded.includes("delete-generic-password -s zclaude"), "the Z.ai keys go too");
-    assert.match(gone.stderr, /Signed 2 profile\(s\) out of Claude Code/u);
-  });
-
-  it("keeps a profile's login when it keeps the config", { skip: macOnly }, async () => {
-    await sh([join(root, "install.sh")], env);
-    const fakeBin = join(home.dir, "fake-bin-keep");
-    const calls = join(home.dir, "security-keep.txt");
-    await mkdir(fakeBin, { recursive: true });
-    await writeFile(join(fakeBin, "security"), `#!/bin/sh\necho "$*" >> "${calls}"\nexit 1\n`);
-    await chmod(join(fakeBin, "security"), 0o755);
-    await writeFile(
-      join(home.dir, ".zclaude", "profiles.json"),
-      JSON.stringify({ version: 1, profiles: { work: { credentialService: "Claude Code-credentials-cccccccc" } } }),
-    );
-    const kept = await sh([join(root, "install.sh"), "--uninstall", "--keep-config"], {
-      ...env,
-      PATH: `${fakeBin}:${env.PATH}`,
-      ZCLAUDE_NO_KEYCHAIN: "",
-    });
-    assert.equal(kept.code, 0, kept.stderr);
-    const recorded = await readFile(calls, "utf8").catch(() => "");
-    assert.doesNotMatch(
-      recorded,
-      /Claude Code-credentials-cccccccc/u,
-      "the profiles are still there, so are their logins",
-    );
-  });
+  // Signing profiles out at uninstall is Node's (forgetAllProfiles, tested in
+  // profile-commands.test.js with its own Keychain): it calls /usr/bin/security
+  // by its absolute path, so a fake on PATH here would watch nothing, and the
+  // real Keychain is the user's, so this file never lets it be reached.
 
   it("keeps settings with --keep-config", async () => {
     await sh([join(root, "install.sh")], env);
@@ -204,7 +158,7 @@ describe("install.sh", { skip }, () => {
     const installed = await sh([join(root, "install.sh")], {
       ...env,
       ZCLAUDE_INSTALL_NO_VSIX: "",
-      PATH: `${editor.bin}:${process.env.PATH}`,
+      PATH: `${editor.bin}:${env.PATH}`,
     });
     assert.equal(installed.code, 0, installed.stderr);
     assert.match(installed.stderr, /Installed zclaude .* into VS Code/u);
@@ -214,7 +168,7 @@ describe("install.sh", { skip }, () => {
 
   it("skips it when ZCLAUDE_INSTALL_NO_VSIX is set, and says so", async () => {
     const editor = await fakeEditor();
-    const installed = await sh([join(root, "install.sh")], { ...env, PATH: `${editor.bin}:${process.env.PATH}` });
+    const installed = await sh([join(root, "install.sh")], { ...env, PATH: `${editor.bin}:${env.PATH}` });
     assert.equal(installed.code, 0, installed.stderr);
     assert.match(installed.stderr, /Skipping the VS Code status bar item/u);
     assert.doesNotMatch(await editor.read(), /--install-extension/u);
@@ -223,12 +177,12 @@ describe("install.sh", { skip }, () => {
 
   it("takes the VS Code item out again on uninstall", async () => {
     const editor = await fakeEditor();
-    const withEditor = { ...env, PATH: `${editor.bin}:${process.env.PATH}` };
+    const withEditor = { ...env, PATH: `${editor.bin}:${env.PATH}` };
     await sh([join(root, "install.sh")], withEditor);
     const gone = await sh([join(root, "install.sh"), "--uninstall"], withEditor);
     assert.equal(gone.code, 0, gone.stderr);
     assert.match(await editor.read(), /code --uninstall-extension gramini-labs\.zclaude/u);
-    assert.match(gone.stderr, /Removed the status bar item from 1 editor/u);
+    assert.match(gone.stderr, /Removed the status bar item from VS Code/u);
   });
 
   it("offers the renewal job only when there is an Anthropic profile to keep alive", async () => {
@@ -243,26 +197,13 @@ describe("install.sh", { skip }, () => {
         profiles: { work: { name: "work", provider: "anthropic", dir: join(home.dir, "w"), share: {} } },
       }),
     );
-    const scheduler = join(home.dir, "fake-sched");
-    await mkdir(scheduler, { recursive: true });
-    for (const tool of ["launchctl", "systemctl", "crontab"]) {
-      await writeFile(join(scheduler, tool), "#!/bin/sh\nexit 0\n");
-      await chmod(join(scheduler, tool), 0o755);
-    }
-    const withProfile = await sh([join(root, "install.sh")], {
-      ...env,
-      ZCLAUDE_INSTALL_NO_RENEW: "",
-      PATH: `${scheduler}:${process.env.PATH}`,
-    });
+    const withProfile = await sh([join(root, "install.sh")], { ...env, ZCLAUDE_INSTALL_NO_RENEW: "" });
     assert.equal(withProfile.code, 0, withProfile.stderr);
     assert.match(withProfile.stderr, /Scheduled with (launchd|systemd|cron)/u);
     const gone = await sh([join(root, "install.sh"), "--uninstall"], env);
     assert.equal(gone.code, 0, gone.stderr);
     // Whichever mechanism this platform used, the uninstall leaves nothing.
-    for (const path of [
-      join(home.dir, "Library", "LaunchAgents", "com.zclaude.renew.plist"),
-      join(home.dir, ".config", "systemd", "user", "zclaude-renew.timer"),
-    ]) {
+    for (const path of [renewAgentPath(env), timerPaths(env).timer]) {
       await assert.rejects(stat(path), /ENOENT/u, `the uninstall left ${path} behind`);
     }
   });
@@ -286,7 +227,7 @@ exec /usr/bin/tar "$@"
 `,
     );
     await chmod(join(bin, "tar"), 0o755);
-    const result = await sh([join(root, "install.sh")], { ...env, PATH: `${bin}:${process.env.PATH}` });
+    const result = await sh([join(root, "install.sh")], { ...env, PATH: `${bin}:${env.PATH}` });
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stderr, /did not finish .*trying once more/u);
     assert.match(result.stderr, /installed in/u, "the retry carried the install through");
@@ -297,7 +238,7 @@ exec /usr/bin/tar "$@"
     await mkdir(bin, { recursive: true });
     await writeFile(join(bin, "tar"), '#!/bin/sh\necho "tar: it is always like this" >&2\nexit 1\n');
     await chmod(join(bin, "tar"), 0o755);
-    const result = await sh([join(root, "install.sh")], { ...env, PATH: `${bin}:${process.env.PATH}` });
+    const result = await sh([join(root, "install.sh")], { ...env, PATH: `${bin}:${env.PATH}` });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /Could not copy .*Is anything writing to it\?/u);
     assert.match(result.stderr, /it is always like this/u, "the reason tar gave is shown, not swallowed");

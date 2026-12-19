@@ -9,6 +9,7 @@ import { describe, it } from "node:test";
 
 import { classifyRequest, firstUserText, hasCacheControl, parseBetas, UNKNOWN_CLASS } from "../src/router/classify.js";
 import {
+  CONFIG_VERSION,
   DEFAULT_ROUTER_CONFIG,
   initRouterConfig,
   loadRouterConfig,
@@ -19,7 +20,7 @@ import {
   TARGET_KINDS,
   writeRouterConfig,
 } from "../src/router/config.js";
-import { candidatesFor, targetByName, validateRouteTable } from "../src/router/table.js";
+import { candidatesFor, validateRouteTable } from "../src/router/table.js";
 import { tempHome } from "./helpers.js";
 
 async function machine() {
@@ -150,11 +151,6 @@ describe("candidates for a class", () => {
   it("answers for a class nobody has heard of", () => {
     assert.deepEqual(candidatesFor(TABLE, "brand-new").klass, "unknown");
   });
-
-  it("finds one target by name, or nothing", () => {
-    assert.equal(targetByName(TABLE, "glm").model, "latest");
-    assert.equal(targetByName(TABLE, "nope"), null);
-  });
 });
 
 describe("validating a proposed table", () => {
@@ -254,7 +250,7 @@ describe("the route table on disk", () => {
     try {
       await writeRouterConfig(
         {
-          version: 1,
+          version: CONFIG_VERSION,
           port: 80,
           hold: { ceilingMs: 3_600_000, pollMs: 1 },
           burst: { maxAttempts: 99 },
@@ -278,7 +274,7 @@ describe("the route table on disk", () => {
     const { home, env } = await machine();
     try {
       await writeRouterConfig(
-        { version: 1, targets: { glm: { kind: "zai" }, broken: { kind: "openai" } }, routes: {} },
+        { version: CONFIG_VERSION, targets: { glm: { kind: "zai" }, broken: { kind: "openai" } }, routes: {} },
         { env },
       );
       const { config, warnings } = await loadRouterConfig({ env });
@@ -306,14 +302,15 @@ describe("the route table on disk", () => {
     }
   });
 
-  it("refuses to read a mode it cannot honour", async () => {
+  it("reads one format: a table of another version gives the defaults and says how to write a current one", async () => {
     const { home, env } = await machine();
     try {
-      // Machine-wide routing writes into Claude Code's own settings and is not
-      // built. A file claiming that mode must not make the code believe it.
-      await writeRouterConfig({ version: 1, mode: "machine", enabled: true }, { env });
-      const { config } = await loadRouterConfig({ env });
-      assert.equal(config.mode, "session");
+      await writeRouterConfig({ version: 1, enabled: true, port: 40_000 }, { env });
+      const { config, warnings, ok } = await loadRouterConfig({ env });
+      assert.equal(ok, false);
+      assert.equal(config.enabled, DEFAULT_ROUTER_CONFIG.enabled, "nothing of the old table is believed");
+      assert.equal(config.port, DEFAULT_ROUTER_CONFIG.port);
+      assert.ok(warnings.some((warning) => warning.includes("router config --init")));
     } finally {
       await home.cleanup();
     }

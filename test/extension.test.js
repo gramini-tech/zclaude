@@ -924,11 +924,22 @@ describe("the router in the hover and the click list", () => {
     for (const action of ["routerSticky", "routerBalanced", "routerOff"]) assert.ok(actions.has(items.ACTIONS[action]));
   });
 
-  it("the manifest declares both router commands and is at 0.11.0", () => {
+  it("the manifest declares every command the extension registers, the router's and sync's among them", () => {
     const manifest = require("../extension/package.json");
-    const commands = new Set(manifest.contributes.commands.map((one) => one.command));
-    assert.ok(commands.has("zclaude.routerOn") && commands.has("zclaude.routerOff"));
-    assert.equal(manifest.version, "0.11.0");
+    const declared = new Set(manifest.contributes.commands.map((one) => one.command));
+    const source = require("node:fs").readFileSync(require.resolve("../extension/src/extension.js"), "utf8");
+    const registered = [...source.matchAll(/registerCommand\("(zclaude\.\w+)"/gu)].map((match) => match[1]);
+    assert.ok(registered.length >= 14, registered.join(", "));
+    for (const command of registered) assert.ok(declared.has(command), `${command} is registered but not declared`);
+    for (const command of [
+      "zclaude.routerOn",
+      "zclaude.routerOff",
+      "zclaude.syncOn",
+      "zclaude.syncNow",
+      "zclaude.syncOff",
+    ]) {
+      assert.ok(declared.has(command), command);
+    }
   });
 
   it("routerItems describes sticky as holding until the account is full", () => {

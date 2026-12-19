@@ -1,62 +1,33 @@
 // Is a profile signed in, and as whom?
 //
-// Three signals, cheapest first:
-//   1. identity from the profile's Claude config file, written on login
-//   2. credential presence, from the Keychain item (attributes only, never the
-//      secret) or the fallback file
-//   3. `claude auth status --json`, only when the caller asks for it
+// One read per profile answers it: the identity from the profile's Claude
+// config file (written on login), and the credential itself, read once from
+// the Keychain item so the same read also says where the login lives and hands
+// the token to whatever needs it next (usage, ranking). `claude auth status`
+// is asked only when a caller wants Claude Code's own word for it.
 //
 // A probe that cannot tell reports "unknown". It never reports "signed out" on
 // a failure, because a locked Keychain looks exactly like a missing item.
 
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { stat } from "node:fs/promises";
 
+import { readCredential, removeCredential } from "../credentials/keychain.js";
+import { configFileIn, describeIdentity, readIdentityBlock } from "../credentials/identity.js";
 import { log } from "../logger.js";
+import { keychainAvailable, loadCredential } from "../store.js";
 import { claudeCredentialService, credentialFilePath } from "./keychain-name.js";
 import { canonicalConfigDir } from "./paths.js";
 
-const KEYCHAIN_NOT_FOUND = 44;
+/** @typedef {{platform?: NodeJS.Platform, env?: NodeJS.ProcessEnv, security?: import("../credentials/keychain.js").SecurityRunner}} ProbeOptions */
 
-function runSecurity(args) {
-  return new Promise((resolve) => {
-    execFile("security", args, { timeout: 10_000 }, (error, stdout, stderr) => {
-      resolve({
-        code: error ? (typeof error.code === "number" ? error.code : 1) : 0,
-        stdout: String(stdout ?? ""),
-        stderr: String(stderr ?? ""),
-      });
-    });
-  });
-}
-
-/** Identity Claude Code recorded for this config directory, or null. */
+/** Identity Claude Code recorded for a config directory, or null. */
 export async function readIdentity(configDir) {
-  try {
-    const raw = await readFile(join(canonicalConfigDir(configDir), ".claude.json"), "utf8");
-    const account = JSON.parse(raw)?.oauthAccount;
-    if (!account || typeof account !== "object") return null;
-    return {
-      email: typeof account.emailAddress === "string" ? account.emailAddress : null,
-      organization: typeof account.organizationName === "string" ? account.organizationName : null,
-      seat: typeof account.seatTier === "string" ? account.seatTier : null,
-      // The two fields that actually identify an account. The address does not:
-      // a company seat and a personal subscription on one address are separate
-      // organisations with separate quotas, and two profiles signed in to the
-      // same one report a single pool under two names.
-      accountUuid: typeof account.accountUuid === "string" ? account.accountUuid : null,
-      organizationUuid: typeof account.organizationUuid === "string" ? account.organizationUuid : null,
-    };
-  } catch {
-    return null;
-  }
+  const block = await readIdentityBlock(configFileIn(canonicalConfigDir(configDir))).catch(() => null);
+  return describeIdentity(block);
 }
 
-/**
- * Claude names a personal organization after the account that owns it, which
- * is long and says nothing. Anything else is the organization's real name.
- */
+/** How a signed-in account reads in a list: the address, and the organisation when it says something. */
 function organizationLabel(email, organization) {
   if (!organization) return null;
   return organization === `${email}'s Organization` ? "personal" : organization;
@@ -77,52 +48,95 @@ export function accountLabel(identity) {
 }
 
 /**
- * Where this profile's credential lives: "keychain", "file", "none" or
- * "unknown". A plaintext file is worth surfacing, so it is reported distinctly.
+ * A Claude login's credential, read once: where it lives and what it holds.
+ *
+ * `where` is "keychain", "file", "none" or "unknown". A plaintext file is
+ * worth surfacing, so it is reported distinctly. "unknown" means the Keychain
+ * would not answer: the item may well be there.
+ * @param {string} configDir
+ * @param {ProbeOptions} [options]
+ * @returns {Promise<{where: "keychain" | "file" | "none" | "unknown", secret: string | null}>}
  */
-export async function credentialLocation(configDir, { platform = process.platform, security = runSecurity } = {}) {
+export async function readLogin(configDir, { platform = process.platform, env = process.env, security } = {}) {
   const file = credentialFilePath(configDir);
   const onDisk = await stat(file)
     .then(() => true)
     .catch(() => false);
-  if (platform !== "darwin") return onDisk ? "file" : "none";
-  const service = claudeCredentialService(configDir);
-  const result = await security(["find-generic-password", "-s", service]);
-  if (result.code === 0) return "keychain";
-  if (onDisk) return "file";
-  if (result.code === KEYCHAIN_NOT_FOUND) return "none";
-  return "unknown";
+  if (platform !== "darwin") return { where: onDisk ? "file" : "none", secret: null };
+  let secret;
+  try {
+    secret = await readCredential({ service: claudeCredentialService(configDir), env, ...(security && { security }) });
+  } catch {
+    return { where: "unknown", secret: null };
+  }
+  if (secret) return { where: "keychain", secret };
+  return { where: onDisk ? "file" : "none", secret: null };
 }
 
 /**
- * @param {{name?: string, dir: string}} profile
- * @returns {Promise<{signedIn: boolean | "unknown", identity: object | null, credential: string, service: string}>}
+ * Everything one read of a profile says about its login.
+ *
+ * A Z.ai profile is a key, not an account: its `identity` is null whatever
+ * Anthropic login its directory happens to hold, and `key` is its stored key.
+ * A local model server has no login at all.
+ *
+ * `secret` is the credential's text and never leaves the process: callers pass
+ * it on to the usage layer and print nothing of it.
+ *
+ * @param {{name?: string, dir: string, provider?: string, network?: string}} profile
+ * @param {ProbeOptions} [options]
+ * @returns {Promise<{signedIn: boolean | "unknown" | null, identity: object | null, credential: string, service: string | null, secret?: string | null, key?: object | null}>}
  */
 export async function probeProfile(profile, options = {}) {
+  const provider = profile.provider ?? "anthropic";
+  if (provider === "vllm") return { signedIn: null, identity: null, credential: "none", service: null };
   const dir = canonicalConfigDir(profile.dir);
-  const [identity, credential] = await Promise.all([readIdentity(dir), credentialLocation(dir, options)]);
+  const service = claudeCredentialService(dir);
+  if (provider === "zai") {
+    const key = await loadCredential({ ...options, profile: profile.name });
+    return { signedIn: Boolean(key), identity: null, credential: key ? key.source : "none", service: null, key };
+  }
+  const [block, login] = await Promise.all([
+    readIdentityBlock(configFileIn(dir)).catch(() => null),
+    readLogin(dir, options),
+  ]);
   /** @type {boolean | "unknown"} */
-  const signedIn = credential === "unknown" ? "unknown" : credential !== "none";
-  const result = { signedIn, identity, credential, service: claudeCredentialService(dir) };
-  log.debug("profile", "probe", { name: profile.name, ...result });
+  const signedIn = login.where === "unknown" ? "unknown" : login.where !== "none";
+  const result = {
+    signedIn,
+    identity: describeIdentity(block),
+    credential: login.where,
+    service,
+    secret: login.secret,
+  };
+  log.debug("profile", "probe", { name: profile.name, signedIn, credential: login.where });
   return result;
 }
 
 /**
  * Remove the Keychain item Claude Code created for a config directory. Used
  * when a profile is deleted, so its login does not outlive it. Returns whether
- * anything was removed; a missing item is not an error.
+ * anything was removed; a missing item is not an error, and a Keychain that
+ * refuses answers with what was removed before it refused.
+ * @param {string} configDir
+ * @param {ProbeOptions} [options]
  */
-export async function forgetCredential(configDir, { platform = process.platform, security = runSecurity } = {}) {
-  if (platform !== "darwin") return false;
-  const service = claudeCredentialService(configDir);
+export async function forgetCredential(configDir, options = {}) {
+  const { platform = process.platform, env = process.env, security } = options;
+  // The Keychain is the user's, whatever HOME says: ZCLAUDE_NO_KEYCHAIN keeps
+  // a run under a scratch home (a test, the installer's checks) off it, as it
+  // does for every other Keychain call (store.js keychainAvailable).
+  if (!keychainAvailable(env, platform)) return false;
+  const item = { service: claudeCredentialService(configDir), env, ...(security && { security }) };
   let removed = false;
+  // One item per account is the rule; an item can be there more than once only
+  // if something else added it, so every copy goes.
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    const result = await security(["delete-generic-password", "-s", service]);
-    if (result.code !== 0) break;
+    const gone = await removeCredential(item).catch(() => false);
+    if (!gone) break;
     removed = true;
   }
-  log.info("profile", "credential item removed", { service, removed });
+  log.info("profile", "credential item removed", { service: item.service, removed });
   return removed;
 }
 

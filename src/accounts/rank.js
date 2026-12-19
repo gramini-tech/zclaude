@@ -16,12 +16,10 @@
 //     the plan's size before anything is compared
 
 import { CLASS_WEIGHT } from "./model-class.js";
+import { SIGNED_OUT } from "../usage/text.js";
 
 /** An account is left alone once its tightest window reaches this. */
 const CEILING = 95;
-
-/** States that mean the numbers say nothing usable. */
-const BROKEN = new Set(["dead", "unauthorized"]);
 
 /**
  * @typedef {object} Account
@@ -89,7 +87,7 @@ function usable(account) {
   if (account.provider !== "anthropic") return no("it is a Z.ai key, not an Anthropic account");
   if (account.refreshExpired) return no("its refresh token has expired; sign it in again");
   if (account.quarantined) return no("its login was rejected; sign it in again");
-  if (BROKEN.has(account.state)) return no(account.state === "dead" ? "its login expired" : "it is signed out");
+  if (SIGNED_OUT.has(account.state)) return no(account.state === "dead" ? "its login expired" : "it is signed out");
   return { ok: true, reason: null };
 }
 

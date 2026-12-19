@@ -3,31 +3,34 @@
 //
 // The cache is not a nicety. The Anthropic usage endpoint budgets requests and
 // answers 429 when a caller is greedy, and this data now has two consumers —
-// the terminal picker and the VS Code status bar — which would otherwise
+// the terminal picker and the VS Code status bar, which would otherwise
 // compete for one budget. They share this file, so they share the backoff.
 
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { zaiConfig, zclaudeHome } from "../config.js";
 import { log } from "../logger.js";
 import { claudeCredentialService, DEFAULT_CREDENTIAL_SERVICE } from "../profiles/keychain-name.js";
-import { describeCredential, parseCredential, readCredential } from "../credentials/keychain.js";
+import { parseCredential, readCredential } from "../credentials/keychain.js";
 import { accountKey, configFileIn, configFilePath, readIdentityBlock } from "../credentials/identity.js";
 import { defaultLoginDir } from "../profiles/launch.js";
 import { lineageOf, refreshLineage } from "../credentials/lineage.js";
 import { acquire } from "../credentials/locks.js";
-import { loadCredential } from "../store.js";
+import { loadCredential, writeJsonAtomic } from "../store.js";
 import { fetchQuota } from "../zai.js";
 import { fetchUsage, needsRefresh, normaliseUsage } from "./anthropic.js";
 import { POLL_MS, claimed, mayLookUp } from "./pace.js";
-import { countdown, resetPhrase, resetTime } from "./when.js";
+import { resetTime } from "./when.js";
+import { SIGNED_OUT } from "./text.js";
 
 // 2: entries are filed by account (credentials/identity.js accountKey), not by
 // profile name. A version-1 file is a cache and is simply dropped.
 const CACHE_VERSION = 2;
 /** Z.ai reports window units as numbers; 3 is the rolling 5 hours, 6 the week. */
 const QUOTA_WINDOWS = { 5: "fiveHour", 3: "fiveHour", 6: "weekly" };
+
+export { formatCredits, formatUsage, signInHint, usageRows } from "./text.js";
 
 export function usagePath(env = process.env) {
   return join(zclaudeHome(env), "usage.json");
@@ -69,174 +72,37 @@ export function defaultLoginRecord(env = process.env) {
   };
 }
 
+/** A slot with no account (signed out, never signed in) is filed under its own name, so it shares nothing. */
+const slotKey = (record) => `slot:${record.name}`;
+
 /**
- * Where a record's numbers are filed: the account it is signed in to now,
- * read at the moment of asking. A Z.ai key is its own pool, named by profile.
- * A slot with no account (signed out, never signed in) is filed under its
- * own name, so it shares nothing.
+ * Where a record's numbers are filed: the account it is signed in to now.
+ * A Z.ai key is its own pool, named by profile. A server of your own has no
+ * quota and no account: its name is its key. The identity comes from the
+ * record's `probe` when the caller read it, and from the config file otherwise.
  * @param {UsageRecord} record
  */
-export async function usageKeyOf(record) {
-  if (record.provider === "zai") return `zai:${record.name}`;
-  // A server of your own has no quota and no account: its name is its key.
-  if (record.provider === "vllm") return `local:${record.name}`;
-  const identity = await readIdentityBlock(record.configPath ?? configFileIn(record.dir)).catch(() => null);
-  return accountKey(identity) ?? `slot:${record.name}`;
+export function usageKeyOf(record) {
+  if (record.provider === "zai") return Promise.resolve(`zai:${record.name}`);
+  if (record.provider === "vllm") return Promise.resolve(`local:${record.name}`);
+  if (record.probe) return Promise.resolve(accountKey(record.probe.identity) ?? slotKey(record));
+  return liveKey(record);
+}
+
+/** The key as the slot stands now, read again: a sign-in can land while a lookup runs. */
+function liveKey(record) {
+  return readIdentityBlock(record.configPath ?? configFileIn(record.dir))
+    .catch(() => null)
+    .then((identity) => accountKey(identity) ?? slotKey(record));
 }
 
 async function writeCache(cache, env = process.env) {
-  const path = usagePath(env);
-  const tmp = `${path}.${process.pid}.tmp`;
   try {
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    await writeFile(tmp, `${JSON.stringify({ ...cache, version: CACHE_VERSION }, null, 2)}\n`, { mode: 0o600 });
-    await chmod(tmp, 0o600).catch(() => {});
-    await rename(tmp, path);
+    await writeJsonAtomic(usagePath(env), { ...cache, version: CACHE_VERSION });
   } catch (error) {
     // A cache that cannot be written costs a re-fetch, nothing more.
     log.debug("usage", "cache not written", { error });
   }
-}
-
-const STATE_TEXT = Object.freeze({
-  unauthorized: "sign in to see usage",
-  dead: "login expired",
-  throttled: "usage rate limited, try again shortly",
-  offline: "usage unavailable",
-  unknown: "",
-});
-
-/**
- * A window a reset time is worth showing for. At 4% nobody is waiting for the
- * clock, and a row that repeats "resets in 6d" three times buries the numbers
- * that were the point of it.
- */
-const PRESSED = 50;
-
-/**
- * One window, with its percentage in a fixed three columns.
- *
- * The terminal is monospace, so padding is the whole difference between rows
- * that line up and rows that merely follow each other: "5h   3%" over
- * "5h 100%" puts every later column in the same place on every row.
- */
-function windowText(label, window) {
-  return window ? `${label} ${String(Math.round(window.pct)).padStart(3)}%` : null;
-}
-
-/**
- * The clock for whichever window is closest to its ceiling, at the end of the
- * line rather than beside its own percentage.
- *
- * One clock, and always last: a clock in the middle of the row pushed every
- * later column somewhere different on every row, which is exactly what the
- * padding above is there to prevent.
- */
-function resetTail(windows, now) {
-  const worst = windows.filter(Boolean).toSorted((a, b) => b.pct - a.pct)[0];
-  if (!worst || Math.round(worst.pct) < PRESSED) return "";
-  const left = countdown(worst.resetsAt, now);
-  return left ? `⟳${left}` : "";
-}
-
-/** What is left to spend beyond the plan, when that is switched on. */
-export function formatCredits(credits) {
-  if (!credits) return "";
-  if (credits.enabled) {
-    if (credits.remaining === null) return "credits on";
-    const amount = credits.remaining.toFixed(2);
-    return `credits ${credits.currency === "USD" ? `$${amount}` : `${amount} ${credits.currency ?? ""}`.trim()} left`;
-  }
-  if (credits.spendLimitReached) return "credit limit reached";
-  // A deliberate "off" is not news; running out is.
-  return credits.reason === "out_of_credits" ? "credits spent" : "";
-}
-
-/**
- * States where the answer is not a number but a sign-in.
- *
- * `unauthorized` is a profile with no usable token at all; `dead` is one whose
- * refresh lineage the server has rejected, which no amount of retrying will
- * undo. Both are fixed by the same thing, and neither is fixed by waiting.
- */
-const NEEDS_SIGN_IN = new Set(["unauthorized", "dead"]);
-
-/**
- * What to do about a login, when that is what is wrong.
- *
- * One place, because four surfaces show this state — the picker, `profile list
- * --usage`, `doctor` and the editor's hover — and a row that says "login
- * expired" without saying what to do about it is a dead end in all four.
- *
- * Two answers. A registered profile is signed in by name. The `claude` row is
- * the default login, which Claude Code owns and asks for itself: there is
- * nothing for zclaude to run, and zclaude never signs that login in or out.
- *
- * @param {object | null} usage
- * @param {string | {id?: string, name?: string, builtin?: boolean}} profile
- * @returns {{command: string | null, why: string, how: string, here: boolean} | null}
- */
-export function signInHint(usage, profile) {
-  const state = usage?.state;
-  if (!state || !NEEDS_SIGN_IN.has(state)) return null;
-  const why = STATE_TEXT[state];
-  const name = typeof profile === "string" ? profile : (profile?.id ?? profile?.name ?? "");
-  const builtin = typeof profile === "object" && profile?.builtin === true;
-  if (!builtin) {
-    const command = `zclaude account login ${name}`;
-    return { command, why, how: `run \`${command}\``, here: true };
-  }
-  return { command: null, why, how: "launch it; Claude Code asks for a login itself", here: false };
-}
-
-/**
- * Percentages, as a line a list can show, with the reset clock on whichever
- * window is close enough to matter.
- * @param {object | null} usage
- * @param {number} [now]
- */
-export function formatUsage(usage, now = Date.now()) {
-  if (!usage) return "";
-  if (Object.hasOwn(STATE_TEXT, usage.state)) return STATE_TEXT[usage.state];
-  const scoped = usage.scoped ?? [];
-  const parts = [
-    windowText("5h", usage.fiveHour),
-    windowText("wk", usage.weekly),
-    ...scoped.map((scope) => windowText(scope.name, scope)),
-  ].filter(Boolean);
-  if (parts.length === 0) return "";
-  // Credit only when there is a balance to know about. An account that never
-  // turned it on repeating "credits spent" on every row says nothing and costs
-  // the width that the numbers need; `profile list --usage` spells it out.
-  const credit = usage.credits?.enabled || usage.credits?.spendLimitReached ? formatCredits(usage.credits) : "";
-  const tail = [
-    resetTail([usage.fiveHour, usage.weekly, ...scoped], now),
-    credit,
-    usage.state === "stale" ? "(cached)" : "",
-  ].filter(Boolean);
-  return [parts.join(" · "), ...tail].join("  ");
-}
-
-/**
- * Every window with its own reset, for a line with room: `profile show`, the
- * highlighted row's detail, the extension's hover.
- * @param {object | null} usage
- * @param {number} [now]
- * @param {{locale?: string, timeZone?: string}} [options]
- * @returns {Array<{label: string, pct: number, resets: string}>}
- */
-export function usageRows(usage, now = Date.now(), options = {}) {
-  if (!usage || Object.hasOwn(STATE_TEXT, usage.state)) return [];
-  const windows = [
-    usage.fiveHour ? { label: "5 hours", window: usage.fiveHour } : null,
-    usage.weekly ? { label: "week", window: usage.weekly } : null,
-    ...(usage.scoped ?? []).map((scope) => ({ label: `${scope.name} week`, window: scope })),
-  ].filter(Boolean);
-  return windows.map(({ label, window }) => ({
-    label,
-    pct: Math.round(window.pct),
-    resets: resetPhrase(window.resetsAt, now, options),
-  }));
 }
 
 function empty(state, detail = null) {
@@ -246,7 +112,8 @@ function empty(state, detail = null) {
 // ------------------------------------------------------------------- Z.ai
 
 async function zaiUsage(record, { env, fetchImpl, signal, now }) {
-  const stored = await loadCredential({ env, profile: record.name });
+  // The caller's read of the key (profiles/probe.js) stands, a missing key included.
+  const stored = record.probe ? record.probe.key : await loadCredential({ env, profile: record.name });
   if (!stored) return empty("unauthorized");
   const quota = await fetchQuota(stored.apiKey, zaiConfig(env), { fetchImpl, signal });
   if (!quota) return empty("offline");
@@ -281,15 +148,21 @@ async function zaiUsage(record, { env, fetchImpl, signal, now }) {
  * client mints the next token and this one spends what is left of the current
  * one instead.
  */
-async function freshCredential(record, { env, fetchImpl, signal, allowRefresh, now, security }) {
-  // The default login's item carries no directory hash, so a record may name
-  // the service outright instead of deriving it.
-  const service = record.credentialService ?? claudeCredentialService(record.dir);
+async function freshCredential(record, { env, fetchImpl, signal, allowRefresh, now, security, records }) {
   let raw;
-  try {
-    raw = await readCredential({ service, env, security });
-  } catch (error) {
-    return { state: "unknown", detail: error.message };
+  if (record.probe?.credential === "keychain" || record.probe?.credential === "none") {
+    // Read moments ago by the caller (profiles/probe.js), under the same
+    // account name: not there is not there, and the text is the token.
+    raw = record.probe.secret;
+  } else {
+    // The default login's item carries no directory hash, so a record may name
+    // the service outright instead of deriving it.
+    const service = record.credentialService ?? claudeCredentialService(record.dir);
+    try {
+      raw = await readCredential({ service, env, security });
+    } catch (error) {
+      return { state: "unknown", detail: error.message };
+    }
   }
   const blob = parseCredential(raw);
   if (!blob) return { state: "unauthorized" };
@@ -301,7 +174,7 @@ async function freshCredential(record, { env, fetchImpl, signal, allowRefresh, n
   const usable = Number.isFinite(expiresAt) && expiresAt > now;
   if (!allowRefresh) return usable ? { state: "ok", blob } : { state: "stale-token" };
 
-  const refreshed = await refreshLineage(lineageOf(blob), { env, security, fetchImpl, signal, now });
+  const refreshed = await refreshLineage(lineageOf(blob), { env, security, fetchImpl, signal, now, records });
   if (refreshed.state === "not-ours") {
     log.debug("usage", "left this login alone", { profile: record.name, reason: refreshed.detail });
     return usable ? { state: "ok", blob } : { state: "stale-token", detail: refreshed.detail };
@@ -348,6 +221,10 @@ async function anthropicUsage(record, options) {
  * @property {string} [dir] the profile's config directory, for an Anthropic login
  * @property {string} [credentialService] overrides the service derived from `dir`
  * @property {string} [configPath] the identity file, when it is not the one inside `dir`
+ * @property {{identity?: object | null, credential?: string, secret?: string | null, key?: object | null}} [probe]
+ *   what the caller read of this profile already (profiles/probe.js): its identity,
+ *   where its login lives and that login's text, or its Z.ai key. A lookup then
+ *   reads none of them again.
  */
 
 /**
@@ -370,22 +247,21 @@ export async function usageFor(record, options = {}) {
     claim: decided = null,
     persist = true,
     settled: collect = null,
+    // The registry, for a caller that read it, so that a token refresh does not.
+    records = null,
+    // The key, for a caller that computed it for every record at once (usageForAll).
+    key: givenKey = null,
   } = options;
   const cache = given ?? (await readCache(env));
-  const key = await usageKeyOf(record);
-  const served = servedFromCache(cache, key, { now, ttlMs, force });
-  if (served) return { ...served, account: key };
-  const claim = decided ?? (await claimLookups([{ key, endpoint: endpointOf(record) }], { env, now, force })).get(key);
-  if (!claim.ok) return { ...withoutLookup(claim.entry ?? cache.accounts[key], claim.why, now), account: key };
+  const key = givenKey ?? (await usageKeyOf(record));
+  const answered = await answeredWithoutLookup(cache, record, key, { env, now, ttlMs, force, decided });
+  if (answered) return answered;
 
-  const fetched =
-    record.provider === "zai"
-      ? await zaiUsage(record, { env, fetchImpl, signal, now })
-      : await anthropicUsage(record, { env, fetchImpl, signal, allowRefresh, now, security });
+  const fetched = await fetchOne(record, { env, fetchImpl, signal, allowRefresh, now, security, records });
   // Filed under the account the slot holds after the lookup: a sign-in that
   // landed while it ran moved the slot, and these numbers came from whichever
   // credential the lookup read, so they are filed only when the two agree.
-  const after = await usageKeyOf(record);
+  const after = record.provider === "anthropic" ? await liveKey(record) : key;
   if (after !== key) {
     log.warn("usage", "the account changed during a usage lookup; not filed", { profile: record.name });
     return { ...empty("unknown", "the account changed while its usage was being read"), account: after };
@@ -395,6 +271,23 @@ export async function usageFor(record, options = {}) {
   if (persist) await persistSettled([result], { env, now });
   return { ...result.returned, account: key };
 }
+
+/**
+ * What a record is given without a lookup: the cache while it is fresh or in
+ * backoff, or the cached numbers once the machine's budget says no. Null when
+ * the lookup may go ahead (its claim stands).
+ */
+async function answeredWithoutLookup(cache, record, key, { env, now, ttlMs, force, decided }) {
+  const served = servedFromCache(cache, key, { now, ttlMs, force });
+  if (served) return { ...served, account: key };
+  const claim = decided ?? (await claimLookups([{ key, endpoint: endpointOf(record) }], { env, now, force })).get(key);
+  if (claim.ok) return null;
+  return { ...withoutLookup(claim.entry ?? cache.accounts[key], claim.why, now), account: key };
+}
+
+/** One provider's lookup, on a claim that was granted. */
+const fetchOne = (record, options) =>
+  record.provider === "zai" ? zaiUsage(record, options) : anthropicUsage(record, options);
 
 /** Which endpoint's budget a record's lookup spends. */
 const endpointOf = (record) => (record.provider === "zai" ? "zai" : "anthropic");
@@ -469,14 +362,6 @@ function servedFromCache(cache, name, { now, ttlMs, force }) {
 }
 
 /**
- * States that settle the question rather than failing to answer it. A profile
- * that is signed out has no usage, and last week's numbers are not a better
- * answer than saying so — they are a wrong one that never expires, because the
- * cache would keep serving them past every later lookup.
- */
-const DEFINITE = new Set(["unauthorized", "dead"]);
-
-/**
  * Store what came back. Old numbers beat no numbers when the lookup merely
  * failed, so a timeout or a 429 keeps the last good ones and says they are
  * stale. A previous entry that had no numbers either is not worth keeping:
@@ -484,7 +369,9 @@ const DEFINITE = new Set(["unauthorized", "dead"]);
  * with a blank one.
  */
 function settle(name, fetched, { now, previous }) {
-  const definite = fetched.state === "ok" || DEFINITE.has(fetched.state);
+  // A signed-out profile has no usage, and last week's numbers are not a
+  // better answer than saying so: they are a wrong one that never expires.
+  const definite = fetched.state === "ok" || SIGNED_OUT.has(fetched.state);
   let entry;
   if (definite) entry = fetched;
   else if (hasNumbers(previous)) entry = { ...previous, state: "stale", detail: fetched.detail ?? null };
@@ -586,8 +473,6 @@ function mergeObserved(previous, observed, now) {
  *
  * Never throws and never blocks the request it came from.
  *
- * Filed under the account the record's slot holds as the reading lands, so a
- * profile re-signed to another account never inherits the old one's numbers.
  *
  * @param {UsageRecord} record the profile whose credential the response came back on
  * @param {{fiveHour: {pct: number, resetsAt: string | null} | null, weekly: {pct: number} | null, status?: string | null, fetchedAt?: number}} observed
@@ -595,7 +480,9 @@ function mergeObserved(previous, observed, now) {
  */
 export async function observeUsage(record, observed, { env = process.env, now = Date.now() } = {}) {
   if (!observed || !record?.name || (!observed.fiveHour && !observed.weekly)) return null;
-  const key = await usageKeyOf(record);
+  // Filed under the account the slot holds as the reading lands, read now:
+  // a profile re-signed to another account never inherits the old numbers.
+  const key = record.provider === "anthropic" ? await liveKey(record) : await usageKeyOf(record);
   let release;
   try {
     release = await acquire(`${usagePath(env)}.lock`, { staleMs: 5000, timeoutMs: 2000 });
@@ -629,7 +516,7 @@ export async function observeUsage(record, observed, { env = process.env, now = 
  * Usage for several profiles at once, reported as each one lands so a caller
  * can paint a row at a time rather than waiting for the slowest.
  * @param {Array<object>} records
- * @param {{onResult?: (name: string, usage: object) => void, env?: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, signal?: AbortSignal, now?: number, ttlMs?: number, force?: boolean, allowRefresh?: boolean, security?: object}} [options]
+ * @param {{onResult?: (name: string, usage: object) => void, env?: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, signal?: AbortSignal, now?: number, ttlMs?: number, force?: boolean, allowRefresh?: boolean, security?: object, records?: object[] | null}} [options]
  */
 export async function usageForAll(records, options = {}) {
   const { onResult, env = process.env, now = Date.now(), ...rest } = options;
@@ -639,6 +526,8 @@ export async function usageForAll(records, options = {}) {
   // Every account that is not fresh in the cache is claimed at once, under one
   // take of the lock, rather than each lookup queuing for it.
   const keys = await Promise.all(records.map(async (record) => ({ key: await usageKeyOf(record), record })));
+  // Each record's key as computed above is handed to usageFor, so it is computed once.
+  const keysByRecord = new Map(keys.map(({ key, record }) => [record, key]));
   const due = keys.filter(
     ({ key }) => !servedFromCache(cache, key, { now, ttlMs: rest.ttlMs ?? POLL_MS, force: Boolean(rest.force) }),
   );
@@ -650,13 +539,15 @@ export async function usageForAll(records, options = {}) {
   const inFlight = new Map();
   await Promise.all(
     records.map(async (record) => {
-      const key = await usageKeyOf(record);
+      const key = keysByRecord.get(record);
       if (!inFlight.has(key)) {
         const claim = verdicts.get(key) ?? null;
-        const lookup = usageFor(record, { ...rest, env, now, cache, claim, persist: false, settled }).catch((error) => {
-          log.warn("usage", "usage lookup failed", { profile: record.name, error });
-          return { ...empty("unknown", error.message), account: key };
-        });
+        const lookup = usageFor(record, { ...rest, env, now, cache, claim, key, persist: false, settled }).catch(
+          (error) => {
+            log.warn("usage", "usage lookup failed", { profile: record.name, error });
+            return { ...empty("unknown", error.message), account: key };
+          },
+        );
         inFlight.set(key, lookup);
       }
       const usage = await inFlight.get(key);
@@ -669,20 +560,4 @@ export async function usageForAll(records, options = {}) {
   // the others had recorded in between.
   await persistSettled(settled, { env, now });
   return results;
-}
-
-/**
- * What a profile's stored credential looks like, without reading its secret twice.
- * @param {{provider: string, dir?: string, credentialService?: string}} record
- * @param {{env?: NodeJS.ProcessEnv, now?: number, security?: import("../credentials/keychain.js").SecurityRunner}} [options]
- */
-export async function credentialHealth(record, { env = process.env, now = Date.now(), security } = {}) {
-  if (record.provider === "zai") return null;
-  try {
-    const service = record.credentialService ?? claudeCredentialService(record.dir);
-    const blob = parseCredential(await readCredential({ service, env, security }));
-    return blob ? describeCredential(blob, now) : null;
-  } catch {
-    return null;
-  }
 }

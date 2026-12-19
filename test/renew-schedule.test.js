@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
@@ -72,9 +73,15 @@ describe("what gets written", () => {
   });
 
   it("writes a crontab line that can be found again by name", () => {
-    const line = cronLine("/usr/local/bin/zclaude");
+    const own = { HOME: homedir(), ZCLAUDE_HOME: join(userInfo().homedir, ".zclaude") };
+    const line = cronLine("/usr/local/bin/zclaude", { env: own });
     assert.match(line, /^0 \*\/6 \* \* \* \/usr\/local\/bin\/zclaude self renew/u);
     assert.match(line, /# zclaude renew$/u, "the marker is how uninstall removes exactly this line");
+    assert.match(
+      cronLine("/z", { env: { HOME: "/scratch" } }),
+      /# zclaude renew [0-9a-f]{8}$/u,
+      "a scratch home's own marker",
+    );
   });
 });
 
@@ -88,8 +95,12 @@ describe("installing and removing the schedule", () => {
       assert.equal(result.mechanism, "launchd");
       assert.equal(result.path, agentPath(tools.env));
       const calls = await tools.read();
-      assert.match(calls, /launchctl bootout gui\/\d+\/com\.zclaude\.renew/u, "an old job is booted out first");
-      assert.match(calls, /launchctl bootstrap gui\/\d+ .*com\.zclaude\.renew\.plist/u);
+      assert.match(
+        calls,
+        /launchctl bootout gui\/\d+\/com\.zclaude\.renew\.[0-9a-f]{8}/u,
+        "an old job is booted out first",
+      );
+      assert.match(calls, /launchctl bootstrap gui\/\d+ .*com\.zclaude\.renew\.[0-9a-f]{8}\.plist/u);
       assert.match(await readFile(agentPath(tools.env), "utf8"), /<string>\/z\/zclaude<\/string>/u);
 
       const reported = await status({ env: tools.env, platform: "darwin" });
@@ -112,7 +123,7 @@ describe("installing and removing the schedule", () => {
       await install({ binary: "/z/zclaude", env: tools.env, platform: "darwin" });
       await install({ binary: "/z/zclaude", env: tools.env, platform: "darwin" });
       const plist = await readFile(agentPath(tools.env), "utf8");
-      assert.equal(plist.split(LABEL).length - 1, 1, "one label, one job");
+      assert.equal(plist.split(LABEL(tools.env)).length - 1, 1, "one label, one job");
     } finally {
       await home.cleanup();
     }
@@ -125,12 +136,12 @@ describe("installing and removing the schedule", () => {
       const paths = timerPaths(tools.env);
       const result = await install({ binary: "/z/zclaude", env: tools.env, platform: "linux" });
       assert.equal(result.mechanism, "systemd");
-      assert.match(await tools.read(), /systemctl --user enable --now zclaude-renew\.timer/u);
+      assert.match(await tools.read(), /systemctl --user enable --now zclaude-renew-[0-9a-f]{8}\.timer/u);
       assert.match(await readFile(paths.service, "utf8"), /ExecStart=\/z\/zclaude self renew/u);
 
       const removed = await uninstall({ env: tools.env, platform: "linux" });
       assert.deepEqual(removed.removed, [paths.timer]);
-      assert.match(await tools.read(), /systemctl --user disable --now zclaude-renew\.timer/u);
+      assert.match(await tools.read(), /systemctl --user disable --now zclaude-renew-[0-9a-f]{8}\.timer/u);
     } finally {
       await home.cleanup();
     }
@@ -150,6 +161,19 @@ describe("installing and removing the schedule", () => {
       const after = await tools.cron();
       assert.match(after, /backup\.sh/u);
       assert.doesNotMatch(after, /zclaude renew/u);
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("leaves the live account's line alone when a scratch home removes its own", async () => {
+    const home = await tempHome();
+    try {
+      const live = "0 */6 * * * /Users/x/.zclaude/app/zclaude self renew >/dev/null 2>&1 # zclaude renew\n";
+      const tools = await fakeTools(home, { present: ["crontab"], crontab: live });
+      await install({ binary: "/z/zclaude", env: tools.env, platform: "linux" });
+      await uninstall({ env: tools.env, platform: "linux" });
+      assert.equal(await tools.cron(), live);
     } finally {
       await home.cleanup();
     }

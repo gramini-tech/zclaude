@@ -6,9 +6,10 @@
 // map with its tool permissions stay behind: a personal profile must not
 // inherit a company's model access or approved tools.
 
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
 
+import { writeJsonAtomic } from "../store.js";
+import { configFileIn } from "../credentials/identity.js";
 import { canonicalConfigDir } from "./paths.js";
 
 /** Preferences worth carrying over. Everything else is earned by logging in. */
@@ -58,7 +59,7 @@ export function buildSeed(source = {}, { mcp = false, trust = false } = {}) {
 
 /** Read the default installation's config file, for seeding a new profile. */
 export async function readDefaultConfig(defaultDir) {
-  const path = join(canonicalConfigDir(defaultDir), ".claude.json");
+  const path = configFileIn(canonicalConfigDir(defaultDir));
   try {
     return JSON.parse(await readFile(path, "utf8"));
   } catch {
@@ -68,11 +69,7 @@ export async function readDefaultConfig(defaultDir) {
 
 /** Write the seed into a profile's config directory, replacing nothing else. */
 export async function writeSeed(configDir, seed) {
-  const path = join(canonicalConfigDir(configDir), ".claude.json");
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(seed, null, 2)}\n`, { mode: 0o600 });
-  await chmod(tmp, 0o600).catch(() => {});
-  await rename(tmp, path);
+  const path = configFileIn(canonicalConfigDir(configDir));
+  await writeJsonAtomic(path, seed);
   return path;
 }

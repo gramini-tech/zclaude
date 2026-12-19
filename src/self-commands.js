@@ -11,6 +11,7 @@ import { configureLogger, log } from "./logger.js";
 import { forgetAllProfiles } from "./profile-commands.js";
 import { uninstall as unschedule } from "./renew/schedule.js";
 import { uninstallDaemon } from "./router/daemon.js";
+import { SYNC_SERVICE } from "./sync/service.js";
 import { uninstallShims } from "./global.js";
 import { debug, info, success, warn } from "./ui/log.js";
 import {
@@ -100,6 +101,8 @@ async function removeEverythingOutsideTheHome(env) {
   // and the claude shims with their PATH line and editor setting.
   const daemon = await uninstallDaemon({ env });
   if (daemon.removed) info(`Removed the router service (${daemon.path}).`);
+  const syncService = await SYNC_SERVICE.uninstall({ env }).catch(() => ({ removed: false, path: "" }));
+  if (syncService.removed) info(`Removed the sync service (${syncService.path}).`);
   const shims = await uninstallShims({ env });
   for (const path of shims.rc) info(`Took the PATH line out of ${path}.`);
   const editors = await uninstallExtension({ env }).catch(() => []);
@@ -112,17 +115,21 @@ export async function cmdSelfUninstall({ options, env }) {
   const kind = detectInstallKind({ env });
   const keepConfig = Boolean(options.keepConfig);
 
-  const profiles = await forgetAllProfiles(env);
-  if (profiles.forgotten.length > 0) info(`Signed out of: ${profiles.forgotten.join(", ")}.`);
-  if (!keepConfig && profiles.profiles.length > 0)
-    info(`Removing ${profiles.profiles.length} profile director${profiles.profiles.length === 1 ? "y" : "ies"}.`);
-  if (!keepConfig) await removeEverythingOutsideTheHome(env);
+  // --keep-config keeps the profiles, so it keeps their logins too: a kept
+  // profile signed out would only be a profile to sign in to again.
+  if (!keepConfig) {
+    const profiles = await forgetAllProfiles(env);
+    if (profiles.forgotten.length > 0) info(`Signed out of: ${profiles.forgotten.join(", ")}.`);
+    if (profiles.profiles.length > 0)
+      info(`Removing ${profiles.profiles.length} profile director${profiles.profiles.length === 1 ? "y" : "ies"}.`);
+    await removeEverythingOutsideTheHome(env);
+  }
 
   if (kind === "checkout") {
     info("This is a git checkout: delete the clone and any symlink you made to it.");
   } else {
     info(`Removing the ${kind === "npm" ? "npm" : "script"} installation of zclaude`);
-    const code = await selfUninstall({ env, kind, keepConfig });
+    const code = await selfUninstall({ env, kind });
     if (code !== 0) throw new ZclaudeError(`The uninstall exited with ${code}.`, { exitCode: EXIT.INTERNAL });
     if (kind === "npm") {
       const binDir = await npmBinDir(execFile, env);

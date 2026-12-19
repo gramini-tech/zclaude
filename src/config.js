@@ -84,6 +84,16 @@ export function zclaudeHome(env = process.env) {
   return join(home, ".zclaude");
 }
 
+/**
+ * The kill switch's marker (kill-switch.js). While it exists every claude
+ * start passes zclaude by: the shims check for it without Node, `zclaude exec`
+ * before anything else. Creating the file by hand switches zclaude off even
+ * when zclaude itself cannot run; `zclaude on` removes it.
+ */
+export function offMarkerPath(env = process.env) {
+  return join(zclaudeHome(env), "off");
+}
+
 export function loginTimeoutMs(env = process.env) {
   const raw = Number(pick(env, "ZCLAUDE_LOGIN_TIMEOUT", ""));
   const seconds = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : TIMEOUTS.loginDefaultSec;

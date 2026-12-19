@@ -10,11 +10,12 @@
 // Any write is read, replace exactly one key, write back. Replacing the file
 // wholesale is how a tool loses somebody's `projects` and `mcpServers`.
 
-import { chmod, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { log } from "../logger.js";
+import { writeTextAtomic } from "../store.js";
 
 const CONFIG_BASENAME = ".claude.json";
 
@@ -87,14 +88,42 @@ export function describeIdentity(account) {
 }
 
 /**
- * Names grouped by the account they are signed in as, for the groups with more
- * than one name in them.
+ * The account an identity names, or null when it names none.
  *
- * The key is both uuids, never the email. One address can hold two accounts —
- * a company seat and a personal subscription on the same address are separate
- * organisations with separate quotas — and they are two accounts worth having
- * twice. The same account under two names is not: its two rows report one
- * pool, so identical numbers on both are the truth and look like a bug.
+ * Both uuids are required. One address can hold two accounts: a company seat
+ * and a personal plan share an `accountUuid` and differ in organisation, and
+ * are metered apart. One uuid alone is exactly the case this exists to tell
+ * apart, so it is not an account. Every per-account fact (usage, a header
+ * reading, a running session, a profile's binding) is filed under this and
+ * never under a profile name or the word "claude": the default login's slot
+ * can be signed in to another account by anything on the machine, and the
+ * numbers must follow the account, not the slot.
+ * @param {{accountUuid?: unknown, organizationUuid?: unknown, email?: unknown, organization?: unknown} | null | undefined} identity
+ * @returns {{accountUuid: string, organizationUuid: string, email: string | null, organization: string | null} | null}
+ */
+export function bindingFrom(identity) {
+  const accountUuid = typeof identity?.accountUuid === "string" ? identity.accountUuid : "";
+  const organizationUuid = typeof identity?.organizationUuid === "string" ? identity.organizationUuid : "";
+  if (!accountUuid || !organizationUuid) return null;
+  return {
+    accountUuid,
+    organizationUuid,
+    email: typeof identity?.email === "string" ? identity.email : null,
+    organization: typeof identity?.organization === "string" ? identity.organization : null,
+  };
+}
+
+/** The one name of an account: both uuids. Null when the identity names none. */
+export function accountKey(identity) {
+  const account = bindingFrom(identity);
+  return account ? `${account.accountUuid}/${account.organizationUuid}` : null;
+}
+
+/**
+ * Names grouped by the account they are signed in as, for the groups with more
+ * than one name in them. The same account under two names is not two accounts:
+ * its two rows report one pool, so identical numbers on both are the truth and
+ * look like a bug.
  * @param {Array<{name: string, accountUuid?: string | null, organizationUuid?: string | null}>} accounts
  * @returns {string[][]}
  */
@@ -112,26 +141,10 @@ export function sameAccountGroups(accounts) {
 }
 
 /**
- * The one name of an account: both uuids, because one address can hold a
- * company seat and a personal plan, which share an accountUuid and differ in
- * organisation, and are metered apart. Null when either is missing. Every
- * per-account fact (usage, a header reading, a running session) is filed under
- * this and never under a profile name or the word "claude": the default
- * login's slot can be signed in to another account by anything on the
- * machine, and the numbers must follow the account, not the slot.
- * @param {{accountUuid?: string | null, organizationUuid?: string | null} | null | undefined} identity
- */
-export function accountKey(identity) {
-  const account = identity?.accountUuid;
-  const organization = identity?.organizationUuid;
-  return account && organization ? `${account}/${organization}` : null;
-}
-
-/**
  * Replace the identity block, leaving every other key exactly as it was.
- *
- * Written to a temp file and renamed, so a crash leaves either the old file or
- * the new one. The caller holds the config lock while this runs.
+ * Written through the one atomic writer (store.js), so a crash leaves either
+ * the old file or the new one. The caller holds the config lock while this
+ * runs. The file is inside a directory that exists: it was read first.
  * @param {string} path
  * @param {object | null} account the block to install, or null to remove it
  */
@@ -144,10 +157,7 @@ export async function writeIdentityBlock(path, account) {
   const next = { ...before };
   if (account) next.oauthAccount = account;
   else delete next.oauthAccount;
-  const tmp = `${path}.zclaude-${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-  await chmod(tmp, 0o600).catch(() => {});
-  await rename(tmp, path);
+  await writeTextAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
   log.info("swap", "identity block written", {
     path,
     keysBefore: Object.keys(before).length,

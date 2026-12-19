@@ -15,6 +15,7 @@ import { zclaudeHome } from "./config.js";
 import { usageError } from "./errors.js";
 import { canonicalConfigDir } from "./profiles/paths.js";
 import { ensureHome, readJson, writeJsonAtomic } from "./store.js";
+import { invalidateLaunchTable } from "./launch-table.js";
 
 /**
  * A folder as a process started in it sees it: absolute, and through any
@@ -61,6 +62,8 @@ export async function readAccounts(env = process.env) {
 async function writeAccounts(accounts, env) {
   await ensureHome(env);
   await writeJsonAtomic(accountsPath(env), accounts);
+  // The active account and the pins are what the shim's table answers from.
+  await invalidateLaunchTable(env);
 }
 
 /** Make `account` the machine's active one. */

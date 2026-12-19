@@ -18,15 +18,9 @@ import { conversationKey, createAffinity, DEFAULT_TTL_MS } from "../src/router/a
 import { createLedger, DEFAULT_CAP } from "../src/router/ledger.js";
 import { DEFAULT_ROUTER_CONFIG, ROUTE_CLASSES } from "../src/router/config.js";
 import { createSelector } from "../src/router/select.js";
-import {
-  hostAllowed,
-  mintToken,
-  passthroughOnly,
-  ROUTER_TOKEN_HEADER,
-  routerTokenFrom,
-  startRouter,
-  tokenMatches,
-} from "../src/router/server.js";
+import { hostAllowed, passthroughOnly, routerTokenFrom, startRouter } from "../src/router/server.js";
+import { mintToken } from "../src/router/state.js";
+import { ROUTER_TOKEN_HEADER, tokenMatches } from "../src/router/inject.js";
 import { putRegistered } from "../src/profiles/registry.js";
 import { tempHome } from "./helpers.js";
 import { sseBody } from "./router-fixtures.js";

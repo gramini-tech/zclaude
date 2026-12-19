@@ -7,6 +7,15 @@ export function registerSecret(value) {
   if (typeof value === "string" && value.length >= 8) secrets.add(value);
 }
 
+/**
+ * Stop redacting a value that can no longer be used: a refresh token the
+ * server rotated away. Without this a long-running router's set grows with
+ * every renewal, and every log line pays for it.
+ */
+export function forgetSecret(value) {
+  secrets.delete(value);
+}
+
 export function redact(text) {
   let out = String(text ?? "");
   for (const secret of secrets) {

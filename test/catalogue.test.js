@@ -18,7 +18,6 @@ import {
   orderModels,
   resolveModel,
   versionKey,
-  windowFor,
 } from "../src/router/catalogue.js";
 import { DEFAULT_CREDENTIAL_SERVICE } from "../src/profiles/keychain-name.js";
 import { mockFetch, tempHome } from "./helpers.js";
@@ -280,12 +279,6 @@ describe("resolving what the config asked for", () => {
     for (const id of ["x-flash", "claude-haiku-9", "gpt-mini", "m-lite", "n-turbo", "q-small"])
       assert.equal(isFastTier(id), true, id);
     for (const id of ["acme-big-3", "claude-opus-9"]) assert.equal(isFastTier(id), false, id);
-  });
-
-  it("prefers the provider's context window and falls back to the table", () => {
-    assert.equal(windowFor("acme-big-3", catalogue), 1_000_000);
-    // Unknown to the catalogue, so config.js answers, which is the floor.
-    assert.equal(typeof windowFor("something-else", catalogue), "number");
   });
 });
 

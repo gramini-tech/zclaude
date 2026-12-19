@@ -2,6 +2,7 @@
 
 import { contextWindowFor, TIMEOUTS } from "./config.js";
 import { request } from "./http.js";
+import { countdown, resetTime } from "./usage/when.js";
 
 function modelIds(json) {
   const list = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
@@ -107,15 +108,16 @@ function windowLabel(unit) {
   return WINDOW_LABELS[unit] ?? String(unit);
 }
 
+/** A reset time Z.ai sends as epoch seconds or milliseconds, or as a date string, as milliseconds. */
+function resetMs(value) {
+  if ([null, undefined, ""].includes(value)) return null;
+  return resetTime(typeof value === "number" && value < 1e12 ? value * 1000 : value);
+}
+
 function resetHint(value, now = Date.now()) {
-  if ([null, undefined, ""].includes(value)) return "";
-  const date = typeof value === "number" ? new Date(value < 1e12 ? value * 1000 : value) : new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const minutes = Math.round((date.getTime() - now) / 60_000);
-  if (minutes <= 0) return " (resets now)";
-  if (minutes < 90) return ` (resets in ${minutes}m)`;
-  if (minutes < 48 * 60) return ` (resets in ${Math.round(minutes / 60)}h)`;
-  return ` (resets in ${Math.round(minutes / (24 * 60))}d)`;
+  const left = countdown(resetMs(value), now);
+  if (!left) return " (resets now)";
+  return left === "now" ? " (resets now)" : ` (resets in ${left})`;
 }
 
 /** One-line human summary, or null when there is nothing to say. */

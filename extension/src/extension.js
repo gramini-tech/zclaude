@@ -15,8 +15,11 @@ const vscode = require("vscode");
 const { findBinary, run, runJson, version } = require("./cli.js");
 const {
   ACTIONS,
+  CLAUDE_CODE_EXTENSION,
   DEFAULT_LOGIN,
   busyByName,
+  claudeMissing,
+  claudeMissingPanel,
   configDirOf,
   hoverPanel,
   isSupported,
@@ -155,18 +158,28 @@ async function refreshStatusBar({ force = false } = {}) {
     }
     // All of it is cached by zclaude for a minute, which is why this can run
     // on every window focus without becoming a network call each time.
-    const [{ entries, error }, sessions, read, router] = await Promise.all([
+    const [{ entries, error }, sessions, read, router, sync] = await Promise.all([
       readEntries({ usage: true, force }),
       readBusy(),
       readAccounts(),
       readRouter(),
+      readSync(),
     ]);
     if (error) log(`zclaude account list: ${error}`);
+    // zclaude refuses everything without Claude Code (exit 3): say so plainly.
+    if (claudeMissing(error)) {
+      item.text = "zc $(circle-slash)";
+      item.tooltip = panel(claudeMissingPanel());
+      return;
+    }
     const busy = busyByName(entries, sessions);
     const accounts = read ? await settle(read, entries) : null;
     const chosen = accounts ? selection(accounts, folder()) : null;
     item.text = entries.length > 0 ? statusBarText({ entries, chosen, version: installed, router }) : "zc $(warning)";
-    item.tooltip = panel(hoverPanel({ entries, chosen, busy, version: installed, error, router }));
+    const editorClaude = Boolean(vscode.extensions.getExtension(CLAUDE_CODE_EXTENSION));
+    item.tooltip = panel(hoverPanel({ entries, chosen, busy, version: installed, error, router, sync, editorClaude }));
+    offerJoins(sync).catch((error_) => log(`join request: ${error_.message}`));
+    setJoinPoll(Boolean(sync?.enabled));
   } catch (error) {
     log(`could not read the accounts: ${error.message}`);
     item.text = "zc $(warning)";
@@ -231,6 +244,10 @@ async function act(chosen, { entries }) {
     }
     case ACTIONS.routerOff: {
       await routerOff();
+      return;
+    }
+    case ACTIONS.off: {
+      await killSwitchOff();
       return;
     }
     case ACTIONS.pin: {
@@ -306,10 +323,107 @@ async function routerOn(mode) {
   tell(`The router is on, ${mode}. Open Claude Code sessions move onto it at their next turn boundary.`);
 }
 
+/** `zclaude sync status --json`: on or off, as whom, the last round; null from a zclaude without sync. */
+async function readSync() {
+  if (!binary) return null;
+  const { data } = await runJson(binary, ["api", "sync"]);
+  return data && typeof data === "object" ? data : null;
+}
+
+/**
+ * Sign in with Google for sync. It opens a browser and, on the first machine,
+ * asks for a recovery passphrase, which is typed in a terminal and never
+ * handled here, so the editor opens one with the command typed.
+ */
+function syncOn() {
+  if (!locate()) return;
+  const terminal = vscode.window.createTerminal("zclaude sync on");
+  terminal.show();
+  terminal.sendText(`${binary} sync on`);
+}
+
+/** Join requests already asked about in this window, so each is asked once. */
+const askedJoins = new Set();
+
+/**
+ * Ask about each machine waiting to join that this window has not asked about:
+ * its name and the code its own screen shows, Allow or Deny. The code is the
+ * check that the request is the one the person just made on that machine.
+ */
+async function offerJoins(sync) {
+  const waiting = Array.isArray(sync?.pending) ? sync.pending : [];
+  for (const request of waiting) {
+    if (askedJoins.has(request.machine)) continue;
+    askedJoins.add(request.machine);
+    const code = `${request.code.slice(0, 3)} ${request.code.slice(3)}`;
+    const answer = await vscode.window.showInformationMessage(
+      `"${request.label}" asks to sync your zclaude profiles. Allow it only if its screen shows ${code}.`,
+      { modal: true },
+      `Allow (${code})`,
+      "Deny",
+    );
+    if (answer === "Deny") await change(["api", "sync-deny", request.machine], `refuse ${request.label}`);
+    else if (
+      answer?.startsWith("Allow") &&
+      (await change(["api", "sync-approve", request.machine], `approve ${request.label}`))
+    )
+      tell(`${request.label} is approved; it syncs within a few seconds.`);
+  }
+}
+
+async function syncNow() {
+  if (!(await change(["api", "sync-now"], "sync"))) return;
+  await refreshStatusBar({ force: true });
+  tell("This machine is in step with your other machines.");
+}
+
+async function syncOff() {
+  const answer = await vscode.window.showWarningMessage(
+    "Stop syncing on this machine?",
+    {
+      modal: true,
+      detail:
+        "zclaude signs out of Google here and forgets the vault key. Profiles on this machine stay as they are; the vault and your other machines are untouched.",
+    },
+    "Stop syncing",
+  );
+  if (answer !== "Stop syncing" || !(await change(["api", "sync-off"], "turn sync off"))) return;
+  await refreshStatusBar();
+  tell("Sync is off on this machine.");
+}
+
 async function routerOff() {
   if (!(await change(["api", "router-off"], "turn the router off"))) return;
   await refreshStatusBar();
-  tell("The router is off. Open Claude Code sessions go straight to Anthropic from their next turn boundary.");
+  tell(
+    "The router is off. Sessions stay on the account in use and go straight to Anthropic from their next turn boundary.",
+  );
+}
+
+/**
+ * The kill switch (`zclaude off`): every new claude on the default login, as
+ * if zclaude were not installed. Asked first, since it removes the editor's
+ * process wrapper setting and routing with it; `zclaude.on` puts them back.
+ */
+async function killSwitchOff() {
+  const answer = await vscode.window.showWarningMessage(
+    "Turn zclaude off?",
+    {
+      modal: true,
+      detail:
+        'Every new Claude Code session, here and in every terminal, starts on your default login as if zclaude were not installed. Routing goes off and the router finishes the sessions still on it. Open sessions here move at their next turn boundary. Profiles stay; "zclaude: Turn zclaude back on" restores the rest.',
+    },
+    "Turn zclaude off",
+  );
+  if (answer !== "Turn zclaude off" || !(await change(["api", "off"], "turn zclaude off"))) return;
+  await refreshStatusBar();
+  tell("zclaude is off. New sessions start on your default login.");
+}
+
+async function killSwitchOn() {
+  if (!(await change(["api", "on"], "turn zclaude back on"))) return;
+  await refreshStatusBar();
+  tell("zclaude is on again.");
 }
 
 /** Pin the open folder to an account, asked for when not given. */
@@ -497,6 +611,11 @@ function activate(context) {
       if (mode) await routerOn(mode.label);
     }),
     vscode.commands.registerCommand("zclaude.routerOff", () => routerOff()),
+    vscode.commands.registerCommand("zclaude.off", () => killSwitchOff()),
+    vscode.commands.registerCommand("zclaude.on", () => killSwitchOn()),
+    vscode.commands.registerCommand("zclaude.syncOn", () => syncOn()),
+    vscode.commands.registerCommand("zclaude.syncNow", () => syncNow()),
+    vscode.commands.registerCommand("zclaude.syncOff", () => syncOff()),
     vscode.commands.registerCommand("zclaude.signIn", (name) => signInNamed(name)),
     vscode.commands.registerCommand("zclaude.add", () => addProfile()),
     vscode.commands.registerCommand("zclaude.remove", async () => removeProfile((await readEntries()).entries)),
@@ -512,9 +631,39 @@ function activate(context) {
     }),
   );
   refreshStatusBar().catch(() => {});
+  // Nothing is polled until a refresh finds sync on (readSync is too small to
+  // be worth a call while sync is off, and `api sync` is not free).
 }
 
+/**
+ * A machine asking to join is waiting on someone; this window's own refreshes
+ * come only with focus, so while sync is on its state alone is read every
+ * JOIN_POLL_MS. With sync off there is nothing to approve and no poll.
+ */
+function setJoinPoll(on) {
+  if (on && !joinPoll) {
+    joinPoll = setInterval(() => {
+      readSync()
+        .then((sync) => {
+          offerJoins(sync);
+          if (!sync?.enabled) setJoinPoll(false);
+        })
+        .catch(() => {});
+    }, JOIN_POLL_MS);
+    // Never the reason a process stays alive (the extension host ends when the window does).
+    joinPoll.unref?.();
+  } else if (!on && joinPoll) {
+    clearInterval(joinPoll);
+    joinPoll = null;
+  }
+}
+
+/** How often a window with sync on looks for machines asking to join: one small zclaude call. */
+const JOIN_POLL_MS = 20_000;
+let joinPoll = null;
+
 function deactivate() {
+  if (joinPoll) clearInterval(joinPoll);
   item?.dispose();
   output?.dispose();
 }

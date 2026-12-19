@@ -794,7 +794,16 @@ describe("local servers and alternates", () => {
       assert.deepEqual(await order(selector, "sonnet"), []);
       up = true;
       assert.deepEqual(await order(selector, "sonnet"), [], "still the cached answer");
-      assert.equal((await order(selector, "sonnet", { now: NOW + ENDPOINT_HEALTH_MS + 1 }))[0].name, "a");
+      const later = NOW + ENDPOINT_HEALTH_MS + 1;
+      assert.deepEqual(
+        await order(selector, "sonnet", { now: later }),
+        [],
+        "a stale answer is served while the probe renews it, so no request waits on a probe",
+      );
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
+      assert.equal((await order(selector, "sonnet", { now: later }))[0].name, "a");
     } finally {
       await home.cleanup();
     }

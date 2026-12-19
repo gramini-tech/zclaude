@@ -4,13 +4,14 @@
 
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
+import { readFile, readlink, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
 
 import { flag, VERSION, zclaudeHome } from "./config.js";
 import { request } from "./http.js";
 import { log } from "./logger.js";
-import { readState, writeState } from "./store.js";
+import { readState, writeState, writeTextAtomic } from "./store.js";
 
 const REPO = "gramini-tech/zclaude";
 // npm installs from a tarball URL rather than the git spec: a git install
@@ -21,10 +22,10 @@ export const GITHUB_SPEC = `https://codeload.github.com/${REPO}/tar.gz/refs/head
 // raw.githubusercontent serves the same file from a cache that holds it for
 // several minutes, ignores a no-cache header and is keyed by path, so a query
 // string does not get around it: measured on 2026-09-17, raw still said 0.2.12
-// while the API already said 0.2.13. Raw stays as a fallback for when the API
-// rate limit (60 an hour per address, against a once-a-day check) is hit.
+// while the API already said 0.2.13. The API alone is asked: its limit is 60
+// an hour per address, against a check made once a day, and a day it refuses
+// is a day without the notice.
 const API_PACKAGE_URL = `https://api.github.com/repos/${REPO}/contents/package.json?ref=main`;
-const RAW_PACKAGE_URL = `https://raw.githubusercontent.com/${REPO}/main/package.json`;
 export const INSTALLER_URL = "https://gramini-tech.github.io/zclaude/install";
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
@@ -46,16 +47,13 @@ export function compareVersions(a, b) {
  * Fetch the latest published version, or null when unreachable.
  * @param {{fetchImpl?: typeof fetch, timeoutMs?: number, now?: number}} [options]
  */
-export async function fetchLatestVersion({ fetchImpl, timeoutMs = 2500, now = Date.now() } = {}) {
-  const sources = [
-    { url: API_PACKAGE_URL, headers: { Accept: "application/vnd.github.raw" } },
-    { url: `${RAW_PACKAGE_URL}?t=${now}`, headers: { "Cache-Control": "no-cache" } },
-  ];
-  for (const source of sources) {
-    const version = await versionFrom({ ...source, timeoutMs, fetchImpl });
-    if (version) return version;
-  }
-  return null;
+export function fetchLatestVersion({ fetchImpl, timeoutMs = 2500 } = {}) {
+  return versionFrom({
+    url: API_PACKAGE_URL,
+    headers: { Accept: "application/vnd.github.raw" },
+    timeoutMs,
+    fetchImpl,
+  });
 }
 
 async function versionFrom({ url, headers, timeoutMs, fetchImpl }) {
@@ -83,7 +81,7 @@ export async function checkForUpdate({ env = process.env, now = Date.now(), fetc
   // yields no notice, which the comparison below already handles.
   let latest = typeof state.latestVersion === "string" ? state.latestVersion : null;
   if (now - last >= CHECK_INTERVAL_MS) {
-    latest = await fetchLatestVersion({ fetchImpl, now });
+    latest = await fetchLatestVersion({ fetchImpl });
     log.debug("cli", "update check", { latest, current });
     await writeState({ lastUpdateCheck: now, latestVersion: latest ?? state.latestVersion ?? null }, env).catch(
       () => {},
@@ -108,8 +106,16 @@ export function detectInstallKind({ scriptPath = process.argv[1], env = process.
   } catch {
     // keep the raw path
   }
-  const appDir = join(env.ZCLAUDE_INSTALL_DIR || join(zclaudeHome(env), "app"), sep);
-  if (real.startsWith(appDir)) return "installer";
+  // Both sides resolved: a HOME reached through a symlink (macOS's /var is
+  // /private/var) would otherwise read the installer's own copy as a checkout.
+  const configured = env.ZCLAUDE_INSTALL_DIR || join(zclaudeHome(env), "app");
+  let resolved = configured;
+  try {
+    resolved = realpathSync(configured);
+  } catch {
+    // not installed here
+  }
+  if ([configured, resolved].some((dir) => real.startsWith(join(dir, sep)))) return "installer";
   const viaNpm =
     real.includes(`${sep}_npx${sep}`) ||
     real.includes(`${sep}node_modules${sep}zclaude${sep}`) ||
@@ -158,12 +164,45 @@ export function selfUpdate({ env = process.env, kind = detectInstallKind({ env }
   return null;
 }
 
-/** Remove the installation that matches this one. */
-export function selfUninstall({ env = process.env, kind = detectInstallKind({ env }), keepConfig = false } = {}) {
-  log.info("cli", "self-uninstall", { kind, keepConfig });
+/** The comment install.sh puts on the PATH line it adds to a shell profile. */
+const INSTALLER_PATH_MARK = "# added by the zclaude installer";
+
+/**
+ * Remove what install.sh put on this machine: the app and its private Node
+ * (inside the home, so they go even with --keep-config), the command's link
+ * in ~/.local/bin or ~/bin, and the PATH line it added to a shell profile.
+ * Run last: this process's own files go with the app, and every module the
+ * uninstall needs is loaded by then.
+ * @param {{env?: NodeJS.ProcessEnv, home?: string}} [options]
+ */
+async function removeInstallerFiles({ env = process.env, home = homedir() } = {}) {
+  const appDir = env.ZCLAUDE_INSTALL_DIR || join(zclaudeHome(env), "app");
+  const links = [join(home, ".local", "bin", "zclaude"), join(home, "bin", "zclaude")];
+  const profiles = [".zshrc", ".bashrc", ".bash_profile", ".profile"].map((name) => join(home, name));
+  await Promise.all([
+    ...links.map(async (link) => {
+      const target = await readlink(link).catch(() => null);
+      if (target?.startsWith(appDir)) await rm(link, { force: true });
+    }),
+    ...profiles.map(async (path) => {
+      const text = await readFile(path, "utf8").catch(() => null);
+      if (!text?.includes(INSTALLER_PATH_MARK)) return;
+      const kept = text.split("\n").filter((line) => !line.includes(INSTALLER_PATH_MARK));
+      await writeTextAtomic(path, kept.join("\n"));
+    }),
+  ]);
+  await Promise.all([appDir, join(zclaudeHome(env), "node")].map((dir) => rm(dir, { recursive: true, force: true })));
+}
+
+/**
+ * Remove the installation itself: npm's global package, or install.sh's files.
+ * @returns {Promise<number | null>} an exit code, or null for a git checkout
+ */
+export async function selfUninstall({ env = process.env, kind = detectInstallKind({ env }) } = {}) {
+  log.info("cli", "self-uninstall", { kind });
   if (kind === "installer") {
-    const flags = keepConfig ? " --keep-config" : "";
-    return runShell("bash", ["-c", `curl -fsSL "${INSTALLER_URL}" | bash -s -- --uninstall${flags}`], env);
+    await removeInstallerFiles({ env });
+    return 0;
   }
   if (kind === "npm") {
     const npm = process.platform === "win32" ? "npm.cmd" : "npm";

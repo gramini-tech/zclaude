@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, describe, it } from "node:test";
 
@@ -36,6 +36,9 @@ for (const name of ["launchctl", "systemctl"]) {
   await chmod(join(bin, name), 0o755);
 }
 const env = { HOME: home, PATH: bin };
+// A scratch home's own label: never the live router's.
+const NAME = LABEL(env);
+const UNIT = unitPath(env).split("/").pop();
 const logDir = join(home, "logs");
 
 after(async () => {
@@ -49,24 +52,34 @@ beforeEach(async () => {
 const calls = async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean);
 
 describe("where the definition lives", () => {
+  it("is the bare label for the account's own ~/.zclaude, and a scoped one for any other home", () => {
+    const own = { HOME: homedir(), ZCLAUDE_HOME: join(userInfo().homedir, ".zclaude") };
+    assert.equal(LABEL(own), "com.zclaude.router");
+    assert.match(NAME, /^com\.zclaude\.router\.[0-9a-f]{8}$/u);
+    assert.notEqual(LABEL({ HOME: join(home, "other") }), NAME, "each home its own");
+  });
+
   it("is a LaunchAgent under HOME on macOS", () => {
-    assert.equal(agentPath(env), join(home, "Library", "LaunchAgents", "com.zclaude.router.plist"));
-    assert.equal(LABEL, "com.zclaude.router");
+    assert.equal(agentPath(env), join(home, "Library", "LaunchAgents", `${NAME}.plist`));
   });
 
   it("is a systemd user unit under XDG_CONFIG_HOME, or HOME/.config", () => {
-    assert.equal(unitPath(env), join(home, ".config", "systemd", "user", "zclaude-router.service"));
+    assert.match(unitPath(env), /zclaude-router-[0-9a-f]{8}\.service$/u);
+    assert.equal(unitPath(env), join(home, ".config", "systemd", "user", unitPath(env).split("/").pop()));
     assert.equal(
       unitPath({ ...env, XDG_CONFIG_HOME: "/x/cfg" }),
-      join("/x/cfg", "systemd", "user", "zclaude-router.service"),
+      join("/x/cfg", "systemd", "user", unitPath(env).split("/").pop()),
     );
   });
 });
 
 describe("serveCommand", () => {
-  it("runs this installation's entry as `router serve`, under a node path", () => {
-    const [node, entry, ...rest] = serveCommand({ env, node: process.execPath });
+  it("runs this installation's entry as `router serve`, with a small young generation and no old-space cap", () => {
+    const [node, semi, entry, ...rest] = serveCommand({ env, node: process.execPath });
     assert.ok(node.endsWith("node") || node === process.execPath);
+    assert.equal(semi, "--max-semi-space-size=2");
+    // A cap under limits.bodyBytes (64 MB) would kill the router on one large request.
+    assert.ok(serveCommand({ env }).every((part) => !part.startsWith("--max-old-space-size")));
     assert.match(entry, /bin[/\\]zclaude\.js$/u);
     assert.deepEqual(rest, ["router", "serve"]);
   });
@@ -113,8 +126,8 @@ describe("installDaemon", () => {
     const plist = await readFile(agentPath(env), "utf8");
     assert.match(plist, new RegExp(join(logDir, "router.log").replaceAll("/", "\\/"), "u"));
     assert.deepEqual(await calls(), [
-      `launchctl print ${launchdDomain()}/${LABEL}`,
-      `launchctl bootout ${launchdDomain()}/${LABEL}`,
+      `launchctl print ${launchdDomain()}/${NAME}`,
+      `launchctl bootout ${launchdDomain()}/${NAME}`,
       `launchctl bootstrap ${launchdDomain()} ${agentPath(env)}`,
     ]);
   });
@@ -136,7 +149,7 @@ describe("installDaemon", () => {
     assert.equal(await readFile(agentPath(env), "utf8"), written, "the file is not rewritten either");
     assert.deepEqual(
       await calls(),
-      [`launchctl print ${launchdDomain()}/${LABEL}`],
+      [`launchctl print ${launchdDomain()}/${NAME}`],
       "one question, no bootout or bootstrap",
     );
   });
@@ -155,8 +168,8 @@ describe("installDaemon", () => {
     assert.notEqual(after, before);
     assert.match(after, new RegExp(join(elsewhere, "router.log").replaceAll("/", "\\/"), "u"));
     assert.deepEqual(await calls(), [
-      `launchctl print ${launchdDomain()}/${LABEL}`,
-      `launchctl bootout ${launchdDomain()}/${LABEL}`,
+      `launchctl print ${launchdDomain()}/${NAME}`,
+      `launchctl bootout ${launchdDomain()}/${NAME}`,
       `launchctl bootstrap ${launchdDomain()} ${agentPath(env)}`,
     ]);
 
@@ -171,15 +184,15 @@ describe("installDaemon", () => {
     assert.equal(unloaded.installed, true);
     assert.equal(unloaded.unchanged, undefined);
     assert.deepEqual(await calls(), [
-      `launchctl print ${launchdDomain()}/${LABEL}`,
-      `launchctl bootout ${launchdDomain()}/${LABEL}`,
+      `launchctl print ${launchdDomain()}/${NAME}`,
+      `launchctl bootout ${launchdDomain()}/${NAME}`,
       `launchctl bootstrap ${launchdDomain()} ${agentPath(env)}`,
     ]);
   });
 
   it("on macOS reports a service that would not load, with what launchctl said", async () => {
     const result = await installDaemon({
-      env: { ...env, STUB_FAIL: "router.plist" },
+      env: { ...env, STUB_FAIL: `${NAME}.plist` },
       platform: "darwin",
       logDir,
     });
@@ -193,10 +206,10 @@ describe("installDaemon", () => {
     assert.match(await readFile(unitPath(env), "utf8"), /router serve/u);
     assert.deepEqual(await calls(), [
       "systemctl --user --version",
-      "systemctl --user is-active zclaude-router.service",
+      `systemctl --user is-active ${UNIT}`,
       "systemctl --user daemon-reload",
-      "systemctl --user enable --now zclaude-router.service",
-      "systemctl --user restart zclaude-router.service",
+      `systemctl --user enable --now ${UNIT}`,
+      `systemctl --user restart ${UNIT}`,
     ]);
   });
 
@@ -217,7 +230,7 @@ describe("installDaemon", () => {
     assert.equal(await readFile(unitPath(env), "utf8"), written);
     assert.deepEqual(
       await calls(),
-      ["systemctl --user --version", "systemctl --user is-active zclaude-router.service"],
+      ["systemctl --user --version", `systemctl --user is-active ${UNIT}`],
       "is systemd here, is it active: no reload, enable or restart",
     );
   });
@@ -234,10 +247,10 @@ describe("installDaemon", () => {
     assert.doesNotMatch(await readFile(unitPath(env), "utf8"), /elsewhere/u, "the hand-written one is gone");
     assert.deepEqual(await calls(), [
       "systemctl --user --version",
-      "systemctl --user is-active zclaude-router.service",
+      `systemctl --user is-active ${UNIT}`,
       "systemctl --user daemon-reload",
-      "systemctl --user enable --now zclaude-router.service",
-      "systemctl --user restart zclaude-router.service",
+      `systemctl --user enable --now ${UNIT}`,
+      `systemctl --user restart ${UNIT}`,
     ]);
 
     // Unchanged unit, but the service is not running.
@@ -247,10 +260,10 @@ describe("installDaemon", () => {
     assert.equal(inactive.unchanged, undefined);
     assert.deepEqual(await calls(), [
       "systemctl --user --version",
-      "systemctl --user is-active zclaude-router.service",
+      `systemctl --user is-active ${UNIT}`,
       "systemctl --user daemon-reload",
-      "systemctl --user enable --now zclaude-router.service",
-      "systemctl --user restart zclaude-router.service",
+      `systemctl --user enable --now ${UNIT}`,
+      `systemctl --user restart ${UNIT}`,
     ]);
   });
 
@@ -271,8 +284,8 @@ describe("startDaemon", () => {
     assert.equal(await startDaemon({ env, platform: "darwin" }), true);
     assert.equal(await startDaemon({ env, platform: "linux" }), true);
     assert.deepEqual(await calls(), [
-      `launchctl kickstart ${launchdDomain()}/${LABEL}`,
-      "systemctl --user start zclaude-router.service",
+      `launchctl kickstart ${launchdDomain()}/${NAME}`,
+      `systemctl --user start ${UNIT}`,
     ]);
   });
 
@@ -289,10 +302,7 @@ describe("uninstallDaemon", () => {
     const result = await uninstallDaemon({ env, platform: "darwin" });
     assert.deepEqual(result, { removed: true, path: agentPath(env) });
     await assert.rejects(stat(agentPath(env)));
-    assert.deepEqual(await calls(), [
-      `launchctl bootout ${launchdDomain()}/${LABEL}`,
-      `launchctl unload ${agentPath(env)}`,
-    ]);
+    assert.deepEqual(await calls(), [`launchctl bootout ${launchdDomain()}/${NAME}`]);
   });
 
   it("on Linux disables and removes an installed unit, and does nothing when there is none", async () => {
@@ -304,9 +314,6 @@ describe("uninstallDaemon", () => {
     const done = await uninstallDaemon({ env, platform: "linux" });
     assert.equal(done.removed, true);
     await assert.rejects(stat(unitPath(env)));
-    assert.deepEqual(await calls(), [
-      "systemctl --user disable --now zclaude-router.service",
-      "systemctl --user daemon-reload",
-    ]);
+    assert.deepEqual(await calls(), [`systemctl --user disable --now ${UNIT}`, "systemctl --user daemon-reload"]);
   });
 });

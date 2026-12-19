@@ -56,12 +56,6 @@ export function candidatesFor(config, klass) {
   };
 }
 
-/** A target by name, for a caller that already knows which one it wants. */
-export function targetByName(config, name) {
-  const entry = config?.targets?.[name];
-  return entry ? { name, ...entry } : null;
-}
-
 /**
  * Whether a proposed table is usable, without applying any of it.
  *

@@ -27,7 +27,7 @@ function stubs() {
     return name;
   };
   const handlers = Object.fromEntries(
-    ["account", "sessions", "use", "pin", "router", "setup"].map((n) => [n, handler(n)]),
+    ["account", "sessions", "use", "pin", "router", "setup", "sync", "off", "on"].map((n) => [n, handler(n)]),
   );
   return { calls, handlers };
 }
@@ -65,7 +65,14 @@ describe("zclaude api: each verb is one human command", () => {
     { argv: ["shims"], name: "setup", args: ["shims"], extra: {} },
     { argv: ["router-on"], name: "router", args: ["on"], extra: { yes: true } },
     { argv: ["router-off"], name: "router", args: ["off"], extra: {} },
+    { argv: ["sync"], name: "sync", args: ["status"], extra: {} },
+    { argv: ["sync-now"], name: "sync", args: ["now"], extra: {} },
+    { argv: ["sync-off"], name: "sync", args: ["off"], extra: {} },
+    { argv: ["sync-approve", "air"], name: "sync", args: ["approve", "air"], extra: { yes: true } },
+    { argv: ["sync-deny", "air"], name: "sync", args: ["deny", "air"], extra: {} },
     { argv: ["remove", "work"], name: "account", args: ["remove", "work"], extra: { yes: true } },
+    { argv: ["off"], name: "off", args: [], extra: {} },
+    { argv: ["on"], name: "on", args: [], extra: {} },
   ];
 
   for (const { argv, name, args, extra } of cases) {
@@ -87,11 +94,13 @@ describe("zclaude api: each verb is one human command", () => {
     );
   });
 
-  it("only router-on and remove add --yes, and only unpin adds --clear", () => {
+  it("only router-on, remove and sync-approve add --yes, and only unpin adds --clear", () => {
+    // The verbs whose question the person already answered in the editor.
+    const answered = new Set(["router-on", "remove", "sync-approve"]);
     for (const [verb, spec] of Object.entries(API_VERBS)) {
       const argv = spec.takes ? [verb, "work"] : [verb];
       const { options } = dispatch(argv);
-      assert.equal(options.yes === true, verb === "router-on" || verb === "remove", `${verb}: yes`);
+      assert.equal(options.yes === true, answered.has(verb), `${verb}: yes`);
       assert.equal(options.clear === true, verb === "unpin", `${verb}: clear`);
     }
   });
@@ -230,24 +239,6 @@ function extensionArgvs(source) {
   return found;
 }
 
-/** Every concrete argv an element list can produce: each optional spread present and absent. */
-function variants(elements) {
-  let all = [[]];
-  for (const element of elements) {
-    if (element.startsWith("...")) {
-      const flags = [...element.matchAll(/"(--[a-z-]+)"/gu)].map((m) => m[1]);
-      assert.ok(flags.length > 0, `a spread in an argv is an optional flag: ${element}`);
-      all = all.flatMap((argv) => [argv, [...argv, ...flags]]);
-    } else if (/^"[^"]*"$/u.test(element)) {
-      all = all.map((argv) => [...argv, JSON.parse(element)]);
-    } else {
-      // A value computed at run time: a profile name or a folder.
-      all = all.map((argv) => [...argv, argv.at(-1) === "--dir" ? "/some/folder" : "some-account"]);
-    }
-  }
-  return all;
-}
-
 describe("the extension sends only argv the CLI's api accepts", () => {
   const sent = extensionArgvs(EXTENSION);
 
@@ -258,6 +249,17 @@ describe("the extension sends only argv the CLI's api accepts", () => {
         sent.some(({ elements }) => elements[1] === `"${verb}"`),
         `the extension uses the api verb ${verb}`,
       );
+    }
+  });
+
+  // That each argv the extension sends at run time is `api <verb>` is checked
+  // where one is actually sent (extension-activate.test.js); here every call
+  // written into the source is held to the same two words.
+  it("every call is `api` and a verb the CLI has", () => {
+    for (const { label, elements } of sent) {
+      assert.equal(elements[0], '"api"', `${label} starts with "api"`);
+      const verb = /^"([a-z-]+)"$/u.exec(elements[1] ?? "")?.[1];
+      assert.ok(Object.hasOwn(API_VERBS, verb), `${label} names a verb: ${elements[1]}`);
     }
   });
 
@@ -279,29 +281,6 @@ describe("the extension sends only argv the CLI's api accepts", () => {
       "the extension never spawns a process itself; extension/src/cli.js does",
     );
   });
-
-  for (const { label, elements } of sent) {
-    it(`${label.replaceAll(/\s+/gu, " ")} starts with "api", names a verb and fits it`, () => {
-      assert.equal(elements[0], '"api"', "the first word is api");
-      const verb = /^"([a-z-]+)"$/u.exec(elements[1])?.[1];
-      assert.ok(verb, `the second word is a literal verb: ${elements[1]}`);
-      assert.ok(Object.hasOwn(API_VERBS, verb), `${verb} is in API_VERBS`);
-      const takes = API_VERBS[verb].takes ?? 0;
-
-      for (const argv of variants(elements)) {
-        // The CLI parses it exactly as the shell would, with the --json the extension's runJson appends.
-        const parsed = parseArgs([...argv, "--json"]);
-        assert.equal(parsed.command, "api", argv.join(" "));
-        const { calls, handlers } = stubs();
-        assert.doesNotThrow(
-          () => cmdApiGroup({ options: parsed.options, env: {} }, handlers),
-          `\`zclaude ${argv.join(" ")}\` is accepted`,
-        );
-        assert.equal(calls.length, 1);
-        assert.equal(parsed.options.args.length - 1, takes, `${verb} takes ${takes} argument(s): ${argv.join(" ")}`);
-      }
-    });
-  }
 
   it("the terminal commands typed for the person stay human commands, never api", () => {
     for (const line of ["account login", "account add", "self update"]) {

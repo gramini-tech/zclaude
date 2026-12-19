@@ -19,19 +19,17 @@
 // login, and for a Z.ai profile model keys would override its GLM models.
 // Those paths are neither copied in nor folded back.
 
-import { chmod, lstat, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, readFile, readdir, rm, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import { log } from "../logger.js";
+import { writeTextAtomic } from "../store.js";
 import { canonicalConfigDir } from "./paths.js";
 
 const SETTINGS_FILE = "settings.json";
 const BASE_FILE = "settings.base.json";
-const BEFORE_FILE = "settings.before-sharing.json";
 const INJECT_PREFIX = "session-settings-";
-// zclaude 0.3 passed the whole copy with --settings under this name.
-const LEGACY_FILE = "shared-settings.json";
 
 /** Keys that would hand a profile someone else's credentials or endpoint. */
 const AUTH_ENV_KEYS = Object.freeze([
@@ -143,15 +141,12 @@ async function readJson(path) {
   }
 }
 
-/** Write through a temp file and a rename, keeping the mode the file had. */
+/** Write through the temp file and the rename (store.js), keeping the mode the file had. */
 async function writeAtomic(path, text, fallbackMode = 0o600) {
   const mode = await stat(path)
     .then((entry) => entry.mode & 0o777)
     .catch(() => fallbackMode);
-  const tmp = `${path}.zclaude-${process.pid}.tmp`;
-  await writeFile(tmp, text, { mode });
-  await chmod(tmp, mode).catch(() => {});
-  await rename(tmp, path);
+  await writeTextAtomic(path, text, { mode });
 }
 
 /**
@@ -159,14 +154,13 @@ async function writeAtomic(path, text, fallbackMode = 0o600) {
  * whatever was changed inside the profile since the last sync.
  *
  * @param {{defaultDir: string, configDir: string, profileRootDir: string, provider: "anthropic" | "zai"}} args
- * @returns {Promise<{path: string, folded: string[], preserved: string | null, error: string | null}>}
+ * @returns {Promise<{path: string, folded: string[], error: string | null}>}
  */
 export async function syncSettings({ defaultDir, configDir, profileRootDir, provider }) {
   const sourcePath = join(canonicalConfigDir(defaultDir), SETTINGS_FILE);
   const homePath = join(canonicalConfigDir(configDir), SETTINGS_FILE);
   const basePath = join(profileRootDir, BASE_FILE);
-  const result = { path: homePath, folded: [], preserved: null, error: null };
-  await rm(join(profileRootDir, LEGACY_FILE), { force: true });
+  const result = { path: homePath, folded: [], error: null };
 
   let source = await readJson(sourcePath);
   if (source === UNPARSEABLE) {
@@ -180,7 +174,11 @@ export async function syncSettings({ defaultDir, configDir, profileRootDir, prov
   const privates = privatePaths(provider);
   const entry = await lstat(homePath).catch(() => null);
   const linked = Boolean(entry?.isSymbolicLink());
-  const [home, base] = await Promise.all([linked ? null : readJson(homePath), readJson(basePath)]);
+  const [home, base, baseText] = await Promise.all([
+    linked ? null : readJson(homePath),
+    readJson(basePath),
+    readFile(basePath, "utf8").catch(() => null),
+  ]);
 
   if (isPlainObject(home) && isPlainObject(base)) {
     const changes = diffSettings(base, home).filter((change) => !isPrivate(change.path, privates));
@@ -190,21 +188,17 @@ export async function syncSettings({ defaultDir, configDir, profileRootDir, prov
       result.folded = changes.map((change) => change.path.join("."));
       log.info("profile", "settings changed inside a profile folded back", { sourcePath, paths: result.folded });
     }
-  } else if (base === null && entry?.isFile()) {
-    // A profile from before settings were managed has a file of its own, which
-    // may hold choices made there. They are kept beside the profile, not merged
-    // in blind: nothing says which of the two the person meant.
-    result.preserved = join(profileRootDir, BEFORE_FILE);
-    await rename(homePath, result.preserved);
-    log.warn("profile", "unmanaged profile settings kept aside", { kept: result.preserved });
   }
 
   // A link here is someone's hand-made share; the managed copy replaces it.
   if (linked) await rm(homePath, { force: true });
   const next = serialise(filterSettings(source, { provider }).settings);
   const current = linked ? null : await readFile(homePath, "utf8").catch(() => null);
-  if (current !== next) await writeAtomic(homePath, next);
-  await writeAtomic(basePath, next);
+  // Written only when they differ: this runs on every launch of the profile.
+  await Promise.all([
+    current === next ? null : writeAtomic(homePath, next),
+    baseText === next ? null : writeAtomic(basePath, next),
+  ]);
   return result;
 }
 
