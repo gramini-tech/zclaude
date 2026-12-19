@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.3
+
+### Sign another machine's Claude accounts in from this browser
+
+`zclaude sync login <machine> [account...]` (and **Sign in another machine…** in the VS Code menu)
+walks every Claude profile in turn and opens its sign-in in the browser here, where your accounts are
+signed in, with the account's address filled in. Each consent mints a new login for that machine
+alone (Claude Code's own OAuth client, PKCE, a localhost callback here), checked with Anthropic to be
+the profile's account and organisation before it goes, sealed to the machine's device key and left
+in the vault; nothing of it stays here. The machine's sync service installs it as the profile's own
+login at its next round, after which only that machine refreshes it, so no two machines ever share a
+refresh token. A working login there is kept unless `--replace`; a login not picked up in 24 hours
+is deleted; a login minted as the wrong account is refused before it is sent, naming both. The
+command waits for the machine to pick the logins up and says which are done, waiting or failed, with
+the command that retries each. Logins themselves still never sync, and `sync token` stays for a
+machine nobody can sign in for.
+
 ## 0.5.2
 
 ### Setting up sync from VS Code asks for the passphrase in VS Code

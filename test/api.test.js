@@ -72,6 +72,7 @@ describe("zclaude api: each verb is one human command", () => {
     { argv: ["sync-deny", "air"], name: "sync", args: ["deny", "air"], extra: {} },
     { argv: ["remove", "work"], name: "account", args: ["remove", "work"], extra: { yes: true } },
     { argv: ["sync-on"], name: "sync", args: ["on"], extra: { editor: true } },
+    { argv: ["sync-login", "mini"], name: "sync", args: ["login", "mini"], extra: { editor: true } },
     { argv: ["off"], name: "off", args: [], extra: {} },
     { argv: ["on"], name: "on", args: [], extra: {} },
   ];

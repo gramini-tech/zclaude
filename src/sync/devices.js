@@ -265,6 +265,22 @@ export async function leaveVault(drive, machine, { journal = false, files = null
   return mine.length;
 }
 
+/**
+ * Every machine recorded in the vault: its id, label and public key, newest
+ * record first. What `sync login` seals a login to.
+ * @returns {Promise<Array<{machine: string, label: string, publicKey: string, at: number}>>}
+ */
+export async function listDevices(drive, files = null) {
+  const listed = files ?? (await drive.list());
+  const devices = await Promise.all(
+    listed.filter((file) => file.name.startsWith("device-")).map((file) => bodyOf(drive, file)),
+  );
+  return devices
+    .filter((one) => one?.machine && one.publicKey)
+    .map(({ machine, label, publicKey, at }) => ({ machine, label: label ?? machine, publicKey, at: at ?? 0 }))
+    .toSorted((a, b) => b.at - a.at);
+}
+
 /** Record this machine in the vault: its label and public key, so `sync status` can name every machine. */
 export async function publishDevice(drive, { machine, label, publicKey, now = Date.now() }) {
   const files = await drive.list();

@@ -99,6 +99,37 @@ export function loginBlob(token, expiresAt, now = Date.now()) {
 }
 
 /**
+ * Write a login as a profile's own, in the store Claude Code reads it from
+ * (the Keychain item named for the profile's directory, or its credentials
+ * file). A working login the profile already holds is kept unless `replace`:
+ * one with time left that is not a synced token.
+ * @param {{name: string, dir: string, credentialService?: string}} record
+ * @param {object} blob a credential blob, `{claudeAiOauth: {...}}`
+ * @param {{env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, security?: any, now?: number, replace?: boolean}} [options]
+ * @returns {Promise<"installed" | "own-login">}
+ */
+export async function writeProfileLogin(
+  record,
+  blob,
+  { env = process.env, platform = process.platform, security, now = Date.now(), replace = false } = {},
+) {
+  const text = JSON.stringify(blob);
+  const keep = (current) =>
+    !replace && current && !isSyncedLogin(current) && Number(current.claudeAiOauth?.expiresAt ?? 0) > now;
+  if (keychainAvailable(env, platform)) {
+    const service = record.credentialService ?? claudeCredentialService(record.dir);
+    if (keep(parseCredential(await readCredential({ service, env, security })))) return "own-login";
+    await writeCredential({ service, secret: text, env, security });
+  } else {
+    const path = join(record.dir, ".credentials.json");
+    if (keep(parseCredential(await readFile(path, "utf8").catch(() => null)))) return "own-login";
+    await mkdir(record.dir, { recursive: true, mode: 0o700 });
+    await writeFile(path, `${text}\n`, { mode: 0o600 });
+  }
+  return "installed";
+}
+
+/**
  * Install the profile's synced token as its login, unless it has a real login
  * of its own here.
  * @param {{name: string, dir: string, provider: string, credentialService?: string}} record
@@ -112,19 +143,25 @@ export async function installSyncedLogin(
   if (record?.provider !== "anthropic" || !record.dir) return "not-claude";
   const synced = await syncedToken(record.name, { env, platform, security, now });
   if (!synced) return "no-token";
-  const blob = JSON.stringify(loginBlob(synced.token, synced.expiresAt, now));
+  // A setup token never replaces a real login, whatever time that login has left.
+  const current = await readProfileLogin(record, { env, platform, security });
+  if (current && !isSyncedLogin(current)) return "own-login";
+  const result = await writeProfileLogin(record, loginBlob(synced.token, synced.expiresAt, now), {
+    env,
+    platform,
+    security,
+    now,
+    replace: true,
+  });
+  log.info("sync", "synced token installed as the profile's login", { profile: record.name });
+  return result;
+}
+
+/** The login a profile holds now, from the store Claude Code reads, or null. */
+async function readProfileLogin(record, { env, platform, security }) {
   if (keychainAvailable(env, platform)) {
     const service = record.credentialService ?? claudeCredentialService(record.dir);
-    const current = parseCredential(await readCredential({ service, env, security }));
-    if (current && !isSyncedLogin(current)) return "own-login";
-    await writeCredential({ service, secret: blob, env, security });
-  } else {
-    const path = join(record.dir, ".credentials.json");
-    const current = parseCredential(await readFile(path, "utf8").catch(() => null));
-    if (current && !isSyncedLogin(current)) return "own-login";
-    await mkdir(record.dir, { recursive: true, mode: 0o700 });
-    await writeFile(path, `${blob}\n`, { mode: 0o600 });
+    return parseCredential(await readCredential({ service, env, security }));
   }
-  log.info("sync", "synced token installed as the profile's login", { profile: record.name });
-  return "installed";
+  return parseCredential(await readFile(join(record.dir, ".credentials.json"), "utf8").catch(() => null));
 }

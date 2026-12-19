@@ -39,6 +39,7 @@ const ACTIONS = Object.freeze({
   off: "zclaude.action.off",
   syncOn: "zclaude.action.syncOn",
   syncNow: "zclaude.action.syncNow",
+  syncLogin: "zclaude.action.syncLogin",
   pin: "zclaude.action.pin",
   unpin: "zclaude.action.unpin",
   refresh: "zclaude.action.refresh",
@@ -797,6 +798,18 @@ function shortAccount(entry) {
   return account.replace(/@[^ ]+/u, "");
 }
 
+/** "Sign in another machine…", once sync is on and another machine syncs. */
+function signInMachineRow(sync) {
+  if (!sync?.enabled || (sync.machines ?? []).length === 0) return [];
+  return [
+    {
+      label: "$(device-desktop) Sign in another machine…",
+      description: "its Claude accounts, from this browser",
+      action: ACTIONS.syncLogin,
+    },
+  ];
+}
+
 /**
  * The menu: where new sessions start (Auto, the default login, every
  * profile), this folder's pin, the router, and the rest. Each section is
@@ -857,6 +870,7 @@ function quickPickItems({
     ...routerItems(router),
     { label: "More", kind: -1 },
     ...(sync ? [syncRow] : []),
+    ...signInMachineRow(sync),
     { label: "$(add) Add account…", action: ACTIONS.add },
     { label: "$(trash) Remove account…", action: ACTIONS.remove },
     { label: "$(refresh) Refresh usage", action: ACTIONS.refresh },

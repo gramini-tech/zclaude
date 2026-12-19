@@ -1140,6 +1140,55 @@ describe("setting up sync from the editor", () => {
   });
 });
 
+describe("signing another machine in from the editor", () => {
+  it("runs `api sync-login <machine>`, opens each account's sign-in here, and says what the machine took", async () => {
+    const converse = async (onEvent) => {
+      onEvent({ event: "account", name: "work", who: "me@x.y · Acme", index: 0, total: 2 });
+      onEvent({ event: "open", url: "https://claude.example/authorize?work" });
+      onEvent({ event: "sent", name: "work" });
+      onEvent({ event: "account", name: "home", who: "me@x.y · personal", index: 1, total: 2 });
+      onEvent({ event: "open", url: "https://claude.example/authorize?home" });
+      onEvent({ event: "failed", name: "home", why: "this login is me@x.y · Acme, not home's" });
+      onEvent({ event: "waiting", machine: "mini" });
+      onEvent({
+        event: "done",
+        machine: "mini",
+        installed: ["work"],
+        waiting: [],
+        failed: [{ name: "home", why: "wrong account" }],
+      });
+      return { code: 0, stderr: "" };
+    };
+    const loaded = activated({
+      converse,
+      sync: { enabled: true, machines: [{ machine: "m-mini", label: "mini", at: 1 }] },
+    });
+    await settled();
+    await loaded.recorded.commands.get("zclaude.syncLogin")();
+    assert.ok(loaded.ran.some((args) => args.join(" ") === "api sync-login mini"));
+    assert.deepEqual(loaded.recorded.opened, [
+      "https://claude.example/authorize?work",
+      "https://claude.example/authorize?home",
+    ]);
+    assert.ok(
+      loaded.recorded.progress.some((text) => /1\/2 work: allow it in your browser as me@x\.y · Acme/u.test(text)),
+    );
+    assert.ok(
+      loaded.recorded.messages.some((text) =>
+        /^mini: signed in: work · not signed in: home \(wrong account\)\.$/u.test(text),
+      ),
+    );
+    assert.equal(loaded.recorded.terminals.length, 0);
+  });
+
+  it("says so when no other machine syncs yet", async () => {
+    const loaded = activated({ sync: { enabled: true, machines: [] } });
+    await settled();
+    await loaded.recorded.commands.get("zclaude.syncLogin")();
+    assert.ok(loaded.recorded.messages.some((text) => /No other machine syncs yet/u.test(text)));
+  });
+});
+
 describe("what the extension no longer does", () => {
   it("has no switch, restore or auto-lease code or setting left", async () => {
     const { readFile } = await import("node:fs/promises");

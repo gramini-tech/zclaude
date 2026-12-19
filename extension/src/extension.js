@@ -276,6 +276,10 @@ async function act(chosen, { entries }) {
       await syncNow();
       return;
     }
+    case ACTIONS.syncLogin: {
+      await syncLogin();
+      return;
+    }
     case ACTIONS.pin: {
       await pinHere();
       return;
@@ -479,6 +483,95 @@ async function syncOn() {
         .findLast((line) => line.trim()) ?? `exit ${outcome.code}`;
     tell(`Sync was not set up: ${reason.replace(/^[✗!·]\s*/u, "")}`, "error");
   }
+}
+
+/**
+ * Which machine to sign in, when more than one syncs.
+ * @param {Array<{machine: string, label: string}>} machines
+ */
+async function pickMachine(machines) {
+  const rows = machines.map((one) => ({ label: `$(device-desktop) ${one.label}`, machine: one }));
+  /** @type {{label: string, machine: {machine: string, label: string}} | undefined} */
+  const chosen = /** @type {any} */ (
+    await vscode.window.showQuickPick(rows, {
+      title: "Sign in another machine",
+      placeHolder: "Which machine gets your Claude accounts?",
+    })
+  );
+  return chosen?.machine ?? null;
+}
+
+/**
+ * Sign another machine's Claude accounts in from this browser
+ * (`zclaude api sync-login <machine>`): each account's sign-in opens here in
+ * turn, and its login reaches that machine sealed to it. Progress is one
+ * notification; each link is also written to the zclaude output, for an
+ * account kept in another browser.
+ */
+async function syncLogin() {
+  if (!locate()) return;
+  const machines = (await readSync())?.machines ?? [];
+  if (machines.length === 0) {
+    tell("No other machine syncs yet. Turn sync on there first, then sign it in from here.");
+    return;
+  }
+  const picked = machines.length === 1 ? machines[0] : await pickMachine(machines);
+  if (!picked) return;
+  /** @type {{installed: string[], waiting: string[], failed: Array<{name: string, why: string}>} | null} */
+  let summary = null;
+  let outcome = { code: 0, stderr: "" };
+  await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `Signing in ${picked.label}`, cancellable: true },
+    async (progress, token) => {
+      const talk = converse(binary, ["api", "sync-login", picked.label], {
+        onEvent: (event) => {
+          switch (event.event) {
+            case "account": {
+              const who = event.who ? ` as ${event.who}` : "";
+              progress.report({
+                message: `${event.index + 1}/${event.total} ${event.name}: allow it in your browser${who}`,
+              });
+              break;
+            }
+            case "open": {
+              log(`sign-in link: ${event.url}`);
+              Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(event.url))).catch(() => {});
+              break;
+            }
+            case "waiting": {
+              progress.report({ message: `waiting for ${event.machine} to pick them up…` });
+              break;
+            }
+            case "done": {
+              summary = event;
+              break;
+            }
+            default:
+          }
+        },
+      });
+      token.onCancellationRequested(() => talk.stop());
+      outcome = await talk.ended;
+    },
+  );
+  if (outcome.stderr) log(outcome.stderr);
+  if (!summary) {
+    const reason =
+      outcome.stderr
+        .trim()
+        .split("\n")
+        .findLast((line) => line.trim()) ?? `exit ${outcome.code}`;
+    if (outcome.code !== 0) tell(`${picked.label} was not signed in: ${reason.replace(/^[✗!·]\s*/u, "")}`, "error");
+    return;
+  }
+  const parts = [
+    summary.installed.length > 0 ? `signed in: ${summary.installed.join(", ")}` : null,
+    summary.waiting.length > 0 ? `waiting for it to sync: ${summary.waiting.join(", ")}` : null,
+    summary.failed.length > 0
+      ? `not signed in: ${summary.failed.map((one) => `${one.name} (${one.why})`).join("; ")}`
+      : null,
+  ].filter(Boolean);
+  tell(`${picked.label}: ${parts.join(" · ") || "nothing to sign in"}.`, summary.failed.length > 0 ? "error" : "info");
 }
 
 /** Join requests already asked about in this window, so each is asked once. */
@@ -747,6 +840,7 @@ function activate(context) {
     vscode.commands.registerCommand("zclaude.off", () => killSwitchOff()),
     vscode.commands.registerCommand("zclaude.on", () => killSwitchOn()),
     vscode.commands.registerCommand("zclaude.syncOn", () => syncOn()),
+    vscode.commands.registerCommand("zclaude.syncLogin", () => syncLogin()),
     vscode.commands.registerCommand("zclaude.syncNow", () => syncNow()),
     vscode.commands.registerCommand("zclaude.syncOff", () => syncOff()),
     vscode.commands.registerCommand("zclaude.signIn", (name) => signInNamed(name)),

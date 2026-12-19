@@ -6,7 +6,7 @@
     "name": "Gramini Labs",
     "url": "https://gramini.com"
   },
-  "version": "0.13.1",
+  "version": "0.14.0",
   "publisher": "gramini-labs",
   "license": "MIT",
   "repository": {
@@ -82,6 +82,10 @@
       {
         "command": "zclaude.on",
         "title": "zclaude: Turn zclaude back on"
+      },
+      {
+        "command": "zclaude.syncLogin",
+        "title": "zclaude: Sign in another machine's Claude accounts from this browser"
       },
       {
         "command": "zclaude.syncOn",

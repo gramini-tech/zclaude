@@ -88,6 +88,7 @@ const BOOL_FLAGS = Object.freeze({
   "--yes": "yes",
   "--fix": "fix",
   "--force": "force",
+  "--replace": "replace",
   "--usage": "usage",
   "--no-usage": "noUsage",
   "--rebind": "rebind",

@@ -31,7 +31,8 @@ import { requireClaude, runClaude } from "./claude.js";
 import { acquire } from "./credentials/locks.js";
 import { EXIT, InterruptedError, usageError } from "./errors.js";
 import { log, logsDir } from "./logger.js";
-import { getRegistered } from "./profiles/registry.js";
+import { getRegistered, listRegistered } from "./profiles/registry.js";
+import { checkOwner, loginName, mintLogin, sealLogin, sendLogin } from "./sync/remote-login.js";
 import { BadPassphrase, MIN_PASSPHRASE, decodeKey, encodeKey, unlockKeyring } from "./sync/crypto.js";
 import { connect } from "./sync/connect.js";
 import {
@@ -40,6 +41,7 @@ import {
   deny,
   deviceKey,
   leaveVault,
+  listDevices,
   pendingRequests,
   publishDevice,
 } from "./sync/devices.js";
@@ -55,7 +57,7 @@ import { confirmChoice } from "./ui/wizard.js";
 import { info, paint, success, warn } from "./ui/log.js";
 import { guard, withSignal } from "./ui/prompt.js";
 
-const SUBCOMMANDS = Object.freeze(["on", "status", "now", "off", "token", "watch", "approve", "deny"]);
+const SUBCOMMANDS = Object.freeze(["on", "status", "now", "off", "login", "token", "watch", "approve", "deny"]);
 /** Tries at the passphrase before `sync on` gives up; the passphrase is only ever checked here, on this machine. */
 const PASSPHRASE_TRIES = 3;
 /** How long a Claude setup token lasts, as Anthropic issues it. */
@@ -377,6 +379,8 @@ async function cmdStatus({ env, options }) {
     tokens: state.tokens,
     // Machines asking to join: what the editor offers to approve.
     pending: state.pending,
+    // Every machine in the vault but this one: what `sync login` and the editor sign in.
+    machines: state.devices.filter((one) => one.machine !== state.machine),
   };
   if (options.json) {
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
@@ -535,6 +539,167 @@ async function cmdToken({ env, interactive, args }) {
   return EXIT.OK;
 }
 
+/** How long `sync login` waits for the other machine to pick its logins up (it wakes every 30 s). */
+const PICKUP_WAIT_MS = 90_000;
+const PICKUP_POLL_MS = 5000;
+
+/**
+ * `sync login <machine> [account...] [--replace]`: sign another machine's
+ * Claude accounts in from this machine's browser (sync/remote-login.js). Each
+ * account in turn: its sign-in opens here, the login is checked against the
+ * profile's account and organisation, sealed to that machine and left in the
+ * vault; then this waits a little for the machine to pick them up. With
+ * --editor (`api sync-login`) each step is a JSON line for VS Code instead.
+ */
+async function cmdLogin(
+  { env, options, args },
+  { connect: connectImpl, editor: givenEditor = null, mint = mintLogin, waitMs = PICKUP_WAIT_MS, sleep = delay },
+) {
+  const editor = options.editor ? (givenEditor ?? editorChannel()) : null;
+  try {
+    return await signInMachine({ env, options, args, editor }, { connectImpl, mint, waitMs, sleep });
+  } finally {
+    editor?.close();
+  }
+}
+
+const delay = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+/** The machine a name means: its label, its id, or the start of either. */
+function machineNamed(devices, wanted) {
+  const lower = String(wanted).toLowerCase();
+  return (
+    devices.find((one) => one.machine === wanted || one.label.toLowerCase() === lower) ??
+    devices.find((one) => one.machine.startsWith(wanted) || one.label.toLowerCase().startsWith(lower)) ??
+    null
+  );
+}
+
+/** The Claude accounts to sign in: the ones named, or every Claude profile here. */
+async function accountsToSign(env, names) {
+  const claude = (await listRegistered(env)).filter((one) => one.provider === "anthropic" && one.dir);
+  if (names.length === 0) return claude;
+  return names.map((name) => {
+    const found = claude.find((one) => one.name === name);
+    if (!found)
+      throw usageError(
+        `"${name}" is not a Claude profile here.`,
+        `One of: ${claude.map((one) => one.name).join(", ")}.`,
+      );
+    return found;
+  });
+}
+
+async function signInMachine({ env, options, args, editor }, { connectImpl, mint, waitMs, sleep }) {
+  const [wanted, ...names] = args;
+  const { state, drive, target } = await machineToSign(env, wanted, connectImpl);
+  const accounts = await accountsToSign(env, names);
+  const sent = [];
+  const failed = [];
+  for (const [index, record] of accounts.entries()) {
+    const step = { index, total: accounts.length, record, target, from: state.machine };
+    const outcome = await signOne(drive, step, { env, options, editor, mint });
+    if (outcome.why) failed.push({ name: record.name, why: outcome.why });
+    else sent.push(record.name);
+  }
+  const waiting = await awaitPickup(drive, target, sent, { waitMs, sleep, editor });
+  const installed = sent.filter((name) => !waiting.includes(name));
+  if (editor) {
+    editor.say({ event: "done", machine: target.label, installed, waiting, failed });
+    return EXIT.OK;
+  }
+  reportLogins({ target, total: accounts.length, installed, waiting, failed });
+  return failed.length > 0 ? EXIT.USAGE : EXIT.OK;
+}
+
+/** This machine's sync record, its Drive, and the machine a name means, or a usage error naming the choices. */
+async function machineToSign(env, wanted, connectImpl) {
+  const state = await readSyncState(env);
+  if (!isOn(state)) throw usageError("Sync is off on this machine.", "`zclaude sync on` first.");
+  const connected = await connectImpl(env);
+  if (!connected) throw usageError("This machine is signed out of Google.", "`zclaude sync on` signs it in again.");
+  const devices = (await listDevices(connected.drive)).filter((one) => one.machine !== state.machine);
+  const offer =
+    devices.length > 0
+      ? `One of: ${devices.map((one) => one.label).join(", ")}.`
+      : "No other machine syncs yet: run `zclaude sync on` there first.";
+  if (!wanted) throw usageError("Which machine?", offer);
+  const target = machineNamed(devices, wanted);
+  if (!target) throw usageError(`No machine called "${wanted}" syncs.`, offer);
+  return { state, drive: connected.drive, target };
+}
+
+/**
+ * One account: its sign-in in this browser, the owner check, the seal and the
+ * send. Never throws: a failure is reported and the batch goes on.
+ * @returns {Promise<{why?: string}>}
+ */
+async function signOne(drive, { index, total, record, target, from }, { env, options, editor, mint }) {
+  const email = record.account?.email ?? null;
+  const who = [email, record.account?.organization].filter(Boolean).join(" · ");
+  if (editor) editor.say({ event: "account", name: record.name, who, index, total });
+  else info(`${index + 1}/${total}  ${record.name}${who ? ` (${who})` : ""}: allow it in your browser`);
+  try {
+    const minted = await mint({
+      hint: email,
+      openUrl: editor ? () => {} : (url) => openUrl(url, { env }),
+      onUrl: (url) => (editor ? editor.say({ event: "open", url }) : info(`  If no browser opened: ${cyan(url)}`)),
+      done: `${record.name} is signed in for ${target.label}. Go back to ${editor ? "VS Code" : "the terminal"} for the next one.`,
+    });
+    checkOwner(minted.owner, record);
+    const sealed = sealLogin({
+      blob: minted.blob,
+      machine: target.machine,
+      publicKey: target.publicKey,
+      profile: record.name,
+      from,
+      replace: Boolean(options.replace),
+    });
+    await sendLogin(drive, sealed);
+    if (editor) editor.say({ event: "sent", name: record.name });
+    else success(`  ${record.name}: sent to ${target.label}`);
+    return {};
+  } catch (error) {
+    if (editor) editor.say({ event: "failed", name: record.name, why: error.message });
+    else warn(`  ${record.name}: ${error.message}`);
+    return { why: error.message };
+  }
+}
+
+/** The batch's outcome: done, waiting for the machine, and failed with the command that retries each. */
+function reportLogins({ target, total, installed, waiting, failed }) {
+  const later = style(`(${target.label} installs them when it next syncs, within 24 h)`, "grey");
+  printView({
+    title: `${installed.length} of ${total} accounts signed in on ${target.label}`,
+    rows: [
+      installed.length > 0 ? { label: "done", value: installed.join(", ") } : null,
+      waiting.length > 0 ? { label: "waiting", value: `${waiting.join(", ")} ${later}` } : null,
+      ...failed.map((one) => ({
+        label: "failed",
+        value: `${one.name}: ${one.why}`,
+        action: `zclaude sync login ${target.label} ${one.name}`,
+      })),
+    ],
+  });
+}
+
+/** Wait for the machine to take its logins out of the vault; the names still there when time runs out. */
+async function awaitPickup(drive, target, sent, { waitMs, sleep, editor }) {
+  let waiting = [...sent];
+  if (waiting.length === 0) return waiting;
+  if (editor) editor.say({ event: "waiting", machine: target.label });
+  else info(`Waiting for ${target.label} to pick them up (it checks every 30 seconds)…`);
+  for (let waited = 0; waiting.length > 0 && waited < waitMs; waited += PICKUP_POLL_MS) {
+    await sleep(PICKUP_POLL_MS);
+    const names = new Set((await drive.list()).map((file) => file.name));
+    waiting = waiting.filter((name) => names.has(loginName(target.machine, name)));
+  }
+  return waiting;
+}
+
 /**
  * `sync watch`: what the background service runs. It is the machine of
  * sync/watch.js, and ends (exit 0) when sync is turned off, so the service
@@ -628,7 +793,7 @@ async function cmdDeny({ env, args }, { connect: connectImpl }) {
 
 /**
  * @param {{options: object, env: NodeJS.ProcessEnv}} context
- * @param {{interactive: boolean, service?: object, connect?: Function, signIn?: Function, round?: Function, obtainKey?: Function, driveOf?: Function, editor?: object | null}} deps
+ * @param {{interactive: boolean, service?: object, connect?: Function, signIn?: Function, round?: Function, obtainKey?: Function, driveOf?: Function, editor?: object | null, mint?: Function, waitMs?: number, sleep?: Function}} deps
  *   the defaults are the real ones; a test passes its own
  */
 export function cmdSyncGroup(context, deps) {
@@ -646,6 +811,9 @@ export function cmdSyncGroup(context, deps) {
       obtainKey: deps.obtainKey ?? obtainVaultKey,
       driveOf: deps.driveOf ?? ((refreshToken, env) => createDrive(createAuth(refreshToken, { env }))),
       editor: deps.editor ?? null,
+      ...(deps.mint && { mint: deps.mint }),
+      ...(deps.waitMs !== undefined && { waitMs: deps.waitMs }),
+      ...(deps.sleep && { sleep: deps.sleep }),
     },
   );
 }
@@ -655,6 +823,7 @@ const HANDLERS = {
   status: cmdStatus,
   now: cmdNow,
   off: cmdOff,
+  login: cmdLogin,
   token: cmdToken,
   watch: cmdWatch,
   approve: cmdApprove,

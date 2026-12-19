@@ -129,6 +129,8 @@ export const API_VERBS = Object.freeze({
   "sync-off": { command: "sync", args: ["off"], changes: true },
   // The editor's `sync on`: steps out as JSON lines, the passphrase in on stdin (sync-commands.js editorChannel).
   "sync-on": { command: "sync", args: ["on"], extra: { editor: true }, changes: true },
+  // The editor's `sync login <machine>`, speaking the same way.
+  "sync-login": { command: "sync", args: ["login"], takes: 1, extra: { editor: true }, changes: true },
   "sync-approve": { command: "sync", args: ["approve"], takes: 1, extra: { yes: true }, changes: true },
   "sync-deny": { command: "sync", args: ["deny"], takes: 1, changes: true },
   remove: { command: "account", args: ["remove"], takes: 1, extra: { yes: true }, changes: true },

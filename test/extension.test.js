@@ -212,6 +212,16 @@ describe("the picker's contents", () => {
     assert.equal(on.action, items.ACTIONS.syncNow);
   });
 
+  it("offers to sign in another machine only while sync is on and another machine syncs", () => {
+    const row = (sync) => items.quickPickItems({ entries, sync }).find((one) => one.action === items.ACTIONS.syncLogin);
+    assert.equal(row({ enabled: false, machines: [{ machine: "m", label: "mini" }] }), undefined);
+    assert.equal(row({ enabled: true, machines: [] }), undefined);
+    assert.equal(
+      row({ enabled: true, machines: [{ machine: "m", label: "mini" }] }).label,
+      "$(device-desktop) Sign in another machine…",
+    );
+  });
+
   it("offers them even with no accounts at all, so a first one can be added", () => {
     assert.ok(items.quickPickItems({}).some((row) => row.action === items.ACTIONS.add));
   });

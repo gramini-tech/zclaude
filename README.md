@@ -533,7 +533,8 @@ zclaude sync approve [machine]   # on a machine already syncing: let one that as
 zclaude sync deny <machine>      # refuse a request
 zclaude sync status [--json]
 zclaude sync now                 # one round now
-zclaude sync token work          # a Claude account's one-year token, which is what syncs for it
+zclaude sync login mini          # sign the mini's Claude accounts in from this browser
+zclaude sync token work          # a Claude account's one-year token, for a machine nobody signs in for
 zclaude sync off                 # stop on this machine; --forget also removes its journal, --erase the whole vault
 ```
 
@@ -568,8 +569,17 @@ deletion spreads the same way. A background service (`com.zclaude.sync` on macOS
 `zclaude-sync.service` on Linux) checks Drive's change feed every 30 seconds, and a change you make
 here goes out on the next check.
 
-**Claude accounts.** A normal Claude login's refresh token rotates, so two machines sharing one sign
-each other out. What syncs for a Claude account is a one-year token from `claude setup-token`
+**Claude accounts.** A normal Claude login's refresh token is single-use and rotates, so a login
+copied to a second machine signs both out; logins themselves never sync. Instead, sign a machine's
+accounts in from this one: `zclaude sync login mini` (or **Sign in another machine…** in the VS Code
+menu) walks every Claude profile in turn, opening its sign-in in the browser here, where your
+accounts are signed in. Each consent mints a new login for the mini alone, checked with Anthropic to
+be the profile's own account and organisation before it goes, sealed to the mini's device key and
+left in the vault; the mini's sync service installs it as that profile's login within 30 seconds, and
+from then on only the mini refreshes it. A working login the mini already has is kept unless you pass
+`--replace`, and one the mini has not picked up in 24 hours is deleted.
+
+For a machine nobody can sign in for, a one-year token from `claude setup-token` also syncs
 (`zclaude sync token <account>` runs it and stores what it prints). A machine that receives a Claude
 profile with no login of its own for it installs the token as that profile's login, in the profile's
 own credential item, so Claude Code, the router and the usage display read it like any login; a real

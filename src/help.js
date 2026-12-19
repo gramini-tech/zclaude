@@ -168,8 +168,12 @@ const TOPICS = Object.freeze({
   zclaude sync deny <machine>     refuse a machine's request
   zclaude sync status [--json]    on or off, as which Google account, and the last round
   zclaude sync now                one round now; a background service runs one every 30 seconds
-  zclaude sync token <account>    give a Claude account a one-year token (claude setup-token),
-                                  which is what syncs for it
+  zclaude sync login <machine> [account...] [--replace]
+                                  sign another machine's Claude accounts in from this browser: each
+                                  account's sign-in opens here, and its login reaches that machine
+                                  sealed to it; --replace replaces a login it already has
+  zclaude sync token <account>    give a Claude account a one-year token (claude setup-token), for
+                                  a machine nobody can sign in for
   zclaude sync off                stop syncing on this machine; profiles stay as they are
   zclaude sync off --forget       also delete this machine's journal from the vault
   zclaude sync off --erase [--yes] delete the whole vault from Drive, for every machine

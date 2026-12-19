@@ -21,8 +21,10 @@ import { compact, createClock, emptyJournal, journalName, merge, openJournal, re
 import { syncDir, syncStatePath } from "./paths.js";
 import { readSecret } from "./secrets.js";
 import { apply, moveAside, snapshot } from "./state.js";
-import { tokenGaps } from "./tokens.js";
-import { pendingRequests } from "./devices.js";
+import { tokenGaps, writeProfileLogin } from "./tokens.js";
+import { deviceKey, listDevices, pendingRequests } from "./devices.js";
+import { receiveLogins } from "./remote-login.js";
+import { getRegistered } from "../profiles/registry.js";
 import { KEYRING_NAME } from "./vault.js";
 
 /** The watch's machine (watch.js) is in one of these; `off` and `signed_out` run no rounds. */
@@ -58,7 +60,7 @@ export function hashOf(value) {
  * This machine's sync record, as state.json holds it. `fsm` is the watch's
  * machine (watch.js); `session` changes at every `sync on`, which is how a
  * running watch knows it was turned on again.
- * @typedef {{machine: string, label: string, email: string | null, session: string | null, fsm: {state: string, failures: number, retryAt: number | null, rejected: number}, pageToken: string | null, clock: any, applied: Record<string, {h: any, hash: string}>, lastSync: string | null, lastError: string | null, fingerprint: string | null, pending: Array<{machine: string, label: string, code: string, at: number}>, tokens: {missing: string[], expiring: string[]}}} SyncState
+ * @typedef {{machine: string, label: string, email: string | null, session: string | null, fsm: {state: string, failures: number, retryAt: number | null, rejected: number}, pageToken: string | null, clock: any, applied: Record<string, {h: any, hash: string}>, lastSync: string | null, lastError: string | null, fingerprint: string | null, pending: Array<{machine: string, label: string, code: string, at: number}>, tokens: {missing: string[], expiring: string[]}, devices: Array<{machine: string, label: string, at: number}>}} SyncState
  */
 const freshFsm = () => ({ state: "off", failures: 0, retryAt: null, rejected: 0 });
 
@@ -97,6 +99,7 @@ export async function readSyncState(env = process.env) {
     lastError: stored.lastError ?? null,
     fingerprint: stored.fingerprint ?? null,
     pending: Array.isArray(stored.pending) ? stored.pending : [],
+    devices: Array.isArray(stored.devices) ? stored.devices : [],
     tokens: {
       missing: Array.isArray(stored.tokens?.missing) ? stored.tokens.missing : [],
       expiring: Array.isArray(stored.tokens?.expiring) ? stored.tokens.expiring : [],
@@ -350,6 +353,20 @@ export async function syncRound({
     const pending = (await pendingRequests(drive, { self: state.machine, files, now: now() })).map(
       ({ machine, label, code, at }) => ({ machine, label, code, at }),
     );
+    // Logins another machine signed in for this one (remote-login.js): installed
+    // as the profile's own, each removed from the vault once handled.
+    const received = await receiveLogins(drive, {
+      files,
+      machine: state.machine,
+      device: await deviceKey({ env, platform, security }),
+      now: now(),
+      getRecord: (name) => getRegistered(name, env),
+      install: (profile, blob, { replace }) => writeProfileLogin(profile, blob, { env, platform, security, replace }),
+    });
+    for (const name of received.installed) outcome.applied.push(`${name}: signed in from another machine`);
+    for (const one of received.failed) log.warn("sync", "a login for this machine was not installed", one);
+    // The machines in the vault, for `sync login` and the editor to offer by name.
+    const devices = (await listDevices(drive, files)).map(({ machine, label, at }) => ({ machine, label, at }));
     // Claude accounts whose token is missing or ending, over the state as this round left it.
     const after = new Map([...view].map(([key, entry]) => [key, entry.value]));
     for (const [key, value] of local) if (!after.has(key)) after.set(key, value);
@@ -365,6 +382,7 @@ export async function syncRound({
         applied,
         pending,
         tokens,
+        devices,
         lastSync: new Date(now()).toISOString(),
         lastError: null,
       }),
