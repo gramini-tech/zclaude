@@ -111,7 +111,7 @@ export function askCopyMcp(names, withSecrets) {
 }
 
 /**
- * Which profile to remove, for `zclaude remove` with no name.
+ * Which profile to remove, for `zclaude account remove` with no name.
  * @param {Array<{name: string, description: string}>} profiles
  * @returns {Promise<string>}
  */

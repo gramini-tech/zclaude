@@ -168,4 +168,32 @@ describe("zclaude sessions", () => {
       await home.cleanup();
     }
   });
+
+  it("also counts by account in JSON, and a session with no account is in no account", async () => {
+    const home = await tempHome();
+    try {
+      const env = envFor(home);
+      const base = {
+        account: "me@x.y",
+        pid: process.pid,
+        startToken: await startToken(process.pid),
+        configDir: "/x",
+        cwd: "/repo",
+      };
+      await recordSession({ ...base, profile: "work", accountKey: "aaaa/orga" }, { env, now: NOW });
+      await recordSession({ ...base, profile: "claude", accountKey: "aaaa/orga" }, { env, now: NOW });
+      await recordSession({ ...base, profile: "old" }, { env, now: NOW });
+      const payload = JSON.parse((await sessions(env, { json: true })).out);
+      assert.deepEqual(
+        payload.byAccount.map(([key, counts]) => [key, counts.total]),
+        [["aaaa/orga", 2]],
+      );
+      assert.ok(
+        payload.byProfile.some(([name]) => name === "old"),
+        "still counted by profile",
+      );
+    } finally {
+      await home.cleanup();
+    }
+  });
 });

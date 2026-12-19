@@ -1,4 +1,4 @@
-// `zclaude self-install`, `self-update` and `self-uninstall`: zclaude managing
+// `zclaude self install`, `self update` and `self uninstall`: zclaude managing
 // its own installation, whichever way it was installed.
 
 import { execFile, spawn } from "node:child_process";
@@ -10,6 +10,8 @@ import { EXIT, usageError, ZclaudeError } from "./errors.js";
 import { configureLogger, log } from "./logger.js";
 import { forgetAllProfiles } from "./profile-commands.js";
 import { uninstall as unschedule } from "./renew/schedule.js";
+import { uninstallDaemon } from "./router/daemon.js";
+import { uninstallShims } from "./global.js";
 import { debug, info, success, warn } from "./ui/log.js";
 import {
   compareVersions,
@@ -52,7 +54,7 @@ function npmOutput(args, env) {
 }
 
 /**
- * Install zclaude globally with npm, so `npx github:gramini-tech/zclaude self-install`
+ * Install zclaude globally with npm, so `npx github:gramini-tech/zclaude self install`
  * leaves a plain `zclaude` command behind. Uses the npm registry when this
  * package is published there, GitHub otherwise.
  */
@@ -94,6 +96,12 @@ export async function cmdSelfInstall({ env }) {
 async function removeEverythingOutsideTheHome(env) {
   const unscheduled = await unschedule({ env });
   if (unscheduled.removed.length > 0) info(`Removed the renewal schedule: ${unscheduled.removed.join(", ")}.`);
+  // What zclaude put outside its own directory goes too: the router service,
+  // and the claude shims with their PATH line and editor setting.
+  const daemon = await uninstallDaemon({ env });
+  if (daemon.removed) info(`Removed the router service (${daemon.path}).`);
+  const shims = await uninstallShims({ env });
+  for (const path of shims.rc) info(`Took the PATH line out of ${path}.`);
   const editors = await uninstallExtension({ env }).catch(() => []);
   for (const result of editors) {
     if (result.removed) info(`Removed the status bar item from ${result.editor.label}.`);
@@ -192,7 +200,7 @@ export async function cmdSelfUpdate({ options, env }) {
   if (!latest) warn("Could not reach GitHub to look up the newest version; trying the update anyway.");
   else if (compareVersions(latest, VERSION) <= 0 && !options.force) {
     success(`zclaude ${VERSION} is already the newest version.`);
-    info("If you know a newer one was just pushed, `zclaude self-update --force` installs it anyway.");
+    info("If you know a newer one was just pushed, `zclaude self update --force` installs it anyway.");
     return EXIT.OK;
   } else if (latest) info(`Updating zclaude ${VERSION} -> ${latest}${options.force ? " (forced)" : ""}`);
   const kind = detectInstallKind({ env });
@@ -209,7 +217,7 @@ export async function cmdSelfUpdate({ options, env }) {
   }
   if (installed === VERSION) {
     warn(
-      `The update finished but ${installed} is still what is installed. Open a new terminal, or run \`zclaude self-update --force\`.`,
+      `The update finished but ${installed} is still what is installed. Open a new terminal, or run \`zclaude self update --force\`.`,
     );
     return EXIT.OK;
   }
@@ -229,8 +237,7 @@ async function mentionStaleExtension(env) {
     const editors = await findEditors({ env });
     const states = await Promise.all(editors.map((editor) => editorExtensionVersion(editor, { env })));
     const stale = states.some((state) => state.state === "installed" && state.version !== packaged);
-    if (stale)
-      info(`The VS Code status bar item is older than ${packaged}. Update it with \`zclaude vscode install\`.`);
+    if (stale) info(`The VS Code status bar item is older than ${packaged}. Update it with \`zclaude setup editor\`.`);
   } catch (error) {
     debug(`extension version not checked: ${error.message}`);
   }

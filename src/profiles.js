@@ -97,7 +97,7 @@ export function findProfile(profiles, id, platform = process.platform) {
 }
 
 /**
- * `zclaude work` means `zclaude --profile work`. Only an exact name that
+ * `zclaude work` means `zclaude --account work`. Only an exact name that
  * exists is taken, so claude's own arguments keep passing straight through;
  * profile names cannot be one of claude's commands, so nothing is ambiguous.
  * @param {string[]} args

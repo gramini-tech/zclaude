@@ -1,5 +1,5 @@
-// The `zclaude profile` command group, and its shortcuts `zclaude add`,
-// `remove`, `list` and `rename`.
+// `zclaude account <sub>`: the accounts zclaude knows (command-groups.js
+// dispatches here).
 //
 // A profile is a config directory with its own login. Adding one creates the
 // directory and signs it in; a sign-in that does not finish takes the new
@@ -34,8 +34,17 @@ import { mcpServersWithSecrets, readDefaultConfig, trustedProjects } from "./pro
 import { detachedShares } from "./profiles/share.js";
 import { loadRouterConfig } from "./router/config.js";
 import { deleteCredential, loadCredential, readState, writeState } from "./store.js";
-import { formatCredits, formatUsage, signInHint, usageForAll, usageRows } from "./usage/index.js";
 import {
+  defaultLoginRecord,
+  formatCredits,
+  formatUsage,
+  signInHint,
+  usageForAll,
+  usageKeyOf,
+  usageRows,
+} from "./usage/index.js";
+import {
+  accountKey,
   configFileIn,
   configFilePath,
   describeIdentity,
@@ -86,13 +95,13 @@ function providerLabel(provider) {
 }
 
 async function requireProfile(name, env) {
-  if (!name) throw usageError("Which profile?", "Run `zclaude profile list` to see the names.");
+  if (!name) throw usageError("Which profile?", "Run `zclaude account list` to see the names.");
   const record = await getRegistered(name, env);
   if (record) return record;
   const known = (await listRegistered(env)).map((profile) => profile.name);
   throw usageError(
     `There is no profile named "${name}".`,
-    known.length > 0 ? `Known profiles: ${known.join(", ")}.` : "Create one with `zclaude profile add`.",
+    known.length > 0 ? `Known profiles: ${known.join(", ")}.` : "Create one with `zclaude account add`.",
   );
 }
 
@@ -161,7 +170,7 @@ function judgeSignIn({ record, found, taken, rebind }) {
     return {
       ok: false,
       why: `"${record.name}" is for ${describeBinding(bound)}, and that sign-in landed on ${describeBinding(found)}`,
-      fix: `One address can hold two accounts. Pick the other organisation on the consent screen, or run \`zclaude profile login ${record.name} --rebind\` to move "${record.name}" to this account.`,
+      fix: `One address can hold two accounts. Pick the other organisation on the consent screen, or run \`zclaude account login ${record.name} --rebind\` to move "${record.name}" to this account.`,
       warning: null,
     };
   }
@@ -195,7 +204,7 @@ async function signIn(record, { options, env, zaiLogin, interactive }) {
   const snapshot = await snapshotLogin(record, { env });
   const code = await runClaude(bin, ["auth", "login", ...authFlags(options)], childEnv);
   if (code !== 0) {
-    warn(`\`claude auth login\` exited with ${code}. Run \`zclaude profile login ${record.name}\` to try again.`);
+    warn(`\`claude auth login\` exited with ${code}. Run \`zclaude account login ${record.name}\` to try again.`);
     return code;
   }
 
@@ -234,7 +243,7 @@ async function refuseSignIn(record, { snapshot, env, why, fix = null }) {
     );
   } else {
     warn(
-      `  The previous login could not be put back, so "${record.name}" now holds that account. Run \`zclaude profile login ${record.name}\` again, or \`zclaude profile rebind ${record.name}\` to accept it.`,
+      `  The previous login could not be put back, so "${record.name}" now holds that account. Run \`zclaude account login ${record.name}\` again, or \`zclaude account rebind ${record.name}\` to accept it.`,
     );
   }
   log.warn("profile", "sign-in refused", { name: record.name, why, restored });
@@ -261,7 +270,7 @@ async function addProfile({ args, options, env, interactive, zaiLogin }) {
   if (!interactive && (!given || !options.provider)) {
     throw usageError(
       "Adding a profile without a terminal needs both a name and a provider.",
-      "Example: zclaude add work --provider anthropic --no-login",
+      "Example: zclaude account add work --provider anthropic --no-login",
     );
   }
   const taken = (await listRegistered(env)).map((profile) => profile.name);
@@ -283,7 +292,7 @@ async function addProfile({ args, options, env, interactive, zaiLogin }) {
   // Without a terminal an Anthropic sign-in has no browser to come back to.
   const zaiKeyGiven = provider === "zai" && Boolean(env.ZAI_API_KEY?.trim());
   if (options.noLogin || (!interactive && !zaiKeyGiven)) {
-    info(`Sign it in with \`zclaude profile login ${record.name}\`, or just run \`zclaude ${record.name}\`.`);
+    info(`Sign it in with \`zclaude account login ${record.name}\`, or just run \`zclaude ${record.name}\`.`);
     return record.name;
   }
   await firstSignIn(record, { options, env, zaiLogin, interactive });
@@ -303,7 +312,7 @@ async function firstSignIn(record, context) {
   await undoAdd(record, context.env);
   throw new ZclaudeError(`"${record.name}" was not added, because its sign-in did not finish.`, {
     exitCode: code,
-    hint: `Run \`zclaude add ${record.name}\` to try again, or add --no-login to sign in later.`,
+    hint: `Run \`zclaude account add ${record.name}\` to try again, or add --no-login to sign in later.`,
   });
 }
 
@@ -363,14 +372,24 @@ function signedInText(probe, record = null) {
  * @param {Array<{record: object, probe: object}>} rows
  * @returns {Map<string, string[]>}
  */
-function sharedAccounts(rows) {
-  const groups = sameAccountGroups(
-    rows.map(({ record, probe }) => ({
+/**
+ * Which names are one account, the default login included: it can be signed
+ * in to the same account as a profile, and then the two rows are one quota.
+ */
+async function sharedAccounts(rows, env) {
+  const fallback = describeIdentity(await readIdentityBlock(configFilePath(env)));
+  const groups = sameAccountGroups([
+    {
+      name: "claude",
+      accountUuid: fallback?.accountUuid ?? null,
+      organizationUuid: fallback?.organizationUuid ?? null,
+    },
+    ...rows.map(({ record, probe }) => ({
       name: record.name,
       accountUuid: probe.identity?.accountUuid ?? null,
       organizationUuid: probe.identity?.organizationUuid ?? null,
     })),
-  );
+  ]);
   const byName = new Map();
   for (const names of groups) {
     for (const name of names)
@@ -382,22 +401,25 @@ function sharedAccounts(rows) {
   return byName;
 }
 
-/** One line per profile, for `profile list` and for `zclaude status`. */
+/** One line per profile, for `profile list` and for `zclaude self info`. */
 export async function profileSummaries(env) {
   const rows = await profileRows(env);
-  const shared = sharedAccounts(rows);
-  return rows.map(({ record, probe }) => ({
-    name: record.name,
-    provider: record.provider,
-    dir: record.dir,
-    share: record.share,
-    signedIn: probe.signedIn,
-    identity: probe.identity,
-    credential: probe.credential,
-    account: signedInText(probe, record),
-    sameAccountAs: shared.get(record.name) ?? [],
-    binding: bindingSummary(record, probe.identity),
-  }));
+  const shared = await sharedAccounts(rows, env);
+  return Promise.all(
+    rows.map(async ({ record, probe }) => ({
+      name: record.name,
+      provider: record.provider,
+      dir: record.dir,
+      share: record.share,
+      signedIn: probe.signedIn,
+      identity: probe.identity,
+      accountKey: await usageKeyOf({ name: record.name, provider: record.provider, dir: record.dir }),
+      credential: probe.credential,
+      account: signedInText(probe, record),
+      sameAccountAs: shared.get(record.name) ?? [],
+      binding: bindingSummary(record, probe.identity),
+    })),
+  );
 }
 
 /**
@@ -436,6 +458,8 @@ async function defaultLoginSummary(env, { platform = process.platform } = {}) {
   if (!signedIn && platform === "darwin") {
     signedIn = await credentialExists({ service: DEFAULT_CREDENTIAL_SERVICE, env }).catch(() => "unknown");
   }
+  const label = accountLabel(identity);
+  const changed = await noticeDefaultLogin(accountKey(identity), label, env);
   return {
     name: "claude",
     builtin: true,
@@ -443,8 +467,32 @@ async function defaultLoginSummary(env, { platform = process.platform } = {}) {
     dir,
     signedIn,
     identity,
-    account: accountLabel(identity) ?? (signedIn === true ? "signed in" : "not signed in"),
+    accountKey: await usageKeyOf(defaultLoginRecord(env)),
+    account: label ?? (signedIn === true ? "signed in" : "not signed in"),
+    since: changed.since,
+    previous: changed.previous,
   };
+}
+
+/**
+ * The default login is the one slot zclaude does not own: `claude /login`,
+ * the editor's sign-in, anything at all can put another account in it. So the
+ * account it held is remembered, and a change is noticed and said, with when.
+ * Every number about the slot is already filed by account (usage/index.js),
+ * so nothing measured before the change is credited to the account after it;
+ * this is what lets a person see that it happened.
+ * @returns {Promise<{since: string | null, previous: string | null}>}
+ */
+async function noticeDefaultLogin(key, label, env) {
+  const state = await readState(env).catch(() => ({}));
+  const seen = state.defaultLogin && typeof state.defaultLogin === "object" ? state.defaultLogin : null;
+  if (seen?.key === key) return { since: seen.since ?? null, previous: seen.previous ?? null };
+  const now = new Date().toISOString();
+  const previous = seen ? (seen.label ?? "signed out") : null;
+  const next = { key, label: label ?? null, since: seen ? now : null, previous };
+  await writeState({ defaultLogin: next }, env).catch((error) => log.debug("profile", "state not saved", { error }));
+  if (seen) log.warn("profile", "the default login changed outside zclaude", { from: previous, to: label });
+  return { since: next.since, previous };
 }
 
 async function cmdList({ env, options }) {
@@ -452,16 +500,11 @@ async function cmdList({ env, options }) {
   const builtin = await defaultLoginSummary(env);
   // Usage costs a network call per profile, so it happens only when asked for.
   const usage = options.usage
-    ? await usageForAll(
-        [
-          { name: "claude", provider: "anthropic", dir: builtin.dir, credentialService: DEFAULT_CREDENTIAL_SERVICE },
-          ...usageRecordsFor(rows),
-        ],
-        { env, force: Boolean(options.force) },
-      )
+    ? await usageForAll([defaultLoginRecord(env), ...usageRecordsFor(rows)], { env, force: Boolean(options.force) })
     : null;
   if (options.json) {
-    const summaries = [builtin, ...(await profileSummaries(env))];
+    const shared = await sharedAccounts(rows, env);
+    const summaries = [{ ...builtin, sameAccountAs: shared.get("claude") ?? [] }, ...(await profileSummaries(env))];
     const payload = usage ? summaries.map((row) => ({ ...row, usage: usage[row.name] ?? null })) : summaries;
     process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
     return EXIT.OK;
@@ -482,7 +525,7 @@ async function cmdList({ env, options }) {
   const width = Math.max(...printed.map((one) => one.name.length), 4);
   const accountWidth = Math.max(...printed.map((one) => one.account.length), 12);
   const grey = (text) => paint(text, "grey", process.stdout);
-  const shared = sharedAccounts(rows);
+  const shared = await sharedAccounts(rows, env);
   const indent = " ".repeat(width + 2);
   for (const one of printed) {
     const tail = one.share ? `shares ${describeShare(one.share)}` : "your default login, never changed by zclaude";
@@ -492,7 +535,11 @@ async function cmdList({ env, options }) {
     // Two profiles on one account report one quota, so their rows carry the
     // same numbers. Said here, that is a fact; left unsaid it reads as a bug.
     const twin = shared.get(one.name) ?? [];
-    if (one.row && twin.length > 0) {
+    if (!one.row && builtin.previous)
+      process.stdout.write(
+        `${indent}${grey(`signed in outside zclaude ${builtin.since ? `at ${builtin.since}` : ""}; was ${builtin.previous}`)}\n`,
+      );
+    if (twin.length > 0) {
       process.stdout.write(
         `${indent}${grey(`the same account as ${twin.join(", ")}, so both rows report one quota`)}\n`,
       );
@@ -505,7 +552,7 @@ async function cmdList({ env, options }) {
     }
     if (usage) writeUsageLines(usage[one.name], one.name, { indent, grey, builtin: !one.row });
   }
-  if (rows.length === 0) info("No profiles yet. `zclaude add` makes one.");
+  if (rows.length === 0) info("No profiles yet. `zclaude account add` makes one.");
   return EXIT.OK;
 }
 
@@ -590,11 +637,11 @@ async function cmdShow({ args, env, options }) {
     probe.identity?.organization ? `${label("organization")}${probe.identity.organization}` : null,
     payload.binding.boundTo ? `${label("is for")}${payload.binding.boundTo}` : null,
     payload.binding.state === "drifted"
-      ? `${label("")}${grey(`signed in to the wrong account; \`zclaude profile login ${record.name}\` or \`… rebind ${record.name}\``)}`
+      ? `${label("")}${grey(`signed in to the wrong account; \`zclaude account login ${record.name}\` or \`… rebind ${record.name}\``)}`
       : null,
     zai ? `${label("z.ai key")}${zai.source} ${mask(zai.apiKey)}${zai.email ? ` · ${zai.email}` : ""}` : null,
     detached.length > 0
-      ? `${label("detached")}${detached.join(", ")} ${grey("(no longer shared; run `zclaude profile doctor --fix`)")}`
+      ? `${label("detached")}${detached.join(", ")} ${grey("(no longer shared; run `zclaude account check --fix`)")}`
       : null,
     auth
       ? `${label("claude auth")}${auth.loggedIn ? `${auth.email ?? "signed in"}${auth.subscriptionType ? ` (${auth.subscriptionType})` : ""}` : "signed out"}`
@@ -653,7 +700,7 @@ async function cmdRebind({ args, env }) {
   if (!found) {
     throw usageError(
       `"${record.name}" is not signed in to an account that names itself, so there is nothing to bind to.`,
-      `Run \`zclaude profile login ${record.name}\` first.`,
+      `Run \`zclaude account login ${record.name}\` first.`,
     );
   }
   if (sameBinding(record.account ?? null, found)) {
@@ -710,7 +757,7 @@ async function cmdRemove({ args, options, env, interactive, platform = process.p
       info("There are no profiles to remove.");
       return EXIT.OK;
     }
-    if (!interactive) throw usageError("Which profile?", "Example: zclaude remove work --yes");
+    if (!interactive) throw usageError("Which profile?", "Example: zclaude account remove work --yes");
     const summaries = await profileSummaries(env);
     name = await askWhichToRemove(
       summaries.map((row) => ({ name: row.name, description: `${row.provider} · ${row.account}` })),
@@ -741,7 +788,7 @@ async function cmdRemove({ args, options, env, interactive, platform = process.p
   } else if (!interactive && !options.yes) {
     throw usageError(
       "Removing a profile without a terminal needs --yes.",
-      `Example: zclaude remove ${record.name} --yes`,
+      `Example: zclaude account remove ${record.name} --yes`,
     );
   }
   if (record.provider === "zai") {
@@ -766,7 +813,7 @@ async function cmdRemove({ args, options, env, interactive, platform = process.p
 async function cmdRename({ args, env }) {
   const [from, to] = args;
   if (!from || !to)
-    throw usageError("Rename needs the current name and the new one.", "Example: zclaude rename work acme");
+    throw usageError("Rename needs the current name and the new one.", "Example: zclaude account rename work acme");
   const record = await requireProfile(from, env);
   const taken = (await listRegistered(env)).map((profile) => profile.name).filter((one) => one !== record.name);
   const name = validateProfileName(to, { taken });
@@ -804,7 +851,7 @@ const SHELL_WARNING = [
 
 async function cmdShell({ args, env, interactive }) {
   const record = await requireProfile(args[0], env);
-  if (!interactive) throw usageError("`zclaude profile shell` needs an interactive terminal.");
+  if (!interactive) throw usageError("`zclaude account shell` needs an interactive terminal.");
   const prepared = await prepareLaunch(record, env);
   reportPreparation(prepared, record);
   const shell = env.SHELL || (process.platform === "win32" ? "powershell.exe" : "/bin/sh");
@@ -843,7 +890,7 @@ async function cmdEnv({ args, env, platform = process.platform }) {
   const record = await requireProfile(args[0], env);
   const prepared = await prepareLaunch(record, env);
   reportPreparation(prepared, record);
-  process.stderr.write(`# ${SHELL_WARNING.replaceAll("\n", "\n# ")}\n# Prefer: zclaude profile shell ${record.name}\n`);
+  process.stderr.write(`# ${SHELL_WARNING.replaceAll("\n", "\n# ")}\n# Prefer: zclaude account shell ${record.name}\n`);
   const lines = exportLines(
     { CLAUDE_CONFIG_DIR: prepared.configDir, ZCLAUDE_PROFILE: record.name },
     { platform, shell: env.SHELL ?? "" },
@@ -866,7 +913,7 @@ async function checkProfile(record, env) {
   if (await missing(record.dir)) {
     problems.push({
       what: `${record.dir} is gone`,
-      fix: `Recreate it with \`zclaude profile add ${record.name}\` after \`zclaude profile remove ${record.name}\`. An empty directory at the same path would reuse the old credential.`,
+      fix: `Recreate it with \`zclaude account add ${record.name}\` after \`zclaude account remove ${record.name}\`. An empty directory at the same path would reuse the old credential.`,
     });
     return problems;
   }
@@ -874,7 +921,7 @@ async function checkProfile(record, env) {
   if (detached.length > 0) {
     problems.push({
       what: `${record.name}: ${detached.join(", ")} stopped being shared (a write replaced the link)`,
-      fix: "Run `zclaude profile doctor --fix` to relink after moving the local copy aside.",
+      fix: "Run `zclaude account check --fix` to relink after moving the local copy aside.",
     });
   }
   if (CLAUDE_COMMANDS.includes(record.name)) {
@@ -889,7 +936,7 @@ async function checkProfile(record, env) {
   else if (probe.credential === "unknown")
     problems.push({ what: `${record.name}: the Keychain could not be read (locked, or running over SSH)` });
   if (record.provider === "zai" && !(await loadCredential({ env, profile: record.name })))
-    problems.push({ what: `${record.name}: no Z.ai key stored`, fix: `Run \`zclaude profile login ${record.name}\`.` });
+    problems.push({ what: `${record.name}: no Z.ai key stored`, fix: `Run \`zclaude account login ${record.name}\`.` });
   return problems;
 }
 
@@ -910,7 +957,7 @@ async function environmentChecks(env) {
     pinned
       ? {
           what: `This shell exports CLAUDE_CONFIG_DIR=${env.CLAUDE_CONFIG_DIR}`,
-          fix: "Your default Claude Code login is unreachable from here. Unset it, or use `zclaude profile shell` instead of a pinned shell.",
+          fix: "Your default Claude Code login is unreachable from here. Unset it, or use `zclaude account shell` instead of a pinned shell.",
         }
       : null,
     inherited.length > 0
@@ -941,14 +988,14 @@ async function checkSharedAccounts(env) {
     })),
   ).map((names) => ({
     what: `${names.join(" and ")} are signed in to the same account, so they share one quota and report the same usage`,
-    fix: `One address can hold two accounts in two organisations. \`zclaude profile login ${names.at(-1)}\` and pick the other organisation, or remove the profile you do not need.`,
+    fix: `One address can hold two accounts in two organisations. \`zclaude account login ${names.at(-1)}\` and pick the other organisation, or remove the profile you do not need.`,
   }));
 }
 
 /**
  * A profile signed in to an account it is not for.
  *
- * It cannot happen through `zclaude profile login` any more, which undoes such
+ * It cannot happen through `zclaude account login` any more, which undoes such
  * a sign-in. It can still happen from outside: `/logout` inside a session, or
  * a plain `claude` run with that config directory. Everything zclaude says
  * about the profile afterwards — its usage, its plan size, whether rotation
@@ -962,7 +1009,7 @@ async function checkDrift(records) {
     if (state !== "drifted") continue;
     problems.push({
       what: `${record.name} is for ${describeBinding(bound)} but is signed in as ${describeBinding(found)}`,
-      fix: `\`zclaude profile login ${record.name}\` to sign back in as the right one, or \`zclaude profile rebind ${record.name}\` to accept the change.`,
+      fix: `\`zclaude account login ${record.name}\` to sign back in as the right one, or \`zclaude account rebind ${record.name}\` to accept the change.`,
     });
   }
   return problems;
@@ -1028,16 +1075,23 @@ function managedSettingsPaths(platform = process.platform) {
 function reportPreparation(prepared, record) {
   if (prepared.recreated)
     warn(
-      `${record.name}: its directory was missing and has been recreated. Claude Code keys credentials by that path, so an earlier login for it may still apply; run \`zclaude profile login ${record.name}\` if it is signed out.`,
+      `${record.name}: its directory was missing and has been recreated. Claude Code keys credentials by that path, so an earlier login for it may still apply; run \`zclaude account login ${record.name}\` if it is signed out.`,
     );
   if (prepared.occupied.length > 0)
     warn(
       `${record.name}: ${prepared.occupied.join(", ")} exist inside the profile as real files, so they are not shared.`,
     );
+  if (prepared.adopted.length > 0)
+    info(`${record.name}: now shares ${prepared.adopted.join(", ")}; what the profile had there was merged in.`);
+  for (const kept of prepared.kept)
+    warn(`${record.name}: files that differ from the shared copy were kept at ${kept}.`);
   if (prepared.detached.length > 0)
-    warn(`${record.name}: ${prepared.detached.join(", ")} stopped being shared. Run \`zclaude profile doctor\`.`);
-  if (prepared.removedSettings?.length > 0)
-    log.debug("profile", "settings keys filtered out of the shared copy", { removed: prepared.removedSettings });
+    warn(`${record.name}: ${prepared.detached.join(", ")} stopped being shared. Run \`zclaude account check\`.`);
+  if (prepared.folded.length > 0)
+    info(`${record.name}: settings changed in this profile now apply everywhere (${prepared.folded.join(", ")}).`);
+  if (prepared.preserved)
+    warn(`${record.name}: its own settings.json was kept at ${prepared.preserved}; it now uses your shared settings.`);
+  if (prepared.settingsError) warn(`${record.name}: ${prepared.settingsError}`);
 }
 
 const SUBCOMMANDS = {
@@ -1054,7 +1108,7 @@ const SUBCOMMANDS = {
   rebind: cmdRebind,
 };
 
-export const PROFILE_SUBCOMMANDS = Object.freeze(Object.keys(SUBCOMMANDS));
+const PROFILE_SUBCOMMANDS = Object.freeze(Object.keys(SUBCOMMANDS));
 
 /**
  * @param {{options: object, env: NodeJS.ProcessEnv, args?: string[]}} context
@@ -1062,10 +1116,10 @@ export const PROFILE_SUBCOMMANDS = Object.freeze(Object.keys(SUBCOMMANDS));
  */
 export function cmdProfile(context, { zaiLogin, interactive }) {
   const [sub, ...rest] = context.options.args ?? [];
-  if (!sub) throw usageError("`zclaude profile` needs a subcommand.", `One of: ${PROFILE_SUBCOMMANDS.join(", ")}.`);
+  if (!sub) throw usageError("`zclaude account` needs a subcommand.", `One of: ${PROFILE_SUBCOMMANDS.join(", ")}.`);
   const handler = SUBCOMMANDS[sub];
   if (!handler)
-    throw usageError(`\`zclaude profile ${sub}\` is not a command.`, `One of: ${PROFILE_SUBCOMMANDS.join(", ")}.`);
+    throw usageError(`\`zclaude account ${sub}\` is not a command.`, `One of: ${PROFILE_SUBCOMMANDS.join(", ")}.`);
   return handler({ ...context, args: rest, interactive, zaiLogin });
 }
 
@@ -1090,15 +1144,15 @@ async function reportAccount(record, env) {
   if (state === "drifted") {
     warn(`"${record.name}" is for ${describeBinding(bound)}, but its login is now ${describeBinding(found)}.`);
     info(`  Usage and rotation for "${record.name}" describe the wrong account.`);
-    info(`  \`zclaude profile login ${record.name}\` to sign back in as the right one,`);
-    info(`  \`zclaude profile rebind ${record.name}\` to accept the change.`);
+    info(`  \`zclaude account login ${record.name}\` to sign back in as the right one,`);
+    info(`  \`zclaude account rebind ${record.name}\` to accept the change.`);
     return;
   }
   if (state !== "unbound" || !found) return;
   const taken = boundElsewhere(await otherAccounts(record.name, env), found);
   if (taken) {
     warn(`"${record.name}" and "${taken}" are signed in to the same account, so they share one quota.`);
-    info(`  \`zclaude profile login ${record.name}\` and pick the other organisation, or remove one of them.`);
+    info(`  \`zclaude account login ${record.name}\` and pick the other organisation, or remove one of them.`);
     return;
   }
   await bindAccount(record, found, env);

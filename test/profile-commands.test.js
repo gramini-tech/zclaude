@@ -1,15 +1,15 @@
-// The `zclaude profile` command group, called in process so the error and
+// The `zclaude account` command group (its handlers in profile-commands.js), called in process so the error and
 // cancellation paths are exercised as well as the happy ones. Terminal output
 // is captured rather than printed, and the Z.ai sign-in is injected.
 
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { cmdProfile, exportLines, forgetAllProfiles } from "../src/profile-commands.js";
 import { getRegistered, listRegistered } from "../src/profiles/registry.js";
-import { loadCredential, saveCredential } from "../src/store.js";
+import { loadCredential, readState, saveCredential } from "../src/store.js";
 import { tempHome } from "./helpers.js";
 
 /** Run a command with the terminal captured. Returns { out, err, value }. */
@@ -134,7 +134,7 @@ describe("profile commands", () => {
   it("creates a profile, lists it and shows the detail", async () => {
     const created = await addWork();
     assert.match(created.err, /Created "work"/u);
-    assert.match(created.err, /Sign it in with `zclaude profile login work`/u);
+    assert.match(created.err, /Sign it in with `zclaude account login work`/u);
 
     const listed = await profile(["list"], { json: true });
     const [, record] = JSON.parse(listed.out);
@@ -172,10 +172,13 @@ describe("profile commands", () => {
     await addWork();
     assert.match((await rejects(() => addWork())).message, /A profile named "work" already exists/u);
     assert.match((await rejects(() => profile(["add", "auto"], { provider: "zai" }))).message, /"auto" is reserved/u);
-    assert.match(
-      (await rejects(() => profile(["add", "rename"], { provider: "zai" }))).message,
-      /"rename" is reserved/u,
-    );
+    for (const word of ["account", "setup", "self", "usage"]) {
+      assert.match(
+        (await rejects(() => profile(["add", word], { provider: "zai" }))).message,
+        new RegExp(`"${word}" is reserved`, "u"),
+        `${word} is a command word`,
+      );
+    }
     assert.match(
       (await rejects(() => profile(["add", "third"], { provider: "martian" }))).message,
       /--provider does not accept/u,
@@ -202,7 +205,7 @@ describe("profile commands", () => {
     const result = await profile(["login", "work"]);
     assert.equal(result.value, 4);
     assert.match(result.err, /exited with 4/u);
-    assert.match(result.err, /zclaude profile login work/u, "it says how to try again");
+    assert.match(result.err, /zclaude account login work/u, "it says how to try again");
     assert.equal(JSON.parse((await profile(["list"], { json: true })).out).find((row) => !row.builtin).signedIn, false);
   });
 
@@ -571,27 +574,41 @@ describe("profile commands", () => {
     assert.ok(await getRegistered("work", env), "the profile is reported, never silently dropped");
   });
 
-  it("doctor spots a detached share, and --fix relinks it once the local copy is gone", async () => {
+  it("doctor spots a share a real file blocks, and --fix relinks it once the local copy is gone", async () => {
     await addWork();
     const record = await getRegistered("work", env);
-    const shared = join(record.dir, "history.jsonl");
+    const shared = join(record.dir, "skills");
     await rm(shared);
     await writeFile(shared, "local copy\n");
 
     const found = await profile(["doctor"]);
-    assert.match(found.err, /history\.jsonl stopped being shared/u);
+    assert.match(found.err, /skills stopped being shared/u);
     const blocked = await profile(["doctor"], { fix: true });
-    assert.match(blocked.err, /history\.jsonl hold local copies/u);
+    assert.match(blocked.err, /skills hold local copies/u);
     assert.equal(await readFile(shared, "utf8"), "local copy\n", "--fix never destroys the local copy");
 
     await rm(shared);
     const fixed = await profile(["doctor"], { fix: true });
     assert.match(fixed.err, /Relinked/u);
-    assert.equal((await stat(shared)).isFile(), true);
+    assert.equal((await stat(shared)).isDirectory(), true);
     assert.match((await profile(["doctor"])).err, /Nothing looks wrong/u);
   });
 
-  // What `zclaude self-uninstall` calls: the profile directories go with
+  it("doctor --fix folds a detached history.jsonl into the shared one rather than refusing", async () => {
+    await addWork();
+    const record = await getRegistered("work", env);
+    const shared = join(record.dir, "history.jsonl");
+    await rm(shared);
+    await writeFile(shared, '{"display":"local copy"}\n');
+    assert.match((await profile(["doctor"])).err, /history\.jsonl stopped being shared/u);
+    const fixed = await profile(["doctor"], { fix: true });
+    assert.match(fixed.err, /Relinked/u);
+    assert.doesNotMatch(fixed.err, /hold local copies/u);
+    assert.match(await readFile(shared, "utf8"), /local copy/u, "the line is reachable through the link");
+    assert.equal((await lstat(shared)).isSymbolicLink(), true);
+  });
+
+  // What `zclaude self uninstall` calls: the profile directories go with
   // ~/.zclaude, but the credentials live outside it.
   it("forgets every profile's credentials when zclaude is being removed", async () => {
     await addWork();
@@ -662,5 +679,108 @@ describe("profile commands", () => {
     await symlink(join(home.dir, "elsewhere"), link);
     await profile(["doctor"], { fix: true });
     assert.equal(await readFile(join(link, "reviewer.md"), "utf8"), "agent\n");
+  });
+  // The default login is the one slot zclaude does not own. Anything can sign it
+  // in to another account, so rows are tied to the account it holds and a change
+  // is noticed, not absorbed.
+  describe("the default login and the accounts behind it", () => {
+    const seat = {
+      accountUuid: "uuid-1",
+      emailAddress: "me@x.y",
+      organizationUuid: "org-acme",
+      organizationName: "Acme",
+    };
+    const other = {
+      accountUuid: "uuid-2",
+      emailAddress: "you@x.y",
+      organizationUuid: "org-you",
+      organizationName: "You",
+    };
+    const signDefault = (account) =>
+      writeFile(join(home.dir, ".claude.json"), JSON.stringify({ oauthAccount: account }));
+    const signProfile = async (name, account) => {
+      const record = await getRegistered(name, env);
+      await writeFile(join(record.dir, ".claude.json"), JSON.stringify({ oauthAccount: account }));
+    };
+    const rowsOf = async () => JSON.parse((await profile(["list"], { json: true })).out);
+    const defaultRow = async () => (await rowsOf()).find((row) => row.builtin);
+
+    it("gives every row the key of the account it holds, and none to a signed-out profile", async () => {
+      await profile(["add", "work"], { provider: "anthropic", share: "none" });
+      await profile(["add", "fresh"], { provider: "anthropic", share: "none" });
+      await signProfile("work", seat);
+      await signDefault(other);
+      const rows = Object.fromEntries((await rowsOf()).map((row) => [row.name, row]));
+      assert.equal(rows.work.accountKey, "uuid-1/org-acme");
+      assert.equal(rows.claude.accountKey, "uuid-2/org-you");
+      assert.equal(rows.fresh.accountKey, "slot:fresh");
+    });
+
+    it("says the default login and a profile are one account, from both sides", async () => {
+      await profile(["add", "work"], { provider: "anthropic", share: "none" });
+      await signProfile("work", seat);
+      await signDefault(other);
+      let rows = Object.fromEntries((await rowsOf()).map((row) => [row.name, row]));
+      assert.deepEqual(rows.claude.sameAccountAs, []);
+      assert.deepEqual(rows.work.sameAccountAs, []);
+
+      await signDefault(seat);
+      rows = Object.fromEntries((await rowsOf()).map((row) => [row.name, row]));
+      assert.deepEqual(rows.claude.sameAccountAs, ["work"]);
+      assert.deepEqual(rows.work.sameAccountAs, ["claude"]);
+      assert.equal(rows.claude.accountKey, rows.work.accountKey);
+      assert.match((await profile(["list"])).out, /the same account as (work|claude), so both rows report one quota/u);
+    });
+
+    it("records the first identity silently, with no previous account", async () => {
+      await signDefault(seat);
+      const row = await defaultRow();
+      assert.equal(row.previous, null);
+      assert.equal(row.since, null);
+      const text = await profile(["list"]);
+      assert.doesNotMatch(text.out, /signed in outside zclaude/u);
+      assert.deepEqual(
+        { key: (await readState(env)).defaultLogin.key, previous: (await readState(env)).defaultLogin.previous },
+        { key: "uuid-1/org-acme", previous: null },
+      );
+    });
+
+    it("stays quiet while the account is unchanged, however often it is listed", async () => {
+      await signDefault(seat);
+      await defaultRow();
+      const stored = (await readState(env)).defaultLogin;
+      for (let index = 0; index < 3; index += 1) {
+        const row = await defaultRow();
+        assert.equal(row.previous, null);
+      }
+      assert.deepEqual((await readState(env)).defaultLogin, stored, "nothing was rewritten");
+    });
+
+    it("reports when it changed and what it was, and keeps saying so until it changes again", async () => {
+      await signDefault(seat);
+      await defaultRow();
+      await signDefault(other);
+      const changed = await defaultRow();
+      assert.equal(changed.previous, "me@x.y · Acme");
+      assert.match(changed.since, /^\d{4}-\d{2}-\d{2}T/u);
+      assert.equal(changed.accountKey, "uuid-2/org-you");
+
+      const text = await profile(["list"]);
+      assert.match(text.out, /signed in outside zclaude at \d{4}-.*; was me@x\.y · Acme/u);
+      assert.equal((await defaultRow()).since, changed.since, "the same change is reported with the same time");
+
+      await signDefault(seat);
+      const back = await defaultRow();
+      assert.equal(back.previous, "you@x.y · You");
+    });
+
+    it("notices the slot being signed out, and what it held", async () => {
+      await signDefault(seat);
+      await defaultRow();
+      await rm(join(home.dir, ".claude.json"));
+      const out = await defaultRow();
+      assert.equal(out.previous, "me@x.y · Acme");
+      assert.equal(out.accountKey, "slot:claude");
+    });
   });
 });

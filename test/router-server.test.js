@@ -14,7 +14,14 @@ import { classifyRequest, systemText } from "../src/router/classify.js";
 import { conversationKey, createAffinity, DEFAULT_TTL_MS } from "../src/router/affinity.js";
 import { createLedger, DEFAULT_CAP } from "../src/router/ledger.js";
 import { DEFAULT_ROUTER_CONFIG } from "../src/router/config.js";
-import { bearerFrom, hostAllowed, mintToken, startRouter, tokenMatches } from "../src/router/server.js";
+import {
+  hostAllowed,
+  mintToken,
+  ROUTER_TOKEN_HEADER,
+  routerTokenFrom,
+  startRouter,
+  tokenMatches,
+} from "../src/router/server.js";
 import { sseBody } from "./router-fixtures.js";
 
 const NOW = 1_800_000_000_000;
@@ -42,11 +49,14 @@ describe("the local caller check", () => {
     assert.equal(tokenMatches(token, null), false);
   });
 
-  it("reads the bearer from either header Claude Code might use", () => {
-    assert.equal(bearerFrom({ authorization: "Bearer abc" }), "abc");
-    assert.equal(bearerFrom({ "x-api-key": "abc" }), "abc");
-    assert.equal(bearerFrom({ authorization: "Basic abc" }), "", "only a bearer counts");
-    assert.equal(bearerFrom({}), "");
+  it("reads the router token from its own header, never from the session's authorization", () => {
+    // `authorization` belongs to the session: it is its own login, passed to
+    // Anthropic untouched, so it can never double as the router's credential.
+    assert.equal(ROUTER_TOKEN_HEADER, "x-zclaude-token");
+    assert.equal(routerTokenFrom({ "x-zclaude-token": "  abc " }), "abc");
+    assert.equal(routerTokenFrom({ authorization: "Bearer abc" }), "");
+    assert.equal(routerTokenFrom({ "x-api-key": "abc" }), "");
+    assert.equal(routerTokenFrom({}), "");
   });
 });
 
@@ -254,10 +264,20 @@ describe("over a real socket", () => {
     try {
       const refused = await fetch(`${router.url}/v1/messages`, { method: "POST", body: "{}" });
       assert.equal(refused.status, 401, "a caller with no token is not one of ours");
+      const bearerOnly = await fetch(`${router.url}/v1/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${router.token}` },
+        body: "{}",
+      });
+      assert.equal(
+        bearerOnly.status,
+        401,
+        "the router token in authorization is not admission: that header is the session's",
+      );
 
       const response = await fetch(`${router.url}/v1/messages`, {
         method: "POST",
-        headers: { authorization: `Bearer ${router.token}`, "content-type": "application/json" },
+        headers: { "x-zclaude-token": router.token, "content-type": "application/json" },
         body: JSON.stringify({ model: "claude-opus-5", stream: true, messages: [{ role: "user", content: "hi" }] }),
       });
 
@@ -315,7 +335,7 @@ describe("over a real socket", () => {
             port: router.port,
             method: "POST",
             path: "/v1/messages",
-            headers: { host: "evil.com", authorization: `Bearer ${router.token}`, "content-length": "2" },
+            headers: { host: "evil.com", "x-zclaude-token": router.token, "content-length": "2" },
           },
           (response) => {
             response.resume();

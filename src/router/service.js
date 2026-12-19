@@ -23,7 +23,10 @@ import { join } from "node:path";
 import { zaiConfig, zclaudeHome } from "../config.js";
 import { log } from "../logger.js";
 import { pidExists } from "../sessions/liveness.js";
-import { observeUsage } from "../usage/index.js";
+import { defaultLoginRecord, observeUsage } from "../usage/index.js";
+import { appendLedgerEntry } from "./ledger-file.js";
+import { startDaemon } from "./daemon.js";
+import { getRegistered } from "../profiles/registry.js";
 import { listModels, resolveModel } from "./catalogue.js";
 import { HOST, loadRouterConfig } from "./config.js";
 import { createAffinity } from "./affinity.js";
@@ -89,7 +92,7 @@ async function writeRouterState(state, env) {
 
 /**
  * Whether something at this port is a router, and which.
- * @returns {Promise<{ok: boolean, port: number, pid: number, uptimeMs: number, served: number} | null>}
+ * @returns {Promise<{ok: boolean, port: number, pid: number, uptimeMs: number, served: number, lastServedAt: number | null} | null>}
  */
 export async function probe(url, { fetchImpl = fetch, timeoutMs = PROBE_MS } = {}) {
   try {
@@ -120,8 +123,9 @@ const OBSERVE_MS = 30_000;
 export function throttledObserver(impl = observeUsage) {
   /** @type {Map<string, {at: number, fiveHour: number | null, weekly: number | null}>} */
   const last = new Map();
-  return (profile, reading, options = {}) => {
+  return (record, reading, options = {}) => {
     const now = options.now ?? Date.now();
+    const profile = record?.name;
     const seen = last.get(profile);
     const fiveHour = reading?.fiveHour?.pct ?? null;
     const weekly = reading?.weekly?.pct ?? null;
@@ -131,7 +135,7 @@ export function throttledObserver(impl = observeUsage) {
       Math.abs((weekly ?? 0) - (seen.weekly ?? 0)) >= OBSERVE_STEP;
     if (!moved && now - seen.at < OBSERVE_MS) return Promise.resolve(null);
     last.set(profile, { at: now, fiveHour, weekly });
-    return impl(profile, reading, options);
+    return impl(record, reading, options);
   };
 }
 
@@ -144,7 +148,11 @@ export function throttledObserver(impl = observeUsage) {
 function buildDeps({ env, config, security, fetchImpl, ledger }) {
   const selector = createSelector({ env, security, fetchImpl });
   const tokens = createTokenCache({ env, security, fetchImpl });
-  const affinity = createAffinity({ enabled: config.affinity.enabled, ttlMs: config.affinity.ttlMs });
+  const affinity = createAffinity({
+    enabled: config.affinity.enabled,
+    ttlMs: config.affinity.ttlMs,
+    file: join(routerDir(env), "affinity.json"),
+  });
   const timer = setInterval(() => {
     selector.refresh({ now: Date.now() }).catch((error) => log.debug("router", "snapshot refresh failed", { error }));
   }, 30_000);
@@ -162,6 +170,12 @@ function buildDeps({ env, config, security, fetchImpl, ledger }) {
       // headers, so the usage endpoint becomes the fallback rather than the
       // only source.
       observeUsage: throttledObserver(),
+      // A passed-through session names its profile; its readings are filed
+      // under the account that profile (or the default login) holds.
+      recordForProfile: (name) =>
+        !name || name === "claude"
+          ? Promise.resolve(defaultLoginRecord(env))
+          : getRegistered(name, env).catch(() => null),
       catalogue: {
         list: (options) => listModels({ security, fetchImpl, ...options }),
         resolve: resolveModel,
@@ -169,6 +183,7 @@ function buildDeps({ env, config, security, fetchImpl, ledger }) {
       bases: { anthropicBase: "https://api.anthropic.com", zaiBase: zaiConfig(env).anthropicBase },
     },
     selector,
+    affinity,
     stopTimer: () => clearInterval(timer),
   };
 }
@@ -182,7 +197,14 @@ function buildDeps({ env, config, security, fetchImpl, ledger }) {
 export async function serve({ env = process.env, port, security, fetchImpl, shared = true, signals = shared } = {}) {
   const { config, warnings } = await loadRouterConfig({ env });
   const ledger = createLedger();
-  const { deps, selector, stopTimer } = buildDeps({ env, config, security, fetchImpl, ledger });
+  // Every router writes to the one shared file, so `router log` sees what all
+  // of them served, the per-session ones included.
+  ledger.subscribe((entry) => {
+    appendLedgerEntry(entry, { env }).catch(() => {});
+  });
+  const { deps, selector, affinity, stopTimer } = buildDeps({ env, config, security, fetchImpl, ledger });
+  // Conversations a previous router bound keep their accounts, and caches.
+  await affinity.load();
   // One snapshot before the first request, so the first launch of the day does
   // not pay for an inventory inside its own latency budget.
   await selector.refresh({ now: Date.now(), force: true }).catch(() => null);
@@ -220,6 +242,7 @@ export async function serve({ env = process.env, port, security, fetchImpl, shar
     closing ??= (async () => {
       stopTimer();
       await server.close();
+      await affinity.save();
       if (written) await rm(written, { force: true }).catch(() => {});
       log.info("router", "stopped", { port: server.port });
     })();
@@ -261,26 +284,40 @@ export async function serve({ env = process.env, port, security, fetchImpl, shar
 }
 
 /**
- * A router for one launch: the shared one when it answers, otherwise our own.
+ * The machine's router, for a launch to point its session at.
  *
- * `close` is a no-op for an adopted router, so a session that did not start it
- * never stops it.
+ * There is one (router/daemon.js). When it is not answering, the service
+ * manager is asked to start it and given a few seconds; a router that still
+ * does not answer leaves the launch unrouted, which is how it ran before any
+ * of this, rather than starting a private one whose affinity and log no other
+ * session would share.
  *
- * @param {{env?: NodeJS.ProcessEnv, security?: object, fetchImpl?: typeof fetch}} [options]
+ * @param {{env?: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, startImpl?: () => Promise<boolean>, waitMs?: number, pollMs?: number}} [options]
  * @returns {Promise<{url: string, token: string, adopted: boolean, close: () => Promise<void>} | null>}
  */
-export async function ensureRouter({ env = process.env, security, fetchImpl } = {}) {
-  const state = await readRouterState(env);
-  if (state) {
+export async function ensureRouter({ env = process.env, fetchImpl, startImpl, waitMs = 5000, pollMs = 250 } = {}) {
+  const answering = async () => {
+    const state = await readRouterState(env);
+    if (!state) return null;
     const url = routerUrl(state);
-    if (await probe(url, { fetchImpl })) {
-      log.info("router", "adopted the running router", { port: state.port });
-      return { url, token: state.token, adopted: true, close: async () => {} };
+    return (await probe(url, { fetchImpl })) ? { url, token: state.token } : null;
+  };
+  let found = await answering();
+  if (!found) {
+    const started = await (startImpl ?? (() => startDaemon({ env })))().catch(() => false);
+    log.info("router", "asked the service manager to start the router", { started });
+    for (let waited = 0; !found && waited < waitMs; waited += pollMs) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, pollMs);
+      });
+      found = await answering();
     }
-    log.warn("router", "the recorded router is not answering; starting one for this session", { port: state.port });
   }
-  const own = await serve({ env, security, fetchImpl, shared: false, signals: false });
-  return { url: own.url, token: own.token, adopted: false, close: own.close };
+  if (!found) {
+    log.warn("router", "the router is not answering; this session is not routed");
+    return null;
+  }
+  return { ...found, adopted: true, close: async () => {} };
 }
 
 /**

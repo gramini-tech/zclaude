@@ -50,6 +50,14 @@ const REWRITTEN = new Set([
 /** Ours, and never leaving this machine. */
 const PRIVATE_PREFIX = "x-zclaude-";
 
+/** One incoming header, whatever shape the headers arrived in. */
+function headerValue(incoming, wanted) {
+  for (const [name, value] of entriesOf(incoming)) {
+    if (String(name).toLowerCase() === wanted) return Array.isArray(value) ? value.join(", ") : String(value);
+  }
+  return null;
+}
+
 function entriesOf(incoming) {
   if (!incoming) return [];
   if (typeof incoming.entries === "function") return [...incoming.entries()];
@@ -69,7 +77,7 @@ export function upstreamHeaders({
   betas = [],
   oneMillion = false,
   bodyBytes,
-  allowBetas = target?.kind === "zai" ? "none" : "passthrough",
+  allowBetas = target?.kind === "zai" || target?.kind === "endpoint" ? "none" : "passthrough",
 }) {
   /** @type {Record<string, string>} */
   const out = {};
@@ -79,7 +87,16 @@ export function upstreamHeaders({
     out[key] = Array.isArray(value) ? value.join(", ") : String(value);
   }
 
-  out.authorization = `Bearer ${token}`;
+  // The session's own login is passed through exactly as Claude Code sent it.
+  // Every other target gets the credential this router chose, or none.
+  if (target?.kind === "session") {
+    for (const name of ["authorization", "x-api-key"]) {
+      const value = headerValue(incoming, name);
+      if (value) out[name] = value;
+    }
+  } else if (token) {
+    out.authorization = `Bearer ${token}`;
+  }
   out["anthropic-version"] = DEFAULT_VERSION;
   out["content-type"] = "application/json";
   // The body was rewritten, so the client's length is wrong and a stale one

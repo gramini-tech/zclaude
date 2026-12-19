@@ -13,22 +13,31 @@
 "use strict";
 
 /**
- * The first zclaude whose `list --json` carries the default login and every
- * profile's `dir`, which is how a workspace is matched to a profile. Raised
- * whenever this extension starts calling something an older zclaude lacks.
+ * The first zclaude with `use --json` and `pin`, which is how this extension
+ * reads and sets the account. Raised whenever this extension starts calling
+ * something an older zclaude lacks.
  */
-const MINIMUM_ZCLAUDE = "0.3.0";
+const MINIMUM_ZCLAUDE = "0.4.0";
 
-/** The name `zclaude list` gives the login plain `claude` uses. */
+/** The name `zclaude account list` gives the login plain `claude` uses. */
 const DEFAULT_LOGIN = "claude";
 
-/** The variable Claude Code's own extension honours, through its own setting. */
+/** The account that is whichever profile has the most room when a session starts. */
+const AUTO = "auto";
+
+/**
+ * The variable zclaude 0.3 wrote into `claudeCode.environmentVariables` to pin
+ * a workspace. Read only to move such a pin to `zclaude pin` and remove it.
+ */
 const CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR";
 
 const ACTIONS = Object.freeze({
-  auto: "zclaude.action.auto",
-  useDefault: "zclaude.action.useDefault",
   use: "zclaude.action.use",
+  routerSticky: "zclaude.action.routerSticky",
+  routerBalanced: "zclaude.action.routerBalanced",
+  routerOff: "zclaude.action.routerOff",
+  pin: "zclaude.action.pin",
+  unpin: "zclaude.action.unpin",
   refresh: "zclaude.action.refresh",
   add: "zclaude.action.add",
   remove: "zclaude.action.remove",
@@ -64,7 +73,7 @@ function outdatedText(version) {
 }
 
 /**
- * The account line for a profile, as `zclaude profile list --json` gives it.
+ * The account line for a profile, as `zclaude account list --json` gives it.
  * A Z.ai profile has no Anthropic login, so zclaude reports it as signed out;
  * saying that here would be wrong, since its key is somewhere else entirely.
  */
@@ -86,31 +95,6 @@ const STATES = {
 /** The two states a sign-in fixes, and nothing else does. Mirrors `signInHint`. */
 const NEEDS_SIGN_IN = new Set(["unauthorized", "dead"]);
 
-/**
- * Whether a workspace can be pointed at this profile at all.
- *
- * A Z.ai profile's login is an endpoint and a key, which only reach Claude
- * Code through the environment. Pinning one would mean writing the key into
- * settings.json as plain text, so it is refused and the terminal is the route.
- *
- * @param {{provider?: string}} profile
- * @returns {{ok: boolean, reason: string | null}}
- */
-function canPin(profile) {
-  if (profile?.provider === "zai") {
-    return {
-      ok: false,
-      reason: "its login is an endpoint and a key, which only reach Claude Code through the terminal",
-    };
-  }
-  return { ok: true, reason: null };
-}
-
-/** Wording for the Z.ai refusal, one spelling for the hover, the list and the command. */
-function zaiRefusal(name) {
-  return `"${name}" is a Z.ai plan. Its key would have to be written into settings as plain text, so run \`zclaude ${name}\` in a terminal instead.`;
-}
-
 /** A directory compared without a trailing slash, which settings often carry. */
 function normaliseDir(dir) {
   const text = String(dir ?? "").trim();
@@ -129,36 +113,64 @@ function configDirOf(variables) {
   return typeof entry?.value === "string" && entry.value.trim() ? entry.value : null;
 }
 
-/** The array with CLAUDE_CONFIG_DIR set to `dir` and every other entry untouched. */
-function withConfigDir(variables, dir) {
-  const list = Array.isArray(variables) ? variables : [];
-  const entry = { name: CONFIG_DIR_VAR, value: dir };
-  const first = list.findIndex((one) => one?.name === CONFIG_DIR_VAR);
-  if (first === -1) return [...list, entry];
-  // In place when it was there, so a person's own ordering survives.
-  return list.flatMap((one, index) => {
-    if (one?.name !== CONFIG_DIR_VAR) return [one];
-    return index === first ? [entry] : [];
-  });
-}
-
 /** The array without CLAUDE_CONFIG_DIR, or null when nothing is left and the setting should go. */
 function withoutConfigDir(variables) {
   const others = (Array.isArray(variables) ? variables : []).filter((one) => one?.name !== CONFIG_DIR_VAR);
   return others.length > 0 ? others : null;
 }
 
-/**
- * Which profile this workspace is pinned to: the entry whose `dir` is the
- * workspace's CLAUDE_CONFIG_DIR. Null when it sets none (the default login is
- * in use) or sets a directory zclaude does not know.
- */
-function pinnedProfile(variables, entries) {
-  const dir = configDirOf(variables);
+/** The profile whose config directory is `dir`, or null for one zclaude does not know. */
+function profileForDir(dir, entries) {
   if (!dir) return null;
   const wanted = normaliseDir(dir);
   const match = entries.find((entry) => entry.name !== DEFAULT_LOGIN && normaliseDir(entry.dir) === wanted);
   return match?.name ?? null;
+}
+
+/** The deepest pinned folder containing `folder`, as `zclaude exec` resolves it. */
+function pinFor(folder, pins) {
+  if (!folder) return null;
+  const here = normaliseDir(folder);
+  let best = null;
+  const entries = Object.entries(pins ?? {});
+  for (const [dir, account] of entries) {
+    const root = normaliseDir(dir);
+    const inside = here === root || here.startsWith(root.endsWith("/") ? root : `${root}/`);
+    if (inside && (!best || root.length > best.dir.length)) best = { dir: root, account };
+  }
+  return best;
+}
+
+/**
+ * The account a Claude Code session started in `folder` gets: the folder's pin,
+ * else the machine's active account. `accounts` is `zclaude use --json`.
+ * @returns {{account: string, pinned: boolean, followed: boolean}}
+ */
+function selection(accounts, folder) {
+  const pin = pinFor(folder, accounts?.pins);
+  const account = pin?.account ?? accounts?.active ?? DEFAULT_LOGIN;
+  return { account, pinned: Boolean(pin), followed: Boolean(accounts?.shims?.installed) };
+}
+
+/**
+ * Running sessions per row, from `zclaude sessions --json`. Counted by the
+ * account a row holds now (its `accountKey`), so a default login re-signed to
+ * another account does not inherit the sessions of the one it held before,
+ * and two rows on one account show one load. A zclaude without account keys
+ * is counted by profile name, as it was.
+ * @param {Array<{name: string, accountKey?: string | null}>} entries
+ * @param {{byAccount?: [string, object][], byProfile?: [string, object][]} | null | undefined} sessions
+ * @returns {Record<string, object>}
+ */
+function busyByName(entries, sessions) {
+  const byAccount = new Map(Array.isArray(sessions?.byAccount) ? sessions.byAccount : []);
+  const byProfile = new Map(Array.isArray(sessions?.byProfile) ? sessions.byProfile : []);
+  const out = {};
+  for (const entry of entries) {
+    const counts = entry.accountKey && byAccount.size > 0 ? byAccount.get(entry.accountKey) : byProfile.get(entry.name);
+    if (counts) out[entry.name] = counts;
+  }
+  return out;
 }
 
 /** `{name: usage}` from `list --json --usage`, which carries usage on each entry. */
@@ -399,18 +411,18 @@ function anchor(text, command, ...args) {
  * surface an extension has. There is no API to open a hover on click, so the
  * rich view lives here and the click opens a plain list for picking.
  *
- * @param {{entries?: Array<object>, pinned?: string | null, pinnedDir?: string | null, busy?: Record<string, object>, version?: string | null, now?: number, error?: string | null}} args
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, busy?: Record<string, object>, version?: string | null, now?: number, error?: string | null, router?: object | null}} args
  */
 function hoverPanel({
   entries = [],
-  pinned = null,
-  pinnedDir = null,
+  chosen = null,
   busy = {},
   version,
   now = Date.now(),
   error = null,
+  router = null,
 }) {
-  const lines = ["**zclaude**: the account this workspace's Claude Code uses", ""];
+  const lines = ["**zclaude**: the account Claude Code sessions start on", ""];
   if (version !== undefined && !isSupported(version)) {
     lines.push(outdatedText(version), "", link("Update zclaude", "zclaude.pick"));
     return lines.join("\n");
@@ -419,11 +431,16 @@ function hoverPanel({
     lines.push(`The accounts could not be read: ${escapeHtml(error)}`, "");
     return lines.join("\n");
   }
-  lines.push(usingLine({ entries, pinned, pinnedDir }), "");
+  lines.push(usingLine({ entries, chosen }), "");
+  const routing = routerLine(router);
+  if (routing) lines.push(routing, "");
+  const changed = defaultLoginChange(entries, now);
+  if (changed) lines.push(changed, "");
   const profiles = profilesOf(entries);
   for (const line of sharedAccountLines(profiles)) lines.push(escapeHtml(line), "");
   const usage = usageByName(entries);
-  if (entries.length > 0) lines.push(accountTable({ entries, usage, busy, pinned, now }), "");
+  const current = chosen?.account ?? DEFAULT_LOGIN;
+  if (entries.length > 0) lines.push(accountTable({ entries, usage, busy, current, pinned: chosen?.pinned, now }), "");
   const credit = entries.map((entry) => creditsText(usage[entry.name]?.credits)).find(Boolean);
   if (credit) lines.push(escapeHtml(credit), "");
   lines.push(
@@ -436,26 +453,31 @@ function hoverPanel({
   return lines.join("\n");
 }
 
-/** One sentence naming the account this workspace's Claude Code starts on. */
-function usingLine({ entries, pinned, pinnedDir }) {
-  if (pinned) return `This workspace uses **${escapeHtml(pinned)}**.`;
-  if (pinnedDir) {
-    return `$(warning) This workspace sets CLAUDE_CONFIG_DIR to ${escapeHtml(pinnedDir)}, which is not a zclaude profile.`;
-  }
+/** What a new session here starts on, and whether that reaches the editor at all. */
+function usingLine({ entries, chosen }) {
+  const account = chosen?.account ?? DEFAULT_LOGIN;
   const fallback = defaultEntry(entries);
   const who = fallback && fallback.signedIn !== false ? ` (${escapeHtml(accountOf(fallback))})` : "";
-  return `This workspace uses your default login${who}.`;
+  let name = `**${escapeHtml(account)}**`;
+  if (account === DEFAULT_LOGIN) name = `your default login${who}`;
+  else if (account === AUTO) name = "**auto**, the account with the most room";
+  const sentence = chosen?.pinned
+    ? `This folder is pinned to ${name}. ${link("Unpin", "zclaude.unpin")}`
+    : `New sessions start on ${name}, in every window and terminal.`;
+  if (chosen && !chosen.followed)
+    return `${sentence}\n\n$(warning) The claude shims are not installed, so only \`zclaude\` launches follow it. ${link("Install", "zclaude.install")}`;
+  return sentence;
 }
 
 /** The table itself, as HTML, because a hover renders one and nothing else does. */
-function accountTable({ entries, usage, busy, pinned, now }) {
+function accountTable({ entries, usage, busy, current, pinned, now }) {
   const names = windowNames(entries, usage);
   const head = ["", ...names, "", ""].map((name) => `<th>${escapeHtml(name)}${GUTTER}</th>`).join("");
-  const rows = entries.map((entry) => profileRow({ entry, usage, busy, pinned, names, now }));
+  const rows = entries.map((entry) => profileRow({ entry, usage, busy, current, pinned, names, now }));
   return `<table><tr>${head}</tr>${rows.join("")}</table>`;
 }
 
-function profileRow({ entry, usage, busy, pinned, names, now }) {
+function profileRow({ entry, usage, busy, current, pinned, names, now }) {
   const own = usage[entry.name];
   const stopped = own && Object.hasOwn(STATES, own.state) ? STATES[own.state] || "no usage" : "";
   const cells = stopped
@@ -464,7 +486,7 @@ function profileRow({ entry, usage, busy, pinned, names, now }) {
   const counts = busy[entry.name];
   const sessions = counts?.total ? `${counts.total} ${counts.working > 0 ? "active" : "open"}` : "";
   const isDefault = entry.name === DEFAULT_LOGIN;
-  const here = isDefault ? pinned === null : entry.name === pinned;
+  const here = entry.name === current;
   const tick = here ? '<span class="codicon codicon-check"></span>&nbsp;' : "";
   const title = isDefault ? "default login" : escapeHtml(entry.name);
   return [
@@ -472,13 +494,13 @@ function profileRow({ entry, usage, busy, pinned, names, now }) {
     twoLines(`${tick}<b>${title}</b>`, escapeHtml(organisationOf(entry))),
     cells,
     twoLines(sessions, ""),
-    actionCell({ entry, here, usage: own }),
+    actionCell({ entry, here, pinned, usage: own }),
     "</tr>",
   ].join("");
 }
 
 /** What the last column offers for one row. */
-function actionCell({ entry, here, usage }) {
+function actionCell({ entry, here, pinned, usage }) {
   const isDefault = entry.name === DEFAULT_LOGIN;
   const needsSignIn = NEEDS_SIGN_IN.has(usage?.state) || (isDefault && entry.signedIn === false);
   // A broken login is offered a way out ahead of anything else. The default
@@ -486,10 +508,8 @@ function actionCell({ entry, here, usage }) {
   if (needsSignIn) {
     return twoLines(isDefault ? "Claude Code asks" : anchor("sign in", "zclaude.signIn", entry.name), "");
   }
-  if (isDefault) return twoLines(here ? "in use here" : "", "");
-  if (here) return twoLines("in use here", anchor("use default", "zclaude.useDefault"));
-  if (!canPin(entry).ok) return twoLines("terminal", "");
-  return twoLines(anchor("use here", "zclaude.useHere", entry.name), "");
+  if (here) return twoLines(pinned ? "pinned here" : "in use", "");
+  return twoLines(anchor("use", "zclaude.use", entry.name), anchor("pin here", "zclaude.pinHere", entry.name));
 }
 
 /**
@@ -549,65 +569,125 @@ function sharedAccountLines(profiles) {
 }
 
 /**
- * The status bar: the profile this workspace is pinned to, else the default
- * login's account. The name comes first because a status bar is a row of other
- * people's icons, and a bare address identifies nothing.
- * @param {{entries?: Array<object>, pinned?: string | null, pinnedDir?: string | null, version?: string | null}} [args]
+ * The status bar: the account a session here starts on, marked when it comes
+ * from this folder's pin. The name comes first because a status bar is a row
+ * of other people's icons, and a bare address identifies nothing.
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, version?: string | null}} [args]
  */
-function statusBarText({ entries = [], pinned = null, pinnedDir = null, version } = {}) {
+function statusBarText({ entries = [], chosen = null, version } = {}) {
   if (version !== undefined && !isSupported(version)) return "zc $(warning)";
-  if (pinned) return `zc ${pinned}`;
-  if (pinnedDir) return "zc $(question)";
+  const account = chosen?.account ?? DEFAULT_LOGIN;
   const fallback = defaultEntry(entries);
-  if (!fallback) return "zc";
-  if (fallback.signedIn === false) return "zc $(circle-slash)";
-  return `zc ${shortLabel(fallback) ?? "default"}`;
+  if (account === DEFAULT_LOGIN && fallback?.signedIn === false) return "zc $(circle-slash)";
+  const label = account === DEFAULT_LOGIN ? (fallback ? (shortLabel(fallback) ?? "default") : null) : account;
+  const pin = chosen?.pinned ? "$(pinned)" : null;
+  const unfollowed = chosen?.followed === false ? "$(warning)" : null;
+  return ["zc", pin, label, unfollowed].filter(Boolean).join(" ");
+}
+
+/** The line saying the default login was re-signed outside zclaude, or null. */
+function defaultLoginChange(entries, now) {
+  const changed = defaultEntry(entries);
+  if (!changed?.previous) return null;
+  const when = changed.since ? ` at ${escapeHtml(localTime(Date.parse(changed.since), now))}` : "";
+  return `$(info) Your default login was signed in to ${escapeHtml(accountOf(changed))} outside zclaude${when}; it was ${escapeHtml(changed.previous)}. Its numbers and sessions are counted for the account it holds now.`;
 }
 
 /**
- * The click list: Auto, the default login, every profile, then the actions.
- *
- * @param {{entries?: Array<object>, pinned?: string | null, auto?: {profile?: string, reason?: string} | null, busy?: Record<string, object>}} args
+ * One line on the router, from `zclaude router status --json`: whether it is
+ * on, in which mode, and where sonnet- and haiku-class work goes first.
+ * @param {{enabled?: boolean, anthropic?: string, alternates?: Array<{name: string, up?: boolean | null}>} | null} router
  */
-function quickPickItems({ entries = [], pinned = null, auto = null, busy = {} }) {
+function routerLine(router) {
+  if (!router) return null;
+  if (!router.enabled) return `Router: off. ${link("Turn it on", "zclaude.routerOn")}`;
+  const mode =
+    router.anthropic === "balanced" ? "balanced across your accounts" : "sticky, each session on its own account";
+  const alternates = (router.alternates ?? [])
+    .map((one) => (one.up === false ? `${escapeHtml(one.name)} (unreachable)` : escapeHtml(one.name)))
+    .join(", ");
+  const helpers = alternates ? `; sonnet and haiku go to ${alternates} first` : "; no alternates yet";
+  return `Router: on, ${mode}${helpers}. ${link("Turn it off", "zclaude.routerOff")}`;
+}
+
+/** The router's rows in the click list: the modes it is not in, and off. */
+function routerItems(router) {
+  if (!router) return [];
+  const current = router.enabled ? (router.anthropic === "balanced" ? "balanced" : "sticky") : "off";
+  const rows = [
+    {
+      label: `${current === "sticky" ? "$(check) " : "$(blank) "}$(arrow-swap) Router: sticky`,
+      description: "each session on its own account; subagents on your alternates",
+      action: ACTIONS.routerSticky,
+      here: current === "sticky",
+    },
+    {
+      label: `${current === "balanced" ? "$(check) " : "$(blank) "}$(arrow-swap) Router: balanced`,
+      description: "the main agent spread across your accounts by the room each has",
+      action: ACTIONS.routerBalanced,
+      here: current === "balanced",
+    },
+    {
+      label: `${current === "off" ? "$(check) " : "$(blank) "}$(circle-slash) Router: off`,
+      description: "every session straight to Anthropic",
+      action: ACTIONS.routerOff,
+      here: current === "off",
+    },
+  ];
+  return [{ label: "Router", kind: -1 }, ...rows];
+}
+
+/**
+ * The click list: Auto, the default login and every profile, each choosing the
+ * machine's account; then this folder's pin, and the actions.
+ *
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean} | null, folder?: string | null, auto?: {profile?: string, reason?: string} | null, busy?: Record<string, object>, router?: object | null}} args
+ */
+function quickPickItems({ entries = [], chosen = null, folder = null, auto = null, busy = {}, router = null }) {
   const usage = usageByName(entries);
+  const current = chosen?.account ?? DEFAULT_LOGIN;
   const mark = (here) => (here ? "$(check) " : "$(blank) ");
   const running = (name) => busyText(busy[name]);
   const rows = entries.map((entry) => {
     const isDefault = entry.name === DEFAULT_LOGIN;
-    const here = isDefault ? pinned === null : entry.name === pinned;
-    const can = canPin(entry);
     const twin = entry.sameAccountAs ?? [];
     const drifted =
       entry.binding?.state === "drifted"
         ? `$(warning) signed in as ${entry.binding.signedInAs}, not ${entry.binding.boundTo}`
         : null;
-    const detail = [
-      can.ok ? null : `$(circle-slash) ${can.reason}`,
-      drifted,
-      twin.length > 0 ? `$(warning) the same account as ${twin.join(", ")}` : null,
-    ].filter(Boolean);
+    const detail = [drifted, twin.length > 0 ? `$(warning) the same account as ${twin.join(", ")}` : null].filter(
+      Boolean,
+    );
     return {
-      label: `${mark(here)}${isDefault ? "Default login" : entry.name}`,
+      label: `${mark(entry.name === current)}${isDefault ? "Default login" : entry.name}`,
       description: [accountOf(entry), running(entry.name)].filter(Boolean).join(" ".repeat(3)),
       detail: detail.join("  ") || undefined,
-      action: isDefault ? ACTIONS.useDefault : ACTIONS.use,
+      action: ACTIONS.use,
       name: entry.name,
-      usable: can.ok,
-      reason: can.reason,
-      here,
+      here: entry.name === current,
       needsSignIn: NEEDS_SIGN_IN.has(usage[entry.name]?.state),
     };
   });
+  const pinning = folder
+    ? [
+        chosen?.pinned
+          ? { label: "$(pinned) Unpin this folder", description: "follow the machine's account", action: ACTIONS.unpin }
+          : { label: "$(pin) Pin this folder to an account…", action: ACTIONS.pin },
+      ]
+    : [];
   return [
     {
-      label: "$(sparkle) Auto",
-      description: auto?.profile ? `would use ${auto.profile}` : "the account with the most room",
-      detail: auto?.reason ?? "picks whichever account has the most room left",
-      action: ACTIONS.auto,
+      label: `${mark(current === AUTO)}$(sparkle) Auto`,
+      description: auto?.profile ? `now ${auto.profile}` : "the account with the most room",
+      detail: auto?.reason ?? "each new session starts on whichever account has the most room left",
+      action: ACTIONS.use,
+      name: AUTO,
+      here: current === AUTO,
     },
     ...rows,
+    ...routerItems(router),
     { label: "", kind: -1 },
+    ...pinning,
     { label: "$(sync) Refresh usage", action: ACTIONS.refresh },
     { label: "$(add) Add a profile…", action: ACTIONS.add, detail: "opens a terminal: signing in needs one" },
     { label: "$(trash) Remove a profile…", action: ACTIONS.remove },
@@ -616,13 +696,14 @@ function quickPickItems({ entries = [], pinned = null, auto = null, busy = {} })
 
 module.exports = {
   ACTIONS,
+  AUTO,
   CONFIG_DIR_VAR,
   DEFAULT_LOGIN,
   MINIMUM_ZCLAUDE,
   accountOf,
   bar,
+  busyByName,
   busyText,
-  canPin,
   compareVersions,
   configDirOf,
   countdown,
@@ -633,15 +714,17 @@ module.exports = {
   isSupported,
   localTime,
   outdatedText,
-  pinnedProfile,
+  pinFor,
+  profileForDir,
   profilesOf,
   quickPickItems,
+  routerItems,
+  routerLine,
+  selection,
   severity,
   sharedAccountLines,
   statusBarText,
   usageByName,
   usageText,
-  withConfigDir,
   withoutConfigDir,
-  zaiRefusal,
 };

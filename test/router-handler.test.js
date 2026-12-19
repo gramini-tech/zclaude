@@ -270,8 +270,8 @@ describe("a 429, and which kind it was", () => {
     ]);
     const observed = [];
     const deps = depsWith({ fetchImpl });
-    deps.observeUsage = async (profile, reading) => {
-      observed.push({ profile, reading });
+    deps.observeUsage = async (record, reading) => {
+      observed.push({ profile: record.name, record, reading });
     };
     const out = collectingResponse();
     await handleMessages({ req: fakeRequest({ body: opusBody }), res: out.res, path: "/v1/messages", deps });
@@ -279,6 +279,9 @@ describe("a 429, and which kind it was", () => {
     assert.equal(out.status(), 200);
     const spent = observed.find((one) => one.profile === "work");
     assert.ok(spent, "the account that ran out reported its own numbers");
+    // The record, not a bare name: usage files the reading under the account
+    // the record's slot holds, which only the record can say.
+    assert.deepEqual(spent.record, { name: "work", provider: "anthropic", dir: "/tmp/work" });
     assert.equal(spent.reading.fiveHour.pct, 100);
     assert.equal(spent.reading.weekly.pct, 40);
     assert.equal(

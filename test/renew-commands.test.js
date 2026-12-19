@@ -1,4 +1,4 @@
-// The `zclaude renew` command surface. The schedulers and the Keychain are
+// The `zclaude setup renewal` and `zclaude self renew` command surface. The schedulers and the Keychain are
 // faked, so nothing here installs a real timer or reads a real credential.
 
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 
 import { claudeCredentialService } from "../src/profiles/keychain-name.js";
 import { putRegistered } from "../src/profiles/registry.js";
-import { cmdRenewGroup } from "../src/renew-commands.js";
+import { installRenewal, removeRenewal, renewalStatus, renewNow } from "../src/renew-commands.js";
 import { agentPath } from "../src/renew/schedule.js";
 import { tempHome } from "./helpers.js";
 
@@ -92,14 +92,15 @@ async function setup({ profiles = {} } = {}) {
 
 const grant = async () => Response.json({ access_token: "new-access", expires_in: 3600 });
 
-describe("zclaude renew", () => {
-  const renew = (args, { env, security, options = {}, platform = "darwin" }) =>
-    capture(() => cmdRenewGroup({ options: { args, ...options }, env }, { security, fetchImpl: grant, platform }));
+describe("zclaude setup renewal and self renew", () => {
+  const HANDLERS = { install: installRenewal, status: renewalStatus, remove: removeRenewal, run: renewNow };
+  const renew = (verb, { env, security, options = {}, platform = "darwin" }) =>
+    capture(() => HANDLERS[verb]({ options: { args: [], ...options }, env, security, fetchImpl: grant, platform }));
 
   it("reports that nothing is scheduled yet", async () => {
     const { home, env, security } = await setup();
     try {
-      const result = await renew(["status"], { env, security });
+      const result = await renew("status", { env, security });
       assert.match(result.out, /schedule\s+not scheduled/u);
       assert.match(result.out, /last run\s+never/u);
     } finally {
@@ -110,7 +111,7 @@ describe("zclaude renew", () => {
   it("declines to schedule anything when there is nothing to keep alive", async () => {
     const { home, env, security } = await setup();
     try {
-      const result = await renew(["install"], { env, security });
+      const result = await renew("install", { env, security });
       assert.match(result.err, /no Anthropic profiles to keep alive yet/u);
       assert.match(result.err, /--force to schedule it anyway/u);
     } finally {
@@ -121,17 +122,17 @@ describe("zclaude renew", () => {
   it("schedules, reports and unschedules", async () => {
     const { home, env, security } = await setup({ profiles: { work: SOON } });
     try {
-      const installed = await renew(["install"], { env, security });
+      const installed = await renew("install", { env, security });
       assert.match(installed.err, /Scheduled with launchd/u);
       assert.match(installed.err, /every 6 hours/u);
 
-      const reported = await renew(["status"], { env, security });
+      const reported = await renew("status", { env, security });
       assert.match(reported.out, /schedule\s+launchd/u);
       assert.match(reported.out, new RegExp(agentPath(env).replaceAll(/[/.]/gu, "\\$&"), "u"));
 
-      const removed = await renew(["uninstall"], { env, security });
+      const removed = await renew("remove", { env, security });
       assert.match(removed.err, /Removed: .*com\.zclaude\.renew\.plist/u);
-      assert.match((await renew(["uninstall"], { env, security })).err, /Nothing was scheduled/u);
+      assert.match((await renew("remove", { env, security })).err, /Nothing was scheduled/u);
     } finally {
       await home.cleanup();
     }
@@ -140,11 +141,11 @@ describe("zclaude renew", () => {
   it("runs, and prints a line for every profile", async () => {
     const { home, env, security } = await setup({ profiles: { soon: SOON, later: Date.now() + 8 * 3_600_000 } });
     try {
-      const result = await renew(["run"], { env, security });
+      const result = await renew("run", { env, security });
       assert.match(result.out, /later\s+still fresh for 8\.0h/u);
       assert.match(result.out, /soon\s+renewed/u);
 
-      const after = await renew(["status"], { env, security });
+      const after = await renew("status", { env, security });
       assert.match(after.out, /last run\s+20\d\d-/u, "the run is recorded for the next status");
       assert.match(after.out, /rotation\s+your account keeps the same refresh token/u);
     } finally {
@@ -155,19 +156,10 @@ describe("zclaude renew", () => {
   it("answers in JSON, without carrying a token", async () => {
     const { home, env, security } = await setup({ profiles: { soon: SOON } });
     try {
-      const result = await renew(["run"], { env, security, options: { json: true } });
+      const result = await renew("run", { env, security, options: { json: true } });
       const payload = JSON.parse(result.out);
       assert.equal(payload.results[0].state_, "renewed");
       assert.doesNotMatch(result.out, /sk-ant/u);
-    } finally {
-      await home.cleanup();
-    }
-  });
-
-  it("rejects a subcommand it does not have", async () => {
-    const { home, env, security } = await setup();
-    try {
-      await assert.rejects(renew(["frobnicate"], { env, security }), /is not a command/u);
     } finally {
       await home.cleanup();
     }

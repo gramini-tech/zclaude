@@ -1,6 +1,6 @@
 {
   "name": "zclaude",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Run Claude Code on several accounts at once, and route one session across all of them: a profile per terminal, a local router that picks an account or provider per request, and every plan's remaining usage before you choose",
   "author": {
     "name": "Gramini Labs",
@@ -35,13 +35,14 @@
     "lint:js": "eslint .",
     "lint:sh": "sh scripts/lint-shell.sh",
     "render:logo": "node scripts/render-logo.js",
-    "test": "node --test test/",
-    "test:coverage": "node --test test/ --experimental-test-coverage --test-coverage-lines=80 --test-coverage-branches=75 --test-coverage-functions=75 --test-coverage-include='src/**' --test-coverage-include='bin/**' --test-coverage-include='extension/src/**' --test-coverage-exclude='src/ui/menu.js' --test-coverage-exclude='src/ui/wizard.js' --test-coverage-exclude='src/callback/paste.js'",
+    "test": "node --test test/*.test.js",
+    "test:coverage": "node --test test/*.test.js --experimental-test-coverage --test-coverage-lines=80 --test-coverage-branches=75 --test-coverage-functions=75 --test-coverage-include='src/**' --test-coverage-include='bin/**' --test-coverage-include='extension/src/**' --test-coverage-exclude='src/ui/menu.js' --test-coverage-exclude='src/ui/wizard.js' --test-coverage-exclude='src/callback/paste.js'",
     "typecheck": "tsc -p jsconfig.json"
   },
   "dependencies": {
     "@inquirer/core": "^12.0.3",
-    "@inquirer/prompts": "^8.7.2"
+    "@inquirer/prompts": "^8.7.2",
+    "jsonc-parser": "^3.3.1"
   },
   "repository": {
     "type": "git",

@@ -10,7 +10,7 @@ import { describe, it } from "node:test";
 
 import { activityState, IDLE_AFTER_MS, lastActivity, projectSlug } from "../src/sessions/activity.js";
 import { claudeProcesses, pidExists, processConfigDir, startToken, stillRunning } from "../src/sessions/liveness.js";
-import { busyMarker, byProfile, liveSessions, untrackedSessions } from "../src/sessions/index.js";
+import { busyMarker, byAccount, byProfile, liveSessions, untrackedSessions } from "../src/sessions/index.js";
 import { forgetSession, readSessions, recordSession, sessionsDir } from "../src/sessions/store.js";
 import { tempHome } from "./helpers.js";
 
@@ -240,6 +240,38 @@ describe("what is live", () => {
     }
   });
 
+  it("carries the account a session was started on, and null for one recorded without it", async () => {
+    const home = await tempHome();
+    try {
+      const options = { env: env(home), now: NOW };
+      const token = await startToken(process.pid);
+      await recordSession(fields({ pid: process.pid, startToken: token, accountKey: "aaaa/orga" }), options);
+      const live = await liveSessions({ env: env(home), now: NOW });
+      assert.equal(live[0].accountKey, "aaaa/orga");
+
+      const old = await tempHome();
+      try {
+        await recordSession(fields({ pid: process.pid, startToken: token }), { env: env(old), now: NOW });
+        assert.equal((await liveSessions({ env: env(old), now: NOW }))[0].accountKey, null);
+      } finally {
+        await old.cleanup();
+      }
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("gives a session it did not start no account, so it counts toward none", async () => {
+    const others = await untrackedSessions({
+      ours: [],
+      profiles: [{ name: "work", dir: "/p/work/home" }],
+      psImpl: async () => "102 claude",
+      dirOf: async () => "/p/work/home",
+    });
+    assert.equal(others[0].accountKey, null);
+    assert.equal(byAccount(others).size, 0);
+  });
+
   it("leaves the records alone when asked not to reap", async () => {
     const home = await tempHome();
     try {
@@ -318,6 +350,30 @@ describe("what a row says about it", () => {
     assert.deepEqual(grouped.get("work"), { working: 1, idle: 1, unknown: 0, total: 2, newest: NOW });
     assert.equal(grouped.get("home").unknown, 1);
     assert.equal(grouped.has(null), false, "a session with no profile belongs to no row");
+  });
+
+  it("counts by account, so two profiles on one account are one load", () => {
+    const grouped = byAccount([
+      { profile: "work", accountKey: "a/o", state: "working", lastActiveAt: NOW, startedAt: 0 },
+      { profile: "claude", accountKey: "a/o", state: "idle", lastActiveAt: NOW - 100, startedAt: 0 },
+      { profile: "home", accountKey: "b/p", state: "unknown", lastActiveAt: 0, startedAt: NOW },
+    ]);
+    assert.deepEqual(grouped.get("a/o"), { working: 1, idle: 1, unknown: 0, total: 2, newest: NOW });
+    assert.equal(grouped.get("b/p").total, 1);
+    assert.equal(grouped.has("work"), false, "the slot's name is not an account");
+  });
+
+  it("leaves a session with no account key out of every account's count", () => {
+    const grouped = byAccount([
+      { profile: "work", accountKey: null, state: "working", lastActiveAt: 0, startedAt: 0 },
+      { profile: "work", state: "working", lastActiveAt: 0, startedAt: 0 },
+      { profile: "work", accountKey: "", state: "idle", lastActiveAt: 0, startedAt: 0 },
+    ]);
+    assert.equal(grouped.size, 0);
+    assert.equal(
+      byProfile([{ profile: "work", accountKey: null, state: "working", startedAt: 0 }]).get("work").total,
+      1,
+    );
   });
 
   it("says nothing at all about an account nobody is using", () => {

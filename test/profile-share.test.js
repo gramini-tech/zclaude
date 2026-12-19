@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { lstat, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, readdir, readFile, readlink, stat, symlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { buildProfileEnv, buildPlainEnv, buildZaiEnv, overridingAuthVars } from "../src/claude.js";
@@ -8,14 +8,16 @@ import { zaiConfig } from "../src/config.js";
 import { buildSeed, mcpServersWithSecrets, SEED_ALLOWLIST, trustedProjects, writeSeed } from "../src/profiles/seed.js";
 import {
   detachedShares,
-  filterSettings,
+  HISTORY_DIRS,
+  HISTORY_FILES,
   HISTORY_ITEMS,
   linkShares,
-  materialiseSharedSettings,
   SHARED_DIRS,
   SHARED_FILES,
 } from "../src/profiles/share.js";
 import { tempHome } from "./helpers.js";
+
+const byName = (a, b) => a.localeCompare(b);
 
 describe("child environment", () => {
   it("gives a profile its config directory, canonicalised and unoverridable", () => {
@@ -142,94 +144,10 @@ describe("seeding a profile", () => {
   });
 });
 
-describe("shared settings filter", () => {
-  const settings = {
-    model: "opus",
-    enabledPlugins: { "acme@1": true },
-    permissions: { allow: ["Bash"] },
-    env: {
-      BASH_DEFAULT_TIMEOUT_MS: "600000",
-      CLAUDE_CODE_SUBAGENT_MODEL: "sonnet",
-      ANTHROPIC_MODEL: "opus",
-      ANTHROPIC_API_KEY: "sk-ant",
-      ANTHROPIC_BASE_URL: "https://proxy.internal",
-      CLAUDE_CONFIG_DIR: "/somewhere",
-    },
-  };
-
-  it("strips credentials and endpoints for every provider", () => {
-    const { settings: filtered } = filterSettings(settings, { provider: "anthropic" });
-    assert.equal(filtered.env.ANTHROPIC_API_KEY, undefined);
-    assert.equal(filtered.env.ANTHROPIC_BASE_URL, undefined);
-    assert.equal(filtered.env.CLAUDE_CONFIG_DIR, undefined);
-    assert.equal(filtered.env.BASH_DEFAULT_TIMEOUT_MS, "600000", "unrelated settings survive");
-    assert.deepEqual(filtered.permissions, settings.permissions);
-  });
-
-  it("keeps model preferences for an Anthropic profile", () => {
-    const { settings: filtered } = filterSettings(settings, { provider: "anthropic" });
-    assert.equal(filtered.env.CLAUDE_CODE_SUBAGENT_MODEL, "sonnet");
-    assert.equal(filtered.model, "opus");
-  });
-
-  it("strips model settings for a Z.ai profile, which would otherwise beat the GLM models", () => {
-    const { settings: filtered, removed } = filterSettings(settings, { provider: "zai" });
-    assert.equal(filtered.env.CLAUDE_CODE_SUBAGENT_MODEL, undefined);
-    assert.equal(filtered.env.ANTHROPIC_MODEL, undefined);
-    assert.equal(filtered.model, undefined);
-    assert.ok(removed.includes("ANTHROPIC_MODEL"));
-    assert.ok(removed.includes("model"));
-  });
-
-  it("drops plugin enablement, since plugin installs are per profile", () => {
-    const { settings: filtered } = filterSettings(settings, { provider: "anthropic" });
-    assert.equal(filtered.enabledPlugins, undefined);
-  });
-
-  it("removes an env block that becomes empty, and copes with odd input", () => {
-    const { settings: filtered } = filterSettings({ env: { ANTHROPIC_API_KEY: "x" } }, { provider: "anthropic" });
-    assert.equal(Object.hasOwn(filtered, "env"), false);
-    assert.deepEqual(filterSettings(null, { provider: "zai" }).settings, {});
-  });
-
-  // Strip-then-inject. Stripping alone leaves the user's own settings tier
-  // supplying these keys, and that tier beats the child environment, so a
-  // routed launch would quietly go somewhere else. These four tests pin that.
-  it("injects after stripping, so the injected value is the one that survives", () => {
-    const inject = { ANTHROPIC_BASE_URL: "http://127.0.0.1:34317", ANTHROPIC_AUTH_TOKEN: "zcr_test" };
-    const { settings: filtered, injected } = filterSettings(settings, { provider: "zai", inject });
-    assert.equal(filtered.env.ANTHROPIC_BASE_URL, "http://127.0.0.1:34317");
-    assert.equal(filtered.env.ANTHROPIC_AUTH_TOKEN, "zcr_test");
-    assert.deepEqual(injected, ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"]);
-    // Everything else it was going to strip is still stripped.
-    assert.equal(filtered.env.ANTHROPIC_API_KEY, undefined);
-    assert.equal(filtered.env.CLAUDE_CONFIG_DIR, undefined);
-  });
-
-  it("creates the env block when the source had none but something is injected", () => {
-    const { settings: filtered } = filterSettings(
-      { permissions: { allow: [] } },
-      { provider: "anthropic", inject: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" } },
-    );
-    assert.equal(filtered.env.ANTHROPIC_BASE_URL, "http://127.0.0.1:1");
-  });
-
-  it("changes nothing when there is nothing to inject", () => {
-    const plain = filterSettings(settings, { provider: "anthropic" });
-    const empty = filterSettings(settings, { provider: "anthropic", inject: {} });
-    assert.deepEqual(empty.settings, plain.settings);
-    assert.deepEqual(empty.injected, []);
-  });
-
-  it("still strips when the injection is not an object", () => {
-    const { settings: filtered } = filterSettings(settings, { provider: "anthropic", inject: "nonsense" });
-    assert.equal(filtered.env.ANTHROPIC_API_KEY, undefined);
-  });
-});
-
-describe("share materialisation", () => {
+describe("share linking", () => {
   let home;
   let defaultDir;
+  let n = 0;
   before(async () => {
     home = await tempHome();
     defaultDir = join(home.dir, ".claude");
@@ -237,81 +155,155 @@ describe("share materialisation", () => {
   });
   after(() => home.cleanup());
 
-  it("writes a filtered copy and leaves it alone when nothing changed", async () => {
-    const profileRootDir = join(home.dir, "profiles", "work");
-    assert.equal(await materialiseSharedSettings({ defaultDir, profileRootDir, provider: "zai" }), null);
-    await writeFile(join(defaultDir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_MODEL: "opus", X: "1" } }));
-    const first = await materialiseSharedSettings({ defaultDir, profileRootDir, provider: "zai" });
-    assert.equal(JSON.parse(await readFile(first.path, "utf8")).env.ANTHROPIC_MODEL, undefined);
-    const before = (await stat(first.path)).mtimeMs;
-    const second = await materialiseSharedSettings({ defaultDir, profileRootDir, provider: "zai" });
-    assert.equal((await stat(second.path)).mtimeMs, before, "unchanged source must not rewrite the copy");
+  /** A fresh profile config directory, so each test starts from nothing. */
+  const profileDir = async () => {
+    n += 1;
+    const dir = join(home.dir, "profiles", `p${n}`, "home");
+    await mkdir(dir, { recursive: true });
+    return dir;
+  };
+  const all = { config: true, history: true };
+
+  it("shares plugins and ide, and every session-state directory a transcript refers to", () => {
+    for (const dir of ["plugins", "ide"]) assert.ok(SHARED_DIRS.includes(dir), `${dir} is a shared directory`);
+    assert.deepEqual(HISTORY_DIRS, [
+      "projects",
+      "file-history",
+      "paste-cache",
+      "plans",
+      "tasks",
+      "todos",
+      "session-env",
+    ]);
+    assert.deepEqual(HISTORY_FILES, ["history.jsonl"]);
+    assert.deepEqual(HISTORY_ITEMS, [...HISTORY_DIRS, "history.jsonl"]);
+    assert.deepEqual(SHARED_FILES, ["CLAUDE.md"]);
+    // Credentials and the account's own .claude.json are never in any list.
+    for (const item of [...SHARED_DIRS, ...SHARED_FILES, ...HISTORY_ITEMS]) {
+      assert.doesNotMatch(item, /credential|\.claude\.json|statsig|sessions/u);
+    }
   });
 
-  it("writes the tier even with no user settings at all, when there is something to inject", async () => {
-    const bare = join(home.dir, "bare");
-    const profileRootDir = join(home.dir, "profiles", "bare");
-    await mkdir(bare, { recursive: true });
-    // Nothing to share: without an injection this returns null and no file.
-    assert.equal(await materialiseSharedSettings({ defaultDir: bare, profileRootDir, provider: "anthropic" }), null);
-    const written = await materialiseSharedSettings({
-      defaultDir: bare,
-      profileRootDir,
-      provider: "anthropic",
-      inject: { ANTHROPIC_BASE_URL: "http://127.0.0.1:34317" },
-    });
-    assert.ok(written);
-    const body = JSON.parse(await readFile(written.path, "utf8"));
-    assert.equal(body.env.ANTHROPIC_BASE_URL, "http://127.0.0.1:34317");
+  it("creates an absent shared directory in the source and links it, but never invents a file", async () => {
+    const configDir = await profileDir();
+    const result = await linkShares({ defaultDir, configDir, share: all });
+    for (const item of [...SHARED_DIRS, ...HISTORY_DIRS]) {
+      assert.ok(result.linked.includes(item), `${item} linked`);
+      assert.equal((await stat(join(defaultDir, item))).isDirectory(), true, `${item} now exists in the source`);
+      assert.equal(await readlink(join(configDir, item)), join(defaultDir, item));
+    }
+    assert.deepEqual(result.absent.toSorted(byName), ["CLAUDE.md", "history.jsonl"]);
+    await assert.rejects(lstat(join(defaultDir, "CLAUDE.md")), /ENOENT/u);
+    await assert.rejects(lstat(join(defaultDir, "history.jsonl")), /ENOENT/u);
+    assert.deepEqual([result.occupied, result.adopted, result.kept], [[], [], []]);
   });
 
-  it("ignores a settings file that is not valid JSON", async () => {
-    const profileRootDir = join(home.dir, "profiles", "broken");
-    await writeFile(join(defaultDir, "settings.json"), "{oops");
-    assert.equal(await materialiseSharedSettings({ defaultDir, profileRootDir, provider: "anthropic" }), null);
-    await writeFile(join(defaultDir, "settings.json"), JSON.stringify({ env: {} }));
-  });
-
-  it("links what exists, skips what does not, and refuses to clobber a real file", async () => {
-    const configDir = join(home.dir, "profiles", "work", "home");
-    await mkdir(join(defaultDir, "skills"), { recursive: true });
-    await mkdir(join(defaultDir, "commands"), { recursive: true });
-    await mkdir(join(defaultDir, "projects"), { recursive: true });
+  it("links a file that exists and is idempotent on the second run", async () => {
+    const configDir = await profileDir();
     await writeFile(join(defaultDir, "CLAUDE.md"), "shared memory\n");
-    await mkdir(configDir, { recursive: true });
-    await writeFile(join(configDir, "commands"), "a real file in the way\n");
-
-    const result = await linkShares({ defaultDir, configDir, share: { config: true, history: true } });
-    assert.ok(result.linked.includes("skills"));
-    assert.ok(result.linked.includes("CLAUDE.md"));
-    assert.ok(result.linked.includes("projects"));
-    assert.ok(result.occupied.includes("commands"));
-    assert.ok(result.absent.includes("themes"));
-    assert.equal((await lstat(join(configDir, "skills"))).isSymbolicLink(), true);
+    const first = await linkShares({ defaultDir, configDir, share: all });
+    assert.ok(first.linked.includes("CLAUDE.md"));
     assert.equal(await readFile(join(configDir, "CLAUDE.md"), "utf8"), "shared memory\n");
+    const second = await linkShares({ defaultDir, configDir, share: all });
+    assert.deepEqual([second.occupied, second.adopted, second.kept], [[], [], []]);
+    assert.ok(second.linked.includes("CLAUDE.md"));
   });
 
-  it("links only history when config sharing is off", async () => {
-    const configDir = join(home.dir, "profiles", "hist", "home");
+  it("links only history when config sharing is off, and nothing when both are off", async () => {
+    const configDir = await profileDir();
     const result = await linkShares({ defaultDir, configDir, share: { config: false, history: true } });
-    assert.deepEqual(result.linked, ["projects"]);
-    assert.ok(result.absent.includes("history.jsonl"));
-    for (const dir of SHARED_DIRS) assert.equal(result.linked.includes(dir), false);
+    assert.deepEqual(result.linked, HISTORY_DIRS);
+    assert.deepEqual(result.absent, ["history.jsonl"], "a history file nobody wrote is not invented");
+    assert.deepEqual(await linkShares({ defaultDir, configDir, share: { config: false, history: false } }), {
+      linked: [],
+      absent: [],
+      occupied: [],
+      adopted: [],
+      kept: [],
+    });
+  });
+
+  it("refuses to clobber a real file standing where a directory should link", async () => {
+    const configDir = await profileDir();
+    await writeFile(join(configDir, "commands"), "a real file in the way\n");
+    const result = await linkShares({ defaultDir, configDir, share: all });
+    assert.deepEqual(result.occupied, ["commands"]);
+    assert.equal(result.linked.includes("commands"), false);
+    assert.equal(await readFile(join(configDir, "commands"), "utf8"), "a real file in the way\n");
+    assert.deepEqual(await detachedShares({ configDir, share: all }), ["commands"]);
+  });
+
+  it("adopts a profile's own directory: entries move into the source, nested directories merge, identical files drop", async () => {
+    const configDir = await profileDir();
+    const own = join(configDir, "file-history");
+    await mkdir(join(own, "s1"), { recursive: true });
+    await mkdir(join(own, "s2"), { recursive: true });
+    await mkdir(join(defaultDir, "file-history", "s1"), { recursive: true });
+    await writeFile(join(own, "s1", "only-mine"), "mine\n");
+    await writeFile(join(own, "s1", "same"), "same\n");
+    await writeFile(join(own, "s2", "f"), "two\n");
+    await writeFile(join(defaultDir, "file-history", "s1", "same"), "same\n");
+
+    const result = await linkShares({ defaultDir, configDir, share: all });
+    assert.ok(result.adopted.includes("file-history"));
+    assert.deepEqual(result.kept, []);
+    assert.equal((await lstat(own)).isSymbolicLink(), true);
+    const shared = join(defaultDir, "file-history");
+    assert.equal(await readFile(join(shared, "s1", "only-mine"), "utf8"), "mine\n");
+    assert.equal(await readFile(join(shared, "s1", "same"), "utf8"), "same\n");
+    assert.equal(await readFile(join(shared, "s2", "f"), "utf8"), "two\n");
+    assert.deepEqual(await readdir(join(shared, "s1")), ["only-mine", "same"]);
+    assert.deepEqual(
+      await readdir(dirname(configDir)).then((names) => names.filter((n) => n.includes("unmerged"))),
+      [],
+    );
+  });
+
+  it("keeps a differing file aside rather than overwriting the shared one, and reports where", async () => {
+    const configDir = await profileDir();
+    const own = join(configDir, "plans");
+    await mkdir(own, { recursive: true });
+    await mkdir(join(defaultDir, "plans"), { recursive: true });
+    await writeFile(join(own, "plan.md"), "profile version\n");
+    await writeFile(join(own, "fresh.md"), "fresh\n");
+    await writeFile(join(defaultDir, "plans", "plan.md"), "shared version\n");
+
+    const result = await linkShares({ defaultDir, configDir, share: all });
+    assert.equal(result.kept.length, 1);
+    assert.match(result.kept[0], /plans\.unmerged-\d+$/u);
+    assert.equal(await readFile(join(result.kept[0], "plan.md"), "utf8"), "profile version\n", "the loser is kept");
+    assert.equal(await readFile(join(defaultDir, "plans", "plan.md"), "utf8"), "shared version\n");
+    assert.equal(await readFile(join(defaultDir, "plans", "fresh.md"), "utf8"), "fresh\n", "the rest still moved");
+    assert.equal(await readlink(own), join(defaultDir, "plans"));
+    assert.ok(result.linked.includes("plans"));
+    assert.equal(result.adopted.includes("plans"), false, "kept, not adopted");
+  });
+
+  it("appends a profile's own history.jsonl lines the source lacks, then links", async () => {
+    const configDir = await profileDir();
+    await writeFile(join(defaultDir, "history.jsonl"), '{"n":1}\n{"n":2}\n');
+    await writeFile(join(configDir, "history.jsonl"), '{"n":2}\n{"n":3}');
+    const result = await linkShares({ defaultDir, configDir, share: { config: false, history: true } });
+    assert.ok(result.adopted.includes("history.jsonl"));
+    assert.equal(await readFile(join(defaultDir, "history.jsonl"), "utf8"), '{"n":1}\n{"n":2}\n{"n":3}\n');
+    assert.equal(await readlink(join(configDir, "history.jsonl")), join(defaultDir, "history.jsonl"));
+  });
+
+  it("replaces a link that points somewhere else", async () => {
+    const configDir = await profileDir();
+    await mkdir(join(home.dir, "elsewhere"), { recursive: true });
+    await symlink(join(home.dir, "elsewhere"), join(configDir, "skills"));
+    const result = await linkShares({ defaultDir, configDir, share: all });
+    assert.ok(result.linked.includes("skills"));
+    assert.equal(await readlink(join(configDir, "skills")), join(defaultDir, "skills"));
   });
 
   it("spots a share that an atomic write turned back into a real file", async () => {
-    const configDir = join(home.dir, "profiles", "detached", "home");
-    await mkdir(configDir, { recursive: true });
+    const configDir = await profileDir();
     await symlink(join(defaultDir, "skills"), join(configDir, "skills"));
     await writeFile(join(configDir, "CLAUDE.md"), "no longer shared\n");
     const detached = await detachedShares({ configDir, share: { config: true, history: false } });
     assert.deepEqual(detached, ["CLAUDE.md"]);
     assert.deepEqual(await detachedShares({ configDir, share: { config: false, history: false } }), []);
-    assert.deepEqual(HISTORY_ITEMS, ["projects", "history.jsonl"]);
-    // Credentials, .claude.json, plugins and caches are never in either list.
-    assert.deepEqual(SHARED_FILES, ["CLAUDE.md"]);
-    for (const item of [...SHARED_DIRS, ...SHARED_FILES, ...HISTORY_ITEMS]) {
-      assert.doesNotMatch(item, /credential|\.claude\.json|plugins|statsig|sessions/u);
-    }
   });
 });

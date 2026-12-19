@@ -73,11 +73,11 @@ describe("a row in the picker", () => {
     // A row that says "login expired" and stops there is a dead end: the cure
     // is one command and there is nowhere else in this screen to learn it.
     const hint = signInHint({ state: "dead" }, "gramini");
-    assert.equal(hint.command, "zclaude profile login gramini");
+    assert.equal(hint.command, "zclaude account login gramini");
     assert.equal(hint.why, "login expired");
     assert.equal(hint.here, true, "the picker can do this one itself");
     const line = renderDetail({ label: "gramini", description: "vipinr@gramini.com" }, 200, { hint });
-    assert.match(line, /login expired — press s, or run `zclaude profile login gramini`/u);
+    assert.match(line, /login expired — press s, or run `zclaude account login gramini`/u);
   });
 
   it("knows the default login is not a profile it can sign in by name", () => {

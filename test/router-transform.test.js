@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/prefer-https -- the fake LAN endpoints are plain http, as vLLM is */
 // What changes on the way to an upstream, what changes on the way back, and
 // what must not change at all.
 
@@ -315,5 +316,95 @@ describe("tapping a stream", () => {
     assert.equal(read.usage.input, 5);
     assert.equal(read.usage.output, 6);
     assert.equal(readWholeUsage("not json"), null);
+  });
+});
+
+describe("session and endpoint targets", () => {
+  const SESSION = { name: "session", kind: "session" };
+  const ENDPOINT = { name: "vllm", kind: "endpoint", url: "http://ml.test:8000", model: "qwen" };
+  const incoming = {
+    authorization: "Bearer sk-ant-oat-clients-own",
+    "x-api-key": "sk-ant-api-client",
+    "x-zclaude-token": "zcr_secret",
+    "x-zclaude-profile": "work",
+    "anthropic-beta": "oauth-2025-04-20,some-beta",
+    "user-agent": "claude-cli/2.1.280",
+  };
+
+  it("passes the session's own authorization and x-api-key through, and never our headers", () => {
+    const out = upstreamHeaders({
+      incoming,
+      target: SESSION,
+      token: "ignored",
+      betas: ["oauth-2025-04-20", "some-beta"],
+      bodyBytes: 9,
+    });
+    assert.equal(out.authorization, "Bearer sk-ant-oat-clients-own", "not replaced by the router's token");
+    assert.equal(out["x-api-key"], "sk-ant-api-client");
+    assert.equal(out["x-zclaude-token"], undefined);
+    assert.equal(out["x-zclaude-profile"], undefined);
+    assert.equal(out["anthropic-beta"], "oauth-2025-04-20,some-beta", "the client's betas, none added");
+    assert.equal(out["user-agent"], "claude-cli/2.1.280");
+    assert.equal(out["content-length"], "9");
+  });
+
+  it("sends the session nothing when the client sent no credential", () => {
+    const out = upstreamHeaders({ incoming: {}, target: SESSION, token: "t", bodyBytes: 1 });
+    assert.equal(out.authorization, undefined);
+  });
+
+  it("gives an endpoint no betas, no client credential, and a bearer only when there is a token", () => {
+    const bare = upstreamHeaders({ incoming, target: ENDPOINT, token: null, betas: ["some-beta"], bodyBytes: 3 });
+    assert.equal(bare.authorization, undefined);
+    assert.equal(bare["x-api-key"], undefined, "the client's key never reaches your server");
+    assert.equal(bare["anthropic-beta"], undefined);
+    assert.equal(bare["x-zclaude-token"], undefined);
+    const keyed = upstreamHeaders({ incoming, target: ENDPOINT, token: "lan-key", bodyBytes: 3 });
+    assert.equal(keyed.authorization, "Bearer lan-key");
+  });
+
+  it("rewrites the model to the endpoint's and strips cache_control and metadata", () => {
+    const body = {
+      model: "claude-sonnet-5",
+      metadata: { user_id: "u" },
+      system: [{ type: "text", text: "s", cache_control: { type: "ephemeral" } }],
+      messages: [{ role: "user", content: [{ type: "text", text: "x", cache_control: { type: "ephemeral" } }] }],
+    };
+    const { body: next, changes } = rewriteBody(body, ENDPOINT, { normalized: "claude-sonnet-5" });
+    assert.equal(next.model, "qwen");
+    assert.equal(next.metadata, undefined);
+    assert.doesNotMatch(JSON.stringify(next), /cache_control/u);
+    assert.deepEqual(changes, [
+      "model claude-sonnet-5 to qwen",
+      "cache_control removed",
+      "metadata removed",
+      "reduced to the plain Messages subset",
+    ]);
+    assert.ok(body.metadata && body.system[0].cache_control, "the input is not mutated");
+  });
+
+  it("leaves a session request exactly as it came", () => {
+    const body = {
+      model: "claude-opus-5",
+      metadata: { user_id: "u" },
+      system: [{ type: "text", text: "s", cache_control: { type: "ephemeral", ttl: "1h" } }],
+    };
+    const { body: next, changes } = rewriteBody(body, SESSION, { normalized: "claude-opus-5" });
+    assert.deepEqual(next, body);
+    assert.deepEqual(changes, []);
+  });
+});
+
+describe("where a request is sent", () => {
+  it("uses the endpoint's own url, trimmed, and Anthropic's or Z.ai's base otherwise", async () => {
+    const { urlFor } = await import("../src/router/upstream.js");
+    const bases = { anthropicBase: "https://api.anthropic.com/", zaiBase: "https://z.ai/api/anthropic" };
+    assert.equal(
+      urlFor({ kind: "endpoint", url: "http://ml.test:8000//" }, "/v1/messages", bases),
+      "http://ml.test:8000/v1/messages",
+    );
+    assert.equal(urlFor({ kind: "session" }, "/v1/messages", bases), "https://api.anthropic.com/v1/messages");
+    assert.equal(urlFor({ kind: "anthropic" }, "/v1/messages", bases), "https://api.anthropic.com/v1/messages");
+    assert.equal(urlFor({ kind: "zai" }, "/v1/messages", bases), "https://z.ai/api/anthropic/v1/messages");
   });
 });

@@ -7,11 +7,11 @@
 // who is already working on it. A reading that failed is carried as a state,
 // never as an empty account.
 
-import { byProfile, liveSessions } from "../sessions/index.js";
+import { byAccount, liveSessions } from "../sessions/index.js";
 import { listRegistered } from "../profiles/registry.js";
 import { claudeCredentialService } from "../profiles/keychain-name.js";
 import { isQuarantined, readRenewState, tokenFingerprint } from "../renew/state.js";
-import { configFileIn, describeIdentity, readIdentityBlock } from "../credentials/identity.js";
+import { accountKey, configFileIn, describeIdentity, readIdentityBlock } from "../credentials/identity.js";
 import { describeCredential, parseCredential, readCredential } from "../credentials/keychain.js";
 import { usageForAll } from "../usage/index.js";
 
@@ -65,7 +65,7 @@ export async function inventory({ env = process.env, security, fetchImpl, now = 
     { env, fetchImpl, now, security, force },
   );
   const sessions = await liveSessions({ env, now })
-    .then(byProfile)
+    .then(byAccount)
     .catch(() => new Map());
   return { accounts: described.map((one) => accountFrom(one, { usage, sessions })), sessions };
 }
@@ -95,7 +95,7 @@ function accountFrom({ record, identity, credential, quarantined }, { usage, ses
     state: own?.state ?? "unknown",
     windows: own ? { fiveHour: own.fiveHour, weekly: own.weekly, scoped: own.scoped ?? [] } : null,
     credits: own?.credits ?? null,
-    sessions: sessions.get(record.name)?.total ?? 0,
+    sessions: sessions.get(accountKey(identity) ?? "")?.total ?? 0,
     detail: own?.detail ?? null,
   };
 }

@@ -299,7 +299,7 @@ describe("usage for a profile", () => {
       assert.equal(fetchImpl.calls.length, 2, "a forced refresh is how the retry button works");
 
       const onDisk = JSON.parse(await readFile(usagePath(env), "utf8"));
-      assert.equal(onDisk.profiles.work.weekly.pct, 61);
+      assert.equal(onDisk.accounts["slot:work"].weekly.pct, 61);
       assert.doesNotMatch(JSON.stringify(onDisk), /sk-ant/u, "no token reaches the cache file");
     } finally {
       await home.cleanup();
@@ -388,8 +388,8 @@ describe("usage for a profile", () => {
       });
 
       const cache = await readCache(env);
-      assert.equal(cache.profiles.one.backoffUntil, NOW + 300_000);
-      assert.equal(cache.profiles.two.backoffUntil, NOW + 300_000);
+      assert.equal(cache.accounts["slot:one"].backoffUntil, NOW + 300_000);
+      assert.equal(cache.accounts["slot:two"].backoffUntil, NOW + 300_000);
       assert.equal(cache.backoffUntil, NOW + 300_000, "two at once is not a per-account limit");
     } finally {
       await home.cleanup();
@@ -415,8 +415,8 @@ describe("usage for a profile", () => {
       // write, so the slowest to finish overwrote the two that landed first.
       const cache = await readCache(env);
       assert.deepEqual(
-        Object.keys(cache.profiles).toSorted((a, b) => a.localeCompare(b)),
-        ["p0", "p1", "p2"],
+        Object.keys(cache.accounts).toSorted((a, b) => a.localeCompare(b)),
+        ["slot:p0", "slot:p1", "slot:p2"],
       );
     } finally {
       await home.cleanup();
@@ -448,7 +448,7 @@ describe("usage for a profile", () => {
 
       const cache = await readCache(env);
       assert.equal(
-        cache.profiles.work.backoffUntil,
+        cache.accounts["slot:work"].backoffUntil,
         NOW + 120_000 + 300_000,
         "the account that earned the 429 is the one held back",
       );
@@ -494,7 +494,7 @@ describe("usage for a profile", () => {
       });
       assert.equal(after.state, "unauthorized");
       assert.equal(formatUsage(after), "sign in to see usage");
-      const cached = (await readCache(env)).profiles.work;
+      const cached = (await readCache(env)).accounts["slot:work"];
       assert.equal(cached.state, "unauthorized");
       assert.equal(cached.weekly, null, "the old plan's numbers outlived its key");
     } finally {

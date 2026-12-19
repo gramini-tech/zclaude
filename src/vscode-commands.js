@@ -1,11 +1,13 @@
-// The `zclaude vscode` command group: put the status bar item into the editors
-// on this machine, take it out again, or say where it stands.
+// `zclaude setup editor`: put the status bar item into the editors on this
+// machine, take it out again (`--remove`), or say where it stands (`setup`).
 //
 // The installer does the same thing during `install.sh`, which covers the curl
 // path. This covers the npm path, which never runs that script, and it is how
 // you add the extension to an editor installed after zclaude was.
 
-import { EXIT, usageError } from "./errors.js";
+import { EXIT } from "./errors.js";
+import { shimStatus } from "./global.js";
+import { pointEditorsAt } from "./vscode/settings.js";
 import { info, success, warn } from "./ui/log.js";
 import {
   EXTENSION_ID,
@@ -17,8 +19,6 @@ import {
   vsixPath,
 } from "./vscode/index.js";
 
-export const VSCODE_SUBCOMMANDS = Object.freeze(["install", "uninstall", "status"]);
-
 const RELOAD = "Reload the editor window to pick it up (Command Palette → Developer: Reload Window).";
 
 function noEditors() {
@@ -27,8 +27,12 @@ function noEditors() {
   return EXIT.OK;
 }
 
-async function cmdInstall({ env, platform, options }) {
+export async function installEditor({ env, platform, options }) {
   const results = await installEverywhere({ env, platform });
+  // An editor installed after the shims were: point it at them too, so its
+  // Claude Code sessions follow `zclaude use` like every other editor's.
+  const shims = shimStatus({ env });
+  if (shims.installed) await pointEditorsAt(shims.wrapper, { env, platform });
   const version = await packagedVersion();
   if (options.json) {
     process.stdout.write(`${JSON.stringify(payload(results, version), null, 2)}\n`);
@@ -53,7 +57,7 @@ function payload(results, version) {
   };
 }
 
-async function cmdUninstall({ env, platform }) {
+export async function removeEditor({ env, platform }) {
   const results = await uninstallEverywhere({ env, platform });
   if (results.length === 0) return noEditors();
   for (const result of results) {
@@ -64,7 +68,7 @@ async function cmdUninstall({ env, platform }) {
   return EXIT.OK;
 }
 
-async function cmdStatus({ env, platform, options }) {
+export async function editorStatus({ env, platform, options }) {
   const editors = await findEditors({ env, platform });
   const version = await packagedVersion();
   const states = await Promise.all(editors.map((editor) => installedVersion(editor, { env })));
@@ -98,20 +102,6 @@ async function cmdStatus({ env, platform, options }) {
   }
   const stale = rows.some((row) => row.state === "installed" && version && row.version && row.version !== version);
   const missing = rows.some((row) => row.state === "absent");
-  if (stale || missing) info("Run `zclaude vscode install` to bring them up to date.");
+  if (stale || missing) info("Run `zclaude setup editor` to bring them up to date.");
   return EXIT.OK;
-}
-
-/**
- * @param {{options: object, env: NodeJS.ProcessEnv}} context
- * @param {{platform?: string}} [deps]
- */
-export function cmdVscodeGroup({ options, env }, { platform = process.platform } = {}) {
-  const [sub] = options.args ?? [];
-  if (!sub) throw usageError("`zclaude vscode` needs a subcommand.", `One of: ${VSCODE_SUBCOMMANDS.join(", ")}.`);
-  const context = { env, platform, options };
-  if (sub === "install") return cmdInstall(context);
-  if (sub === "uninstall") return cmdUninstall(context);
-  if (sub === "status") return cmdStatus(context);
-  throw usageError(`\`zclaude vscode ${sub}\` is not a command.`, `One of: ${VSCODE_SUBCOMMANDS.join(", ")}.`);
 }

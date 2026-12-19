@@ -56,7 +56,7 @@ describe("what gets written", () => {
     assert.match(plist, /<key>Label<\/key><string>com\.zclaude\.renew<\/string>/u);
     assert.match(
       plist,
-      /<string>\/home\/x\/\.zclaude\/app\/zclaude<\/string>\s*<string>renew<\/string>\s*<string>run<\/string>/u,
+      /<string>\/home\/x\/\.zclaude\/app\/zclaude<\/string>\s*<string>self<\/string>\s*<string>renew<\/string>/u,
     );
     assert.match(plist, new RegExp(`<key>StartInterval</key><integer>${INTERVAL_SECONDS}</integer>`, "u"));
     // Not at load: an install should not trigger a token refresh on the spot.
@@ -66,14 +66,14 @@ describe("what gets written", () => {
 
   it("writes a systemd timer that catches up after a machine was asleep", () => {
     const units = unitsFor("/home/x/.local/bin/zclaude");
-    assert.match(units.service, /ExecStart=\/home\/x\/\.local\/bin\/zclaude renew run/u);
+    assert.match(units.service, /ExecStart=\/home\/x\/\.local\/bin\/zclaude self renew/u);
     assert.match(units.timer, new RegExp(`OnUnitActiveSec=${INTERVAL_SECONDS}s`, "u"));
     assert.match(units.timer, /Persistent=true/u);
   });
 
   it("writes a crontab line that can be found again by name", () => {
     const line = cronLine("/usr/local/bin/zclaude");
-    assert.match(line, /^0 \*\/6 \* \* \* \/usr\/local\/bin\/zclaude renew run/u);
+    assert.match(line, /^0 \*\/6 \* \* \* \/usr\/local\/bin\/zclaude self renew/u);
     assert.match(line, /# zclaude renew$/u, "the marker is how uninstall removes exactly this line");
   });
 });
@@ -126,7 +126,7 @@ describe("installing and removing the schedule", () => {
       const result = await install({ binary: "/z/zclaude", env: tools.env, platform: "linux" });
       assert.equal(result.mechanism, "systemd");
       assert.match(await tools.read(), /systemctl --user enable --now zclaude-renew\.timer/u);
-      assert.match(await readFile(paths.service, "utf8"), /ExecStart=\/z\/zclaude renew run/u);
+      assert.match(await readFile(paths.service, "utf8"), /ExecStart=\/z\/zclaude self renew/u);
 
       const removed = await uninstall({ env: tools.env, platform: "linux" });
       assert.deepEqual(removed.removed, [paths.timer]);
@@ -144,7 +144,7 @@ describe("installing and removing the schedule", () => {
       assert.equal(result.mechanism, "cron");
       const cron = await tools.cron();
       assert.match(cron, /backup\.sh/u, "someone else's job is not collateral");
-      assert.match(cron, /zclaude renew run.*# zclaude renew/u);
+      assert.match(cron, /zclaude self renew.*# zclaude renew/u);
 
       await uninstall({ env: tools.env, platform: "linux" });
       const after = await tools.cron();

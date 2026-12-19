@@ -9,7 +9,7 @@
 // with npm is a surprise too far.
 //
 // Everything written here is removable by name, because the uninstall has to
-// leave nothing behind: `zclaude self-uninstall` and `install.sh --uninstall`
+// leave nothing behind: `zclaude self uninstall` and `install.sh --uninstall`
 // both call uninstall().
 
 import { execFile } from "node:child_process";
@@ -18,28 +18,12 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { log } from "../logger.js";
+import { PLIST_DTD, hasSystemd, loadAgent, run, unloadAgent } from "../os-service.js";
 
 export const LABEL = "com.zclaude.renew";
 /** Six hours: tokens last hours, and each refresh spends a rotation. */
 export const INTERVAL_SECONDS = 6 * 60 * 60;
 const CRON_MARKER = "# zclaude renew";
-// Apple's DTD identifier, which every plist carries verbatim. It is a name
-// rather than a URL anything fetches, and launchd expects this exact string.
-const PLIST_DTD = ["http:", "//www.apple.com/DTDs/PropertyList-1.0.dtd"].join("");
-
-/**
- * @param {string} command
- * @param {string[]} args
- * @param {{env?: NodeJS.ProcessEnv}} [options]
- */
-function run(command, args, { env } = {}) {
-  return new Promise((resolve) => {
-    execFile(command, args, { env, timeout: 15_000, windowsHide: true }, (error, stdout, stderr) => {
-      resolve({ ok: !error, code: error?.code ?? 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-    });
-  });
-}
-
 function home(env) {
   return env.HOME || homedir();
 }
@@ -55,7 +39,7 @@ export function timerPaths(env = process.env) {
 
 /** The command the scheduler runs. */
 function renewCommand(binary) {
-  return [binary, "renew", "run"];
+  return [binary, "self", "renew"];
 }
 
 /**
@@ -111,11 +95,6 @@ export function cronLine(binary, { intervalSeconds = INTERVAL_SECONDS } = {}) {
   return `0 */${hours} * * * ${renewCommand(binary).join(" ")} >/dev/null 2>&1 ${CRON_MARKER}`;
 }
 
-async function hasSystemd(env) {
-  const result = await run("systemctl", ["--user", "--version"], { env });
-  return result.ok;
-}
-
 // ------------------------------------------------------------------ install
 
 /**
@@ -127,14 +106,8 @@ export async function install({ binary, env = process.env, platform = process.pl
     const path = agentPath(env);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, plistFor(binary, { logDir }));
-    // bootout first so a changed plist is actually reloaded; a missing job is
-    // not an error here.
-    await run("launchctl", ["bootout", `gui/${process.getuid?.() ?? 501}/${LABEL}`], { env });
-    const loaded = await run("launchctl", ["bootstrap", `gui/${process.getuid?.() ?? 501}`, path], { env });
-    if (!loaded.ok) {
-      const legacy = await run("launchctl", ["load", "-w", path], { env });
-      if (!legacy.ok) return { installed: false, mechanism: "launchd", path, detail: loaded.stderr || legacy.stderr };
-    }
+    const loaded = await loadAgent(LABEL, path, { env });
+    if (!loaded.ok) return { installed: false, mechanism: "launchd", path, detail: loaded.detail };
     log.info("renew", "launch agent installed", { path });
     return { installed: true, mechanism: "launchd", path };
   }
@@ -190,8 +163,7 @@ export async function uninstall({ env = process.env, platform = process.platform
     const path = agentPath(env);
     const present = await readFile(path, "utf8").catch(() => null);
     if (present !== null) {
-      await run("launchctl", ["bootout", `gui/${process.getuid?.() ?? 501}/${LABEL}`], { env });
-      await run("launchctl", ["unload", path], { env });
+      await unloadAgent(LABEL, path, { env });
       await rm(path, { force: true });
       removed.push(path);
     }

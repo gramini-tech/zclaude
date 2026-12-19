@@ -50,7 +50,7 @@ function translateFailure(error, controller, timeoutMs) {
   if (error instanceof CallbackTimeout) {
     return authError(
       `Timed out after ${Math.round(timeoutMs / 1000)}s waiting for the browser to finish signing in.`,
-      "Run `zclaude profile login` again, or set ZCLAUDE_LOGIN_TIMEOUT to wait longer.",
+      "Run `zclaude account login` again, or set ZCLAUDE_LOGIN_TIMEOUT to wait longer.",
     );
   }
   if (controller.signal.aborted && controller.signal.reason instanceof InterruptedError)

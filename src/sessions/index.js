@@ -24,6 +24,7 @@ import { forgetSession, readSessions } from "./store.js";
  * @property {string} id
  * @property {string} profile
  * @property {string} account
+ * @property {string | null} accountKey the account it runs on, by identity; null for one recorded without it
  * @property {number} pid
  * @property {string} cwd
  * @property {number} startedAt
@@ -63,6 +64,7 @@ export async function liveSessions({ env = process.env, now = Date.now(), reap =
         id: record.id,
         profile: record.profile,
         account: record.account ?? null,
+        accountKey: typeof record.accountKey === "string" ? record.accountKey : null,
         pid: record.pid,
         cwd: record.cwd,
         startedAt: record.startedAt,
@@ -102,6 +104,7 @@ export async function untrackedSessions({ ours, profiles = [], psImpl, dirOf }) 
         id: `pid:${entry.pid}`,
         profile: owner,
         account: null,
+        accountKey: null,
         pid: entry.pid,
         cwd: null,
         // Nothing zclaude started, so nothing zclaude routed.
@@ -130,23 +133,40 @@ export async function allSessions({ env = process.env, now = Date.now(), reap = 
   return [...ours, ...others];
 }
 
-/**
- * Sessions grouped by the profile they run as, for a list that has a row per
- * profile rather than a row per session.
- * @param {LiveSession[]} sessions
- * @returns {Map<string, {working: number, idle: number, unknown: number, total: number, newest: number}>}
- */
-export function byProfile(sessions) {
+/** @returns {Map<string, {working: number, idle: number, unknown: number, total: number, newest: number}>} */
+function countBy(sessions, keyOf) {
   const counts = new Map();
   for (const session of sessions) {
-    if (!session.profile) continue;
-    const entry = counts.get(session.profile) ?? { working: 0, idle: 0, unknown: 0, total: 0, newest: 0 };
+    const key = keyOf(session);
+    if (!key) continue;
+    const entry = counts.get(key) ?? { working: 0, idle: 0, unknown: 0, total: 0, newest: 0 };
     entry[session.state] += 1;
     entry.total += 1;
     entry.newest = Math.max(entry.newest, session.lastActiveAt || session.startedAt);
-    counts.set(session.profile, entry);
+    counts.set(key, entry);
   }
   return counts;
+}
+
+/**
+ * Sessions grouped by the profile they were started on, for whatever is about
+ * that profile's directory and credential (lineage.js).
+ * @param {LiveSession[]} sessions
+ */
+export function byProfile(sessions) {
+  return countBy(sessions, (session) => session.profile);
+}
+
+/**
+ * Sessions grouped by the account they were started on (identity.js
+ * accountKey). This is what "busy" means for a quota: the default login
+ * signed in to another account since a session began does not make the new
+ * account busy, and a profile on the same account as the default login
+ * shares its load.
+ * @param {LiveSession[]} sessions
+ */
+export function byAccount(sessions) {
+  return countBy(sessions, (session) => session.accountKey);
 }
 
 /**

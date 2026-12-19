@@ -102,7 +102,7 @@ export async function forward({
  * year reaches the same place without anything here being updated.
  */
 export function urlFor(target, path, { anthropicBase = "https://api.anthropic.com", zaiBase }) {
-  const base = target.kind === "zai" ? zaiBase : anthropicBase;
+  const base = target.kind === "zai" ? zaiBase : target.kind === "endpoint" ? target.url : anthropicBase;
   // Trimmed in a loop rather than with `/\/+$/`, whose backtracking is
   // super-linear on a pathological input. A base URL is short, but a regex on
   // attacker-adjacent input is not worth the argument.

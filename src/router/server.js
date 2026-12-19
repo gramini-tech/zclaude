@@ -52,14 +52,17 @@ export function tokenMatches(given, expected) {
   return timingSafeEqual(a, b);
 }
 
-/** The bearer a request carries, from either header Claude Code might use. */
-export function bearerFrom(headers) {
-  const authorization = headers.authorization ?? headers.Authorization;
-  if (typeof authorization === "string" && authorization.startsWith("Bearer ")) {
-    return authorization.slice("Bearer ".length).trim();
-  }
-  const key = headers["x-api-key"];
-  return typeof key === "string" ? key.trim() : "";
+/** The header a session proves itself with, sent through ANTHROPIC_CUSTOM_HEADERS. */
+export const ROUTER_TOKEN_HEADER = "x-zclaude-token";
+
+/**
+ * The router token a request carries. It travels in a header of its own
+ * because `authorization` belongs to the session: it is the session's own
+ * login, which the router passes to Anthropic untouched.
+ */
+export function routerTokenFrom(headers) {
+  const value = headers[ROUTER_TOKEN_HEADER];
+  return typeof value === "string" ? value.trim() : "";
 }
 
 /** Whether the Host header names us, which is the rebinding check. */
@@ -147,7 +150,7 @@ export async function startRouter({ env = process.env, port, token = mintToken()
     // check is what keeps those two schemes from leaking into each other.
     if (deps.control && (await deps.control.handle(req, res, path, url))) return;
 
-    if (!tokenMatches(bearerFrom(req.headers), token)) {
+    if (!tokenMatches(routerTokenFrom(req.headers), token)) {
       log.warn("router", "unauthenticated caller", { path });
       refuse(res, 401, "authentication_error", "this router only answers zclaude-launched sessions");
       return;

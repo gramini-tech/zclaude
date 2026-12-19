@@ -48,23 +48,17 @@ export const CLAUDE_COMMANDS = Object.freeze([
 
 /** zclaude's own commands, which take the word in front of everything else. */
 export const OWN_COMMANDS = Object.freeze([
-  "profile",
-  "add",
-  "remove",
-  "list",
-  "rename",
-  "pick",
-  "renew",
-  "router",
-  "vscode",
+  "use",
+  "pin",
+  "account",
+  "usage",
   "sessions",
-  "status",
-  "models",
-  "log",
-  "self-install",
-  "self-update",
-  "self-uninstall",
+  "router",
+  "setup",
+  "self",
   "help",
+  "exec",
+  "api",
 ]);
 
 /**
@@ -97,7 +91,7 @@ export function foldsCase(platform = process.platform) {
  */
 export function validateProfileName(raw, { platform = process.platform, taken = [] } = {}) {
   const trimmed = String(raw ?? "").trim();
-  if (!trimmed) throw usageError("A profile name is required.", "Example: zclaude profile add work");
+  if (!trimmed) throw usageError("A profile name is required.", "Example: zclaude account add work");
   const name = foldsCase(platform) ? trimmed.toLowerCase() : trimmed;
   if (name.length > MAX_NAME_LENGTH) throw usageError(`Profile names are at most ${MAX_NAME_LENGTH} characters.`);
   if (name !== name.normalize("NFC") || !/^[ -~]+$/u.test(name)) {

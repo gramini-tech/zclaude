@@ -310,3 +310,21 @@ describe("a token for a Z.ai target", () => {
     }
   });
 });
+
+describe("targets that need no token", () => {
+  it("answers ok with no value for the session and for an endpoint, without reading anything", async () => {
+    let touched = 0;
+    const security = async () => {
+      touched += 1;
+      return { code: 44, stdout: "", stderr: "" };
+    };
+    const cache = createTokenCache({ env: {}, security, fetchImpl: mockFetch(() => null) });
+    for (const target of [{ kind: "session" }, { kind: "endpoint", url: "http://h", model: "m" }]) {
+      const answer = await cache.tokenFor(target, { now: NOW });
+      assert.equal(answer.state, "ok");
+      assert.equal(answer.value, null);
+    }
+    assert.equal(touched, 0, "no Keychain read for either");
+    assert.equal(cache.size(), 0, "and nothing cached");
+  });
+});

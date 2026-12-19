@@ -28,45 +28,72 @@ import { log } from "../logger.js";
 
 /** The classes a request can be, matching `classOf` plus the one it cannot name. */
 export const ROUTE_CLASSES = Object.freeze(["fable", "opus", "sonnet", "haiku", "unknown"]);
-export const TARGET_KINDS = Object.freeze(["anthropic", "zai"]);
-/** Loopback only. There is no setting for this and there will not be one. */
+/**
+ * Where a request can go.
+ * - session: Anthropic, with the session's own login passed through untouched
+ *   (zclaude reads no Anthropic credential for it);
+ * - anthropic: Anthropic, with a profile's login read and injected by zclaude
+ *   (account rotation, the opt-in mode);
+ * - zai: a Z.ai GLM Coding Plan, with that profile's key;
+ * - endpoint: any server speaking Anthropic's Messages API, such as vLLM;
+ * - alternates: every endpoint and Z.ai profile that can take the request,
+ *   expanded when the request arrives.
+ */
+export const TARGET_KINDS = Object.freeze(["session", "anthropic", "zai", "endpoint", "alternates"]);
+/**
+ * sticky: each session's requests stay on its own account (its own login,
+ * passed through untouched) and its model mappings. balanced: the main agent
+ * is spread across all your Anthropic accounts by the room each has left,
+ * steering off accounts nearing a limit; zclaude reads and injects their
+ * logins to do it.
+ */
+export const ANTHROPIC_MODES = Object.freeze(["sticky", "balanced"]);
+/** The classes an endpoint answers unless told otherwise: the work subagents and helpers ask for. */
+export const ALTERNATE_CLASSES = Object.freeze(["sonnet", "haiku"]);
+export const CONFIG_VERSION = 2;
+
 export const HOST = "127.0.0.1";
 
 export const DEFAULT_ROUTER_CONFIG = Object.freeze({
   _readme: Object.freeze([
     "zclaude router — which account or provider answers each class of model.",
     "",
-    "targets: somewhere a request can go, named once and referenced by the",
-    '  routes below. `profile: "auto"` means whichever Anthropic account has',
-    "  the most room; a profile name pins it to that one. A zai target uses",
-    "  the Z.ai profile named in `zaiProfile`, or your first Z.ai profile when",
-    "  it names none, and needs a model: `latest` and `latest:fast` are",
-    "  resolved against what Z.ai currently publishes, so this file does not",
-    "  go stale when they ship.",
+    "The default: the main agent (opus, fable) goes to Anthropic with your session's own login, passed",
+    "through untouched. Sonnet- and haiku-class work, which is what subagents and helpers ask for, goes to",
+    "the alternates first: your own endpoints (vLLM and the like, `zclaude router endpoint add`), then each",
+    "Z.ai profile's GLM model (latest for sonnet, latest:fast for haiku); and back to your own login when",
+    "none of them can take the request (too large, needs tools they lack, or unreachable).",
     "",
-    "routes: one entry per class of model Claude Code asks for. `to` is an",
-    "  ordered list of target names: the first that can take the request wins,",
-    "  and the rest are the order it falls back through. A list of one pins the",
-    "  class — a pinned class that is spent waits and then fails rather than",
-    "  quietly answering from somewhere else, which is the point of pinning.",
+    "targets: somewhere a request can go, named once and referenced by the routes below. Kinds: session",
+    "(your session's own login), anthropic (a profile's login, read by zclaude; `profile: auto` is the",
+    "account with most room), zai (a Z.ai profile, with a model selector), endpoint (an Anthropic-Messages",
+    "server: url, model, contextWindow, tools, classes) and alternates (every endpoint and Z.ai profile).",
     "",
-    "hold: what to do when nothing in the chain can take the request. The",
-    "  ceiling is capped in code at 240s, comfortably inside Claude Code's own",
-    "  300s stream watchdog; a longer wait would be aborted by the client.",
+    "routes: one ordered list of targets per class; the first that can take a request wins.",
+    "",
+    "anthropic: sticky (default) or balanced. Sticky keeps each session on its own account. Balanced spreads",
+    "the session targets across all your Anthropic accounts by the room each has left, which means zclaude",
+    "reads and injects their logins.",
+    "",
+    "hold: what to do when nothing in the chain can take the request. The ceiling is capped in code at",
+    "240s, inside Claude Code's own 300s stream watchdog.",
   ]),
-  version: 1,
+  version: CONFIG_VERSION,
   enabled: false,
   mode: "session",
+  anthropic: "sticky",
   port: 34_317,
   targets: Object.freeze({
+    session: Object.freeze({ kind: "session" }),
+    alternates: Object.freeze({ kind: "alternates" }),
     any: Object.freeze({ kind: "anthropic", profile: "auto" }),
   }),
   routes: Object.freeze({
-    fable: Object.freeze({ to: ["any"] }),
-    opus: Object.freeze({ to: ["any"] }),
-    sonnet: Object.freeze({ to: ["any"] }),
-    haiku: Object.freeze({ to: ["any"] }),
-    unknown: Object.freeze({ to: ["any"] }),
+    fable: Object.freeze({ to: ["session"] }),
+    opus: Object.freeze({ to: ["session"] }),
+    sonnet: Object.freeze({ to: ["alternates", "session"] }),
+    haiku: Object.freeze({ to: ["alternates", "session"] }),
+    unknown: Object.freeze({ to: ["session"] }),
   }),
   affinity: Object.freeze({ enabled: true, ttlMs: 300_000 }),
   hold: Object.freeze({ enabled: true, ceilingMs: 240_000, pollMs: 5000 }),
@@ -96,34 +123,73 @@ function bounded(value, { min, max, fallback, key, warnings }) {
   return clamped;
 }
 
+/** One target as the file has it, or null with a warning. */
+function readTarget(name, entry, warnings) {
+  const kind = TARGET_KINDS.includes(entry?.kind) ? entry.kind : null;
+  const text = (value) => (typeof value === "string" && value.trim() ? value.trim() : null);
+  if (!kind) {
+    warnings.push(`target "${name}" has no usable kind, so it was dropped.`);
+    return null;
+  }
+  if (kind === "session" || kind === "alternates") return { kind };
+  if (kind === "endpoint") return readEndpoint(name, entry, warnings);
+  // A Z.ai model is required because Z.ai will not guess one, but it is a
+  // selector rather than an id: "latest" is the whole point of this file.
+  if (kind === "zai") return { kind, zaiProfile: text(entry.zaiProfile), model: text(entry.model) ?? "latest" };
+  // An Anthropic model override is optional, and off by default: rewriting one
+  // Anthropic model to another is a separate wish from routing.
+  return { kind, profile: text(entry.profile) ?? "auto", model: text(entry.model) };
+}
+
 function readTargets(raw, warnings) {
   const targets = {};
   const given = Object.entries(raw ?? {});
   for (const [name, entry] of given) {
     if (name.startsWith("_")) continue;
-    const kind = TARGET_KINDS.includes(entry?.kind) ? entry.kind : null;
-    if (!kind) {
-      warnings.push(`target "${name}" has no usable kind, so it was dropped.`);
-      continue;
-    }
-    if (kind === "zai") {
-      // A model is required because Z.ai will not guess one, but it is a
-      // selector rather than an id: "latest" is the whole point of this file.
-      const model = typeof entry.model === "string" && entry.model.trim() ? entry.model.trim() : "latest";
-      targets[name] = { kind, zaiProfile: typeof entry.zaiProfile === "string" ? entry.zaiProfile : null, model };
-      continue;
-    }
-    const profile = typeof entry.profile === "string" && entry.profile.trim() ? entry.profile.trim() : "auto";
-    targets[name] = {
-      kind,
-      profile,
-      // Optional, and off by default: rewriting one Anthropic model to another
-      // is a separate wish from routing, and doing it silently would be a
-      // surprise every time somebody read a transcript.
-      model: typeof entry.model === "string" && entry.model.trim() ? entry.model.trim() : null,
-    };
+    const target = readTarget(name, entry, warnings);
+    if (target) targets[name] = target;
   }
   return targets;
+}
+
+/** A URL without trailing slashes, trimmed in a loop rather than a backtracking regex. */
+export function withoutTrailingSlashes(text) {
+  let out = String(text);
+  while (out.endsWith("/")) out = out.slice(0, -1);
+  return out;
+}
+
+/**
+ * An endpoint target, or null with a warning. The URL is its base, before
+ * `/v1/messages`; the context window and tool support are what
+ * `zclaude router endpoint add` measured, and decide which requests it is
+ * offered.
+ */
+function readEndpoint(name, entry, warnings) {
+  let url = null;
+  try {
+    const parsed = new URL(String(entry.url ?? ""));
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") url = withoutTrailingSlashes(parsed.href);
+  } catch {
+    url = null;
+  }
+  const model = typeof entry.model === "string" && entry.model.trim() ? entry.model.trim() : null;
+  if (!url || !model) {
+    warnings.push(`endpoint "${name}" needs an http(s) url and a model, so it was dropped.`);
+    return null;
+  }
+  const window = Number(entry.contextWindow);
+  const classes = Array.isArray(entry.classes)
+    ? entry.classes.filter((klass) => ROUTE_CLASSES.includes(klass))
+    : [...ALTERNATE_CLASSES];
+  return {
+    kind: "endpoint",
+    url,
+    model,
+    contextWindow: Number.isSafeInteger(window) && window > 0 ? window : null,
+    tools: entry.tools === true,
+    classes: classes.length > 0 ? classes : [...ALTERNATE_CLASSES],
+  };
 }
 
 function readRoutes(raw, targets, warnings) {
@@ -156,6 +222,7 @@ const KNOWN_KEYS = new Set([
   "version",
   "enabled",
   "mode",
+  "anthropic",
   "port",
   "targets",
   "routes",
@@ -194,7 +261,15 @@ export async function loadRouterConfig({ env = process.env } = {}) {
   }
 
   const targets = { ...DEFAULT_ROUTER_CONFIG.targets, ...readTargets(raw.targets, warnings) };
-  const routes = { ...DEFAULT_ROUTER_CONFIG.routes, ...readRoutes(raw.routes, targets, warnings) };
+  // A version-1 table routed everything to account rotation, which is now the
+  // opt-in mode. Its targets stay; its routes give way to the default, once.
+  const current = raw.version === CONFIG_VERSION;
+  if (!current && raw.routes)
+    warnings.push("the route table is from an older zclaude; its routes now use the default.");
+  const routes = {
+    ...DEFAULT_ROUTER_CONFIG.routes,
+    ...(current && readRoutes(raw.routes, targets, warnings)),
+  };
 
   for (const key of Object.keys(raw)) {
     if (!KNOWN_KEYS.has(key)) warnings.push(`${key} is not a setting the router knows, so it was ignored.`);
@@ -209,6 +284,7 @@ export async function loadRouterConfig({ env = process.env } = {}) {
     // Code's own settings and is not built; reading one here would let a file
     // claim a state the code cannot honour.
     mode: "session",
+    anthropic: ANTHROPIC_MODES.includes(raw.anthropic) ? raw.anthropic : DEFAULT_ROUTER_CONFIG.anthropic,
     port: bounded(raw.port, { min: 1024, max: 65_535, fallback: DEFAULT_ROUTER_CONFIG.port, key: "port", warnings }),
     ...readNumbers(raw, warnings),
   };

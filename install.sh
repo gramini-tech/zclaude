@@ -447,10 +447,10 @@ ask_yes() {
 if [ -n "${ZCLAUDE_INSTALL_NO_VSIX:-}" ]; then
   info "Skipping the VS Code status bar item (ZCLAUDE_INSTALL_NO_VSIX is set)."
 elif [ -n "$(find_editors)" ]; then
-  if ask_yes "Install the zclaude status bar item into VS Code?"; then
-    "$BIN_DIR/zclaude" vscode install || warn "The VS Code item did not install. Try: zclaude vscode install"
+  if ask_yes "Install the zclaude self info bar item into VS Code?"; then
+    "$BIN_DIR/zclaude" setup editor || warn "The VS Code item did not install. Try: zclaude setup editor"
   else
-    info "Skipped it. Add it later with: zclaude vscode install"
+    info "Skipped it. Add it later with: zclaude setup editor"
   fi
 fi
 
@@ -458,11 +458,11 @@ fi
 # fresh machine does not have yet.
 if [ -n "${ZCLAUDE_INSTALL_NO_RENEW:-}" ]; then
   info "Skipping the background token renewal (ZCLAUDE_INSTALL_NO_RENEW is set)."
-elif "$BIN_DIR/zclaude" profile list --json 2>/dev/null | grep -q '"provider": *"anthropic"'; then
+elif "$BIN_DIR/zclaude" account list --json 2>/dev/null | grep -q '"provider": *"anthropic"'; then
   if ask_yes "Keep each profile's Claude Code login refreshed in the background?"; then
-    "$BIN_DIR/zclaude" renew install || warn "The renewal job did not install. Try: zclaude renew install"
+    "$BIN_DIR/zclaude" setup renewal || warn "The renewal job did not install. Try: zclaude setup renewal"
   else
-    info "Skipped it. Set it up later with: zclaude renew install"
+    info "Skipped it. Set it up later with: zclaude setup renewal"
   fi
 fi
 

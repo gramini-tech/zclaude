@@ -1,0 +1,195 @@
+// What `zclaude help` says: one overview by journey, and a page per journey.
+
+import { VERSION } from "./config.js";
+
+const OVERVIEW = `zclaude ${VERSION}: several Claude Code accounts on one machine, one router across them
+
+Start Claude Code                                                  zclaude help start
+  zclaude                         choose an account from a menu, then start claude
+  zclaude <account> [args]        start claude on that account (a profile, auto, or claude)
+
+Switch accounts for every session                                  zclaude help switch
+  zclaude use [account]           show or set the account new sessions start on, everywhere
+  zclaude pin [account]           give this folder an account of its own
+
+Manage accounts                                                    zclaude help account
+  zclaude account add|list|show|login|logout|rename|remove|rebind|check|shell|env|best
+
+See usage and what is running                                      zclaude help usage
+  zclaude usage                   each account's five-hour and weekly windows, and when they reset
+  zclaude sessions                what is running, on which account
+
+Route requests across accounts and models                          zclaude help router
+  zclaude router on|off|status|log|endpoint ...
+
+Connect zclaude to this machine                                    zclaude help setup
+  zclaude setup [shims|editor|renewal] [--remove]
+
+zclaude itself                                                     zclaude help self
+  zclaude self info|log|update|uninstall
+
+Any other word goes to claude unchanged: \`zclaude mcp list\` is \`claude mcp list\`, and
+\`zclaude -- --help\` is claude's own help. \`zclaude help <topic>\` explains a journey in full.
+-h, --help prints this (or a command's page); -V, --version prints zclaude's and claude's versions.
+`;
+
+const TOPICS = Object.freeze({
+  start: `Start Claude Code
+
+  zclaude                         a menu of your accounts with what each has left; pick one
+  zclaude <account> [args...]     start claude on that account; the rest goes to claude
+  zclaude auto [args...]          the Anthropic account with the most room right now
+  zclaude claude [args...]        your default login, exactly as plain \`claude\` would
+  zclaude --account <name> ...    the same as naming it first, for scripts and aliases
+  zclaude -- [args...]            everything after -- is claude's, even words zclaude knows
+
+  An account is a profile you added (its own login and settings directory), \`auto\`, or
+  \`claude\`, your default login, which zclaude never changes. Profiles share your settings,
+  hooks, plugins and history unless you said otherwise, so a conversation continues on any of
+  them: \`zclaude work -c\`.
+
+  Options zclaude takes before the account or --:
+    --model <id>       the model for this session
+    --no-usage         the menu without its usage lookup (no network calls)
+    --no-banner        skip the splash
+    --verbose, --quiet more, or only warnings and errors, on the terminal
+
+  For a Z.ai account, which runs GLM models in Claude Code:
+    --model <id>, --subagent-model <id>, --fast-model <id>
+                       the GLM model for the main agent, for subagents, and for quick helpers
+    --reconfigure      choose those models again (also --customize)
+`,
+
+  switch: `Switch accounts for every session
+
+  zclaude use                     which account new sessions start on, which folders are pinned,
+                                  and whether every claude on this machine follows it
+  zclaude use <account>           new sessions start on it: plain \`claude\` in any terminal, every
+                                  Claude Code panel in your editors. Open editor sessions move at
+                                  their next turn boundary, with no reload; a terminal session
+                                  continues with \`claude -c\`
+  zclaude use auto                each new session on whichever Anthropic account has the most room
+  zclaude use claude              back to your default login
+
+  zclaude pin <account> [--dir d] sessions started in this folder (or --dir) use this account
+  zclaude pin --clear [--dir d]   the folder follows \`zclaude use\` again
+  zclaude pin                     list the pinned folders
+
+  For every claude to follow, the shims must be in place once: \`zclaude setup shims\`.
+`,
+
+  account: `Manage accounts
+
+  zclaude account add [name]      a new profile and its sign-in, in your browser (a wizard when
+                                  no name is given). --provider anthropic|zai, --share
+                                  all|config|history|none, --no-login to sign in later,
+                                  --sso, --console, --email <address> for Claude's sign-in,
+                                  --api-key, --no-browser, --paste for a Z.ai key
+  zclaude account list [--usage]  your default login, then every profile, with the account each
+                                  holds; --usage adds what each has left
+  zclaude account show <name>     everything about one profile: directory, login, shares
+  zclaude account login <name>    sign it in again; --rebind accepts a different account than
+                                  the one it was for
+  zclaude account logout <name>   sign it out
+  zclaude account rename <a> <b>  a new name; the login and directory stay
+  zclaude account remove <name>   the profile, its login and its directory; --yes skips the
+                                  question, --force removes one that is running
+  zclaude account rebind <name>   accept the account the profile holds now as the one it is for
+  zclaude account check [--fix]   check every profile and this shell; --fix relinks shares
+  zclaude account shell <name>    a terminal where plain \`claude\` is that account, until you exit
+  zclaude account env <name>      the same variables, printed for a script to evaluate
+  zclaude account best [--class c] which account Auto would choose, and why (--class: opus,
+                                  sonnet, haiku, fable)
+
+  Most commands take --json for scripts.
+`,
+
+  usage: `See usage and what is running
+
+  zclaude usage [--force]         each account's five-hour window, its week, any per-model weekly
+                                  limit, and when each resets in your time zone; --force skips
+                                  the one-minute cache
+  zclaude sessions [--json]       every Claude Code running here, which account it is on, and
+                                  whether it is working or idle
+  zclaude router log --summary    where routed requests went, by class, account and model
+
+  Numbers are filed by account, never by profile name: if your default login is signed in to
+  another account outside zclaude, the new account starts from its own numbers.
+`,
+
+  router: `Route requests across accounts and models
+
+  zclaude router on               one router for every session on this machine, kept running by
+                                  the system. Sticky: each session stays on its own account, and
+                                  sonnet- and haiku-class work (subagents, helpers) goes to your
+                                  alternates first. Asks you to accept the risk first (--yes)
+  zclaude router on --balanced    the main agent is spread across all your Anthropic accounts by
+                                  the room each has, steering off any account near a limit
+  zclaude router off              sessions go straight to Anthropic from their next turn
+  zclaude router status [--json]  the mode, the alternates and whether each answers
+  zclaude router log [-n 50]      every routed request: class, who answered, model, tokens;
+                                  --summary adds them up
+  zclaude router endpoint add <name> --url <base> [--model id]
+                                  your own model server (vLLM, a DGX Spark) as an alternate; it
+                                  is asked its model, context window and tool-call support
+  zclaude router endpoint list|remove <name>|probe <name>
+  zclaude router models [--force] what each provider publishes now
+  zclaude router route <class> [target...]   change where a class goes (the table is
+                                  ~/.zclaude/router.json; \`router config show\` prints it)
+  zclaude router open [--print]   the local page: the table and a live log, loopback only
+  zclaude router serve [--port n] run the router in this terminal (the service runs this)
+  zclaude router stop             stop it
+
+  A conversation stays on the account or model that holds its prompt cache for as long as the
+  cache lives. Claude Code's permission checks always go to Anthropic. The router keeps no
+  prompts and no responses. See the README's "Before you turn it on" for the account risk.
+`,
+
+  setup: `Connect zclaude to this machine
+
+  zclaude setup                   what is in place
+  zclaude setup shims             a \`claude\` first on PATH and your editors' Claude Code process
+                                  wrapper, so every claude follows \`zclaude use\` and the router;
+                                  takes effect in new terminals, and in editors at once
+  zclaude setup editor            the zclaude item in VS Code, Cursor, Windsurf and VSCodium
+  zclaude setup renewal           a job that keeps rarely used logins from expiring
+  zclaude setup <part> --remove   take that part out again
+`,
+
+  self: `zclaude itself
+
+  zclaude self info [--json]      versions, paths, config files and every account
+  zclaude self log [--path]       the last run's log, for working out what happened
+  zclaude self update [--force]   update zclaude the way it was installed
+  zclaude self uninstall          remove zclaude, its profiles, their logins and everything it put
+                                  on the machine; --keep-config keeps ~/.zclaude
+  zclaude self install            install globally with npm (from npx)
+
+  The claude shims run \`zclaude exec\`, with --wrapper when an editor starts the session; it
+  is not for people.
+
+  Run-log options on any command: --log-level <level>, --log-file <path>, --no-log.
+  Environment: ZCLAUDE_HOME (default ~/.zclaude), ZCLAUDE_CLAUDE_BIN, ZCLAUDE_PROFILE (the
+  account a plain \`zclaude\` starts), ZAI_API_KEY (adding a Z.ai account without a terminal),
+  ZCLAUDE_NO_USAGE, ZCLAUDE_NO_SESSIONS, ZCLAUDE_NO_BANNER, ZCLAUDE_NO_UPDATE_CHECK,
+  ZCLAUDE_NO_KEYCHAIN, ZCLAUDE_NO_NATIVE_CALLBACK, ZCLAUDE_LOGIN_TIMEOUT, ZCLAUDE_EXEC_DEPTH,
+  ZCLAUDE_LOG_LEVEL, ZCLAUDE_LOG_CATEGORIES, ZCLAUDE_LOG, ZCLAUDE_LOG_DIR, ZCLAUDE_LOG_KEEP.
+`,
+});
+
+/** A group or command word, read as the topic it belongs to. */
+const TOPIC_OF = Object.freeze({
+  use: "switch",
+  pin: "switch",
+  sessions: "usage",
+  launch: "start",
+});
+
+/** The help for a topic or command word, or the overview. */
+export function helpText(topic) {
+  const key = TOPIC_OF[topic] ?? topic;
+  return Object.hasOwn(TOPICS, key) ? TOPICS[key] : OVERVIEW;
+}
+
+/** Every page, for the check that each flag the parser knows is explained somewhere. */
+export const ALL_HELP = [OVERVIEW, ...Object.values(TOPICS)].join("\n");

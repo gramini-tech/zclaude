@@ -129,7 +129,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
     try {
       const addLog = join(home.dir, "add-glm.log");
       const added = await runInPty({
-        args: ["add", "glm", "--provider", "zai", "--share", "none", "--api-key"],
+        args: ["account", "add", "glm", "--provider", "zai", "--share", "none", "--api-key"],
         env: zaiEnv,
         keys: [[1500, `${key}\r`]],
         log: addLog,
@@ -166,7 +166,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
   it("profile add walks the wizard and registers the profile", async () => {
     const log = join(home.dir, "profile-add.log");
     const code = await runInPty({
-      args: ["profile", "add"],
+      args: ["account", "add"],
       env,
       keys: [
         [1500, "work\r"], // name
@@ -232,7 +232,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
   it("Ctrl-C part way through the wizard creates nothing", async () => {
     const log = join(home.dir, "profile-cancel.log");
     const code = await runInPty({
-      args: ["profile", "add"],
+      args: ["account", "add"],
       env,
       keys: [
         [1500, "abandoned\r"], // name
@@ -249,7 +249,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
   it("Ctrl-C at the remove confirmation keeps the profile", async () => {
     const log = join(home.dir, "profile-remove.log");
     const code = await runInPty({
-      args: ["profile", "remove", "work"],
+      args: ["account", "remove", "work"],
       env,
       keys: [[1500, String.fromCodePoint(3)]],
       log,
@@ -292,7 +292,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
       };
       const quitLog = join(home.dir, "conflict-quit.log");
       const quit = await runInPty({
-        args: ["--profile", "glm", "--", "--conflict"],
+        args: ["--account", "glm", "--", "--conflict"],
         env: conflictEnv,
         keys: [[2500, "\r"]], // the default: quit and edit the file
         log: quitLog,
@@ -310,7 +310,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
 
       const launchLog = join(home.dir, "conflict-launch.log");
       const launched = await runInPty({
-        args: ["--profile", "glm", "--", "--anyway"],
+        args: ["--account", "glm", "--", "--anyway"],
         env: conflictEnv,
         keys: [[2500, `${down}\r`]], // launch anyway
         log: launchLog,

@@ -73,7 +73,7 @@ async function oauthLogin({ options, env, config, interactive, profile }) {
   if (check.status === "rejected") {
     throw authError(
       `Z.ai issued a key, but the coding-plan API rejected it (${httpDetail(check)}).`,
-      "Make sure a GLM Coding Plan subscription is active on this account at https://z.ai, then run `zclaude profile login` again.",
+      "Make sure a GLM Coding Plan subscription is active on this account at https://z.ai, then run `zclaude account login` again.",
     );
   }
   warnOnCheck(check, { fresh: true });
@@ -150,7 +150,7 @@ export function zaiSignIn({ env, options, profile, interactive }) {
   if (!interactive) {
     throw usageError(
       "Signing in to Z.ai needs a terminal, or a key in ZAI_API_KEY.",
-      `Example: ZAI_API_KEY=... zclaude profile login ${profile}`,
+      `Example: ZAI_API_KEY=... zclaude account login ${profile}`,
     );
   }
   return options.apiKey ? manualKeyLogin(context) : loginWithRetries(context);
@@ -189,7 +189,7 @@ export async function resolveZaiKey({ options, env, interactive, profile }) {
     if (!interactive)
       throw authError(
         `Profile "${profile}" has no Z.ai key stored.`,
-        `Run \`zclaude profile login ${profile}\` first.`,
+        `Run \`zclaude account login ${profile}\` first.`,
       );
     info(`"${profile}" has no Z.ai key yet. Signing in.`);
     return loginWithRetries(loginContext);
@@ -207,7 +207,7 @@ export async function resolveZaiKey({ options, env, interactive, profile }) {
     warn(`The stored Z.ai key for "${profile}" was rejected (${httpDetail(check)}).`);
     await deleteCredential({ env, profile });
     if (!interactive)
-      throw authError(`The Z.ai key for "${profile}" was rejected.`, `Run \`zclaude profile login ${profile}\`.`);
+      throw authError(`The Z.ai key for "${profile}" was rejected.`, `Run \`zclaude account login ${profile}\`.`);
     return loginWithRetries(loginContext);
   }
   if (check.status === "throttled")

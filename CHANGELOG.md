@@ -1,5 +1,140 @@
 # Changelog
 
+## 0.4.0
+
+**Switch accounts for the whole machine, and carry a session on to the next account.**
+`zclaude use <account>` picks the account every new Claude Code session starts on: plain `claude` in
+any terminal, every panel and tab in every editor window, and claudes that other claudes start.
+`zclaude pin <account>` gives one folder an account of its own. Nothing moves a login to do it; each
+new claude process is started in the chosen profile's directory, so 0.3.0's rule holds: one login, one
+store, one refresher.
+
+How it reaches every claude: `zclaude use --install` writes two shims into `~/.zclaude/bin`. `claude`
+goes first on PATH (a marked line in `~/.zshrc` and `~/.bashrc`); `claude-vscode-wrapper` becomes
+Claude Code's `claudeCode.claudeProcessWrapper` user setting, which the same command writes into
+every installed editor's user settings (edited in place with `jsonc-parser`, comments kept; one new
+dependency). Claude Code reads it for every session it starts, so no editor needs a reload. Both
+hand over to `zclaude exec`, which takes an inherited `CLAUDE_CONFIG_DIR` as it is (a pinned shell, or
+a claude started by another), else the folder's pin, else the active account, and starts the real
+claude on it. `auto` as the active account puts each new session on whichever Anthropic profile has
+the most room.
+
+To carry a session on: switch, then `claude -c` (or the session list). In an editor, the extension
+offers to restart the open sessions after a switch; Claude Code's `continueAfterReload` picks each one
+up where it was, on the new account.
+
+### Editor sessions move with no reload
+
+The wrapper relays each panel's claude and knows, from the type at the start of each line, when a turn
+has ended. After a `zclaude use` or `pin` that changes a session's account, it waits for the turn
+boundary and a quiet moment, then closes claude's input: claude ends cleanly, as Claude Code's own
+restart after a sign-in does, and the panel's next message resumes the session through the wrapper on
+the new account. A turn in progress is never cut. No window reload, no extension-host restart.
+
+### Numbers follow the account, not the slot
+
+The default login can be signed in to another account by anything on the machine, and 0.3 filed usage
+by profile name, so a re-signed default login showed the old account's numbers. Usage readings,
+router header readings and running sessions are now filed under the account's identity (account and
+organisation uuids, `accountKey` in `credentials/identity.js`), read when each is recorded; profile
+names and `claude` are views. The usage cache moves to version 2 (`accounts` instead of `profiles`); a
+version-1 file is dropped, being a cache. Two names on one account share one lookup and say so,
+the default login included. `zclaude list` and the VS Code hover say when the default login changed
+outside zclaude and what it held before. `zclaude sessions --json` adds `byAccount`.
+
+### One router for the machine, sticky or balanced, with your own models as alternates
+
+- **One global router**, a LaunchAgent or systemd user service started by `zclaude router on` and kept
+  running by the OS. Every session started through zclaude uses it: `zclaude <profile>`, a plain
+  `claude` through the shim, every editor panel through the wrapper. A router that is not answering
+  leaves a launch unrouted instead of starting a private one; `router serve` exits cleanly once
+  routing is off and nothing has been served for ten minutes. The per-session routers are gone.
+- **Sticky** (default): each session's Anthropic requests go out with its own login, passed through
+  untouched; zclaude reads no Anthropic credential. Sessions are admitted by `x-zclaude-token` and
+  name their profile in `x-zclaude-profile`, both through `ANTHROPIC_CUSTOM_HEADERS` (merged with any
+  the user set), instead of an `ANTHROPIC_AUTH_TOKEN` that replaced the login. **Balanced**
+  (`--balanced`): the main agent spread across all accounts by the existing room ranking.
+- **Alternates** for sonnet- and haiku-class work: your own endpoints (`zclaude router endpoint add`,
+  any Anthropic-Messages server such as vLLM; the add measures model, context window and tool-call
+  support), then each Z.ai profile's GLM (latest, latest:fast for haiku), then Anthropic. An endpoint
+  is offered only requests that fit (tools, context); health is checked at most every 30 s with a
+  2.5 s budget; a refusal moves the request on in the same request.
+- **Cache affinity, fixed.** 0.3.1 read conversation bindings but never wrote one, so a balanced
+  session moved between accounts freely and threw its prompt cache away. Conversations now bind to
+  whoever answered (account, endpoint or GLM model) for as long as their cache lives (1 h when the
+  request asks for the one-hour cache, 5 min otherwise, renewed on each answer), and the bindings
+  survive a router restart. The Z.ai profile list moved off the request path into the 30 s snapshot.
+- **One log**: every router appends to `~/.zclaude/router/ledger.jsonl` (rotated at 2 MB);
+  `zclaude router log --summary` adds it up by class, account and model.
+- **The VS Code item** shows the router's state and turns it on (sticky or balanced, after a consent
+  dialog with the CLI's own wording) or off. Toggling reaches open sessions at their next turn
+  boundary, through the hand-over, with no reload.
+- Router table version 2: a version-1 table keeps its targets and takes the new default routes.
+  `--session-only` and `--machine-wide` are gone with the mode they described. `zclaude trial`, built
+  earlier in this release, is replaced by all of the above. `run`, the plist DTD and the systemd check
+  moved from the renewal scheduler into `src/os-service.js`, shared with the router service.
+
+### The command line, by journey
+
+The commands had grown into four overlapping layers (top-level shortcuts, a `profile` group, `self-*`
+words, `vscode`, `renew`, `status`, `log`, `models`). They are now one group per thing a person does,
+and `zclaude help` is an overview by journey with a page each (`zclaude help router`, or `--help`
+after any command), every option explained beside the command that takes it.
+
+| Was                                                                   | Now                                         |
+| --------------------------------------------------------------------- | ------------------------------------------- |
+| `profile add/list/show/login/logout/rename/remove/rebind/shell/env`   | `account ...` (same subcommands)            |
+| `add`, `list`, `remove`, `rename`                                     | `account add/list/remove/rename`            |
+| `profile doctor`                                                      | `account check`                             |
+| `pick`                                                                | `account best`                              |
+| `list --usage`                                                        | `usage`                                     |
+| `use --install` / `--uninstall`                                       | `setup shims` / `setup shims --remove`      |
+| `vscode install` / `uninstall` / `status`                             | `setup editor` / `--remove` / `setup`       |
+| `renew install` / `uninstall` / `status` / `run`                      | `setup renewal` / `--remove` / `setup` / `self renew` (what the schedule runs) |
+| `self-update`, `self-uninstall`, `self-install`                       | `self update`, `self uninstall`, `self install` |
+| `status`, `log`                                                       | `self info`, `self log`                     |
+| `models`                                                              | `router models` (it was the same list twice) |
+| `--profile <name>`                                                    | `--account <name>`                          |
+
+`zclaude self uninstall` now also removes the router service and the claude shims. A renewal
+schedule written by 0.3 runs `renew run`; `zclaude setup renewal` rewrites it.
+
+### The test script runs on every supported Node
+
+`node --test test/` hands Node a directory, which Node 26 accepts and Node 22 and 24 refuse, though the
+package supports Node 20.17 and up. The scripts now name `test/*.test.js`, which the shell expands.
+
+### Defects this fixes
+
+- **A profile entered any way but `zclaude <name>` had none of your settings.** The shared settings
+  reached claude only through `--settings`, which `zclaude profile shell`, `profile env` and the
+  editor never passed, so hooks, permissions, the env block and the status line were silently gone.
+  A profile's `settings.json` is now a managed copy of `~/.claude/settings.json`, refreshed on every
+  start. A change Claude Code makes inside a profile (`/model`, `/permissions`) is folded back into
+  `~/.claude/settings.json` by comparing against the copy zclaude last wrote, so the one file stays
+  the home of your settings. Authentication keys, and for a Z.ai profile its model keys, are neither
+  copied in nor folded back. `--settings` now carries only the router's endpoint and token.
+- **"Use here" could not take effect.** It wrote `CLAUDE_CONFIG_DIR` into the workspace's
+  `claudeCode.environmentVariables`, and current Claude Code declares that setting machine-scoped,
+  which VS Code reads from user settings only. Folder pins replace it; the extension moves an old
+  entry to a pin and removes it.
+- **A resumed session lost what its transcript refers to.** Shared history now also shares
+  `file-history` (rewind checkpoints), `paste-cache` (pasted text), `plans`, `tasks`, `todos` and
+  `session-env`. Shared config also shares `plugins`, so `enabledPlugins` is kept, and `ide`, so a
+  terminal session finds the editor. A profile that already had its own copy has it merged in;
+  anything that would overwrite a different file is kept beside it as `<item>.unmerged-<time>`.
+- **A launch from a shell pinned to one profile treated that profile as the shared setup.**
+  `CLAUDE_CONFIG_DIR` naming a profile is now passed over when finding what profiles borrow from.
+- Z.ai profiles can be chosen in the editor: `exec` puts the key in the process environment, so
+  nothing is written into settings.
+
+### The boundary, restated
+
+zclaude still never writes a credential or `~/.claude.json`. It now writes two things under
+`~/.claude`: your `settings.json`, only with changes you made inside a profile, and the shared
+directories above, only by moving a profile's own entries into them. The contract test names both
+writers.
+
 ## 0.3.1
 
 **The router now says what it risks before it routes an Anthropic account.** It sends your

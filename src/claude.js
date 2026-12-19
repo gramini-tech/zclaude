@@ -7,6 +7,7 @@ import { delimiter, isAbsolute, join, resolve as resolvePath } from "node:path";
 
 import { autoCompactWindowFor, formatModelForClaude } from "./config.js";
 import { canonicalConfigDir } from "./profiles/paths.js";
+import { pathWithoutShims } from "./global.js";
 import { EXIT, noClaudeError, ZclaudeError } from "./errors.js";
 import { log } from "./logger.js";
 import { startToken } from "./sessions/liveness.js";
@@ -19,7 +20,7 @@ const INSTALL_HINT = [
   "If it is installed somewhere unusual, set ZCLAUDE_CLAUDE_BIN=/path/to/claude.",
 ].join("\n");
 
-function isExecutableFile(path) {
+export function isExecutableFile(path) {
   try {
     if (!statSync(path).isFile()) return false;
     accessSync(path, constants.X_OK);
@@ -33,7 +34,10 @@ function candidateNames(platform) {
   return platform === "win32" ? ["claude.cmd", "claude.exe", "claude"] : ["claude"];
 }
 
-/** Absolute path to claude, or null. */
+/**
+ * Absolute path to the real claude, or null. The shim directory is never
+ * searched: a shim found here would start zclaude again rather than claude.
+ */
 export function findClaude({ env = process.env, platform = process.platform, home = homedir() } = {}) {
   const override = typeof env.ZCLAUDE_CLAUDE_BIN === "string" ? env.ZCLAUDE_CLAUDE_BIN.trim() : "";
   if (override) {
@@ -41,7 +45,7 @@ export function findClaude({ env = process.env, platform = process.platform, hom
     return isExecutableFile(path) ? path : null;
   }
   const names = candidateNames(platform);
-  const pathEntries = String(env.PATH ?? env.Path ?? "")
+  const pathEntries = pathWithoutShims(env.PATH ?? env.Path ?? "", env)
     .split(delimiter)
     .filter(Boolean);
   const fallbackDirs = [
@@ -153,11 +157,6 @@ export function exitCodeForSignal(signal) {
 }
 
 /**
- * Run claude with inherited stdio and resolve with its exit code. The parent
- * ignores SIGINT/SIGTERM while the child runs: the terminal delivers those to
- * the whole foreground process group, so claude handles them itself.
- */
-/**
  * Record this child as a running session, and forget it when it ends.
  *
  * Everything here is best-effort and nothing is awaited before the child runs:
@@ -177,12 +176,29 @@ function trackSession(child, session, env) {
 }
 
 /**
+ * Run claude with inherited stdio and resolve with its exit code. The parent
+ * ignores SIGINT/SIGTERM while the child runs: the terminal delivers those to
+ * the whole foreground process group, so claude handles them itself.
+ * `forwardSignals` is for a parent that signals zclaude alone, such as an
+ * editor stopping the process it started: the signal is passed to claude
+ * instead of ignored, or claude would outlive the session it belonged to.
+ *
  * @param {string} bin
  * @param {string[]} args
  * @param {NodeJS.ProcessEnv} env
- * @param {{platform?: string, session?: object, trackerEnv?: NodeJS.ProcessEnv}} [options]
+ * `onSpawn` is called once claude is running, for a caller that must know
+ * whether an error came before claude started or after. `relay` takes claude
+ * with its stdin and stdout piped instead of inherited, for a caller that
+ * stands between claude and whoever started it (handover.js).
+ *
+ * @param {{platform?: string, session?: object, trackerEnv?: NodeJS.ProcessEnv, forwardSignals?: boolean, onSpawn?: () => void, relay?: (child: import("node:child_process").ChildProcess) => void}} [options]
  */
-export function runClaude(bin, args, env, { platform = process.platform, session, trackerEnv } = {}) {
+export function runClaude(
+  bin,
+  args,
+  env,
+  { platform = process.platform, session, trackerEnv, forwardSignals = false, onSpawn, relay } = {},
+) {
   return new Promise((resolve, reject) => {
     const useShell = platform === "win32" && /\.(cmd|bat)$/iu.test(bin);
     const startedAt = Date.now();
@@ -197,18 +213,25 @@ export function runClaude(bin, args, env, { platform = process.platform, session
     });
     let child;
     try {
-      child = spawn(bin, args, { stdio: "inherit", env, shell: useShell, windowsHide: false });
+      /** @type {import("node:child_process").StdioOptions} */
+      const stdio = relay ? ["pipe", "pipe", "inherit"] : "inherit";
+      child = spawn(bin, args, { stdio, env, shell: useShell, windowsHide: false });
+      relay?.(child);
     } catch (error) {
       reject(new ZclaudeError(`Could not start claude: ${error.message}`, { exitCode: EXIT.NO_CLAUDE, cause: error }));
       return;
     }
+    child.once("spawn", () => onSpawn?.());
     const untrack = trackSession(child, session, trackerEnv ?? env);
-    const ignore = () => {};
-    process.on("SIGINT", ignore);
-    process.on("SIGTERM", ignore);
+    const signals = forwardSignals ? ["SIGINT", "SIGTERM", "SIGHUP"] : ["SIGINT", "SIGTERM"];
+    const handler = forwardSignals
+      ? (/** @type {NodeJS.Signals} */ signal) => {
+          if (child.exitCode === null && child.signalCode === null) child.kill(signal);
+        }
+      : () => {};
+    for (const signal of signals) process.on(signal, handler);
     const restore = () => {
-      process.off("SIGINT", ignore);
-      process.off("SIGTERM", ignore);
+      for (const signal of signals) process.off(signal, handler);
       untrack();
     };
     child.on("error", (/** @type {NodeJS.ErrnoException} */ error) => {

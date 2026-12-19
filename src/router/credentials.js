@@ -153,6 +153,10 @@ export function createTokenCache({ env = process.env, security, fetchImpl } = {}
      * @returns {Promise<TokenAnswer>}
      */
     tokenFor(target, { now = Date.now(), signal, force = false } = {}) {
+      // The session's own login travels in the request and is never read
+      // here; an endpoint (a vLLM on the LAN) takes no key.
+      if (target.kind === "session" || target.kind === "endpoint")
+        return Promise.resolve({ state: /** @type {const} */ ("ok"), value: null, expiresAt: Infinity, detail: null });
       const key = keyFor(target);
       const held = cache.get(key);
       if (!force && held && held.until > now) return Promise.resolve(held.answer);

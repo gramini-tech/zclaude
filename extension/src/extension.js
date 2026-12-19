@@ -1,10 +1,12 @@
-// A status bar item that shows each account's usage and picks which account
-// this workspace's Claude Code uses.
+// A status bar item that shows each account's usage and switches the account
+// Claude Code sessions start on, on the whole machine or for one folder.
 //
-// Everything it knows comes from `zclaude ... --json`. The one thing it writes
-// is Claude Code's own `claudeCode.environmentVariables` setting, which is the
-// supported way to run one workspace on another login: a profile is its own
-// CLAUDE_CONFIG_DIR, and the default login is never touched.
+// Everything it knows comes from `zclaude ... --json`, and every choice is made
+// by zclaude (`use`, `pin`). How a session started in the editor reaches the
+// account zclaude chose is Claude Code's `claudeCode.claudeProcessWrapper`
+// user setting, which `zclaude setup shims` writes (its one writer), and
+// which Claude Code reads for every session it starts, so nothing here needs
+// a reload. No login is ever touched, and nothing names a profile in settings.
 
 "use strict";
 
@@ -14,17 +16,17 @@ const { findBinary, run, runJson, version } = require("./cli.js");
 const {
   ACTIONS,
   DEFAULT_LOGIN,
+  busyByName,
   configDirOf,
   hoverPanel,
   isSupported,
   outdatedText,
-  pinnedProfile,
+  profileForDir,
   profilesOf,
   quickPickItems,
+  selection,
   statusBarText,
-  withConfigDir,
   withoutConfigDir,
-  zaiRefusal,
 } = require("./items.js");
 
 let item;
@@ -33,6 +35,7 @@ let found = null;
 let output;
 
 const ENV_SETTING = "environmentVariables";
+const WRAPPER_SETTING = "claudeProcessWrapper";
 
 function settings() {
   return vscode.workspace.getConfiguration("zclaude");
@@ -60,9 +63,9 @@ async function zclaudeVersion() {
 async function reportTooOld(installed) {
   const choice = await vscode.window.showWarningMessage(outdatedText(installed), "Update zclaude");
   if (choice !== "Update zclaude") return;
-  const terminal = vscode.window.createTerminal("zclaude self-update");
+  const terminal = vscode.window.createTerminal("zclaude self update");
   terminal.show();
-  terminal.sendText(`${binary} self-update`);
+  terminal.sendText(`${binary} self update`);
 }
 
 /** The default login, then every profile; with usage when asked and allowed. */
@@ -70,54 +73,47 @@ async function readEntries({ usage = false, force = false } = {}) {
   if (!binary) return { entries: [], error: "zclaude was not found" };
   const withUsage = usage && settings().get("showUsage", true);
   const { data, error } = await runJson(binary, [
-    "list",
+    "api",
+    "accounts",
     ...(withUsage ? ["--usage"] : []),
     ...(force ? ["--force"] : []),
   ]);
   return Array.isArray(data) ? { entries: data, error: null } : { entries: [], error };
 }
 
-/** Which accounts already have something running, counted by profile. */
+/** `zclaude router status --json`: on or off, the mode, the alternates and the consent text. */
+async function readRouter() {
+  if (!binary) return null;
+  const { data } = await runJson(binary, ["api", "router"]);
+  return data && typeof data === "object" ? data : null;
+}
+
+/** What is running, counted by account and by the profile each was started on. */
 async function readBusy() {
   if (!binary) return {};
-  const { data } = await runJson(binary, ["sessions"]);
-  return Array.isArray(data?.byProfile) ? Object.fromEntries(data.byProfile) : {};
+  const { data } = await runJson(binary, ["api", "sessions"]);
+  return data && typeof data === "object" ? data : {};
 }
 
 /** Which profile Auto would launch, and why. */
 async function readPick() {
   if (!binary) return { pick: null, error: "zclaude was not found" };
-  const { data, error } = await runJson(binary, ["pick"]);
+  const { data, error } = await runJson(binary, ["api", "best"]);
   return { pick: data?.profile ? data : null, error };
 }
 
-/**
- * Where this workspace's setting lives. Workspace scope needs a folder or a
- * workspace file open; without one the only place left is the user's settings,
- * which every window shares, and the person is told.
- */
-function scope() {
+/** The folder a Claude Code session in this window starts in, or null. */
+function folder() {
   const folders = vscode.workspace.workspaceFolders;
-  const workspace = Array.isArray(folders) && folders.length > 0;
-  return {
-    target: workspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global,
-    workspace,
-  };
+  return Array.isArray(folders) && folders.length > 0 ? folders[0].uri.fsPath : null;
 }
 
-/** The `claudeCode.environmentVariables` array at the scope this extension writes to. */
-function readVariables() {
-  const inspected = vscode.workspace.getConfiguration("claudeCode").inspect(ENV_SETTING);
-  const { workspace } = scope();
-  const value = workspace ? inspected?.workspaceValue : inspected?.globalValue;
-  return Array.isArray(value) ? value : [];
-}
-
-/** What this workspace is pinned to, as the status bar and hover need it. */
-function readPinned(entries) {
-  const variables = readVariables();
-  const pinned = pinnedProfile(variables, entries);
-  return { pinned, pinnedDir: pinned ? null : configDirOf(variables) };
+/** `zclaude use --json`: the active account, the pins and the shims. */
+async function readAccounts() {
+  if (!binary) return null;
+  const { data, error } = await runJson(binary, ["api", "state"]);
+  if (error) log(`zclaude use: ${error}`);
+  return data && typeof data === "object" ? data : null;
 }
 
 /** A hover that may carry theme icons and command links, which a plain one may not. */
@@ -159,11 +155,18 @@ async function refreshStatusBar({ force = false } = {}) {
     }
     // All of it is cached by zclaude for a minute, which is why this can run
     // on every window focus without becoming a network call each time.
-    const [{ entries, error }, busy] = await Promise.all([readEntries({ usage: true, force }), readBusy()]);
-    if (error) log(`zclaude list: ${error}`);
-    const where = readPinned(entries);
-    item.text = entries.length > 0 ? statusBarText({ entries, ...where, version: installed }) : "zc $(warning)";
-    item.tooltip = panel(hoverPanel({ entries, ...where, busy, version: installed, error }));
+    const [{ entries, error }, sessions, read, router] = await Promise.all([
+      readEntries({ usage: true, force }),
+      readBusy(),
+      readAccounts(),
+      readRouter(),
+    ]);
+    if (error) log(`zclaude account list: ${error}`);
+    const busy = busyByName(entries, sessions);
+    const accounts = read ? await settle(read, entries) : null;
+    const chosen = accounts ? selection(accounts, folder()) : null;
+    item.text = entries.length > 0 ? statusBarText({ entries, chosen, version: installed }) : "zc $(warning)";
+    item.tooltip = panel(hoverPanel({ entries, chosen, busy, version: installed, error, router }));
   } catch (error) {
     log(`could not read the accounts: ${error.message}`);
     item.text = "zc $(warning)";
@@ -194,12 +197,23 @@ async function pick() {
     await reportTooOld(installed);
     return;
   }
-  const [{ entries }, { pick: auto }, busy] = await Promise.all([readEntries({ usage: true }), readPick(), readBusy()]);
-  const { pinned } = readPinned(entries);
-  const chosen = await vscode.window.showQuickPick(quickPickItems({ entries, pinned, auto, busy }), {
-    title: "Claude Code account for this workspace",
-    placeHolder: "Hover the zc item in the status bar for usage",
-  });
+  const [{ entries }, { pick: auto }, sessions, accounts, router] = await Promise.all([
+    readEntries({ usage: true }),
+    readPick(),
+    readBusy(),
+    readAccounts(),
+    readRouter(),
+  ]);
+  const here = folder();
+  const busy = busyByName(entries, sessions);
+  const current = accounts ? selection(accounts, here) : null;
+  const chosen = await vscode.window.showQuickPick(
+    quickPickItems({ entries, chosen: current, folder: here, auto, busy, router }),
+    {
+      title: "The account Claude Code sessions start on",
+      placeHolder: "Hover the zc item in the status bar for usage",
+    },
+  );
   if (!chosen) return;
   await act(chosen, { entries });
 }
@@ -207,12 +221,24 @@ async function pick() {
 /** What a chosen row does. */
 async function act(chosen, { entries }) {
   switch (chosen.action) {
-    case ACTIONS.auto: {
-      await useAuto(entries);
+    case ACTIONS.routerSticky: {
+      await routerOn("sticky");
       return;
     }
-    case ACTIONS.useDefault: {
-      await useDefault();
+    case ACTIONS.routerBalanced: {
+      await routerOn("balanced");
+      return;
+    }
+    case ACTIONS.routerOff: {
+      await routerOff();
+      return;
+    }
+    case ACTIONS.pin: {
+      await pinHere();
+      return;
+    }
+    case ACTIONS.unpin: {
+      await unpin();
       return;
     }
     case ACTIONS.refresh: {
@@ -233,78 +259,155 @@ async function act(chosen, { entries }) {
         signInNamed(chosen.name);
         return;
       }
-      await useHere(chosen.name, entries);
+      await use(chosen.name);
     }
   }
 }
 
-/**
- * Use whichever account has the most room.
- *
- * The question the Auto row answers in the terminal, asked the same way:
- * zclaude ranks the accounts and this pins the workspace to the winner.
- */
-async function useAuto(entries) {
-  const { pick: picked, error } = await readPick();
-  if (!picked) {
-    tell(error ? `Auto could not choose an account: ${error}` : "No account has room right now.");
-    return;
-  }
-  if (picked.profile === DEFAULT_LOGIN) {
-    await useDefault();
-    return;
-  }
-  await useHere(picked.profile, entries);
+/** Run one zclaude command that changes something, and say so when it fails. */
+async function change(args, what) {
+  if (!locate()) return false;
+  const result = await run(binary, args);
+  if (result.ok) return true;
+  log(result.stderr || result.stdout);
+  tell(`Could not ${what}. See the zclaude output.`, "error");
+  return false;
 }
 
-/** Write the setting back and say where it went. Returns false when VS Code refused. */
-async function writeVariables(next) {
-  const { target } = scope();
-  try {
-    await vscode.workspace.getConfiguration("claudeCode").update(ENV_SETTING, next ?? undefined, target);
-    return true;
-  } catch (error) {
-    log(`could not write claudeCode.${ENV_SETTING}: ${error.message}`);
-    tell(`Could not change claudeCode.${ENV_SETTING}: ${error.message}`, "error");
-    return false;
-  }
-}
-
-/** The `use here` link, and the list's pick: pin this workspace to a profile. */
-async function useHere(name, knownEntries) {
+/** The machine's account, for every new session in every window and terminal. */
+async function use(name) {
   if (!name) {
     await pick();
     return;
   }
-  if (!locate()) return;
-  const entries = knownEntries ?? (await readEntries()).entries;
-  const profile = profilesOf(entries).find((entry) => entry.name === name);
-  if (!profile) {
-    tell(`zclaude has no profile named "${name}".`, "error");
-    return;
-  }
-  if (profile.provider === "zai") {
-    tell(zaiRefusal(name));
-    return;
-  }
-  if (!profile.dir) {
-    tell(`zclaude did not say where "${name}" lives, so it cannot be used here.`, "error");
-    return;
-  }
-  if (!(await writeVariables(withConfigDir(readVariables(), profile.dir)))) return;
+  if (!(await change(["api", "use", name], `switch to ${name}`))) return;
   await refreshStatusBar();
-  const alone = scope().workspace ? "" : " No folder is open, so this is set for every window.";
-  tell(`This workspace's Claude Code now uses ${name}. Open a new Claude Code tab for it to take effect.${alone}`);
+  await offerRestart(`New Claude Code sessions start on ${name}.`);
 }
 
-/** Put the workspace back on the default login: drop CLAUDE_CONFIG_DIR and nothing else. */
-async function useDefault() {
-  if (!locate() || !(await writeVariables(withoutConfigDir(readVariables())))) return;
-  await refreshStatusBar();
-  const alone = scope().workspace ? "" : " No folder is open, so this is set for every window.";
-  tell(
-    `This workspace's Claude Code now uses your default login. Open a new Claude Code tab for it to take effect.${alone}`,
+/**
+ * Turn the router on in a mode, after showing what it risks and getting a yes:
+ * the CLI's own prompt has no terminal here, so the consent is asked for in a
+ * modal with the CLI's own words, then passed on as --yes.
+ */
+async function routerOn(mode) {
+  if (!locate()) return;
+  const router = await readRouter();
+  const risk = router?.risk?.[mode] ?? [];
+  const answer = await vscode.window.showWarningMessage(
+    `Turn the zclaude router on, ${mode}?`,
+    { modal: true, detail: risk.join("\n\n") },
+    "Turn it on",
   );
+  if (answer !== "Turn it on") return;
+  const args = ["api", "router-on", ...(mode === "balanced" ? ["--balanced"] : [])];
+  if (!(await change(args, "turn the router on"))) return;
+  await refreshStatusBar();
+  tell(`The router is on, ${mode}. Open Claude Code sessions move onto it at their next turn boundary.`);
+}
+
+async function routerOff() {
+  if (!(await change(["api", "router-off"], "turn the router off"))) return;
+  await refreshStatusBar();
+  tell("The router is off. Open Claude Code sessions go straight to Anthropic from their next turn boundary.");
+}
+
+/** Pin the open folder to an account, asked for when not given. */
+async function pinHere(name) {
+  const here = folder();
+  if (!here) {
+    tell("Open a folder first: a pin belongs to a folder.");
+    return;
+  }
+  let chosen = name;
+  if (!chosen) {
+    const { entries } = await readEntries();
+    chosen = await vscode.window.showQuickPick(
+      entries.map((entry) => (entry.name === DEFAULT_LOGIN ? DEFAULT_LOGIN : entry.name)),
+      { placeHolder: `Pin ${here} to which account?` },
+    );
+    if (!chosen) return;
+  }
+  if (!(await change(["api", "pin", chosen, "--dir", here], `pin this folder to ${chosen}`))) return;
+  await refreshStatusBar();
+  await offerRestart(`Claude Code sessions in this folder start on ${chosen}.`);
+}
+
+async function unpin() {
+  const here = folder();
+  if (!here || !(await change(["api", "unpin", "--dir", here], "unpin this folder"))) return;
+  await refreshStatusBar();
+  await offerRestart("This folder follows the machine's account again.");
+}
+
+/**
+ * Sessions already open keep the account they started on until their process
+ * restarts. Restarting the extension host restarts them, and Claude Code's
+ * `continueAfterReload` carries each one on from where it was, now on the new
+ * account, with its transcript shared between profiles that share history.
+ */
+async function offerRestart(message) {
+  const choice = await vscode.window.showInformationMessage(
+    `${message} Open sessions keep their account until they restart.`,
+    "Restart sessions now",
+  );
+  if (choice === "Restart sessions now") await vscode.commands.executeCommand("workbench.action.restartExtensionHost");
+}
+
+async function installShims() {
+  if (!(await change(["api", "shims"], "install the claude shims"))) return;
+  await refreshStatusBar();
+  await offerRestart("Claude Code sessions in this editor now follow `zclaude use`.");
+}
+
+/**
+ * zclaude 0.3 pinned a workspace by writing CLAUDE_CONFIG_DIR into
+ * `claudeCode.environmentVariables`. Claude Code honours that setting only in
+ * user settings, and a config directory there would also outrank every choice
+ * zclaude makes now. So a workspace entry becomes a folder pin, a user entry
+ * becomes the active account, and the entry goes. A directory zclaude does not
+ * know is someone else's and stays.
+ */
+async function migrateVariables(accounts, entries) {
+  let moved = false;
+  const config = vscode.workspace.getConfiguration("claudeCode");
+  const inspected = config.inspect(ENV_SETTING);
+  const here = folder();
+  const scopes = [
+    { value: inspected?.workspaceValue, target: vscode.ConfigurationTarget.Workspace, local: true },
+    { value: inspected?.globalValue, target: vscode.ConfigurationTarget.Global, local: false },
+  ];
+  for (const { value, target, local } of scopes) {
+    const name = profileForDir(configDirOf(value), entries);
+    if (!name) continue;
+    if (local) {
+      if (!here || !(await change(["api", "pin", name, "--dir", here], `move this workspace's pin to ${name}`)))
+        continue;
+    } else if (
+      accounts.active === DEFAULT_LOGIN &&
+      !(await change(["api", "use", name], `make ${name} the active account`))
+    ) {
+      continue;
+    }
+    await config.update(ENV_SETTING, withoutConfigDir(value) ?? undefined, target);
+    log(`moved CLAUDE_CONFIG_DIR for ${name} out of claudeCode.${ENV_SETTING}.`);
+    moved = true;
+  }
+  return moved;
+}
+
+/**
+ * Move a 0.3 pin out of the editor's settings, once per refresh. Returns the
+ * accounts to show: read again when a migration moved a pin or the active
+ * account, so the bar never shows the state before it.
+ */
+async function settle(accounts, entries) {
+  try {
+    if (await migrateVariables(accounts, entries)) return (await readAccounts()) ?? accounts;
+  } catch (error) {
+    log(`could not update Claude Code's settings: ${error.message}`);
+  }
+  return accounts;
 }
 
 /**
@@ -318,15 +421,15 @@ function signInNamed(name) {
   if (!locate()) return;
   const terminal = vscode.window.createTerminal(`zclaude sign in: ${name}`);
   terminal.show();
-  terminal.sendText(`${binary} profile login ${name}`);
+  terminal.sendText(`${binary} account login ${name}`);
 }
 
 /** Signing in needs a browser and a terminal, so this opens one. */
 function addProfile() {
   if (!locate()) return;
-  const terminal = vscode.window.createTerminal("zclaude add");
+  const terminal = vscode.window.createTerminal("zclaude account add");
   terminal.show();
-  terminal.sendText(`${binary} add`);
+  terminal.sendText(`${binary} account add`);
 }
 
 async function removeProfile(entries) {
@@ -343,15 +446,12 @@ async function removeProfile(entries) {
     "Remove",
   );
   if (confirm !== "Remove") return;
-  const result = await run(binary, ["remove", name, "--yes"]);
+  const result = await run(binary, ["api", "remove", name]);
   if (!result.ok) {
     log(result.stderr || result.stdout);
     tell(`Could not remove "${name}". See the zclaude output.`, "error");
     return;
   }
-  // A workspace left pointing at a deleted directory would start Claude Code
-  // on an empty login.
-  if (readPinned(entries).pinned === name) await writeVariables(withoutConfigDir(readVariables()));
   await refreshStatusBar();
 }
 
@@ -374,7 +474,7 @@ function activate(context) {
   item.command = "zclaude.pick";
   item.name = "zclaude account";
   item.text = "zc";
-  item.tooltip = "zclaude: click to choose the Claude Code account for this workspace";
+  item.tooltip = "zclaude: click to choose the account Claude Code sessions start on";
   // Visible before anything is asked of the disk or of zclaude. Nothing below
   // this line is allowed to decide whether the item exists.
   item.show();
@@ -382,13 +482,30 @@ function activate(context) {
     item,
     vscode.commands.registerCommand("zclaude.pick", () => pick()),
     vscode.commands.registerCommand("zclaude.refresh", () => refreshStatusBar({ force: true })),
-    vscode.commands.registerCommand("zclaude.useHere", (name) => useHere(name)),
-    vscode.commands.registerCommand("zclaude.useDefault", () => useDefault()),
+    vscode.commands.registerCommand("zclaude.use", (name) => use(name)),
+    vscode.commands.registerCommand("zclaude.pinHere", (name) => pinHere(name)),
+    vscode.commands.registerCommand("zclaude.unpin", () => unpin()),
+    vscode.commands.registerCommand("zclaude.install", () => installShims()),
+    vscode.commands.registerCommand("zclaude.routerOn", async () => {
+      const mode = await vscode.window.showQuickPick(
+        [
+          { label: "sticky", description: "each session on its own account; subagents on your alternates" },
+          { label: "balanced", description: "the main agent spread across your accounts by the room each has" },
+        ],
+        { placeHolder: "How should the router treat your Anthropic accounts?" },
+      );
+      if (mode) await routerOn(mode.label);
+    }),
+    vscode.commands.registerCommand("zclaude.routerOff", () => routerOff()),
     vscode.commands.registerCommand("zclaude.signIn", (name) => signInNamed(name)),
     vscode.commands.registerCommand("zclaude.add", () => addProfile()),
     vscode.commands.registerCommand("zclaude.remove", async () => removeProfile((await readEntries()).entries)),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration(`claudeCode.${ENV_SETTING}`)) refreshStatusBar().catch(() => {});
+      if (
+        event.affectsConfiguration(`claudeCode.${ENV_SETTING}`) ||
+        event.affectsConfiguration(`claudeCode.${WRAPPER_SETTING}`)
+      )
+        refreshStatusBar().catch(() => {});
     }),
     vscode.window.onDidChangeWindowState((state) => {
       if (state.focused) refreshStatusBar().catch(() => {});

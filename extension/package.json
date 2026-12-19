@@ -6,7 +6,7 @@
     "name": "Gramini Labs",
     "url": "https://gramini.com"
   },
-  "version": "0.7.0",
+  "version": "0.9.0",
   "publisher": "gramini-labs",
   "license": "MIT",
   "repository": {
@@ -33,19 +33,27 @@
     "commands": [
       {
         "command": "zclaude.pick",
-        "title": "zclaude: Choose the Claude Code account for this workspace"
+        "title": "zclaude: Choose the account Claude Code sessions start on"
+      },
+      {
+        "command": "zclaude.use",
+        "title": "zclaude: Start new Claude Code sessions on an account (whole machine)"
+      },
+      {
+        "command": "zclaude.pinHere",
+        "title": "zclaude: Pin this folder to an account"
+      },
+      {
+        "command": "zclaude.unpin",
+        "title": "zclaude: Unpin this folder"
+      },
+      {
+        "command": "zclaude.install",
+        "title": "zclaude: Make Claude Code in this editor follow zclaude"
       },
       {
         "command": "zclaude.refresh",
         "title": "zclaude: Refresh usage"
-      },
-      {
-        "command": "zclaude.useHere",
-        "title": "zclaude: Use a named profile in this workspace"
-      },
-      {
-        "command": "zclaude.useDefault",
-        "title": "zclaude: Use the default login in this workspace"
       },
       {
         "command": "zclaude.signIn",
@@ -58,6 +66,14 @@
       {
         "command": "zclaude.remove",
         "title": "zclaude: Remove a profile"
+      },
+      {
+        "command": "zclaude.routerOn",
+        "title": "zclaude: Turn the multi-provider router on"
+      },
+      {
+        "command": "zclaude.routerOff",
+        "title": "zclaude: Turn the multi-provider router off"
       }
     ],
     "configuration": {

@@ -4,14 +4,17 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 
 import { describeShare, parseShare } from "../src/profile-commands.js";
 import { createProfile, defaultConfigDir, deleteProfile, prepareLaunch } from "../src/profiles/launch.js";
 import { getRegistered } from "../src/profiles/registry.js";
+import { HISTORY_DIRS, SHARED_DIRS } from "../src/profiles/share.js";
 import { tempHome } from "./helpers.js";
+
+const byName = (a, b) => a.localeCompare(b);
 
 /** Every file under a directory, with a hash, so a test can prove nothing moved. */
 async function snapshot(dir) {
@@ -53,9 +56,19 @@ describe("profile lifecycle", () => {
     const { home, env, claudeDir } = await setup();
     try {
       const before = await snapshot(claudeDir);
+      const dirsBefore = new Set(await readdir(claudeDir));
       const { record } = await createProfile({ name: "work", provider: "anthropic", env, platform: "linux" });
       assert.equal(record.dir, join(env.ZCLAUDE_HOME, "profiles", "work", "home"));
-      assert.deepEqual(await snapshot(claudeDir), before, "creating a profile writes nothing into ~/.claude");
+      // The contract: no file of the default installation is written (so never
+      // .claude.json, settings.json or a credential), and the only thing added
+      // is the empty shared directories the profile now links to.
+      assert.deepEqual(await snapshot(claudeDir), before, "creating a profile writes no file into ~/.claude");
+      const added = (await readdir(claudeDir)).filter((name) => !dirsBefore.has(name)).toSorted(byName);
+      assert.deepEqual(
+        added,
+        [...SHARED_DIRS, ...HISTORY_DIRS].filter((name) => !dirsBefore.has(name)).toSorted(byName),
+      );
+      for (const name of added) assert.equal((await stat(join(claudeDir, name))).isDirectory(), true);
 
       const seeded = JSON.parse(await readFile(join(record.dir, ".claude.json"), "utf8"));
       assert.equal(seeded.theme, "dark");
@@ -91,17 +104,109 @@ describe("profile lifecycle", () => {
     }
   });
 
-  it("passes filtered settings to claude and keeps a Z.ai profile's models", async () => {
+  it("gives a Z.ai profile the shared settings without its model keys, and passes no --settings", async () => {
     const { home, env } = await setup();
     try {
       const { record } = await createProfile({ name: "glm", provider: "zai", env, platform: "linux" });
       const prepared = await prepareLaunch(record, env);
-      assert.deepEqual(prepared.claudeArgs[0], "--settings");
-      const shared = JSON.parse(await readFile(prepared.claudeArgs[1], "utf8"));
+      assert.deepEqual(prepared.claudeArgs, [], "nothing to inject means nothing on the command line");
+      const shared = JSON.parse(await readFile(join(record.dir, "settings.json"), "utf8"));
       assert.equal(shared.theme, "x");
       assert.equal(shared.env, undefined, "ANTHROPIC_MODEL would override the GLM models zclaude selects");
-      assert.ok(prepared.removedSettings.includes("ANTHROPIC_MODEL"));
+      assert.equal((await lstat(join(record.dir, "settings.json"))).isSymbolicLink(), false);
+      const base = await readFile(join(dirname(record.dir), "settings.base.json"), "utf8");
+      assert.deepEqual(JSON.parse(base), shared);
       assert.deepEqual(prepared.detached, []);
+      assert.deepEqual([prepared.folded, prepared.preserved, prepared.settingsError], [[], null, null]);
+      assert.equal("removedSettings" in prepared, false);
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("passes --settings only for the router's injected values, in a content-named file", async () => {
+    const { home, env } = await setup();
+    try {
+      const { record } = await createProfile({ name: "work", provider: "anthropic", env, platform: "linux" });
+      const inject = { ANTHROPIC_BASE_URL: "http://127.0.0.1:1", ANTHROPIC_AUTH_TOKEN: "zcr_t" };
+      const prepared = await prepareLaunch(record, env, { inject });
+      assert.equal(prepared.claudeArgs[0], "--settings");
+      assert.match(prepared.claudeArgs[1], /session-settings-[\da-f]{12}\.json$/u);
+      assert.deepEqual(JSON.parse(await readFile(prepared.claudeArgs[1], "utf8")), { env: inject });
+      const profileSettings = JSON.parse(await readFile(join(record.dir, "settings.json"), "utf8"));
+      assert.deepEqual(
+        profileSettings.env,
+        { ANTHROPIC_MODEL: "opus" },
+        "the injected values never enter the managed copy",
+      );
+      assert.deepEqual((await prepareLaunch(record, env, { inject: {} })).claudeArgs, []);
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("an Anthropic profile keeps the model preferences, and a launch folds an in-profile edit back", async () => {
+    const { home, env, claudeDir } = await setup();
+    try {
+      const { record } = await createProfile({ name: "work", provider: "anthropic", env, platform: "linux" });
+      await prepareLaunch(record, env);
+      const own = join(record.dir, "settings.json");
+      assert.equal(JSON.parse(await readFile(own, "utf8")).env.ANTHROPIC_MODEL, "opus");
+
+      // What Claude Code does for /model: it rewrites the file in the profile.
+      const edited = JSON.parse(await readFile(own, "utf8"));
+      edited.theme = "dark";
+      edited.env.EXTRA = "1";
+      edited.env.ANTHROPIC_API_KEY = "sk-never";
+      await writeFile(own, JSON.stringify(edited));
+
+      const prepared = await prepareLaunch(record, env);
+      assert.deepEqual(prepared.folded.toSorted(byName), ["env.EXTRA", "theme"]);
+      const source = JSON.parse(await readFile(join(claudeDir, "settings.json"), "utf8"));
+      assert.equal(source.theme, "dark");
+      assert.equal(source.env.EXTRA, "1");
+      assert.equal(source.env.ANTHROPIC_API_KEY, undefined, "an auth key is never folded back");
+      assert.equal(JSON.parse(await readFile(own, "utf8")).env.ANTHROPIC_API_KEY, undefined);
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("reports unusable default settings and keeps the profile's copy", async () => {
+    const { home, env, claudeDir } = await setup();
+    try {
+      const { record } = await createProfile({ name: "work", provider: "anthropic", env, platform: "linux" });
+      await prepareLaunch(record, env);
+      const own = join(record.dir, "settings.json");
+      const before = await readFile(own, "utf8");
+      await writeFile(join(claudeDir, "settings.json"), "{half written");
+      const prepared = await prepareLaunch(record, env);
+      assert.match(prepared.settingsError, /not valid JSON/u);
+      assert.equal(await readFile(own, "utf8"), before);
+      assert.equal(await readFile(join(claudeDir, "settings.json"), "utf8"), "{half written");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("adopts a directory a profile grew before it was shared, and reports it", async () => {
+    const { home, env, claudeDir } = await setup();
+    try {
+      const { record } = await createProfile({
+        name: "old",
+        provider: "anthropic",
+        share: { config: false, history: false },
+        env,
+        platform: "linux",
+      });
+      await mkdir(join(record.dir, "file-history", "s1"), { recursive: true });
+      await writeFile(join(record.dir, "file-history", "s1", "f"), "kept\n");
+      const shared = { ...record, share: { config: true, history: true } };
+      const prepared = await prepareLaunch(shared, env);
+      assert.ok(prepared.adopted.includes("file-history"));
+      assert.deepEqual(prepared.kept, []);
+      assert.equal(await readFile(join(claudeDir, "file-history", "s1", "f"), "utf8"), "kept\n");
+      assert.equal((await lstat(join(record.dir, "file-history"))).isSymbolicLink(), true);
     } finally {
       await home.cleanup();
     }
@@ -125,16 +230,35 @@ describe("profile lifecycle", () => {
     }
   });
 
-  it("reports a share that a write detached", async () => {
-    const { home, env } = await setup();
+  it("merges a profile-local history.jsonl into the shared one instead of leaving it detached", async () => {
+    const { home, env, claudeDir } = await setup();
     try {
       const { record } = await createProfile({ name: "work", provider: "anthropic", env, platform: "linux" });
       await rm(join(record.dir, "history.jsonl"));
-      await writeFile(join(record.dir, "history.jsonl"), "local\n");
+      await writeFile(join(record.dir, "history.jsonl"), '{"display":"local"}\n');
       const prepared = await prepareLaunch(record, env);
-      assert.deepEqual(prepared.detached, ["history.jsonl"]);
-      assert.ok(prepared.occupied.includes("history.jsonl"), "a real file is never replaced by a link");
-      assert.equal(await readFile(join(record.dir, "history.jsonl"), "utf8"), "local\n");
+      assert.deepEqual(prepared.detached, []);
+      assert.ok(prepared.adopted.includes("history.jsonl"));
+      assert.equal(
+        await readFile(join(claudeDir, "history.jsonl"), "utf8"),
+        '{"display":"hi"}\n{"display":"local"}\n',
+        "the local line is appended, nothing is lost",
+      );
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("reports a share a real file is blocking, and never replaces that file", async () => {
+    const { home, env } = await setup();
+    try {
+      const { record } = await createProfile({ name: "work", provider: "anthropic", env, platform: "linux" });
+      await rm(join(record.dir, "skills"));
+      await writeFile(join(record.dir, "skills"), "local\n");
+      const prepared = await prepareLaunch(record, env);
+      assert.deepEqual(prepared.detached, ["skills"]);
+      assert.ok(prepared.occupied.includes("skills"));
+      assert.equal(await readFile(join(record.dir, "skills"), "utf8"), "local\n");
     } finally {
       await home.cleanup();
     }
@@ -186,6 +310,9 @@ describe("profile lifecycle", () => {
     try {
       assert.equal(defaultConfigDir(env), join(home.dir, ".claude"));
       assert.equal(defaultConfigDir({ ...env, CLAUDE_CONFIG_DIR: "/custom/dir/" }), "/custom/dir");
+      // A shell pinned to a profile names that profile, never what profiles borrow from.
+      const inside = join(env.ZCLAUDE_HOME, "profiles", "work", "home");
+      assert.equal(defaultConfigDir({ ...env, CLAUDE_CONFIG_DIR: inside }), join(home.dir, ".claude"));
     } finally {
       await home.cleanup();
     }

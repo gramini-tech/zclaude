@@ -6,13 +6,14 @@
 
 import { mkdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 import { log } from "../logger.js";
 import { claudeCredentialService } from "./keychain-name.js";
-import { canonicalConfigDir, profileConfigDir, profileRoot, validateProfileName } from "./paths.js";
+import { canonicalConfigDir, profileConfigDir, profileRoot, profilesRoot, validateProfileName } from "./paths.js";
 import { buildSeed, readDefaultConfig, writeSeed } from "./seed.js";
-import { detachedShares, linkShares, materialiseSharedSettings } from "./share.js";
+import { detachedShares, linkShares } from "./share.js";
+import { syncSettings, writeInjectSettings } from "./settings-sync.js";
 import { uninstall as unschedule } from "../renew/schedule.js";
 import { readRenewState, withoutProfile, writeRenewState } from "../renew/state.js";
 import { listRegistered, putRegistered, removeRegistered } from "./registry.js";
@@ -26,10 +27,17 @@ export function defaultLoginDir(env = process.env) {
   return canonicalConfigDir(join(env.HOME || homedir(), ".claude"));
 }
 
-/** Claude Code's own configuration directory, which profiles borrow from. */
+/**
+ * Claude Code's own configuration directory, which profiles borrow from. A
+ * CLAUDE_CONFIG_DIR inherited from a shell pinned to a profile names that
+ * profile, never the setup profiles borrow from, so it is passed over.
+ */
 export function defaultConfigDir(env = process.env) {
   const configured = typeof env.CLAUDE_CONFIG_DIR === "string" ? env.CLAUDE_CONFIG_DIR.trim() : "";
-  return canonicalConfigDir(configured || join(env.HOME || homedir(), ".claude"));
+  const fallback = defaultLoginDir(env);
+  if (!configured) return fallback;
+  const dir = canonicalConfigDir(configured);
+  return dir.startsWith(profilesRoot(env) + sep) ? fallback : dir;
 }
 
 /**
@@ -108,15 +116,15 @@ export async function deleteProfile(record, env = process.env, { platform = proc
  * Bring a profile's directory up to date and return what claude needs.
  *
  * `inject` are env entries that must reach Claude Code in a tier that outranks
- * the user's own settings.json. The router's base URL and token are the reason
- * it exists: putting them only in the child environment loses to a user tier
- * that happens to name an endpoint, and losing there routes a profile's
- * traffic somewhere nobody asked for.
+ * every settings file, the project's included. The router's base URL and token
+ * are the reason it exists: putting them only in the child environment loses
+ * to any settings env block that names an endpoint, and losing there routes a
+ * profile's traffic somewhere nobody asked for.
  *
  * @param {object} record
  * @param {NodeJS.ProcessEnv} [env]
  * @param {{inject?: Record<string, string> | null}} [options]
- * @returns {Promise<{configDir: string, claudeArgs: string[], occupied: string[], detached: string[], removedSettings: string[], recreated: boolean}>}
+ * @returns {Promise<{configDir: string, claudeArgs: string[], occupied: string[], adopted: string[], kept: string[], detached: string[], folded: string[], preserved: string | null, settingsError: string | null, recreated: boolean}>}
  */
 export async function prepareLaunch(record, env = process.env, { inject = null } = {}) {
   const configDir = canonicalConfigDir(record.dir);
@@ -129,34 +137,42 @@ export async function prepareLaunch(record, env = process.env, { inject = null }
   await mkdir(configDir, { recursive: true, mode: 0o700 });
   const defaultDir = defaultConfigDir(env);
   const share = record.share ?? { config: true, history: true };
-  const result = { configDir, claudeArgs: [], occupied: [], detached: [], removedSettings: [], recreated };
+  const result = {
+    configDir,
+    claudeArgs: [],
+    occupied: [],
+    adopted: [],
+    kept: [],
+    detached: [],
+    folded: [],
+    preserved: null,
+    settingsError: null,
+    recreated,
+  };
 
   if (share.config || share.history) {
     const linked = await linkShares({ defaultDir, configDir, share });
-    result.occupied = linked.occupied;
+    Object.assign(result, { occupied: linked.occupied, adopted: linked.adopted, kept: linked.kept });
   }
-  const injecting = inject && Object.keys(inject).length > 0 ? inject : null;
-  // Sharing off still writes the tier when there is something to inject: the
-  // file is the only place a value reliably beats the user's own settings.
-  if (injecting || share.config) {
-    const shared = await materialiseSharedSettings({
+  if (share.config) {
+    const synced = await syncSettings({
       defaultDir,
+      configDir,
       profileRootDir: dirname(configDir),
       provider: record.provider,
-      inject: injecting,
     });
-    if (shared) {
-      // Built here rather than in cli.js: this is claude's flag, not zclaude's.
-      result.claudeArgs.push("--settings", shared.path);
-      result.removedSettings = shared.removed;
-    }
+    Object.assign(result, { folded: synced.folded, preserved: synced.preserved, settingsError: synced.error });
   }
+  // Only what must beat the project's own settings goes on the command line;
+  // the shared settings are the profile's user tier, read however it starts.
+  const injected = await writeInjectSettings({ profileRootDir: dirname(configDir), inject });
+  if (injected) result.claudeArgs.push("--settings", injected);
   result.detached = await detachedShares({ configDir, share });
   log.debug("profile", "launch prepared", {
     name: record.name,
     configDir,
     shared: share,
-    injected: injecting ? Object.keys(injecting) : [],
+    injected: inject ? Object.keys(inject) : [],
     detached: result.detached,
   });
   return result;

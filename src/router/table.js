@@ -83,30 +83,38 @@ export function validateRouteTable(next, { profiles = [] } = {}) {
   return { ok: errors.length === 0, errors };
 }
 
+/** What is wrong with one target, as [field, message] pairs. */
+function targetProblems(target, profiles) {
+  const kind = target?.kind;
+  if (kind === "session" || kind === "alternates") return [];
+  if (kind === "zai") {
+    const ok = typeof target.model === "string" && target.model.trim();
+    return ok ? [] : [["model", "a Z.ai target needs a model, such as latest or latest:fast"]];
+  }
+  if (kind === "endpoint") {
+    const badUrl = typeof target.url !== "string" || !/^https?:\/\//u.test(target.url);
+    const badModel = typeof target.model !== "string" || !target.model.trim();
+    return [
+      ...(badUrl ? [["url", "an endpoint needs an http or https base url with its host and port"]] : []),
+      ...(badModel ? [["model", "an endpoint needs the model id it serves"]] : []),
+    ];
+  }
+  if (kind !== "anthropic") return [["kind", "kind is session, anthropic, zai, endpoint or alternates"]];
+  // "auto" is a value rather than a profile name: it means whichever account
+  // has the most room, ranked by the same policy the watcher uses.
+  const profile = target.profile ?? "auto";
+  const known = profile === "auto" || profiles.length === 0 || profiles.includes(profile);
+  return known ? [] : [["profile", `there is no profile named "${profile}"`]];
+}
+
 /** One target at a time, so the reader above stays a sentence. */
 function validateTargets(targets, profiles) {
   const errors = [];
-  const at = (path, message) => {
-    errors.push({ path, message });
-  };
   for (const [name, target] of Object.entries(targets)) {
-    if (!/^[\w.-]+$/u.test(name)) at(`targets.${name}`, "a target name is letters, digits, dots, dashes, underscores");
-    if (target?.kind === "zai") {
-      if (typeof target.model !== "string" || !target.model.trim()) {
-        at(`targets.${name}.model`, "a Z.ai target needs a model, such as latest or latest:fast");
-      }
-      continue;
-    }
-    if (target?.kind !== "anthropic") {
-      at(`targets.${name}.kind`, "kind is anthropic or zai");
-      continue;
-    }
-    // "auto" is a value rather than a profile name: it means whichever account
-    // has the most room, ranked by the same policy the watcher uses.
-    const profile = target.profile ?? "auto";
-    if (profile !== "auto" && profiles.length > 0 && !profiles.includes(profile)) {
-      at(`targets.${name}.profile`, `there is no profile named "${profile}"`);
-    }
+    if (!/^[\w.-]+$/u.test(name))
+      errors.push({ path: `targets.${name}`, message: "a target name is letters, digits, dots, dashes, underscores" });
+    for (const [field, message] of targetProblems(target, profiles))
+      errors.push({ path: `targets.${name}.${field}`, message });
   }
   return errors;
 }

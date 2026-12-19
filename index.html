@@ -75,10 +75,10 @@
               </p>
             </div>
             <div class="panel" data-for="tab-npx">
-              <pre><code id="cmd-npx">npx github:gramini-tech/zclaude self-install</code></pre>
+              <pre><code id="cmd-npx">npx github:gramini-tech/zclaude self install</code></pre>
               <button class="copy" type="button" data-copy="cmd-npx">Copy</button>
               <p class="hint">
-                Node.js already installed. Drop <code>self-install</code> to run it once and keep nothing.
+                Node.js already installed. Drop <code>self install</code> to run it once and keep nothing.
               </p>
             </div>
             <div class="panel" data-for="tab-npm">
@@ -140,8 +140,8 @@
           its own config directory. The account you were already signed into carries on working in VS Code and in plain
           <code>claude</code>.
         </p>
-        <pre class="code"><code>zclaude add work             # creates the profile and signs it in
-zclaude add personal
+        <pre class="code"><code>zclaude account add work             # creates the profile and signs it in
+zclaude account add personal
 zclaude work                 # terminal one
 zclaude personal             # terminal two</code></pre>
 
@@ -170,7 +170,7 @@ zclaude router route opus work         # the hard turns stay on Claude</code></p
           Claude Code says nothing about your remaining quota until it stops you. This is every account's five-hour
           window, its week, each model metered separately, and the time each one comes back in your own zone.
         </p>
-        <pre class="code"><code>$ zclaude list --usage
+        <pre class="code"><code>$ zclaude usage
 work      anthropic  you@company.com · Acme Inc
           5 hours       80%  resets in 2h 30m (07:50 pm)
           week          21%  resets in 6d 7h (Thu, 24 Sept, 12:30 am)
@@ -273,21 +273,21 @@ personal  anthropic  you@gmail.com · personal
           <li>
             <h3>A shell where plain claude is a profile</h3>
             <p>
-              <code>zclaude profile shell work</code> opens a subshell in which <code>claude</code> is that account.
+              <code>zclaude account shell work</code> opens a subshell in which <code>claude</code> is that account.
               Leave it and you are back where you started. Nothing global is written.
             </p>
           </li>
           <li>
             <h3>Straight answers when something is off</h3>
             <p>
-              <code>zclaude profile doctor</code> names a shell that pins a config directory, a share that came
-              unlinked, and any employer policy no profile can escape.
+              <code>zclaude account check</code> names a shell that pins a config directory, a share that came unlinked,
+              and any employer policy no profile can escape.
             </p>
           </li>
           <li>
             <h3>Updates itself</h3>
             <p>
-              A daily check tells you when a new version is out. <code>zclaude self-update</code> installs it the same
+              A daily check tells you when a new version is out. <code>zclaude self update</code> installs it the same
               way you installed it.
             </p>
           </li>
@@ -308,13 +308,13 @@ personal  anthropic  you@gmail.com · personal
                 <td>Skip the menu. Anything after the name goes to <code>claude</code>.</td>
               </tr>
               <tr>
-                <td><code>zclaude add</code></td>
+                <td><code>zclaude account add</code></td>
                 <td>
                   Set up another account and sign in to it. <code>remove</code> and <code>rename</code> do the rest.
                 </td>
               </tr>
               <tr>
-                <td><code>zclaude list --usage</code></td>
+                <td><code>zclaude usage</code></td>
                 <td>Every account, with what is left on each.</td>
               </tr>
               <tr>
@@ -335,18 +335,21 @@ personal  anthropic  you@gmail.com · personal
               </tr>
               <tr>
                 <td><code>zclaude auto</code></td>
-                <td>Launch the Anthropic profile with the most room. <code>zclaude pick</code> says which, and why.</td>
+                <td>
+                  Launch the Anthropic profile with the most room. <code>zclaude account best</code> says which, and
+                  why.
+                </td>
               </tr>
               <tr>
                 <td><code>zclaude sessions</code></td>
                 <td>What is running now, and on which account.</td>
               </tr>
               <tr>
-                <td><code>zclaude models</code></td>
+                <td><code>zclaude router models</code></td>
                 <td>What each provider publishes today, asked live.</td>
               </tr>
               <tr>
-                <td><code>zclaude profile doctor</code></td>
+                <td><code>zclaude account check</code></td>
                 <td>Check every profile and this shell.</td>
               </tr>
               <tr>
@@ -431,7 +434,7 @@ personal  anthropic  you@gmail.com · personal
         <details>
           <summary>I used the old switch or auto commands. What do I run now?</summary>
           <p>
-            For a terminal, <code>zclaude profile shell work</code>, or <code>eval "$(zclaude profile env work)"</code>.
+            For a terminal, <code>zclaude account shell work</code>, or <code>eval "$(zclaude account env work)"</code>.
             For the editor, "use here" in the VS Code item. For failover in the middle of a session, the router. To
             start new work on the account with the most room, <code>zclaude auto</code>. The watcher, the leases and
             <code>auto.json</code> are gone.
@@ -472,7 +475,7 @@ personal  anthropic  you@gmail.com · personal
             No, and it is built to stop you trying. Routes are written against the class of model, so a model released
             tomorrow is routed correctly with no edit. A Z.ai target names <code>latest</code> or
             <code>latest:fast</code> and is resolved against what the provider publishes when the request goes out.
-            <code>zclaude models</code> shows what each one means today.
+            <code>zclaude router models</code> shows what each one means today.
           </p>
         </details>
 
@@ -480,8 +483,8 @@ personal  anthropic  you@gmail.com · personal
           <summary>I use one email for a company seat and a personal plan. One profile or two?</summary>
           <p>
             Two. They are separate organizations with separate billing and separate usage, and Claude Code stores them
-            as different logins. <code>zclaude list</code> prints the organization after the address, so the company
-            name and <code>personal</code> tell the two rows apart.
+            as different logins. <code>zclaude account list</code> prints the organization after the address, so the
+            company name and <code>personal</code> tell the two rows apart.
           </p>
         </details>
 
@@ -527,7 +530,7 @@ personal  anthropic  you@gmail.com · personal
         <details>
           <summary>How do I remove it?</summary>
           <p>
-            <code>zclaude self-uninstall</code>, or
+            <code>zclaude self uninstall</code>, or
             <code>curl -fsSL https://gramini-tech.github.io/zclaude/install | bash -s -- --uninstall</code> if the
             command is already gone. It takes out zclaude, the scheduled renewal and the VS Code item. Note that it also
             signs every profile out, because each profile's login lives outside <code>~/.zclaude</code> and has to be
@@ -539,9 +542,9 @@ personal  anthropic  you@gmail.com · personal
         <details>
           <summary>Something went wrong. Where do I look?</summary>
           <p>
-            Every run writes a redacted JSON log and the error line tells you its path. <code>zclaude log</code> opens
-            the last one, <code>--json</code> makes it easy to attach to an issue, and secrets are masked in every line
-            before anything is written.
+            Every run writes a redacted JSON log and the error line tells you its path.
+            <code>zclaude self log</code> opens the last one, <code>--json</code> makes it easy to attach to an issue,
+            and secrets are masked in every line before anything is written.
           </p>
         </details>
       </section>

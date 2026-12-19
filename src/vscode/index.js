@@ -1,4 +1,4 @@
-// Installing the zclaude status bar item into whichever VS Code-shaped editor
+// Installing the zclaude self info bar item into whichever VS Code-shaped editor
 // is on this machine.
 //
 // "VS Code" here means anything that speaks the `code` CLI: VS Code itself,
@@ -42,11 +42,11 @@ export async function packagedVersion() {
  * order is the order they are reported in, which puts plain VS Code first.
  */
 export const EDITORS = Object.freeze([
-  { id: "code", label: "VS Code", app: "Visual Studio Code" },
-  { id: "code-insiders", label: "VS Code Insiders", app: "Visual Studio Code - Insiders" },
-  { id: "cursor", label: "Cursor", app: "Cursor" },
-  { id: "windsurf", label: "Windsurf", app: "Windsurf" },
-  { id: "codium", label: "VSCodium", app: "VSCodium" },
+  { id: "code", label: "VS Code", app: "Visual Studio Code", dataDir: "Code" },
+  { id: "code-insiders", label: "VS Code Insiders", app: "Visual Studio Code - Insiders", dataDir: "Code - Insiders" },
+  { id: "cursor", label: "Cursor", app: "Cursor", dataDir: "Cursor" },
+  { id: "windsurf", label: "Windsurf", app: "Windsurf", dataDir: "Windsurf" },
+  { id: "codium", label: "VSCodium", app: "VSCodium", dataDir: "VSCodium" },
 ]);
 
 function home(env) {

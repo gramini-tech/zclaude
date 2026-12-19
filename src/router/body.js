@@ -62,6 +62,61 @@ export function stripMetadata(body) {
   return rest;
 }
 
+/** Top-level fields of Claude Code's requests that a plain Messages server does not take. */
+const ANTHROPIC_ONLY_FIELDS = Object.freeze(["context_management", "output_config", "thinking"]);
+/** Content blocks that only Anthropic understands: tools announced mid-conversation, and its thinking. */
+const ANTHROPIC_ONLY_BLOCKS = new Set(["tool_addition", "thinking", "redacted_thinking"]);
+
+const blocksOf = (content) => (Array.isArray(content) ? content : [{ type: "text", text: String(content ?? "") }]);
+
+/**
+ * A Claude Code request reduced to the Messages subset a server such as vLLM
+ * validates against (Claude Code 2.1.353 sends more, which vLLM 0.19 refuses).
+ *
+ * - `role: "system"` messages mid-conversation become text at the end of the
+ *   next user turn (after its tool results, which a chat-shaped server needs
+ *   straight after the tool calls), marked as a system reminder; a trailing
+ *   one joins the last user turn.
+ * - `tool_addition` and `thinking` blocks go: the tools themselves are in
+ *   `tools`, and another model cannot use Claude's thinking or its signature.
+ * - `context_management`, `output_config` and `thinking` go, as does any tool
+ *   without an input schema (a server-side tool a local model cannot run).
+ * @param {object} body
+ */
+export function adaptForEndpoint(body) {
+  const out = { ...body };
+  for (const field of ANTHROPIC_ONLY_FIELDS) delete out[field];
+  if (Array.isArray(out.tools)) out.tools = out.tools.filter((tool) => tool && typeof tool.input_schema === "object");
+  if (Array.isArray(out.tools) && out.tools.length === 0) delete out.tools;
+  const messages = [];
+  let pending = [];
+  const given = Array.isArray(body.messages) ? body.messages : [];
+  for (const message of given) {
+    if (message?.role === "system") {
+      const text = blocksOf(message.content)
+        .filter((block) => block?.type === "text" && block.text)
+        .map((block) => block.text)
+        .join("\n");
+      if (text) pending.push({ type: "text", text: `<system-reminder>\n${text}\n</system-reminder>` });
+      continue;
+    }
+    const content = blocksOf(message.content).filter((block) => !ANTHROPIC_ONLY_BLOCKS.has(block?.type));
+    if (message.role === "user" && pending.length > 0) {
+      messages.push({ ...message, content: [...content, ...pending] });
+      pending = [];
+      continue;
+    }
+    if (content.length > 0) messages.push({ ...message, content });
+  }
+  if (pending.length > 0) {
+    const last = messages.at(-1);
+    if (last?.role === "user") last.content = [...last.content, ...pending];
+    else messages.push({ role: "user", content: pending });
+  }
+  out.messages = messages;
+  return out;
+}
+
 /**
  * Which model id actually goes on the wire.
  *
@@ -70,6 +125,7 @@ export function stripMetadata(body) {
  * deliberately overrides it.
  */
 function modelFor(target, { resolvedModel, normalized, current }) {
+  if (target?.kind === "endpoint") return target.model;
   const wanted = target?.kind === "zai" ? resolvedModel : (resolvedModel ?? target?.model ?? null);
   const sent = wanted ?? normalized ?? current;
   return typeof sent === "string" && sent ? sent : null;
@@ -100,7 +156,8 @@ export function rewriteBody(body, target, { resolvedModel = null, normalized = "
     changes.push(`model ${body.model} to ${sent}`);
   }
 
-  const dropCache = target?.stripCacheControl ?? target?.kind === "zai";
+  const offPlatform = target?.kind === "zai" || target?.kind === "endpoint";
+  const dropCache = target?.stripCacheControl ?? offPlatform;
   if (dropCache) {
     const cleaned = stripCacheControl(next);
     if (cleaned !== next) {
@@ -109,15 +166,27 @@ export function rewriteBody(body, target, { resolvedModel = null, normalized = "
     }
   }
 
-  // `metadata.user_id` is an Anthropic-account-scoped identifier. Forwarding it
-  // to a different provider is gratuitous, so it goes by default off-platform.
-  const dropMetadata = target?.stripMetadata ?? target?.kind === "zai";
+  next = offPlatformBody(next, target, offPlatform, changes);
+
+  return { body: next, changes };
+}
+
+/**
+ * `metadata.user_id` is an Anthropic-account-scoped identifier, so it goes by
+ * default off-platform; an endpoint also gets the plain Messages subset.
+ */
+function offPlatformBody(body, target, offPlatform, changes) {
+  let next = body;
+  const dropMetadata = target?.stripMetadata ?? offPlatform;
   if (dropMetadata && Object.hasOwn(next, "metadata")) {
     next = stripMetadata(next);
     changes.push("metadata removed");
   }
-
-  return { body: next, changes };
+  if (target?.kind === "endpoint") {
+    next = adaptForEndpoint(next);
+    changes.push("reduced to the plain Messages subset");
+  }
+  return next;
 }
 
 /**

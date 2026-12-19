@@ -28,7 +28,7 @@ export function storePaths(env = process.env) {
   };
 }
 
-async function ensureHome(env = process.env) {
+export async function ensureHome(env = process.env) {
   const { home } = storePaths(env);
   await mkdir(home, { recursive: true, mode: 0o700 });
   try {
@@ -131,7 +131,7 @@ async function keychainAdd(account, secret, security) {
 
 // --------------------------------------------------------------- json files
 
-async function readJson(path) {
+export async function readJson(path) {
   try {
     return JSON.parse(await readFile(path, "utf8"));
   } catch (error) {
@@ -141,7 +141,7 @@ async function readJson(path) {
   }
 }
 
-async function writeJsonAtomic(path, value, { mode = 0o600 } = {}) {
+export async function writeJsonAtomic(path, value, { mode = 0o600 } = {}) {
   const tmp = `${path}.${process.pid}.tmp`;
   await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode });
   try {
@@ -198,7 +198,7 @@ async function fileCredential(file, meta) {
 
 /**
  * A key handed in through the environment for a sign-in without a terminal:
- * `ZAI_API_KEY=... zclaude profile add glm --provider zai`. It is stored under
+ * `ZAI_API_KEY=... zclaude account add glm --provider zai`. It is stored under
  * that profile; nothing reads it at launch, because a variable cannot say which
  * profile it belongs to.
  * @param {NodeJS.ProcessEnv} env

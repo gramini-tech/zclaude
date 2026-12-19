@@ -48,8 +48,8 @@ describe("what the router will and will not accept", () => {
     assert.equal(DEFAULT_ROUTER_CONFIG.host, undefined, "there is no host key to set");
   });
 
-  it("knows two kinds of target and the five classes a request can be", () => {
-    assert.deepEqual([...TARGET_KINDS], ["anthropic", "zai"]);
+  it("knows five kinds of target and the five classes a request can be", () => {
+    assert.deepEqual([...TARGET_KINDS], ["session", "anthropic", "zai", "endpoint", "alternates"]);
     assert.deepEqual([...ROUTE_CLASSES], ["fable", "opus", "sonnet", "haiku", "unknown"]);
     assert.ok(ROUTE_CLASSES.includes(UNKNOWN_CLASS), "the class classOf cannot name still has a route");
   });
@@ -271,7 +271,7 @@ describe("the route table on disk", () => {
     const { home, env } = await machine();
     try {
       await writeRouterConfig(
-        { version: 1, targets: { glm: { kind: "zai", model: "latest" } }, routes: { opus: { to: ["ghost", "glm"] } } },
+        { version: 2, targets: { glm: { kind: "zai", model: "latest" } }, routes: { opus: { to: ["ghost", "glm"] } } },
         { env },
       );
       const { config, warnings } = await loadRouterConfig({ env });

@@ -25,6 +25,7 @@ export function sessionsDir(env = process.env) {
  * @property {string} id
  * @property {string} profile the profile id this session runs as
  * @property {string} account what to show for it, captured at launch
+ * @property {string | null} [accountKey] the account it runs on (identity.js accountKey), read at launch
  * @property {number} pid
  * @property {string} [startToken] the child's own start time, against PID reuse
  * @property {string} configDir

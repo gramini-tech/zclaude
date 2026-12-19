@@ -6,7 +6,7 @@
 // already there and one of them has been asleep since lunch.
 
 import { EXIT } from "./errors.js";
-import { allSessions, byProfile } from "./sessions/index.js";
+import { allSessions, byAccount, byProfile } from "./sessions/index.js";
 import { elapsed } from "./usage/when.js";
 import { info, paint } from "./ui/log.js";
 
@@ -23,7 +23,9 @@ const STATE_TEXT = Object.freeze({
 export async function cmdSessions({ options, env }, { now = Date.now(), psImpl, dirOf } = {}) {
   const sessions = await allSessions({ env, now, psImpl, dirOf });
   if (options.json) {
-    process.stdout.write(`${JSON.stringify({ sessions, byProfile: [...byProfile(sessions)] }, null, 2)}\n`);
+    process.stdout.write(
+      `${JSON.stringify({ sessions, byProfile: [...byProfile(sessions)], byAccount: [...byAccount(sessions)] }, null, 2)}\n`,
+    );
     return EXIT.OK;
   }
   if (sessions.length === 0) {

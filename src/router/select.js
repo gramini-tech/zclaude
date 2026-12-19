@@ -16,10 +16,36 @@
 import { log } from "../logger.js";
 import { rank } from "../accounts/rank.js";
 import { inventory } from "../accounts/inventory.js";
-import { getRegistered } from "../profiles/registry.js";
+import { getRegistered, listRegistered } from "../profiles/registry.js";
 
 /** How often the snapshot is refreshed when nothing forces it. */
 export const SNAPSHOT_MS = 30_000;
+/**
+ * How long an endpoint's health check is trusted, and how long the check may
+ * take. Thirty seconds bounds how late a server that went away (a VPN that
+ * dropped) is noticed; two and a half covers a round trip over a slow VPN
+ * (about 270 ms to the ml server) several times over, and is what a request
+ * would otherwise wait on a dead TCP connect.
+ */
+export const ENDPOINT_HEALTH_MS = 30_000;
+const ENDPOINT_PROBE_TIMEOUT_MS = 2500;
+
+/**
+ * Why an endpoint cannot take this request, or null when it can. A request
+ * that needs tools goes only where tool calls are parsed; one that would not
+ * fit the context goes elsewhere rather than earning a 400.
+ * @param {{classes?: string[], tools?: boolean, contextWindow?: number | null}} endpoint
+ * @param {{klass?: string, needsTools?: boolean, estimatedTokens?: number, maxTokens?: number} | null | undefined} request
+ */
+export function endpointRefusal(endpoint, request) {
+  if (!request) return null;
+  if (Array.isArray(endpoint.classes) && !endpoint.classes.includes(request.klass ?? "")) return "not for this class";
+  if (request.needsTools && !endpoint.tools) return "the request uses tools, which this endpoint does not parse";
+  const wanted = (request.estimatedTokens ?? 0) + (request.maxTokens ?? 0);
+  if (endpoint.contextWindow && wanted > endpoint.contextWindow)
+    return `about ${wanted} tokens, past its ${endpoint.contextWindow}-token context`;
+  return null;
+}
 
 /**
  * @typedef {object} Choice
@@ -38,12 +64,71 @@ export function createSelector({
   intervalMs = SNAPSHOT_MS,
   inventoryImpl = inventory,
 } = {}) {
-  /** @type {{accounts: object[], at: number}} */
-  let snapshot = { accounts: [], at: 0 };
+  /** @type {{accounts: object[], zai: string[], at: number}} */
+  let snapshot = { accounts: [], zai: [], at: 0 };
   /** @type {Map<string, {until: number, why: string}>} */
   const penalties = new Map();
   /** @type {Promise<void> | null} */
   let refreshing = null;
+  /** @type {Map<string, {ok: boolean, at: number, check: Promise<boolean> | null}>} */
+  const health = new Map();
+
+  /** Whether an endpoint answered its model list lately, asked at most once per window. */
+  async function endpointUp(entry, now) {
+    const known = health.get(entry.name);
+    if (known && now - known.at < ENDPOINT_HEALTH_MS) return known.check ?? known.ok;
+    const check = (async () => {
+      try {
+        const response = await (fetchImpl ?? fetch)(`${entry.url}/v1/models`, {
+          signal: AbortSignal.timeout(ENDPOINT_PROBE_TIMEOUT_MS),
+        });
+        return response.ok;
+      } catch {
+        return false;
+      }
+    })();
+    health.set(entry.name, { ok: known?.ok ?? false, at: now, check });
+    const ok = await check;
+    health.set(entry.name, { ok, at: now, check: null });
+    if (!ok) log.info("router", "endpoint unreachable; skipping it for now", { endpoint: entry.name });
+    return ok;
+  }
+
+  async function expandEndpoint(entry, { now, excluded, request }) {
+    if (penalised(entry.name, now) || excluded.has(entry.name)) return [];
+    const refusal = endpointRefusal(entry, request);
+    if (refusal) {
+      log.debug("router", "endpoint passed over", { endpoint: entry.name, why: refusal });
+      return [];
+    }
+    return (await endpointUp(entry, now)) ? [{ ...entry, record: null }] : [];
+  }
+
+  /**
+   * Every alternate that can take this request: your own endpoints first
+   * (in table order), then each Z.ai profile's GLM model, the fast one for
+   * haiku-class work.
+   */
+  async function expandAlternates({ klass, now, excluded, request, targets }) {
+    const out = [];
+    const listed = Object.entries(targets ?? {});
+    for (const [name, target] of listed) {
+      if (target?.kind === "endpoint")
+        out.push(...(await expandEndpoint({ name, ...target }, { now, excluded, request })));
+    }
+    for (const profile of snapshot.zai) {
+      const name = `glm.${profile}`;
+      if (penalised(name, now) || excluded.has(name)) continue;
+      out.push({
+        name,
+        kind: "zai",
+        zaiProfile: profile,
+        model: klass === "haiku" ? "latest:fast" : "latest",
+        record: null,
+      });
+    }
+    return out;
+  }
 
   async function refresh({ now = Date.now(), force = false } = {}) {
     if (!force && now - snapshot.at < intervalMs) return snapshot;
@@ -53,8 +138,14 @@ export function createSelector({
     }
     refreshing = (async () => {
       try {
-        const taken = await inventoryImpl({ env, security, fetchImpl, now, force });
-        snapshot = { accounts: taken.accounts ?? [], at: now };
+        const [taken, registered] = await Promise.all([
+          inventoryImpl({ env, security, fetchImpl, now, force }),
+          listRegistered(env).catch(() => []),
+        ]);
+        // The Z.ai profiles ride the same timer as the accounts, so building
+        // the alternates never reads the registry on the request path.
+        const zai = registered.filter((record) => record.provider === "zai").map((record) => record.name);
+        snapshot = { accounts: taken.accounts ?? [], zai, at: now };
       } catch (error) {
         // A snapshot that cannot be taken is not a reason to refuse traffic.
         // The last one stands, and a pinned target does not need one at all.
@@ -86,7 +177,18 @@ export function createSelector({
    * is why a chain of `["work", "any"]` reads as "work first, then whoever has
    * room" without any extra concept.
    */
-  async function expand(entry, { klass, now, excluded }) {
+  async function expand(given, { klass, now, excluded, request, targets, anthropic }) {
+    // Balanced is the one mode that reads other accounts' logins: the
+    // session's own slot becomes whichever account has the most room, ranked
+    // by the same policy as Auto, steering off any account nearing a limit.
+    const entry =
+      anthropic === "balanced" && given.kind === "session" ? { ...given, kind: "anthropic", profile: "auto" } : given;
+    if (entry.kind === "session") {
+      if (penalised(entry.name, now) || excluded.has(entry.name)) return [];
+      return [{ ...entry, record: null }];
+    }
+    if (entry.kind === "endpoint") return expandEndpoint(entry, { now, excluded, request });
+    if (entry.kind === "alternates") return expandAlternates({ klass, now, excluded, request, targets });
     if (entry.kind === "zai") {
       // `excluded` as well as penalised: a target that has already refused this
       // request must not be offered again. Without this the chain never gets
@@ -120,7 +222,7 @@ export function createSelector({
 
   return {
     refresh,
-    snapshot: () => ({ ...snapshot, accounts: [...snapshot.accounts] }),
+    snapshot: () => ({ ...snapshot, accounts: [...snapshot.accounts], zai: [...snapshot.zai] }),
 
     /**
      * The ordered list of places this request could go, best first.
@@ -130,12 +232,22 @@ export function createSelector({
      * rather than forced: it never overrides a pin and never resurrects an
      * account that is sitting out.
      *
-     * @param {{candidates: object[], klass: string, now?: number, excluded?: Set<string>, prefer?: string | null}} input
+     * @param {{candidates: object[], klass: string, now?: number, excluded?: Set<string>, prefer?: string | null, request?: object | null, targets?: object, anthropic?: string}} input
      * @returns {Promise<Choice>}
      */
-    async choose({ candidates, klass, now = Date.now(), excluded = new Set(), prefer = null }) {
+    async choose({
+      candidates,
+      klass,
+      now = Date.now(),
+      excluded = new Set(),
+      prefer = null,
+      request = null,
+      targets = {},
+      anthropic = "sticky",
+    }) {
       const resolved = [];
-      for (const entry of candidates) resolved.push(...(await expand(entry, { klass, now, excluded })));
+      for (const entry of candidates)
+        resolved.push(...(await expand(entry, { klass, now, excluded, request, targets, anthropic })));
       if (resolved.length === 0) {
         return { target: null, reason: "nothing in this class's chain can take the request", rest: [] };
       }

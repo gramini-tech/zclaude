@@ -11,10 +11,9 @@ import { describe, it } from "node:test";
 
 import { buildPlainEnv, buildProfileEnv, buildZaiEnv } from "../src/claude.js";
 import { COMMAND_NAMES, HELP } from "../src/cli.js";
-import { PROFILE_SUBCOMMANDS } from "../src/profile-commands.js";
-import { RENEW_SUBCOMMANDS, selfBinary } from "../src/renew-commands.js";
+import { cmdAccountGroup, cmdSelfGroup, cmdSetupGroup } from "../src/command-groups.js";
+import { selfBinary } from "../src/renew-commands.js";
 import { ROUTER_SUBCOMMANDS } from "../src/router-commands.js";
-import { VSCODE_SUBCOMMANDS } from "../src/vscode-commands.js";
 import { EDITORS, EXTENSION_ID, packagedVersion, vsixPath } from "../src/vscode/index.js";
 import { vsixContents } from "../scripts/build-extension.js";
 import { CLAUDE_COMMANDS } from "../src/profiles/paths.js";
@@ -121,10 +120,24 @@ describe("installer contract", () => {
 // profile's own previous identity back into that profile's config file when a
 // sign-in landed on the wrong account (binding.test.js). The default login's
 // `~/.claude.json` is never written by anything.
+//
+// settings-sync.js and share.js are declared writers of the default
+// installation's shared inputs, and of nothing else. share.js creates an absent
+// shared directory in ~/.claude (plugins, skills, file-history ...) and moves a
+// profile's own copy of one into it when adopting; settings-sync.js folds a
+// change made inside a profile back into ~/.claude/settings.json. Neither names
+// a Claude path in code (the directory arrives as an argument), so their
+// pattern matches no line: any line in them that spells ~/.claude, .claude.json
+// or a credential file fails the mention check below.
+const NAMES_NO_CLAUDE_PATH = /(?!)/u;
 const WRITE_ALLOWED = new Map([
   // The basename it writes, and the comment lines that explain which file that
   // is. Code that named any other Claude path would not match.
   ["credentials/identity.js", /^(const CONFIG_BASENAME = "\.claude\.json";|(\/\/| \*) .*~\/\.claude\.json[^"]*)$/u],
+  // Shared directories: created in, and adopted into, the default installation.
+  ["profiles/share.js", NAMES_NO_CLAUDE_PATH],
+  // settings.json: the one default file a profile's edits are folded back into.
+  ["profiles/settings-sync.js", NAMES_NO_CLAUDE_PATH],
 ]);
 
 describe("claude config boundary", () => {
@@ -133,9 +146,18 @@ describe("claude config boundary", () => {
       // [...map.keys()] rather than .keys().toArray(): Iterator helpers are
       // Node 22, and the test matrix still covers Node 20.
       [...WRITE_ALLOWED.keys()],
-      ["credentials/identity.js"],
+      ["credentials/identity.js", "profiles/share.js", "profiles/settings-sync.js"],
       "adding a writer here is a deliberate act; say why in the commit and prove it in a test",
     );
+  });
+
+  it("the two shared-input writers never name a credential, the account file or a keychain in code (the OAUTH env key excepted)", async () => {
+    for (const file of ["profiles/share.js", "profiles/settings-sync.js"]) {
+      const text = await readFile(join(root, "src", file), "utf8");
+      const code = text.split("\n").filter((line) => !/^\s*(\/\/|\/\*|\*)/u.test(line));
+      assert.ok(code.length > 50, `${file} was read`);
+      for (const line of code) assert.doesNotMatch(line, /credential|\.claude\.json|keychain/iu, `${file}: ${line}`);
+    }
   });
 
   it("source never writes to Claude Code's own files, apart from a profile's identity rollback", async () => {
@@ -282,11 +304,38 @@ describe("documentation contract", () => {
     }
   });
 
-  it("every renew subcommand is listed in --help and the README", async () => {
+  // The groups do not export their word lists; the usage error for a word they
+  // do not have names the valid ones, which is what a person would read.
+  const wordsOf = (group, call) => {
+    try {
+      call(
+        { options: { args: ["nonsense"] }, env: {} },
+        { info() {}, log() {}, update() {}, uninstall() {}, install() {} },
+      );
+    } catch (error) {
+      assert.match(error.hint, /^One of: .+\.$/u, `${group} lists its words`);
+      return error.hint.slice("One of: ".length, -1).split(", ");
+    }
+    throw new Error(`${group} accepted "nonsense"`);
+  };
+  const GROUPS = {
+    account: (context, deps) => cmdAccountGroup(context, { ...deps, zaiLogin() {}, interactive: false, best() {} }),
+    setup: cmdSetupGroup,
+    self: cmdSelfGroup,
+  };
+
+  it("every account, setup and self subcommand is on a help line and in the README, under its group", async () => {
     const readme = await readFile(join(root, "README.md"), "utf8");
-    for (const sub of RENEW_SUBCOMMANDS) {
-      assert.ok(HELP.includes(`renew ${sub}`), `renew ${sub} missing from --help`);
-      assert.ok(readme.includes(`renew ${sub}`), `renew ${sub} missing from README`);
+    for (const [group, call] of Object.entries(GROUPS)) {
+      const words = wordsOf(group, call);
+      assert.ok(words.length >= 3, `${group} has words`);
+      for (const word of words) {
+        // A group's words may be shown as `zclaude account add|list|...` or one per line.
+        const shown = (text) =>
+          new RegExp(`zclaude ${group}[^\\n]*\\b${word}\\b|zclaude ${group} ${word}\\b`, "u").test(text);
+        assert.ok(shown(HELP), `${group} ${word} missing from --help`);
+        assert.ok(shown(readme), `${group} ${word} missing from README`);
+      }
     }
   });
 
@@ -358,25 +407,6 @@ describe("documentation contract", () => {
     assert.ok(installer.includes(`--uninstall-extension ${EXTENSION_ID}`));
   });
 
-  it("every vscode subcommand is listed in --help and the README", async () => {
-    const readme = await readFile(join(root, "README.md"), "utf8");
-    for (const sub of VSCODE_SUBCOMMANDS) {
-      assert.ok(HELP.includes(`vscode ${sub}`), `vscode ${sub} missing from --help`);
-      assert.ok(readme.includes(`vscode ${sub}`), `vscode ${sub} missing from README`);
-    }
-  });
-
-  it("every profile subcommand is listed in --help and the README", async () => {
-    const readme = await readFile(join(root, "README.md"), "utf8");
-    // add, list, remove and rename are shown in their short form.
-    const short = new Set(["add", "list", "remove", "rename"]);
-    for (const sub of PROFILE_SUBCOMMANDS) {
-      const shown = (text) => text.includes(`profile ${sub}`) || (short.has(sub) && text.includes(`zclaude ${sub}`));
-      assert.ok(shown(HELP), `profile ${sub} missing from --help`);
-      assert.ok(shown(readme), `profile ${sub} missing from README`);
-    }
-  });
-
   // The other direction: the docs must not invent a command. Only text the
   // reader would copy is checked, with trailing comments cut off and the
   // aligned description columns of the command reference (two spaces or more)
@@ -398,14 +428,18 @@ describe("documentation contract", () => {
     const examples = ["work", "company", "client", "personal", "glm", "glm-work", "glm2"];
     // The two built-in profiles are launched by name too.
     const builtins = BUILTIN_PROFILES.map((profile) => profile.id);
-    const known = new Set([...COMMAND_NAMES, ...PROFILE_SUBCOMMANDS, ...CLAUDE_COMMANDS, ...builtins, ...examples]);
+    const known = new Set([...COMMAND_NAMES, ...CLAUDE_COMMANDS, ...builtins, ...examples]);
+    const groupWords = Object.fromEntries(Object.entries(GROUPS).map(([group, call]) => [group, wordsOf(group, call)]));
+    groupWords.router = [...ROUTER_SUBCOMMANDS];
     let checked = 0;
     for (const line of lines) {
-      for (const [, sub] of line.matchAll(/\bzclaude profile (?! )([a-z][a-z-]+)/gu)) {
+      for (const [, group, sub] of line.matchAll(/\bzclaude (account|setup|self|router) (?! )([a-z][a-z-]+)/gu)) {
         checked += 1;
-        assert.ok(PROFILE_SUBCOMMANDS.includes(sub), `\`zclaude profile ${sub}\` is documented but not implemented`);
+        // `self renew` is the renewal job's own entry and is deliberately unlisted.
+        const valid = groupWords[group].includes(sub) || (group === "self" && sub === "renew");
+        assert.ok(valid, `\`zclaude ${group} ${sub}\` is documented but not implemented`);
       }
-      for (const [, word] of line.matchAll(/\bzclaude (?! )(?!profile\b)([a-z][a-z-]+)/gu)) {
+      for (const [, word] of line.matchAll(/\bzclaude (?! )(?!(?:account|setup|self|router)\b)([a-z][a-z-]+)/gu)) {
         checked += 1;
         assert.ok(known.has(word), `\`zclaude ${word}\` is documented but not implemented`);
       }
@@ -469,10 +503,10 @@ describe("profile isolation contract", () => {
   // each one has a consequence: ANTHROPIC_API_KEY instead of AUTH_TOKEN would
   // bill the API rather than the plan, and a fifth added quietly here is a
   // change to what Claude Code does that nobody reviewed.
-  it("a routed launch adds exactly the four documented variables", () => {
+  it("a routed launch adds exactly the four documented variables, and no credential", () => {
     const routed = {
       ANTHROPIC_BASE_URL: "http://127.0.0.1:34317",
-      ANTHROPIC_AUTH_TOKEN: "zcr_x",
+      ANTHROPIC_CUSTOM_HEADERS: "x-zclaude-token: t\nx-zclaude-profile: work",
       ZCLAUDE_ROUTER: "34317",
       ENABLE_TOOL_SEARCH: "true",
     };
@@ -482,6 +516,11 @@ describe("profile isolation contract", () => {
     const byName = (a, b) => a.localeCompare(b);
     assert.deepEqual(added.toSorted(byName), Object.keys(routed).toSorted(byName));
     assert.equal(Object.hasOwn(env, "ANTHROPIC_API_KEY"), false, "an API key bills the API, not the plan");
+    assert.equal(
+      Object.hasOwn(env, "ANTHROPIC_AUTH_TOKEN"),
+      false,
+      "the session keeps its own login; the router token is a header",
+    );
     assert.match(env.ANTHROPIC_BASE_URL, /^http:\/\/127\.0\.0\.1:/u, "the router is loopback only");
   });
 });

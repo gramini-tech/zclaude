@@ -1,4 +1,4 @@
-// The `zclaude vscode` command surface, against fake editors on a scratch PATH.
+// The `zclaude setup editor` command surface, against fake editors on a scratch PATH.
 
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { tempHome } from "./helpers.js";
-import { cmdVscodeGroup } from "../src/vscode-commands.js";
+import { editorStatus, installEditor, removeEditor } from "../src/vscode-commands.js";
 
 /**
  * A `code` that records what it was asked and answers from a script. It has to
@@ -53,16 +53,17 @@ async function capture(run) {
   }
 }
 
-const vscode = (args, { env, options = {} }) =>
-  capture(() => cmdVscodeGroup({ options: { args, ...options }, env }, { platform: "linux" }));
+const HANDLERS = { install: installEditor, status: editorStatus, remove: removeEditor };
+const editor = (verb, { env, options = {} }) =>
+  capture(() => HANDLERS[verb]({ options: { args: [], ...options }, env, platform: "linux" }));
 
-describe("zclaude vscode", () => {
+describe("zclaude setup editor", () => {
   it("installs into every editor it finds, and says to reload", async () => {
     const home = await tempHome();
     try {
       const editors = await fakeEditors(home, ["code", "cursor"]);
       const env = { PATH: editors.bin, HOME: home.dir, NO_COLOR: "1" };
-      const result = await vscode(["install"], { env });
+      const result = await editor("install", { env });
       assert.match(result.err, /Installed zclaude \d+\.\d+\.\d+ into VS Code\./u);
       assert.match(result.err, /into Cursor\./u);
       assert.match(result.err, /Reload the editor window/u);
@@ -78,7 +79,7 @@ describe("zclaude vscode", () => {
     const home = await tempHome();
     try {
       const env = { PATH: join(home.dir, "empty"), HOME: home.dir, NO_COLOR: "1" };
-      const result = await vscode(["install"], { env });
+      const result = await editor("install", { env });
       assert.match(result.err, /No VS Code-shaped editor was found/u);
       assert.match(result.err, /code, code-insiders, cursor, windsurf and codium/u);
     } finally {
@@ -93,9 +94,9 @@ describe("zclaude vscode", () => {
         listing: "gramini-labs.zclaude@0.0.1\\nvscodevim.vim@1.0.0\\n",
       });
       const env = { PATH: editors.bin, HOME: home.dir, NO_COLOR: "1" };
-      const result = await vscode(["status"], { env });
+      const result = await editor("status", { env });
       assert.match(result.err, /VS Code\s+0\.0\.1\s+\(older than the packaged one\)/u);
-      assert.match(result.err, /zclaude vscode install/u);
+      assert.match(result.err, /zclaude setup editor/u);
     } finally {
       await home.cleanup();
     }
@@ -106,7 +107,7 @@ describe("zclaude vscode", () => {
     try {
       const editors = await fakeEditors(home, ["code"]);
       const env = { PATH: editors.bin, HOME: home.dir, NO_COLOR: "1" };
-      const result = await vscode(["status"], { env, options: { json: true } });
+      const result = await editor("status", { env, options: { json: true } });
       const payload = JSON.parse(result.out);
       assert.equal(payload.extension, "gramini-labs.zclaude");
       assert.match(payload.vsix, /zclaude\.vsix$/u);
@@ -122,20 +123,9 @@ describe("zclaude vscode", () => {
     try {
       const editors = await fakeEditors(home, ["code"]);
       const env = { PATH: editors.bin, HOME: home.dir, NO_COLOR: "1" };
-      const result = await vscode(["uninstall"], { env });
+      const result = await editor("remove", { env });
       assert.match(result.err, /Removed gramini-labs\.zclaude from VS Code/u);
       assert.match(await editors.calls(), /code --uninstall-extension gramini-labs\.zclaude/u);
-    } finally {
-      await home.cleanup();
-    }
-  });
-
-  it("needs a subcommand, and rejects one it does not have", async () => {
-    const home = await tempHome();
-    try {
-      const env = { PATH: "", HOME: home.dir, NO_COLOR: "1" };
-      await assert.rejects(vscode([], { env }), /needs a subcommand/u);
-      await assert.rejects(vscode(["frobnicate"], { env }), /is not a command/u);
     } finally {
       await home.cleanup();
     }

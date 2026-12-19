@@ -23,6 +23,7 @@ import { pipeline } from "node:stream/promises";
 import { log } from "../logger.js";
 import { rewriteBody, serializeBody } from "./body.js";
 import { classifyRequest } from "./classify.js";
+import { cacheTtlOf } from "./affinity.js";
 import { errorBody, holdFor } from "./hold.js";
 import { downstreamHeaders, upstreamHeaders } from "./headers.js";
 import { classifyFailure, readQuotaHeaders } from "./retry.js";
@@ -108,22 +109,65 @@ async function attemptOnce({ target, request, parsed, buffer, req, path, deps, s
 
   // Free telemetry: these arrive on every subscription response, so the usage
   // endpoint becomes a fallback rather than the only source.
-  const quota = readQuotaHeaders(upstream.headers, now());
-  if (quota && target.record?.name) {
-    deps.observeUsage?.(target.record.name, quota, { env: deps.env, now: now() })?.catch?.(() => {});
-  }
+  await observeQuota({ target, upstream, req, deps });
 
-  const decision = classifyFailure({
-    status: upstream.status,
-    headers: upstream.headers,
-    bodyText: upstream.text ?? "",
-    error: upstream.error,
-    sameTargetAttempts,
-    burst: deps.config.burst,
-    now: now(),
-  });
+  const decision =
+    alternateDecision(target, upstream) ??
+    classifyFailure({
+      status: upstream.status,
+      headers: upstream.headers,
+      bodyText: upstream.text ?? "",
+      error: upstream.error,
+      sameTargetAttempts,
+      burst: deps.config.burst,
+      now: now(),
+    });
   const action = decision.action === "serve" || decision.action === "surface" ? decision.action : "next";
   return { action, upstream, decision, resolved };
+}
+
+/**
+ * File the quota headers a response carried under the account that answered.
+ * A session request carries its own login, so its readings belong to the
+ * profile the session started on, which the session names in a header.
+ */
+async function observeQuota({ target, upstream, req, deps }) {
+  const quota = readQuotaHeaders(upstream.headers, deps.now());
+  if (!quota) return;
+  const owner = target.kind === "session" ? await deps.recordForProfile?.(sessionProfile(req)) : target.record;
+  if (owner?.name) deps.observeUsage?.(owner, quota, { env: deps.env, now: deps.now() })?.catch?.(() => {});
+}
+
+/** The profile a session says it started on (`x-zclaude-profile`), or null. */
+function sessionProfile(req) {
+  const value = req.headers?.["x-zclaude-profile"];
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/**
+ * An alternate (an endpoint, a Z.ai model) that cannot answer moves the
+ * request on rather than surfacing its error: the session's own login is
+ * further down the chain and can. A server that did not answer at all sits
+ * out for a minute, so the requests behind this one do not each wait on it;
+ * a refusal of this request (too long, a field it does not take) says nothing
+ * about the next one.
+ */
+function alternateDecision(target, upstream) {
+  const answered = upstream.status >= 200 && upstream.status < 300 && !upstream.error;
+  const alternate = target.kind === "endpoint" || target.kind === "zai";
+  // A Z.ai 429 keeps its own handling: quota versus pacing is worth telling apart.
+  if (!alternate || answered || (target.kind === "zai" && upstream.status === 429)) return null;
+  const unreachable = Boolean(upstream.error) || upstream.status >= 500;
+  const why = upstream.error
+    ? `could not be reached (${upstream.error.message})`
+    : `answered ${upstream.status}${upstream.text ? `: ${String(upstream.text).slice(0, 160)}` : ""}`;
+  return {
+    action: "next-target",
+    penalise: unreachable,
+    penaltyMs: unreachable ? 60_000 : null,
+    waitMs: 0,
+    why,
+  };
 }
 
 const sleep = (ms) =>
@@ -185,6 +229,36 @@ async function runAttempts({ first, request, parsed, buffer, req, path, deps, pi
 }
 
 /**
+ * Claude Code's auto mode asks a model whether each tool call may run: a
+ * small, tool-free, sonnet-class request whose system prompt opens "You are a
+ * security monitor for autonomous…" (captured from Claude Code 2.1.353). By
+ * shape it is ideal alternate work, which is exactly why it is recognised: a
+ * permission decision is never handed to a model the person did not choose
+ * for it. It goes to Anthropic, on the session's own login in sticky mode.
+ */
+const PERMISSION_CHECK = /\bsecurity monitor for autonomous\b/iu;
+/** Where a permission check goes, whatever the table says. */
+const PERMISSION_ROUTE = Object.freeze([Object.freeze({ name: "session", kind: "session" })]);
+
+/**
+ * The request as selection sees it: its class, and what an endpoint needs to
+ * know to be offered it at all. The size estimate is bytes over three: JSON
+ * and code run denser than prose's four per token, and guessing high sends a
+ * borderline request to a bigger context rather than to a 400.
+ */
+function describeRequest(parsed, buffer, req) {
+  const base = classifyRequest(parsed, { betas: req.headers["anthropic-beta"] });
+  return {
+    ...base,
+    permissionCheck: PERMISSION_CHECK.test(base.systemText ?? ""),
+    needsTools: Array.isArray(parsed?.tools) && parsed.tools.length > 0,
+    estimatedTokens: Math.ceil(buffer.length / 3),
+    maxTokens: Number.isSafeInteger(parsed?.max_tokens) ? parsed.max_tokens : 0,
+    cacheTtlMs: cacheTtlOf(parsed),
+  };
+}
+
+/**
  * The `/v1/messages` lifecycle.
  *
  * @param {{req: object, res: object, path: string, deps: object}} input
@@ -214,11 +288,20 @@ export async function handleMessages({ req, res, path, deps: given }) {
     log.debug("router", "body did not parse; forwarding it unchanged", { bytes: buffer.length });
   }
 
-  const request = classifyRequest(parsed, { betas: req.headers["anthropic-beta"] });
-  const { targets: candidates } = candidatesFor(config, request.klass);
+  const request = describeRequest(parsed, buffer, req);
+  const candidates = request.permissionCheck ? PERMISSION_ROUTE : candidatesFor(config, request.klass).targets;
   const preferred = deps.affinity?.get(request) ?? null;
   const pick = (excluded = new Set()) =>
-    selector.choose({ candidates, klass: request.klass, now: now(), excluded, prefer: preferred });
+    selector.choose({
+      candidates,
+      klass: request.klass,
+      now: now(),
+      excluded,
+      prefer: preferred,
+      request,
+      targets: config.targets,
+      anthropic: config.anthropic,
+    });
 
   let first = (await pick()).target;
   if (!first) {
@@ -299,7 +382,20 @@ async function resolveModel(target, deps, request) {
  */
 function whoAnswered(target) {
   if (target.kind === "zai") return target.zaiProfile ?? "zai";
+  if (target.kind === "endpoint") return target.name;
+  if (target.kind === "session") return "own login";
   return target.record?.name ?? target.profile ?? null;
+}
+
+/**
+ * Keep the conversation where its cache now is: an account, the session's own
+ * login, an endpoint, a GLM model. Named as selection names it, so the next
+ * request's preference finds it. Rebinding on every answer is what slides the
+ * window, as each cache read restarts the cache's own lifetime.
+ */
+function bindConversation({ request, target, upstream, deps }) {
+  if (upstream.status < 200 || upstream.status >= 300) return;
+  deps.affinity?.bind(request, target.record?.name ?? target.name, deps.now(), request.cacheTtlMs);
 }
 
 /**
@@ -323,6 +419,7 @@ async function commit({ res, answer, target, request, deps, startedAt, attemptIn
 
   // ---- the point of no return ----
   res.writeHead(upstream.status, headers);
+  bindConversation({ request, target, upstream, deps });
 
   if (!upstream.body) {
     const text = upstream.text ?? "";

@@ -1,9 +1,9 @@
-// `zclaude renew`: the scheduled job that keeps profile logins alive, and the
-// commands to install it, inspect it and run it by hand.
+// The renewal job that keeps profile logins alive: `zclaude setup renewal`
+// installs it (`--remove` takes it out), `zclaude setup` shows it, and the
+// schedule runs `zclaude self renew`.
 
 import { EXIT, usageError } from "./errors.js";
 import { zclaudeHome } from "./config.js";
-import { log } from "./logger.js";
 import { listRegistered } from "./profiles/registry.js";
 import { describeResult, runRenewal } from "./renew/job.js";
 import { INTERVAL_SECONDS, install, status, uninstall } from "./renew/schedule.js";
@@ -19,7 +19,10 @@ export function selfBinary(env = process.env, argv = process.argv) {
   return fromEnv ?? argv[1] ?? "zclaude";
 }
 
-async function cmdRun({ options, env, security, fetchImpl }) {
+/**
+ * @param {{options: object, env: NodeJS.ProcessEnv, security?: object, fetchImpl?: typeof fetch}} context
+ */
+export async function renewNow({ options, env, security, fetchImpl }) {
   const { results, stopped, rotates } = await runRenewal({ env, security, fetchImpl, force: Boolean(options.force) });
   if (options.json) {
     process.stdout.write(`${JSON.stringify({ results, stopped, rotates }, null, 2)}\n`);
@@ -35,11 +38,11 @@ async function cmdRun({ options, env, security, fetchImpl }) {
   return EXIT.OK;
 }
 
-async function cmdInstall({ env, options, platform }) {
+export async function installRenewal({ env, options, platform }) {
   const profiles = (await listRegistered(env)).filter((profile) => profile.provider === "anthropic");
   if (profiles.length === 0 && !options.force) {
     info("There are no Anthropic profiles to keep alive yet, so nothing was scheduled.");
-    info("Run this again after `zclaude profile add`, or pass --force to schedule it anyway.");
+    info("Run this again after `zclaude account add`, or pass --force to schedule it anyway.");
     return EXIT.OK;
   }
   const result = await install({ binary: selfBinary(env), env, platform, logDir: join(zclaudeHome(env), "logs") });
@@ -56,14 +59,14 @@ async function cmdInstall({ env, options, platform }) {
   throw usageError(`Could not schedule the renewal with ${result.mechanism}.`, result.detail);
 }
 
-async function cmdUninstall({ env, platform }) {
+export async function removeRenewal({ env, platform }) {
   const result = await uninstall({ env, platform });
   if (result.removed.length === 0) info("Nothing was scheduled.");
   else success(`Removed: ${result.removed.join(", ")}.`);
   return EXIT.OK;
 }
 
-async function cmdStatus({ env, options, platform }) {
+export async function renewalStatus({ env, options, platform }) {
   const [schedule, state] = await Promise.all([status({ env, platform }), readRenewState(env)]);
   if (options.json) {
     process.stdout.write(`${JSON.stringify({ schedule, ...state }, null, 2)}\n`);
@@ -93,20 +96,4 @@ async function cmdStatus({ env, options, platform }) {
     warn(`The scheduled command is ${schedule.binary}, which does not look like zclaude any more.`);
   }
   return EXIT.OK;
-}
-
-const SUBCOMMANDS = { run: cmdRun, install: cmdInstall, uninstall: cmdUninstall, status: cmdStatus };
-export const RENEW_SUBCOMMANDS = Object.freeze(Object.keys(SUBCOMMANDS));
-
-/**
- * @param {{options: object, env: NodeJS.ProcessEnv}} context
- * @param {{security?: import("./credentials/keychain.js").SecurityRunner, fetchImpl?: typeof fetch, platform?: NodeJS.Platform}} [deps]
- */
-export function cmdRenewGroup(context, deps = {}) {
-  const [sub = "status", ...rest] = context.options.args ?? [];
-  if (!Object.hasOwn(SUBCOMMANDS, sub)) {
-    throw usageError(`\`zclaude renew ${sub}\` is not a command.`, `One of: ${RENEW_SUBCOMMANDS.join(", ")}.`);
-  }
-  log.debug("renew", "command", { sub });
-  return SUBCOMMANDS[sub]({ ...context, ...deps, args: rest });
 }

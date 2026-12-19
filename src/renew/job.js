@@ -149,7 +149,7 @@ async function renewOne(profile, { env, security, fetchImpl, now, horizonMs, for
   };
 }
 
-/** One line per profile, for `zclaude renew status` and the run's own output. */
+/** One line per profile, for `zclaude setup` and the run's own output. */
 export function describeResult(entry) {
   switch (entry.state_) {
     case "fresh": {

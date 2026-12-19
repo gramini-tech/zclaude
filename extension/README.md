@@ -1,54 +1,61 @@
 # zclaude for VS Code
 
-A `zc` item in the status bar that shows how much of each Claude Code account is left and picks which
-account this workspace's Claude Code uses.
+A `zc` item in the status bar that shows how much of each Claude Code account is left and switches the
+account Claude Code sessions start on, for the whole machine or for one folder.
 
 ## What it does
 
-The item reads `zc work` when the workspace is pinned to the profile `work`, and `zc <you>` (the local
-part of the address) when it runs on your default login. Hovering it opens a table with one row per
-account: your default login first, then every profile `zclaude` knows. Each row has the rolling 5-hour
-window, the week and the separately metered weekly window for each model, with a bar and the time the
-window resets, plus how many Claude Code sessions are open on that account.
+The item names the account a new session here starts on: `zc work` for the profile `work`, `zc <you>`
+(the local part of the address) for your default login, `zc auto` for whichever profile has the most
+room. A pin mark means this folder has an account of its own; a warning mark means the claude shims
+are not installed, so the editor's sessions do not follow zclaude yet. Hovering opens a table with one
+row per account: your default login first, then every profile `zclaude` knows. Each row has the
+rolling 5-hour window, the week and the separately metered weekly window for each model, with a bar
+and the time the window resets, plus how many Claude Code sessions are open on that account.
 
-Each Anthropic row has a `use here` link. It points this workspace at that profile. The pinned row
-reads `in use here` and carries a `use default` link that undoes it. A row whose login has expired has
-a `sign in` link that opens a terminal running `zclaude profile login <name>`; for the default login
+Each row has a `use` link, which makes it the machine's account (`zclaude use`), and a `pin here`
+link, which gives this folder that account (`zclaude pin`). A row whose login has expired has a
+`sign in` link that opens a terminal running `zclaude account login <name>`; for the default login
 Claude Code asks for its own sign-in, so there is no link.
 
-Clicking the item opens a list: Auto (the profile `zclaude pick` would launch, which this pins), the
-default login, and each profile. The list also carries:
+Clicking the item opens a list: Auto, the default login and each profile, each making that the
+machine's account. The list also carries:
 
+- **Pin this folder to an account…** or, on a pinned folder, **Unpin this folder**.
 - **Refresh usage** fetches past the cache. This is the retry when the usage API errored.
-- **Add a profile…** opens a terminal running `zclaude add`, because signing in needs a browser.
-- **Remove a profile…** runs `zclaude remove <name> --yes` behind a confirmation. A workspace pinned
-  to the removed profile goes back to the default login.
+- **Add a profile…** opens a terminal running `zclaude account add`, because signing in needs a browser.
+- **Remove a profile…** runs `zclaude account remove <name> --yes` behind a confirmation.
 
-## How a workspace is pinned
+After any switch it offers **Restart sessions now**. Sessions already open keep the account they
+started on until their process restarts; restarting the extension host restarts them, and Claude
+Code's `continueAfterReload` carries each one on from where it was, on the new account.
 
-Every zclaude profile is its own `CLAUDE_CONFIG_DIR` with its own login. Claude Code's VS Code
-extension (2.1.284 and newer) reads that variable from its `claudeCode.environmentVariables` setting,
-so pinning a workspace writes one entry there, at workspace scope:
+## How the editor reaches the account
 
-```json
-"claudeCode.environmentVariables": [{ "name": "CLAUDE_CONFIG_DIR", "value": "/Users/you/.zclaude/profiles/work" }]
-```
+Every zclaude profile is its own `CLAUDE_CONFIG_DIR` with its own login. `zclaude setup shims`
+writes a wrapper, `~/.zclaude/bin/claude-vscode-wrapper`, and points Claude Code's
+`claudeCode.claudeProcessWrapper` user setting at it in every installed editor. Claude Code reads that
+setting for each session it starts, so this works without a reload, and before this extension is
+even updated. Claude Code then starts every session through
+the wrapper, which runs `zclaude exec`: the folder's pin, else the machine's active account, decides
+the config directory, and the bundled claude starts in it. Nothing names a profile in your settings,
+and Z.ai profiles work too, since their key goes into the process environment.
 
-Every other entry in that array is kept as it was. `use default` removes only the `CLAUDE_CONFIG_DIR`
-entry, and drops the setting when nothing else is in it. The path is absolute because Claude Code does
-not expand `~` there. A new Claude Code tab picks the change up; a tab that is already open keeps the
-account it started with.
+A wrapper someone else set is left alone. `zclaude setup shims --remove` removes zclaude's own. This
+extension never writes that setting: the CLI is its one writer.
 
-With no folder open there is no workspace scope, so the entry goes into your user settings and the
-extension says so.
+zclaude 0.3 pinned a workspace with a `CLAUDE_CONFIG_DIR` entry in `claudeCode.environmentVariables`.
+Current Claude Code reads that setting from user settings only, so a workspace entry did nothing. The
+extension moves such an entry to `zclaude pin` (or, in user settings, to `zclaude use` when the
+default login is active) and removes it.
 
-This extension never moves your default login. It reads it (for the account name and its usage) and
-`zclaude` does the same. Copying OAuth tokens between login stores gave one single-use refresh token
-two owners and logged people out, which is why the old `switch` and `auto` commands are gone.
+This extension never moves a login. Copying OAuth tokens between login stores gave one single-use
+refresh token two owners and logged people out, which is why zclaude chooses a directory per session
+instead.
 
 ## What it needs
 
-[zclaude](https://github.com/gramini-tech/zclaude) 0.3.0 or newer on the machine:
+[zclaude](https://github.com/gramini-tech/zclaude) 0.4.0 or newer on the machine:
 
 ```sh
 curl -fsSL https://gramini-tech.github.io/zclaude/install | bash
@@ -56,8 +63,9 @@ curl -fsSL https://gramini-tech.github.io/zclaude/install | bash
 npm install -g github:gramini-tech/zclaude
 ```
 
-When it finds an older one the item says so and offers `zclaude self-update`. The extension shells out
-to `zclaude list --json`, `zclaude sessions --json` and `zclaude pick --json` and renders the answers.
+When it finds an older one the item says so and offers `zclaude self update`. The extension shells out
+to `zclaude account list --json`, `zclaude sessions --json`, `zclaude account best --json` and `zclaude use --json`
+and renders the answers; every change it makes is a `zclaude use` or `zclaude pin` command.
 It holds no credential logic of its own: every Keychain read happens in zclaude, which is also where
 the tests for that live.
 

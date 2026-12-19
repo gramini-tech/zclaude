@@ -27,9 +27,39 @@
 // terminal would share a single value: coarser than this and no cheaper.
 
 import { createHash } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 
-/** Anthropic's cache lifetime. Past it there is nothing to stay near. */
+import { log } from "../logger.js";
+
+/**
+ * Anthropic's default cache lifetime. Past it there is nothing to stay near.
+ * A request that asks for the one-hour cache gets a binding that long
+ * (`cacheTtlOf`), so a conversation idle for ten minutes still finds its cache.
+ */
 export const DEFAULT_TTL_MS = 300_000;
+const HOUR_MS = 3_600_000;
+
+/**
+ * How long this request's cached prefix lives: the longest `cache_control`
+ * lifetime it asks for anywhere (system, tools, messages), five minutes when
+ * it names none.
+ * @param {object | null} body
+ */
+export function cacheTtlOf(body) {
+  let longest = DEFAULT_TTL_MS;
+  const visit = (blocks) => {
+    if (!Array.isArray(blocks)) return;
+    for (const block of blocks) {
+      if (block?.cache_control?.ttl === "1h") longest = HOUR_MS;
+      if (Array.isArray(block?.content)) visit(block.content);
+    }
+  };
+  visit(body?.system);
+  visit(body?.tools);
+  visit(body?.messages);
+  return longest;
+}
 /** A long-running router must not grow without bound for abandoned tabs. */
 const MAX_ENTRIES = 2000;
 
@@ -50,25 +80,80 @@ export function conversationKey(request) {
 }
 
 /**
- * A bounded map of conversation to account.
+ * A bounded map of conversation to the account or model that holds its cache.
  *
- * @param {{ttlMs?: number, max?: number, enabled?: boolean}} [options]
+ * `file`, when given, keeps the bindings across a restart of the router: they
+ * are loaded when it starts and written at most every `saveMs` while they
+ * change, and once more by `save()` on the way down. A binding is the whole
+ * reason a cache survives, so losing them all to a restart would make every
+ * open conversation pay for its full context again.
+ *
+ * @param {{ttlMs?: number, max?: number, enabled?: boolean, file?: string | null, saveMs?: number}} [options]
  */
-export function createAffinity({ ttlMs = DEFAULT_TTL_MS, max = MAX_ENTRIES, enabled = true } = {}) {
-  /** @type {Map<string, {target: string, at: number}>} */
+export function createAffinity({
+  ttlMs = DEFAULT_TTL_MS,
+  max = MAX_ENTRIES,
+  enabled = true,
+  file = null,
+  saveMs = 30_000,
+} = {}) {
+  /** @type {Map<string, {target: string, at: number, ttlMs: number}>} */
   const held = new Map();
-
   const forget = (key) => held.delete(key);
+  let dirty = false;
+  let timer = null;
+
+  async function save() {
+    if (!file || !dirty) return;
+    dirty = false;
+    try {
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      const tmp = `${file}.${process.pid}.tmp`;
+      await writeFile(tmp, JSON.stringify([...held]), { mode: 0o600 });
+      await rename(tmp, file);
+    } catch (error) {
+      log.debug("router", "affinity not saved", { error });
+    }
+  }
+
+  function changed() {
+    dirty = true;
+    if (!file || timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      save().catch(() => {});
+    }, saveMs);
+    timer.unref?.();
+  }
 
   return {
-    /** Which account this conversation was last served by, if it still counts. */
+    /** Read bindings a previous router left, dropping the expired. */
+    async load(now = Date.now()) {
+      if (!file) return 0;
+      try {
+        const parsed = JSON.parse(await readFile(file, "utf8"));
+        const entries = Array.isArray(parsed) ? parsed : [];
+        for (const [key, value] of entries) {
+          const live = value && now - Number(value.at) <= Number(value.ttlMs ?? ttlMs);
+          if (live && typeof key === "string" && typeof value?.target === "string") held.set(key, value);
+        }
+      } catch {
+        // No file yet, or a torn one: start empty, which is what a cold router is.
+      }
+      return held.size;
+    },
+
+    save,
+
+    /** Which account this conversation was last served by, if its cache still lives. */
     get(request, now = Date.now()) {
       if (!enabled) return null;
       const key = conversationKey(request);
       const found = held.get(key);
       if (!found) return null;
-      if (now - found.at > ttlMs) {
+      if (now - found.at > (found.ttlMs ?? ttlMs)) {
         forget(key);
+        changed();
         return null;
       }
       // Re-inserted so the map's own order is least-recently-used, which is
@@ -78,23 +163,28 @@ export function createAffinity({ ttlMs = DEFAULT_TTL_MS, max = MAX_ENTRIES, enab
       return found.target;
     },
 
-    /** Remember where this conversation went. */
-    bind(request, target, now = Date.now()) {
+    /**
+     * Remember where this conversation went, for as long as its cache lives.
+     * Every successful response rebinds, which is also what slides the window:
+     * Anthropic's cache lifetime restarts on each read.
+     */
+    bind(request, target, now = Date.now(), lifetimeMs = ttlMs) {
       if (!enabled || !target) return;
       const key = conversationKey(request);
       held.delete(key);
-      held.set(key, { target, at: now });
+      held.set(key, { target, at: now, ttlMs: lifetimeMs });
       while (held.size > max) {
         const oldest = held.keys().next().value;
         if (oldest === undefined) break;
         held.delete(oldest);
       }
+      changed();
     },
 
     /** Forget it, which a quota 429 does: that account can no longer serve it. */
     release(request) {
       if (!enabled) return;
-      forget(conversationKey(request));
+      if (forget(conversationKey(request))) changed();
     },
 
     size() {

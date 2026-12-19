@@ -11,8 +11,10 @@ import { dirname, join } from "node:path";
 
 import { zaiConfig, zclaudeHome } from "../config.js";
 import { log } from "../logger.js";
-import { claudeCredentialService } from "../profiles/keychain-name.js";
+import { claudeCredentialService, DEFAULT_CREDENTIAL_SERVICE } from "../profiles/keychain-name.js";
 import { describeCredential, parseCredential, readCredential } from "../credentials/keychain.js";
+import { accountKey, configFileIn, configFilePath, readIdentityBlock } from "../credentials/identity.js";
+import { defaultLoginDir } from "../profiles/launch.js";
 import { lineageOf, refreshLineage } from "../credentials/lineage.js";
 import { acquire } from "../credentials/locks.js";
 import { loadCredential } from "../store.js";
@@ -20,7 +22,9 @@ import { fetchQuota } from "../zai.js";
 import { fetchUsage, needsRefresh, normaliseUsage } from "./anthropic.js";
 import { countdown, resetPhrase, resetTime } from "./when.js";
 
-const CACHE_VERSION = 1;
+// 2: entries are filed by account (credentials/identity.js accountKey), not by
+// profile name. A version-1 file is a cache and is simply dropped.
+const CACHE_VERSION = 2;
 const DEFAULT_TTL_MS = 60_000;
 /** Z.ai reports window units as numbers; 3 is the rolling 5 hours, 6 the week. */
 const QUOTA_WINDOWS = { 5: "fiveHour", 3: "fiveHour", 6: "weekly" };
@@ -29,19 +33,47 @@ export function usagePath(env = process.env) {
   return join(zclaudeHome(env), "usage.json");
 }
 
-/** @returns {Promise<{version: number, profiles: Record<string, object>, backoffUntil: number}>} */
+/** @returns {Promise<{version: number, accounts: Record<string, object>, backoffUntil: number}>} */
 export async function readCache(env = process.env) {
   try {
     const parsed = JSON.parse(await readFile(usagePath(env), "utf8"));
-    if (parsed?.version !== CACHE_VERSION) return { version: CACHE_VERSION, profiles: {}, backoffUntil: 0 };
+    if (parsed?.version !== CACHE_VERSION) return { version: CACHE_VERSION, accounts: {}, backoffUntil: 0 };
     return {
       version: CACHE_VERSION,
-      profiles: parsed.profiles && typeof parsed.profiles === "object" ? parsed.profiles : {},
+      accounts: parsed.accounts && typeof parsed.accounts === "object" ? parsed.accounts : {},
       backoffUntil: Number(parsed.backoffUntil) || 0,
     };
   } catch {
-    return { version: CACHE_VERSION, profiles: {}, backoffUntil: 0 };
+    return { version: CACHE_VERSION, accounts: {}, backoffUntil: 0 };
   }
+}
+
+/**
+ * The usage record for the default login. Its identity file is the one in the
+ * home directory (identity.js configFilePath), beside its config directory
+ * rather than in it, and its credential is the unsuffixed store item.
+ */
+export function defaultLoginRecord(env = process.env) {
+  return {
+    name: "claude",
+    provider: "anthropic",
+    dir: defaultLoginDir(env),
+    configPath: configFilePath(env),
+    credentialService: DEFAULT_CREDENTIAL_SERVICE,
+  };
+}
+
+/**
+ * Where a record's numbers are filed: the account it is signed in to now,
+ * read at the moment of asking. A Z.ai key is its own pool, named by profile.
+ * A slot with no account (signed out, never signed in) is filed under its
+ * own name, so it shares nothing.
+ * @param {UsageRecord} record
+ */
+export async function usageKeyOf(record) {
+  if (record.provider === "zai") return `zai:${record.name}`;
+  const identity = await readIdentityBlock(record.configPath ?? configFileIn(record.dir)).catch(() => null);
+  return accountKey(identity) ?? `slot:${record.name}`;
 }
 
 async function writeCache(cache, env = process.env) {
@@ -143,7 +175,7 @@ export function signInHint(usage, profile) {
   const name = typeof profile === "string" ? profile : (profile?.id ?? profile?.name ?? "");
   const builtin = typeof profile === "object" && profile?.builtin === true;
   if (!builtin) {
-    const command = `zclaude profile login ${name}`;
+    const command = `zclaude account login ${name}`;
     return { command, why, how: `run \`${command}\``, here: true };
   }
   return { command: null, why, how: "launch it; Claude Code asks for a login itself", here: false };
@@ -307,6 +339,7 @@ async function anthropicUsage(record, options) {
  * @property {string} provider "anthropic" or "zai"
  * @property {string} [dir] the profile's config directory, for an Anthropic login
  * @property {string} [credentialService] overrides the service derived from `dir`
+ * @property {string} [configPath] the identity file, when it is not the one inside `dir`
  */
 
 /**
@@ -328,17 +361,26 @@ export async function usageFor(record, options = {}) {
     settled: collect = null,
   } = options;
   const cache = given ?? (await readCache(env));
-  const served = servedFromCache(cache, record.name, { now, ttlMs, force });
-  if (served) return served;
+  const key = await usageKeyOf(record);
+  const served = servedFromCache(cache, key, { now, ttlMs, force });
+  if (served) return { ...served, account: key };
 
   const fetched =
     record.provider === "zai"
       ? await zaiUsage(record, { env, fetchImpl, signal, now })
       : await anthropicUsage(record, { env, fetchImpl, signal, allowRefresh, now, security });
-  const result = settle(record.name, fetched, { now, previous: cache.profiles[record.name] });
+  // Filed under the account the slot holds after the lookup: a sign-in that
+  // landed while it ran moved the slot, and these numbers came from whichever
+  // credential the lookup read, so they are filed only when the two agree.
+  const after = await usageKeyOf(record);
+  if (after !== key) {
+    log.warn("usage", "the account changed during a usage lookup; not filed", { profile: record.name });
+    return { ...empty("unknown", "the account changed while its usage was being read"), account: after };
+  }
+  const result = settle(key, fetched, { now, previous: cache.accounts[key] });
   collect?.push(result);
   if (persist) await persistSettled([result], { env, now });
-  return result.returned;
+  return { ...result.returned, account: key };
 }
 
 /** Numbers worth keeping when the next lookup fails. */
@@ -348,11 +390,11 @@ function hasNumbers(usage) {
 
 /** The cache's answer, when it has one worth giving. */
 function servedFromCache(cache, name, { now, ttlMs, force }) {
-  const cached = cache.profiles[name];
+  const cached = cache.accounts[name];
   if (!force && cached && now - (cached.fetchedAt ?? 0) < ttlMs) return { ...cached, state: cached.state ?? "ok" };
   const until = backoffFor(cache, name);
   if (until > now) {
-    log.debug("usage", "in backoff, serving cache", { profile: name, until });
+    log.debug("usage", "in backoff, serving cache", { account: name, until });
     if (!cached) return empty("throttled");
     // "stale" means "these numbers are old". An entry with no numbers has a
     // reason instead, and relabelling it would render as an empty row.
@@ -389,7 +431,7 @@ function settle(name, fetched, { now, previous }) {
 
 /** Whatever is holding this profile back: its own 429, or a machine-wide one. */
 function backoffFor(cache, name) {
-  const own = Number(cache.profiles[name]?.backoffUntil) || 0;
+  const own = Number(cache.accounts[name]?.backoffUntil) || 0;
   return Math.max(Number(cache.backoffUntil) || 0, own);
 }
 
@@ -414,9 +456,9 @@ async function persistSettled(settled, { env, now }) {
   }
   try {
     const next = await readCache(env);
-    for (const { name, entry } of settled) next.profiles[name] = entry;
+    for (const { name, entry } of settled) next.accounts[name] = entry;
     const throttled = settled.filter((one) => one.backoffUntil > now);
-    const affected = Object.values(next.profiles).filter((one) => (Number(one.backoffUntil) || 0) > now).length;
+    const affected = Object.values(next.accounts).filter((one) => (Number(one.backoffUntil) || 0) > now).length;
     // A 429 now backs off the account that earned it. The machine-wide backoff
     // is kept for the case that says something different: a limit catching two
     // accounts at once is not per-account, so there is nothing to learn by
@@ -472,12 +514,16 @@ function mergeObserved(previous, observed, now) {
  *
  * Never throws and never blocks the request it came from.
  *
- * @param {string} profile
+ * Filed under the account the record's slot holds as the reading lands, so a
+ * profile re-signed to another account never inherits the old one's numbers.
+ *
+ * @param {UsageRecord} record the profile whose credential the response came back on
  * @param {{fiveHour: {pct: number, resetsAt: string | null} | null, weekly: {pct: number} | null, status?: string | null, fetchedAt?: number}} observed
  * @param {{env?: NodeJS.ProcessEnv, now?: number}} [options]
  */
-export async function observeUsage(profile, observed, { env = process.env, now = Date.now() } = {}) {
-  if (!profile || !observed || (!observed.fiveHour && !observed.weekly)) return null;
+export async function observeUsage(record, observed, { env = process.env, now = Date.now() } = {}) {
+  if (!observed || !record?.name || (!observed.fiveHour && !observed.weekly)) return null;
+  const key = await usageKeyOf(record);
   let release;
   try {
     release = await acquire(`${usagePath(env)}.lock`, { staleMs: 5000, timeoutMs: 2000 });
@@ -489,15 +535,15 @@ export async function observeUsage(profile, observed, { env = process.env, now =
   }
   try {
     const cache = await readCache(env);
-    const previous = cache.profiles[profile] ?? {};
+    const previous = cache.accounts[key] ?? {};
     // A cached reading taken *after* this one wins: responses can land out of
     // order, and a stale number overwriting a fresh one is worse than skipping.
     if (Number(previous.fetchedAt) > (observed.fetchedAt ?? now)) return null;
     const merged = mergeObserved(previous, observed, now);
-    cache.profiles[profile] = merged;
+    cache.accounts[key] = merged;
     await writeCache(cache, env);
     log.debug("usage", "recorded a reading from response headers", {
-      profile,
+      profile: record.name,
       fiveHour: merged.fiveHour?.pct ?? null,
       weekly: merged.weekly?.pct ?? null,
     });
@@ -518,12 +564,21 @@ export async function usageForAll(records, options = {}) {
   const cache = await readCache(env);
   const results = {};
   const settled = [];
+  // Two names on one account (the default login and a profile, or two
+  // profiles) are one quota: one lookup answers both.
+  /** @type {Map<string, Promise<object>>} */
+  const inFlight = new Map();
   await Promise.all(
     records.map(async (record) => {
-      const usage = await usageFor(record, { ...rest, env, now, cache, persist: false, settled }).catch((error) => {
-        log.warn("usage", "usage lookup failed", { profile: record.name, error });
-        return empty("unknown", error.message);
-      });
+      const key = await usageKeyOf(record);
+      if (!inFlight.has(key)) {
+        const lookup = usageFor(record, { ...rest, env, now, cache, persist: false, settled }).catch((error) => {
+          log.warn("usage", "usage lookup failed", { profile: record.name, error });
+          return { ...empty("unknown", error.message), account: key };
+        });
+        inFlight.set(key, lookup);
+      }
+      const usage = await inFlight.get(key);
       results[record.name] = usage;
       onResult?.(record.name, usage);
     }),

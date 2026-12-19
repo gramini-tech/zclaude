@@ -102,13 +102,29 @@ export function sameAccountGroups(accounts) {
   /** @type {Map<string, string[]>} */
   const seen = new Map();
   for (const account of accounts) {
-    if (!account.accountUuid || !account.organizationUuid) continue;
-    const key = `${account.accountUuid}/${account.organizationUuid}`;
+    const key = accountKey(account);
+    if (!key) continue;
     const names = seen.get(key) ?? [];
     names.push(account.name);
     seen.set(key, names);
   }
   return [...seen.values()].filter((names) => names.length > 1);
+}
+
+/**
+ * The one name of an account: both uuids, because one address can hold a
+ * company seat and a personal plan, which share an accountUuid and differ in
+ * organisation, and are metered apart. Null when either is missing. Every
+ * per-account fact (usage, a header reading, a running session) is filed under
+ * this and never under a profile name or the word "claude": the default
+ * login's slot can be signed in to another account by anything on the
+ * machine, and the numbers must follow the account, not the slot.
+ * @param {{accountUuid?: string | null, organizationUuid?: string | null} | null | undefined} identity
+ */
+export function accountKey(identity) {
+  const account = identity?.accountUuid;
+  const organization = identity?.organizationUuid;
+  return account && organization ? `${account}/${organization}` : null;
 }
 
 /**
