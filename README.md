@@ -529,7 +529,8 @@ same as you change any of it on any of them.
 
 ```sh
 zclaude sync on [--no-browser]   # sign in with Google; the first machine sets a recovery passphrase
-                                 # (--callback-port <p> listens on p, for an SSH tunnel: what `sync add` uses)
+                                 # (--callback-port <p> listens on p, for an SSH tunnel, and --editor speaks
+                                 #  JSON steps: what `sync add` and VS Code use)
 zclaude sync approve [machine]   # on a machine already syncing: let one that asked to join in
 zclaude sync deny <machine>      # refuse a request
 zclaude sync status [--json]

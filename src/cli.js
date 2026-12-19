@@ -74,6 +74,7 @@ const VALUE_FLAGS = Object.freeze({
   "-n": "number",
 });
 const BOOL_FLAGS = Object.freeze({
+  "--editor": "editor",
   "--no-banner": "noBanner",
   "--reconfigure": "reconfigure",
   "--no-login": "noLogin",

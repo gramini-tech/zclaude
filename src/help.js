@@ -163,7 +163,8 @@ const TOPICS = Object.freeze({
                                   and every other one is approved by a machine already syncing
                                   (or takes that passphrase). --no-browser over SSH: paste back the
                                   address the browser lands on; --callback-port <p> listens on p,
-                                  for an SSH tunnel (what \`sync add\` uses)
+                                  for an SSH tunnel; --editor says each step as a JSON line and
+                                  reads the passphrase on stdin (what \`sync add\` and VS Code use)
   zclaude sync approve [machine]  let a machine that asked to join have your profiles; compare the
                                   code it shows with the one here
   zclaude sync deny <machine>     refuse a machine's request
