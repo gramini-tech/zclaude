@@ -82,8 +82,9 @@ cannot find zclaude, set `zclaude.path`.
 
 ## Notes
 
-- Z.ai profiles cannot be pinned. Their login is an endpoint plus a key, and pinning one would mean
-  writing the key into settings as plain text. Run `zclaude <name>` in a terminal for those.
+- Local model servers (`zclaude account add <name> --provider vllm`) are listed as "load balancing"
+  with "no limits: your own machine": they take subagent work through the router and are never offered
+  as an account to use or pin.
 - Two profiles signed in to one account report one quota, so their rows show the same numbers. The hover
   says so above the table.
 - Routing a single session across several accounts is done in the terminal, described under

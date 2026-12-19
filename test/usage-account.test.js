@@ -381,7 +381,7 @@ describe("the cache file", () => {
         "utf8",
       );
       const cache = await readCache(w.env);
-      assert.deepEqual(cache, { version: 2, accounts: {}, backoffUntil: 0 });
+      assert.deepEqual(cache, { version: 2, accounts: {}, backoffUntil: 0, buckets: {}, claims: {} });
     } finally {
       await w.home.cleanup();
     }

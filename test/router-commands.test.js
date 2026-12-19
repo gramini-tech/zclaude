@@ -5,8 +5,9 @@
 // can reach a real route table, a real profile or a real Keychain. The service
 // manager is never reached either: PATH holds only stub `launchctl` and
 // `systemctl` scripts that log their arguments, and `execFile` resolves
-// commands through the env it is given. Endpoints are fake servers on
-// 127.0.0.1.
+// commands through the env it is given. A local model server is a fake one on
+// 127.0.0.1, registered as a profile (`account add --provider vllm`), which is
+// the only place the router reads servers from.
 
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -24,12 +25,14 @@ import {
   acceptRisk,
   cmdRouterGroup,
   routesAnthropic,
+  servingLines,
 } from "../src/router-commands.js";
 import { agentPath, unitPath } from "../src/router/daemon.js";
 import { DEFAULT_ROUTER_CONFIG, ROUTE_CLASSES, loadRouterConfig, routerConfigPath } from "../src/router/config.js";
 import { appendLedgerEntry } from "../src/router/ledger-file.js";
 import { routerStatePath } from "../src/router/service.js";
-import { putRegistered, removeRegistered } from "../src/profiles/registry.js";
+import { putRegistered, registryPath, removeRegistered } from "../src/profiles/registry.js";
+import { captureOutput } from "./helpers.js";
 
 const home = await mkdtemp(join(tmpdir(), "zclaude-router-cli-"));
 const bin = join(home, "stubs");
@@ -60,6 +63,7 @@ beforeEach(async () => {
   await rm(join(home, "Library"), { recursive: true, force: true });
   await rm(join(home, ".config"), { recursive: true, force: true });
   await rm(join(home, "router", "ledger.jsonl"), { force: true });
+  await rm(registryPath(env), { force: true });
 });
 
 /** What the stub service managers were asked, one line per call. */
@@ -69,28 +73,8 @@ async function serviceCalls() {
 
 /** Run one subcommand and collect everything it printed, on both streams. */
 async function run(args, options = {}, deps = {}) {
-  const written = [];
-  const errors = [];
-  const original = process.stdout.write.bind(process.stdout);
-  const originalErr = process.stderr.write.bind(process.stderr);
-  process.stdout.write = (chunk) => {
-    written.push(String(chunk));
-    return true;
-  };
-  process.stderr.write = (chunk) => {
-    errors.push(String(chunk));
-    return true;
-  };
-  try {
-    const code = await cmdRouterGroup({ options: { args, ...options }, env }, deps);
-    return { code, out: written.join(""), err: errors.join("") };
-  } catch (error) {
-    error.err = errors.join("");
-    throw error;
-  } finally {
-    process.stdout.write = original;
-    process.stderr.write = originalErr;
-  }
+  const { out, err, value } = await captureOutput(() => cmdRouterGroup({ options: { args, ...options }, env }, deps));
+  return { code: value, out, err };
 }
 
 /** A listener that answers the router's healthz, recorded as the machine's router. */
@@ -189,19 +173,198 @@ describe("zclaude router status", () => {
     assert.equal(down.running.live, false);
   });
 
-  it("lists an endpoint as an alternate, reachable or not", async () => {
-    const vllm = await fakeVllm({ tools: true });
-    await run(["endpoint", "add", "ml"], { url: vllm.url });
+  it("lists a registered server as an alternate, reachable or not, ahead of each Z.ai profile", async () => {
+    const vllm = await fakeVllm({ tools: false });
+    await putRegistered(
+      {
+        name: "ml",
+        provider: "vllm",
+        url: vllm.url,
+        network: "machine",
+        model: { id: "qwen3", contextWindow: 32_768, tools: false },
+        equivalent: "sonnet",
+      },
+      env,
+    );
+    await putRegistered({ name: "glm", provider: "zai", dir: join(home, "glm") }, env);
     try {
       const up = JSON.parse((await run(["status"], { json: true })).out);
-      assert.equal(up.alternates[0].name, "ml");
-      assert.equal(up.alternates[0].up, true);
-      assert.match(up.alternates[0].detail, /qwen3 at http:\/\/127\.0\.0\.1:\d+, 32768 tokens, tools/u);
+      assert.deepEqual(up.alternates, [
+        {
+          name: "ml",
+          kind: "local",
+          up: true,
+          detail: `local (this machine) at ${vllm.url}: qwen3 as sonnet (32768 tokens, no tools) and below`,
+        },
+        // Named as the selector names its target, so one line reads the same everywhere.
+        { name: "glm.glm", kind: "zai", up: null, detail: "Z.ai GLM: latest for sonnet, latest:fast for haiku" },
+      ]);
+      assert.deepEqual(up.targets.ml, undefined, "and it is not a target in the table");
+      const text = (await run(["status"])).out;
+      assert.match(
+        text,
+        new RegExp(
+          `alternate\\s+ml\\s+local \\(this machine\\) at ${vllm.url}: qwen3 as sonnet \\(32768 tokens, no tools\\) and below\\s+up\\n`,
+          "u",
+        ),
+      );
+      assert.match(
+        text,
+        /Z\.ai GLM: latest for sonnet, latest:fast for haiku\s*\n/u,
+        "a Z.ai profile has no reach to ask",
+      );
     } finally {
       await vllm.close();
     }
     const down = JSON.parse((await run(["status"], { json: true })).out);
     assert.equal(down.alternates[0].up, false);
+    assert.equal(down.alternates[1].up, null);
+    assert.match((await run(["status"])).out, /and below\s+unreachable\n/u);
+  });
+
+  it("asks each registered server whether it is up, once, at its /v1/models", async () => {
+    const vllm = await fakeVllm({ tools: false });
+    await putRegistered(
+      {
+        name: "ml",
+        provider: "vllm",
+        url: vllm.url,
+        model: { id: "qwen3", contextWindow: 32_768, tools: false },
+        equivalent: "sonnet",
+      },
+      env,
+    );
+    try {
+      await run(["status"], { json: true });
+      assert.deepEqual(
+        vllm.seen.map((one) => one.url),
+        ["/v1/models"],
+        "the model list, and no tool probe",
+      );
+    } finally {
+      await vllm.close();
+    }
+  });
+
+  it("says how to add a server when there are none", async () => {
+    const { err, out } = await run(["status"]);
+    assert.match(out + err, /No alternates yet: `zclaude account add <name> --provider vllm --url <url>`/u);
+    assert.doesNotMatch(out + err, /router endpoint/u);
+  });
+
+  it("calls the session target 'your accounts (balanced)' when the table is balanced", async () => {
+    await writeFile(routerConfigPath(env), JSON.stringify({ ...DEFAULT_ROUTER_CONFIG, anthropic: "balanced" }), "utf8");
+    const body = JSON.parse((await run(["status"], { json: true })).out);
+    assert.equal(body.anthropic, "balanced");
+    assert.deepEqual(body.routes.opus.to, ["your accounts (balanced)"]);
+    assert.deepEqual(body.routes.sonnet.to, ["alternates", "your accounts (balanced)"]);
+    await rm(routerConfigPath(env));
+    const sticky = JSON.parse((await run(["status"], { json: true })).out);
+    assert.deepEqual(sticky.routes.opus.to, ["own login"]);
+  });
+});
+
+describe("zclaude router status: what is in use", () => {
+  const NOW = Date.now();
+  const SECOND = 1000;
+  const view = {
+    windowMs: 300_000,
+    accounts: [
+      { session: "work", account: "work", klass: "opus", at: NOW - 5 * SECOND },
+      { session: "full", account: "spare", klass: "opus", at: NOW - 60 * SECOND },
+      { session: null, account: "solo", klass: "sonnet", at: NOW - 89 * SECOND },
+    ],
+    models: [
+      { klass: "haiku", via: "ml", model: "qwen3", at: NOW - 2 * SECOND },
+      { klass: "sonnet", via: "glm", model: null, at: NOW - 3 * SECOND },
+    ],
+  };
+  // A line carries colour codes unless the environment says not to. The
+  // status output is painted through the real process environment, so this
+  // says so for the whole suite rather than only for what `run` passes.
+  const colourBefore = process.env.NO_COLOR;
+  process.env.NO_COLOR = "1";
+  const plain = (text) => text;
+  after(() => {
+    if (colourBefore === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = colourBefore;
+  });
+
+  it("says, per session, which account answers it, and whether it moved; then which alternate answers each class", () => {
+    assert.deepEqual(servingLines(view, NOW).map(plain), [
+      "work's sessions on work, opus 5 s ago",
+      "full's sessions on spare (moved off full), opus 60 s ago",
+      "sessions on solo, sonnet 89 s ago",
+      "haiku work on ml (qwen3), 2 s ago",
+      "sonnet work on glm (?), 3 s ago",
+    ]);
+    const later = servingLines({ ...view, accounts: view.accounts.slice(0, 1) }, NOW + 10 * 60 * SECOND);
+    assert.equal(plain(later[0]), "work's sessions on work, opus 10 min ago");
+  });
+
+  it("says nothing answered when the view is empty, naming the window", () => {
+    const lines = servingLines({ windowMs: 300_000, accounts: [], models: [] }, NOW).map(plain);
+    assert.deepEqual(lines, ["nothing answered in the last 5 min"]);
+    assert.deepEqual(servingLines({ windowMs: 60_000, accounts: [], models: [] }, NOW).map(plain), [
+      "nothing answered in the last 1 min",
+    ]);
+  });
+
+  it("reads the view from the shared ledger, and prints it as the in-use lines", async () => {
+    const row = (over) => ({
+      at: Date.now(),
+      klass: "opus",
+      target: "session",
+      via: "own login",
+      status: 200,
+      ms: 5,
+      ...over,
+    });
+    await appendLedgerEntry(row({ kind: "session", session: "work", account: "work" }), { env });
+    await appendLedgerEntry(row({ kind: "session", session: "full", account: "full" }), { env });
+    await appendLedgerEntry(row({ kind: "anthropic", session: "full", account: "spare", via: "spare" }), { env });
+    await appendLedgerEntry(
+      row({
+        kind: "endpoint",
+        session: "work",
+        account: null,
+        via: "ml",
+        klass: "haiku",
+        target: "alternates",
+        model: "qwen3",
+      }),
+      { env },
+    );
+    await appendLedgerEntry(row({ kind: "session", session: "gone", account: "gone", status: 429 }), { env });
+
+    const { out, err } = await run(["status"], { json: true });
+    assert.equal(err, "");
+    const body = JSON.parse(out);
+    assert.equal(body.serving.windowMs, 300_000);
+    assert.deepEqual(
+      body.serving.accounts.map((one) => [one.session, one.account, one.klass]),
+      [
+        ["work", "work", "opus"],
+        ["full", "spare", "opus"],
+      ],
+      "the latest answer per session, a refusal never counted",
+    );
+    assert.deepEqual(
+      body.serving.models.map((one) => [one.klass, one.via, one.model]),
+      [["haiku", "ml", "qwen3"]],
+    );
+    assert.ok(body.serving.accounts.every((one) => Math.abs(Date.now() - one.at) < 5000));
+
+    const text = plain((await run(["status"])).out);
+    assert.match(text, /in use\s+work's sessions on work, opus \d+ s ago\n/u);
+    assert.match(text, /in use\s+full's sessions on spare \(moved off full\), opus \d+ s ago\n/u);
+    assert.match(text, /in use\s+haiku work on ml \(qwen3\), \d+ s ago\n/u);
+    assert.doesNotMatch(text, /gone|full's sessions on full,/u);
+  });
+
+  it("says so in the status when nothing has answered in the window", async () => {
+    const text = plain((await run(["status"])).out);
+    assert.match(text, /in use\s+nothing answered in the last 5 min\n/u);
   });
 });
 
@@ -482,125 +645,27 @@ describe("zclaude router config", () => {
   });
 });
 
-describe("zclaude router endpoint", () => {
-  it("add records tools:false when the server answers the tool probe with vLLM's auto-tool-choice 400", async () => {
-    const vllm = await fakeVllm({ tools: false });
-    try {
-      const { err } = await run(["endpoint", "add", "ml"], { url: `${vllm.url}/` });
-      const { config } = await loadRouterConfig({ env });
-      assert.deepEqual(config.targets.ml, {
-        kind: "endpoint",
-        url: vllm.url,
-        model: "qwen3",
-        contextWindow: 32_768,
-        tools: false,
-        classes: ["sonnet", "haiku"],
-      });
-      assert.match(err, /enable-auto-tool-choice/u);
-      assert.ok(
-        vllm.seen.some((one) => one.url === "/v1/messages"),
-        "the tool probe was sent",
-      );
-    } finally {
-      await vllm.close();
-    }
-  });
-
-  it("add records tools:true when the server answers the probe with a tool_use block", async () => {
-    const vllm = await fakeVllm({ tools: true });
-    try {
-      await run(["endpoint", "add", "ml"], { url: vllm.url, model: "qwen3" });
-      assert.equal((await loadRouterConfig({ env })).config.targets.ml.tools, true);
-      const probe = JSON.parse(vllm.seen.find((one) => one.url === "/v1/messages").body);
-      assert.equal(probe.model, "qwen3");
-      assert.equal(probe.tools.length, 1);
-    } finally {
-      await vllm.close();
-    }
-  });
-
-  it("add refuses a missing or non-http url, a bad name, a name already taken and a model it does not serve", async () => {
-    await assert.rejects(run(["endpoint", "add", "ml"]), /needs --url/u);
-    await assert.rejects(run(["endpoint", "add", "ml"], { url: "ml.lan:8000" }), /needs --url/u);
-    await assert.rejects(run(["endpoint", "add", "bad name"], { url: "http://x" }), /needs a name/u);
-    await assert.rejects(run(["endpoint", "add", "session"], { url: "http://x" }), /already a target/u);
-    const vllm = await fakeVllm({ tools: true });
-    try {
-      await assert.rejects(
-        run(["endpoint", "add", "ml"], { url: vllm.url, model: "other" }),
-        /does not serve "other"/u,
-      );
-      assert.equal((await loadRouterConfig({ env })).config.targets.ml, undefined, "nothing was recorded");
-    } finally {
-      await vllm.close();
-    }
-  });
-
-  it("add asks for --model when the server serves several", async () => {
-    const vllm = await fakeVllm({
-      tools: true,
-      models: [
-        { id: "a", max_model_len: 1000 },
-        { id: "b", max_model_len: 2000 },
-      ],
+describe("a server of your own is a profile, not a router command", () => {
+  it("`router endpoint` is gone: it refuses, names what is left, and writes nothing", async () => {
+    await assert.rejects(run(["endpoint", "add", "ml"], { url: "http://127.0.0.1:1" }), (error) => {
+      assert.match(error.message, /`zclaude router endpoint` is not a command/u);
+      assert.ok(!error.hint.includes("endpoint"), error.hint);
+      return true;
     });
-    try {
-      await assert.rejects(run(["endpoint", "add", "ml"], { url: vllm.url }), /name one with --model/u);
-      await run(["endpoint", "add", "ml"], { url: vllm.url, model: "b" });
-      assert.equal((await loadRouterConfig({ env })).config.targets.ml.contextWindow, 2000);
-    } finally {
-      await vllm.close();
-    }
+    await assert.rejects(run(["endpoint", "list"]), /is not a command/u);
+    await assert.rejects(run(["endpoint", "remove", "ml"]), /is not a command/u);
+    assert.equal((await loadRouterConfig({ env })).exists, false, "the table was never written");
+    assert.deepEqual(JSON.parse((await run(["status"], { json: true })).out).alternates, []);
   });
 
-  it("list prints each endpoint, as text and as JSON, and says so when there are none", async () => {
-    assert.match((await run(["endpoint", "list"])).err, /No endpoints/u);
-    const vllm = await fakeVllm({ tools: true });
+  it("the help of `router on` points at `account add`", async () => {
+    const fake = await fakeRouter();
     try {
-      await run(["endpoint", "add", "ml"], { url: vllm.url });
-      const text = (await run(["endpoint"])).out;
-      assert.match(
-        text,
-        /^ml\s+http:\/\/127\.0\.0\.1:\d+\s+qwen3\s+32768 tokens\s+parses tool calls\s+for sonnet, haiku/mu,
-      );
-      const json = JSON.parse((await run(["endpoint", "list"], { json: true })).out);
-      assert.equal(json.ml.model, "qwen3");
+      const { err } = await run(["on"], { yes: true });
+      assert.match(err, /`zclaude account add <name> --provider vllm` adds a server of your own/u);
+      assert.doesNotMatch(err, /router endpoint/u);
     } finally {
-      await vllm.close();
-    }
-  });
-
-  it("probe asks again and keeps the classes the owner set; it refuses a name that is not an endpoint", async () => {
-    const vllm = await fakeVllm({ tools: false });
-    try {
-      await run(["endpoint", "add", "ml"], { url: vllm.url });
-      const { config } = await loadRouterConfig({ env });
-      await writeFile(
-        routerConfigPath(env),
-        JSON.stringify({ ...config, targets: { ...config.targets, ml: { ...config.targets.ml, classes: ["haiku"] } } }),
-        "utf8",
-      );
-      await run(["endpoint", "probe", "ml"]);
-      const after = (await loadRouterConfig({ env })).config.targets.ml;
-      assert.deepEqual(after.classes, ["haiku"]);
-      assert.equal(after.tools, false);
-      await assert.rejects(run(["endpoint", "probe", "session"]), /no endpoint called "session"/u);
-    } finally {
-      await vllm.close();
-    }
-  });
-
-  it("remove deletes only an endpoint", async () => {
-    const vllm = await fakeVllm({ tools: true });
-    try {
-      await run(["endpoint", "add", "ml"], { url: vllm.url });
-      await run(["endpoint", "remove", "ml"]);
-      assert.equal((await loadRouterConfig({ env })).config.targets.ml, undefined);
-      await assert.rejects(run(["endpoint", "remove", "ml"]), /no endpoint called "ml"/u);
-      await assert.rejects(run(["endpoint", "remove", "session"]), /no endpoint called "session"/u);
-      await assert.rejects(run(["endpoint", "frobnicate", "ml"]), /takes add, list, remove or probe/u);
-    } finally {
-      await vllm.close();
+      await fake.close();
     }
   });
 });
@@ -672,7 +737,6 @@ describe("the group itself", () => {
     const sorted = [...ROUTER_SUBCOMMANDS].toSorted((a, b) => a.localeCompare(b));
     assert.deepEqual(sorted, [
       "config",
-      "endpoint",
       "log",
       "models",
       "off",

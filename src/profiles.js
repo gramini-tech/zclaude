@@ -5,11 +5,13 @@
 //   - `claude` is the default Claude Code login, launched with nothing changed.
 //     zclaude never sets CLAUDE_CONFIG_DIR for it and never writes its login.
 //   - every other entry is a registered profile: its own config directory, its
-//     own login, Anthropic or Z.ai.
+//     own login, Anthropic or Z.ai; or a local model server, which is listed
+//     (so `zclaude ml` can say what it is) but is never launched (`primary`).
 
 import { foldsCase } from "./profiles/paths.js";
 import { accountLabel, readIdentity } from "./profiles/probe.js";
-import { listRegistered } from "./profiles/registry.js";
+import { isLocalServer, listRegistered } from "./profiles/registry.js";
+import { describeModel, describeNetwork } from "./profiles/local.js";
 import { configFilePath, describeIdentity, readIdentityBlock } from "./credentials/identity.js";
 
 /**
@@ -21,7 +23,9 @@ import { configFilePath, describeIdentity, readIdentityBlock } from "./credentia
  * @property {boolean} builtin
  * @property {boolean} [meta] stands for an account chosen at launch, not a fixed one
  * @property {string} [configDir] CLAUDE_CONFIG_DIR for a registered profile
- * @property {"anthropic" | "zai"} [provider]
+ * @property {"anthropic" | "zai" | "vllm"} [provider]
+ * @property {boolean} [primary] false for a profile no session can run on: a local model server
+ * @property {string} [equivalent] for a local model server, the Claude class it stands in for
  * @property {string} [sharing]
  * @property {{config: boolean, history: boolean}} [share]
  */
@@ -52,6 +56,19 @@ export const BUILTIN_PROFILES = Object.freeze([
  * so whatever Anthropic login its directory happens to hold is not shown.
  */
 async function fromRecord(record) {
+  if (isLocalServer(record)) {
+    return {
+      id: record.name,
+      label: record.label || record.name,
+      description: `${describeNetwork(record.network)} model server · ${describeModel(record.model, record.equivalent)}`,
+      sharing: "shares nothing",
+      zai: false,
+      builtin: false,
+      primary: false,
+      provider: record.provider,
+      equivalent: record.equivalent,
+    };
+  }
   const shared = [record.share.config ? "config" : null, record.share.history ? "history" : null].filter(Boolean);
   const zai = record.provider === "zai";
   const account = zai ? null : accountLabel(await readIdentity(record.dir));

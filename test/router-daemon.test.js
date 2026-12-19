@@ -2,6 +2,10 @@
 // unit say, where they are written, and that install, start and uninstall ask
 // the service manager the right things. The managers are stub scripts on PATH,
 // and HOME is a temporary directory, so nothing real is touched.
+//
+// A reload restarts the router and cuts every reply it is streaming, so an
+// install that would change nothing (zclaude asking at every launch) asks the
+// manager only whether the service is up, and leaves it there.
 
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -109,6 +113,65 @@ describe("installDaemon", () => {
     const plist = await readFile(agentPath(env), "utf8");
     assert.match(plist, new RegExp(join(logDir, "router.log").replaceAll("/", "\\/"), "u"));
     assert.deepEqual(await calls(), [
+      `launchctl print ${launchdDomain()}/${LABEL}`,
+      `launchctl bootout ${launchdDomain()}/${LABEL}`,
+      `launchctl bootstrap ${launchdDomain()} ${agentPath(env)}`,
+    ]);
+  });
+
+  it("on macOS leaves a loaded service whose plist is unchanged alone: asked, never reloaded", async () => {
+    const first = await installDaemon({ env, platform: "darwin", logDir });
+    assert.equal(first.unchanged, undefined, "a first install loads the service");
+    const written = await readFile(agentPath(env), "utf8");
+    await rm(log);
+
+    const again = await installDaemon({ env, platform: "darwin", logDir });
+    assert.deepEqual(again, {
+      installed: true,
+      mechanism: "launchd",
+      path: agentPath(env),
+      detail: null,
+      unchanged: true,
+    });
+    assert.equal(await readFile(agentPath(env), "utf8"), written, "the file is not rewritten either");
+    assert.deepEqual(
+      await calls(),
+      [`launchctl print ${launchdDomain()}/${LABEL}`],
+      "one question, no bootout or bootstrap",
+    );
+  });
+
+  it("on macOS rewrites and reloads a service whose plist changed, and loads one that is not loaded", async () => {
+    await installDaemon({ env, platform: "darwin", logDir });
+    const before = await readFile(agentPath(env), "utf8");
+    await rm(log);
+
+    // zclaude was reinstalled or the log moved: the plist it would write differs.
+    const elsewhere = join(home, "elsewhere");
+    const moved = await installDaemon({ env, platform: "darwin", logDir: elsewhere });
+    assert.equal(moved.unchanged, undefined);
+    assert.equal(moved.installed, true);
+    const after = await readFile(agentPath(env), "utf8");
+    assert.notEqual(after, before);
+    assert.match(after, new RegExp(join(elsewhere, "router.log").replaceAll("/", "\\/"), "u"));
+    assert.deepEqual(await calls(), [
+      `launchctl print ${launchdDomain()}/${LABEL}`,
+      `launchctl bootout ${launchdDomain()}/${LABEL}`,
+      `launchctl bootstrap ${launchdDomain()} ${agentPath(env)}`,
+    ]);
+
+    // The same plist, but launchd is not holding the job (it exited cleanly
+    // and nothing kicked it): `router on` has to bring it back.
+    await rm(log);
+    const unloaded = await installDaemon({
+      env: { ...env, STUB_FAIL: "print" },
+      platform: "darwin",
+      logDir: elsewhere,
+    });
+    assert.equal(unloaded.installed, true);
+    assert.equal(unloaded.unchanged, undefined);
+    assert.deepEqual(await calls(), [
+      `launchctl print ${launchdDomain()}/${LABEL}`,
       `launchctl bootout ${launchdDomain()}/${LABEL}`,
       `launchctl bootstrap ${launchdDomain()} ${agentPath(env)}`,
     ]);
@@ -130,6 +193,61 @@ describe("installDaemon", () => {
     assert.match(await readFile(unitPath(env), "utf8"), /router serve/u);
     assert.deepEqual(await calls(), [
       "systemctl --user --version",
+      "systemctl --user is-active zclaude-router.service",
+      "systemctl --user daemon-reload",
+      "systemctl --user enable --now zclaude-router.service",
+      "systemctl --user restart zclaude-router.service",
+    ]);
+  });
+
+  it("on Linux leaves an active service whose unit is unchanged alone: asked, never restarted", async () => {
+    const first = await installDaemon({ env, platform: "linux", logDir });
+    assert.equal(first.unchanged, undefined);
+    const written = await readFile(unitPath(env), "utf8");
+    await rm(log);
+
+    const again = await installDaemon({ env, platform: "linux", logDir });
+    assert.deepEqual(again, {
+      installed: true,
+      mechanism: "systemd",
+      path: unitPath(env),
+      detail: null,
+      unchanged: true,
+    });
+    assert.equal(await readFile(unitPath(env), "utf8"), written);
+    assert.deepEqual(
+      await calls(),
+      ["systemctl --user --version", "systemctl --user is-active zclaude-router.service"],
+      "is systemd here, is it active: no reload, enable or restart",
+    );
+  });
+
+  it("on Linux reloads a service whose unit changed, and starts one that is inactive", async () => {
+    await installDaemon({ env, platform: "linux", logDir });
+    // Hand-edited, or written by another zclaude: not the unit it would write now.
+    await writeFile(unitPath(env), "[Service]\nExecStart=/elsewhere/zclaude router serve\n");
+    await rm(log);
+    const changed = await installDaemon({ env, platform: "linux", logDir });
+    assert.equal(changed.unchanged, undefined);
+    assert.equal(changed.installed, true);
+    assert.match(await readFile(unitPath(env), "utf8"), /^Restart=on-failure$/mu);
+    assert.doesNotMatch(await readFile(unitPath(env), "utf8"), /elsewhere/u, "the hand-written one is gone");
+    assert.deepEqual(await calls(), [
+      "systemctl --user --version",
+      "systemctl --user is-active zclaude-router.service",
+      "systemctl --user daemon-reload",
+      "systemctl --user enable --now zclaude-router.service",
+      "systemctl --user restart zclaude-router.service",
+    ]);
+
+    // Unchanged unit, but the service is not running.
+    await rm(log);
+    const inactive = await installDaemon({ env: { ...env, STUB_FAIL: "is-active" }, platform: "linux", logDir });
+    assert.equal(inactive.installed, true);
+    assert.equal(inactive.unchanged, undefined);
+    assert.deepEqual(await calls(), [
+      "systemctl --user --version",
+      "systemctl --user is-active zclaude-router.service",
       "systemctl --user daemon-reload",
       "systemctl --user enable --now zclaude-router.service",
       "systemctl --user restart zclaude-router.service",
@@ -145,13 +263,6 @@ describe("installDaemon", () => {
       assert.match(result.detail, /zclaude router serve/u);
     }
     await assert.rejects(stat(unitPath(env)));
-  });
-
-  it("is idempotent: a second install rewrites and reloads the same files", async () => {
-    await installDaemon({ env, platform: "darwin", logDir });
-    const first = await readFile(agentPath(env), "utf8");
-    await installDaemon({ env, platform: "darwin", logDir });
-    assert.equal(await readFile(agentPath(env), "utf8"), first);
   });
 });
 

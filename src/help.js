@@ -20,7 +20,7 @@ See usage and what is running                                      zclaude help 
   zclaude sessions                what is running, on which account
 
 Route requests across accounts and models                          zclaude help router
-  zclaude router on|off|status|log|endpoint ...
+  zclaude router on|off|status|log ...
 
 Connect zclaude to this machine                                    zclaude help setup
   zclaude setup [shims|editor|renewal] [--remove]
@@ -84,7 +84,11 @@ const TOPICS = Object.freeze({
                                   no name is given). --provider anthropic|zai, --share
                                   all|config|history|none, --no-login to sign in later,
                                   --sso, --console, --email <address> for Claude's sign-in,
-                                  --api-key, --no-browser, --paste for a Z.ai key
+                                  --api-key, --no-browser, --paste for a Z.ai key.
+                                  --provider vllm --url <base> [--model id] [--class c]: a model
+                                  server of your own (vLLM, a DGX Spark) that answers class c
+                                  (haiku, sonnet, opus or fable) and below through the router;
+                                  never a session's account, and no usage limits
   zclaude account list [--usage]  your default login, then every profile, with the account each
                                   holds; --usage adds what each has left
   zclaude account show <name>     everything about one profile: directory, login, shares
@@ -120,7 +124,8 @@ const TOPICS = Object.freeze({
   router: `Route requests across accounts and models
 
   zclaude router on               one router for every session on this machine, kept running by
-                                  the system. Sticky: each session stays on its own account, and
+                                  the system. Sticky: each session stays on its own account until
+                                  that account is full, then moves to the one with most room, and
                                   sonnet- and haiku-class work (subagents, helpers) goes to your
                                   alternates first. Asks you to accept the risk first (--yes)
   zclaude router on --balanced    the main agent is spread across all your Anthropic accounts by
@@ -129,10 +134,6 @@ const TOPICS = Object.freeze({
   zclaude router status [--json]  the mode, the alternates and whether each answers
   zclaude router log [-n 50]      every routed request: class, who answered, model, tokens;
                                   --summary adds them up
-  zclaude router endpoint add <name> --url <base> [--model id]
-                                  your own model server (vLLM, a DGX Spark) as an alternate; it
-                                  is asked its model, context window and tool-call support
-  zclaude router endpoint list|remove <name>|probe <name>
   zclaude router models [--force] what each provider publishes now
   zclaude router route <class> [target...]   change where a class goes (the table is
                                   ~/.zclaude/router.json; \`router config show\` prints it)

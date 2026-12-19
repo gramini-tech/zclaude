@@ -29,7 +29,27 @@ import { claudeCredentialService, credentialFilePath, DEFAULT_CREDENTIAL_SERVICE
 import { createProfile, defaultConfigDir, defaultLoginDir, deleteProfile, prepareLaunch } from "./profiles/launch.js";
 import { canonicalConfigDir, CLAUDE_COMMANDS, validateProfileName } from "./profiles/paths.js";
 import { accountLabel, authStatus, forgetCredential, probeProfile, readIdentity } from "./profiles/probe.js";
-import { getRegistered, listRegistered, patchRegistered, PROVIDERS, renameRegistered } from "./profiles/registry.js";
+import {
+  getRegistered,
+  isLocalServer,
+  listRegistered,
+  patchRegistered,
+  PROVIDERS,
+  putRegistered,
+  renameRegistered,
+} from "./profiles/registry.js";
+import {
+  DEFAULT_EQUIVALENT,
+  chooseModel,
+  describeModel,
+  describeNetwork,
+  inspectModel,
+  listServerModels,
+  locateServer,
+  notPrimary,
+  parseEquivalent,
+  serverUrl,
+} from "./profiles/local.js";
 import { mcpServersWithSecrets, readDefaultConfig, trustedProjects } from "./profiles/seed.js";
 import { detachedShares } from "./profiles/share.js";
 import { loadRouterConfig } from "./router/config.js";
@@ -54,7 +74,16 @@ import {
 import { credentialExists } from "./credentials/keychain.js";
 import { allSessions } from "./sessions/index.js";
 import { info, mask, paint, success, warn } from "./ui/log.js";
-import { askCopyMcp, askProfileName, askProvider, askSharing, askWhichToRemove } from "./ui/profile-wizard.js";
+import {
+  askCopyMcp,
+  askProfileName,
+  askProvider,
+  askEquivalent,
+  askServedModel,
+  askServerUrl,
+  askSharing,
+  askWhichToRemove,
+} from "./ui/profile-wizard.js";
 import { confirmChoice } from "./ui/wizard.js";
 
 const SHARE_CHOICES = Object.freeze({
@@ -76,13 +105,14 @@ export function parseShare(value) {
 }
 
 /** @returns {"anthropic" | "zai" | null} */
+/** @returns {"anthropic" | "zai" | "vllm" | null} */
 function parseProvider(value) {
   if (value === undefined) return null;
   const key = String(value).trim().toLowerCase();
-  if (key !== "anthropic" && key !== "zai") {
-    throw usageError(`--provider does not accept "${value}".`, `Use ${PROVIDERS.join(" or ")}.`);
+  if (!PROVIDERS.includes(key)) {
+    throw usageError(`--provider does not accept "${value}".`, `Use ${PROVIDERS.join(", ")}.`);
   }
-  return key;
+  return /** @type {"anthropic" | "zai" | "vllm"} */ (key);
 }
 
 export function describeShare(share) {
@@ -91,12 +121,19 @@ export function describeShare(share) {
 }
 
 function providerLabel(provider) {
+  if (provider === "vllm") return "local model server";
   return provider === "zai" ? "Z.ai GLM Coding Plan" : "Anthropic account";
 }
 
-async function requireProfile(name, env) {
+/**
+ * The profile a command names. `what` is passed by the commands that only make
+ * sense for an account (sign-in, a pinned shell): a local model server has no
+ * login and no config directory, and is refused with what it is instead.
+ */
+async function requireProfile(name, env, what = null) {
   if (!name) throw usageError("Which profile?", "Run `zclaude account list` to see the names.");
   const record = await getRegistered(name, env);
+  if (record && what && isLocalServer(record)) throw notPrimary(record.name, what, record.equivalent);
   if (record) return record;
   const known = (await listRegistered(env)).map((profile) => profile.name);
   throw usageError(
@@ -277,6 +314,7 @@ async function addProfile({ args, options, env, interactive, zaiLogin }) {
   const check = nameChecker(taken);
   const name = given ? check(given) : await askProfileName(check);
   const provider = parseProvider(options.provider) ?? (await askProvider());
+  if (provider === "vllm") return addLocalProfile({ name, options, env, interactive });
   const share = parseShare(options.share) ?? (interactive ? await askSharing() : { config: true, history: true });
 
   const source = await readDefaultConfig(defaultConfigDir(env));
@@ -349,14 +387,20 @@ export function addProfileInteractively({ env, zaiLogin }) {
  */
 async function profileRows(env) {
   const records = await listRegistered(env);
-  const probes = await Promise.all(records.map((record) => probeProfile(record)));
+  const probes = await Promise.all(
+    records.map((record) => (isLocalServer(record) ? LOCAL_PROBE : probeProfile(record))),
+  );
   return records.map((record, index) => ({
     record,
     probe: record.provider === "zai" ? { ...probes[index], identity: null } : probes[index],
   }));
 }
 
+/** A local server has no login to probe: what a row needs, without one. */
+const LOCAL_PROBE = Object.freeze({ signedIn: null, identity: null, credential: "none", service: null });
+
 function signedInText(probe, record = null) {
+  if (isLocalServer(record)) return `${describeNetwork(record.network)} model server`;
   if (record?.provider === "zai") return "z.ai coding plan";
   if (probe.signedIn === "unknown") return "unknown (keychain locked?)";
   if (!probe.signedIn) return "signed out";
@@ -418,6 +462,14 @@ export async function profileSummaries(env) {
       account: signedInText(probe, record),
       sameAccountAs: shared.get(record.name) ?? [],
       binding: bindingSummary(record, probe.identity),
+      ...(isLocalServer(record) && {
+        primary: false,
+        url: record.url,
+        network: record.network,
+        local: record.network !== "internet",
+        model: record.model,
+        equivalent: record.equivalent,
+      }),
     })),
   );
 }
@@ -440,7 +492,10 @@ function bindingSummary(record, identity) {
 
 /** What the usage layer needs to look each of these profiles up. */
 function usageRecordsFor(rows) {
-  return rows.map(({ record }) => ({ name: record.name, provider: record.provider, dir: record.dir }));
+  // A server of your own has no plan and no windows: nothing to look up.
+  return rows
+    .filter(({ record }) => !isLocalServer(record))
+    .map(({ record }) => ({ name: record.name, provider: record.provider, dir: record.dir }));
 }
 
 /**
@@ -495,6 +550,12 @@ async function noticeDefaultLogin(key, label, env) {
   return { since: next.since, previous };
 }
 
+/** What a listing row says after the account: sharing, the default login, or a local server's model. */
+function rowTail(one, local) {
+  if (local) return `load balancing only · ${describeModel(one.row.record.model, one.row.record.equivalent)}`;
+  return one.share ? `shares ${describeShare(one.share)}` : "your default login, never changed by zclaude";
+}
+
 async function cmdList({ env, options }) {
   const rows = await profileRows(env);
   const builtin = await defaultLoginSummary(env);
@@ -528,7 +589,8 @@ async function cmdList({ env, options }) {
   const shared = await sharedAccounts(rows, env);
   const indent = " ".repeat(width + 2);
   for (const one of printed) {
-    const tail = one.share ? `shares ${describeShare(one.share)}` : "your default login, never changed by zclaude";
+    const local = isLocalServer(one.row?.record);
+    const tail = rowTail(one, local);
     process.stdout.write(
       `${one.name.padEnd(width)}  ${one.provider.padEnd(9)} ${one.account.padEnd(accountWidth)}  ${grey(tail)}\n`,
     );
@@ -550,7 +612,8 @@ async function cmdList({ env, options }) {
         `${indent}${grey(`signed in to the wrong account: this profile is for ${binding.boundTo}`)}\n`,
       );
     }
-    if (usage) writeUsageLines(usage[one.name], one.name, { indent, grey, builtin: !one.row });
+    if (usage && local) process.stdout.write(`${indent}${grey("no limits: your own machine")}\n`);
+    else if (usage) writeUsageLines(usage[one.name], one.name, { indent, grey, builtin: !one.row });
   }
   if (rows.length === 0) info("No profiles yet. `zclaude account add` makes one.");
   return EXIT.OK;
@@ -603,6 +666,7 @@ function anthropicAuth(record, bin, env) {
 
 async function cmdShow({ args, env, options }) {
   const record = await requireProfile(args[0], env);
+  if (isLocalServer(record)) return showLocal(record, options);
   const probe = await probeFor(record);
   const detached = await detachedShares({ configDir: record.dir, share: record.share });
   const zai = record.provider === "zai" ? await loadCredential({ env, profile: record.name }) : null;
@@ -662,7 +726,7 @@ function claudeOrNull(env) {
 // ----------------------------------------------------------- login / logout
 
 async function cmdLoginProfile(context) {
-  const record = await requireProfile(context.args[0], context.env);
+  const record = await requireProfile(context.args[0], context.env, "be signed in to; it has no login");
   return signIn(record, context);
 }
 
@@ -676,7 +740,7 @@ async function cmdLoginProfile(context) {
  * @param {{env: NodeJS.ProcessEnv, zaiLogin: Function, interactive: boolean}} context
  */
 export async function signInProfile(name, { env, zaiLogin, interactive }) {
-  const record = await requireProfile(name, env);
+  const record = await requireProfile(name, env, "be signed in to; it has no login");
   return signIn(record, { options: {}, env, zaiLogin, interactive });
 }
 
@@ -689,7 +753,7 @@ export async function signInProfile(name, { env, zaiLogin, interactive }) {
  * something that happens to you.
  */
 async function cmdRebind({ args, env }) {
-  const record = await requireProfile(args[0], env);
+  const record = await requireProfile(args[0], env, "be bound to an account");
   if (record.provider !== "anthropic") {
     throw usageError(
       `"${record.name}" is a Z.ai profile. Its login is an endpoint and a key, which name no account to bind to.`,
@@ -721,7 +785,7 @@ async function cmdRebind({ args, env }) {
 }
 
 async function cmdLogoutProfile({ args, env }) {
-  const record = await requireProfile(args[0], env);
+  const record = await requireProfile(args[0], env, "be signed out; it has no login");
   if (record.provider === "zai") {
     const { removed } = await deleteCredential({ env, profile: record.name });
     if (removed.length === 0) info(`"${record.name}" had no stored Z.ai key.`);
@@ -749,6 +813,32 @@ async function sessionsOn(name, env) {
  * them. A profile with a session running is refused without --force: deleting
  * the directory under a live Claude Code would leave it writing into nothing.
  */
+/** Asked before a profile goes: what it takes with it, defaulting to no. */
+async function confirmRemoval(record, { interactive, options }) {
+  if (options.yes) return;
+  if (!interactive)
+    throw usageError(
+      "Removing a profile without a terminal needs --yes.",
+      `Example: zclaude account remove ${record.name} --yes`,
+    );
+  const what =
+    record.provider === "zai"
+      ? "its stored Z.ai key, settings and transcripts"
+      : "its login, settings and transcripts kept in the profile";
+  const question = isLocalServer(record)
+    ? `Remove "${record.name}"? The router stops sending work to ${record.url}; the server itself is not touched.`
+    : `Remove "${record.name}"? This deletes ${what} (${dirname(record.dir)}). Anything it shares with ~/.claude stays.`;
+  const choice = await confirmChoice(
+    question,
+    [
+      { name: "No, keep it", value: "keep" },
+      { name: `Yes, remove "${record.name}"`, value: "remove" },
+    ],
+    "keep",
+  );
+  if (choice !== "remove") throw new InterruptedError("Nothing was removed.");
+}
+
 async function cmdRemove({ args, options, env, interactive, platform = process.platform }) {
   let [name] = args;
   if (!name) {
@@ -771,35 +861,16 @@ async function cmdRemove({ args, options, env, interactive, platform = process.p
       `Quit ${running.length === 1 ? "it" : "them"} first, or pass --force to remove it anyway.`,
     );
   }
-  if (interactive && !options.yes) {
-    const what =
-      record.provider === "zai"
-        ? "its stored Z.ai key, settings and transcripts"
-        : "its login, settings and transcripts kept in the profile";
-    const choice = await confirmChoice(
-      `Remove "${record.name}"? This deletes ${what} (${dirname(record.dir)}). Anything it shares with ~/.claude stays.`,
-      [
-        { name: "No, keep it", value: "keep" },
-        { name: `Yes, remove "${record.name}"`, value: "remove" },
-      ],
-      "keep",
-    );
-    if (choice !== "remove") throw new InterruptedError("Nothing was removed.");
-  } else if (!interactive && !options.yes) {
-    throw usageError(
-      "Removing a profile without a terminal needs --yes.",
-      `Example: zclaude account remove ${record.name} --yes`,
-    );
-  }
+  await confirmRemoval(record, { interactive, options });
   if (record.provider === "zai") {
     const { removed } = await deleteCredential({ env, profile: record.name });
     if (removed.length > 0) info(`Removed the Z.ai key from: ${removed.join(", ")}.`);
     info(`The key still exists on your Z.ai account; revoke it at ${CONSOLE_KEYS_URL} if you no longer need it.`);
-  } else if (await forgetCredential(record.dir, { platform })) {
+  } else if (record.dir && (await forgetCredential(record.dir, { platform }))) {
     info(`Removed the Claude Code login (${claudeCredentialService(record.dir)}).`);
   }
   const { root } = await deleteProfile(record, env);
-  success(`Removed "${record.name}" and ${root}.`);
+  success(root ? `Removed "${record.name}" and ${root}.` : `Removed "${record.name}".`);
   return EXIT.OK;
 }
 
@@ -824,7 +895,11 @@ async function cmdRename({ args, env }) {
   await renameRegistered(record.name, name, env);
   const state = await readState(env).catch(() => ({}));
   if (state.lastProfile === record.name) await writeState({ lastProfile: name }, env).catch(() => {});
-  success(`"${record.name}" is now "${name}". Its login and directory are unchanged.`);
+  success(
+    isLocalServer(record)
+      ? `"${record.name}" is now "${name}".`
+      : `"${record.name}" is now "${name}". Its login and directory are unchanged.`,
+  );
   const routes = await routesNaming(record.name, env);
   if (routes.length > 0) {
     warn(
@@ -850,7 +925,7 @@ const SHELL_WARNING = [
 ].join("\n");
 
 async function cmdShell({ args, env, interactive }) {
-  const record = await requireProfile(args[0], env);
+  const record = await requireProfile(args[0], env, "run a session");
   if (!interactive) throw usageError("`zclaude account shell` needs an interactive terminal.");
   const prepared = await prepareLaunch(record, env);
   reportPreparation(prepared, record);
@@ -887,7 +962,7 @@ export function exportLines(values, { platform = process.platform, shell = "" } 
 }
 
 async function cmdEnv({ args, env, platform = process.platform }) {
-  const record = await requireProfile(args[0], env);
+  const record = await requireProfile(args[0], env, "run a session");
   const prepared = await prepareLaunch(record, env);
   reportPreparation(prepared, record);
   process.stderr.write(`# ${SHELL_WARNING.replaceAll("\n", "\n# ")}\n# Prefer: zclaude account shell ${record.name}\n`);
@@ -908,6 +983,7 @@ async function missing(path) {
 }
 
 async function checkProfile(record, env) {
+  if (isLocalServer(record)) return checkLocal(record);
   /** @type {{what: string, fix?: string}[]} */
   const problems = [];
   if (await missing(record.dir)) {
@@ -1027,6 +1103,8 @@ async function cmdDoctor({ env, options }) {
 
   if (options.fix) {
     for (const record of records) {
+      // A model server has no config directory to relink.
+      if (isLocalServer(record)) continue;
       const prepared = await prepareLaunch(record, env);
       if (prepared.occupied.length > 0)
         warn(`${record.name}: ${prepared.occupied.join(", ")} hold local copies, so they were left alone.`);
@@ -1056,6 +1134,7 @@ export async function forgetAllProfiles(env = process.env, { platform = process.
   const records = await listRegistered(env);
   const forgotten = [];
   for (const record of records) {
+    if (isLocalServer(record)) continue;
     if (record.provider === "zai") {
       const { removed } = await deleteCredential({ env, profile: record.name });
       if (removed.length > 0) forgotten.push(`${record.name} (Z.ai key)`);
@@ -1092,6 +1171,101 @@ function reportPreparation(prepared, record) {
   if (prepared.preserved)
     warn(`${record.name}: its own settings.json was kept at ${prepared.preserved}; it now uses your shared settings.`);
   if (prepared.settingsError) warn(`${record.name}: ${prepared.settingsError}`);
+}
+
+// ------------------------------------------------------------ local servers
+
+/**
+ * `account add <name> --provider vllm --url <base> [--model id] [--class c]`:
+ * one model on a server of your own and the Claude class it stands in for. It
+ * answers that class and every class below it through the router, and is never
+ * an account (profiles/local.js). A server hosting several models asks which;
+ * the class is asked too, sonnet suggested.
+ */
+async function addLocalProfile({ name, options, env, interactive }) {
+  const url = serverUrl(options.url ?? (interactive ? await askServerUrl() : null));
+  info(`Asking ${url} what it serves…`);
+  const where = await locateServer(url);
+  const served = await listServerModels(url).catch((error) => {
+    throw usageError(`Could not use ${url}: ${error.message}`);
+  });
+  if (served.length === 0) throw usageError(`${url} serves no model.`);
+  let chosen = chooseModel(served, options.model ?? null);
+  if (!chosen) {
+    if (!interactive)
+      throw usageError(
+        `${url} serves ${served.map((one) => one.id).join(", ")}.`,
+        "Name the one this profile is for with --model <id>.",
+      );
+    chosen = await askServedModel(served);
+  }
+  const equivalent =
+    parseEquivalent(options.class) ?? (interactive ? await askEquivalent(chosen.id) : DEFAULT_EQUIVALENT);
+  info(`Checking whether ${chosen.id} answers tool calls…`);
+  const model = await inspectModel({ url, model: chosen });
+  const record = await putRegistered({ name, provider: "vllm", url, network: where.network, model, equivalent }, env);
+  success(`Added "${record.name}": a ${describeNetwork(record.network)} model server.`);
+  info(`  ${describeModel(record.model, record.equivalent)}`);
+  if (!model.tools)
+    warn(`  It gets only requests without tools, which leaves out most subagent work: ${model.toolsDetail}`);
+  if (record.network === "internet")
+    warn("  It is not on this machine, your LAN or a VPN, so requests to it cross the internet.");
+  if (record.equivalent === "opus" || record.equivalent === "fable")
+    info(
+      `  The main agent's ${record.equivalent}-class work stays on Claude: it reaches this server only where you route that class to the alternates.`,
+    );
+  info("  It takes work when the router is on (`zclaude router on`).");
+  return record.name;
+}
+
+/** `account show` for a local server: where it is and what answers each class. */
+function showLocal(record, options) {
+  const payload = {
+    name: record.name,
+    provider: record.provider,
+    primary: false,
+    url: record.url,
+    network: record.network,
+    local: record.network !== "internet",
+    model: record.model,
+    equivalent: record.equivalent,
+    createdAt: record.createdAt ?? null,
+  };
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+    return EXIT.OK;
+  }
+  const grey = (text) => paint(text, "grey", process.stdout);
+  const label = (text) => grey(text.padEnd(16));
+  const lines = [
+    `${label("profile")}${record.name}`,
+    `${label("provider")}local model server ${grey("(load balancing only: never a session's account)")}`,
+    `${label("url")}${record.url}`,
+    `${label("network")}${describeNetwork(record.network)}`,
+    `${label("model")}${describeModel(record.model, record.equivalent)}`,
+    `${label("answers")}${record.equivalent}-class requests and every class below, where the route table sends them`,
+  ];
+  process.stdout.write(`${lines.join("\n")}\n`);
+  return EXIT.OK;
+}
+
+/** `account check` for a local server: it still answers, and still serves what it maps. */
+async function checkLocal(record) {
+  const problems = [];
+  const served = await listServerModels(record.url).catch((error) => {
+    problems.push({
+      what: `${record.name}: ${record.url} is not answering (${error.message})`,
+      fix: record.network === "vpn" ? "Is the VPN up?" : "Is the server running?",
+    });
+    return null;
+  });
+  if (!served) return problems;
+  if (served.every((one) => one.id !== record.model.id))
+    problems.push({
+      what: `${record.name}: ${record.url} no longer serves ${record.model.id}`,
+      fix: `\`zclaude account remove ${record.name}\` and add it again for the model it serves now.`,
+    });
+  return problems;
 }
 
 const SUBCOMMANDS = {

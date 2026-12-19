@@ -1,21 +1,23 @@
 /* eslint-disable unicorn/prefer-https -- the fake LAN endpoints are plain http, as vLLM is */
-// Version 2 of the route table: new target kinds, the Anthropic mode, and what
-// an older table keeps and loses.
+// Version 2 of the route table: its target kinds, the Anthropic mode, what an
+// older table keeps and loses, and how a table from 0.4.0 that still holds an
+// endpoint is told to move it to a profile.
 
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  ALTERNATE_CLASSES,
   ANTHROPIC_MODES,
   CONFIG_VERSION,
   DEFAULT_ROUTER_CONFIG,
   loadRouterConfig,
-  withoutTrailingSlashes,
+  TARGET_KINDS,
   writeRouterConfig,
 } from "../src/router/config.js";
 import { candidatesFor, validateRouteTable } from "../src/router/table.js";
+import { getRegistered, registryPath } from "../src/profiles/registry.js";
 import { tempHome } from "./helpers.js";
 
 async function load(raw) {
@@ -37,7 +39,11 @@ describe("the defaults", () => {
     for (const klass of ["fable", "opus", "unknown"]) assert.deepEqual(routes[klass].to, ["session"]);
     for (const klass of ["sonnet", "haiku"]) assert.deepEqual(routes[klass].to, ["alternates", "session"]);
     assert.deepEqual(ANTHROPIC_MODES, ["sticky", "balanced"]);
-    assert.deepEqual(ALTERNATE_CLASSES, ["sonnet", "haiku"]);
+    // A server of your own is a profile (`account add --provider vllm`), read
+    // by the selector from the registry: the table has no kind for it.
+    assert.deepEqual([...TARGET_KINDS], ["session", "anthropic", "zai", "alternates"]);
+    assert.deepEqual(Object.keys(DEFAULT_ROUTER_CONFIG.targets), ["session", "alternates", "any"]);
+    assert.ok(!JSON.stringify(DEFAULT_ROUTER_CONFIG._readme).includes("router endpoint"));
   });
 
   it("are a valid table whose every route resolves", () => {
@@ -56,68 +62,61 @@ describe("reading target kinds", () => {
     assert.deepEqual(config.targets.me, { kind: "session" });
     assert.deepEqual(config.targets.all, { kind: "alternates" });
   });
+});
 
-  it("reads an endpoint with its url trimmed, model, window, tools and classes", async () => {
-    const { config, ok } = await load({
-      version: 2,
-      targets: {
-        vllm: {
-          kind: "endpoint",
-          url: "http://ml.gramini.lan:8000///",
-          model: " qwen3 ",
-          contextWindow: 65_536,
-          tools: true,
-          classes: ["sonnet", "bogus"],
-        },
-      },
-    });
-    assert.deepEqual(config.targets.vllm, {
-      kind: "endpoint",
-      url: "http://ml.gramini.lan:8000",
-      model: "qwen3",
-      contextWindow: 65_536,
-      tools: true,
-      classes: ["sonnet"],
-    });
-    assert.equal(ok, true);
-  });
-
-  it("defaults an endpoint to sonnet and haiku, no tools and an unknown window", async () => {
-    const { config } = await load({ version: 2, targets: { e: { kind: "endpoint", url: "https://h/", model: "m" } } });
-    assert.deepEqual(config.targets.e, {
-      kind: "endpoint",
-      url: "https://h",
-      model: "m",
-      contextWindow: null,
-      tools: false,
-      classes: ["sonnet", "haiku"],
-    });
-  });
-
-  it("treats tools as true only when exactly true, and refills an empty class list", async () => {
-    const { config } = await load({
-      version: 2,
-      targets: { e: { kind: "endpoint", url: "http://h", model: "m", tools: "yes", contextWindow: -5, classes: [] } },
-    });
-    assert.equal(config.targets.e.tools, false);
-    assert.equal(config.targets.e.contextWindow, null);
-    assert.deepEqual(config.targets.e.classes, ["sonnet", "haiku"]);
-  });
-
-  for (const [why, entry] of [
-    ["has no url", { kind: "endpoint", model: "m" }],
-    ["has no model", { kind: "endpoint", url: "http://h" }],
-    ["has a blank model", { kind: "endpoint", url: "http://h", model: "  " }],
-    ["is not http", { kind: "endpoint", url: "ftp://h", model: "m" }],
-    ["is not a url", { kind: "endpoint", url: "not a url", model: "m" }],
+describe("an endpoint target, which is a profile now", () => {
+  for (const [why, entry, url] of [
+    [
+      "with a url",
+      { kind: "endpoint", url: "http://ml.lan:8000", model: "qwen3", contextWindow: 32_768, tools: true },
+      "http://ml.lan:8000",
+    ],
+    ["with no url", { kind: "endpoint", model: "m" }, "<url>"],
+    ["with nothing but its kind", { kind: "endpoint" }, "<url>"],
   ]) {
-    it(`drops an endpoint that ${why}, and says so`, async () => {
-      const { config, warnings, ok } = await load({ version: 2, targets: { bad: entry } });
-      assert.equal(config.targets.bad, undefined);
-      assert.ok(warnings.some((warning) => warning.includes('endpoint "bad"')));
+    it(`is dropped ${why}, and the warning says what replaces it`, async () => {
+      const { config, warnings, ok } = await load({
+        version: 2,
+        targets: { vllm: entry, glm: { kind: "zai", model: "latest" } },
+        routes: { haiku: { to: ["vllm", "glm", "session"] } },
+      });
+      assert.equal(config.targets.vllm, undefined, "nothing of it is kept");
+      assert.ok(config.targets.glm && config.targets.session && config.targets.alternates, "the rest stand");
       assert.equal(ok, false);
+      assert.equal(warnings.length, 2, warnings.join(" | "));
+      assert.equal(
+        warnings[0],
+        `target "vllm" is an endpoint; servers are profiles now: \`zclaude account add vllm --provider vllm --url ${url}\`, then remove it from this file.`,
+      );
+      assert.deepEqual(
+        config.routes.haiku.to,
+        ["glm", "session"],
+        "a route naming it loses that name and keeps the rest",
+      );
+      assert.match(warnings[1], /route "haiku" names target "vllm", which does not exist/u);
     });
   }
+
+  it("names the target as it was written, with whatever it had for a url", async () => {
+    for (const [name, url, shown] of [
+      ["ml.gramini", "http://ml.gramini.lan:8000", "http://ml.gramini.lan:8000"],
+      ["with-dash_and.dots", 8000, "8000"],
+      ["spaced name", null, "<url>"],
+    ]) {
+      const { warnings } = await load({ version: 2, targets: { [name]: { kind: "endpoint", url } } });
+      assert.equal(
+        warnings[0],
+        `target "${name}" is an endpoint; servers are profiles now: \`zclaude account add ${name} --provider vllm --url ${shown}\`, then remove it from this file.`,
+      );
+    }
+  });
+
+  it("does not touch an alternates target, which is where those servers are reached through", async () => {
+    const { config, warnings, ok } = await load({ version: 2, targets: { all: { kind: "alternates" } } });
+    assert.deepEqual(config.targets.all, { kind: "alternates" });
+    assert.equal(ok, true);
+    assert.deepEqual(warnings, []);
+  });
 });
 
 describe("the Anthropic mode", () => {
@@ -152,10 +151,10 @@ describe("an older table", () => {
   it("reads a version-2 table's own routes, keeping the default for an unlisted class", async () => {
     const { config } = await load({
       version: 2,
-      targets: { vllm: { kind: "endpoint", url: "http://h", model: "m" } },
-      routes: { haiku: { to: ["vllm", "session"] } },
+      targets: { glm: { kind: "zai", model: "latest" } },
+      routes: { haiku: { to: ["glm", "session"] } },
     });
-    assert.deepEqual(config.routes.haiku.to, ["vllm", "session"]);
+    assert.deepEqual(config.routes.haiku.to, ["glm", "session"]);
     assert.deepEqual(config.routes.sonnet.to, ["alternates", "session"]);
   });
 });
@@ -166,24 +165,38 @@ describe("validating a table with the new kinds", () => {
     routes: { unknown: { to: ["session"] } },
   });
 
-  it("accepts session, alternates and a well-formed endpoint", () => {
+  it("accepts session, alternates, a Z.ai target and an Anthropic profile", () => {
     const result = validateRouteTable(
-      table({ all: { kind: "alternates" }, e: { kind: "endpoint", url: "https://h:8000", model: "m" } }),
+      table({
+        all: { kind: "alternates" },
+        glm: { kind: "zai", model: "latest" },
+        any: { kind: "anthropic", profile: "auto" },
+        me: { kind: "anthropic", profile: "work" },
+      }),
+      { profiles: ["work"] },
     );
     assert.equal(result.ok, true);
   });
 
-  it("names each problem of an endpoint at its own field", () => {
-    const bad = validateRouteTable(table({ e: { kind: "endpoint", url: "h:8000", model: " " } }));
-    assert.deepEqual(
-      bad.errors.map((one) => one.path),
-      ["targets.e.url", "targets.e.model"],
-    );
+  it("refuses an endpoint target at its kind, however well formed: a server is a profile now", () => {
+    for (const entry of [
+      { kind: "endpoint", url: "https://h:8000", model: "m", contextWindow: 8000, tools: true, classes: ["sonnet"] },
+      { kind: "endpoint", url: "h:8000", model: " " },
+    ]) {
+      const bad = validateRouteTable(table({ e: entry }));
+      assert.equal(bad.ok, false);
+      assert.deepEqual(
+        bad.errors.map((one) => one.path),
+        ["targets.e.kind"],
+        JSON.stringify(entry),
+      );
+      assert.match(bad.errors[0].message, /^kind is session, anthropic, zai or alternates$/u);
+    }
   });
 
-  it("names the five kinds when one is wrong", () => {
+  it("names the four kinds when one is wrong", () => {
     const bad = validateRouteTable(table({ x: { kind: "openai" } }));
-    assert.match(bad.errors[0].message, /session, anthropic, zai, endpoint or alternates/u);
+    assert.match(bad.errors[0].message, /session, anthropic, zai or alternates/u);
   });
 
   it("still validates a Z.ai target's model and an Anthropic profile", () => {
@@ -196,12 +209,37 @@ describe("validating a table with the new kinds", () => {
   });
 });
 
-describe("trailing slashes", () => {
-  it("are removed from the end only, and cheaply", () => {
-    assert.equal(withoutTrailingSlashes("http://h:1///"), "http://h:1");
-    assert.equal(withoutTrailingSlashes("http://h/a/b/"), "http://h/a/b");
-    const started = Date.now();
-    withoutTrailingSlashes(`a${"/".repeat(200_000)}b`);
-    assert.ok(Date.now() - started < 500);
+describe("a local server's URL as the registry reads it", () => {
+  const model = { id: "m", contextWindow: 8192, tools: true };
+  const write = async (env, url) => {
+    await mkdir(env.ZCLAUDE_HOME, { recursive: true });
+    await writeFile(
+      registryPath(env),
+      JSON.stringify({ version: 1, profiles: { ml: { provider: "vllm", url, model, network: "lan" } } }),
+    );
+  };
+
+  it("has its trailing slashes trimmed, so every probe is <url>/v1/models and never <url>//v1/models", async () => {
+    const home = await tempHome();
+    try {
+      const env = { HOME: home.dir, ZCLAUDE_HOME: join(home.dir, ".zclaude") };
+      await write(env, "http://ml.lan:8003///");
+      assert.equal((await getRegistered("ml", env)).url, "http://ml.lan:8003");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("is trimmed cheaply however many slashes it carries", async () => {
+    const home = await tempHome();
+    try {
+      const env = { HOME: home.dir, ZCLAUDE_HOME: join(home.dir, ".zclaude") };
+      await write(env, `http://ml.lan:8003/a${"/".repeat(200_000)}`);
+      const started = Date.now();
+      assert.equal((await getRegistered("ml", env)).url, "http://ml.lan:8003/a");
+      assert.ok(Date.now() - started < 500);
+    } finally {
+      await home.cleanup();
+    }
   });
 });

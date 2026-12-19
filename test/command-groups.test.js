@@ -12,27 +12,9 @@ import { cmdAccountGroup, cmdSelfGroup, cmdSetupGroup } from "../src/command-gro
 import { parseArgs } from "../src/cli.js";
 import { EXIT } from "../src/errors.js";
 import { cmdProfile } from "../src/profile-commands.js";
-import { isolatedEnv, tempHome } from "./helpers.js";
+import { captureOutput, isolatedEnv, tempHome } from "./helpers.js";
 
-async function capture(run) {
-  const chunks = { out: "", err: "" };
-  const original = { out: process.stdout.write, err: process.stderr.write };
-  process.stdout.write = (text) => {
-    chunks.out += text;
-    return true;
-  };
-  process.stderr.write = (text) => {
-    chunks.err += text;
-    return true;
-  };
-  try {
-    const value = await run();
-    return { ...chunks, value };
-  } finally {
-    process.stdout.write = original.out;
-    process.stderr.write = original.err;
-  }
-}
+const capture = captureOutput;
 
 /** The error a call throws, so its exit code and hint can be read. */
 async function failure(run) {

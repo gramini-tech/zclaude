@@ -10,7 +10,7 @@
 // that. Metadata only, as the in-memory ledger: class, target, model, status,
 // time and token counts. Never a prompt, never a response.
 
-import { appendFile, mkdir, readFile, rename, stat } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, rename, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { zclaudeHome } from "../config.js";
@@ -56,4 +56,59 @@ export async function readLedgerFile({ env = process.env, limit = 50 } = {}) {
     }
   }
   return entries.slice(-limit).toReversed();
+}
+
+/**
+ * Bytes read back from the end of the file for "what is happening now". About
+ * a thousand entries at ~250 bytes each, which is more than the busiest five
+ * minutes on record here (a balanced vrxte run: ~40 requests a minute), so a
+ * reader asking about the last few minutes never needs the whole file.
+ */
+const TAIL_BYTES = 262_144;
+
+/** The last `bytes` of a file, from its first whole line; empty when it is missing. */
+async function tailOf(file, bytes) {
+  let handle;
+  try {
+    handle = await open(file, "r");
+    const { size } = await handle.stat();
+    const start = Math.max(0, size - bytes);
+    const buffer = Buffer.alloc(size - start);
+    await handle.read(buffer, 0, buffer.length, start);
+    const text = buffer.toString("utf8");
+    return start === 0 ? text : text.slice(text.indexOf("\n") + 1);
+  } catch {
+    return "";
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+/**
+ * Entries since `since` (epoch ms), oldest first, from the end of the file and,
+ * when the current file is younger than the tail, the end of its rotated copy.
+ * @param {{env?: NodeJS.ProcessEnv, since: number}} options
+ */
+export async function readRecentLedger({ env = process.env, since }) {
+  const path = ledgerFilePath(env);
+  const current = await tailOf(path, TAIL_BYTES);
+  // The rotated copy is needed only when the current file is shorter than the
+  // tail (it was rotated recently), measured on the file, never on the text,
+  // which has lost its cut first line.
+  const size = await stat(path)
+    .then((info) => info.size)
+    .catch(() => 0);
+  const older = size < TAIL_BYTES ? await tailOf(`${path}.1`, TAIL_BYTES) : "";
+  const entries = [];
+  const lines = `${older}\n${current}`.split("\n");
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (Number(entry?.at) >= since) entries.push(entry);
+    } catch {
+      // A torn line is skipped, as in readLedgerFile.
+    }
+  }
+  return entries.toSorted((a, b) => a.at - b.at);
 }

@@ -7,29 +7,11 @@ import { describe, it } from "node:test";
 import { cmdSessions } from "../src/session-commands.js";
 import { recordSession } from "../src/sessions/store.js";
 import { startToken } from "../src/sessions/liveness.js";
-import { tempHome } from "./helpers.js";
+import { captureOutput, tempHome } from "./helpers.js";
 
 const NOW = Date.now();
 
-async function capture(run) {
-  const chunks = { out: "", err: "" };
-  const original = { out: process.stdout.write, err: process.stderr.write };
-  process.stdout.write = (text) => {
-    chunks.out += text;
-    return true;
-  };
-  process.stderr.write = (text) => {
-    chunks.err += text;
-    return true;
-  };
-  try {
-    const value = await run();
-    return { ...chunks, value };
-  } finally {
-    process.stdout.write = original.out;
-    process.stderr.write = original.err;
-  }
-}
+const capture = captureOutput;
 
 /** A Keychain that holds nothing, so the global slot reads as empty. */
 const security = async () => ({ code: 44, stdout: "", stderr: "" });

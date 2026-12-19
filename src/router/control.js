@@ -84,9 +84,17 @@ function send(res, status, body, extra = {}) {
 }
 
 /**
- * @param {{env?: NodeJS.ProcessEnv, config: object, ledger: object, selector: object, security?: object, fetchImpl?: typeof fetch}} input
+ * @param {{env?: NodeJS.ProcessEnv, config: object, ledger: object, selector: object, security?: object, fetchImpl?: typeof fetch, apply?: (next: object) => void}} input  apply: how a changed table reaches the running router (service.js applyConfig)
  */
-export function createControl({ env = process.env, config, ledger, selector, security, fetchImpl }) {
+export function createControl({
+  env = process.env,
+  config,
+  ledger,
+  selector,
+  security,
+  fetchImpl,
+  apply = (next) => Object.assign(config, next),
+}) {
   /** @type {Map<string, number>} ticket to its expiry */
   const tickets = new Map();
   /** @type {Map<string, {csrf: string, until: number}>} */
@@ -224,10 +232,10 @@ export function createControl({ env = process.env, config, ledger, selector, sec
     const check = validateRouteTable(next, { profiles });
     if (!check.ok) return { ok: false, errors: check.errors };
     await writeRouterConfig(next, { env });
-    // The live config object is replaced rather than mutated, so a request
-    // already in flight keeps the table it started with.
+    // Applied through the one path a file reload also takes (service.js
+    // applyConfig), so the page and the file never hold two tables.
     live = next;
-    Object.assign(config, next);
+    apply(next);
     log.info("router", "route table changed from the local page", { classes: Object.keys(next.routes) });
     return { ok: true, config: next };
   }

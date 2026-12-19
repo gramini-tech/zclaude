@@ -14,9 +14,10 @@
 // writing that down would outlive the fact.
 
 import { log } from "../logger.js";
-import { rank } from "../accounts/rank.js";
+import { eligibility, rank } from "../accounts/rank.js";
 import { inventory } from "../accounts/inventory.js";
 import { getRegistered, listRegistered } from "../profiles/registry.js";
+import { CLASS_ORDER, answersClass } from "../profiles/local.js";
 
 /** How often the snapshot is refreshed when nothing forces it. */
 export const SNAPSHOT_MS = 30_000;
@@ -35,13 +36,13 @@ const ENDPOINT_PROBE_TIMEOUT_MS = 2500;
  * that needs tools goes only where tool calls are parsed; one that would not
  * fit the context goes elsewhere rather than earning a 400.
  * @param {{classes?: string[], tools?: boolean, contextWindow?: number | null}} endpoint
- * @param {{klass?: string, needsTools?: boolean, estimatedTokens?: number, maxTokens?: number} | null | undefined} request
+ * @param {{klass?: string, needsTools?: boolean, promptTokens?: () => number, maxTokens?: number} | null | undefined} request
  */
 export function endpointRefusal(endpoint, request) {
   if (!request) return null;
   if (Array.isArray(endpoint.classes) && !endpoint.classes.includes(request.klass ?? "")) return "not for this class";
   if (request.needsTools && !endpoint.tools) return "the request uses tools, which this endpoint does not parse";
-  const wanted = (request.estimatedTokens ?? 0) + (request.maxTokens ?? 0);
+  const wanted = (request.promptTokens?.() ?? 0) + (request.maxTokens ?? 0);
   if (endpoint.contextWindow && wanted > endpoint.contextWindow)
     return `about ${wanted} tokens, past its ${endpoint.contextWindow}-token context`;
   return null;
@@ -64,8 +65,8 @@ export function createSelector({
   intervalMs = SNAPSHOT_MS,
   inventoryImpl = inventory,
 } = {}) {
-  /** @type {{accounts: object[], zai: string[], at: number}} */
-  let snapshot = { accounts: [], zai: [], at: 0 };
+  /** @type {{accounts: object[], zai: string[], local: object[], at: number}} */
+  let snapshot = { accounts: [], zai: [], local: [], at: 0 };
   /** @type {Map<string, {until: number, why: string}>} */
   const penalties = new Map();
   /** @type {Promise<void> | null} */
@@ -109,12 +110,25 @@ export function createSelector({
    * (in table order), then each Z.ai profile's GLM model, the fast one for
    * haiku-class work.
    */
-  async function expandAlternates({ klass, now, excluded, request, targets }) {
+  async function expandAlternates({ klass, now, excluded, request }) {
     const out = [];
-    const listed = Object.entries(targets ?? {});
-    for (const [name, target] of listed) {
-      if (target?.kind === "endpoint")
-        out.push(...(await expandEndpoint({ name, ...target }, { now, excluded, request })));
+    // A server answers its class and every class below it; for a request the
+    // closest class goes first, so a haiku request tries a haiku-equivalent
+    // model before a sonnet-equivalent one.
+    const servers = snapshot.local
+      .filter((server) => answersClass(server.equivalent, klass))
+      .toSorted((a, b) => CLASS_ORDER.indexOf(a.equivalent) - CLASS_ORDER.indexOf(b.equivalent));
+    for (const server of servers) {
+      const target = {
+        name: server.name,
+        kind: "endpoint",
+        url: server.url,
+        model: server.model.id,
+        contextWindow: server.model.contextWindow,
+        tools: server.model.tools,
+        classes: [klass],
+      };
+      out.push(...(await expandEndpoint(target, { now, excluded, request })));
     }
     for (const profile of snapshot.zai) {
       const name = `glm.${profile}`;
@@ -145,7 +159,8 @@ export function createSelector({
         // The Z.ai profiles ride the same timer as the accounts, so building
         // the alternates never reads the registry on the request path.
         const zai = registered.filter((record) => record.provider === "zai").map((record) => record.name);
-        snapshot = { accounts: taken.accounts ?? [], zai, at: now };
+        const local = registered.filter((record) => record.provider === "vllm");
+        snapshot = { accounts: taken.accounts ?? [], zai, local, at: now };
       } catch (error) {
         // A snapshot that cannot be taken is not a reason to refuse traffic.
         // The last one stands, and a pinned target does not need one at all.
@@ -177,18 +192,31 @@ export function createSelector({
    * is why a chain of `["work", "any"]` reads as "work first, then whoever has
    * room" without any extra concept.
    */
-  async function expand(given, { klass, now, excluded, request, targets, anthropic }) {
-    // Balanced is the one mode that reads other accounts' logins: the
-    // session's own slot becomes whichever account has the most room, ranked
-    // by the same policy as Auto, steering off any account nearing a limit.
-    const entry =
-      anthropic === "balanced" && given.kind === "session" ? { ...given, kind: "anthropic", profile: "auto" } : given;
+  /**
+   * Whether the session's own account can still take this class: under the
+   * ceiling, signed in and not sitting out. A session that names no profile,
+   * or one this machine does not rank (a Z.ai key), keeps its own login.
+   */
+  function ownHasRoom(request, klass, now) {
+    const own = request?.sessionProfile;
+    if (!own) return true;
+    if (penalised(own, now)) return false;
+    const account = snapshot.accounts.find((one) => one.name === own);
+    return !account || eligibility(account, klass).ok;
+  }
+
+  async function expand(given, { klass, now, excluded, request, anthropic }) {
+    // The session's slot becomes whichever account has the most room, ranked
+    // by the same policy as Auto: always in balanced mode, and in sticky mode
+    // once the session's own account is full or sitting out, so a session is
+    // rotated off a spent account rather than handed its 429.
+    const rotate = given.kind === "session" && (anthropic === "balanced" || !ownHasRoom(request, klass, now));
+    const entry = rotate ? { ...given, kind: "anthropic", profile: "auto" } : given;
     if (entry.kind === "session") {
       if (penalised(entry.name, now) || excluded.has(entry.name)) return [];
       return [{ ...entry, record: null }];
     }
-    if (entry.kind === "endpoint") return expandEndpoint(entry, { now, excluded, request });
-    if (entry.kind === "alternates") return expandAlternates({ klass, now, excluded, request, targets });
+    if (entry.kind === "alternates") return expandAlternates({ klass, now, excluded, request });
     if (entry.kind === "zai") {
       // `excluded` as well as penalised: a target that has already refused this
       // request must not be offered again. Without this the chain never gets
@@ -222,7 +250,12 @@ export function createSelector({
 
   return {
     refresh,
-    snapshot: () => ({ ...snapshot, accounts: [...snapshot.accounts], zai: [...snapshot.zai] }),
+    snapshot: () => ({
+      ...snapshot,
+      accounts: [...snapshot.accounts],
+      zai: [...snapshot.zai],
+      local: [...snapshot.local],
+    }),
 
     /**
      * The ordered list of places this request could go, best first.
@@ -232,7 +265,7 @@ export function createSelector({
      * rather than forced: it never overrides a pin and never resurrects an
      * account that is sitting out.
      *
-     * @param {{candidates: object[], klass: string, now?: number, excluded?: Set<string>, prefer?: string | null, request?: object | null, targets?: object, anthropic?: string}} input
+     * @param {{candidates: object[], klass: string, now?: number, excluded?: Set<string>, prefer?: string | null, request?: object | null, anthropic?: string}} input
      * @returns {Promise<Choice>}
      */
     async choose({
@@ -242,12 +275,11 @@ export function createSelector({
       excluded = new Set(),
       prefer = null,
       request = null,
-      targets = {},
       anthropic = "sticky",
     }) {
       const resolved = [];
       for (const entry of candidates)
-        resolved.push(...(await expand(entry, { klass, now, excluded, request, targets, anthropic })));
+        resolved.push(...(await expand(entry, { klass, now, excluded, request, anthropic })));
       if (resolved.length === 0) {
         return { target: null, reason: "nothing in this class's chain can take the request", rest: [] };
       }
@@ -265,6 +297,36 @@ export function createSelector({
         reason: preferredAt > 0 ? "it already holds this conversation's cache" : "first in the chain that can take it",
         rest,
       };
+    },
+
+    /**
+     * Fold a reading from a response's quota headers into the snapshot at
+     * once, for the account that answered and any profile signed in to the
+     * same account. The snapshot is otherwise refreshed every 30 seconds, and
+     * an account crossing the ceiling would keep serving until then; with this
+     * the request after the one that crossed it already goes elsewhere.
+     * @param {string | null | undefined} name the profile that answered
+     * @param {{fiveHour?: object | null, weekly?: object | null} | null | undefined} quota readQuotaHeaders' reading
+     */
+    observe(name, quota) {
+      if (!name || !quota) return;
+      const named = snapshot.accounts.find((one) => one.name === name);
+      if (!named) return;
+      const same = (one) =>
+        one === named ||
+        (Boolean(named.accountUuid) &&
+          one.accountUuid === named.accountUuid &&
+          one.organizationUuid === named.organizationUuid);
+      const fold = (one) => ({
+        ...one,
+        windows: {
+          ...one.windows,
+          fiveHour: quota.fiveHour ?? one.windows?.fiveHour ?? null,
+          weekly: quota.weekly ?? one.windows?.weekly ?? null,
+          scoped: one.windows?.scoped ?? [],
+        },
+      });
+      snapshot = { ...snapshot, accounts: snapshot.accounts.map((one) => (same(one) ? fold(one) : one)) };
     },
 
     /** Sit an account out for a while, with the reason kept for the status page. */

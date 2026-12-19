@@ -80,6 +80,24 @@ describe("a binding's own lifetime", () => {
     assert.equal(on.size(), 0);
   });
 
+  it("takes new settings while it runs: off stops lookups at once, a new lifetime applies to new bindings", () => {
+    const affinity = createAffinity();
+    affinity.bind(convo("before"), "a", NOW);
+    affinity.configure({ ttlMs: HOUR });
+    affinity.bind(convo("after"), "b", NOW);
+    assert.equal(
+      affinity.get(convo("before"), NOW + 6 * MINUTE),
+      null,
+      "a binding keeps the lifetime it was made with",
+    );
+    assert.equal(affinity.get(convo("after"), NOW + 59 * MINUTE), "b");
+    affinity.configure({ enabled: false });
+    assert.equal(affinity.get(convo("after"), NOW + MINUTE), null);
+    affinity.configure({ enabled: true, ttlMs: -5 });
+    assert.equal(affinity.get(convo("after"), NOW + MINUTE), "b", "on again, and a nonsense lifetime is ignored");
+    affinity.configure(undefined);
+  });
+
   it("releases a conversation and keeps others apart", () => {
     const affinity = createAffinity();
     affinity.bind(convo("one"), "a", NOW);

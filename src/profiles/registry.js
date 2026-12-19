@@ -11,9 +11,20 @@ import { zclaudeHome } from "../config.js";
 import { log } from "../logger.js";
 import { warn } from "../ui/log.js";
 import { canonicalConfigDir, profileConfigDir } from "./paths.js";
+import { CLASS_ORDER, DEFAULT_EQUIVALENT, NETWORKS, sanitizeModel, serverUrl } from "./local.js";
 
 const REGISTRY_VERSION = 1;
-export const PROVIDERS = Object.freeze(["anthropic", "zai"]);
+/**
+ * anthropic: a Claude login. zai: a Z.ai GLM Coding Plan key. vllm: a model
+ * server of your own (profiles/local.js), which has no login and no config
+ * directory, and is never a session's account.
+ */
+export const PROVIDERS = Object.freeze(["anthropic", "zai", "vllm"]);
+
+/** Whether a record is a local model server rather than an account. */
+export function isLocalServer(record) {
+  return record?.provider === "vllm";
+}
 
 export function registryPath(env = process.env) {
   return join(zclaudeHome(env), "profiles.json");
@@ -22,13 +33,17 @@ export function registryPath(env = process.env) {
 /**
  * @typedef {object} ProfileRecord
  * @property {string} name
- * @property {"anthropic" | "zai"} provider
+ * @property {"anthropic" | "zai" | "vllm"} provider
  * @property {string} dir canonical CLAUDE_CONFIG_DIR for this profile
  * @property {{config: boolean, history: boolean}} share
  * @property {string} [credentialService] derived at creation, for diagnostics
  * @property {string} [createdAt]
  * @property {string} [label]
  * @property {import("./binding.js").Binding | null} [account] which account this profile is for
+ * @property {string} [url] a local server's base URL
+ * @property {string} [network] where a local server is: machine, lan, vpn or internet
+ * @property {{id: string, contextWindow: number | null, tools: boolean}} [model] a local server's model
+ * @property {"haiku" | "sonnet" | "opus" | "fable"} [equivalent] the Claude class that model stands in for
  */
 
 /**
@@ -49,9 +64,37 @@ function sanitizeBinding(account) {
   };
 }
 
+/** A local server's record: a URL, where it is, one model and the class it stands in for. */
+function sanitizeLocal(entry, name) {
+  const model = sanitizeModel(entry.model);
+  if (!model || typeof entry.url !== "string" || !/^https?:\/\//u.test(entry.url)) return null;
+  // One spelling of a base URL whoever wrote the file: a trailing slash would
+  // make every probe `<url>//v1/models`, which a server answers 404.
+  let url;
+  try {
+    url = serverUrl(entry.url);
+  } catch {
+    return null;
+  }
+  return {
+    name,
+    provider: "vllm",
+    dir: null,
+    share: { config: false, history: false },
+    url,
+    network: Object.hasOwn(NETWORKS, entry.network) ? entry.network : "internet",
+    model,
+    equivalent: CLASS_ORDER.includes(entry.equivalent) ? entry.equivalent : DEFAULT_EQUIVALENT,
+    createdAt: typeof entry.createdAt === "string" ? entry.createdAt : undefined,
+    label: typeof entry.label === "string" ? entry.label : undefined,
+    account: null,
+  };
+}
+
 function sanitize(entry, name) {
   if (!entry || typeof entry !== "object") return null;
   const provider = PROVIDERS.includes(entry.provider) ? entry.provider : "anthropic";
+  if (provider === "vllm") return sanitizeLocal(entry, name);
   const dir = typeof entry.dir === "string" && entry.dir.trim() ? canonicalConfigDir(entry.dir) : null;
   if (!dir) return null;
   const share = entry.share && typeof entry.share === "object" ? entry.share : {};
@@ -119,10 +162,21 @@ export async function getRegistered(name, env = process.env) {
 /**
  * Add or replace a profile. The directory defaults to the standard layout but
  * is stored explicitly so it stays put.
- * @param {{name: string, provider: string, share?: {config?: boolean, history?: boolean}, dir?: string, credentialService?: string, label?: string, account?: object | null}} entry
+ * @param {{name: string, provider: string, share?: {config?: boolean, history?: boolean}, dir?: string, credentialService?: string, label?: string, account?: object | null, url?: string, network?: string, model?: object, equivalent?: string}} entry
  */
 export async function putRegistered(entry, env = process.env) {
   const registry = await readRegistry(env);
+  if (entry.provider === "vllm") {
+    const record = sanitizeLocal(
+      { ...entry, createdAt: registry.profiles[entry.name]?.createdAt ?? new Date().toISOString() },
+      entry.name,
+    );
+    if (!record) throw new Error(`"${entry.name}" needs a server URL and a model.`);
+    registry.profiles[entry.name] = record;
+    await writeRegistry(registry, env);
+    log.info("profile", "local server registered", { name: record.name, url: record.url, network: record.network });
+    return record;
+  }
   const dir = canonicalConfigDir(entry.dir ?? profileConfigDir(entry.name, env));
   const record = {
     name: entry.name,

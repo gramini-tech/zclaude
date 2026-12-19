@@ -9,7 +9,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { DEFAULT_ROUTER_CONFIG } from "../src/router/config.js";
+import { configureLogger, readLog } from "../src/logger.js";
 import { DEFAULT_BODY_CAP, handleMessages, readBody } from "../src/router/handler.js";
 import { QUOTA_HEADERS } from "../src/router/retry.js";
 import { collectingResponse, fakeRequest, fakeUpstream, sseBody, streamingResponse } from "./router-fixtures.js";
@@ -49,7 +55,10 @@ function selectorOver(names) {
       );
       const withRecords = usable.map((one) => ({
         ...one,
-        record: one.kind === "zai" ? null : { name: one.profile, provider: "anthropic", dir: `/tmp/${one.profile}` },
+        record:
+          one.kind === "zai" || one.kind === "session"
+            ? null
+            : { name: one.profile, provider: "anthropic", dir: `/tmp/${one.profile}` },
       }));
       const at = prefer ? withRecords.findIndex((one) => one.name === prefer) : -1;
       if (at > 0) withRecords.unshift(...withRecords.splice(at, 1));
@@ -415,6 +424,275 @@ describe("when nothing can take it", () => {
     assert.match(out.json().error.message, /work/u, "the target that refused is named");
     assert.equal(recorded.at(-1).status, 503);
     assert.ok(recorded.at(-1).error, "the ledger keeps the reason too");
+  });
+});
+
+describe("the session's own login failing is that session's business", () => {
+  // Found live at 16:32 ("account sitting out: session, 600000"): one request
+  // without a login sat the shared session target out for ten minutes, and a
+  // quota 429 on one session's account did the same until its reset, locking
+  // out every sticky session on the machine.
+  const refused =
+    (status, type, headers = {}) =>
+    () =>
+      Response.json({ type: "error", error: { type, message: `Anthropic said ${status}` } }, { status, headers });
+  const session = (fetchImpl) => {
+    const deps = depsWith({
+      fetchImpl,
+      over: {
+        config: {
+          targets: { session: { kind: "session" } },
+          routes: { ...DEFAULT_ROUTER_CONFIG.routes, opus: { to: ["session"] }, unknown: { to: ["session"] } },
+        },
+        selector: selectorOver(["session"]),
+        tokens: {
+          tokenFor: async (one) => ({ state: "ok", value: one.kind === "session" ? null : "oat", detail: null }),
+          invalidate: () => {},
+          size: () => 0,
+        },
+      },
+    });
+    const penalise = deps.selector.penalise.bind(deps.selector);
+    const counted = [];
+    deps.selector.penalise = (...args) => {
+      counted.push(args);
+      return penalise(...args);
+    };
+    let waits = 0;
+    deps.waitImpl = async () => {
+      waits += 1;
+    };
+    return { deps, counted, waits: () => waits };
+  };
+  const ask = async (deps, authorization, text = opusBody) => {
+    const out = collectingResponse();
+    await handleMessages({
+      req: fakeRequest({ body: text, headers: { authorization } }),
+      res: out.res,
+      path: "/v1/messages",
+      deps,
+    });
+    return out;
+  };
+  const OTHER = "Bearer sk-ant-oat-someone-else-entirely";
+
+  for (const [status, type] of [
+    [401, "authentication_error"],
+    [403, "permission_error"],
+  ]) {
+    it(`hands a ${status} on the session target back exactly as Anthropic gave it: once, unpunished`, async () => {
+      const fetchImpl = fakeUpstream([
+        { when: ANTHROPIC, times: 1, reply: refused(status, type) },
+        { when: ANTHROPIC, reply: () => streamingResponse(sseBody()) },
+      ]);
+      const { deps, counted, waits } = session(fetchImpl);
+      const first = await ask(deps, "Bearer sk-ant-oat-a-login-with-no-account");
+      assert.equal(first.status(), status);
+      assert.equal(
+        first.text(),
+        JSON.stringify({ type: "error", error: { type, message: `Anthropic said ${status}` } }),
+      );
+      assert.equal(first.headers()["x-zclaude-target"], "session/own login");
+      assert.equal(first.writeHeadCalls(), 1);
+      assert.equal(fetchImpl.calls.length, 1, "asked once: there is no other credential to try");
+      assert.deepEqual(counted, [], "the session target is every session's, so it is never sat out");
+      assert.equal(waits(), 0);
+
+      // The next request, from somebody whose login is fine, still gets through on its own.
+      const next = await ask(deps, OTHER);
+      assert.equal(next.status(), 200);
+      assert.equal(next.headers()["x-zclaude-target"], "session/own login");
+      assert.equal(fetchImpl.calls.at(-1).authorization, OTHER);
+      assert.deepEqual(deps.selector.sittingOut(), []);
+    });
+  }
+
+  it("hands a quota 429 on the session target back with Anthropic's own retry-after, and does not sit the target out", async () => {
+    const resetAt = Math.floor(NOW / 1000) + 1800;
+    const fetchImpl = fakeUpstream([
+      {
+        when: ANTHROPIC,
+        times: 1,
+        reply: refused(429, "rate_limit_error", {
+          [QUOTA_HEADERS.status]: "rejected",
+          [QUOTA_HEADERS.fiveHour]: "1",
+          [QUOTA_HEADERS.reset]: String(resetAt),
+          "retry-after": "1800",
+        }),
+      },
+      { when: ANTHROPIC, reply: () => streamingResponse(sseBody()) },
+    ]);
+    const { deps, counted, waits } = session(fetchImpl);
+    const spent = await ask(deps, "Bearer sk-ant-oat-one-spent-account");
+    assert.equal(spent.status(), 429);
+    assert.equal(spent.json().error.type, "rate_limit_error");
+    assert.equal(spent.headers()["retry-after"], "1800", "Anthropic's own word on when to come back");
+    assert.equal(fetchImpl.calls.length, 1);
+    assert.deepEqual(counted, [], "one account's window is not every session's");
+    assert.equal(waits(), 0);
+
+    const next = await ask(deps, OTHER);
+    assert.equal(next.status(), 200, "another caller's account still has its window");
+    assert.equal(fetchImpl.calls.at(-1).authorization, OTHER);
+  });
+
+  it("hands a pacing 429 on the session target back rather than retrying it here", async () => {
+    const fetchImpl = fakeUpstream([
+      { when: ANTHROPIC, reply: refused(429, "rate_limit_error", { "retry-after": "2" }) },
+      { when: ANTHROPIC, reply: () => streamingResponse(sseBody()) },
+    ]);
+    const { deps, counted, waits } = session(fetchImpl);
+    const paced = await ask(deps, "Bearer sk-ant-oat-busy");
+    assert.equal(paced.status(), 429);
+    assert.equal(fetchImpl.calls.length, 1, "Claude Code backs off on retry-after itself");
+    assert.equal(waits(), 0);
+    assert.deepEqual(counted, []);
+  });
+
+  it("still retries a 5xx or a dropped connection on the session target once, and then says so", async () => {
+    for (const [why, reply] of [
+      ["a 503", () => new Response("overloaded", { status: 503 })],
+      [
+        "a dropped connection",
+        () => {
+          throw new TypeError("fetch failed");
+        },
+      ],
+    ]) {
+      // Fails once: the second attempt answers.
+      const once = fakeUpstream([
+        { when: ANTHROPIC, times: 1, reply },
+        { when: ANTHROPIC, reply: () => streamingResponse(sseBody()) },
+      ]);
+      const first = session(once);
+      const recovered = await ask(first.deps, "Bearer sk-ant-oat-a");
+      assert.equal(recovered.status(), 200, why);
+      assert.equal(once.calls.length, 2, "one retry against the same target");
+      assert.deepEqual(first.counted, []);
+
+      // Fails for good: both attempts, the chain is empty, and the 503 names the target.
+      const always = fakeUpstream([{ when: ANTHROPIC, reply }]);
+      const second = session(always);
+      const down = await ask(second.deps, "Bearer sk-ant-oat-b");
+      assert.equal(down.status(), 503, why);
+      assert.match(down.json().error.message, /session/u);
+      assert.equal(always.calls.length, 2, "and no more than one retry");
+      assert.deepEqual(second.deps.selector.sittingOut(), [], "unreachable is not a penalty on a session either");
+    }
+  });
+
+  it("does not extend to an account's login: a 401 there is still re-read once and then rotated off", async () => {
+    const fetchImpl = fakeUpstream([
+      { when: ANTHROPIC, times: 2, reply: refused(401, "authentication_error") },
+      { when: ANTHROPIC, reply: () => streamingResponse(sseBody()) },
+    ]);
+    const deps = depsWith({ fetchImpl });
+    const out = collectingResponse();
+    await handleMessages({ req: fakeRequest({ body: opusBody }), res: out.res, path: "/v1/messages", deps });
+    assert.equal(out.status(), 200);
+    assert.equal(out.headers()["x-zclaude-target"], "spare", "another account answered");
+    assert.ok(deps.selector.penalised.has("work"), "and the refusing account sits out, as before");
+  });
+});
+
+describe("a request that carries no body", () => {
+  // Claude Code opens a session with HEAD /api/hello. fetch refuses a GET or
+  // HEAD that carries a body, which turned that into a 503.
+  const run = async (method, path, reply) => {
+    const fetchImpl = fakeUpstream([{ when: ANTHROPIC, reply }]);
+    const deps = depsWith({ fetchImpl });
+    const out = collectingResponse();
+    await handleMessages({ req: fakeRequest({ method, body: "" }), res: out.res, path, deps });
+    return { out, call: fetchImpl.calls[0], calls: fetchImpl.calls.length };
+  };
+
+  it("forwards HEAD /api/hello with no body, and hands back the upstream's status", async () => {
+    const { out, call, calls } = await run("HEAD", "/api/hello", () => new Response("", { status: 200 }));
+    assert.equal(calls, 1);
+    assert.equal(call.method, "HEAD");
+    assert.equal(call.url, `${ANTHROPIC}/api/hello`);
+    assert.equal(call.body, null, "no body at all, not even an empty one");
+    assert.equal(Number(call.headers.get("content-length")), 0);
+    assert.equal(out.status(), 200);
+    assert.equal(out.writeHeadCalls(), 1);
+  });
+
+  it("forwards GET the same way, and a non-2xx status is the upstream's", async () => {
+    const { out, call } = await run("GET", "/v1/models", () => Response.json({ data: [] }));
+    assert.equal(call.method, "GET");
+    assert.equal(call.body, null);
+    assert.equal(out.status(), 200);
+    assert.deepEqual(out.json(), { data: [] });
+    const missing = await run("GET", "/v1/nothing", () => new Response("nope", { status: 404 }));
+    assert.equal(missing.call.body, null);
+    assert.equal(missing.out.status(), 404);
+  });
+
+  it("still sends a POST's body, an empty one included", async () => {
+    const { call } = await run("POST", "/v1/messages", () => streamingResponse(sseBody()));
+    assert.equal(call.body, "", "what the client sent");
+  });
+});
+
+describe("what a stream said it cost", () => {
+  // The run log is the only place the warning goes, so the test points the
+  // logger at a file of its own and reads it back.
+  async function withLog(body) {
+    const home = await mkdtemp(join(tmpdir(), "zclaude-handler-log-"));
+    const file = join(home, "run.log");
+    configureLogger({ env: {}, file, level: "warn" });
+    // A log with nothing written has no file yet.
+    const warnings = () =>
+      (existsSync(file) ? readLog(file) : [])
+        .filter((entry) => entry.level === "warn")
+        .map((entry) => ({ msg: entry.msg, ...entry }));
+    try {
+      return await body(warnings);
+    } finally {
+      configureLogger({ disabled: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+  const send = async (reply) => {
+    const fetchImpl = fakeUpstream([{ when: ANTHROPIC, reply }]);
+    const deps = depsWith({ fetchImpl });
+    const out = collectingResponse();
+    await handleMessages({ req: fakeRequest({ body: opusBody }), res: out.res, path: "/v1/messages", deps });
+    return { out, deps };
+  };
+
+  it("a 2xx stream that never names its usage is recorded as unknown, not free, and said once", async () => {
+    await withLog(async (warnings) => {
+      const mute = 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}\n\n';
+      const { out, deps } = await send(() => streamingResponse(mute));
+      assert.equal(out.status(), 200);
+      assert.equal(deps.recorded.at(-1).usage, null, "zero tokens would read as a free turn in every report");
+      const said = warnings().filter((one) => one.msg === "a stream carried no usage event");
+      assert.equal(said.length, 1);
+      assert.equal(said[0].target, "work");
+      assert.match(said[0].sample, /^data: \{"type":"content_block_delta"/u);
+      assert.equal(out.text(), mute.replaceAll("\\n", "\n"), "and the bytes still went through");
+    });
+  });
+
+  it("a non-2xx stream keeps its zeros and is not warned about", async () => {
+    await withLog(async (warnings) => {
+      const { out, deps } = await send(
+        () =>
+          new Response("event: ping\ndata: {}\n\n", { status: 400, headers: { "content-type": "text/event-stream" } }),
+      );
+      assert.equal(out.status(), 400);
+      assert.deepEqual(deps.recorded.at(-1).usage, { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 });
+      assert.ok(warnings().every((one) => one.msg !== "a stream carried no usage event"));
+    });
+  });
+
+  it("a stream that does name its usage is recorded as it said, with no warning", async () => {
+    await withLog(async (warnings) => {
+      const { deps } = await send(() => streamingResponse(sseBody({ input: 3, output: 4 })));
+      assert.deepEqual(deps.recorded.at(-1).usage, { input: 3, output: 4, cacheRead: 0, cacheCreation: 0 });
+      assert.ok(warnings().every((one) => one.msg !== "a stream carried no usage event"));
+    });
   });
 });
 

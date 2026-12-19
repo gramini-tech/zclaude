@@ -7,6 +7,7 @@ import { installShims, shimStatus, uninstallShims } from "./global.js";
 import { log } from "./logger.js";
 import { findProfile, listProfiles } from "./profiles.js";
 import { info, success, warn } from "./ui/log.js";
+import { notPrimary } from "./profiles/local.js";
 
 function printJson(value) {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -14,11 +15,13 @@ function printJson(value) {
 }
 
 /** The account a name means, or a usage error listing the ones that exist. */
-async function requireAccount(name, env) {
+async function requireAccount(name, env, what) {
   const profiles = await listProfiles(env);
   const found = findProfile(profiles, name);
+  const accounts = profiles.filter((profile) => profile.primary !== false);
   if (!found)
-    throw usageError(`There is no account called "${name}".`, `One of: ${profiles.map((p) => p.id).join(", ")}.`);
+    throw usageError(`There is no account called "${name}".`, `One of: ${accounts.map((p) => p.id).join(", ")}.`);
+  if (found.primary === false) throw notPrimary(found.id, what, found.equivalent);
   return found;
 }
 
@@ -91,7 +94,7 @@ export async function cmdUse({ options, env }) {
     const state = await overview(env);
     return options.json ? printJson(state) : showOverview(state);
   }
-  const account = await requireAccount(name, env);
+  const account = await requireAccount(name, env, "be the account sessions start on");
   const next = await setActive(account.id, env);
   log.info("accounts", "active account set", { account: account.id });
   if (options.json) return printJson({ ...next, shims: shimStatus({ env }) });
@@ -126,7 +129,7 @@ export async function cmdPin({ options, env, cwd }) {
     for (const [path, account] of entries) info(`${path} → ${describe(account)}`);
     return EXIT.OK;
   }
-  const account = await requireAccount(name, env);
+  const account = await requireAccount(name, env, "be a folder's account");
   const done = await setPin(dir, account.id, env);
   log.info("accounts", "folder pinned", { dir: done.dir, account: account.id });
   if (options.json) return printJson(done);

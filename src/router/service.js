@@ -16,7 +16,7 @@
 //
 // The state file holds a bearer token, so it is 0600 and is never printed.
 
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
@@ -28,13 +28,14 @@ import { appendLedgerEntry } from "./ledger-file.js";
 import { startDaemon } from "./daemon.js";
 import { getRegistered } from "../profiles/registry.js";
 import { listModels, resolveModel } from "./catalogue.js";
-import { HOST, loadRouterConfig } from "./config.js";
+import { HOST, loadRouterConfig, routerConfigPath } from "./config.js";
 import { createAffinity } from "./affinity.js";
 import { createLedger } from "./ledger.js";
 import { createSelector } from "./select.js";
 import { createTokenCache } from "./credentials.js";
 import { createControl } from "./control.js";
-import { startRouter } from "./server.js";
+import { mintToken, startRouter } from "./server.js";
+import { registerSecret } from "../redact.js";
 
 const STATE_VERSION = 1;
 /** How long a state file is trusted before its port is probed again. */
@@ -46,6 +47,35 @@ export function routerDir(env = process.env) {
 
 export function routerStatePath(env = process.env) {
   return join(routerDir(env), "router.json");
+}
+
+/**
+ * The token that admits a session to the machine's router, kept on disk and
+ * reused by every router that starts. Each routed session carries it from the
+ * moment it starts, so a router that minted a new one on each start (a crash,
+ * an upgrade, `launchctl kickstart`) refused every session already running
+ * with a 401 until it restarted. Created once, 0600 in a 0700 directory: the
+ * same reach as the state file, which has always held it.
+ */
+export async function routerToken(env = process.env) {
+  const path = join(routerDir(env), "token");
+  const held = await readFile(path, "utf8")
+    .then((text) => text.trim())
+    .catch(() => "");
+  if (/^zcr_[\w-]{20,}$/u.test(held)) {
+    registerSecret(held);
+    return held;
+  }
+  // The first time, a router zclaude 0.4.0 started is the one sessions hold
+  // a token for: keep its token, so upgrading does not cut them off.
+  const running = await readRouterState(env).catch(() => null);
+  const token = typeof running?.token === "string" && running.token.startsWith("zcr_") ? running.token : mintToken();
+  registerSecret(token);
+  await mkdir(routerDir(env), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${process.pid}.tmp`;
+  await writeFile(tmp, `${token}\n`, { mode: 0o600 });
+  await rename(tmp, path);
+  return token;
 }
 
 export function routerUrl(state) {
@@ -210,10 +240,15 @@ export async function serve({ env = process.env, port, security, fetchImpl, shar
   await selector.refresh({ now: Date.now(), force: true }).catch(() => null);
 
   const wanted = Number.isSafeInteger(port) ? port : shared ? config.port : 0;
-  const control = createControl({ env, config, ledger, selector, security, fetchImpl });
+  const apply = applyConfig({ config, affinity });
+  const control = createControl({ env, config, ledger, selector, security, fetchImpl, apply });
+  // The object the server reads on every request: a reloaded route table is
+  // put here, so a change of mode applies to the next request.
+  const routerDeps = { ...deps, control };
   let server;
   try {
-    server = await startRouter({ env, port: wanted, deps: { ...deps, control } });
+    const token = shared ? await routerToken(env) : undefined;
+    server = await startRouter({ env, port: wanted, token, deps: routerDeps });
   } catch (error) {
     stopTimer();
     if (error?.code === "EADDRINUSE") {
@@ -226,6 +261,7 @@ export async function serve({ env = process.env, port, security, fetchImpl, shar
     throw error;
   }
   control.attach({ port: server.port, token: server.token });
+  const stopReload = shared ? watchConfig(apply, { env }) : () => {};
 
   const written = shared
     ? await writeRouterState(
@@ -241,6 +277,7 @@ export async function serve({ env = process.env, port, security, fetchImpl, shar
   const close = () => {
     closing ??= (async () => {
       stopTimer();
+      stopReload();
       await server.close();
       await affinity.save();
       if (written) await rm(written, { force: true }).catch(() => {});
@@ -281,6 +318,50 @@ export async function serve({ env = process.env, port, security, fetchImpl, shar
         else server.onClose(resolve);
       }),
   };
+}
+
+/**
+ * The one way a new table reaches a running router, from the file or the page:
+ * into the config object every request reads (mutated in place, so the handler,
+ * the control plane and the selector never hold two copies), and the affinity
+ * settings into the affinity store.
+ */
+export function applyConfig({ config, affinity }) {
+  return (next) => {
+    Object.assign(config, next);
+    affinity.configure(next.affinity);
+  };
+}
+
+/**
+ * Re-read the route table when its file changes, so `zclaude router on
+ * --balanced`, `router off` or an edit applies to the next request with no
+ * restart (a restart cuts every reply being streamed). Checked every two
+ * seconds by modification time, which costs one stat.
+ * @returns {() => void} stop watching
+ */
+function watchConfig(apply, { env, everyMs = 2000 }) {
+  const path = routerConfigPath(env);
+  let seen = null;
+  const mtime = () =>
+    stat(path)
+      .then((info) => info.mtimeMs)
+      .catch(() => 0);
+  mtime()
+    .then((value) => {
+      seen = value;
+    })
+    .catch(() => {});
+  const timer = setInterval(async () => {
+    const now = await mtime();
+    if (seen === null || now === seen) return;
+    seen = now;
+    const { config } = await loadRouterConfig({ env });
+    apply(config);
+    log.info("router", "route table reloaded", { anthropic: config.anthropic, enabled: config.enabled });
+  }, everyMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }
 
 /**

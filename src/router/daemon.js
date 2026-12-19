@@ -79,22 +79,32 @@ WantedBy=default.target
 /**
  * Install the service and start it. Idempotent: a changed command (zclaude
  * moved, Node upgraded) is rewritten and reloaded.
- * @returns {Promise<{installed: boolean, mechanism: string, path?: string, detail?: string | null}>}
+ * @returns {Promise<{installed: boolean, mechanism: string, path?: string, detail?: string | null, unchanged?: boolean}>}
  */
 export async function installDaemon({ env = process.env, platform = process.platform, logDir }) {
   const command = serveCommand({ env });
   if (platform === "darwin") {
     const path = agentPath(env);
+    const text = plistFor(command, { logFile: join(logDir, "router.log") });
+    // Reloading restarts the router and cuts every reply it is streaming, so a
+    // service that is loaded and unchanged is left as it is.
+    const loadedNow = (await run("launchctl", ["print", `${launchdDomain()}/${LABEL}`], { env })).ok;
+    if (loadedNow && (await readFile(path, "utf8").catch(() => null)) === text)
+      return { installed: true, mechanism: "launchd", path, detail: null, unchanged: true };
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, plistFor(command, { logFile: join(logDir, "router.log") }));
+    await writeFile(path, text);
     const loaded = await loadAgent(LABEL, path, { env });
     log.info("router", "router service loaded", { path, ok: loaded.ok });
     return { installed: loaded.ok, mechanism: "launchd", path, detail: loaded.detail };
   }
   if (platform !== "win32" && (await hasSystemd(env))) {
     const path = unitPath(env);
+    const text = unitFor(command);
+    const active = (await run("systemctl", ["--user", "is-active", UNIT], { env })).ok;
+    if (active && (await readFile(path, "utf8").catch(() => null)) === text)
+      return { installed: true, mechanism: "systemd", path, detail: null, unchanged: true };
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, unitFor(command));
+    await writeFile(path, text);
     await run("systemctl", ["--user", "daemon-reload"], { env });
     const started = await run("systemctl", ["--user", "enable", "--now", UNIT], { env });
     await run("systemctl", ["--user", "restart", UNIT], { env });

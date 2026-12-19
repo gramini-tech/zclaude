@@ -10,7 +10,7 @@ import { claudeCredentialService } from "../src/profiles/keychain-name.js";
 import { putRegistered } from "../src/profiles/registry.js";
 import { installRenewal, removeRenewal, renewalStatus, renewNow } from "../src/renew-commands.js";
 import { agentPath } from "../src/renew/schedule.js";
-import { tempHome } from "./helpers.js";
+import { captureOutput, tempHome } from "./helpers.js";
 
 const SOON = Date.now() + 60_000;
 
@@ -25,25 +25,7 @@ const credential = (who, expiresAt = SOON) =>
     },
   });
 
-async function capture(run) {
-  const chunks = { out: "", err: "" };
-  const original = { out: process.stdout.write, err: process.stderr.write };
-  process.stdout.write = (text) => {
-    chunks.out += text;
-    return true;
-  };
-  process.stderr.write = (text) => {
-    chunks.err += text;
-    return true;
-  };
-  try {
-    const value = await run();
-    return { ...chunks, value };
-  } finally {
-    process.stdout.write = original.out;
-    process.stderr.write = original.err;
-  }
-}
+const capture = captureOutput;
 
 /** A launchctl that records rather than schedules. */
 async function fakeLaunchctl(home) {

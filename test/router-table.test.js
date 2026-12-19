@@ -48,8 +48,10 @@ describe("what the router will and will not accept", () => {
     assert.equal(DEFAULT_ROUTER_CONFIG.host, undefined, "there is no host key to set");
   });
 
-  it("knows five kinds of target and the five classes a request can be", () => {
-    assert.deepEqual([...TARGET_KINDS], ["session", "anthropic", "zai", "endpoint", "alternates"]);
+  it("knows four kinds of target and the five classes a request can be", () => {
+    // A server of your own is a local profile, not a kind of target: the
+    // alternates target stands for every one of them.
+    assert.deepEqual([...TARGET_KINDS], ["session", "anthropic", "zai", "alternates"]);
     assert.deepEqual([...ROUTE_CLASSES], ["fable", "opus", "sonnet", "haiku", "unknown"]);
     assert.ok(ROUTE_CLASSES.includes(UNKNOWN_CLASS), "the class classOf cannot name still has a route");
   });
@@ -182,6 +184,28 @@ describe("validating a proposed table", () => {
   it("accepts auto as a profile, because it is a value and not a name", () => {
     const table = { targets: { any: { kind: "anthropic", profile: "auto" } }, routes: { unknown: { to: ["any"] } } };
     assert.equal(validateRouteTable(table, { profiles }).ok, true);
+  });
+
+  it("refuses an endpoint as a target at its kind, with no field of its own to repair", () => {
+    // 0.4.0 kept servers in the table. One left behind is a profile now
+    // (`account add --provider vllm`), and nothing about its url, model or
+    // classes is asked: there is no endpoint shape to validate any more.
+    const { ok, errors } = validateRouteTable({
+      ...TABLE,
+      targets: {
+        ...TABLE.targets,
+        e: { kind: "endpoint", url: "h:8000", model: " " },
+        f: { kind: "endpoint", url: "http://h", model: "m" },
+      },
+    });
+    assert.equal(ok, false);
+    assert.deepEqual(
+      errors.map((error) => [error.path, error.message]),
+      [
+        ["targets.e.kind", "kind is session, anthropic, zai or alternates"],
+        ["targets.f.kind", "kind is session, anthropic, zai or alternates"],
+      ],
+    );
   });
 
   it("refuses a route pointing at a target that is not there", () => {

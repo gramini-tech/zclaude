@@ -15,10 +15,8 @@ import { execFile } from "node:child_process";
 
 import { listAllModels, resolveModel } from "./router/catalogue.js";
 import {
-  ALTERNATE_CLASSES,
   ROUTE_CLASSES,
   initRouterConfig,
-  withoutTrailingSlashes,
   loadRouterConfig,
   routerConfigPath,
   writeRouterConfig,
@@ -27,12 +25,13 @@ import { ensureRouter, probe, readRouterState, routerUrl, serve, stopRouter } fr
 import { installDaemon } from "./router/daemon.js";
 import { zclaudeHome } from "./config.js";
 import { candidatesFor, validateRouteTable } from "./router/table.js";
-import { probeEndpoint } from "./router/endpoints.js";
 import { readLedgerFile } from "./router/ledger-file.js";
+import { readServing } from "./router/serving.js";
 import { formatSummary, summarise } from "./router/report.js";
 import { EXIT, InterruptedError, usageError } from "./errors.js";
 import { log } from "./logger.js";
 import { listRegistered } from "./profiles/registry.js";
+import { describeModel, describeNetwork } from "./profiles/local.js";
 import { info, paint, success, warn } from "./ui/log.js";
 import { confirmChoice } from "./ui/wizard.js";
 
@@ -49,7 +48,6 @@ function describeTarget(target, anthropic = "sticky") {
   if (target.kind === "zai") return `zai:${target.model}`;
   if (target.kind === "session") return anthropic === "balanced" ? "your accounts (balanced)" : "own login";
   if (target.kind === "alternates") return "alternates";
-  if (target.kind === "endpoint") return target.name;
   return target.profile === "auto" ? "auto" : target.profile;
 }
 
@@ -75,22 +73,21 @@ async function askRouter(env, path, { fetchImpl = fetch } = {}) {
  * and each Z.ai profile.
  */
 async function alternatesNow(config, env, { fetchImpl = fetch } = {}) {
-  const out = [];
-  const listed = Object.entries(config.targets);
-  for (const [name, target] of listed) {
-    if (target.kind !== "endpoint") continue;
-    const up = await fetchImpl(`${target.url}/v1/models`, { signal: AbortSignal.timeout(2500) })
-      .then((response) => response.ok)
-      .catch(() => false);
-    const context = target.contextWindow ? `${target.contextWindow} tokens` : "context unknown";
-    out.push({
-      name,
-      kind: "endpoint",
-      up,
-      detail: `${target.model} at ${target.url}, ${context}, ${target.tools ? "tools" : "no tools"}, for ${target.classes.join("/")}`,
-    });
-  }
   const registered = await listRegistered(env);
+  // Probed at once, so a status with several servers down waits one timeout,
+  // not one per server.
+  const out = await Promise.all(
+    registered
+      .filter((record) => record.provider === "vllm")
+      .map(async (record) => ({
+        name: record.name,
+        kind: "local",
+        up: await fetchImpl(`${record.url}/v1/models`, { signal: AbortSignal.timeout(2500) })
+          .then((response) => response.ok)
+          .catch(() => false),
+        detail: `${describeNetwork(record.network)} at ${record.url}: ${describeModel(record.model, record.equivalent)} and below`,
+      })),
+  );
   for (const record of registered) {
     if (record.provider === "zai")
       out.push({
@@ -117,7 +114,7 @@ async function cmdStatus({ env, options }) {
     }),
   );
 
-  const alternates = await alternatesNow(config, env);
+  const [alternates, serving] = await Promise.all([alternatesNow(config, env), readServing({ env })]);
   if (options.json) {
     const running = state ? { pid: state.pid, port: state.port, live: Boolean(health), health } : null;
     const summary = {
@@ -128,6 +125,9 @@ async function cmdStatus({ env, options }) {
       config: { path, exists, warnings },
       running,
       alternates,
+      // Which account each session's requests are on now, and which alternate
+      // answered each class last (router/serving.js).
+      serving,
       targets: config.targets,
       routes: table,
     };
@@ -137,14 +137,18 @@ async function cmdStatus({ env, options }) {
 
   process.stdout.write(`${label("routing")}${config.enabled ? "on" : grey("off (`zclaude router on`)")}\n`);
   process.stdout.write(
-    `${label("mode")}${config.anthropic === "balanced" ? "balanced: the main agent spread across your accounts by the room each has, zclaude injecting their logins" : "sticky: each session on its own account and login, untouched"}\n`,
+    `${label("mode")}${config.anthropic === "balanced" ? "balanced: the main agent spread across your accounts by the room each has, zclaude injecting their logins" : "sticky: each session on its own login until its account is full, then on the account with most room"}\n`,
   );
+  for (const line of servingLines(serving)) process.stdout.write(`${label("in use")}${line}\n`);
   process.stdout.write(`${label("risk")}${grey(`Anthropic traffic passes through a local proxy; see ${TERMS_URL}`)}\n`);
   for (const one of alternates) {
     const reach = one.up === null ? "" : one.up ? "up" : "unreachable";
     process.stdout.write(`${label("alternate")}${one.name}  ${grey(one.detail)}  ${reach}\n`);
   }
-  if (alternates.length === 0) info("No alternates yet: add a Z.ai profile, or `zclaude router endpoint add`.");
+  if (alternates.length === 0)
+    info(
+      "No alternates yet: `zclaude account add <name> --provider vllm --url <url>` for a server of your own, or a Z.ai profile.",
+    );
   if (state && health) {
     process.stdout.write(
       `${label("serving")}${routerUrl(state)} ${grey(`pid ${state.pid}, ${health.served} served`)}\n`,
@@ -168,6 +172,31 @@ async function cmdStatus({ env, options }) {
   return EXIT.OK;
 }
 
+/** "how long ago", short. */
+function ago(at, now = Date.now()) {
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  return seconds < 90 ? `${seconds} s ago` : `${Math.round(seconds / 60)} min ago`;
+}
+
+/**
+ * The accounts and alternates answering now, one line each: a session served
+ * on its own account says so, one moved elsewhere names both.
+ * @param {import("./router/serving.js").Serving} serving
+ */
+export function servingLines(serving, now = Date.now()) {
+  const lines = [];
+  for (const one of serving.accounts) {
+    const moved = one.session && one.session !== one.account;
+    const whose = one.session ? `${one.session}'s sessions` : "sessions";
+    const where = moved ? `on ${one.account} (moved off ${one.session})` : `on ${one.account}`;
+    lines.push(`${whose} ${where}, ${one.klass} ${ago(one.at, now)}`);
+  }
+  for (const one of serving.models)
+    lines.push(`${one.klass} work on ${one.via}${grey(` (${one.model ?? "?"})`)}, ${ago(one.at, now)}`);
+  if (lines.length === 0) lines.push(grey(`nothing answered in the last ${Math.round(serving.windowMs / 60_000)} min`));
+  return lines;
+}
+
 // -------------------------------------------------------------------- route
 
 async function cmdRoute({ env, args, options }) {
@@ -181,7 +210,7 @@ async function cmdRoute({ env, args, options }) {
   const { config } = await loadRouterConfig({ env });
   if (names.length === 0) {
     const { targets } = candidatesFor(config, klass);
-    const chain = targets.map((one) => describeTarget(one)).join(grey(" then "));
+    const chain = targets.map((one) => describeTarget(one, config.anthropic)).join(grey(" then "));
     process.stdout.write(`${klass} ${grey("→")} ${chain || grey("nowhere")}\n`);
     return EXIT.OK;
   }
@@ -367,6 +396,7 @@ export const PASSTHROUGH_RISK = Object.freeze([
   "Routing sends your sessions' requests through a small proxy in zclaude's process on this machine. Requests for Anthropic carry your session's own login unchanged; zclaude does not read, store or refresh it.",
   `Anthropic's terms say third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens": ${TERMS_URL}. Whether a proxy of your own Claude Code on your own machine counts is not something zclaude can tell you.`,
   "Sonnet- and haiku-class requests that one of your alternates (your own model servers, Z.ai) answers never reach Anthropic at all.",
+  "When a session's own account is full (95% of a window, or its quota spent), its requests move to your account with the most room: zclaude then reads that account's login and sends them with it, as balancing does, until the session's own account has room again.",
 ]);
 
 /** What balancing risks: zclaude reads and injects your accounts' logins. */
@@ -430,7 +460,9 @@ async function cmdOn({ env, options, interactive = false }) {
       : "Routing is on, sticky: each session stays on its own account, and sonnet- and haiku-class work goes to your alternates first.",
   );
   info("New sessions use it; open editor sessions move over at their next turn boundary.");
-  info("`zclaude router status` shows the alternates; `zclaude router endpoint add` adds one of your own.");
+  info(
+    "`zclaude router status` shows the alternates; `zclaude account add <name> --provider vllm` adds a server of your own.",
+  );
   return EXIT.OK;
 }
 
@@ -466,88 +498,7 @@ async function cmdConfig({ env, args, options }) {
   return EXIT.OK;
 }
 
-function listEndpoints(endpoints, options) {
-  if (options.json) {
-    process.stdout.write(`${JSON.stringify(Object.fromEntries(endpoints), null, 2)}\n`);
-    return EXIT.OK;
-  }
-  if (endpoints.length === 0)
-    info("No endpoints. `zclaude router endpoint add <name> --url http://host:port` adds one.");
-  for (const [key, target] of endpoints) {
-    const context = target.contextWindow ? `${target.contextWindow} tokens` : "context unknown";
-    const tools = target.tools ? "parses tool calls" : grey("no tool calls");
-    const classes = grey(`for ${target.classes.join(", ")}`);
-    process.stdout.write(`${key.padEnd(12)} ${target.url}  ${target.model}  ${grey(context)}  ${tools}  ${classes}\n`);
-  }
-  return EXIT.OK;
-}
-
-async function removeEndpoint(config, name, env) {
-  if (config.targets[name]?.kind !== "endpoint") throw usageError(`There is no endpoint called "${name}".`);
-  const targets = { ...config.targets };
-  delete targets[name];
-  await writeRouterConfig({ ...config, targets }, { env });
-  success(`Removed the endpoint "${name}".`);
-  return EXIT.OK;
-}
-
-/** Ask the server what it serves and record the answers, for add and for probe. */
-async function recordEndpoint({ config, name, existing, options, env, fetchImpl }) {
-  const url = withoutTrailingSlashes(options.url ?? existing?.url ?? "");
-  if (!/^https?:\/\//u.test(url)) throw usageError("An endpoint needs --url, such as http://ml.gramini.lan:8003.");
-  info(`Asking ${url} what it serves…`);
-  const found = await probeEndpoint({ url, model: options.model ?? existing?.model ?? null, fetchImpl }).catch(
-    (error) => {
-      throw usageError(`Could not use ${url}: ${error.message}`);
-    },
-  );
-  const classes = existing?.classes ?? [...ALTERNATE_CLASSES];
-  const target = {
-    kind: "endpoint",
-    url,
-    model: found.model,
-    contextWindow: found.contextWindow,
-    tools: found.tools,
-    classes,
-  };
-  await writeRouterConfig({ ...config, targets: { ...config.targets, [name]: target } }, { env });
-  const tools = found.tools ? "parses tool calls" : "no tool calls";
-  success(`${name}: ${found.model}, ${found.contextWindow ?? "unknown"} tokens of context, ${tools}.`);
-  if (!found.tools) {
-    warn(`  ${name} is offered only requests without tools, which leaves out most subagent work: ${found.toolsDetail}`);
-    info(
-      "  vLLM parses tool calls when started with --enable-auto-tool-choice and a --tool-call-parser for its model.",
-    );
-  }
-  info(
-    `It answers ${classes.join(" and ")}-class work ahead of Z.ai when a request fits. Routing has to be on: \`zclaude router on\`.`,
-  );
-  return EXIT.OK;
-}
-
-/**
- * `zclaude router endpoint add|list|remove|probe`: your own model servers as
- * alternates. Adding one asks it what it serves, how long a context, and
- * whether it parses tool calls, and records the answers in the route table.
- */
-async function cmdEndpoint({ env, args, options, fetchImpl = fetch }) {
-  const [action = "list", name] = args;
-  const { config } = await loadRouterConfig({ env });
-  const endpoints = Object.entries(config.targets).filter(([, target]) => target.kind === "endpoint");
-  if (action === "list") return listEndpoints(endpoints, options);
-  if (!name || !/^[\w.-]+$/u.test(name))
-    throw usageError("An endpoint needs a name of letters, digits, dots, dashes or underscores.");
-  if (action === "remove") return removeEndpoint(config, name, env);
-  const existing = config.targets[name];
-  if (action === "add" && existing) throw usageError(`"${name}" is already a target in the route table.`);
-  if (action === "probe" && existing?.kind !== "endpoint") throw usageError(`There is no endpoint called "${name}".`);
-  if (action !== "add" && action !== "probe")
-    throw usageError("`zclaude router endpoint` takes add, list, remove or probe.");
-  return recordEndpoint({ config, name, existing, options, env, fetchImpl });
-}
-
 const SUBCOMMANDS = {
-  endpoint: cmdEndpoint,
   status: cmdStatus,
   on: cmdOn,
   off: cmdOff,

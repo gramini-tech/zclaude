@@ -91,15 +91,7 @@ function targetProblems(target, profiles) {
     const ok = typeof target.model === "string" && target.model.trim();
     return ok ? [] : [["model", "a Z.ai target needs a model, such as latest or latest:fast"]];
   }
-  if (kind === "endpoint") {
-    const badUrl = typeof target.url !== "string" || !/^https?:\/\//u.test(target.url);
-    const badModel = typeof target.model !== "string" || !target.model.trim();
-    return [
-      ...(badUrl ? [["url", "an endpoint needs an http or https base url with its host and port"]] : []),
-      ...(badModel ? [["model", "an endpoint needs the model id it serves"]] : []),
-    ];
-  }
-  if (kind !== "anthropic") return [["kind", "kind is session, anthropic, zai, endpoint or alternates"]];
+  if (kind !== "anthropic") return [["kind", "kind is session, anthropic, zai or alternates"]];
   // "auto" is a value rather than a profile name: it means whichever account
   // has the most room, ranked by the same policy the watcher uses.
   const profile = target.profile ?? "auto";

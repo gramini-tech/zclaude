@@ -67,6 +67,13 @@ describe("the help overview", () => {
     assert.match(overview, /goes to claude unchanged/u);
   });
 
+  it("the account page says how a model server is added and that it is never a session's account", () => {
+    const page = helpText("account");
+    assert.match(page, /--provider vllm --url <base> \[--model id\] \[--class c\]/u);
+    for (const word of ["vLLM", "haiku, sonnet, opus or fable", "never a session's account", "no usage limits"])
+      assert.ok(page.includes(word), `the account page says "${word}"`);
+  });
+
   it("lists every account subcommand and every setup part in its lines", () => {
     for (const word of GROUP_WORDS.account) assert.match(overview, new RegExp(`\\b${word}\\b`, "u"), word);
     for (const word of GROUP_WORDS.setup) assert.match(overview, new RegExp(`\\b${word}\\b`, "u"), word);
@@ -97,7 +104,7 @@ describe("the help pages", () => {
       switch: [/zclaude use <account>/u, /zclaude use auto/u, /zclaude pin <account>/u, /pin --clear/u],
       account: GROUP_WORDS.account.map((word) => new RegExp(`zclaude account ${word}\\b`, "u")),
       usage: [/zclaude usage/u, /zclaude sessions/u],
-      router: [/router on/u, /router off/u, /router status/u, /--balanced/u, /router endpoint add/u],
+      router: [/router on/u, /router off/u, /router status/u, /--balanced/u, /router log/u],
       setup: [...GROUP_WORDS.setup.map((word) => new RegExp(`zclaude setup ${word}\\b`, "u")), /--remove/u],
       self: [/self info/u, /self log/u, /self update/u, /self uninstall/u, /self install/u],
     };

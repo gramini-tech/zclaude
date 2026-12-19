@@ -440,7 +440,8 @@ function hoverPanel({
   for (const line of sharedAccountLines(profiles)) lines.push(escapeHtml(line), "");
   const usage = usageByName(entries);
   const current = chosen?.account ?? DEFAULT_LOGIN;
-  if (entries.length > 0) lines.push(accountTable({ entries, usage, busy, current, pinned: chosen?.pinned, now }), "");
+  if (entries.length > 0)
+    lines.push(accountTable({ entries, usage, busy, current, pinned: chosen?.pinned, now, router }), "");
   const credit = entries.map((entry) => creditsText(usage[entry.name]?.credits)).find(Boolean);
   if (credit) lines.push(escapeHtml(credit), "");
   lines.push(
@@ -469,20 +470,49 @@ function usingLine({ entries, chosen }) {
   return sentence;
 }
 
+/**
+ * Where each starting account's sessions are answered now, from the router's
+ * ledger (`router status --json`, serving.accounts): start name to the account
+ * serving it. Empty when the router is off or nothing answered lately.
+ * @param {{enabled?: boolean, serving?: {accounts?: Array<{session: string | null, account: string}>}} | null} router
+ * @returns {Map<string, string>}
+ */
+function servedOn(router) {
+  const out = new Map();
+  if (!router?.enabled) return out;
+  const accounts = router.serving?.accounts ?? [];
+  for (const one of accounts) if (one.session && one.account) out.set(one.session, one.account);
+  return out;
+}
+
+/** The accounts answering any session now, each with the starting accounts it is standing in for. */
+function inUseBy(router) {
+  const out = new Map();
+  for (const [session, account] of servedOn(router)) {
+    const standing = out.get(account) ?? [];
+    if (session !== account) standing.push(session);
+    out.set(account, standing);
+  }
+  return out;
+}
+
 /** The table itself, as HTML, because a hover renders one and nothing else does. */
-function accountTable({ entries, usage, busy, current, pinned, now }) {
+function accountTable({ entries, usage, busy, current, pinned, now, router = null }) {
   const names = windowNames(entries, usage);
   const head = ["", ...names, "", ""].map((name) => `<th>${escapeHtml(name)}${GUTTER}</th>`).join("");
-  const rows = entries.map((entry) => profileRow({ entry, usage, busy, current, pinned, names, now }));
+  const routing = { inUse: inUseBy(router), movedTo: servedOn(router).get(current) ?? null };
+  const rows = entries.map((entry) => profileRow({ entry, usage, busy, current, pinned, names, now, routing }));
   return `<table><tr>${head}</tr>${rows.join("")}</table>`;
 }
 
-function profileRow({ entry, usage, busy, current, pinned, names, now }) {
+function profileRow({ entry, usage, busy, current, pinned, names, now, routing }) {
   const own = usage[entry.name];
   const stopped = own && Object.hasOwn(STATES, own.state) ? STATES[own.state] || "no usage" : "";
-  const cells = stopped
-    ? `<td colspan="${names.length}">${escapeHtml(stopped)}<br><small>&nbsp;</small></td>`
-    : names.map((name) => windowCell(windowOf(own, name), now)).join("");
+  // A server of your own has no plan, so no windows to draw.
+  const local = entry.primary === false;
+  let cells = names.map((name) => windowCell(windowOf(own, name), now)).join("");
+  if (local) cells = `<td colspan="${names.length}">no limits: your own machine<br><small>&nbsp;</small></td>`;
+  else if (stopped) cells = `<td colspan="${names.length}">${escapeHtml(stopped)}<br><small>&nbsp;</small></td>`;
   const counts = busy[entry.name];
   const sessions = counts?.total ? `${counts.total} ${counts.working > 0 ? "active" : "open"}` : "";
   const isDefault = entry.name === DEFAULT_LOGIN;
@@ -494,13 +524,16 @@ function profileRow({ entry, usage, busy, current, pinned, names, now }) {
     twoLines(`${tick}<b>${title}</b>`, escapeHtml(organisationOf(entry))),
     cells,
     twoLines(sessions, ""),
-    actionCell({ entry, here, pinned, usage: own }),
+    actionCell({ entry, here, pinned, usage: own, routing }),
     "</tr>",
   ].join("");
 }
 
 /** What the last column offers for one row. */
-function actionCell({ entry, here, pinned, usage }) {
+function actionCell({ entry, here, pinned, usage, routing = { inUse: new Map(), movedTo: null } }) {
+  // A local model server answers subagent work through the router; it is never
+  // an account a session runs on, so it is offered no use or pin.
+  if (entry.primary === false) return twoLines("load balancing", entry.local ? "local" : "");
   const isDefault = entry.name === DEFAULT_LOGIN;
   const needsSignIn = NEEDS_SIGN_IN.has(usage?.state) || (isDefault && entry.signedIn === false);
   // A broken login is offered a way out ahead of anything else. The default
@@ -508,6 +541,15 @@ function actionCell({ entry, here, pinned, usage }) {
   if (needsSignIn) {
     return twoLines(isDefault ? "Claude Code asks" : anchor("sign in", "zclaude.signIn", entry.name), "");
   }
+  // "In use" follows the router: the account answering now, which is not the
+  // starting account once that one is full (sticky) or always (balanced).
+  const standingFor = routing.inUse.get(entry.name);
+  if (standingFor) {
+    const forWhom = standingFor.length > 0 ? `for ${standingFor.map((name) => escapeHtml(name)).join(", ")}` : "";
+    return twoLines(here && pinned ? "pinned here · in use" : "in use", forWhom);
+  }
+  if (here && routing.movedTo && routing.movedTo !== entry.name)
+    return twoLines(pinned ? "pinned here" : "starts here", `now on ${escapeHtml(routing.movedTo)}`);
   if (here) return twoLines(pinned ? "pinned here" : "in use", "");
   return twoLines(anchor("use", "zclaude.use", entry.name), anchor("pin here", "zclaude.pinHere", entry.name));
 }
@@ -571,10 +613,12 @@ function sharedAccountLines(profiles) {
 /**
  * The status bar: the account a session here starts on, marked when it comes
  * from this folder's pin. The name comes first because a status bar is a row
- * of other people's icons, and a bare address identifies nothing.
- * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, version?: string | null}} [args]
+ * of other people's icons, and a bare address identifies nothing. When the
+ * router has moved this account's sessions elsewhere, the account answering
+ * them follows an arrow.
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, version?: string | null, router?: object | null}} [args]
  */
-function statusBarText({ entries = [], chosen = null, version } = {}) {
+function statusBarText({ entries = [], chosen = null, version, router = null } = {}) {
   if (version !== undefined && !isSupported(version)) return "zc $(warning)";
   const account = chosen?.account ?? DEFAULT_LOGIN;
   const fallback = defaultEntry(entries);
@@ -582,7 +626,14 @@ function statusBarText({ entries = [], chosen = null, version } = {}) {
   const label = account === DEFAULT_LOGIN ? (fallback ? (shortLabel(fallback) ?? "default") : null) : account;
   const pin = chosen?.pinned ? "$(pinned)" : null;
   const unfollowed = chosen?.followed === false ? "$(warning)" : null;
-  return ["zc", pin, label, unfollowed].filter(Boolean).join(" ");
+  const moved = movedText(router, account);
+  return ["zc", pin, label, moved, unfollowed].filter(Boolean).join(" ");
+}
+
+/** The account answering now, when the router has moved this one's sessions, for the status bar. */
+function movedText(router, account) {
+  const served = servedOn(router).get(account);
+  return served && served !== account ? `$(arrow-right) ${served}` : null;
 }
 
 /** The line saying the default login was re-signed outside zclaude, or null. */
@@ -595,19 +646,24 @@ function defaultLoginChange(entries, now) {
 
 /**
  * One line on the router, from `zclaude router status --json`: whether it is
- * on, in which mode, and where sonnet- and haiku-class work goes first.
- * @param {{enabled?: boolean, anthropic?: string, alternates?: Array<{name: string, up?: boolean | null}>} | null} router
+ * on, in which mode, where sonnet- and haiku-class work goes first, and which
+ * alternate answered each class lately.
+ * @param {{enabled?: boolean, anthropic?: string, alternates?: Array<{name: string, up?: boolean | null}>, serving?: {models?: Array<{klass: string, via: string}>}} | null} router
  */
 function routerLine(router) {
   if (!router) return null;
   if (!router.enabled) return `Router: off. ${link("Turn it on", "zclaude.routerOn")}`;
   const mode =
-    router.anthropic === "balanced" ? "balanced across your accounts" : "sticky, each session on its own account";
+    router.anthropic === "balanced"
+      ? "balanced across your accounts"
+      : "sticky, each session on its own account until it is full";
   const alternates = (router.alternates ?? [])
     .map((one) => (one.up === false ? `${escapeHtml(one.name)} (unreachable)` : escapeHtml(one.name)))
     .join(", ");
   const helpers = alternates ? `; sonnet and haiku go to ${alternates} first` : "; no alternates yet";
-  return `Router: on, ${mode}${helpers}. ${link("Turn it off", "zclaude.routerOff")}`;
+  const lately = (router.serving?.models ?? []).map((one) => `${escapeHtml(one.klass)} on ${escapeHtml(one.via)}`);
+  const now = lately.length > 0 ? ` Lately: ${lately.join(", ")}.` : "";
+  return `Router: on, ${mode}${helpers}.${now} ${link("Turn it off", "zclaude.routerOff")}`;
 }
 
 /** The router's rows in the click list: the modes it is not in, and off. */
@@ -617,7 +673,7 @@ function routerItems(router) {
   const rows = [
     {
       label: `${current === "sticky" ? "$(check) " : "$(blank) "}$(arrow-swap) Router: sticky`,
-      description: "each session on its own account; subagents on your alternates",
+      description: "each session on its own account until it is full; subagents on your alternates",
       action: ACTIONS.routerSticky,
       here: current === "sticky",
     },
@@ -648,26 +704,28 @@ function quickPickItems({ entries = [], chosen = null, folder = null, auto = nul
   const current = chosen?.account ?? DEFAULT_LOGIN;
   const mark = (here) => (here ? "$(check) " : "$(blank) ");
   const running = (name) => busyText(busy[name]);
-  const rows = entries.map((entry) => {
-    const isDefault = entry.name === DEFAULT_LOGIN;
-    const twin = entry.sameAccountAs ?? [];
-    const drifted =
-      entry.binding?.state === "drifted"
-        ? `$(warning) signed in as ${entry.binding.signedInAs}, not ${entry.binding.boundTo}`
-        : null;
-    const detail = [drifted, twin.length > 0 ? `$(warning) the same account as ${twin.join(", ")}` : null].filter(
-      Boolean,
-    );
-    return {
-      label: `${mark(entry.name === current)}${isDefault ? "Default login" : entry.name}`,
-      description: [accountOf(entry), running(entry.name)].filter(Boolean).join(" ".repeat(3)),
-      detail: detail.join("  ") || undefined,
-      action: ACTIONS.use,
-      name: entry.name,
-      here: entry.name === current,
-      needsSignIn: NEEDS_SIGN_IN.has(usage[entry.name]?.state),
-    };
-  });
+  const rows = entries
+    .filter((entry) => entry.primary !== false)
+    .map((entry) => {
+      const isDefault = entry.name === DEFAULT_LOGIN;
+      const twin = entry.sameAccountAs ?? [];
+      const drifted =
+        entry.binding?.state === "drifted"
+          ? `$(warning) signed in as ${entry.binding.signedInAs}, not ${entry.binding.boundTo}`
+          : null;
+      const detail = [drifted, twin.length > 0 ? `$(warning) the same account as ${twin.join(", ")}` : null].filter(
+        Boolean,
+      );
+      return {
+        label: `${mark(entry.name === current)}${isDefault ? "Default login" : entry.name}`,
+        description: [accountOf(entry), running(entry.name)].filter(Boolean).join(" ".repeat(3)),
+        detail: detail.join("  ") || undefined,
+        action: ACTIONS.use,
+        name: entry.name,
+        here: entry.name === current,
+        needsSignIn: NEEDS_SIGN_IN.has(usage[entry.name]?.state),
+      };
+    });
   const pinning = folder
     ? [
         chosen?.pinned

@@ -128,7 +128,10 @@ export async function untrackedSessions({ ours, profiles = [], psImpl, dirOf }) 
  */
 export async function allSessions({ env = process.env, now = Date.now(), reap = true, psImpl, dirOf } = {}) {
   const ours = await liveSessions({ env, now, reap });
-  const profiles = await listRegistered(env).catch(() => []);
+  // Only profiles with a config directory run sessions.
+  const profiles = await listRegistered(env)
+    .then((records) => records.filter((record) => record.dir))
+    .catch(() => []);
   const others = await untrackedSessions({ ours, profiles, psImpl, dirOf }).catch(() => []);
   return [...ours, ...others];
 }

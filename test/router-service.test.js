@@ -1,13 +1,16 @@
-// The router as a process: finding it, adopting it, stopping it, and the
-// control plane's two auth schemes.
+// The router as a process: finding it, adopting it, stopping it, the control
+// plane's two auth schemes, the admission token it keeps across restarts, and
+// the route table it re-reads without one.
 //
 // Everything here runs against a real loopback listener on an ephemeral port,
 // because the questions being asked are about sockets, cookies and pids, and a
-// fake would answer a different question.
+// fake would answer a different question. Anthropic and a local model server
+// are fakes on 127.0.0.1 too: nothing here reaches a real host.
 
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -18,14 +21,18 @@ import {
   throttledObserver,
   probe,
   readRouterState,
+  applyConfig,
   routerDir,
   routerStatePath,
+  routerToken,
   routerUrl,
   serve,
   stopRouter,
 } from "../src/router/service.js";
 import { DEFAULT_ROUTER_CONFIG, writeRouterConfig } from "../src/router/config.js";
 import { readLedgerFile } from "../src/router/ledger-file.js";
+import { putRegistered } from "../src/profiles/registry.js";
+import { sseBody } from "./router-fixtures.js";
 
 const home = await mkdtemp(join(tmpdir(), "zclaude-router-service-"));
 const env = { ...process.env, ZCLAUDE_HOME: home, HOME: home, ZCLAUDE_NO_KEYCHAIN: "1" };
@@ -343,6 +350,347 @@ describe("the control plane", () => {
   });
 });
 
+/** A listener on 127.0.0.1 answering however the test says, closed cleanly afterwards. */
+function startFake(answer) {
+  const server = createServer(answer);
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () =>
+      resolve({
+        base: `http://127.0.0.1:${server.address().port}`,
+        close: () =>
+          new Promise((resolve) => {
+            server.closeAllConnections?.();
+            server.close(resolve);
+          }),
+      }),
+    );
+  });
+}
+
+const ANTHROPIC_BASE = "https://api.anthropic.com";
+/** A fetch for `serve` that sends whatever was bound for Anthropic to a fake on 127.0.0.1. */
+const viaAnthropic = (base) => (url, init) => {
+  const target = String(url);
+  return fetch(target.startsWith(ANTHROPIC_BASE) ? base + target.slice(ANTHROPIC_BASE.length) : target, init);
+};
+
+/** A generation from Anthropic, as a stream, naming its own model. */
+const anthropicAnswer = (_req, res) => {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  res.end(sseBody({ model: "claude-upstream" }));
+};
+
+const tokenFile = (env) => join(routerDir(env), "token");
+const mode = async (path) => (await stat(path)).mode & 0o777;
+const OWN_LOGIN = "Bearer sk-ant-oat-the-callers-own-login";
+
+/** A home of its own, so no test sees another's token or record. */
+async function ownHome() {
+  const home = await mkdtemp(join(tmpdir(), "zclaude-router-token-"));
+  return {
+    home,
+    env: { ...env, ZCLAUDE_HOME: join(home, ".zclaude"), HOME: home },
+    cleanup: () => rm(home, { recursive: true, force: true }),
+  };
+}
+
+/** A state record for a router that is running: this process, so the pid is alive. */
+async function recordRunning(env, token) {
+  await mkdir(routerDir(env), { recursive: true, mode: 0o700 });
+  await writeFile(
+    routerStatePath(env),
+    JSON.stringify({ version: 1, pid: process.pid, port: 1, token, host: hostname() }),
+    { mode: 0o600 },
+  );
+}
+
+describe("the admission token", () => {
+  const SHAPED = /^zcr_[\w-]{20,}$/u;
+
+  it("is minted the first time, written 0600 in a 0700 directory, and read back unchanged", async () => {
+    const { env, cleanup } = await ownHome();
+    try {
+      const token = await routerToken(env);
+      assert.match(token, SHAPED);
+      assert.equal(await readFile(tokenFile(env), "utf8"), `${token}\n`);
+      assert.equal(await mode(tokenFile(env)), 0o600, "the file is the bearer, so only its owner reads it");
+      assert.equal(await mode(routerDir(env)), 0o700);
+      assert.deepEqual(await readdir(routerDir(env)), ["token"], "the temp file went with the rename");
+
+      const written = await stat(tokenFile(env));
+      assert.equal(await routerToken(env), token, "the second start reuses it");
+      assert.equal((await stat(tokenFile(env))).mtimeMs, written.mtimeMs, "and writes nothing");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("is minted differently each time, and never the token of another machine's router", async () => {
+    const { env, cleanup } = await ownHome();
+    try {
+      const one = await routerToken(env);
+      const two = await routerToken({ ...env, ZCLAUDE_HOME: join(env.HOME, "other") });
+      assert.notEqual(one, two);
+      assert.equal(await readFile(join(env.HOME, "other", "router", "token"), "utf8"), `${two}\n`);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("is adopted from a router zclaude 0.4.0 left running, so a token its sessions hold still admits them", async () => {
+    const { env, cleanup } = await ownHome();
+    try {
+      const held = `zcr_${"adopted".repeat(4)}`;
+      await recordRunning(env, held);
+      assert.equal(await routerToken(env), held);
+      assert.equal(await readFile(tokenFile(env), "utf8"), `${held}\n`, "and kept on disk for the next start");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("is minted when the record's token is not one of ours, and when no router is recorded", async () => {
+    const { env, cleanup } = await ownHome();
+    try {
+      await recordRunning(env, "t0k-not-ours");
+      const minted = await routerToken(env);
+      assert.match(minted, SHAPED);
+      assert.notEqual(minted, "t0k-not-ours");
+
+      const other = join(env.HOME, "second");
+      const fresh = await routerToken({ ...env, ZCLAUDE_HOME: other });
+      assert.match(fresh, SHAPED, "no file, no record: a new one");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("is the file's when both exist: a record from before an upgrade never replaces what is held", async () => {
+    const { env, cleanup } = await ownHome();
+    try {
+      const held = await routerToken(env);
+      await recordRunning(env, `zcr_${"older".repeat(5)}`);
+      assert.equal(await routerToken(env), held);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("replaces a file that is not a token, with a fresh one", async () => {
+    const { env, cleanup } = await ownHome();
+    try {
+      for (const text of ["", "   \n", "not-a-token", "zcr_short", `${"x".repeat(4000)}\n`, '{"token":"zcr"}']) {
+        await mkdir(routerDir(env), { recursive: true, mode: 0o700 });
+        await writeFile(tokenFile(env), text, { mode: 0o600 });
+        const token = await routerToken(env);
+        assert.match(token, SHAPED, JSON.stringify(text.slice(0, 30)));
+        assert.equal(await readFile(tokenFile(env), "utf8"), `${token}\n`, "the junk is gone");
+        assert.equal(await mode(tokenFile(env)), 0o600, "even when the file was left more open");
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("accepts a held token with whitespace around it", async () => {
+    const { env, cleanup } = await ownHome();
+    try {
+      const held = await routerToken(env);
+      await writeFile(tokenFile(env), `  ${held}  \n\n`);
+      assert.equal(await routerToken(env), held);
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+describe("a shared router across restarts", () => {
+  // The server stands in for opus, so by the default table nothing goes to it:
+  // a request reaches it only once the table routes opus to the alternates.
+  const OPUS = "claude-opus-5";
+  // A model nobody can class, which the default table sends to the session alone.
+  const MYSTERY = "mystery-model";
+  const toServer = { ...DEFAULT_ROUTER_CONFIG.routes, opus: { to: ["alternates", "session"] } };
+  /** A shared router's home with a local model server registered, and both upstreams faked. */
+  async function rig(config) {
+    const { env, cleanup } = await ownHome();
+    const anthropic = await startFake(anthropicAnswer);
+    const ml = await startFake((req, res) => {
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "qwen-local", max_model_len: 32_768 }] }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(sseBody({ model: "qwen-local" }));
+    });
+    await putRegistered(
+      {
+        name: "ml",
+        provider: "vllm",
+        url: ml.base,
+        model: { id: "qwen-local", contextWindow: 32_768, tools: false },
+        equivalent: "opus",
+      },
+      env,
+    );
+    await writeRouterConfig(config, { env });
+    const fetchImpl = viaAnthropic(anthropic.base);
+    const ask = async (router, { token = router.token, model = OPUS, system } = {}) => {
+      const response = await fetch(`${router.url}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: OWN_LOGIN, "x-zclaude-token": token },
+        body: JSON.stringify({
+          model,
+          stream: true,
+          max_tokens: 64,
+          ...(system && { system }),
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      });
+      const text = await response.text();
+      return { status: response.status, target: response.headers.get("x-zclaude-target"), text };
+    };
+    return {
+      env,
+      fetchImpl,
+      ask,
+      cleanup: async () => {
+        await anthropic.close();
+        await ml.close();
+        await cleanup();
+      },
+    };
+  }
+  const quiet = {
+    ...DEFAULT_ROUTER_CONFIG,
+    hold: { enabled: false, ceilingMs: 0, pollMs: 500 },
+    affinity: { enabled: false, ttlMs: 300_000 },
+  };
+
+  it("keeps one token: the second start answers a session that still holds the first's", async () => {
+    // A router that minted a new token on each start (a crash, an upgrade, a
+    // kickstart) answered every session already running with a 401 until it
+    // was restarted itself.
+    const r = await rig(quiet);
+    let first;
+    let second;
+    try {
+      first = await serve({ env: r.env, port: 0, signals: false, fetchImpl: r.fetchImpl });
+      const held = first.token;
+      assert.match(held, /^zcr_/u);
+      assert.equal((await readRouterState(r.env)).token, held, "the record carries it to a launch");
+      assert.equal((await r.ask(first)).target, "session/own login");
+      await first.close();
+
+      // The table now routes opus to the server, which tells an admitted
+      // session from one that is only passed through.
+      await writeRouterConfig({ ...quiet, routes: toServer }, { env: r.env });
+      second = await serve({ env: r.env, port: 0, signals: false, fetchImpl: r.fetchImpl });
+      assert.equal(second.token, held, "the same token after a restart");
+      assert.equal((await readRouterState(r.env)).token, held);
+      const still = await r.ask(second, { token: held });
+      assert.equal(still.status, 200, "admitted, not passed through and not refused");
+      assert.equal(still.target, "ml", "and routed by the table: the server answers it");
+      assert.match(still.text, /qwen-local/u);
+      const stranger = await r.ask(second, { token: `zcr_${"not".repeat(12)}` });
+      assert.equal(stranger.status, 200);
+      assert.equal(stranger.target, "session/own login", "a token from another router only costs the routing");
+
+      // A private router is nobody's to adopt, so it still mints its own.
+      const private_ = await serve({ env: r.env, port: 0, shared: false, signals: false, fetchImpl: r.fetchImpl });
+      try {
+        assert.notEqual(private_.token, held);
+        assert.equal(await readFile(tokenFile(r.env), "utf8"), `${held}\n`, "and leaves the shared one alone");
+      } finally {
+        await private_.close();
+      }
+    } finally {
+      await first?.close();
+      await second?.close();
+      await r.cleanup();
+    }
+  });
+
+  it("re-reads its route table when the file changes, with no restart", async () => {
+    const r = await rig(quiet);
+    const router = await serve({ env: r.env, port: 0, signals: false, fetchImpl: r.fetchImpl });
+    /** Ask until the answer changes shape, and say whether it did within the wait. */
+    const until = async (request, changed, waitMs = 3500) => {
+      const deadline = Date.now() + waitMs;
+      let last;
+      do {
+        last = await request();
+        if (changed(last)) return { last, inTime: true };
+        await sleep(50);
+      } while (Date.now() < deadline);
+      return { last, inTime: false };
+    };
+    try {
+      const before = await r.ask(router);
+      assert.equal(before.target, "session/own login", "opus goes to the session until told otherwise");
+      assert.equal((await r.ask(router, { model: MYSTERY })).target, "session/own login");
+
+      // `zclaude router on --balanced` writes the table: nothing else happens.
+      await writeRouterConfig({ ...quiet, anthropic: "balanced", routes: toServer }, { env: r.env });
+      const routes = await until(
+        () => r.ask(router),
+        (one) => one.target === "ml",
+      );
+      assert.ok(routes.inTime, `the server was never offered the request: ${JSON.stringify(routes.last)}`);
+      assert.equal(routes.last.status, 200);
+      // In balanced mode the session slot is an account, and no account is
+      // registered here: the session's own login is no longer a target.
+      const mode = await until(
+        () => r.ask(router, { model: MYSTERY }),
+        (one) => one.status !== 200,
+      );
+      assert.ok(mode.inTime, `still on the session's own login: ${JSON.stringify(mode.last)}`);
+      assert.equal(mode.last.status, 429);
+      assert.match(mode.last.text, /every account for this class of model is spent/u);
+
+      // An edit back to sticky applies the same way, and the port never moved.
+      await writeRouterConfig(quiet, { env: r.env });
+      const back = await until(
+        () => r.ask(router, { model: MYSTERY }),
+        (one) => one.status === 200 && one.target === "session/own login",
+      );
+      assert.ok(back.inTime, `never came back: ${JSON.stringify(back.last)}`);
+      assert.equal(
+        (
+          await until(
+            () => r.ask(router),
+            (one) => one.target === "session/own login",
+          )
+        ).inTime,
+        true,
+      );
+      assert.equal((await readRouterState(r.env)).port, router.port);
+    } finally {
+      await router.close();
+      await r.cleanup();
+    }
+  });
+
+  it("watches only while it serves: a private router keeps the table it started with", async () => {
+    const r = await rig(quiet);
+    const router = await serve({ env: r.env, port: 0, shared: false, signals: false, fetchImpl: r.fetchImpl });
+    try {
+      await writeRouterConfig({ ...quiet, routes: toServer }, { env: r.env });
+      await sleep(2600);
+      const out = await r.ask(router);
+      assert.equal(
+        out.target,
+        "session/own login",
+        "an in-process router lives as long as one session and reads its table once",
+      );
+    } finally {
+      await router.close();
+      await r.cleanup();
+    }
+  });
+});
+
 describe("throttledObserver", () => {
   // These headers arrive on every answer, and an agentic session produces
   // several a second. Writing each one is a lock acquire and a rewrite of a
@@ -473,12 +821,23 @@ describe("the shared ledger file", () => {
     const ownEnv = { ...env, ZCLAUDE_HOME: join(own, ".zclaude"), HOME: own };
     await mkdir(routerDir(ownEnv), { recursive: true });
     await writeRouterConfig(rest, { env: ownEnv });
-    const router = await serve({ env: ownEnv, port: 0, shared: false, signals: false });
+    // Anthropic refuses this login, as the real one would a made-up one.
+    const anthropic = await startFake((_req, res) => {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }));
+    });
+    const router = await serve({
+      env: ownEnv,
+      port: 0,
+      shared: false,
+      signals: false,
+      fetchImpl: viaAnthropic(anthropic.base),
+    });
     try {
       assert.equal(router.ledger, undefined);
       const response = await ask(router);
       await response.arrayBuffer();
-      assert.ok(response.status >= 400, "no account can answer here");
+      assert.equal(response.status, 401, "the session's own login was refused, and that answer is its own");
       // The append is not awaited by the request, so wait for it.
       let entries = [];
       for (let tries = 0; tries < 100 && entries.length === 0; tries += 1) {
@@ -490,6 +849,7 @@ describe("the shared ledger file", () => {
       assert.equal(entries[0].status, response.status);
     } finally {
       await router.close();
+      await anthropic.close();
       await rm(own, { recursive: true, force: true });
     }
   });
@@ -505,5 +865,26 @@ describe("the shared ledger file", () => {
     assert.ok(await probe(router.url));
     await router.close();
     await rm(own, { recursive: true, force: true });
+  });
+});
+
+describe("a changed route table reaching the running router", () => {
+  it("lands in the one config object every request reads, and its affinity settings in the affinity store", () => {
+    const config = { enabled: true, anthropic: "sticky", routes: { haiku: { to: ["alternates"] } } };
+    const seen = [];
+    const apply = applyConfig({
+      config,
+      affinity: {
+        configure: (settings) => {
+          seen.push(settings);
+        },
+      },
+    });
+    const held = config;
+    apply({ enabled: true, anthropic: "balanced", routes: { haiku: { to: ["session"] } }, affinity: { ttlMs: 9 } });
+    assert.equal(config, held, "mutated in place: the page and the file never hold two tables");
+    assert.equal(config.anthropic, "balanced");
+    assert.deepEqual(config.routes.haiku.to, ["session"]);
+    assert.deepEqual(seen, [{ ttlMs: 9 }]);
   });
 });

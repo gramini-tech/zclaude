@@ -9,8 +9,11 @@
 // Parsing rides alongside, and is deliberately cheap. A long generation is
 // thousands of `content_block_delta` events carrying text we do not care about;
 // running `JSON.parse` on each would be real CPU spent on data we discard. So a
-// line is only parsed when its first bytes match one of three prefixes, which a
-// `startsWith` settles.
+// `data:` line is only parsed when it names one of the three event types as a
+// bare JSON string. Text inside a delta has its quotes escaped (`\"error\"`), so
+// the bare form appears only as a key or a type. Spacing and key order are left
+// to the upstream: Anthropic writes `data: {"type":...` first, other servers
+// need not, and an exact-prefix match recorded every Z.ai turn as zero tokens.
 //
 // What it learns matters for two things: the model that actually answered,
 // which is the only honest record of where a turn went, and the token counts,
@@ -22,11 +25,9 @@ import { Transform } from "node:stream";
 /** Past this, stop parsing and keep streaming. A stream is never held up by us. */
 const MAX_TAIL_BYTES = 262_144;
 
-const PREFIXES = Object.freeze([
-  'data: {"type":"message_start"',
-  'data: {"type":"message_delta"',
-  'data: {"type":"error"',
-]);
+const MARKERS = Object.freeze(['"message_start"', '"message_delta"', '"error"']);
+/** How much of a line the result keeps as a sample when no usage event arrived. */
+const SAMPLE_CHARS = 200;
 
 /**
  * @typedef {object} StreamResult
@@ -36,6 +37,8 @@ const PREFIXES = Object.freeze([
  * @property {string | null} errorDetail
  * @property {number} bytes
  * @property {boolean} parsed false when the stream outran the parser
+ * @property {boolean} usageSeen whether a message_start or message_delta arrived
+ * @property {string | null} sample the first `data:` line, kept for a stream that carried no usage
  */
 
 function readUsage(from, into) {
@@ -59,14 +62,18 @@ export function createUsageTap() {
     errorDetail: null,
     bytes: 0,
     parsed: true,
+    usageSeen: false,
+    sample: null,
   };
   let tail = "";
 
   const consider = (line) => {
-    if (PREFIXES.every((prefix) => !line.startsWith(prefix))) return;
+    if (!line.startsWith("data:")) return;
+    if (state.sample === null) state.sample = line.slice(0, SAMPLE_CHARS);
+    if (MARKERS.every((marker) => !line.includes(marker))) return;
     let event;
     try {
-      event = JSON.parse(line.slice("data: ".length));
+      event = JSON.parse(line.slice("data:".length));
     } catch {
       // A line that looked like one of ours and was not. Nothing to learn, and
       // certainly nothing worth failing a stream over.
@@ -79,10 +86,12 @@ export function createUsageTap() {
       // burn estimator counts spend that never happened.
       if (typeof event.message?.model === "string") state.model = event.message.model;
       readUsage(event.message?.usage, state.usage);
+      state.usageSeen = true;
       return;
     }
     if (event?.type === "message_delta") {
       readUsage(event.usage, state.usage);
+      state.usageSeen = true;
       return;
     }
     if (event?.type !== "error") return;

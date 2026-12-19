@@ -33,13 +33,13 @@ export const ROUTE_CLASSES = Object.freeze(["fable", "opus", "sonnet", "haiku", 
  * - session: Anthropic, with the session's own login passed through untouched
  *   (zclaude reads no Anthropic credential for it);
  * - anthropic: Anthropic, with a profile's login read and injected by zclaude
- *   (account rotation, the opt-in mode);
+ *   (balanced mode, or a route pinned to one account);
  * - zai: a Z.ai GLM Coding Plan, with that profile's key;
- * - endpoint: any server speaking Anthropic's Messages API, such as vLLM;
- * - alternates: every endpoint and Z.ai profile that can take the request,
- *   expanded when the request arrives.
+ * - alternates: every local model server profile (`account add --provider
+ *   vllm`) that maps the class, then every Z.ai profile, expanded when the
+ *   request arrives.
  */
-export const TARGET_KINDS = Object.freeze(["session", "anthropic", "zai", "endpoint", "alternates"]);
+export const TARGET_KINDS = Object.freeze(["session", "anthropic", "zai", "alternates"]);
 /**
  * sticky: each session's requests stay on its own account (its own login,
  * passed through untouched) and its model mappings. balanced: the main agent
@@ -48,8 +48,6 @@ export const TARGET_KINDS = Object.freeze(["session", "anthropic", "zai", "endpo
  * logins to do it.
  */
 export const ANTHROPIC_MODES = Object.freeze(["sticky", "balanced"]);
-/** The classes an endpoint answers unless told otherwise: the work subagents and helpers ask for. */
-export const ALTERNATE_CLASSES = Object.freeze(["sonnet", "haiku"]);
 export const CONFIG_VERSION = 2;
 
 export const HOST = "127.0.0.1";
@@ -60,14 +58,14 @@ export const DEFAULT_ROUTER_CONFIG = Object.freeze({
     "",
     "The default: the main agent (opus, fable) goes to Anthropic with your session's own login, passed",
     "through untouched. Sonnet- and haiku-class work, which is what subagents and helpers ask for, goes to",
-    "the alternates first: your own endpoints (vLLM and the like, `zclaude router endpoint add`), then each",
+    "the alternates first: your own model servers (vLLM; `zclaude account add <name> --provider vllm`), then each",
     "Z.ai profile's GLM model (latest for sonnet, latest:fast for haiku); and back to your own login when",
     "none of them can take the request (too large, needs tools they lack, or unreachable).",
     "",
     "targets: somewhere a request can go, named once and referenced by the routes below. Kinds: session",
     "(your session's own login), anthropic (a profile's login, read by zclaude; `profile: auto` is the",
-    "account with most room), zai (a Z.ai profile, with a model selector), endpoint (an Anthropic-Messages",
-    "server: url, model, contextWindow, tools, classes) and alternates (every endpoint and Z.ai profile).",
+    "account with most room), zai (a Z.ai profile, with a model selector) and alternates (every local",
+    "model server that maps the class, then every Z.ai profile).",
     "",
     "routes: one ordered list of targets per class; the first that can take a request wins.",
     "",
@@ -127,12 +125,19 @@ function bounded(value, { min, max, fallback, key, warnings }) {
 function readTarget(name, entry, warnings) {
   const kind = TARGET_KINDS.includes(entry?.kind) ? entry.kind : null;
   const text = (value) => (typeof value === "string" && value.trim() ? value.trim() : null);
+  if (entry?.kind === "endpoint") {
+    // 0.4.0's router-table endpoints are local profiles now, kept with the
+    // other profiles rather than in this file.
+    warnings.push(
+      `target "${name}" is an endpoint; servers are profiles now: \`zclaude account add ${name} --provider vllm --url ${entry.url ?? "<url>"}\`, then remove it from this file.`,
+    );
+    return null;
+  }
   if (!kind) {
     warnings.push(`target "${name}" has no usable kind, so it was dropped.`);
     return null;
   }
   if (kind === "session" || kind === "alternates") return { kind };
-  if (kind === "endpoint") return readEndpoint(name, entry, warnings);
   // A Z.ai model is required because Z.ai will not guess one, but it is a
   // selector rather than an id: "latest" is the whole point of this file.
   if (kind === "zai") return { kind, zaiProfile: text(entry.zaiProfile), model: text(entry.model) ?? "latest" };
@@ -150,46 +155,6 @@ function readTargets(raw, warnings) {
     if (target) targets[name] = target;
   }
   return targets;
-}
-
-/** A URL without trailing slashes, trimmed in a loop rather than a backtracking regex. */
-export function withoutTrailingSlashes(text) {
-  let out = String(text);
-  while (out.endsWith("/")) out = out.slice(0, -1);
-  return out;
-}
-
-/**
- * An endpoint target, or null with a warning. The URL is its base, before
- * `/v1/messages`; the context window and tool support are what
- * `zclaude router endpoint add` measured, and decide which requests it is
- * offered.
- */
-function readEndpoint(name, entry, warnings) {
-  let url = null;
-  try {
-    const parsed = new URL(String(entry.url ?? ""));
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") url = withoutTrailingSlashes(parsed.href);
-  } catch {
-    url = null;
-  }
-  const model = typeof entry.model === "string" && entry.model.trim() ? entry.model.trim() : null;
-  if (!url || !model) {
-    warnings.push(`endpoint "${name}" needs an http(s) url and a model, so it was dropped.`);
-    return null;
-  }
-  const window = Number(entry.contextWindow);
-  const classes = Array.isArray(entry.classes)
-    ? entry.classes.filter((klass) => ROUTE_CLASSES.includes(klass))
-    : [...ALTERNATE_CLASSES];
-  return {
-    kind: "endpoint",
-    url,
-    model,
-    contextWindow: Number.isSafeInteger(window) && window > 0 ? window : null,
-    tools: entry.tools === true,
-    classes: classes.length > 0 ? classes : [...ALTERNATE_CLASSES],
-  };
 }
 
 function readRoutes(raw, targets, warnings) {

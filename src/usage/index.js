@@ -20,12 +20,12 @@ import { acquire } from "../credentials/locks.js";
 import { loadCredential } from "../store.js";
 import { fetchQuota } from "../zai.js";
 import { fetchUsage, needsRefresh, normaliseUsage } from "./anthropic.js";
+import { POLL_MS, claimed, mayLookUp } from "./pace.js";
 import { countdown, resetPhrase, resetTime } from "./when.js";
 
 // 2: entries are filed by account (credentials/identity.js accountKey), not by
 // profile name. A version-1 file is a cache and is simply dropped.
 const CACHE_VERSION = 2;
-const DEFAULT_TTL_MS = 60_000;
 /** Z.ai reports window units as numbers; 3 is the rolling 5 hours, 6 the week. */
 const QUOTA_WINDOWS = { 5: "fiveHour", 3: "fiveHour", 6: "weekly" };
 
@@ -33,18 +33,24 @@ export function usagePath(env = process.env) {
   return join(zclaudeHome(env), "usage.json");
 }
 
-/** @returns {Promise<{version: number, accounts: Record<string, object>, backoffUntil: number}>} */
+/** @returns {Promise<{version: number, accounts: Record<string, object>, backoffUntil: number, buckets: Record<string, object>, claims: Record<string, object>}>} */
 export async function readCache(env = process.env) {
+  const blank = { version: CACHE_VERSION, accounts: {}, backoffUntil: 0, buckets: {}, claims: {} };
   try {
     const parsed = JSON.parse(await readFile(usagePath(env), "utf8"));
-    if (parsed?.version !== CACHE_VERSION) return { version: CACHE_VERSION, accounts: {}, backoffUntil: 0 };
+    if (parsed?.version !== CACHE_VERSION) return blank;
+    const object = (value) => (value && typeof value === "object" ? value : {});
     return {
       version: CACHE_VERSION,
-      accounts: parsed.accounts && typeof parsed.accounts === "object" ? parsed.accounts : {},
+      accounts: object(parsed.accounts),
       backoffUntil: Number(parsed.backoffUntil) || 0,
+      // Each endpoint's machine-wide request budget, and who is reading which
+      // account (usage/pace.js).
+      buckets: object(parsed.buckets),
+      claims: object(parsed.claims),
     };
   } catch {
-    return { version: CACHE_VERSION, accounts: {}, backoffUntil: 0 };
+    return blank;
   }
 }
 
@@ -72,6 +78,8 @@ export function defaultLoginRecord(env = process.env) {
  */
 export async function usageKeyOf(record) {
   if (record.provider === "zai") return `zai:${record.name}`;
+  // A server of your own has no quota and no account: its name is its key.
+  if (record.provider === "vllm") return `local:${record.name}`;
   const identity = await readIdentityBlock(record.configPath ?? configFileIn(record.dir)).catch(() => null);
   return accountKey(identity) ?? `slot:${record.name}`;
 }
@@ -352,11 +360,14 @@ export async function usageFor(record, options = {}) {
     fetchImpl,
     signal,
     now = Date.now(),
-    ttlMs = DEFAULT_TTL_MS,
+    ttlMs = POLL_MS,
     force = false,
     allowRefresh = true,
     security,
     cache: given = null,
+    // A verdict already made for this account by a caller that claimed many at
+    // once (usageForAll), so this one takes the lock no second time.
+    claim: decided = null,
     persist = true,
     settled: collect = null,
   } = options;
@@ -364,6 +375,8 @@ export async function usageFor(record, options = {}) {
   const key = await usageKeyOf(record);
   const served = servedFromCache(cache, key, { now, ttlMs, force });
   if (served) return { ...served, account: key };
+  const claim = decided ?? (await claimLookups([{ key, endpoint: endpointOf(record) }], { env, now, force })).get(key);
+  if (!claim.ok) return { ...withoutLookup(claim.entry ?? cache.accounts[key], claim.why, now), account: key };
 
   const fetched =
     record.provider === "zai"
@@ -381,6 +394,58 @@ export async function usageFor(record, options = {}) {
   collect?.push(result);
   if (persist) await persistSettled([result], { env, now });
   return { ...result.returned, account: key };
+}
+
+/** Which endpoint's budget a record's lookup spends. */
+const endpointOf = (record) => (record.provider === "zai" ? "zai" : "anthropic");
+
+/**
+ * Claim the lookups the machine may make now, under one take of the cache
+ * lock, against the cache as it is on disk this moment (another process may
+ * have read an account, or claimed it, since this one read the file). Claimed
+ * in order, so a budget that runs out part way through says "no" to the rest.
+ * A lock that cannot be had is a "no" for all of them: the cache is served,
+ * nothing is fetched.
+ * @param {Array<{key: string, endpoint: string}>} wanted
+ * @returns {Promise<Map<string, {ok: boolean, why: string | null, entry?: object}>>}
+ */
+async function claimLookups(wanted, { env, now, force }) {
+  const verdicts = new Map();
+  let release;
+  try {
+    release = await acquire(`${usagePath(env)}.lock`, { staleMs: 5000, timeoutMs: 2000 });
+  } catch {
+    for (const { key } of wanted) verdicts.set(key, { ok: false, why: "another zclaude holds the usage cache" });
+    return verdicts;
+  }
+  try {
+    let cache = await readCache(env);
+    let changed = false;
+    for (const { key, endpoint } of wanted) {
+      const verdict = mayLookUp(cache, key, endpoint, { now, force });
+      if (verdict.ok) {
+        cache = claimed(cache, key, endpoint, now);
+        changed = true;
+      } else log.debug("usage", "lookup not made", { account: key, why: verdict.why });
+      verdicts.set(key, { ...verdict, entry: cache.accounts[key] });
+    }
+    if (changed) await writeCache(cache, env);
+    return verdicts;
+  } finally {
+    await release();
+  }
+}
+
+/**
+ * What a caller gets when no lookup was made: the cached numbers, "stale" once
+ * they are older than a poll, or the reason when there are none.
+ */
+function withoutLookup(entry, why, now) {
+  if (hasNumbers(entry)) {
+    const old = now - (Number(entry.fetchedAt) || 0) >= POLL_MS;
+    return { ...entry, state: old || entry.state !== "ok" ? "stale" : "ok" };
+  }
+  return entry && entry.state !== "ok" ? entry : empty("throttled", why);
 }
 
 /** Numbers worth keeping when the next lookup fails. */
@@ -456,7 +521,14 @@ async function persistSettled(settled, { env, now }) {
   }
   try {
     const next = await readCache(env);
-    for (const { name, entry } of settled) next.accounts[name] = entry;
+    for (const { name, entry } of settled) {
+      next.accounts[name] = entry;
+      // The lookup is over: its claim ends here, so the next caller (a refresh
+      // click a second later) is held only by the rules in usage/pace.js. When
+      // it was made stays, which is what spaces out a retry after a failure.
+      const claim = next.claims[name];
+      if (claim) next.claims[name] = { ...claim, until: 0 };
+    }
     const throttled = settled.filter((one) => one.backoffUntil > now);
     const affected = Object.values(next.accounts).filter((one) => (Number(one.backoffUntil) || 0) > now).length;
     // A 429 now backs off the account that earned it. The machine-wide backoff
@@ -564,6 +636,14 @@ export async function usageForAll(records, options = {}) {
   const cache = await readCache(env);
   const results = {};
   const settled = [];
+  // Every account that is not fresh in the cache is claimed at once, under one
+  // take of the lock, rather than each lookup queuing for it.
+  const keys = await Promise.all(records.map(async (record) => ({ key: await usageKeyOf(record), record })));
+  const due = keys.filter(
+    ({ key }) => !servedFromCache(cache, key, { now, ttlMs: rest.ttlMs ?? POLL_MS, force: Boolean(rest.force) }),
+  );
+  const unique = [...new Map(due.map(({ key, record }) => [key, { key, endpoint: endpointOf(record) }])).values()];
+  const verdicts = unique.length > 0 ? await claimLookups(unique, { env, now, force: Boolean(rest.force) }) : new Map();
   // Two names on one account (the default login and a profile, or two
   // profiles) are one quota: one lookup answers both.
   /** @type {Map<string, Promise<object>>} */
@@ -572,7 +652,8 @@ export async function usageForAll(records, options = {}) {
     records.map(async (record) => {
       const key = await usageKeyOf(record);
       if (!inFlight.has(key)) {
-        const lookup = usageFor(record, { ...rest, env, now, cache, persist: false, settled }).catch((error) => {
+        const claim = verdicts.get(key) ?? null;
+        const lookup = usageFor(record, { ...rest, env, now, cache, claim, persist: false, settled }).catch((error) => {
           log.warn("usage", "usage lookup failed", { profile: record.name, error });
           return { ...empty("unknown", error.message), account: key };
         });

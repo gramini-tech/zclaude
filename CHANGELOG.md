@@ -1,5 +1,76 @@
 # Changelog
 
+## 0.4.1
+
+### Local model servers are profiles
+
+`zclaude account add <name> --provider vllm --url <base>` adds one model on a server of your own (vLLM
+on your LAN or VPN, a DGX Spark): it lists the hosted models and asks which (`--model`), probes tool
+calls, and asks which Claude class the model is equivalent to, haiku to fable (`--class`, default
+sonnet). It answers that class and every lower one through the router, lowest class first. It is
+marked local on this machine, a LAN or a VPN (`100.64.0.0/10`, Tailscale's IPv6), shows "no limits",
+and is never an account: launch, `use`, `pin`, sign-in and shells refuse it, menus omit it, and the
+default routes keep opus and fable on Claude. This replaces 0.4.0's `router endpoint` and the
+`endpoint` route-table kind (a router.json endpoint is dropped with the command that adds it as a
+profile).
+
+### Router restarts no longer sign sessions out
+
+Each router start minted a new admission token, so every open routed session got a 401, which Claude
+Code shows as a lost sign-in. The token is now kept in `~/.zclaude/router/token` and reused (the first
+start after upgrading adopts the running router's), a session without it is passed to Anthropic on its
+own login instead of refused, `router on` leaves a running unchanged service alone, and the router
+re-reads its table when the file changes, so a mode switch needs no restart.
+
+### Sticky sessions rotate off a full account
+
+In sticky mode a session stays on its own login while its account has room. Once that account
+reaches 95% of its tightest window, or Anthropic answers its request with a quota 429, the account
+sits out until its window resets and the session's requests go to the account with the most room,
+the same choice balanced mode makes; a full account is never in that list. Before, the 429 went
+back to the session and nothing rotated. A paced 429 is still retried on the same login. Each
+response's quota headers reach the router's account list at once, so the request after the one that
+crossed the ceiling already goes elsewhere; it used to wait for the 30-second account refresh, and a
+live run saw an account serve for seconds past 95%.
+
+### "In use" follows the router
+
+Each ledger row now records the profile its session started on and the Anthropic account that
+answered. `router status` prints which account each session's requests are on and which alternate
+answered each class in the last five minutes (a default prompt cache's life), and its JSON carries the
+same as `serving`. The editor extension (0.11.0) reads it: the account answering is the one marked "in
+use" (with "for <account>" when it stands in for another), the starting account shows "now on
+<account>" once its sessions have moved, and the status bar reads `zc gramini → hoomanely-alt`.
+
+### Usage lookups stay inside the endpoint's limits
+
+Every zclaude process reads usage: the router every 30 seconds, the editor on each focus, `account
+list --usage`, the menu. Each re-fetched any account whose numbers were a minute old, and two looking
+at once both fetched, so Anthropic's usage endpoint answered 429 to 50 of 69 requests on 19 Dec. Now,
+machine-wide through the shared cache (`usage/pace.js`): one lookup per account at a time (claimed
+under the cache lock, the others served the cache), an account polled at most every five minutes
+(accounts the router serves stay fresher from their response headers, at no cost), a failed lookup not
+retried for a minute, the endpoint's Retry-After held as before, and one token bucket per endpoint
+(eight, refilled one every 20 seconds) that a burst or `--force` cannot exceed. A fan-out claims all
+its accounts under one take of the lock.
+
+### Router fixes found by live runs
+
+- A session's own login answering 401, 403 or 429 goes back to that session as Anthropic gave it,
+  without benching the shared session target for every other session.
+- `HEAD /api/hello` (Claude Code's first request) is forwarded without a body; it got a 503 before.
+- Z.ai turns were recorded as zero tokens: the usage reader only knew Anthropic's exact line format.
+  It now reads any spacing and key order, and a stream that reports no usage is recorded as unknown
+  (null) with a warning carrying its first line, never as a free turn.
+- A request is sized for a local server by the body that server would receive, at 3.7 bytes per
+  token (measured with the server's own tokenizer). Bytes over three, on the whole Anthropic body,
+  guessed 30% high and turned away haiku work that fitted `ml`'s 131k context.
+- A route change from the local page and one from editing `router.json` now reach the same table,
+  and a change to the affinity settings applies without a restart.
+- A local server's URL with a trailing slash is trimmed when the registry is read, so its probe is
+  never `<url>//v1/models`; `router status` probes all servers at once; `router route <class>`
+  describes targets in the current mode.
+
 ## 0.4.0
 
 **Switch accounts for the whole machine, and carry a session on to the next account.**

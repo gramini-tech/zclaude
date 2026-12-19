@@ -88,3 +88,58 @@ describe("naming a profile as the first argument", () => {
     assert.equal(findProfile(profiles, "", "darwin"), null);
   });
 });
+
+describe("a model server as an entry", () => {
+  const WINDOW = 131_072;
+  let home;
+  let env;
+  before(async () => {
+    home = await tempHome();
+    env = isolatedEnv(home.dir);
+    await putRegistered({ name: "work", provider: "anthropic" }, env);
+    await putRegistered(
+      {
+        name: "ml",
+        provider: "vllm",
+        url: "https://ml.lan:8443",
+        network: "lan",
+        model: { id: "qwen3.6-35b-a3b", contextWindow: 131_072, tools: true },
+        equivalent: "sonnet",
+      },
+      env,
+    );
+  });
+  after(() => home.cleanup());
+
+  it("is listed, marked as no session's account, with where it is and what it serves", async () => {
+    const profiles = await listProfiles(env);
+    assert.deepEqual(
+      profiles.map((p) => p.id),
+      ["auto", "claude", "ml", "work"],
+    );
+    const ml = profiles.find((p) => p.id === "ml");
+    assert.deepEqual(ml, {
+      id: "ml",
+      label: "ml",
+      description: `local (LAN) model server · qwen3.6-35b-a3b as sonnet (${WINDOW} tokens, tools)`,
+      sharing: "shares nothing",
+      zai: false,
+      builtin: false,
+      primary: false,
+      provider: "vllm",
+      equivalent: "sonnet",
+    });
+    assert.equal(ml.configDir, undefined, "it has no config directory, so nothing can be launched on it");
+    assert.equal(ml.share, undefined);
+    const accounts = profiles.filter((p) => p.id !== "ml");
+    for (const other of accounts) assert.equal(other.primary, undefined, `${other.id} is an account and is not marked`);
+    assert.equal((await getProfile("ml", env)).primary, false);
+    assert.equal((await getProfile("ml", env)).label, "ml");
+  });
+
+  it("is still found by name, so `zclaude ml` reaches the refusal rather than claude", () => {
+    const profiles = [BUILTIN_PROFILES[1], { id: "ml", primary: false }];
+    assert.equal(findProfile(profiles, "ml").primary, false);
+    assert.equal(takeProfileArgument(["ml", "-p", "x"], profiles).profile, "ml");
+  });
+});

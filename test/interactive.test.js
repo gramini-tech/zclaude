@@ -178,7 +178,7 @@ describe("interactive (pseudo-terminal)", { skip: !hasScript() && "needs macOS s
     const out = clean(await readFile(log, "utf8"));
     assert.equal(code, 0, out.slice(-600));
     assert.match(out, /Name for this profile/u);
-    assert.match(out, /What does this profile sign in to\?/u);
+    assert.match(out, /What is this profile\?/u);
     assert.match(out, /What should this profile share/u);
     assert.match(out, /Created "work"/u);
     assert.match(out, /Signing in to "work"/u, "adding a profile signs it in, with no extra question");

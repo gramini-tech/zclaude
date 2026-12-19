@@ -371,19 +371,163 @@ describe("ranking for an auto target", () => {
   });
 });
 
-describe("endpoints and alternates", () => {
-  const ep = (url, over = {}) => ({
-    name: url.includes("a.") ? "a" : "b",
-    kind: "endpoint",
-    url,
-    model: "m",
-    contextWindow: 8000,
-    tools: false,
-    classes: ["sonnet", "haiku"],
-    ...over,
+describe("sticky mode: when a session keeps its own login and when it moves off its account", () => {
+  const SESSION = [{ name: "session", kind: "session" }];
+  /** An inventory account with any field overridden. */
+  const shaped = (name, over = {}) => ({ ...account(name), ...over });
+  const scoped = (pct, name) => ({
+    fiveHour: { pct: 10, resetsAt: null },
+    weekly: { pct: 10, resetsAt: null },
+    scoped: [{ name, pct }],
   });
+  /** A machine with every account registered, so a moved target finds its record. */
+  const standing = async (accounts) => {
+    const { home, env } = await machine(accounts.map((one) => one.name));
+    const selector = createSelector({ env, intervalMs: 0, inventoryImpl: inventoryOf(accounts) });
+    await selector.refresh({ now: NOW, force: true });
+    return {
+      selector,
+      /** The session's slot for a session that started on `sessionProfile` (none named when left out). */
+      own: (sessionProfile, { klass = "opus", anthropic = "sticky", now = NOW } = {}) =>
+        selector.choose({
+          candidates: SESSION,
+          klass,
+          now,
+          request: sessionProfile === undefined ? { klass } : { klass, sessionProfile },
+          anthropic,
+        }),
+      cleanup: () => home.cleanup(),
+    };
+  };
+  const others = [account("spare", { fiveHour: 40 }), account("roomy", { fiveHour: 2 })];
+
+  it("keeps its own login while its account has room, at 94% too", async () => {
+    for (const fiveHour of [1, 50, 94]) {
+      const w = await standing([account("full", { fiveHour }), ...others]);
+      try {
+        const chosen = await w.own("full");
+        assert.equal(chosen.target.kind, "session", `${fiveHour}%`);
+        assert.equal(chosen.target.record, null, "no other login is read");
+        assert.deepEqual(chosen.rest, []);
+      } finally {
+        await w.cleanup();
+      }
+    }
+  });
+
+  it("keeps its own login when it names no profile, or one this machine has no numbers for", async () => {
+    // `full` is at 99%: a session known to be on it would move, so each of
+    // these is a session the router cannot place on any account.
+    const w = await standing([account("full", { fiveHour: 99 }), ...others]);
+    try {
+      for (const sessionProfile of [undefined, null, "", "a-zai-key", "never-registered"]) {
+        const chosen = await w.own(sessionProfile);
+        assert.equal(chosen.target.kind, "session", String(sessionProfile));
+        assert.deepEqual(chosen.rest, []);
+      }
+    } finally {
+      await w.cleanup();
+    }
+  });
+
+  it("moves to the account with most room, carrying that account's record, once its own is full or unusable", async () => {
+    const unusable = [
+      ["at 96% of the five-hour window", () => account("full", { fiveHour: 96 })],
+      ["at 96% of a window scoped to the class", () => shaped("full", { windows: scoped(96, "opus") })],
+      ["at 97% of the week", () => account("full", { weekly: 97 })],
+      ["dead", () => shaped("full", { state: "dead" })],
+      ["signed out", () => shaped("full", { state: "unauthorized" })],
+      ["quarantined", () => shaped("full", { quarantined: true })],
+      ["refresh expired", () => shaped("full", { refreshExpired: true })],
+    ];
+    for (const [why, own] of unusable) {
+      const w = await standing([own(), ...others]);
+      try {
+        const chosen = await w.own("full");
+        assert.equal(chosen.target.kind, "anthropic", why);
+        assert.equal(chosen.target.profile, "roomy", `${why}: the roomiest, not the first`);
+        assert.equal(chosen.target.record?.name, "roomy", `${why}: its login is what will be sent`);
+        assert.equal(chosen.rest[0]?.profile, "spare", `${why}: the rest of the chain stands behind it`);
+        assert.equal(chosen.rest.length, 1, `${why}: and its own account is not behind it`);
+      } finally {
+        await w.cleanup();
+      }
+    }
+  });
+
+  it("leaves the decision to the class: a window scoped to another class does not move an account", async () => {
+    const w = await standing([shaped("full", { windows: scoped(99, "sonnet") }), ...others]);
+    try {
+      assert.equal((await w.own("full")).target.kind, "session", "opus work is not bound by a sonnet window");
+      assert.equal((await w.own("full", { klass: "sonnet" })).target.profile, "roomy", "sonnet work is");
+    } finally {
+      await w.cleanup();
+    }
+  });
+
+  it("moves off an account that is sitting out, whatever its numbers say, and back once it is over", async () => {
+    const w = await standing([account("full", { fiveHour: 2 }), account("roomy", { fiveHour: 60 })]);
+    try {
+      assert.equal((await w.own("full")).target.kind, "session");
+      w.selector.penalise("full", { untilMs: 60_000, why: "quota exhausted", now: NOW });
+      assert.equal((await w.own("full")).target.profile, "roomy", "the only account with room, though it has less");
+      assert.equal(
+        (await w.own("roomy")).target.kind,
+        "session",
+        "another session, on the account that is fine, is untouched",
+      );
+      assert.equal(
+        (await w.own("full", { now: NOW + 61_000 })).target.kind,
+        "session",
+        "its window back, so is its login",
+      );
+    } finally {
+      await w.cleanup();
+    }
+  });
+
+  it("says nothing can take it, rather than sending a full account its request", async () => {
+    const w = await standing([account("full", { fiveHour: 96 }), account("roomy", { fiveHour: 97 })]);
+    try {
+      const chosen = await w.own("full");
+      assert.equal(chosen.target, null);
+      assert.match(chosen.reason, /nothing in this class's chain/u);
+    } finally {
+      await w.cleanup();
+    }
+  });
+
+  it("is sticky's rule only: balanced moves every session by room, whatever it named", async () => {
+    const w = await standing([account("full", { fiveHour: 1 }), account("roomy", { fiveHour: 60 })]);
+    try {
+      const chosen = await w.own("full", { anthropic: "balanced" });
+      assert.equal(chosen.target.kind, "anthropic");
+      assert.equal(chosen.target.profile, "full", "it has the most room, as for any other session");
+      assert.equal(chosen.rest[0].profile, "roomy");
+    } finally {
+      await w.cleanup();
+    }
+  });
+});
+
+describe("local servers and alternates", () => {
   const A = "http://a.test:8000";
   const B = "http://b.test:8000";
+  const C = "http://c.test:8000";
+  /** A local model server profile, as `account add --provider vllm` records it. */
+  const register = (env, home, name, spec) =>
+    putRegistered(
+      {
+        name,
+        provider: "vllm",
+        url: A,
+        equivalent: "sonnet",
+        model: { id: "m", contextWindow: 8000, tools: false },
+        ...spec,
+      },
+      env,
+    );
+  /** A fetch that says which servers are up, and records what it was asked. */
   const upFetch = (down = []) => {
     const wrapper = async (url) => {
       wrapper.calls.push(String(url));
@@ -393,115 +537,205 @@ describe("endpoints and alternates", () => {
     wrapper.calls = [];
     return wrapper;
   };
+  /** A selector over no accounts, with the named servers registered and all of them up. */
+  const over = async (env, home, servers = [], { fetchImpl = upFetch(), inventoryImpl = inventoryOf([]) } = {}) => {
+    for (const [name, spec] of servers) await register(env, home, name, spec);
+    const selector = createSelector({ env, intervalMs: 0, fetchImpl, inventoryImpl });
+    await selector.refresh({ now: NOW, force: true });
+    return { selector, fetchImpl };
+  };
   const probes = (fetchImpl) => fetchImpl.calls;
+  const alternates = [{ name: "alt", kind: "alternates" }];
+  /** Every place the class could go, best first. */
+  const order = async (selector, klass, extra = {}) => {
+    const { target, rest } = await selector.choose({
+      candidates: alternates,
+      klass,
+      now: NOW,
+      request: { klass },
+      ...extra,
+    });
+    return target ? [target, ...rest] : [];
+  };
 
   it("refuses an endpoint for the reason it cannot take the request", async () => {
     const { endpointRefusal } = await import("../src/router/select.js");
-    const e = ep(A);
+    const e = { kind: "endpoint", contextWindow: 8000, tools: false, classes: ["sonnet", "haiku"] };
     assert.equal(endpointRefusal(e, null), null);
     assert.match(endpointRefusal(e, { klass: "opus" }), /not for this class/u);
     assert.match(endpointRefusal(e, { klass: "sonnet", needsTools: true }), /tools/u);
-    assert.match(
-      endpointRefusal(e, { klass: "sonnet", estimatedTokens: 7000, maxTokens: 1500 }),
-      /8000-token context/u,
-    );
+    assert.match(endpointRefusal(e, { klass: "sonnet", promptTokens: () => 7000, maxTokens: 1500 }), /8000-token/u);
     assert.equal(
-      endpointRefusal(e, { klass: "sonnet", estimatedTokens: 7000, maxTokens: 1000 }),
+      endpointRefusal(e, { klass: "sonnet", promptTokens: () => 7000, maxTokens: 1000 }),
       null,
       "exactly full fits",
     );
-    assert.equal(endpointRefusal({ ...e, contextWindow: null }, { klass: "sonnet", estimatedTokens: 1e9 }), null);
+    assert.equal(endpointRefusal(e, { klass: "sonnet" }), null, "a request that says nothing about size fits");
+    assert.equal(
+      endpointRefusal(e, { klass: "sonnet", promptTokens: () => "many" }),
+      null,
+      "nor one that cannot count",
+    );
+    assert.equal(endpointRefusal({ ...e, contextWindow: null }, { klass: "sonnet", promptTokens: () => 1e9 }), null);
     assert.equal(endpointRefusal({ ...e, tools: true }, { klass: "haiku", needsTools: true }), null);
   });
 
-  it("expands alternates to endpoints in table order, then each Z.ai profile's GLM", async () => {
+  it("expands alternates to the registered servers that answer the class, closest first, then each Z.ai profile's GLM", async () => {
     const { home, env } = await machine([]);
     try {
       for (const name of ["z1", "z2"]) {
         await putRegistered({ name, provider: "zai", dir: join(home.dir, name) }, env);
       }
-      const selector = createSelector({ env, intervalMs: 0, fetchImpl: upFetch(), inventoryImpl: inventoryOf([]) });
-      await selector.refresh({ now: NOW, force: true });
-      const targets = { b: ep(B), alt: { kind: "alternates" }, a: ep(A) };
-      const sonnet = await selector.choose({
-        candidates: [{ name: "alt", kind: "alternates" }],
-        klass: "sonnet",
-        now: NOW,
-        targets,
-        request: { klass: "sonnet" },
-      });
-      const order = [sonnet.target, ...sonnet.rest].map((one) => one.name);
-      assert.deepEqual(order.slice(0, 2), ["b", "a"]);
+      const { selector, fetchImpl } = await over(env, home, [
+        ["sonnetbox", { model: { id: "m", contextWindow: 8000, tools: false } }],
+        ["haikubox", { url: B, equivalent: "haiku", model: { id: "h", contextWindow: 8000, tools: false } }],
+      ]);
+      const sonnet = await order(selector, "sonnet");
       assert.deepEqual(
-        order.slice(2).toSorted((a, b) => a.localeCompare(b)),
-        ["glm.z1", "glm.z2"],
+        sonnet.map((one) => one.name),
+        ["sonnetbox", "glm.z1", "glm.z2"],
+        "a haiku-equivalent server is not offered sonnet work",
       );
-      assert.equal(sonnet.target.model, "m", "the endpoint's own model");
-      assert.equal(sonnet.rest[2].model, "latest");
-      assert.equal(sonnet.rest[2].name, `glm.${sonnet.rest[2].zaiProfile}`);
+      assert.equal(sonnet[0].kind, "endpoint");
+      assert.equal(sonnet[0].model, "m", "the server's own model");
+      assert.equal(sonnet[0].url, A);
+      assert.equal(sonnet[0].record, null, "a server has no login");
+      assert.equal(sonnet[2].model, "latest");
+      assert.equal(sonnet[2].name, `glm.${sonnet[2].zaiProfile}`);
+      assert.ok(!probes(fetchImpl).includes(`${B}/v1/models`), "and is not asked whether it is up");
 
-      const haiku = await selector.choose({
-        candidates: [{ name: "alt", kind: "alternates" }],
-        klass: "haiku",
-        now: NOW,
-        targets,
-        request: { klass: "haiku" },
-      });
-      assert.equal(haiku.rest.at(-1).model, "latest:fast", "haiku takes the fast GLM");
+      const haiku = await order(selector, "haiku");
+      assert.deepEqual(
+        haiku.map((one) => one.name),
+        ["haikubox", "sonnetbox", "glm.z1", "glm.z2"],
+        "the closest class goes first, whatever order they were registered in",
+      );
+      assert.equal(haiku[0].model, "h");
+      assert.equal(haiku.at(-1).model, "latest:fast", "haiku takes the fast GLM");
     } finally {
       await home.cleanup();
     }
   });
 
-  it("leaves out an endpoint that is excluded, sitting out or unfit, and lets GLM and the session stand", async () => {
+  it("carries what the profile recorded onto the target, with the class that was asked for", async () => {
+    const { home, env } = await machine([]);
+    try {
+      const { selector } = await over(env, home, [
+        ["box", { model: { id: "qwen3-32b", contextWindow: 65_536, tools: true } }],
+      ]);
+      assert.equal(selector.snapshot().local[0]?.name, "box");
+      const [sonnet] = await order(selector, "sonnet");
+      assert.deepEqual(
+        {
+          kind: sonnet.kind,
+          model: sonnet.model,
+          url: sonnet.url,
+          contextWindow: sonnet.contextWindow,
+          tools: sonnet.tools,
+        },
+        { kind: "endpoint", model: "qwen3-32b", url: A, contextWindow: 65_536, tools: true },
+      );
+      assert.deepEqual(sonnet.classes, ["sonnet"]);
+      const [haiku] = await order(selector, "haiku");
+      assert.deepEqual(haiku.classes, ["haiku"], "one gate reads the class it was offered for");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("offers a server to the class it stands in for and every class below it, never above", async () => {
+    const { home, env } = await machine([]);
+    try {
+      const { selector } = await over(env, home, [
+        ["son", {}],
+        ["opus", { url: B, equivalent: "opus" }],
+        ["fab", { url: C, equivalent: "fable" }],
+      ]);
+      const offer = async (klass) => (await order(selector, klass)).map((one) => one.name);
+      assert.deepEqual(await offer("haiku"), ["son", "opus", "fab"]);
+      assert.deepEqual(await offer("sonnet"), ["son", "opus", "fab"]);
+      assert.deepEqual(await offer("opus"), ["opus", "fab"]);
+      assert.deepEqual(await offer("fable"), ["fab"]);
+      assert.deepEqual(await offer("unknown"), [], "a model nobody can class goes nowhere near a server");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("leaves out a server that is excluded, sitting out or unfit, and lets the fittest and GLM stand", async () => {
     const { home, env } = await machine([]);
     try {
       await putRegistered({ name: "z1", provider: "zai", dir: join(home.dir, "z1") }, env);
-      const selector = createSelector({ env, intervalMs: 0, fetchImpl: upFetch(), inventoryImpl: inventoryOf([]) });
-      await selector.refresh({ now: NOW, force: true });
-      const targets = { a: ep(A), b: ep(B) };
-      const candidates = [
+      const { selector } = await over(env, home, [
+        ["a", {}],
+        ["b", { url: B }],
+        ["big", { url: C, equivalent: "fable", tools: true, model: { id: "big", contextWindow: 1e6, tools: true } }],
+      ]);
+      const names = async (extra) => (await order(selector, "sonnet", extra)).map((one) => one.name);
+      assert.deepEqual(await names({}), ["a", "b", "big", "glm.z1"]);
+      // With the session behind the alternates, the whole chain survives each cut below.
+      const chain = [
         { name: "alt", kind: "alternates" },
         { name: "session", kind: "session" },
       ];
-      const names = async (extra) =>
-        [
-          ...[
-            await selector.choose({
-              candidates,
-              klass: "sonnet",
-              now: NOW,
-              targets,
-              request: { klass: "sonnet" },
-              ...extra,
-            }),
-          ].flatMap((one) => [one.target, ...one.rest]),
-        ].map((one) => one.name);
-      assert.deepEqual(await names({}), ["a", "b", "glm.z1", "session"]);
-      assert.deepEqual(await names({ excluded: new Set(["a"]) }), ["b", "glm.z1", "session"]);
+      const whole = await selector.choose({
+        candidates: chain,
+        klass: "sonnet",
+        now: NOW,
+        request: { klass: "sonnet" },
+      });
+      assert.deepEqual(
+        [whole.target, ...whole.rest].map((one) => one.name),
+        ["a", "b", "big", "glm.z1", "session"],
+      );
+      assert.deepEqual(await names({ excluded: new Set(["a"]) }), ["b", "big", "glm.z1"]);
       selector.penalise("b", { untilMs: 60_000, why: "down", now: NOW });
-      assert.deepEqual(await names({ excluded: new Set(["a"]) }), ["glm.z1", "session"]);
-      assert.deepEqual(await names({ request: { klass: "sonnet", needsTools: true } }), ["glm.z1", "session"]);
-      assert.deepEqual(await names({ request: { klass: "opus" } }), ["glm.z1", "session"], "class gate");
+      assert.deepEqual(await names({ excluded: new Set(["a"]) }), ["big", "glm.z1"]);
+      assert.deepEqual(await names({ request: { klass: "sonnet", needsTools: true } }), ["big", "glm.z1"]);
+      assert.deepEqual(
+        await names({ request: { klass: "sonnet", promptTokens: () => 9000, maxTokens: 1 } }),
+        ["big", "glm.z1"],
+        "past a and b's context",
+      );
     } finally {
       await home.cleanup();
     }
   });
 
-  it("checks an endpoint's health once per window, and again after it", async () => {
+  it("reads servers from the registry and the snapshot, never from the table: a `targets` argument is ignored", async () => {
     const { home, env } = await machine([]);
     try {
-      const fetchImpl = upFetch();
-      const selector = createSelector({ env, intervalMs: 0, fetchImpl, inventoryImpl: inventoryOf([]) });
-      const input = {
-        candidates: [{ name: "a", ...ep(A) }],
+      const { selector, fetchImpl } = await over(env, home, [["a", {}]]);
+      const legacy = await selector.choose({
+        candidates: alternates,
         klass: "sonnet",
+        now: NOW,
+        targets: { old: { kind: "endpoint", url: "http://old.test:8000", model: "old", classes: ["sonnet"] } },
         request: { klass: "sonnet" },
-      };
-      await selector.choose({ ...input, now: NOW });
-      await selector.choose({ ...input, now: NOW + 29_000 });
+      });
+      assert.deepEqual(
+        [legacy.target, ...legacy.rest].map((one) => one.name),
+        ["a"],
+        "the table's endpoint is not one",
+      );
+      assert.ok(probes(fetchImpl).every((url) => !url.includes("old.test")));
+      assert.deepEqual(
+        selector.snapshot().local.map((one) => one.name),
+        ["a"],
+      );
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("checks a server's health once per window, and again after it", async () => {
+    const { home, env } = await machine([]);
+    try {
+      const { selector, fetchImpl } = await over(env, home, [["a", {}]]);
+      await order(selector, "sonnet");
+      await order(selector, "sonnet", { now: NOW + 29_000 });
       assert.deepEqual(probes(fetchImpl), [`${A}/v1/models`], "once inside the window");
-      await selector.choose({ ...input, now: NOW + ENDPOINT_HEALTH_MS + 1 });
+      await order(selector, "sonnet", { now: NOW + ENDPOINT_HEALTH_MS + 1 });
       assert.equal(probes(fetchImpl).length, 2);
     } finally {
       await home.cleanup();
@@ -511,18 +745,20 @@ describe("endpoints and alternates", () => {
   it("shares one health check between concurrent requests", async () => {
     const { home, env } = await machine([]);
     try {
-      const fetchImpl = upFetch();
-      const selector = createSelector({ env, intervalMs: 0, fetchImpl, inventoryImpl: inventoryOf([]) });
-      const input = { candidates: [{ name: "a", ...ep(A) }], klass: "sonnet", request: { klass: "sonnet" }, now: NOW };
-      const results = await Promise.all([selector.choose(input), selector.choose(input), selector.choose(input)]);
+      const { selector, fetchImpl } = await over(env, home, [["a", {}]]);
+      const results = await Promise.all([
+        order(selector, "sonnet"),
+        order(selector, "sonnet"),
+        order(selector, "haiku"),
+      ]);
       assert.equal(probes(fetchImpl).length, 1);
-      assert.ok(results.every((one) => one.target?.name === "a"));
+      assert.ok(results.every((one) => one[0]?.name === "a"));
     } finally {
       await home.cleanup();
     }
   });
 
-  it("treats a failing or throwing or hanging health check as down, with a timeout bound on the probe", async () => {
+  it("treats a failing, throwing or hanging health check as down, with a timeout bound on the probe", async () => {
     const { home, env } = await machine([]);
     try {
       let signal;
@@ -537,16 +773,13 @@ describe("endpoints and alternates", () => {
       };
       // The hanging one is cut off by the probe's own timeout, in real time.
       for (const fetchImpl of [upFetch([A]), throws, hangs]) {
-        const selector = createSelector({ env, intervalMs: 0, fetchImpl, inventoryImpl: inventoryOf([]) });
-        const chosen = await selector.choose({
-          candidates: [{ name: "a", ...ep(A) }],
-          klass: "sonnet",
-          request: { klass: "sonnet" },
-          now: NOW,
-        });
-        assert.equal(chosen.target, null);
+        const { selector } = await over(env, home, [["a", {}]], { fetchImpl });
+        assert.deepEqual(await order(selector, "sonnet"), [], "nothing is offered");
       }
       assert.ok(signal instanceof AbortSignal, "the probe carries its own timeout");
+      // The same registration with a server that answers is offered, so the empties above are the fetch's doing.
+      const { selector } = await over(env, home, [["a", {}]]);
+      assert.equal((await order(selector, "sonnet"))[0].name, "a");
     } finally {
       await home.cleanup();
     }
@@ -557,32 +790,46 @@ describe("endpoints and alternates", () => {
     try {
       let up = false;
       const fetchImpl = async () => ({ ok: up });
-      const selector = createSelector({ env, intervalMs: 0, fetchImpl, inventoryImpl: inventoryOf([]) });
-      const input = { candidates: [{ name: "a", ...ep(A) }], klass: "sonnet", request: { klass: "sonnet" } };
-      assert.equal((await selector.choose({ ...input, now: NOW })).target, null);
+      const { selector } = await over(env, home, [["a", {}]], { fetchImpl });
+      assert.deepEqual(await order(selector, "sonnet"), []);
       up = true;
-      assert.equal((await selector.choose({ ...input, now: NOW + 1000 })).target, null, "still the cached answer");
-      assert.equal((await selector.choose({ ...input, now: NOW + ENDPOINT_HEALTH_MS + 1 })).target.name, "a");
+      assert.deepEqual(await order(selector, "sonnet"), [], "still the cached answer");
+      assert.equal((await order(selector, "sonnet", { now: NOW + ENDPOINT_HEALTH_MS + 1 }))[0].name, "a");
     } finally {
       await home.cleanup();
     }
   });
 
-  it("moves a bound endpoint to the front of the alternates", async () => {
+  it("moves a bound server to the front of the alternates", async () => {
     const { home, env } = await machine([]);
     try {
-      const selector = createSelector({ env, intervalMs: 0, fetchImpl: upFetch(), inventoryImpl: inventoryOf([]) });
-      await selector.refresh({ now: NOW, force: true });
+      const { selector } = await over(env, home, [
+        ["a", {}],
+        ["b", { url: B }],
+      ]);
       const chosen = await selector.choose({
-        candidates: [{ name: "alt", kind: "alternates" }],
+        candidates: alternates,
         klass: "sonnet",
         now: NOW,
-        targets: { a: ep(A), b: ep(B) },
         request: { klass: "sonnet" },
         prefer: "b",
       });
       assert.equal(chosen.target.name, "b");
       assert.match(chosen.reason, /holds this conversation's cache/u);
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("finds a server registered after the last snapshot only once a new one is taken", async () => {
+    const { home, env } = await machine([]);
+    try {
+      const { selector } = await over(env, home, []);
+      assert.deepEqual(selector.snapshot().local, []);
+      await register(env, home, "late", {});
+      assert.deepEqual(await order(selector, "sonnet"), [], "the snapshot is read, never the registry on a request");
+      await selector.refresh({ now: NOW, force: true });
+      assert.equal((await order(selector, "sonnet"))[0].name, "late");
     } finally {
       await home.cleanup();
     }

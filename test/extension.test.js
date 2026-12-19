@@ -885,7 +885,7 @@ describe("the router in the hover and the click list", () => {
     assert.match(items.routerLine(off), /^Router: off\. \[Turn it on\]\(command:zclaude\.routerOn\)$/u);
     assert.match(
       items.routerLine(sticky),
-      /^Router: on, sticky, each session on its own account; sonnet and haiku go to ml first\. \[Turn it off\]\(command:zclaude\.routerOff\)$/u,
+      /^Router: on, sticky, each session on its own account until it is full; sonnet and haiku go to ml first\. \[Turn it off\]\(command:zclaude\.routerOff\)$/u,
     );
   });
 
@@ -924,10 +924,260 @@ describe("the router in the hover and the click list", () => {
     for (const action of ["routerSticky", "routerBalanced", "routerOff"]) assert.ok(actions.has(items.ACTIONS[action]));
   });
 
-  it("the manifest declares both router commands and is at 0.9.0", () => {
+  it("the manifest declares both router commands and is at 0.11.0", () => {
     const manifest = require("../extension/package.json");
     const commands = new Set(manifest.contributes.commands.map((one) => one.command));
     assert.ok(commands.has("zclaude.routerOn") && commands.has("zclaude.routerOff"));
-    assert.equal(manifest.version, "0.9.0");
+    assert.equal(manifest.version, "0.11.0");
+  });
+
+  it("routerItems describes sticky as holding until the account is full", () => {
+    const stickyRow = items.routerItems(sticky).find((row) => row.action === items.ACTIONS.routerSticky);
+    assert.equal(
+      stickyRow.description,
+      "each session on its own account until it is full; subagents on your alternates",
+    );
+  });
+
+  it("routerLine ends with what answered each class lately, escaped, and says nothing when nothing has", () => {
+    const lately = {
+      ...sticky,
+      serving: {
+        models: [
+          { klass: "haiku", via: "ml", at: 1 },
+          { klass: "sonnet", via: "chinese", at: 2 },
+        ],
+      },
+    };
+    assert.match(
+      items.routerLine(lately),
+      /first\. Lately: haiku on ml, sonnet on chinese\. \[Turn it off\]\(command:zclaude\.routerOff\)$/u,
+    );
+    assert.match(
+      items.routerLine({ ...lately, serving: { models: [{ klass: "opus", via: "<b>x</b>", at: 1 }] } }),
+      /Lately: opus on &lt;b&gt;x&lt;\/b&gt;\./u,
+    );
+    assert.doesNotMatch(items.routerLine({ ...lately, serving: { models: [] } }), /Lately/u);
+    assert.doesNotMatch(items.routerLine(sticky), /Lately/u, "a router status without serving data reads as before");
+  });
+});
+
+describe("which account is answering now", () => {
+  const NOW = 1_800_000_000_000;
+  const window = (pct) => ({ pct, resetsAt: NOW + 3_600_000 });
+  const entries = [
+    defaultLogin({ usage: { state: "ok", fiveHour: window(40), weekly: window(10), scoped: [] } }),
+    entry("gramini", { usage: { state: "ok", fiveHour: window(80), weekly: window(30), scoped: [] } }),
+    entry("max", { usage: { state: "ok", fiveHour: window(95), weekly: window(60), scoped: [] } }),
+    entry("hoomanely-alt", { usage: { state: "ok", fiveHour: window(10), weekly: window(5), scoped: [] } }),
+  ];
+  const chosenOf = (account, extra = {}) => ({ account, pinned: false, followed: true, ...extra });
+  const serving = (...accounts) => ({ accounts, windowMs: 600_000, models: [] });
+  const row = (account) => (accounts) => ({ session: account, account: accounts, klass: "opus", at: NOW });
+  const sticky = { enabled: true, anthropic: "sticky", alternates: [{ name: "ml", up: true }] };
+  // max's sessions are answered by hoomanely-alt; gramini answers its own.
+  const moved = { ...sticky, serving: serving(row("gramini")("gramini"), row("max")("hoomanely-alt")) };
+  const off = { enabled: false, anthropic: "sticky", alternates: [], serving: moved.serving };
+  const panel = (extra = {}) =>
+    hoverPanel({ entries, chosen: chosenOf("gramini"), busy: {}, version: "9.9.9", now: NOW, ...extra });
+  const rowOf = (text, name) => {
+    const found = text.split("<tr>").find((part) => part.includes(`<b>${name}</b>`));
+    assert.ok(found, `no row for ${name}`);
+    return found.slice(found.lastIndexOf("<td>", found.lastIndexOf("<td>") - 1));
+  };
+  const bar = (extra = {}) => items.statusBarText({ entries, chosen: chosenOf("gramini"), version: "9.9.9", ...extra });
+
+  it("marks the account answering now `in use`, and the ones it stands in for by name", () => {
+    const text = panel({ router: moved });
+    assert.match(rowOf(text, "gramini"), /<td>in use<br>/u, "an account answering its own sessions");
+    assert.match(rowOf(text, "hoomanely-alt"), /<td>in use<br><small>for max<\/small>/u);
+    assert.match(
+      rowOf(text, "max"),
+      /href="command:zclaude\.use\?%5B%22max%22%5D">use<\/a>/u,
+      "the account that moved off is simply offered again",
+    );
+    assert.doesNotMatch(text, /now on/u, "the chosen account's sessions did not move");
+  });
+
+  it("says where the chosen account's sessions went, or that its pin still starts them here", () => {
+    const movedChoice = panel({ router: moved, chosen: chosenOf("max") });
+    assert.match(rowOf(movedChoice, "max"), /<td>starts here<br><small>now on hoomanely-alt<\/small>/u);
+    assert.doesNotMatch(rowOf(movedChoice, "max"), /in use/u, "it is answering nothing itself");
+    assert.match(rowOf(movedChoice, "hoomanely-alt"), /<td>in use<br><small>for max<\/small>/u);
+
+    const pinned = panel({ router: moved, chosen: chosenOf("max", { pinned: true }) });
+    assert.match(rowOf(pinned, "max"), /<td>pinned here<br><small>now on hoomanely-alt<\/small>/u);
+
+    const ownPin = panel({ router: moved, chosen: chosenOf("gramini", { pinned: true }) });
+    assert.match(
+      rowOf(ownPin, "gramini"),
+      /<td>pinned here · in use<br><small>&nbsp;<\/small>/u,
+      "pinned, and answering its own sessions: nobody else is named",
+    );
+  });
+
+  it("keeps `in use` on a chosen account that is answering other accounts' sessions too, and names them", () => {
+    const forTwo = {
+      ...sticky,
+      serving: serving(row("gramini")("gramini"), row("max")("gramini"), row("hoomanely-alt")("gramini")),
+    };
+    const text = panel({ router: forTwo });
+    assert.match(rowOf(text, "gramini"), /<td>in use<br><small>for max, hoomanely-alt<\/small>/u);
+    assert.match(rowOf(text, "max"), /href="command:zclaude\.use\?%5B%22max%22%5D">use<\/a>/u);
+    const pinned = panel({ router: forTwo, chosen: chosenOf("gramini", { pinned: true }) });
+    assert.match(rowOf(pinned, "gramini"), /<td>pinned here · in use<br><small>for max, hoomanely-alt<\/small>/u);
+  });
+
+  it("shows a router that is off as no movement, whatever stale serving data it carries", () => {
+    for (const router of [off, null]) {
+      const text = panel({ router, chosen: chosenOf("max") });
+      assert.doesNotMatch(text, /now on|for max/u);
+      assert.match(rowOf(text, "max"), /<td>in use<br>/u);
+      assert.equal(bar({ router, chosen: chosenOf("max") }), "zc max");
+    }
+    const untouched = panel({ router: off, chosen: chosenOf("gramini") });
+    assert.match(rowOf(untouched, "max"), /href="command:zclaude\.use\?%5B%22max%22%5D">use<\/a>/u);
+  });
+
+  it("escapes every name it repeats", () => {
+    const evil = { ...sticky, serving: serving(row("gramini")("<b>alt</b>"), row("<i>max</i>")("gramini")) };
+    const text = panel({ router: evil });
+    assert.match(rowOf(text, "gramini"), /<small>for &lt;i&gt;max&lt;\/i&gt;<\/small>/u);
+    const elsewhere = panel({ router: evil, chosen: chosenOf("hoomanely-alt") });
+    assert.doesNotMatch(elsewhere, /<b>alt|<i>max/u);
+    assert.equal(
+      bar({ router: evil }),
+      "zc gramini $(arrow-right) <b>alt</b>",
+      "the status bar takes codicons, so names are not escaped there",
+    );
+  });
+
+  it("puts the account answering this one's sessions after an arrow in the status bar", () => {
+    assert.equal(bar({ router: moved }), "zc gramini");
+    assert.equal(bar({ router: moved, chosen: chosenOf("max") }), "zc max $(arrow-right) hoomanely-alt");
+    assert.equal(
+      bar({ router: moved, chosen: chosenOf("max", { pinned: true }) }),
+      "zc $(pinned) max $(arrow-right) hoomanely-alt",
+    );
+    assert.equal(
+      bar({ router: moved, chosen: chosenOf("max", { followed: false }) }),
+      "zc max $(arrow-right) hoomanely-alt $(warning)",
+    );
+    assert.equal(bar(), "zc gramini", "no router status, no arrow");
+    assert.equal(bar({ router: off, chosen: chosenOf("max") }), "zc max", "a router that is off moves nothing");
+    assert.equal(
+      bar({ router: sticky, chosen: chosenOf("max") }),
+      "zc max",
+      "a router with nothing served lately moves nothing",
+    );
+    const defaultMoved = bar({
+      router: { ...sticky, serving: serving(row("claude")("ml")) },
+      chosen: chosenOf("claude"),
+    });
+    assert.equal(defaultMoved, "zc me $(arrow-right) ml", "the default login is named by its short label, as always");
+  });
+
+  it("leaves a model server's row as load balancing, even while it is answering sessions", () => {
+    const server = entry("ml", {
+      primary: false,
+      local: true,
+      usage: { state: "ok", fiveHour: window(99), weekly: window(99), scoped: [] },
+    });
+    const text = panel({
+      entries: [...entries, server],
+      router: { ...sticky, serving: serving(row("gramini")("ml")) },
+    });
+    const mlRow = rowOf(text, "ml");
+    assert.match(mlRow, /<td>load balancing<br><small>local<\/small>/u);
+    assert.doesNotMatch(mlRow, /in use|for gramini/u);
+  });
+});
+
+describe("a model server in the hover and the click list", () => {
+  const NOW = 1_800_000_000_000;
+  const window = (pct) => ({ pct, resetsAt: NOW + 3_600_000 });
+  const chosenOf = (account, pinned = false) => ({ account, pinned, followed: true });
+  const server = (extra = {}) =>
+    entry("ml", {
+      provider: "vllm",
+      dir: null,
+      account: "local (LAN) model server",
+      primary: false,
+      local: true,
+      url: "https://ml.lan:8003",
+      network: "lan",
+      model: { id: "qwen3.6-35b-a3b", contextWindow: 131_072, tools: true },
+      equivalent: "sonnet",
+      ...extra,
+    });
+  const entries = [
+    defaultLogin({ usage: { state: "ok", fiveHour: window(40), weekly: window(10), scoped: [] } }),
+    entry("work"),
+    server(),
+  ];
+
+  it("says it has no limits across the window columns, whatever usage numbers it carries", () => {
+    // The CLI never looks a server up, so this is what a stale or foreign reading would do.
+    const withNumbers = server({
+      usage: { state: "ok", fiveHour: window(100), weekly: window(77), scoped: [{ name: "Fable", ...window(50) }] },
+    });
+    const text = hoverPanel({
+      entries: [entries[0], withNumbers],
+      chosen: chosenOf("claude"),
+      busy: {},
+      version: "9.9.9",
+      now: NOW,
+    });
+    const row = text.split("<tr>").find((part) => part.includes("<b>ml</b>"));
+    assert.match(row, /<td colspan="3">no limits: your own machine<br><small>&nbsp;<\/small><\/td>/u);
+    assert.doesNotMatch(row, /%|codicon-circle|Fable/u, "no bar and no number is drawn for it");
+    const without = hoverPanel({ entries, chosen: chosenOf("claude"), busy: {}, version: "9.9.9", now: NOW });
+    const plain = without.split("<tr>").find((part) => part.includes("<b>ml</b>"));
+    assert.match(plain, /<td colspan="2">no limits: your own machine<br>/u, "it adds no window column of its own");
+    assert.match(
+      without.split("<tr>").find((part) => part.includes("<b>work</b>")),
+      /<td>–<br>/u,
+      "the account beside it still has its cells",
+    );
+  });
+
+  it("offers it no use or pin, in the hover or the click list", () => {
+    const text = hoverPanel({
+      entries,
+      chosen: chosenOf("work"),
+      busy: { ml: { total: 2, working: 1 } },
+      version: "9.9.9",
+      now: NOW,
+    });
+    const row = text.split("<tr>").find((part) => part.includes("<b>ml</b>"));
+    assert.match(row, /<td>load balancing<br><small>local<\/small>/u);
+    assert.match(row, /<td>2 active<br>/u, "the router's sessions on it are still counted");
+    assert.doesNotMatch(text, /zclaude\.(?:use|pinHere|signIn)\?%5B%22ml%22%5D/u);
+    assert.match(text, /zclaude\.use\?%5B%22claude%22%5D/u, "the default login is still offered");
+
+    const far = hoverPanel({
+      entries: [entries[0], server({ local: false, network: "internet" })],
+      chosen: chosenOf("claude"),
+      busy: {},
+      version: "9.9.9",
+      now: NOW,
+    });
+    assert.match(
+      far.split("<tr>").find((part) => part.includes("<b>ml</b>")),
+      /<td>load balancing<br><small>&nbsp;<\/small>/u,
+      "a server on the internet is not called local",
+    );
+
+    const rows = items.quickPickItems({ entries, chosen: chosenOf("work") });
+    assert.deepEqual(
+      rows.filter((item) => item.action === items.ACTIONS.use).map((item) => item.name),
+      ["auto", "claude", "work"],
+      "the click list leaves it out and offers the account beside it",
+    );
+  });
+
+  it("does not change the status bar, whichever account is chosen", () => {
+    assert.equal(items.statusBarText({ entries, chosen: chosenOf("work"), version: "9.9.9" }), "zc work");
+    assert.equal(items.statusBarText({ entries, chosen: chosenOf("claude"), version: "9.9.9" }), "zc me");
   });
 });

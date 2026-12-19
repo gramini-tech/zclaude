@@ -124,7 +124,7 @@ Claude window lasts through a lot more work.
 
 ```sh
 zclaude router on                                      # subagents and helpers go to your alternates first
-zclaude router endpoint add ml --url http://ml.lan:8003  # your own vLLM, ahead of Z.ai
+zclaude account add ml --provider vllm --url http://ml.lan:8003  # your own vLLM, ahead of Z.ai
 ```
 
 **Know what is left before you start.** Claude Code says nothing about your remaining quota until it
@@ -504,7 +504,7 @@ nothing, since that is a choice rather than news. A Z.ai coding plan has no equi
 ```sh
 zclaude router on                     # sticky: each session on its own account
 zclaude router on --balanced          # balanced: the main agent across all your accounts
-zclaude router endpoint add ml --url http://ml.gramini.lan:8003
+zclaude account add ml --provider vllm --url http://ml.gramini.lan:8003   # a server of your own
 zclaude router status                 # mode, alternates and whether each answers
 zclaude router log --summary          # where every request went, by class, account and model
 zclaude router off
@@ -519,13 +519,31 @@ answering, a session starts unrouted rather than running a private copy.
 Every session started through zclaude is routed while routing is on: `zclaude <profile>`, a plain
 `claude` through the shim, and every Claude Code panel in VS Code or Cursor through the wrapper.
 Turning it on or off reaches the editor's open sessions at their next turn boundary, with no reload.
+Switching between sticky and balanced, or editing the route table, takes effect on the next request:
+the router re-reads its table when the file changes, and `zclaude router on` never restarts a router
+that is already running as configured, since a restart cuts every reply it is streaming.
+
+A session carries a token that admits it to the router, kept in `~/.zclaude/router/token` and reused
+by every router that starts, so a router restart (a crash, an upgrade) leaves open sessions routed.
+A session without it, or with a stale one, is not refused: it is passed to Anthropic with its own
+login and nothing else, no account's login injected and no alternate used, because a refusal reads to
+Claude Code as a lost sign-in.
+
+Claude Desktop's Code sessions are not routed. Desktop carries their model traffic itself, over a
+local socket and under its own sign-in, and its only hook for a launcher is an administrator policy
+(managed settings plus `claudeCodeProcessWrapperEnabled`) whose launcher must then supply the
+credential and the address. zclaude does not write machine policy, so Desktop runs as it always has.
 
 ### Sticky and balanced
 
-**Sticky** (the default) keeps each session on its own account. Requests for Anthropic carry the
-session's own login exactly as Claude Code sent it; zclaude does not read, store or refresh it. What
-the router changes is where sonnet- and haiku-class work goes, which is what subagents and helpers
-ask for.
+**Sticky** (the default) keeps each session on its own account while that account has room. Requests
+for Anthropic carry the session's own login exactly as Claude Code sent it; zclaude does not read,
+store or refresh it. What the router changes is where sonnet- and haiku-class work goes, which is
+what subagents and helpers ask for. When the session's own account fills up (95% of its tightest
+window, or a 429 saying its quota is spent), that account sits out until its window resets and the
+session's requests go to the account with the most room, with that account's login, exactly as
+balanced mode sends them; the session goes back to its own login once its account has room again.
+A paced 429 (a burst limit, not the quota) is retried on the same login.
 
 **Balanced** spreads the main agent across all your Anthropic accounts by the room each has left:
 room measured in work rather than percent (a few percent of a Max 20x seat is more than half of a 5x
@@ -544,22 +562,44 @@ router restart does not cost every open conversation its cache.
 
 Sonnet- and haiku-class work goes to the alternates first, then to Anthropic:
 
-1. your own model servers, in the order you added them (`zclaude router endpoint add`): anything
-   that answers Anthropic's Messages API, such as vLLM, on the LAN, over a VPN, or a DGX Spark;
+1. your own model servers, the local profiles (below), lowest class first: a haiku request tries a
+   haiku-equivalent server before a sonnet-equivalent one;
 2. each Z.ai profile's GLM model: the latest for sonnet-class work, the latest fast one for haiku.
 
-A request is offered to an endpoint only when it fits: one that carries tools goes only where tool
-calls are parsed, and one larger than the endpoint's context window goes elsewhere. An endpoint's
-health is checked at most every thirty seconds with a two-and-a-half-second budget, so a server that
-went away (a VPN that dropped) is skipped rather than waited on. An alternate that refuses a request
-moves it on to the next in the same request, and one that did not answer at all sits out for a
-minute.
+A request is offered to a server only when it fits: one that carries tools goes only where tool calls
+are parsed, and one larger than the model's context window goes elsewhere. A server's health is
+checked at most every thirty seconds with a two-and-a-half-second budget, so one that went away (a
+VPN that dropped) is skipped rather than waited on. An alternate that refuses a request moves it on to
+the next in the same request, and one that did not answer at all sits out for a minute. Claude Code's
+auto-mode permission checks never go to an alternate: they go to Anthropic whatever the table says.
 
-`zclaude router endpoint add <name> --url <base>` asks the server three things and records the
-answers: which model it serves (`--model` when it serves several), how long a context that model
-takes, and whether it parses tool calls. A subagent's turns are mostly tool calls, so an endpoint
-without them gets little work; vLLM parses them when started with `--enable-auto-tool-choice` and a
-`--tool-call-parser` for its model. `zclaude router endpoint probe <name>` asks again after a change.
+### Your own model servers (local profiles)
+
+```sh
+zclaude account add ml --provider vllm --url http://ml.gramini.lan:8003
+zclaude account add spark --provider vllm --url http://spark.lan:8000 --model qwen3.6-235b --class opus
+```
+
+A local profile is one model on a server of your own, such as vLLM on a workstation or a DGX Spark,
+and the class of Claude model it stands in for. Adding one asks the server which models it hosts (you
+pick one when it hosts several; `--model` names it in a script), checks whether that model parses tool
+calls (a subagent's turns are mostly tool calls; vLLM parses them when started with
+`--enable-auto-tool-choice` and a `--tool-call-parser` for its model), and asks which class it is
+equivalent to: haiku, sonnet, opus or fable (`--class`; sonnet when nobody says). It answers requests
+of that class and every class below it.
+
+It is marked local when it is on this machine, your LAN or a VPN (a `100.64.0.0/10` address, which
+Tailscale, Headscale and most mesh VPNs use, or Tailscale's IPv6 range), and over the internet
+otherwise. It has no plan and no limits, so `zclaude usage` and the VS Code item show "no limits: your
+own machine" for it.
+
+A local profile is never an account a session runs on: launching a session on it, `use`, `pin`, and
+`account login`, `logout`, `shell` and `env` all refuse it, and it is left out of the menu and the
+editor's list. The default route table sends opus- and fable-class requests, the main agent's work, to Claude
+alone, so an opus- or fable-equivalent server is used only where you route that class to the
+alternates yourself (`zclaude router route opus alternates session`).
+
+`zclaude account check` asks each local server whether it still answers and still serves its model.
 
 ### Before you turn it on: the risk to your accounts
 
@@ -568,8 +608,10 @@ Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-an
 third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" or
 "route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users".
 
-- **Sticky** passes each session's own login through untouched. Whether a proxy of your own Claude
-  Code on your own machine counts as intermediating is not something zclaude can tell you.
+- **Sticky** passes each session's own login through untouched while its account has room. Whether a
+  proxy of your own Claude Code on your own machine counts as intermediating is not something
+  zclaude can tell you. Once that account is full, sticky reads another account's login for the
+  session, as balanced does.
 - **Balanced** reads your accounts' logins and sends requests with them, which is what those words
   describe. [better-ccflare](https://github.com/tombii/better-ccflare), a proxy that balances
   subscription accounts the same way, warns that Anthropic bans accounts used outside Claude Code.
@@ -1155,7 +1197,6 @@ zclaude sessions [--json]                 what is running, on which account
 Route requests across accounts and models
 zclaude router on [--balanced] [--yes]    one router for every session here (sticky, or balanced)
 zclaude router off | status | log [--summary] [-n 50]
-zclaude router endpoint add <name> --url <base> [--model id] | list | remove <name> | probe <name>
 zclaude router route <class> [target...]  where a class goes; one target pins it
 zclaude router models                     what each provider publishes now
 zclaude router config [show|path|init]    the route table file

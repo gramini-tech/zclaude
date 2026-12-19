@@ -5,6 +5,7 @@ import { HELP, main, parseArgs, usageRecords } from "../src/cli.js";
 import { cmdAccountGroup, cmdSelfGroup, cmdSetupGroup } from "../src/command-groups.js";
 import { helpText } from "../src/help.js";
 import { defaultLoginRecord } from "../src/usage/index.js";
+import { captureOutput } from "./helpers.js";
 
 describe("parseArgs", () => {
   const cases = [
@@ -40,6 +41,26 @@ describe("parseArgs", () => {
     [
       ["account", "best", "--class", "fable"],
       { command: "account", options: { args: ["best"], class: "fable" }, passthrough: [] },
+    ],
+    [
+      [
+        "account",
+        "add",
+        "ml",
+        "--provider",
+        "vllm",
+        "--url",
+        "https://ml.lan:8443/",
+        "--model",
+        "qwen",
+        "--class",
+        "opus",
+      ],
+      {
+        command: "account",
+        options: { args: ["add", "ml"], provider: "vllm", url: "https://ml.lan:8443/", model: "qwen", class: "opus" },
+        passthrough: [],
+      },
     ],
     [["use"], { command: "use", options: {}, passthrough: [] }],
     [["use", "work", "--json"], { command: "use", options: { args: ["work"], json: true }, passthrough: [] }],
@@ -143,18 +164,12 @@ describe("parseArgs", () => {
       assert.ok(HELP.includes(text), `${text} is in --help`);
     }
   });
-  it("help documents the router's switch, its consent flags and its endpoint and log commands", () => {
-    for (const text of [
-      "router on",
-      "--balanced",
-      "router off",
-      "router endpoint",
-      "--url",
-      "router log",
-      "--summary",
-    ]) {
+  it("help documents the router's switch, its consent flags and its log, and points a model server at account add", () => {
+    for (const text of ["router on", "--balanced", "router off", "router log", "--summary", "--url"]) {
       assert.ok(HELP.includes(text), `${text} is in --help`);
     }
+    assert.doesNotMatch(HELP, /router endpoint/u, "a model server is added with `account add --provider vllm`");
+    assert.match(HELP, /account add \[name\][\s\S]*--provider vllm --url <base>/u);
     assert.equal(/zclaude trial/u.test(HELP), false, "trial no longer exists");
   });
   it("router flags belong to the router: --url needs a value, and --balanced takes none", () => {
@@ -200,18 +215,10 @@ describe("usageRecords", () => {
 
 /** Run `main` and collect what it printed on stdout. */
 async function printed(argv) {
-  const original = process.stdout.write.bind(process.stdout);
-  let out = "";
-  process.stdout.write = (chunk) => {
-    out += String(chunk);
-    return true;
-  };
-  try {
-    const code = await main(argv, { env: { ...process.env, ZCLAUDE_NO_LOG: "1", NO_COLOR: "1" } });
-    return { code, out };
-  } finally {
-    process.stdout.write = original;
-  }
+  const { out, value } = await captureOutput(() =>
+    main(argv, { env: { ...process.env, ZCLAUDE_NO_LOG: "1", NO_COLOR: "1" } }),
+  );
+  return { code: value, out };
 }
 
 describe("help pages", () => {
@@ -245,7 +252,7 @@ describe("help pages", () => {
 
   it("the router page explains on, off, endpoint and log", async () => {
     const { out } = await printed(["help", "router"]);
-    for (const word of ["router on", "--balanced", "router off", "router endpoint", "router log", "--summary"]) {
+    for (const word of ["router on", "--balanced", "router off", "router log", "--summary"]) {
       assert.ok(out.includes(word), `${word} is on the router page`);
     }
   });

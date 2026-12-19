@@ -1,27 +1,34 @@
-// The listener, the conversation key and the ledger, plus one real socket.
+// The listener, the conversation key and the ledger, plus real sockets.
 //
 // Almost everything about the router is tested without a socket, because
-// sockets are slow and flaky. One test here uses a real one anyway: chunked
+// sockets are slow and flaky. The tests here use real ones anyway: chunked
 // encoding, header casing, backpressure and abort-on-disconnect only behave
-// like themselves over a real connection, and zero of those tests would leave
-// the streaming path untested in its actual shape.
+// like themselves over a real connection, and so does the one question the
+// listener exists for, who is admitted and what happens to everybody else.
+// Every upstream is a fake on 127.0.0.1; nothing leaves the machine.
 
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
 import { createServer, request } from "node:http";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { classifyRequest, systemText } from "../src/router/classify.js";
 import { conversationKey, createAffinity, DEFAULT_TTL_MS } from "../src/router/affinity.js";
 import { createLedger, DEFAULT_CAP } from "../src/router/ledger.js";
-import { DEFAULT_ROUTER_CONFIG } from "../src/router/config.js";
+import { DEFAULT_ROUTER_CONFIG, ROUTE_CLASSES } from "../src/router/config.js";
+import { createSelector } from "../src/router/select.js";
 import {
   hostAllowed,
   mintToken,
+  passthroughOnly,
   ROUTER_TOKEN_HEADER,
   routerTokenFrom,
   startRouter,
   tokenMatches,
 } from "../src/router/server.js";
+import { putRegistered } from "../src/profiles/registry.js";
+import { tempHome } from "./helpers.js";
 import { sseBody } from "./router-fixtures.js";
 
 const NOW = 1_800_000_000_000;
@@ -182,6 +189,28 @@ describe("the request ledger", () => {
     assert.equal(summary.tokens, 17);
   });
 
+  it("keeps who answered: the target's kind, the session's starting profile and the account that served", () => {
+    const ledger = createLedger();
+    const pick = (entry) => [entry.kind, entry.session, entry.account];
+    ledger.record({
+      at: NOW,
+      kind: "anthropic",
+      session: "full",
+      account: "roomy",
+      klass: "opus",
+      target: "session",
+      via: "roomy",
+      status: 200,
+    });
+    ledger.record({ at: NOW + 1, kind: "endpoint", session: "work", account: null, klass: "haiku", status: 200 });
+    ledger.record({ at: NOW + 2, klass: "opus", target: "session", status: 200 });
+    assert.deepEqual(ledger.recent().map(pick), [
+      [null, null, null],
+      ["endpoint", "work", null],
+      ["anthropic", "full", "roomy"],
+    ]);
+  });
+
   it("never lets a listener break the request it was recording", () => {
     const ledger = createLedger();
     ledger.subscribe(() => {
@@ -193,6 +222,30 @@ describe("the request ledger", () => {
 
   it("has a cap that is a rolling view rather than a database", () => {
     assert.equal(DEFAULT_CAP, 500);
+  });
+});
+
+describe("the table a session without the token gets", () => {
+  it("sends every class to the session's own login in sticky mode, and nothing else", () => {
+    const balanced = {
+      ...DEFAULT_ROUTER_CONFIG,
+      anthropic: "balanced",
+      targets: { any: { kind: "anthropic", profile: "auto" }, glm: { kind: "zai", model: "latest" } },
+      routes: Object.fromEntries(ROUTE_CLASSES.map((klass) => [klass, { to: ["glm", "any"] }])),
+    };
+    const passed = passthroughOnly(balanced);
+    assert.equal(passed.anthropic, "sticky");
+    assert.deepEqual(passed.targets, { session: { kind: "session" } });
+    for (const klass of ROUTE_CLASSES) assert.deepEqual(passed.routes[klass], { to: ["session"] });
+    assert.deepEqual(Object.keys(passed.routes), [...ROUTE_CLASSES], "no route survives from the table");
+    // Everything that is not a route is kept: the limits and the hold still apply.
+    assert.equal(passed.limits, balanced.limits);
+    assert.equal(passed.hold, balanced.hold);
+    assert.equal(passed.port, balanced.port);
+    // And the table itself is not touched: the next admitted session gets it.
+    assert.equal(balanced.anthropic, "balanced");
+    assert.deepEqual(balanced.routes.opus, { to: ["glm", "any"] });
+    assert.ok(Object.hasOwn(balanced.targets, "any"));
   });
 });
 
@@ -231,7 +284,40 @@ describe("over a real socket", () => {
     });
   }
 
-  it("streams a request through end to end, and refuses a caller with no token", async () => {
+  /** A local model server on a real port: the model list, and a generation naming its own model. */
+  function startModelServer() {
+    const seen = [];
+    const server = createServer((req, res) => {
+      seen.push({ url: req.url, headers: req.headers });
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "qwen-local", max_model_len: 32_768 }] }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(sseBody({ model: "qwen-local" }));
+    });
+    return new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", () =>
+        resolve({
+          server,
+          seen,
+          base: `http://127.0.0.1:${server.address().port}`,
+          close: () =>
+            new Promise((resolve) => {
+              server.closeAllConnections?.();
+              server.close(resolve);
+            }),
+        }),
+      );
+    });
+  }
+
+  const message = (model) =>
+    JSON.stringify({ model, stream: true, max_tokens: 64, messages: [{ role: "user", content: "hi" }] });
+  const OWN_LOGIN = "Bearer sk-ant-oat-the-callers-own-login";
+
+  it("streams a request through end to end, and counts it as served", async () => {
     const upstream = await startUpstream();
     const ledger = createLedger();
     const target = { name: "work", kind: "anthropic", profile: "work", record: { name: "work", dir: "/tmp/work" } };
@@ -262,19 +348,6 @@ describe("over a real socket", () => {
     });
 
     try {
-      const refused = await fetch(`${router.url}/v1/messages`, { method: "POST", body: "{}" });
-      assert.equal(refused.status, 401, "a caller with no token is not one of ours");
-      const bearerOnly = await fetch(`${router.url}/v1/messages`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${router.token}` },
-        body: "{}",
-      });
-      assert.equal(
-        bearerOnly.status,
-        401,
-        "the router token in authorization is not admission: that header is the session's",
-      );
-
       const response = await fetch(`${router.url}/v1/messages`, {
         method: "POST",
         headers: { "x-zclaude-token": router.token, "content-type": "application/json" },
@@ -307,6 +380,142 @@ describe("over a real socket", () => {
     } finally {
       await router.close();
       upstream.server.close();
+    }
+  });
+
+  it("passes a session with no token, or the wrong one, to its own login in balanced mode: no account's login, no alternate, no 401", async () => {
+    // Found live: a router that minted a new token on each start answered every
+    // session already running with a 401, which Claude Code reads as a lost
+    // sign-in. Routing is what the token buys; without it a session is proxied
+    // to Anthropic exactly as though the router were not there.
+    const home = await tempHome();
+    const env = { HOME: home.dir, ZCLAUDE_HOME: join(home.dir, ".zclaude"), USER: "tester" };
+    const anthropic = await startUpstream();
+    const local = await startModelServer();
+    try {
+      await mkdir(join(home.dir, "roomy"), { recursive: true });
+      await putRegistered({ name: "roomy", provider: "anthropic", dir: join(home.dir, "roomy") }, env);
+      await putRegistered(
+        {
+          name: "ml",
+          provider: "vllm",
+          url: local.base,
+          model: { id: "qwen-local", contextWindow: 32_768, tools: false },
+          equivalent: "sonnet",
+        },
+        env,
+      );
+      const selector = createSelector({
+        env,
+        intervalMs: 0,
+        inventoryImpl: async () => ({
+          accounts: [
+            {
+              name: "roomy",
+              provider: "anthropic",
+              registered: true,
+              accountUuid: "u",
+              organizationUuid: "o",
+              weight: 5,
+              tier: "default_claude_max_5x",
+              refreshExpired: false,
+              quarantined: false,
+              state: "ok",
+              sessions: 0,
+              windows: { fiveHour: { pct: 5, resetsAt: null }, weekly: { pct: 5, resetsAt: null }, scoped: [] },
+            },
+          ],
+        }),
+      });
+      await selector.refresh({ now: Date.now(), force: true });
+      const injected = [];
+      const router = await startRouter({
+        env,
+        port: 0,
+        deps: {
+          config: {
+            ...DEFAULT_ROUTER_CONFIG,
+            anthropic: "balanced",
+            hold: { enabled: false, ceilingMs: 0, pollMs: 500 },
+          },
+          selector,
+          // The roomiest account's login is there to be injected, and a server is there to be tried.
+          tokens: {
+            tokenFor: async (one) => {
+              const value = one.kind === "anthropic" ? "oat-roomy" : one.kind === "zai" ? "zai-key" : null;
+              if (value) injected.push(one.name);
+              return { state: "ok", value, detail: null };
+            },
+            invalidate: () => {},
+            size: () => 0,
+          },
+          catalogue: { list: async () => ({ models: [] }), resolve: () => ({ id: null }) },
+          ledger: createLedger(),
+          bases: { anthropicBase: anthropic.base, zaiBase: anthropic.base },
+        },
+      });
+      try {
+        const post = (headers, model = "claude-sonnet-5") =>
+          fetch(`${router.url}/v1/messages`, {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: OWN_LOGIN, ...headers },
+            body: message(model),
+          });
+        const answered = async (response) => {
+          const text = await response.text();
+          return { status: response.status, target: response.headers.get("x-zclaude-target"), text };
+        };
+
+        // With the token, the table applies: sonnet work goes to the server, opus to the roomiest account.
+        const sonnet = await answered(await post({ "x-zclaude-token": router.token }));
+        assert.equal(sonnet.status, 200);
+        assert.match(sonnet.target, /^ml$/u);
+        assert.match(sonnet.text, /qwen-local/u);
+        const opus = await answered(await post({ "x-zclaude-token": router.token }, "claude-opus-5"));
+        assert.equal(opus.target, "session/roomy", "the session slot, answered by the roomiest account");
+        assert.equal(anthropic.seen.at(-1).headers.authorization, "Bearer oat-roomy", "balanced mode injects a login");
+        assert.equal(local.seen.filter((one) => one.url === "/v1/messages").length, 1);
+
+        // Without the token, and with a wrong one: the session's own login, exactly as sent.
+        for (const headers of [{}, { "x-zclaude-token": "zcr_not-this-routers-token" }, { "x-zclaude-token": "" }]) {
+          const before = { anthropic: anthropic.seen.length, local: local.seen.length, injected: injected.length };
+          const out = await answered(await post(headers));
+          assert.equal(out.status, 200, JSON.stringify(headers));
+          assert.equal(out.target, "session/own login", "routed as the session's own login");
+          assert.match(out.text, /upstream-model/u, "Anthropic's answer, not a refusal of ours");
+          const sent = anthropic.seen.at(-1);
+          assert.equal(sent.headers.authorization, OWN_LOGIN, "the caller's own Authorization, byte for byte");
+          assert.equal(sent.headers["x-zclaude-token"], undefined, "our token never leaves the machine");
+          assert.equal(anthropic.seen.length, before.anthropic + 1);
+          assert.equal(local.seen.length, before.local, "no alternate was tried or probed for it");
+          assert.equal(injected.length, before.injected, "and no account's login was read for it");
+        }
+        // A sonnet request too, which the table would have sent to the server.
+        const out = await answered(await post({}, "claude-sonnet-5"));
+        assert.equal(out.target, "session/own login");
+        assert.equal(anthropic.seen.at(-1).headers.authorization, OWN_LOGIN);
+        assert.match(anthropic.seen.at(-1).body, /"claude-sonnet-5"/u, "and its model is not rewritten");
+
+        // The router token presented as the session's own credential is not admission either.
+        const bearerOnly = await answered(await post({ authorization: `Bearer ${router.token}` }));
+        assert.equal(bearerOnly.status, 200);
+        assert.equal(bearerOnly.target, "session/own login");
+        assert.equal(
+          anthropic.seen.at(-1).headers.authorization,
+          `Bearer ${router.token}`,
+          "passed through as what it is",
+        );
+
+        const health = await fetch(`${router.url}/__zclaude/healthz`).then((one) => one.json());
+        assert.equal(health.served, 7, "every one of them was served, and counted");
+      } finally {
+        await router.close();
+      }
+    } finally {
+      await local.close();
+      anthropic.server.closeAllConnections?.();
+      anthropic.server.close();
+      await home.cleanup();
     }
   });
 

@@ -310,6 +310,88 @@ describe("tapping a stream", () => {
     assert.ok(out.equals(broken));
   });
 
+  // Z.ai writes its data line with no space after the colon and its type last.
+  const ZAI_STREAM = [
+    'data:{"message":{"model":"glm-5.4","usage":{"input_tokens":12}},"type":"message_start"}\n',
+    'data:{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}\n',
+    'data:{"usage":{"output_tokens":7},"type":"message_delta"}\n',
+  ];
+
+  it("reads a stream written with no space and its type last, which Z.ai sends", async () => {
+    const input = ZAI_STREAM.map((text) => Buffer.from(text));
+    const { out, result } = await run(input);
+    assert.equal(result.model, "glm-5.4");
+    assert.deepEqual(result.usage, { input: 12, output: 7, cacheRead: 0, cacheCreation: 0 });
+    assert.equal(result.usageSeen, true);
+    assert.ok(out.equals(Buffer.concat(input)));
+  });
+
+  it("reads the same stream split across chunk boundaries, so the type is checked once the line is whole", async () => {
+    const whole = ZAI_STREAM.join("");
+    const chunks = [];
+    for (let at = 0; at < whole.length; at += 3) chunks.push(Buffer.from(whole.slice(at, at + 3)));
+    const { out, result } = await run(chunks);
+    assert.equal(result.model, "glm-5.4", "an exact-prefix match recorded every Z.ai turn as zero tokens");
+    assert.equal(result.usage.input, 12);
+    assert.equal(result.usage.output, 7);
+    assert.equal(out.toString(), whole);
+  });
+
+  it("sees the model and usage wherever they stand in the line, with any spacing before them", async () => {
+    const { result } = await run([
+      Buffer.from(
+        'data:   {"usage":{"input_tokens":3},"message":{"usage":{"input_tokens":0},"model":"m-2"},"type":"message_start"}\n',
+      ),
+      Buffer.from('data: {"type": "message_delta", "usage": {"output_tokens": 9}}\n'),
+    ]);
+    assert.equal(result.model, "m-2");
+    assert.equal(result.usage.input, 0, "the outer usage wins, as Anthropic's shape has it");
+    assert.equal(result.usage.output, 9);
+  });
+
+  it("does not take the escaped word error inside a delta's text for an error event", async () => {
+    const text = [
+      'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"the word \\"error\\" is in here"}}\n',
+      'data:{"type":"content_block_delta","delta":{"type":"text_delta","text":"an error, unquoted"}}\n',
+      'data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\\"error\\":1}"}}\n',
+    ];
+    const { result, out } = await run(text.map((one) => Buffer.from(one)));
+    assert.equal(result.sawError, false);
+    assert.equal(result.errorDetail, null);
+    assert.equal(out.toString(), text.join(""));
+  });
+
+  it("sees an error event in either shape, and keeps its message", async () => {
+    const last = await run([Buffer.from('data:{"error":{"message":"boom"},"type":"error"}\n')]);
+    assert.equal(last.result.sawError, true);
+    assert.equal(last.result.errorDetail, "boom");
+    const first = await run([Buffer.from('data: {"type":"error","error":{"type":"overloaded_error"}}\n')]);
+    assert.equal(first.result.sawError, true);
+    assert.equal(first.result.errorDetail, "overloaded_error", "a type when there is no message");
+  });
+
+  it("says so when no usage event arrived, and keeps the first data line as a sample", async () => {
+    const line = 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}';
+    const input = [Buffer.from(`event: content_block_delta\n${line}\n\n`), Buffer.from("data: {}\n")];
+    const { out, result } = await run(input);
+    assert.equal(result.usageSeen, false);
+    assert.equal(result.sample, line);
+    assert.equal(result.model, null);
+    assert.ok(out.equals(Buffer.concat(input)), "and still passes the bytes through unchanged");
+
+    // A delta alone says nothing about the input; a start or a delta each counts as usage seen.
+    const deltaOnly = await run([Buffer.from(ZAI_STREAM[2])]);
+    assert.equal(deltaOnly.result.usageSeen, true);
+    const startOnly = await run([Buffer.from(ZAI_STREAM[0])]);
+    assert.equal(startOnly.result.usageSeen, true);
+
+    // The sample is capped, so a line of any length can be logged.
+    const long = `data: ${JSON.stringify({ type: "content_block_delta", delta: { text: "x".repeat(4000) } })}`;
+    const { result: capped } = await run([Buffer.from(`${long}\n`)]);
+    assert.equal(capped.sample.length, 200);
+    assert.ok(long.startsWith(capped.sample));
+  });
+
   it("reads a whole non-streamed reply too", () => {
     const read = readWholeUsage(JSON.stringify({ model: "glm-x", usage: { input_tokens: 5, output_tokens: 6 } }));
     assert.equal(read.model, "glm-x");

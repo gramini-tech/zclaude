@@ -7,31 +7,12 @@ import { chmod, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from "nod
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { cmdProfile, exportLines, forgetAllProfiles } from "../src/profile-commands.js";
-import { getRegistered, listRegistered } from "../src/profiles/registry.js";
+import { cmdProfile, exportLines, forgetAllProfiles, signInProfile } from "../src/profile-commands.js";
+import { getRegistered, listRegistered, putRegistered } from "../src/profiles/registry.js";
 import { loadCredential, readState, saveCredential } from "../src/store.js";
-import { tempHome } from "./helpers.js";
+import { captureOutput, tempHome } from "./helpers.js";
 
-/** Run a command with the terminal captured. Returns { out, err, value }. */
-async function capture(run) {
-  const chunks = { out: "", err: "" };
-  const original = { out: process.stdout.write, err: process.stderr.write };
-  process.stdout.write = (text) => {
-    chunks.out += text;
-    return true;
-  };
-  process.stderr.write = (text) => {
-    chunks.err += text;
-    return true;
-  };
-  try {
-    const value = await run();
-    return { ...chunks, value };
-  } finally {
-    process.stdout.write = original.out;
-    process.stderr.write = original.err;
-  }
-}
+const capture = captureOutput;
 
 /** Fails the assertion if the command succeeds; returns the error otherwise. */
 async function rejects(run) {
@@ -447,6 +428,35 @@ describe("profile commands", () => {
     await profile(["add", "later"], { provider: "anthropic", interactive: true, share: "all", noLogin: true });
     assert.ok(await getRegistered("later", env));
     assert.equal((await readFile(claudeCalls, "utf8")).trim().split("\n").length, 1, "--no-login signs nothing in");
+  });
+
+  it("refuses a model server wherever a login, a shell or a directory is meant, and reads none", async () => {
+    await putRegistered(
+      { name: "ml", provider: "vllm", url: "http://127.0.0.1:8003", network: "machine", model: { id: "m" } },
+      env,
+    );
+    for (const [args, what] of [
+      ["login", "be signed in to; it has no login"],
+      ["logout", "be signed out; it has no login"],
+      ["rebind", "be bound to an account"],
+      ["shell", "run a session"],
+      ["env", "run a session"],
+    ]) {
+      const error = await rejects(() => profile([args, "ml"]));
+      assert.equal(error.exitCode, 2, args);
+      assert.equal(error.message, `"ml" is a local model server, so it cannot ${what}.`);
+      assert.match(error.hint, /through the router \(`zclaude router on`\)/u);
+    }
+    // The picker's `s` key signs a row in by name; a server's row never gets that far.
+    const fromPicker = await rejects(() => signInProfile("ml", { env, zaiLogin, interactive: true }));
+    assert.match(fromPicker.message, /cannot be signed in to; it has no login/u);
+    assert.equal(await readFile(claudeCalls, "utf8").catch(() => ""), "", "claude was never run");
+    await assert.rejects(stat(join(env.ZCLAUDE_HOME, "profiles", "ml")), "no directory was made or read");
+    // It is still a profile for the commands that only read the registry.
+    const shown = await profile(["show", "ml"], { json: true });
+    assert.equal(JSON.parse(shown.out).primary, false);
+    const renamed = await profile(["rename", "ml", "box"]);
+    assert.match(renamed.err, /"ml" is now "box"\./u);
   });
 
   it("renames a profile without moving its directory or its login", async () => {

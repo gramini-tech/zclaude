@@ -165,7 +165,7 @@ async function refreshStatusBar({ force = false } = {}) {
     const busy = busyByName(entries, sessions);
     const accounts = read ? await settle(read, entries) : null;
     const chosen = accounts ? selection(accounts, folder()) : null;
-    item.text = entries.length > 0 ? statusBarText({ entries, chosen, version: installed }) : "zc $(warning)";
+    item.text = entries.length > 0 ? statusBarText({ entries, chosen, version: installed, router }) : "zc $(warning)";
     item.tooltip = panel(hoverPanel({ entries, chosen, busy, version: installed, error, router }));
   } catch (error) {
     log(`could not read the accounts: ${error.message}`);

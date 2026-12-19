@@ -78,7 +78,7 @@ export async function createProfile({
  * taking the old name gets a suffix rather than another profile's login.
  */
 async function freeConfigDir(name, existing, env) {
-  const used = new Set(existing.map((profile) => dirname(profile.dir)));
+  const used = new Set(existing.filter((profile) => profile.dir).map((profile) => dirname(profile.dir)));
   for (let attempt = 1; attempt < 100; attempt += 1) {
     const candidate = attempt === 1 ? name : `${name}-${attempt}`;
     const root = profileRoot(candidate, env);
@@ -97,8 +97,9 @@ async function freeConfigDir(name, existing, env) {
  */
 export async function deleteProfile(record, env = process.env, { platform = process.platform } = {}) {
   const { name } = record;
-  const root = dirname(canonicalConfigDir(record.dir));
-  await rm(root, { recursive: true, force: true });
+  // A local model server has no directory: only its registry entry goes.
+  const root = record.dir ? dirname(canonicalConfigDir(record.dir)) : null;
+  if (root) await rm(root, { recursive: true, force: true });
   const removed = await removeRegistered(name, env);
   await writeRenewState(withoutProfile(await readRenewState(env), name), env).catch(() => {});
 

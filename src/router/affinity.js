@@ -91,12 +91,16 @@ export function conversationKey(request) {
  * @param {{ttlMs?: number, max?: number, enabled?: boolean, file?: string | null, saveMs?: number}} [options]
  */
 export function createAffinity({
-  ttlMs = DEFAULT_TTL_MS,
+  ttlMs: initialTtlMs = DEFAULT_TTL_MS,
   max = MAX_ENTRIES,
-  enabled = true,
+  enabled: initiallyEnabled = true,
   file = null,
   saveMs = 30_000,
 } = {}) {
+  // Settable while the router runs (configure, below), so a change to the
+  // route table's affinity block takes effect without a restart.
+  let ttlMs = initialTtlMs;
+  let enabled = initiallyEnabled;
   /** @type {Map<string, {target: string, at: number, ttlMs: number}>} */
   const held = new Map();
   const forget = (key) => held.delete(key);
@@ -127,6 +131,18 @@ export function createAffinity({
   }
 
   return {
+    /**
+     * Take a reloaded table's settings. A binding already held keeps the
+     * lifetime it was made with; turning affinity off stops new bindings and
+     * lookups at once.
+     * @param {{enabled?: boolean, ttlMs?: number} | undefined} settings
+     */
+    configure(settings) {
+      const { enabled: on, ttlMs: life } = settings ?? {};
+      if (typeof on === "boolean") enabled = on;
+      if (Number.isFinite(life) && life > 0) ttlMs = life;
+    },
+
     /** Read bindings a previous router left, dropping the expired. */
     async load(now = Date.now()) {
       if (!file) return 0;

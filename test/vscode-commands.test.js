@@ -5,7 +5,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { tempHome } from "./helpers.js";
+import { captureOutput, tempHome } from "./helpers.js";
 import { editorStatus, installEditor, removeEditor } from "../src/vscode-commands.js";
 
 /**
@@ -33,25 +33,7 @@ exit 0
   return { bin, calls: () => readFile(calls, "utf8").catch(() => "") };
 }
 
-async function capture(run) {
-  const chunks = { out: "", err: "" };
-  const original = { out: process.stdout.write, err: process.stderr.write };
-  process.stdout.write = (text) => {
-    chunks.out += text;
-    return true;
-  };
-  process.stderr.write = (text) => {
-    chunks.err += text;
-    return true;
-  };
-  try {
-    const value = await run();
-    return { ...chunks, value };
-  } finally {
-    process.stdout.write = original.out;
-    process.stderr.write = original.err;
-  }
-}
+const capture = captureOutput;
 
 const HANDLERS = { install: installEditor, status: editorStatus, remove: removeEditor };
 const editor = (verb, { env, options = {} }) =>

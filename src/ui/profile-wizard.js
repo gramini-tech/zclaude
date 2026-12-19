@@ -32,12 +32,12 @@ export async function askProfileName(check, suggestion = "") {
   return check(typed);
 }
 
-/** @returns {Promise<"anthropic" | "zai">} */
+/** @returns {Promise<"anthropic" | "zai" | "vllm">} */
 export function askProvider() {
   return guard(
     select(
       {
-        message: "What does this profile sign in to?",
+        message: "What is this profile?",
         choices: [
           {
             name: "An Anthropic account",
@@ -48,6 +48,12 @@ export function askProvider() {
             name: "A Z.ai GLM Coding Plan",
             value: "zai",
             description: "GLM models through api.z.ai, signed in through your browser",
+          },
+          {
+            name: "A model server of your own (vLLM)",
+            value: "vllm",
+            description:
+              "on your LAN or VPN; takes sonnet- and haiku-class work through the router, never the main agent",
           },
         ],
       },
@@ -125,6 +131,69 @@ export function askWhichToRemove(profiles) {
           value: profile.name,
           description: profile.description,
         })),
+      },
+      { signal: withSignal() },
+    ),
+  );
+}
+
+/** The base URL of a local model server. */
+export function askServerUrl() {
+  return guard(
+    input(
+      {
+        message: "Its base URL (where /v1/models answers)",
+        validate: (value) =>
+          /^https?:\/\/\S+$/u.test(value.trim()) ||
+          "An http or https address with host and port, such as ml.lan:8003 over http",
+      },
+      { signal: withSignal() },
+    ),
+  );
+}
+
+/**
+ * Which of a server's models this profile is for.
+ * @param {Array<{id: string, contextWindow: number | null}>} served
+ */
+export function askServedModel(served) {
+  return guard(
+    select(
+      {
+        message: "The server hosts several models. Which one is this profile for?",
+        choices: served.map((model) => ({
+          name: model.id,
+          value: model,
+          description: model.contextWindow ? `${model.contextWindow} tokens of context` : undefined,
+        })),
+      },
+      { signal: withSignal() },
+    ),
+  );
+}
+
+/** The Claude class a hosted model stands in for. */
+export function askEquivalent(model) {
+  return guard(
+    select(
+      {
+        message: `Which Claude class can ${model} stand in for? It answers that class and every class below it.`,
+        default: "sonnet",
+        choices: [
+          { name: "haiku", value: "haiku", description: "quick helpers: summaries, file searches, titles" },
+          { name: "sonnet", value: "sonnet", description: "subagents and helpers too (what most hosted models suit)" },
+          {
+            name: "opus",
+            value: "opus",
+            description: "opus-class work, only where you route opus to the alternates; the main agent stays on Claude",
+          },
+          {
+            name: "fable",
+            value: "fable",
+            description:
+              "fable-class work, only where you route fable to the alternates; the main agent stays on Claude",
+          },
+        ],
       },
       { signal: withSignal() },
     ),

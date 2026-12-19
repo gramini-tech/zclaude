@@ -24,6 +24,7 @@ import { pick } from "./accounts/rank.js";
 import { cmdPin, cmdUse } from "./account-commands.js";
 import { DEFAULT_ACCOUNT, resolveAccount } from "./active.js";
 import { isShim } from "./global.js";
+import { notPrimary } from "./profiles/local.js";
 import { relay as relayEditorSession } from "./handover.js";
 import { inventory } from "./accounts/inventory.js";
 import { cmdAccountGroup, cmdApiGroup, cmdSelfGroup, cmdSetupGroup } from "./command-groups.js";
@@ -440,7 +441,10 @@ async function selectProfile({ options, env, layered, interactive, profiles }) {
           debug(`sessions not read: ${error.message}`);
           return new Map();
         });
-    const picked = await askWhichProfile({ profiles, store, usageEnabled, busy, state, env, interactive });
+    // A local model server is not something to launch, so the menu offers
+    // only what a session can run on.
+    const launchable = profiles.filter((profile) => profile.primary !== false);
+    const picked = await askWhichProfile({ profiles: launchable, store, usageEnabled, busy, state, env, interactive });
     profileId = picked.id;
     if (picked.added) current = await listProfiles(env);
     await writeState({ lastProfile: profileId }, env).catch((error) => debug(`state not saved: ${error.message}`));
@@ -449,6 +453,7 @@ async function selectProfile({ options, env, layered, interactive, profiles }) {
   log.info("profile", "profile selected", { id: profileId, known: Boolean(profile), via });
   if (!profile)
     throw usageError(`Unknown profile "${profileId}".`, `Available: ${current.map((item) => item.id).join(", ")}`);
+  if (profile.primary === false) throw notPrimary(profile.id, "run a session", profile.equivalent);
   if (profile.meta) return resolveAuto({ profiles: current, env, interactive });
   debug(`Profile: ${profile.id}`);
   return profile;
@@ -577,6 +582,7 @@ async function cmdExec({ options, passthrough, env, cwd }) {
 
     const profiles = await listProfiles(env);
     let profile = findProfile(profiles, account ?? DEFAULT_ACCOUNT);
+    if (profile?.primary === false) profile = null;
     if (!profile) {
       warn(`zclaude: the ${source} account "${account}" no longer exists; starting your default login.`);
       profile = findProfile(profiles, DEFAULT_ACCOUNT);

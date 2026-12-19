@@ -27,7 +27,7 @@ import { createServer } from "node:http";
 
 import { log } from "../logger.js";
 import { registerSecret } from "../redact.js";
-import { HOST } from "./config.js";
+import { HOST, ROUTE_CLASSES } from "./config.js";
 import { errorBody } from "./hold.js";
 import { handleMessages } from "./handler.js";
 
@@ -35,6 +35,15 @@ import { handleMessages } from "./handler.js";
 const KEEP_ALIVE_MS = 65_000;
 const HEADERS_TIMEOUT_MS = 70_000;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+/**
+ * The route table a session without the token gets: every class to the
+ * session's own login, in sticky mode, whatever the table says.
+ */
+export function passthroughOnly(config) {
+  const routes = Object.fromEntries(ROUTE_CLASSES.map((klass) => [klass, { to: ["session"] }]));
+  return { ...config, anthropic: "sticky", targets: { session: { kind: "session" } }, routes };
+}
 
 /** A token that means "zclaude launched this", and nothing else. */
 export function mintToken() {
@@ -150,15 +159,18 @@ export async function startRouter({ env = process.env, port, token = mintToken()
     // check is what keeps those two schemes from leaking into each other.
     if (deps.control && (await deps.control.handle(req, res, path, url))) return;
 
-    if (!tokenMatches(routerTokenFrom(req.headers), token)) {
-      log.warn("router", "unauthenticated caller", { path });
-      refuse(res, 401, "authentication_error", "this router only answers zclaude-launched sessions");
-      return;
-    }
+    // A session without this router's token (one started before a router
+    // that minted another, or anything else on this machine) is passed to
+    // Anthropic with its own credentials and nothing else: no account's login
+    // injected, no alternate. A 401 here would read to Claude Code as a lost
+    // sign-in, so a token problem costs routing, never the session.
+    const admitted = tokenMatches(routerTokenFrom(req.headers), token);
+    if (!admitted) log.warn("router", "a session without the router's token; passing it straight through", { path });
 
     served += 1;
     lastServedAt = Date.now();
-    await handleMessages({ req, res, path, deps: { ...deps, env, clientGone: gone.signal } });
+    const config = admitted ? deps.config : passthroughOnly(deps.config);
+    await handleMessages({ req, res, path, deps: { ...deps, config, env, clientGone: gone.signal } });
   }
 
   await new Promise((resolve, reject) => {

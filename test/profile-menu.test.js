@@ -167,4 +167,19 @@ describe("what the picker asks the usage layer for", () => {
     assert.equal(byName.glm.provider, "zai");
     assert.equal(byName.auto, undefined, "Auto has no account of its own");
   });
+
+  it("asks nothing about a model server, which has no plan and no windows", () => {
+    const records = usageRecords(
+      [
+        { id: "claude" },
+        { id: "work", provider: "anthropic", configDir: "/home/x/.zclaude/profiles/work/home" },
+        { id: "ml", provider: "vllm", primary: false },
+      ],
+      env,
+    );
+    assert.deepEqual(
+      records.map((record) => record.name),
+      ["claude", "work"],
+    );
+  });
 });

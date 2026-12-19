@@ -20,6 +20,9 @@ export const DEFAULT_CAP = 500;
  * @property {string} klass
  * @property {string | null} target the name in the route table
  * @property {string | null} via the account or provider profile that answered
+ * @property {string | null} kind the kind of target that answered: session, anthropic, endpoint or zai
+ * @property {string | null} session the profile the session started on (`x-zclaude-profile`)
+ * @property {string | null} account the Anthropic account that served it, null for an alternate
  * @property {number} attempts how many targets were tried; above one is a rotation
  * @property {string | null} model the id that actually answered
  * @property {number} status
@@ -43,6 +46,9 @@ export function createLedger({ cap = DEFAULT_CAP } = {}) {
           klass: entry.klass ?? "unknown",
           target: entry.target ?? null,
           via: entry.via ?? null,
+          kind: entry.kind ?? null,
+          session: entry.session ?? null,
+          account: entry.account ?? null,
           attempts: entry.attempts ?? 1,
           model: entry.model ?? null,
           status: entry.status ?? 0,

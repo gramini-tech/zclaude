@@ -99,7 +99,9 @@ async function attemptOnce({ target, request, parsed, buffer, req, path, deps, s
       bodyBytes: sending.bytes,
       allowBetas: target.betas,
     }),
-    body: sending.text,
+    // A GET or HEAD has no body (Claude Code's HEAD /api/hello at start), and
+    // fetch refuses one that carries any.
+    body: ["GET", "HEAD"].includes(String(req.method ?? "POST").toUpperCase()) ? null : sending.text,
     signal: deps.clientGone,
     timeoutMs: deps.config.limits.upstreamTimeoutMs,
     fetchImpl: deps.fetchImpl,
@@ -111,8 +113,7 @@ async function attemptOnce({ target, request, parsed, buffer, req, path, deps, s
   // endpoint becomes a fallback rather than the only source.
   await observeQuota({ target, upstream, req, deps });
 
-  const decision =
-    alternateDecision(target, upstream) ??
+  const general = () =>
     classifyFailure({
       status: upstream.status,
       headers: upstream.headers,
@@ -122,6 +123,10 @@ async function attemptOnce({ target, request, parsed, buffer, req, path, deps, s
       burst: deps.config.burst,
       now: now(),
     });
+  const decision =
+    alternateDecision(target, upstream) ??
+    sessionDecision(target, upstream, request.sessionProfile, general) ??
+    general();
   const action = decision.action === "serve" || decision.action === "surface" ? decision.action : "next";
   return { action, upstream, decision, resolved };
 }
@@ -135,7 +140,11 @@ async function observeQuota({ target, upstream, req, deps }) {
   const quota = readQuotaHeaders(upstream.headers, deps.now());
   if (!quota) return;
   const owner = target.kind === "session" ? await deps.recordForProfile?.(sessionProfile(req)) : target.record;
-  if (owner?.name) deps.observeUsage?.(owner, quota, { env: deps.env, now: deps.now() })?.catch?.(() => {});
+  if (!owner?.name) return;
+  // Into the selector first, synchronously, so the next request is chosen on
+  // this reading; then into the shared cache for every other reader.
+  deps.selector?.observe?.(owner.name, quota);
+  deps.observeUsage?.(owner, quota, { env: deps.env, now: deps.now() })?.catch?.(() => {});
 }
 
 /** The profile a session says it started on (`x-zclaude-profile`), or null. */
@@ -170,6 +179,36 @@ function alternateDecision(target, upstream) {
   };
 }
 
+/**
+ * A session's own login refused. 401 and 403 are its own credential, so the
+ * answer goes back to it as Anthropic gave it, never retried with another
+ * credential. A 429 is its account's limit: paced, it is retried on the same
+ * login; spent, the account it started on (never the shared session target,
+ * which every session uses) sits out until its window resets, and the request
+ * moves on, where selection puts the session's slot on the account with most
+ * room. A session that names no profile has nothing to sit out, so its 429
+ * goes back to it. Anything else (unreachable, 5xx) keeps the ordinary handling.
+ * @param {object} target
+ * @param {object} upstream
+ * @param {string | null} own the profile the session started on
+ * @param {() => object} general the ordinary classification
+ */
+function sessionDecision(target, upstream, own, general) {
+  if (target.kind !== "session" || upstream.error || ![401, 403, 429].includes(upstream.status)) return null;
+  if (own && upstream.status === 429) {
+    const decided = general();
+    if (decided.action === "retry-same") return decided;
+    if (decided.action === "next-target") return { ...decided, subject: own, why: `${own}: ${decided.why}` };
+  }
+  return {
+    action: "surface",
+    penalise: false,
+    penaltyMs: null,
+    waitMs: 0,
+    why: `the session's own login answered ${upstream.status}`,
+  };
+}
+
 const sleep = (ms) =>
   new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -194,7 +233,10 @@ async function runAttempts({ first, request, parsed, buffer, req, path, deps, pi
 
     const { decision } = answer;
     if (decision.penalise) {
-      deps.selector.penalise(target.record?.name ?? target.name, {
+      // `subject` names the account behind a shared target (a session's own
+      // login), which is what sits out; the target itself stays open to every
+      // other session.
+      deps.selector.penalise(decision.subject ?? target.record?.name ?? target.name, {
         untilMs: decision.penaltyMs,
         why: decision.why,
         now: deps.now(),
@@ -241,18 +283,45 @@ const PERMISSION_CHECK = /\bsecurity monitor for autonomous\b/iu;
 const PERMISSION_ROUTE = Object.freeze([Object.freeze({ name: "session", kind: "session" })]);
 
 /**
+ * Request bytes per token, for the size estimate only an endpoint's context
+ * check reads. The bytes counted are the body the endpoint would be sent:
+ * Claude Code's thinking blocks, their signatures and its tool announcements
+ * never reach a local server, and in a long conversation they are most of the
+ * body (a 730 KB sonnet request was judged at 262k tokens against 131k). Measured on 19 Dec 2026 with a local server's own tokenizer
+ * (vLLM's /tokenize, Qwen3.6) over two Claude Code 2.1 bodies taken whole:
+ * messages 3.85, tools 4.06 to 4.17, system 4.25 bytes per token. 3.7 sits
+ * just under the densest part, so the estimate stays a ceiling. Bytes over
+ * three, the earlier figure, guessed 30% high and turned away requests the
+ * server had room for. A guess low costs one quick 400 from the server, which
+ * moves the request on to the next target without a penalty.
+ */
+const BYTES_PER_TOKEN = 3.7;
+/** The target shape whose body the size estimate measures: any endpoint's, since all get the same subset. */
+const ENDPOINT_SHAPE = Object.freeze({ name: "endpoint", kind: "endpoint", model: null });
+
+/**
  * The request as selection sees it: its class, and what an endpoint needs to
- * know to be offered it at all. The size estimate is bytes over three: JSON
- * and code run denser than prose's four per token, and guessing high sends a
- * borderline request to a bigger context rather than to a 400.
+ * know to be offered it at all.
  */
 function describeRequest(parsed, buffer, req) {
   const base = classifyRequest(parsed, { betas: req.headers["anthropic-beta"] });
+  // Worked out once, and only when an endpoint is weighed: the adaptation and
+  // its serialization cost a few milliseconds on a large body, which no
+  // request bound for Anthropic or Z.ai should pay.
+  let promptTokens = null;
+  const endpointPrompt = () => {
+    if (promptTokens !== null) return promptTokens;
+    const sent = parsed && typeof parsed === "object" ? rewriteBody(parsed, ENDPOINT_SHAPE).body : null;
+    const bytes = sent ? serializeBody(sent).bytes : buffer.length;
+    promptTokens = Math.ceil(bytes / BYTES_PER_TOKEN);
+    return promptTokens;
+  };
   return {
     ...base,
     permissionCheck: PERMISSION_CHECK.test(base.systemText ?? ""),
     needsTools: Array.isArray(parsed?.tools) && parsed.tools.length > 0,
-    estimatedTokens: Math.ceil(buffer.length / 3),
+    sessionProfile: sessionProfile(req),
+    promptTokens: endpointPrompt,
     maxTokens: Number.isSafeInteger(parsed?.max_tokens) ? parsed.max_tokens : 0,
     cacheTtlMs: cacheTtlOf(parsed),
   };
@@ -299,7 +368,6 @@ export async function handleMessages({ req, res, path, deps: given }) {
       excluded,
       prefer: preferred,
       request,
-      targets: config.targets,
       anthropic: config.anthropic,
     });
 
@@ -380,6 +448,35 @@ async function resolveModel(target, deps, request) {
  * nothing about where the request went. Named the same way for both kinds of
  * target so one log line reads the same however it was routed.
  */
+/**
+ * The Anthropic account a request was served on, or null for an alternate: the
+ * session's own profile for its own login, the injected account otherwise.
+ */
+function accountServed(target, request) {
+  if (target.kind === "session") return request.sessionProfile ?? null;
+  if (target.kind === "anthropic") return target.record?.name ?? null;
+  return null;
+}
+
+/** The fields every ledger row of an answered request carries. */
+function ledgerRow({ startedAt, request, target, via, attemptIndex }) {
+  return {
+    at: startedAt,
+    klass: request.klass,
+    target: target.name,
+    via,
+    // How many targets this took. One is the ordinary case; more means the
+    // chain moved, and without recording it a rotation leaves no trace
+    // anybody can look at afterwards.
+    attempts: attemptIndex + 1,
+    // What kind of place answered (session, anthropic, endpoint, zai): the
+    // serving view tells an account from an alternate by this, never by name.
+    kind: target.kind ?? null,
+    session: request.sessionProfile ?? null,
+    account: accountServed(target, request),
+  };
+}
+
 function whoAnswered(target) {
   if (target.kind === "zai") return target.zaiProfile ?? "zai";
   if (target.kind === "endpoint") return target.name;
@@ -426,14 +523,7 @@ async function commit({ res, answer, target, request, deps, startedAt, attemptIn
     res.end(text);
     const read = readWholeUsage(text);
     ledger?.record({
-      at: startedAt,
-      klass: request.klass,
-      target: target.name,
-      via,
-      // How many targets this took. One is the ordinary case; more means the
-      // chain moved, and without recording it a rotation leaves no trace
-      // anybody can look at afterwards.
-      attempts: attemptIndex + 1,
+      ...ledgerRow({ startedAt, request, target, via, attemptIndex }),
       model: read?.model ?? answer.resolved ?? request.normalized,
       status: upstream.status,
       ms: now() - startedAt,
@@ -453,19 +543,23 @@ async function commit({ res, answer, target, request, deps, startedAt, attemptIn
     log.warn("router", "stream failed after it was committed", { target: target.name, error });
   } finally {
     const seen = tap.result();
+    // A stream that answered and never said what it cost is unknown, never
+    // zero: zeros would read as free turns in every report built on the
+    // ledger. Said once per stream with the first line, so a new upstream
+    // format is visible the first time it arrives.
+    const usageKnown = seen.usageSeen || upstream.status >= 300;
+    if (!usageKnown) {
+      log.warn("router", "a stream carried no usage event", { target: target.name, sample: seen.sample });
+    }
     // An aborted stream still billed what it produced, so this runs on that
     // path too. Skipping it is how an account drifts out of step with reality
     // after somebody hits escape ten times.
     ledger?.record({
-      at: startedAt,
-      klass: request.klass,
-      target: target.name,
-      via,
-      attempts: attemptIndex + 1,
+      ...ledgerRow({ startedAt, request, target, via, attemptIndex }),
       model: seen.model ?? answer.resolved ?? request.normalized,
       status: upstream.status,
       ms: now() - startedAt,
-      usage: seen.usage,
+      usage: usageKnown ? seen.usage : null,
       bytes: seen.bytes,
       error: seen.sawError ? seen.errorDetail : null,
     });
