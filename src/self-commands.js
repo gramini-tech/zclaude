@@ -12,6 +12,7 @@ import { forgetAllProfiles } from "./profile-commands.js";
 import { uninstall as unschedule } from "./renew/schedule.js";
 import { uninstallDaemon } from "./router/daemon.js";
 import { SYNC_SERVICE } from "./sync/service.js";
+import { KEYS_SERVICE } from "./sync/keys-agent.js";
 import { uninstallShims } from "./global.js";
 import { debug, info, success, warn } from "./ui/log.js";
 import {
@@ -102,6 +103,7 @@ async function removeEverythingOutsideTheHome(env) {
   const daemon = await uninstallDaemon({ env });
   if (daemon.removed) info(`Removed the router service (${daemon.path}).`);
   const syncService = await SYNC_SERVICE.uninstall({ env }).catch(() => ({ removed: false, path: "" }));
+  await KEYS_SERVICE.uninstall({ env }).catch(() => {});
   if (syncService.removed) info(`Removed the sync service (${syncService.path}).`);
   const shims = await uninstallShims({ env });
   for (const path of shims.rc) info(`Took the PATH line out of ${path}.`);

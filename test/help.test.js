@@ -45,7 +45,7 @@ const GROUP_WORDS = {
  * the services. Each is kept out of the help, and the tests below leave it out
  * of the words a help page has to show.
  */
-const HIDDEN = Object.freeze({ account: ["best"], router: ["serve"], self: ["renew"], sync: ["watch"] });
+const HIDDEN = Object.freeze({ account: ["best"], router: ["serve"], self: ["renew"], sync: ["watch", "keys"] });
 const shown = (group) => GROUP_WORDS[group].filter((word) => !(HIDDEN[group] ?? []).includes(word));
 
 /** The flag names of `VALUE_FLAGS` and `BOOL_FLAGS` in cli.js; neither is exported. */

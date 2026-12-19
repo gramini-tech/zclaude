@@ -33,6 +33,7 @@ import { EXIT, InterruptedError, usageError } from "./errors.js";
 import { log, logsDir } from "./logger.js";
 import { getRegistered, listRegistered } from "./profiles/registry.js";
 import { checkOwner, loginName, mintLogin, sealLogin, sendLogin } from "./sync/remote-login.js";
+import { freePort, sshJoin } from "./sync/remote-join.js";
 import { BadPassphrase, MIN_PASSPHRASE, decodeKey, encodeKey, unlockKeyring } from "./sync/crypto.js";
 import { connect } from "./sync/connect.js";
 import {
@@ -50,6 +51,7 @@ import { SignedOut, createAuth, createDrive, signIn } from "./sync/google.js";
 import { syncDir } from "./sync/paths.js";
 import { changeMarkPath, readSecret, removeSecret, writeSecret } from "./sync/secrets.js";
 import { SYNC_SERVICE } from "./sync/service.js";
+import { AGENT_FLAG, KEYS_SERVICE, serveKeys } from "./sync/keys-agent.js";
 import { TOKEN_WARNING_MS } from "./sync/tokens.js";
 import { obtainVaultKey, showCode } from "./sync/vault.js";
 import { SIGNED_OUT_MESSAGE, startSyncWatch } from "./sync/watch.js";
@@ -57,7 +59,19 @@ import { confirmChoice } from "./ui/wizard.js";
 import { info, paint, success, warn } from "./ui/log.js";
 import { guard, withSignal } from "./ui/prompt.js";
 
-const SUBCOMMANDS = Object.freeze(["on", "status", "now", "off", "login", "token", "watch", "approve", "deny"]);
+const SUBCOMMANDS = Object.freeze([
+  "on",
+  "add",
+  "status",
+  "now",
+  "off",
+  "login",
+  "token",
+  "watch",
+  "keys",
+  "approve",
+  "deny",
+]);
 /** Tries at the passphrase before `sync on` gives up; the passphrase is only ever checked here, on this machine. */
 const PASSPHRASE_TRIES = 3;
 /** How long a Claude setup token lasts, as Anthropic issues it. */
@@ -198,13 +212,16 @@ function signInToGoogle({ env, options }, signInImpl, editor = null) {
   const remote = Boolean(options.noBrowser || options.paste);
   // The editor opens the page itself (vscode.env.openExternal), which works in
   // remote windows too.
+  // A fixed callback port is an SSH tunnel's (`zclaude sync add` on the machine with the browser).
+  const port = Number(options.callbackPort) || 0;
   if (editor)
     return signInImpl({
       env,
       openUrl: () => {},
       onUrl: (url) => editor.say({ event: "open", url }),
       paste: null,
-      returnTo: "VS Code",
+      returnTo: port ? "the terminal" : "VS Code",
+      port,
     });
   if (!remote) info("Opening Google sign-in in your browser…");
   return signInImpl({
@@ -266,7 +283,7 @@ async function turnOn({ env, options, editor }, { service, signInImpl, round, ob
         ? (keyring, signal) => editorRecoveryPassphrase(editor, keyring, signal)
         : unlockWithPassphrase,
       onJoin: ({ code, askPassphrase: phrase }) => {
-        editor?.say({ event: "join", code, label: me.label, passphrase: Boolean(phrase) });
+        editor?.say({ event: "join", code, machine: me.machine, label: me.label, passphrase: Boolean(phrase) });
         info(`This machine asks to join your vault as "${me.label}".`);
         info(
           `Approve it on a machine already syncing: VS Code's zclaude item asks, or run \`zclaude sync approve\` there. Its screen will show the code ${cyan(code)}; approve only if it matches.`,
@@ -315,7 +332,14 @@ async function turnOn({ env, options, editor }, { service, signInImpl, round, ob
   }
   reportRound(result);
   reportTokenGaps((await readSyncState(env)).tokens);
-  editor?.say({ event: "done", how: opened.how, email: signed.email ?? null, service: installed.installed });
+  editor?.say({
+    event: "done",
+    how: opened.how,
+    email: signed.email ?? null,
+    service: installed.installed,
+    machine: me.machine,
+    label: me.label,
+  });
   return EXIT.OK;
 }
 
@@ -502,6 +526,7 @@ async function cmdOff({ env, interactive, options }, { connect: connectImpl, ser
     await release();
   }
   await service.uninstall({ env }).catch((error) => log.warn("sync", "service not removed", { error }));
+  await KEYS_SERVICE.uninstall({ env }).catch((error) => log.warn("sync", "keys agent not removed", { error }));
   success("Sync is off on this machine; its profiles stay as they are.");
   return EXIT.OK;
 }
@@ -537,6 +562,74 @@ async function cmdToken({ env, interactive, args }) {
   log.info("sync", "claude token stored", { profile: name });
   success(`${name} has a one-year token; it syncs to your other machines with the next round.`);
   return EXIT.OK;
+}
+
+/**
+ * `sync add <ssh-host> [--no-login]`: join a machine reached over SSH to the
+ * vault and sign its Claude accounts in, all from here (sync/remote-join.js).
+ * Its Google sign-in opens in this browser and returns to it through an SSH
+ * tunnel; its join is approved here when the code it reports over this SSH
+ * session is the code of the request in the vault; then `sync login` signs
+ * its Claude accounts in from this browser.
+ */
+async function cmdAdd({ env, options, args }, deps) {
+  const [host] = args;
+  if (!host) throw usageError("Which machine?", "zclaude sync add <host>, as you would `ssh` to it.");
+  const { drive, vaultKey } = await inVault(env, deps.connect);
+  const me = await readSyncState(env);
+  const port = await freePort();
+  info(
+    `Joining ${host} over SSH. Google's sign-in opens here; sign in as ${me.email ?? "the account this machine syncs as"}.`,
+  );
+  const joined = await (deps.sshJoin ?? sshJoin)({
+    host,
+    port,
+    openUrl: (url) => openUrl(url, { env }),
+    onSignedIn: (email) => {
+      // Another Google account would make the machine a vault of its own.
+      if (email && me.email && email !== me.email)
+        throw usageError(
+          `${host} signed in to Google as ${email}, but this machine syncs as ${me.email}.`,
+          "Run it again and choose that account.",
+        );
+    },
+    onJoin: (event) => approveJoin(drive, vaultKey, event, { self: me.machine, sleep: deps.sleep ?? delay }),
+  });
+  success(`${joined.label ?? host} is syncing (${joined.how}).`);
+  if (options.noLogin) return EXIT.OK;
+  return signInMachine(
+    { env, options, args: [joined.machine ?? host], editor: null },
+    {
+      connectImpl: deps.connect,
+      mint: deps.mint ?? mintLogin,
+      waitMs: deps.waitMs ?? PICKUP_WAIT_MS,
+      sleep: deps.sleep ?? delay,
+    },
+  );
+}
+
+/**
+ * Approve the joining machine's request once it is in the vault, and only if
+ * its code is the one the machine reported over SSH; a different code means
+ * the request in the vault is not that machine's, and it is refused.
+ */
+async function approveJoin(drive, vaultKey, { machine, code, label }, { self, sleep, tries = 20 }) {
+  for (let attempt = 0; attempt < tries; attempt += 1) {
+    const request = (await pendingRequests(drive, { self })).find((one) => one.machine === machine);
+    if (request) {
+      if (request.code !== code) {
+        await deny(drive, machine);
+        throw usageError(`The request in the vault does not show ${label}'s code; it was refused.`);
+      }
+      const answer = await approve(drive, request, vaultKey);
+      if (answer !== "granted" && answer !== "already")
+        throw usageError(`${label}'s request could not be approved (${answer}).`);
+      info(`Approved ${label} (code ${showCode(code)}).`);
+      return;
+    }
+    await sleep(1500);
+  }
+  throw usageError(`${label}'s request to join never reached the vault.`);
 }
 
 /** How long `sync login` waits for the other machine to pick its logins up (it wakes every 30 s). */
@@ -701,6 +794,24 @@ async function awaitPickup(drive, target, sent, { waitMs, sleep, editor }) {
 }
 
 /**
+ * `sync keys`: what the keys agent's LaunchAgent runs (sync/keys-agent.js).
+ * In the desktop session, where the Keychain answers, it serves sync's
+ * secrets to commands in an SSH session until a minute passes idle.
+ */
+async function cmdKeys({ env }) {
+  const own = { ...env, [AGENT_FLAG]: "1" };
+  await serveKeys({
+    env: own,
+    store: {
+      read: (which) => readSecret(which, { env: own }),
+      write: (which, value) => writeSecret(which, value, { env: own }),
+      remove: (which) => removeSecret(which, { env: own }),
+    },
+  });
+  return EXIT.OK;
+}
+
+/**
  * `sync watch`: what the background service runs. It is the machine of
  * sync/watch.js, and ends (exit 0) when sync is turned off, so the service
  * manager leaves it down until `sync on` starts it again.
@@ -793,7 +904,7 @@ async function cmdDeny({ env, args }, { connect: connectImpl }) {
 
 /**
  * @param {{options: object, env: NodeJS.ProcessEnv}} context
- * @param {{interactive: boolean, service?: object, connect?: Function, signIn?: Function, round?: Function, obtainKey?: Function, driveOf?: Function, editor?: object | null, mint?: Function, waitMs?: number, sleep?: Function}} deps
+ * @param {{interactive: boolean, service?: object, connect?: Function, signIn?: Function, round?: Function, obtainKey?: Function, driveOf?: Function, editor?: object | null, mint?: Function, waitMs?: number, sleep?: Function, sshJoin?: Function}} deps
  *   the defaults are the real ones; a test passes its own
  */
 export function cmdSyncGroup(context, deps) {
@@ -812,6 +923,7 @@ export function cmdSyncGroup(context, deps) {
       driveOf: deps.driveOf ?? ((refreshToken, env) => createDrive(createAuth(refreshToken, { env }))),
       editor: deps.editor ?? null,
       ...(deps.mint && { mint: deps.mint }),
+      ...(deps.sshJoin && { sshJoin: deps.sshJoin }),
       ...(deps.waitMs !== undefined && { waitMs: deps.waitMs }),
       ...(deps.sleep && { sleep: deps.sleep }),
     },
@@ -824,6 +936,8 @@ const HANDLERS = {
   now: cmdNow,
   off: cmdOff,
   login: cmdLogin,
+  add: cmdAdd,
+  keys: cmdKeys,
   token: cmdToken,
   watch: cmdWatch,
   approve: cmdApprove,

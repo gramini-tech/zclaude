@@ -358,7 +358,9 @@ describe("sync on", () => {
       const steps = editor.told.map((one) => one.event);
       assert.deepEqual(steps, ["open", "signed-in", "passphrase", "passphrase", "done"]);
       assert.equal(editor.told[3].error, "at least 12 characters");
-      assert.deepEqual(editor.told.at(-1), { event: "done", how: "created", email: "me@example.com", service: true });
+      const { machine, label, ...rest } = editor.told.at(-1);
+      assert.deepEqual(rest, { event: "done", how: "created", email: "me@example.com", service: true });
+      assert.ok(machine && label, "it says which machine joined, for `sync add` on the other end");
     });
 
     it("joining says the code; a recovery passphrase typed in the editor opens the vault, a wrong one is said and asked again", async () => {

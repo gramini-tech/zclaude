@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.4
+
+### Join a machine you reach over SSH, from here
+
+`zclaude sync add mini` runs `zclaude sync on` on the mini over SSH with a tunnel for the sign-in's
+callback, so Google's page opens in the browser here and its return reaches the mini: the page
+loads, and there is no address to paste. It reads the mini's join code over that SSH session and
+approves the request only if the vault holds the same code, then signs the mini's Claude accounts
+in from this browser as `sync login` does (`--no-login` stops after the join). It refuses a mini
+that signed in to a different Google account, which would have made a vault of its own.
+
+### The Keychain over SSH: a keys agent
+
+A process in an SSH session cannot read or write the macOS Keychain, which is where sync's secrets
+live, so `sync on` over SSH failed to store its Google sign-in. Commands the Keychain shuts out now
+ask the keys agent, `com.zclaude.keys`: a LaunchAgent in the logged-in desktop session, started on
+demand through launchd and gone after a minute idle, answering over a socket only your user can open.
+The secrets stay in the Keychain, as ssh-agent keeps keys. `sync off` and `self uninstall` remove it.
+
 ## 0.5.3
 
 ### Sign another machine's Claude accounts in from this browser

@@ -58,6 +58,7 @@ const COMMANDS = new Set(COMMAND_NAMES);
 // Commands that take their own subcommand and names, collected into options.args.
 const COMMAND_GROUPS = new Set(["account", "router", "sync", "setup", "self", "use", "pin", "help", "api"]);
 const VALUE_FLAGS = Object.freeze({
+  "--callback-port": "callbackPort",
   "--account": "profile",
   "--provider": "provider",
   "--share": "share",

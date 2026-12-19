@@ -162,12 +162,18 @@ const TOPICS = Object.freeze({
   zclaude sync on [--no-browser]  sign in with Google; the first machine sets a recovery passphrase,
                                   and every other one is approved by a machine already syncing
                                   (or takes that passphrase). --no-browser over SSH: paste back the
-                                  address the browser lands on
+                                  address the browser lands on; --callback-port <p> listens on p,
+                                  for an SSH tunnel (what \`sync add\` uses)
   zclaude sync approve [machine]  let a machine that asked to join have your profiles; compare the
                                   code it shows with the one here
   zclaude sync deny <machine>     refuse a machine's request
   zclaude sync status [--json]    on or off, as which Google account, and the last round
   zclaude sync now                one round now; a background service runs one every 30 seconds
+  zclaude sync add <host> [--no-login]
+                                  join a machine you reach over SSH and sign its Claude accounts
+                                  in, all from here: its Google sign-in opens in this browser
+                                  through an SSH tunnel, its join is approved when its code matches,
+                                  then each account's sign-in opens here as with \`sync login\`
   zclaude sync login <machine> [account...] [--replace]
                                   sign another machine's Claude accounts in from this browser: each
                                   account's sign-in opens here, and its login reaches that machine

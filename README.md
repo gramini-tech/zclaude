@@ -529,10 +529,12 @@ same as you change any of it on any of them.
 
 ```sh
 zclaude sync on [--no-browser]   # sign in with Google; the first machine sets a recovery passphrase
+                                 # (--callback-port <p> listens on p, for an SSH tunnel: what `sync add` uses)
 zclaude sync approve [machine]   # on a machine already syncing: let one that asked to join in
 zclaude sync deny <machine>      # refuse a request
 zclaude sync status [--json]
 zclaude sync now                 # one round now
+zclaude sync add mini            # join a machine you reach over SSH, and sign its accounts in, from here
 zclaude sync login mini          # sign the mini's Claude accounts in from this browser
 zclaude sync token work          # a Claude account's one-year token, for a machine nobody signs in for
 zclaude sync off                 # stop on this machine; --forget also removes its journal, --erase the whole vault
@@ -568,6 +570,20 @@ item, the change with the newest stamp, so all of them arrive at the same state 
 deletion spreads the same way. A background service (`com.zclaude.sync` on macOS,
 `zclaude-sync.service` on Linux) checks Drive's change feed every 30 seconds, and a change you make
 here goes out on the next check.
+
+**A machine you reach over SSH.** `zclaude sync add mini` does all of it from here: it runs
+`zclaude sync on` on the mini over SSH with a tunnel for the sign-in's callback, so Google's page
+opens in the browser here and its return reaches the mini (nothing to paste); it reads the mini's
+join code over that SSH session and approves the request only if the vault holds the same code;
+then it signs the mini's Claude accounts in as `sync login` does.
+
+On a Mac, sync's secrets (the Google sign-in, the vault key, the device key) stay in the Keychain,
+which a process in an SSH session cannot reach. A command run over SSH asks the keys agent instead:
+`com.zclaude.keys`, a LaunchAgent in the logged-in desktop session, started on demand through
+launchd and gone after a minute idle, that answers over a socket only your user can open
+(`~/.zclaude/sync/keys.sock`). The secrets never leave the Keychain for it, the way ssh-agent keeps
+keys. Over SSH this needs someone logged in at the Mac's desktop, where the Keychain is open. On
+Linux the secrets are in a 0600 file and SSH needs nothing.
 
 **Claude accounts.** A normal Claude login's refresh token is single-use and rotates, so a login
 copied to a second machine signs both out; logins themselves never sync. Instead, sign a machine's
@@ -898,6 +914,7 @@ and the shims `~/.zclaude/bin`.
 | `ZCLAUDE_HOME`                                                                                                                                       | config directory (default `~/.zclaude`)                                                                                    |
 | `ZCLAUDE_CLAUDE_BIN`                                                                                                                                 | path to `claude`                                                                                                           |
 | `ZCLAUDE_EXEC_DEPTH`                                                                                                                                 | set on a claude zclaude starts; a chain deeper than eight is refused as a shim calling itself                              |
+| `ZCLAUDE_KEYS_AGENT`                                                                                                                                 | set by zclaude in the keys agent's own process, so it reads the Keychain itself and never asks itself                      |
 | `ZCLAUDE_BIN`                                                                                                                                        | the command a renewal scheduler runs, when it should not be this installation                                              |
 | `ZCLAUDE_INSTALL_KIND`                                                                                                                               | force how `self update` and `self uninstall` work: `installer`, `npm` or `checkout`                                        |
 | `ZCLAUDE_NO_KEYCHAIN=1`                                                                                                                              | use the file store even on macOS                                                                                           |

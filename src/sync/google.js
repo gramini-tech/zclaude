@@ -139,7 +139,7 @@ h1{font-size:1.5em;margin:0 0 .5em}ul{padding-left:1.2em}.quiet{opacity:.6;font-
 }
 
 /** A one-time listener for Google's redirect: resolves with the query of the first request carrying code or error. */
-function listenOnce({ timeoutMs, returnTo = "the terminal" }) {
+function listenOnce({ timeoutMs, returnTo = "the terminal", port = 0 }) {
   return new Promise((resolve, reject) => {
     const answer = deferred();
     const done = answer.promise;
@@ -158,10 +158,10 @@ function listenOnce({ timeoutMs, returnTo = "the terminal" }) {
     const timer = setTimeout(() => settle.reject(new Error("the browser did not come back in time")), timeoutMs);
     timer.unref?.();
     server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+    server.listen(port, "127.0.0.1", () => {
+      const bound = /** @type {import("node:net").AddressInfo} */ (server.address()).port;
       resolve({
-        redirectUri: `http://127.0.0.1:${port}`,
+        redirectUri: `http://127.0.0.1:${bound}`,
         result: done.finally(() => {
           clearTimeout(timer);
           server.close();
@@ -181,8 +181,10 @@ function listenOnce({ timeoutMs, returnTo = "the terminal" }) {
  * machine reached over SSH, whose loopback the browser (on another machine)
  * cannot reach. Google redirects there with the code in the query; whichever
  * arrives first, the listener or the paste, is used.
- * @param {{env?: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, openUrl: (url: string) => unknown, onUrl?: (url: string) => void, timeoutMs?: number, paste?: ((signal: AbortSignal) => Promise<string>) | null, returnTo?: string}} options
- *   returnTo: where the person finishes, named on the page the browser lands on
+ * @param {{env?: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, openUrl: (url: string) => unknown, onUrl?: (url: string) => void, timeoutMs?: number, paste?: ((signal: AbortSignal) => Promise<string>) | null, returnTo?: string, port?: number}} options
+ *   returnTo: where the person finishes, named on the page the browser lands on; port: the
+ *   callback's port, fixed so an SSH tunnel (`zclaude sync add`) can carry the browser's return
+ *   from the machine it runs on to this one (0: any free port)
  */
 export async function signIn({
   env = process.env,
@@ -192,12 +194,13 @@ export async function signIn({
   timeoutMs = SIGN_IN_TIMEOUT_MS,
   paste = null,
   returnTo = "the terminal",
+  port = 0,
 }) {
   const client = await loadClient({ env, fetchImpl });
   const verifier = base64url(randomBytes(32));
   const challenge = base64url(createHash("sha256").update(verifier).digest());
   const state = base64url(randomBytes(16));
-  const { redirectUri, result, answer } = await listenOnce({ timeoutMs, returnTo });
+  const { redirectUri, result, answer } = await listenOnce({ timeoutMs, returnTo, port });
   const url = new URL(client.auth_uri);
   const params = Object.entries({
     client_id: client.client_id,
