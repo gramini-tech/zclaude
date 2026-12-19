@@ -69,8 +69,9 @@ function askPassphrase(message, signal = null) {
 
 /** A new passphrase, typed twice. */
 async function newPassphrase() {
+  info(`One step left: choose a recovery passphrase (at least ${MIN_PASSPHRASE} characters).`);
   info(
-    `This is the first machine in your vault. Choose a recovery passphrase: at least ${MIN_PASSPHRASE} characters. You will not need it day to day: your other machines join when one already syncing approves them. It is the way back in if none is left. It is never stored or sent anywhere and nobody can reset it; keep it in your password manager.`,
+    "  Other machines join when one that syncs approves them; this is the way in when none can. It is never stored or sent, and nobody can reset it: keep it in your password manager.",
   );
   for (;;) {
     const first = await askPassphrase("Sync passphrase");
@@ -103,16 +104,106 @@ async function unlockWithPassphrase(keyring, signal) {
 const cyan = (text) => paint(text, "cyan", process.stderr);
 
 /**
+ * The editor's side of `sync on` (`zclaude api sync-on`): each step goes out
+ * on stdout as one JSON line, and what only the person can give (the recovery
+ * passphrase) comes back on stdin, one line each. The editor asks for it in
+ * its own masked input box, so nothing depends on finding a terminal; the
+ * passphrase still never leaves this machine's two processes.
+ */
+export function editorChannel(input = process.stdin, output = process.stdout) {
+  const lines = [];
+  const waiting = [];
+  let buffer = "";
+  let ended = false;
+  input.setEncoding("utf8");
+  input.on("data", (chunk) => {
+    buffer += chunk;
+    for (let at = buffer.indexOf("\n"); at !== -1; at = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, at).replace(/\r$/u, "");
+      buffer = buffer.slice(at + 1);
+      const resolve = waiting.shift();
+      if (resolve) resolve(line);
+      else lines.push(line);
+    }
+  });
+  input.on("end", () => {
+    ended = true;
+    for (const resolve of waiting.splice(0)) resolve(null);
+  });
+  return {
+    say: (event) => output.write(`${JSON.stringify(event)}\n`),
+    /** The next line, or null when the editor closed the channel or `signal` aborted. */
+    next: (signal = null) => {
+      if (lines.length > 0) return Promise.resolve(lines.shift() ?? null);
+      if (ended || signal?.aborted) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        waiting.push(resolve);
+        signal?.addEventListener(
+          "abort",
+          () => {
+            const index = waiting.indexOf(resolve);
+            if (index !== -1) waiting.splice(index, 1);
+            resolve(null);
+          },
+          { once: true },
+        );
+      });
+    },
+    close: () => input.pause(),
+  };
+}
+
+/** The editor's new passphrase: asked for, and asked again while it is too short. */
+async function editorNewPassphrase(editor) {
+  editor.say({ event: "passphrase", kind: "new", min: MIN_PASSPHRASE });
+  for (;;) {
+    const given = await editor.next();
+    if (given === null) throw new InterruptedError("Cancelled.");
+    if (given.length >= MIN_PASSPHRASE) return given;
+    editor.say({
+      event: "passphrase",
+      kind: "new",
+      min: MIN_PASSPHRASE,
+      error: `at least ${MIN_PASSPHRASE} characters`,
+    });
+  }
+}
+
+/** The editor's recovery passphrase while joining: only if the person chooses it over waiting for the approval. */
+async function editorRecoveryPassphrase(editor, keyring, signal) {
+  for (let attempt = 1; ; attempt += 1) {
+    const given = await editor.next(signal);
+    if (given === null) return null;
+    try {
+      return await unlockKeyring(keyring, given);
+    } catch (error) {
+      if (!(error instanceof BadPassphrase) || attempt >= PASSPHRASE_TRIES) throw error;
+      editor.say({ event: "passphrase", kind: "recovery", error: error.message, left: PASSPHRASE_TRIES - attempt });
+    }
+  }
+}
+
+/**
  * Sign in with Google, in this machine's browser or, over SSH, by pasting the
  * address the browser lands on. Returns Google's tokens.
  */
-function signInToGoogle({ env, options }, signInImpl) {
+function signInToGoogle({ env, options }, signInImpl, editor = null) {
   info(
     "Gramini runs no server for sync. Your profiles are encrypted here and kept in a private zclaude folder in your own Google Drive: https://gramini.com/privacy/zclaude",
   );
   // Over SSH the browser runs on another machine and cannot reach this one's
   // loopback, so the address it lands on is pasted back instead.
   const remote = Boolean(options.noBrowser || options.paste);
+  // The editor opens the page itself (vscode.env.openExternal), which works in
+  // remote windows too.
+  if (editor)
+    return signInImpl({
+      env,
+      openUrl: () => {},
+      onUrl: (url) => editor.say({ event: "open", url }),
+      paste: null,
+      returnTo: "VS Code",
+    });
   if (!remote) info("Opening Google sign-in in your browser…");
   return signInImpl({
     env,
@@ -131,14 +222,27 @@ function whereToOpen(url, remote) {
     : `If no browser opened, visit: ${cyan(url)}`;
 }
 
-async function cmdOn({ env, options }, { interactive, service, signIn: signInImpl, round, obtainKey, driveOf }) {
-  if (!interactive)
+async function cmdOn(
+  { env, options },
+  { interactive, service, signIn: signInImpl, round, obtainKey, driveOf, editor: givenEditor = null },
+) {
+  const editor = options.editor ? (givenEditor ?? editorChannel()) : null;
+  if (!interactive && !editor)
     throw usageError(
       "`zclaude sync on` signs in through your browser and may ask for the recovery passphrase, so it needs a terminal.",
     );
-  const signed = await signInToGoogle({ env, options }, signInImpl);
+  try {
+    return await turnOn({ env, options, editor }, { service, signInImpl, round, obtainKey, driveOf });
+  } finally {
+    editor?.close();
+  }
+}
+
+async function turnOn({ env, options, editor }, { service, signInImpl, round, obtainKey, driveOf }) {
+  const signed = await signInToGoogle({ env, options }, signInImpl, editor);
   await writeSecret("google", JSON.stringify({ refreshToken: signed.refreshToken, email: signed.email }), { env });
   success(`Signed in to Google as ${signed.email ?? "your account"}.`);
+  editor?.say({ event: "signed-in", email: signed.email ?? null });
 
   const drive = driveOf(signed.refreshToken, env);
   const state = await readSyncState(env);
@@ -155,9 +259,12 @@ async function cmdOn({ env, options }, { interactive, service, signIn: signInImp
       stored,
       me,
       device,
-      askNewPassphrase: newPassphrase,
-      askRecoveryPassphrase: unlockWithPassphrase,
+      askNewPassphrase: editor ? () => editorNewPassphrase(editor) : newPassphrase,
+      askRecoveryPassphrase: editor
+        ? (keyring, signal) => editorRecoveryPassphrase(editor, keyring, signal)
+        : unlockWithPassphrase,
       onJoin: ({ code, askPassphrase: phrase }) => {
+        editor?.say({ event: "join", code, label: me.label, passphrase: Boolean(phrase) });
         info(`This machine asks to join your vault as "${me.label}".`);
         info(
           `Approve it on a machine already syncing: VS Code's zclaude item asks, or run \`zclaude sync approve\` there. Its screen will show the code ${cyan(code)}; approve only if it matches.`,
@@ -206,6 +313,7 @@ async function cmdOn({ env, options }, { interactive, service, signIn: signInImp
   }
   reportRound(result);
   reportTokenGaps((await readSyncState(env)).tokens);
+  editor?.say({ event: "done", how: opened.how, email: signed.email ?? null, service: installed.installed });
   return EXIT.OK;
 }
 
@@ -520,7 +628,7 @@ async function cmdDeny({ env, args }, { connect: connectImpl }) {
 
 /**
  * @param {{options: object, env: NodeJS.ProcessEnv}} context
- * @param {{interactive: boolean, service?: object, connect?: Function, signIn?: Function, round?: Function, obtainKey?: Function, driveOf?: Function}} deps
+ * @param {{interactive: boolean, service?: object, connect?: Function, signIn?: Function, round?: Function, obtainKey?: Function, driveOf?: Function, editor?: object | null}} deps
  *   the defaults are the real ones; a test passes its own
  */
 export function cmdSyncGroup(context, deps) {
@@ -537,6 +645,7 @@ export function cmdSyncGroup(context, deps) {
       signIn: deps.signIn ?? signIn,
       obtainKey: deps.obtainKey ?? obtainVaultKey,
       driveOf: deps.driveOf ?? ((refreshToken, env) => createDrive(createAuth(refreshToken, { env }))),
+      editor: deps.editor ?? null,
     },
   );
 }

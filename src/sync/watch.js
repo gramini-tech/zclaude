@@ -389,11 +389,13 @@ export function startSyncWatch({
   const schedule = () => {
     const delay = WAKE_MS[ctx.state]({ everyMs, now, retryAt: ctx.retryAt });
     if (stopped || delay === null) return;
+    // Not unref'd: in the sync service this timer is the only thing alive, and
+    // an unref'd one let Node end the process after every round (exit 13,
+    // "unsettled top-level await"), which launchd then restarted in a loop.
     timer = setTimer(() => {
       timer = null;
       wake();
     }, delay);
-    timer.unref?.();
   };
   const wake = async () => {
     const record = await readSyncState(env).catch(() => null);

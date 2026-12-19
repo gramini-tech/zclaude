@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.2
+
+### Setting up sync from VS Code asks for the passphrase in VS Code
+
+"Set up with Google" no longer opens a terminal. zclaude runs as `api sync-on` and says each step;
+the editor opens Google's page in the browser, asks for the recovery passphrase in its own masked
+input box (twice, with the length checked as you type), shows a joining machine's code with the
+passphrase as the other way in, and says sync is on only once the vault is open. The browser page
+after signing in says one step is left and where (VS Code or the terminal), not that it is done, and
+the terminal's passphrase prompt is two short lines.
+
+### Fixes
+
+- The sync service exited after every round (exit 13, "unsettled top-level await") because its only
+  timer was unref'd, and launchd restarted it in a loop; it now stays up between rounds.
+
 ## 0.5.1
 
 ### A calmer hover, a menu in sections, and status views in the CLI

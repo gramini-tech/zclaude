@@ -32,6 +32,11 @@ function stubVscode() {
     accept: false,
     picks: [],
     settings: { workspace: {}, global: {}, writes: [] },
+    // What the person types into input boxes, in order; each box records its options.
+    inputs: [],
+    inputBoxes: [],
+    opened: [],
+    progress: [],
   };
   const disposable = () => ({ dispose() {} });
   const statusBar = { text: "", tooltip: null, command: null, shown: false, show() {}, hide() {}, dispose() {} };
@@ -52,6 +57,14 @@ function stubVscode() {
       }
     },
     ConfigurationTarget: { Global: 1, Workspace: 2 },
+    ProgressLocation: { Notification: 15 },
+    Uri: { parse: (value) => ({ toString: () => value }) },
+    env: {
+      openExternal: async (uri) => {
+        recorded.opened.push(uri.toString());
+        return true;
+      },
+    },
     workspace: {
       workspaceFolders: [{ name: "project", uri: { fsPath: FOLDER } }],
       onDidChangeConfiguration: () => disposable(),
@@ -106,6 +119,19 @@ function stubVscode() {
       showErrorMessage: async (text) => {
         recorded.messages.push(text);
       },
+      showInputBox: async (options) => {
+        recorded.inputBoxes.push(options);
+        return recorded.inputs.shift();
+      },
+      withProgress: async (options, task) =>
+        task(
+          {
+            report: (value) => {
+              recorded.progress.push(value.message);
+            },
+          },
+          { isCancellationRequested: false, onCancellationRequested: () => disposable() },
+        ),
       showQuickPick: async (choices, options) => {
         recorded.picks.push({ choices, options });
         const { answer } = recorded;
@@ -148,6 +174,21 @@ function loadExtension(answers) {
     run: async (binary, args) => {
       ran.push(args);
       return answers.run?.(args) ?? { ok: true, code: 0, stdout: "", stderr: "" };
+    },
+    // `answers.converse(onEvent, sent)` plays zclaude's side of a conversation (`api sync-on`).
+    converse: (binary, args, { onEvent }) => {
+      ran.push(args);
+      const sent = [];
+      const ended = (async () => answers.converse?.(onEvent, sent) ?? { code: 0, stderr: "" })();
+      return {
+        send: (line) => {
+          sent.push(line);
+        },
+        stop: () => {
+          sent.push("<stopped>");
+        },
+        ended,
+      };
     },
     runJson: async (binary, args) => {
       asked.push(args);
@@ -1046,6 +1087,56 @@ describe("the status bar item is never missing", () => {
     await settled();
     assert.equal(loaded.vscode.window.statusBar.shown, true);
     assert.match(barText(loaded), /warning/u);
+  });
+});
+
+describe("setting up sync from the editor", () => {
+  /** zclaude's side of `api sync-on` on a first machine: sign in, ask the passphrase, finish. */
+  const firstMachine = async (onEvent, sent) => {
+    onEvent({ event: "open", url: "https://accounts.example/consent" });
+    onEvent({ event: "signed-in", email: "me@example.com" });
+    onEvent({ event: "passphrase", kind: "new", min: 12 });
+    for (let tries = 0; tries < 100 && sent.length === 0; tries += 1) await settle();
+    if (sent[0] !== "<stopped>") onEvent({ event: "done", how: "created", email: "me@example.com", service: true });
+    return { code: sent[0] === "<stopped>" ? 130 : 0, stderr: "" };
+  };
+
+  it("runs `api sync-on`, opens Google in the browser, asks the passphrase twice in masked boxes, and says done", async () => {
+    const loaded = activated({ converse: firstMachine });
+    await settled();
+    loaded.recorded.inputs.push("a long recovery passphrase", "a long recovery passphrase");
+    await loaded.recorded.commands.get("zclaude.syncOn")();
+    assert.ok(loaded.ran.some((args) => args.join(" ") === "api sync-on"));
+    assert.deepEqual(loaded.recorded.opened, ["https://accounts.example/consent"]);
+    assert.equal(loaded.recorded.inputBoxes.length, 2);
+    assert.ok(loaded.recorded.inputBoxes.every((box) => box.password === true && box.ignoreFocusOut === true));
+    assert.equal(loaded.recorded.terminals.length, 0, "no terminal");
+    assert.ok(
+      loaded.recorded.messages.some((text) => /^Sync is on as me@example\.com: your vault is created/u.test(text)),
+    );
+  });
+
+  it("refuses a short passphrase in the box itself, and a second entry that does not match asks again", async () => {
+    const loaded = activated({ converse: firstMachine });
+    await settled();
+    loaded.recorded.inputs.push(
+      "a long recovery passphrase",
+      "something else entirely",
+      "a long recovery passphrase",
+      "a long recovery passphrase",
+    );
+    await loaded.recorded.commands.get("zclaude.syncOn")();
+    const [first] = loaded.recorded.inputBoxes;
+    assert.match(first.validateInput("short"), /At least 12 characters \(5 so far\)/u);
+    assert.equal(first.validateInput("a long recovery passphrase"), null);
+    assert.equal(loaded.recorded.inputBoxes.length, 4, "the mismatch asked for both again");
+  });
+
+  it("backing out of the passphrase stops zclaude and claims nothing", async () => {
+    const loaded = activated({ converse: firstMachine });
+    await settled();
+    await loaded.recorded.commands.get("zclaude.syncOn")();
+    assert.ok(loaded.recorded.messages.every((text) => !/Sync is on/u.test(text)));
   });
 });
 

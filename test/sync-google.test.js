@@ -11,12 +11,13 @@ import { after, afterEach, before, describe, it } from "node:test";
 
 import {
   CLIENT_CONFIG_URL,
-  SCOPES,
-  SignedOut,
   createAuth,
   createDrive,
+  landingPage,
   loadClient,
   pastedQuery,
+  SCOPES,
+  SignedOut,
   signIn,
 } from "../src/sync/google.js";
 import { clientCachePath } from "../src/sync/paths.js";
@@ -523,5 +524,18 @@ describe("createDrive", () => {
     } finally {
       google.behaviour.status.list = undefined;
     }
+  });
+});
+
+describe("the page the browser lands on", () => {
+  // Signing in is not the end of `sync on`; the page must never read as done.
+  it("says one step is left and names where it is, the editor or the terminal", () => {
+    const editor = landingPage(true, "VS Code");
+    assert.match(editor, /Almost done/u);
+    assert.match(editor, /Go back to <b>VS Code<\/b>/u);
+    assert.match(editor, /recovery passphrase/u);
+    assert.doesNotMatch(editor, /<h1>[^<]*signed in/iu, "the heading is not the sign-in, which is not the end");
+    assert.match(landingPage(true, "the terminal"), /Go back to <b>the terminal<\/b>/u);
+    assert.match(landingPage(false, "VS Code"), /Sign-in was not completed/u);
   });
 });

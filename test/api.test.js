@@ -71,6 +71,7 @@ describe("zclaude api: each verb is one human command", () => {
     { argv: ["sync-approve", "air"], name: "sync", args: ["approve", "air"], extra: { yes: true } },
     { argv: ["sync-deny", "air"], name: "sync", args: ["deny", "air"], extra: {} },
     { argv: ["remove", "work"], name: "account", args: ["remove", "work"], extra: { yes: true } },
+    { argv: ["sync-on"], name: "sync", args: ["on"], extra: { editor: true } },
     { argv: ["off"], name: "off", args: [], extra: {} },
     { argv: ["on"], name: "on", args: [], extra: {} },
   ];
@@ -223,7 +224,7 @@ function topLevel(inner) {
  */
 function extensionArgvs(source) {
   const found = [];
-  const call = /\b(?:(?:runJson|run)\(binary,\s*(?=\[)|(?<!function )change\()\s*(\[|[A-Za-z_]\w*)/gu;
+  const call = /\b(?:(?:runJson|run|converse)\(binary,\s*(?=\[)|(?<!function )change\()\s*(\[|[A-Za-z_]\w*)/gu;
   for (const match of source.matchAll(call)) {
     const first = match[1];
     let open = match.index + match[0].length - 1;
@@ -266,7 +267,7 @@ describe("the extension sends only argv the CLI's api accepts", () => {
   it("finds no other way the extension spawns zclaude", () => {
     // Every runJson/run call passes an array literal, except change's own
     // forwarding of the array its callers built.
-    const spawns = [...EXTENSION.matchAll(/\b(?:runJson|run)\(binary,\s*(\[|args\))/gu)];
+    const spawns = [...EXTENSION.matchAll(/\b(?:runJson|run|converse)\(binary,\s*(\[|args\))/gu)];
     const literal = spawns.filter((m) => m[1] === "[").length;
     const forwarded = spawns.length - literal;
     assert.equal(forwarded, 1, "only change() forwards a variable");
@@ -283,7 +284,7 @@ describe("the extension sends only argv the CLI's api accepts", () => {
   });
 
   it("the commands run in a terminal for the person stay human commands, never api", () => {
-    for (const args of ['["account", "login", name]', '["account", "add"]', '["self", "update"]', '["sync", "on"]']) {
+    for (const args of ['["account", "login", name]', '["account", "add"]', '["self", "update"]']) {
       assert.ok(EXTENSION.includes(args), `${args} is still what the person's terminal runs`);
     }
   });

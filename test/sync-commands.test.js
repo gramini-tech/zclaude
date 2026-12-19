@@ -8,7 +8,9 @@ import { syncBuiltinESMExports } from "node:module";
 import fsPromises, { stat, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { cmdSyncGroup } from "../src/sync-commands.js";
+import { PassThrough, Writable } from "node:stream";
+
+import { cmdSyncGroup, editorChannel } from "../src/sync-commands.js";
 import { EXIT } from "../src/errors.js";
 import { createDeviceKey, createKeyring, encodeKey } from "../src/sync/crypto.js";
 import { grantName, requestJoin, requestName } from "../src/sync/devices.js";
@@ -300,6 +302,128 @@ describe("sync on", () => {
     await on({ service: { install } });
     assert.equal(installs, 2);
     assert.notEqual((await readSyncState(env)).session, first);
+  });
+
+  // The editor's `api sync-on`: no terminal, each step out as a JSON line, the passphrase in on stdin.
+  describe("from the editor", () => {
+    /** An editor channel over in-memory streams: lines the "editor" types, and the events it was told. */
+    function editorSide() {
+      const input = new PassThrough();
+      const told = [];
+      const output = new Writable({
+        write(chunk, _encoding, done) {
+          for (const line of String(chunk).split("\n")) if (line) told.push(JSON.parse(line));
+          done();
+        },
+      });
+      return { channel: editorChannel(input, output), type: (line) => input.write(`${line}\n`), told };
+    }
+
+    it("on the first machine says each step, takes the passphrase from the editor, and says done only after the vault exists", async () => {
+      const editor = editorSide();
+      let asked = null;
+      const obtainKey = async (_drive, { askNewPassphrase }) => {
+        asked = await askNewPassphrase();
+        return { vaultKey: Buffer.alloc(32, 7), how: "created", existed: false };
+      };
+      const signInWithUrl = async ({ onUrl, returnTo }) => {
+        onUrl("https://accounts.example/consent");
+        assert.equal(returnTo, "VS Code", "the browser page sends the person back to the editor");
+        return signedIn;
+      };
+      const pending = sync(
+        ["on"],
+        { editor: true },
+        {
+          interactive: false,
+          signIn: signInWithUrl,
+          driveOf: () => drive,
+          obtainKey,
+          editor: editor.channel,
+        },
+      );
+      // The editor answers the passphrase step when it is asked; a short one is refused first.
+      const answer = async () => {
+        const tick = () =>
+          new Promise((resolve) => {
+            setImmediate(resolve);
+          });
+        for (let tries = 0; tries < 200 && editor.told.every((one) => one.event !== "passphrase"); tries += 1)
+          await tick();
+        editor.type("short");
+        editor.type("a long recovery passphrase");
+      };
+      await Promise.all([pending, answer()]);
+      assert.equal(asked, "a long recovery passphrase");
+      const steps = editor.told.map((one) => one.event);
+      assert.deepEqual(steps, ["open", "signed-in", "passphrase", "passphrase", "done"]);
+      assert.equal(editor.told[3].error, "at least 12 characters");
+      assert.deepEqual(editor.told.at(-1), { event: "done", how: "created", email: "me@example.com", service: true });
+    });
+
+    it("joining says the code; a recovery passphrase typed in the editor opens the vault, a wrong one is said and asked again", async () => {
+      const editor = editorSide();
+      const made = await createKeyring("a long recovery passphrase");
+      let opened = null;
+      const obtainKey = async (_drive, { onJoin, askRecoveryPassphrase }) => {
+        await onJoin({ code: "123456", askPassphrase: true });
+        const typed = askRecoveryPassphrase(made.keyring, new AbortController().signal);
+        editor.type("not the passphrase at all");
+        editor.type("a long recovery passphrase");
+        opened = await typed;
+        return { vaultKey: opened, how: "recovered", existed: true };
+      };
+      await sync(
+        ["on"],
+        { editor: true },
+        {
+          interactive: false,
+          signIn: async () => signedIn,
+          driveOf: () => drive,
+          obtainKey,
+          editor: editor.channel,
+        },
+      );
+      assert.deepEqual(opened, made.vaultKey);
+      const join = editor.told.find((one) => one.event === "join");
+      assert.deepEqual([join.code, join.passphrase], ["123456", true]);
+      const wrong = editor.told.find((one) => one.event === "passphrase" && one.kind === "recovery");
+      assert.ok(wrong?.error, "the wrong passphrase is said");
+      assert.equal(wrong.left, 2);
+      assert.equal(editor.told.at(-1).event, "done");
+    });
+
+    it("waiting for the approval, an abort ends the passphrase wait without a passphrase", async () => {
+      const editor = editorSide();
+      const made = await createKeyring("a long recovery passphrase");
+      let result = "unset";
+      const obtainKey = async (_drive, { askRecoveryPassphrase }) => {
+        const stop = new AbortController();
+        const typed = askRecoveryPassphrase(made.keyring, stop.signal);
+        stop.abort();
+        result = await typed;
+        return { vaultKey: made.vaultKey, how: "approved", existed: true };
+      };
+      await sync(
+        ["on"],
+        { editor: true },
+        {
+          interactive: false,
+          signIn: async () => signedIn,
+          driveOf: () => drive,
+          obtainKey,
+          editor: editor.channel,
+        },
+      );
+      assert.equal(result, null, "the approval won; no passphrase was needed");
+    });
+
+    it("a closed channel cancels the first machine's passphrase instead of hanging", async () => {
+      const input = new PassThrough();
+      const channel = editorChannel(input, new Writable({ write: (_c, _e, done) => done() }));
+      input.end();
+      assert.equal(await channel.next(), null);
+    });
   });
 
   it("is refused without a terminal, before anything is signed in", async () => {

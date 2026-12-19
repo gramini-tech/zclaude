@@ -12,7 +12,7 @@
 
 const vscode = require("vscode");
 
-const { findBinary, run, runJson, version } = require("./cli.js");
+const { converse, findBinary, run, runJson, version } = require("./cli.js");
 const {
   ACTIONS,
   CLAUDE_CODE_EXTENSION,
@@ -360,13 +360,125 @@ async function readSync() {
   return data && typeof data === "object" ? data : null;
 }
 
+/** "123456" as "123 456", as both screens show it. */
+const spaced = (code) => `${String(code).slice(0, 3)} ${String(code).slice(3)}`;
+
 /**
- * Sign in with Google for sync. It opens a browser and, on the first machine,
- * asks for a recovery passphrase, which is typed in a terminal and never
- * handled here, so the editor opens one with the command typed.
+ * A new recovery passphrase, in VS Code's own masked input box, typed twice.
+ * Undefined when the person backs out.
  */
-function syncOn() {
-  zclaudeTerminal("zclaude: set up sync", ["sync", "on"]);
+async function askNewPassphrase({ min }) {
+  for (;;) {
+    const first = await vscode.window.showInputBox({
+      title: "Set up sync: choose a recovery passphrase",
+      prompt: `At least ${min} characters. Other machines join when one that syncs approves them; this opens the vault when none can. It is never stored or sent, and nobody can reset it: keep it in your password manager.`,
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: (value) => (value.length >= min ? null : `At least ${min} characters (${value.length} so far).`),
+    });
+    if (first === undefined) return first;
+    const again = await vscode.window.showInputBox({
+      title: "Set up sync: the same passphrase again",
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: (value) => (value !== first && value.length >= first.length ? "Not the same passphrase." : null),
+    });
+    if (again === undefined) return again;
+    if (again === first) return first;
+  }
+}
+
+/** The recovery passphrase, to join without waiting for an approval. */
+function askRecoveryPassphrase(problem = null) {
+  return vscode.window.showInputBox({
+    title: "Join with the recovery passphrase",
+    prompt: problem ?? "The passphrase set on your first machine.",
+    password: true,
+    ignoreFocusOut: true,
+  });
+}
+
+/**
+ * Set up sync from the editor, with no terminal: zclaude runs as
+ * `api sync-on` and says each step (sync-commands.js editorChannel). The
+ * Google page opens in the browser, the recovery passphrase is asked in VS
+ * Code's own masked input box and handed to zclaude on its stdin, and a
+ * machine that joins shows the code to approve, with the passphrase as the
+ * other way in. Nothing says it is done before the vault is open.
+ */
+async function syncOn() {
+  if (!locate()) return;
+  log("sync: setting up from the editor");
+  /** @type {{how?: string, email?: string | null} | null} */
+  let finished = null;
+  let outcome = { code: 0, stderr: "" };
+  await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: "Setting up sync", cancellable: true },
+    async (progress, token) => {
+      progress.report({ message: "starting…" });
+      const steps = {
+        open: async (event) => {
+          progress.report({ message: "sign in with Google in your browser…" });
+          await vscode.env.openExternal(vscode.Uri.parse(event.url));
+        },
+        "signed-in": (event) =>
+          progress.report({ message: `signed in as ${event.email ?? "you"}; opening your vault…` }),
+        passphrase: async (event) => {
+          if (event.kind === "recovery") {
+            const again = await askRecoveryPassphrase(`${event.error}. ${event.left} tries left.`);
+            if (again !== undefined) talk.send(again);
+            return;
+          }
+          progress.report({ message: "one step left: your recovery passphrase" });
+          const chosen = await askNewPassphrase(event);
+          if (chosen === undefined) talk.stop();
+          else talk.send(chosen);
+        },
+        join: async (event) => {
+          progress.report({ message: `waiting for approval · code ${spaced(event.code)}` });
+          const choice = await vscode.window.showInformationMessage(
+            `"${event.label}" asks to join your synced profiles. Approve it on a machine that already syncs; that screen shows ${spaced(event.code)}.`,
+            ...(event.passphrase ? ["Use recovery passphrase"] : []),
+          );
+          if (choice !== "Use recovery passphrase") return;
+          const given = await askRecoveryPassphrase();
+          if (given !== undefined) talk.send(given);
+        },
+        done: (event) => {
+          finished = event;
+        },
+      };
+      const talk = converse(binary, ["api", "sync-on"], {
+        onEvent: (event) => {
+          const step = steps[event.event];
+          if (step) Promise.resolve(step(event)).catch((error) => log(`sync: ${error.message}`));
+        },
+      });
+      token.onCancellationRequested(() => talk.stop());
+      outcome = await talk.ended;
+    },
+  );
+  if (outcome.stderr) log(outcome.stderr);
+  await refreshStatusBar();
+  if (finished) {
+    const how =
+      {
+        created: "your vault is created",
+        approved: "this machine was approved",
+        recovered: "the passphrase opened the vault",
+        kept: "this machine already had the key",
+      }[finished.how] ?? "done";
+    tell(
+      `Sync is on${finished.email ? ` as ${finished.email}` : ""}: ${how}. Other machines join from their own zclaude.`,
+    );
+  } else if (outcome.code !== 0) {
+    const reason =
+      outcome.stderr
+        .trim()
+        .split("\n")
+        .findLast((line) => line.trim()) ?? `exit ${outcome.code}`;
+    tell(`Sync was not set up: ${reason.replace(/^[✗!·]\s*/u, "")}`, "error");
+  }
 }
 
 /** Join requests already asked about in this window, so each is asked once. */

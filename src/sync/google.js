@@ -114,8 +114,32 @@ function deferred() {
   return { promise, ...settle };
 }
 
+/**
+ * The page the browser lands on. Signing in is not the end of `sync on`: the
+ * first machine still chooses its recovery passphrase and any other is still
+ * approved, both back where the command runs, so the page says one step is
+ * left and where, never that it is done.
+ * @param {boolean} ok
+ * @param {string} returnTo "VS Code" or "the terminal"
+ */
+export function landingPage(ok, returnTo) {
+  const where = returnTo.replaceAll(/[<>&"]/gu, "");
+  const body = ok
+    ? `<h1>Almost done</h1><p>zclaude is signed in to Google. Go back to <b>${where}</b> to finish setting up sync:</p>
+<ul><li>on your first machine, choose a recovery passphrase there;</li><li>on any other, approve it from a machine that already syncs.</li></ul>
+<p class="quiet">You can close this tab.</p>`
+    : `<h1>Sign-in was not completed</h1><p>Go back to <b>${where}</b> for what to do next.</p>`;
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>zclaude</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,-apple-system,sans-serif;background:Canvas;color:CanvasText}
+main{max-width:34em;padding:2em 2.25em;border:1px solid color-mix(in srgb,CanvasText 15%,transparent);border-radius:12px;box-shadow:0 8px 30px rgb(0 0 0/.12)}
+h1{font-size:1.5em;margin:0 0 .5em}ul{padding-left:1.2em}.quiet{opacity:.6;font-size:.9em;margin-bottom:0}
+</style><main>${body}</main>`;
+}
+
 /** A one-time listener for Google's redirect: resolves with the query of the first request carrying code or error. */
-function listenOnce({ timeoutMs }) {
+function listenOnce({ timeoutMs, returnTo = "the terminal" }) {
   return new Promise((resolve, reject) => {
     const answer = deferred();
     const done = answer.promise;
@@ -128,13 +152,7 @@ function listenOnce({ timeoutMs }) {
       }
       const ok = url.searchParams.has("code");
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(
-        `<!doctype html><meta charset="utf-8"><title>zclaude</title><body style="font:16px system-ui;margin:4em">${
-          ok
-            ? "<h2>zclaude is signed in to Google.</h2><p>You can close this tab and go back to the terminal.</p>"
-            : "<h2>Sign-in was not completed.</h2><p>Go back to the terminal for what to do next.</p>"
-        }</body>`,
-      );
+      res.end(landingPage(ok, returnTo));
       settle.resolve(url.searchParams);
     });
     const timer = setTimeout(() => settle.reject(new Error("the browser did not come back in time")), timeoutMs);
@@ -163,7 +181,8 @@ function listenOnce({ timeoutMs }) {
  * machine reached over SSH, whose loopback the browser (on another machine)
  * cannot reach. Google redirects there with the code in the query; whichever
  * arrives first, the listener or the paste, is used.
- * @param {{env?: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, openUrl: (url: string) => unknown, onUrl?: (url: string) => void, timeoutMs?: number, paste?: ((signal: AbortSignal) => Promise<string>) | null}} options
+ * @param {{env?: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, openUrl: (url: string) => unknown, onUrl?: (url: string) => void, timeoutMs?: number, paste?: ((signal: AbortSignal) => Promise<string>) | null, returnTo?: string}} options
+ *   returnTo: where the person finishes, named on the page the browser lands on
  */
 export async function signIn({
   env = process.env,
@@ -172,12 +191,13 @@ export async function signIn({
   onUrl,
   timeoutMs = SIGN_IN_TIMEOUT_MS,
   paste = null,
+  returnTo = "the terminal",
 }) {
   const client = await loadClient({ env, fetchImpl });
   const verifier = base64url(randomBytes(32));
   const challenge = base64url(createHash("sha256").update(verifier).digest());
   const state = base64url(randomBytes(16));
-  const { redirectUri, result, answer } = await listenOnce({ timeoutMs });
+  const { redirectUri, result, answer } = await listenOnce({ timeoutMs, returnTo });
   const url = new URL(client.auth_uri);
   const params = Object.entries({
     client_id: client.client_id,

@@ -3,6 +3,7 @@
 // table, what the impossible ones do, and what it costs to run.
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -395,6 +396,22 @@ describe("what the machine does", () => {
 describe("startSyncWatch", () => {
   let r;
   afterEach(async () => r?.cleanup());
+
+  // The watch is the sync service's whole process: its timer must keep Node
+  // running. An unref'd one let every round end the process (exit 13), which
+  // launchd restarted in a loop (19 Dec 2026).
+  it("keeps its own process alive between rounds, with a real timer", async () => {
+    r = await rig();
+    const watch = new URL("../src/sync/watch.js", import.meta.url).href;
+    const script = `const { startSyncWatch } = await import(${JSON.stringify(watch)});
+const round = async () => ({ applied: [], pushed: [], conflicts: [], tokens: { missing: [], expiring: [] } });
+startSyncWatch({ env: ${JSON.stringify(r.env)}, connectImpl: async () => ({ drive: {} }), round });`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore" });
+    const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
+    const outcome = await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve("alive"), 1500))]);
+    child.kill();
+    assert.equal(outcome, "alive", `the watch process ended by itself (exit ${outcome})`);
+  });
 
   /** The watch with its timer in the test's hands. */
   function watched() {
