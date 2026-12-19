@@ -59,7 +59,7 @@ function callbackPage(ok, what) {
   const text = ok
     ? `<h1>Signed in</h1><p>${what}</p><p class="quiet">You can close this tab.</p>`
     : `<h1>Not signed in</h1><p>${what}</p>`;
-  return `<!doctype html><meta charset="utf-8"><title>zclaude</title><style>
+  return `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>zclaude</title><style>
 :root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:Canvas;color:CanvasText}
 main{max-width:32em;padding:2em 2.25em;border:1px solid color-mix(in srgb,CanvasText 15%,transparent);border-radius:12px;box-shadow:0 8px 30px rgb(0 0 0/.12)}
 h1{font-size:1.4em;margin:0 0 .4em}.quiet{opacity:.6;font-size:.9em;margin-bottom:0}</style><main>${text}</main>`;

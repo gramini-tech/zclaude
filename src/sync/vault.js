@@ -9,7 +9,7 @@
 // by approval from a machine in the vault (devices.js), or with the recovery
 // passphrase while it waits.
 
-import { createKeyring, decodeKey, deviceCode, keyringOpens } from "./crypto.js";
+import { createKeyring, decodeKey, keyringOpens } from "./crypto.js";
 import { requestJoin, waitForGrant, withdraw } from "./devices.js";
 
 export const KEYRING_NAME = "keyring.json";
@@ -157,8 +157,14 @@ function attempt(run) {
   }
 }
 
-/** The six-digit code of a device's public key, as both screens show it: "123 456". */
-export function showCode(publicKey) {
-  const code = deviceCode(publicKey);
-  return `${code.slice(0, 3)} ${code.slice(3)}`;
+/**
+ * A six-digit join code as both screens show it: "211 532". It takes the
+ * code, which every caller holds; it once took a public key and turned the
+ * code it was given into the code of that code, so `sync approve` and
+ * `sync add` printed a number the other screen never showed (20 Dec 2026).
+ * @param {string} code
+ */
+export function showCode(code) {
+  const digits = String(code);
+  return `${digits.slice(0, 3)} ${digits.slice(3)}`;
 }

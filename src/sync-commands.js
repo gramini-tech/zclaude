@@ -51,7 +51,7 @@ import { SignedOut, createAuth, createDrive, signIn } from "./sync/google.js";
 import { syncDir } from "./sync/paths.js";
 import { changeMarkPath, readSecret, removeSecret, writeSecret } from "./sync/secrets.js";
 import { SYNC_SERVICE } from "./sync/service.js";
-import { AGENT_FLAG, KEYS_SERVICE, serveKeys } from "./sync/keys-agent.js";
+import { KEYS_SERVICE, serveKeys } from "./sync/keys-agent.js";
 import { TOKEN_WARNING_MS } from "./sync/tokens.js";
 import { obtainVaultKey, showCode } from "./sync/vault.js";
 import { SIGNED_OUT_MESSAGE, startSyncWatch } from "./sync/watch.js";
@@ -799,15 +799,7 @@ async function awaitPickup(drive, target, sent, { waitMs, sleep, editor }) {
  * secrets to commands in an SSH session until a minute passes idle.
  */
 async function cmdKeys({ env }) {
-  const own = { ...env, [AGENT_FLAG]: "1" };
-  await serveKeys({
-    env: own,
-    store: {
-      read: (which) => readSecret(which, { env: own }),
-      write: (which, value) => writeSecret(which, value, { env: own }),
-      remove: (which) => removeSecret(which, { env: own }),
-    },
-  });
+  await serveKeys({ env });
   return EXIT.OK;
 }
 

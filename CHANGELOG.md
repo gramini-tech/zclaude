@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.7
+
+- Every zclaude Keychain item reaches the keys agent from an SSH session, not only sync's: the
+  fallback moved into the Keychain module itself, so a Z.ai key and a profile's Claude login can be
+  read and written over SSH too (the first sync round on a machine joined over SSH failed writing a
+  Z.ai key). The agent serves zclaude's own items only, never the default login's
+  `Claude Code-credentials`. A write that `security -i` reports refused with exit 0 now counts as
+  refused.
+- The join code `sync approve`, `sync status` and `sync add` print is the code itself; it was the code
+  of the code, a number the other machine never showed. The approval check itself compared the
+  right codes.
+- The sign-in pages carry an inline icon, so the browser asks a closed one-shot listener for no
+  favicon (through an SSH tunnel that read as "channel open failed: Connection refused").
+- `sync on` accepted `--editor` only from the editor's api verb; it is a flag now (0.5.6), and a
+  Keychain read refused over SSH is recognised by its bare exit status 36 (0.5.5).
+
 ## 0.5.4
 
 ### Join a machine you reach over SSH, from here

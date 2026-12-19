@@ -1,19 +1,20 @@
-// The keys agent: sync's secrets for a process that cannot reach the Keychain.
+// The keys agent: zclaude's Keychain items for a process that cannot reach them.
 //
-// On macOS sync's secrets (the Google sign-in, the vault key, the device key,
-// Claude tokens) live in the Keychain, which a process in an SSH session can
-// neither read nor write (errSecInteractionNotAllowed). Like ssh-agent, one
-// process in the logged-in desktop session holds the access: `zclaude sync
-// keys`, run by a LaunchAgent, answers read, write and remove over a Unix
-// socket in zclaude's own 0700 sync folder, and exits after a minute with
-// nothing to do. A command that finds the Keychain shut to it (secrets.js)
-// starts the agent through launchd, which works from SSH, and asks it.
-// The secrets stay in the Keychain throughout; the socket carries one per call.
+// A process in an SSH session can neither read nor write the macOS Keychain
+// (errSecInteractionNotAllowed), where zclaude keeps sync's secrets, Z.ai keys
+// and the profiles' Claude logins. Like ssh-agent, one process in the logged-in
+// desktop session holds the access: `zclaude sync keys`, run by a LaunchAgent,
+// answers read, write and remove of zclaude's own items over a Unix socket in
+// zclaude's 0700 sync folder, and exits after a minute with nothing to do.
+// credentials/keychain.js asks it when the Keychain refuses a call, starting it
+// through launchd, which works from SSH. It never serves an item that is not
+// zclaude's: the default login's "Claude Code-credentials" is Claude Code's.
 
 import { createConnection, createServer } from "node:net";
 import { chmod, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
+import { AGENT_FLAG, isOwnItem, readCredential, removeCredential, writeCredential } from "../credentials/keychain.js";
 import { defineService } from "../daemon.js";
 import { log, logsDir } from "../logger.js";
 import { syncDir } from "./paths.js";
@@ -27,8 +28,6 @@ export const KEYS_SERVICE = defineService({
   logName: "keys.log",
 });
 
-/** Set in the agent's own process: it reads the Keychain itself and never asks itself. */
-export const AGENT_FLAG = "ZCLAUDE_KEYS_AGENT";
 /** How long the agent waits for a next request before it exits. */
 const IDLE_MS = 60_000;
 /** How long a client waits for an agent it started to answer. */
@@ -36,12 +35,22 @@ const START_WAIT_MS = 8000;
 
 export const socketPath = (env = process.env) => join(syncDir(env), "keys.sock");
 
+/** The Keychain, as the agent uses it: in its own session, where it answers. */
+function keychainStore(env) {
+  const own = { ...env, [AGENT_FLAG]: "1" };
+  return {
+    read: ({ service, account }) => readCredential({ service, account, env: own }),
+    write: ({ service, account, value }) => writeCredential({ service, account, secret: value, env: own }),
+    remove: ({ service, account }) => removeCredential({ service, account, env: own }),
+  };
+}
+
 /**
  * Serve the Keychain on the socket until idle.
- * @param {{env?: NodeJS.ProcessEnv, idleMs?: number, store: {read: (which: string) => Promise<string | null>, write: (which: string, value: string) => Promise<unknown>, remove: (which: string) => Promise<unknown>}}} options
+ * @param {{env?: NodeJS.ProcessEnv, idleMs?: number, store?: {read: (item: object) => Promise<string | null>, write: (item: object) => Promise<unknown>, remove: (item: object) => Promise<unknown>}}} [options]
  * @returns {Promise<void>} when the agent has stopped
  */
-export async function serveKeys({ env = process.env, idleMs = IDLE_MS, store }) {
+export async function serveKeys({ env = process.env, idleMs = IDLE_MS, store = keychainStore(env) } = {}) {
   const path = socketPath(env);
   await mkdir(syncDir(env), { recursive: true, mode: 0o700 });
   await rm(path, { force: true });
@@ -79,22 +88,18 @@ export async function serveKeys({ env = process.env, idleMs = IDLE_MS, store }) 
   log.info("sync", "keys agent stopped: idle");
 }
 
-const NAMES = /^(?:google|vault|device|token:.+)$/u;
-
-/** One request: `{op, which, value?}` in, `{ok, value?}` or `{ok: false, error}` out. */
+/** One request: `{op, service, account, value?}` in, `{ok, value?}` or `{ok: false, error}` out. */
 async function answer(line, store) {
   try {
-    const { op, which, value } = JSON.parse(line);
-    if (!NAMES.test(String(which))) throw new Error(`no secret named ${which}`);
-    if (op === "read") return { ok: true, value: await store.read(which) };
+    const { op, service, account, value } = JSON.parse(line);
+    if (!isOwnItem(service)) throw new Error(`${service} is not a zclaude item`);
+    const item = { service, account: typeof account === "string" ? account : undefined, value };
+    if (op === "read") return { ok: true, value: await store.read(item) };
     if (op === "write" && typeof value === "string") {
-      await store.write(which, value);
+      await store.write(item);
       return { ok: true };
     }
-    if (op === "remove") {
-      await store.remove(which);
-      return { ok: true };
-    }
+    if (op === "remove") return { ok: true, value: (await store.remove(item)) === true };
     throw new Error(`no operation ${op}`);
   } catch (error) {
     return { ok: false, error: error.message };
@@ -126,7 +131,7 @@ function ask(path, request) {
  * Ask the agent, starting it through launchd when nothing answers: the service
  * is installed (idempotent; a loaded one is only started) and asked again
  * until it answers or START_WAIT_MS passes.
- * @param {{op: "read" | "write" | "remove", which: string, value?: string}} request
+ * @param {{op: "read" | "write" | "remove", service: string, account?: string, value?: string}} request
  * @param {{env?: NodeJS.ProcessEnv, start?: () => Promise<unknown>, sleep?: (ms: number) => Promise<void>, waitMs?: number}} [options]
  * @returns {Promise<string | null | undefined>} the value read, for a read
  */

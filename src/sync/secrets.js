@@ -6,9 +6,8 @@
 // In the macOS Keychain where there is one, under services of their own;
 // otherwise in one file readable by the user alone (~/.zclaude/sync/secrets.json,
 // 0600), which is the same promise the rest of zclaude's file store makes.
-// A process the Keychain will not answer (one in an SSH session) asks the keys
-// agent in the desktop session instead (keys-agent.js); the secrets never
-// leave the Keychain for it.
+// A process the Keychain will not answer (one in an SSH session) is served by
+// the keys agent in the desktop session (credentials/keychain.js, keys-agent.js).
 
 import { readCredential, removeCredential, writeCredential } from "../credentials/keychain.js";
 import { keychainAvailable, readJson, writeJsonAtomic } from "../store.js";
@@ -34,28 +33,6 @@ export function serviceOf(which) {
 const fileOf = (env) => join(syncDir(env), "secrets.json");
 
 /**
- * macOS's answer to a Keychain call from a session it will not serve (SSH):
- * errSecInteractionNotAllowed, which a write reports in words and a read only
- * as `security`'s exit status 36 (measured on the mini, 20 Dec 2026).
- */
-export const shutOut = (error) =>
-  /interaction is not allowed|-25308|security exited 36\b/iu.test(String(error?.message ?? ""));
-
-/**
- * The Keychain call, or, when the Keychain will not answer this session, the
- * same request through the keys agent in the desktop session.
- */
-async function orAgent(call, request, env) {
-  try {
-    return await call();
-  } catch (error) {
-    if (!shutOut(error)) throw error;
-    const { askKeys } = await import("./keys-agent.js");
-    return askKeys(request, { env });
-  }
-}
-
-/**
  * A file whose time says a synced secret changed here. A Claude token lives in
  * the Keychain, which has no modification time a watcher can read, so a write
  * of one touches this and the sync watcher (sync/watch.js) notices.
@@ -74,8 +51,7 @@ async function markChanged(which, env) {
  * @param {{env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, security?: any}} [options]
  */
 export async function readSecret(which, { env = process.env, platform = process.platform, security } = {}) {
-  if (keychainAvailable(env, platform))
-    return orAgent(() => readCredential({ service: serviceOf(which), env, security }), { op: "read", which }, env);
+  if (keychainAvailable(env, platform)) return readCredential({ service: serviceOf(which), env, security });
   const stored = (await readJson(fileOf(env))) ?? {};
   return typeof stored[which] === "string" ? stored[which] : null;
 }
@@ -89,15 +65,7 @@ export async function readSecret(which, { env = process.env, platform = process.
 export async function writeSecret(which, value, { env = process.env, platform = process.platform, security } = {}) {
   let where = "file";
   if (keychainAvailable(env, platform)) {
-    await orAgent(
-      () => writeCredential({ service: serviceOf(which), secret: value, env, security }),
-      {
-        op: "write",
-        which,
-        value,
-      },
-      env,
-    );
+    await writeCredential({ service: serviceOf(which), secret: value, env, security });
     where = "keychain";
   } else {
     const stored = (await readJson(fileOf(env))) ?? {};
@@ -114,7 +82,7 @@ export async function writeSecret(which, value, { env = process.env, platform = 
  */
 export async function removeSecret(which, { env = process.env, platform = process.platform, security } = {}) {
   if (keychainAvailable(env, platform)) {
-    await orAgent(() => removeCredential({ service: serviceOf(which), env, security }), { op: "remove", which }, env);
+    await removeCredential({ service: serviceOf(which), env, security });
     await markChanged(which, env);
     return;
   }

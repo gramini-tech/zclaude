@@ -7,7 +7,14 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
 
-import { createDeviceKey, createKeyring, encodeKey, keyringOpens, unlockKeyring } from "../src/sync/crypto.js";
+import {
+  createDeviceKey,
+  createKeyring,
+  deviceCode,
+  encodeKey,
+  keyringOpens,
+  unlockKeyring,
+} from "../src/sync/crypto.js";
 import {
   GRANT_POLL_MAX_MS,
   GRANT_POLL_MS,
@@ -23,7 +30,7 @@ import {
   requestName,
   waitForGrant,
 } from "../src/sync/devices.js";
-import { KEYRING_NAME, createVault, obtainVaultKey, oldestFirst } from "../src/sync/vault.js";
+import { KEYRING_NAME, createVault, obtainVaultKey, oldestFirst, showCode } from "../src/sync/vault.js";
 import { fakeDrive } from "./sync-fixtures.js";
 
 const T0 = 1_800_000_000_000;
@@ -38,6 +45,16 @@ function machine(id) {
   const device = createDeviceKey();
   return { me: { machine: id, label: `${id} laptop`, publicKey: device.publicKey }, device };
 }
+
+describe("a join code on screen", () => {
+  // The code both screens compare. It once printed the code of the code it was given.
+  it("is the code it is given, split in two", () => {
+    assert.equal(showCode("211532"), "211 532");
+    const key = createDeviceKey().publicKey;
+    const code = deviceCode(key);
+    assert.equal(showCode(code).replace(" ", ""), code);
+  });
+});
 
 describe("creating the vault", () => {
   it("makes the keyring and keeps its key when no other keyring is there", async () => {

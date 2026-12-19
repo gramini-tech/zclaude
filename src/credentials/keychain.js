@@ -32,6 +32,45 @@ import { log } from "../logger.js";
 import { registerSecret } from "../redact.js";
 
 export const SECURITY_BIN = "/usr/bin/security";
+
+/**
+ * Whether `security` was refused because this process's session may not use
+ * the Keychain: errSecInteractionNotAllowed, which a process in an SSH session
+ * gets. A write reports it in words, a read only as exit status 36 (measured
+ * on the mini, 20 Dec 2026).
+ * @param {{code: number | string, stderr: string}} result
+ */
+export function shutOut(result) {
+  return result.code === 36 || /interaction is not allowed|-25308/iu.test(String(result.stderr ?? ""));
+}
+
+/**
+ * zclaude's own Keychain items: its Z.ai keys (`zclaude`), sync's secrets
+ * (`zclaude-sync-…`, `zclaude-claude-token-…`) and the profiles' Claude logins
+ * (`Claude Code-credentials-<8 hex>`). Not the default login's bare service.
+ */
+const OWN_ITEM = /^(?:zclaude|zclaude-[\w.-]+|Claude Code-credentials-[0-9a-f]{8})$/u;
+export const isOwnItem = (service) => OWN_ITEM.test(String(service));
+
+/** Whether this process runs in an SSH session, where the Keychain answers nobody. */
+const inSsh = (env) => Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY);
+
+/** Set in the keys agent's own process (sync/keys-agent.js): it uses the Keychain itself, never itself. */
+export const AGENT_FLAG = "ZCLAUDE_KEYS_AGENT";
+
+/**
+ * The same Keychain call made by the keys agent in the desktop session, for a
+ * process the Keychain shuts out (sync/keys-agent.js, like ssh-agent). Only
+ * zclaude's own items are served; the agent refuses any other.
+ */
+async function throughAgent(request, env) {
+  // Only zclaude's own items, and only from an SSH session: there the refusal
+  // means "no desktop session here", which the agent answers. Anywhere else it
+  // is a locked or denied Keychain, said as it is.
+  if (Object.hasOwn(env, AGENT_FLAG) || !OWN_ITEM.test(String(request.service)) || !inSsh(env)) return null;
+  const { askKeys } = await import("../sync/keys-agent.js");
+  return { value: /** @type {any} */ (await askKeys(request, { env })) };
+}
 /** `security -i` reads stdin with a 4096-byte fgets buffer; leave headroom. */
 export const STDIN_LINE_LIMIT = 4096 - 64;
 const NOT_FOUND = 44;
@@ -102,6 +141,10 @@ export async function readCredential({
 }) {
   const result = await security(["find-generic-password", "-a", account, "-w", "-s", service]);
   if (result.code === NOT_FOUND) return null;
+  if (result.code !== 0 && shutOut(result)) {
+    const answered = await throughAgent({ op: "read", service, account }, env);
+    if (answered) return answered.value ?? null;
+  }
   if (result.code !== 0) {
     throw new Error(`Could not read the ${service} item: ${result.stderr.trim() || `security exited ${result.code}`}`);
   }
@@ -133,7 +176,12 @@ export async function writeCredential({
     ? await security(["-i"], { stdinText: command })
     : await security(["add-generic-password", "-U", "-a", account, "-s", service, "-X", hex]);
   // `security -i` exits 0 when the command it ran failed, so its stderr counts.
-  if (result.code !== 0 || (viaStdin && /error|failed/iu.test(result.stderr))) {
+  const failed = result.code !== 0 || (viaStdin && (/error|failed/iu.test(result.stderr) || shutOut(result)));
+  if (failed && shutOut(result) && (await throughAgent({ op: "write", service, account, value: secret }, env))) {
+    log.info("swap", "credential written through the keys agent", { service });
+    return { service, viaStdin: false };
+  }
+  if (failed) {
     throw new Error(`Could not write the ${service} item: ${result.stderr.trim() || `security exited ${result.code}`}`);
   }
   const stored = Buffer.from((await readCredential({ service, account, env, security })) ?? "");
@@ -158,6 +206,10 @@ export async function removeCredential({
 }) {
   const result = await security(["delete-generic-password", "-a", account, "-s", service]);
   if (result.code === 0 || result.code === NOT_FOUND) return result.code === 0;
+  if (shutOut(result)) {
+    const answered = await throughAgent({ op: "remove", service, account }, env);
+    if (answered) return Boolean(answered.value);
+  }
   throw new Error(`Could not remove the ${service} item: ${result.stderr.trim() || `security exited ${result.code}`}`);
 }
 

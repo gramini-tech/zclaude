@@ -129,7 +129,10 @@ export function landingPage(ok, returnTo) {
 <ul><li>on your first machine, choose a recovery passphrase there;</li><li>on any other, approve it from a machine that already syncs.</li></ul>
 <p class="quiet">You can close this tab.</p>`
     : `<h1>Sign-in was not completed</h1><p>Go back to <b>${where}</b> for what to do next.</p>`;
-  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>zclaude</title>
+  // An empty inline icon: the browser asks for no /favicon.ico from a one-shot
+  // listener that has already closed (through an SSH tunnel that printed
+  // "channel open failed: Connection refused").
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><title>zclaude</title>
 <style>
 :root{color-scheme:light dark}
 body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,-apple-system,sans-serif;background:Canvas;color:CanvasText}

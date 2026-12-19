@@ -104,8 +104,9 @@ describe("account switching, end to end", () => {
       assert.equal(state.shims.installed, false);
       const text = await run(["use"]);
       assert.equal(text.code, 0, text.stderr);
-      assert.match(text.stderr, /Active: your default login/u);
-      assert.match(text.stderr, /shims are not installed/u);
+      // The view is stdout: where new sessions start, then each part with the command that changes it.
+      assert.match(text.stdout, /^New sessions start on your default login$/mu);
+      assert.match(text.stdout, /shims +not installed: only `zclaude` launches follow this +→ zclaude setup shims/u);
     });
 
     it("rejects an unknown account and extra arguments with exit 2, changing nothing", async () => {
