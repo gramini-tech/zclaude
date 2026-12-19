@@ -102,6 +102,9 @@ describe("a secret read where the Keychain shuts the session out", () => {
   it("recognises macOS's refusal, and nothing else, as being shut out", () => {
     assert.equal(shutOut(new Error("Could not write the x item: User interaction is not allowed.")), true);
     assert.equal(shutOut(new Error("add-generic-password: returned -25308")), true);
+    // A read over SSH says nothing but its exit status.
+    assert.equal(shutOut(new Error("Could not read the x item: security exited 36")), true);
+    assert.equal(shutOut(new Error("Could not read the x item: security exited 365")), false);
     assert.equal(shutOut(new Error("The specified item could not be found")), false);
   });
 

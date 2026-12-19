@@ -33,8 +33,13 @@ export function serviceOf(which) {
 
 const fileOf = (env) => join(syncDir(env), "secrets.json");
 
-/** macOS's answer to a Keychain call from a session it will not serve (SSH): errSecInteractionNotAllowed. */
-export const shutOut = (error) => /interaction is not allowed|-25308/iu.test(String(error?.message ?? ""));
+/**
+ * macOS's answer to a Keychain call from a session it will not serve (SSH):
+ * errSecInteractionNotAllowed, which a write reports in words and a read only
+ * as `security`'s exit status 36 (measured on the mini, 20 Dec 2026).
+ */
+export const shutOut = (error) =>
+  /interaction is not allowed|-25308|security exited 36\b/iu.test(String(error?.message ?? ""));
 
 /**
  * The Keychain call, or, when the Keychain will not answer this session, the
