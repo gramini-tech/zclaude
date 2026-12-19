@@ -9,7 +9,7 @@ import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
-import { changeMarkPath, readSecret, removeSecret, serviceOf, writeSecret } from "../src/sync/secrets.js";
+import { readSecret, removeSecret, serviceOf, writeSecret } from "../src/sync/secrets.js";
 import { isolatedEnv, tempHome } from "./helpers.js";
 
 const LINUX = "linux";
@@ -58,7 +58,8 @@ describe("serviceOf", () => {
   it("names the Keychain service of each secret", () => {
     assert.equal(serviceOf("google"), "zclaude-sync-google");
     assert.equal(serviceOf("vault"), "zclaude-sync-vault");
-    assert.equal(serviceOf("token:work"), "zclaude-claude-token-work");
+    assert.equal(serviceOf("device"), "zclaude-sync-device");
+    assert.throws(() => serviceOf("token:work"), /No secret named token:work/u, "Claude logins are never sync secrets");
     assert.throws(() => serviceOf("passphrase"), /No secret named passphrase/u);
   });
 });
@@ -92,21 +93,6 @@ describe("the file store", () => {
     await writeFile(secretsFile, "{torn");
     assert.equal(await readSecret("vault", { env, platform: LINUX }), null);
     await rm(secretsFile);
-  });
-});
-
-describe("the change mark", () => {
-  it("is touched for a Claude account's token, and for nothing else", async () => {
-    const mark = changeMarkPath(env);
-    await rm(mark, { force: true });
-    await writeSecret("google", "g", { env, platform: LINUX });
-    await writeSecret("vault", "v", { env, platform: LINUX });
-    await assert.rejects(stat(mark), "the sign-in and the vault key are not synced");
-    await writeSecret("token:work", "t-1", { env, platform: LINUX });
-    const first = await readFile(mark, "utf8");
-    assert.ok(Date.parse(first));
-    await removeSecret("token:work", { env, platform: LINUX });
-    assert.notEqual(await readFile(mark, "utf8"), first, "a removal changes it too");
   });
 });
 

@@ -179,13 +179,11 @@ const TOPICS = Object.freeze({
                                   sign another machine's Claude accounts in from this browser: each
                                   account's sign-in opens here, and its login reaches that machine
                                   sealed to it; --replace replaces a login it already has
-  zclaude sync token <account>    give a Claude account a one-year token (claude setup-token), for
-                                  a machine nobody can sign in for
   zclaude sync off                stop syncing on this machine; profiles stay as they are
   zclaude sync off --forget       also delete this machine's journal from the vault
   zclaude sync off --erase [--yes] delete the whole vault from Drive, for every machine
 
-  What syncs: profiles, Z.ai keys, Claude accounts' one-year tokens, local model servers, the
+  What syncs: profiles, Z.ai keys, local model servers, the
   router table, the active account and folder pins (a pin applies where its folder exists).
   Never: your default login, usage, sessions, logs, the Google sign-in and the vault key.
 

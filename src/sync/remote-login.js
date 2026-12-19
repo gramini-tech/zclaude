@@ -12,11 +12,16 @@
 // Code stores one, and from then on only the target refreshes it.
 
 import { createHash, randomBytes } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { join } from "node:path";
 
+import { parseCredential, readCredential, writeCredential } from "../credentials/keychain.js";
 import { request } from "../http.js";
 import { log } from "../logger.js";
+import { claudeCredentialService } from "../profiles/keychain-name.js";
 import { registerSecret } from "../redact.js";
+import { keychainAvailable } from "../store.js";
 import { BETA_HEADER, OAUTH_CLIENT_ID, TOKEN_URL } from "../usage/anthropic.js";
 import { open, openFromDevice, seal, sealToDevice } from "./crypto.js";
 
@@ -346,4 +351,36 @@ export async function receiveLogins(drive, { files, machine, device, now, getRec
     await drive.remove(file.id).catch(() => {});
   }
   return out;
+}
+
+/**
+ * Write a login as a profile's own, in the store Claude Code reads it from
+ * (the Keychain item named for the profile's directory, or its credentials
+ * file). A working login the profile already holds (one with time left) is kept
+ * unless `replace`. The login is never handed over in CLAUDE_CODE_OAUTH_TOKEN,
+ * with which Claude Code has deleted the default login's Keychain item on exit
+ * (anthropics/claude-code#37512); contract.test.js holds that line.
+ * @param {{name: string, dir: string, credentialService?: string}} record
+ * @param {object} blob a credential blob, `{claudeAiOauth: {...}}`
+ * @param {{env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, security?: any, now?: number, replace?: boolean}} [options]
+ * @returns {Promise<"installed" | "own-login">}
+ */
+export async function writeProfileLogin(
+  record,
+  blob,
+  { env = process.env, platform = process.platform, security, now = Date.now(), replace = false } = {},
+) {
+  const text = JSON.stringify(blob);
+  const keep = (current) => !replace && current && Number(current.claudeAiOauth?.expiresAt ?? 0) > now;
+  if (keychainAvailable(env, platform)) {
+    const service = record.credentialService ?? claudeCredentialService(record.dir);
+    if (keep(parseCredential(await readCredential({ service, env, security })))) return "own-login";
+    await writeCredential({ service, secret: text, env, security });
+  } else {
+    const path = join(record.dir, ".credentials.json");
+    if (keep(parseCredential(await readFile(path, "utf8").catch(() => null)))) return "own-login";
+    await mkdir(record.dir, { recursive: true, mode: 0o700 });
+    await writeFile(path, `${text}\n`, { mode: 0o600 });
+  }
+  return "installed";
 }

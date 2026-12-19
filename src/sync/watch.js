@@ -28,7 +28,6 @@ import { routerConfigPath } from "../router/config.js";
 import { connect } from "./connect.js";
 import { readSyncState, syncRound, updateSyncState } from "./engine.js";
 import { SignedOut } from "./google.js";
-import { changeMarkPath } from "./secrets.js";
 
 export const STATES = Object.freeze(["off", "idle", "syncing", "waiting", "signed_out"]);
 export const EVENTS = Object.freeze([
@@ -148,7 +147,7 @@ export function notifyJoin({ label, code }, { platform = process.platform, run =
 
 /** The times of everything a local change to synced state writes. */
 export async function localFingerprint(env = process.env) {
-  const paths = [registryPath(env), accountsPath(env), routerConfigPath(env), changeMarkPath(env)];
+  const paths = [registryPath(env), accountsPath(env), routerConfigPath(env)];
   const profiles = await listRegistered(env).catch(() => []);
   for (const record of profiles) {
     if (record.provider === "zai" && record.dir) paths.push(join(dirname(record.dir), "zai-profile.json"));

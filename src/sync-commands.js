@@ -11,11 +11,11 @@
 //                      machine's device key, and its local journal
 //   sync off --forget  also delete this machine's journal from the vault
 //   sync off --erase   delete the whole vault from Drive, for every machine (asks first)
-//   sync token <name>  give a Claude account a one-year token, which is what syncs for it
+//   sync login <m>     sign machine m's Claude accounts in from this browser
 //
-// A Claude account syncs as a one-year `claude setup-token` token, installed
-// on each machine as that profile's own login (sync/tokens.js). The recovery
-// passphrase is typed in a terminal only, on the first machine, and is used
+// A Claude login never syncs: each machine gets a new one minted here for it
+// alone (sync/remote-login.js), since a shared refresh token signs the other
+// machine out. The recovery passphrase is typed in a terminal only, on the first machine, and is used
 // again only when no machine is left to approve a new one.
 
 import { randomUUID } from "node:crypto";
@@ -27,11 +27,10 @@ import { password } from "@inquirer/prompts";
 import { openUrl } from "./browser.js";
 import { printView, style } from "./ui/panel.js";
 import { promptForCallback } from "./callback/paste.js";
-import { requireClaude, runClaude } from "./claude.js";
 import { acquire } from "./credentials/locks.js";
 import { EXIT, InterruptedError, usageError } from "./errors.js";
 import { log, logsDir } from "./logger.js";
-import { getRegistered, listRegistered } from "./profiles/registry.js";
+import { listRegistered } from "./profiles/registry.js";
 import { checkOwner, loginName, mintLogin, sealLogin, sendLogin } from "./sync/remote-login.js";
 import { freePort, sshJoin } from "./sync/remote-join.js";
 import { BadPassphrase, MIN_PASSPHRASE, decodeKey, encodeKey, unlockKeyring } from "./sync/crypto.js";
@@ -49,33 +48,18 @@ import {
 import { freshFsm, isOn, ownJournalPath, readSyncState, syncRound, updateSyncState } from "./sync/engine.js";
 import { SignedOut, createAuth, createDrive, signIn } from "./sync/google.js";
 import { syncDir } from "./sync/paths.js";
-import { changeMarkPath, readSecret, removeSecret, writeSecret } from "./sync/secrets.js";
+import { readSecret, removeSecret, writeSecret } from "./sync/secrets.js";
 import { SYNC_SERVICE } from "./sync/service.js";
 import { KEYS_SERVICE, serveKeys } from "./sync/keys-agent.js";
-import { TOKEN_WARNING_MS } from "./sync/tokens.js";
 import { obtainVaultKey, showCode } from "./sync/vault.js";
 import { SIGNED_OUT_MESSAGE, startSyncWatch } from "./sync/watch.js";
 import { confirmChoice } from "./ui/wizard.js";
 import { info, paint, success, warn } from "./ui/log.js";
 import { guard, withSignal } from "./ui/prompt.js";
 
-const SUBCOMMANDS = Object.freeze([
-  "on",
-  "add",
-  "status",
-  "now",
-  "off",
-  "login",
-  "token",
-  "watch",
-  "keys",
-  "approve",
-  "deny",
-]);
+const SUBCOMMANDS = Object.freeze(["on", "add", "status", "now", "off", "login", "watch", "keys", "approve", "deny"]);
 /** Tries at the passphrase before `sync on` gives up; the passphrase is only ever checked here, on this machine. */
 const PASSPHRASE_TRIES = 3;
-/** How long a Claude setup token lasts, as Anthropic issues it. */
-const TOKEN_LIFE_MS = 365 * 86_400_000;
 /** The sync record's lock: `sync off` takes it, so a round in flight finishes first. */
 const lockPath = (env) => join(syncDir(env), "lock");
 
@@ -331,7 +315,6 @@ async function turnOn({ env, options, editor }, { service, signInImpl, round, ob
     );
   }
   reportRound(result);
-  reportTokenGaps((await readSyncState(env)).tokens);
   editor?.say({
     event: "done",
     how: opened.how,
@@ -341,18 +324,6 @@ async function turnOn({ env, options, editor }, { service, signInImpl, round, ob
     label: me.label,
   });
   return EXIT.OK;
-}
-
-function reportTokenGaps({ missing, expiring }) {
-  if (missing.length > 0) {
-    info(
-      `Claude accounts with no synced token yet: ${missing.join(", ")}. On a machine where each is signed in, \`zclaude sync token <account>\` gives it one, so your other machines can use it.`,
-    );
-  }
-  if (expiring.length > 0)
-    warn(
-      `Synced tokens ending within ${TOKEN_WARNING_MS / 86_400_000} days: ${expiring.join(", ")}; run \`zclaude sync token <account>\` again.`,
-    );
 }
 
 function reportRound(result) {
@@ -400,7 +371,6 @@ async function cmdStatus({ env, options }) {
     lastSync: state.lastSync,
     lastError: state.lastError,
     keys: Object.keys(state.applied).length,
-    tokens: state.tokens,
     // Machines asking to join: what the editor offers to approve.
     pending: state.pending,
     // Every machine in the vault but this one: what `sync login` and the editor sign in.
@@ -426,13 +396,9 @@ function syncView(state, summary) {
   const grey = (text) => style(text, "grey");
   const on = summary.enabled;
   const title = on ? `Sync on · ${state.email}` : state.fsm.state === "signed_out" ? "Sync signed out" : "Sync off";
-  const fix = grey("→ zclaude sync token <account>");
-  const { missing, expiring } = summary.tokens;
   const notes = [
     state.fsm.state === "signed_out" ? (state.lastError ?? SIGNED_OUT_MESSAGE) : null,
     state.fsm.state === "waiting" ? `the last round failed: ${state.lastError}; it tries again after a pause` : null,
-    on && missing.length > 0 ? `no synced token yet for ${missing.join(", ")}   ${fix}` : null,
-    on && expiring.length > 0 ? `synced tokens ending soon: ${expiring.join(", ")}   ${fix}` : null,
   ].filter(Boolean);
   return {
     title,
@@ -504,7 +470,6 @@ async function cmdOff({ env, interactive, options }, { connect: connectImpl, ser
     if (connected && !(await clearDrive(connected, state.machine, { ...options, interactive }))) return EXIT.OK;
     for (const which of ["google", "vault", "device"]) await removeSecret(which, { env }).catch(() => {});
     await rm(ownJournalPath(env), { force: true });
-    await rm(changeMarkPath(env), { force: true });
     await updateSyncState(
       () => ({
         machine: randomUUID(),
@@ -518,7 +483,6 @@ async function cmdOff({ env, interactive, options }, { connect: connectImpl, ser
         lastError: null,
         fingerprint: null,
         pending: [],
-        tokens: { missing: [], expiring: [] },
       }),
       env,
     );
@@ -528,39 +492,6 @@ async function cmdOff({ env, interactive, options }, { connect: connectImpl, ser
   await service.uninstall({ env }).catch((error) => log.warn("sync", "service not removed", { error }));
   await KEYS_SERVICE.uninstall({ env }).catch((error) => log.warn("sync", "keys agent not removed", { error }));
   success("Sync is off on this machine; its profiles stay as they are.");
-  return EXIT.OK;
-}
-
-/**
- * Give a Claude account a one-year token (`claude setup-token`, run under that
- * profile so the browser sign-in is for its account), which is what syncs for
- * it: a normal login's refresh token rotates, and two machines sharing one
- * would sign each other out.
- */
-async function cmdToken({ env, interactive, args }) {
-  const [name] = args;
-  if (!name) throw usageError("Which account?", "zclaude sync token <name>");
-  const record = await getRegistered(name, env);
-  if (!record) throw usageError(`There is no profile named "${name}".`);
-  if (record.provider !== "anthropic") throw usageError(`"${name}" is not a Claude account; only those need a token.`);
-  if (!interactive) throw usageError("`zclaude sync token` signs in through the browser, so it needs a terminal.");
-  info(`Claude Code now asks you to sign in to ${name}'s account and prints a token that lasts a year.`);
-  await runClaude(requireClaude({ env }), ["setup-token"], { ...env, CLAUDE_CONFIG_DIR: record.dir });
-  const token = (await password({ message: "Paste the token it printed (sk-ant-oat…)", mask: "•" })).trim();
-  if (!/^sk-ant-oat0\d-[\w-]{20,}$/u.test(token))
-    throw usageError("That does not look like a Claude token (sk-ant-oat01-…).");
-  const now = Date.now();
-  await writeSecret(
-    `token:${name}`,
-    JSON.stringify({
-      token,
-      createdAt: new Date(now).toISOString(),
-      expiresAt: new Date(now + TOKEN_LIFE_MS).toISOString(),
-    }),
-    { env },
-  );
-  log.info("sync", "claude token stored", { profile: name });
-  success(`${name} has a one-year token; it syncs to your other machines with the next round.`);
   return EXIT.OK;
 }
 
@@ -930,7 +861,6 @@ const HANDLERS = {
   login: cmdLogin,
   add: cmdAdd,
   keys: cmdKeys,
-  token: cmdToken,
   watch: cmdWatch,
   approve: cmdApprove,
   deny: cmdDeny,

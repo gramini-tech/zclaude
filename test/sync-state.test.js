@@ -15,15 +15,11 @@ import { profileConfigDir } from "../src/profiles/paths.js";
 import { getRegistered, listRegistered, putRegistered } from "../src/profiles/registry.js";
 import { DEFAULT_ROUTER_CONFIG, loadRouterConfig, routerConfigPath, writeRouterConfig } from "../src/router/config.js";
 import { loadCredential, saveCredential } from "../src/store.js";
-import { readSecret, writeSecret } from "../src/sync/secrets.js";
 import { apply, hostTag, localFolder, portableFolder, routerTableWritten, snapshot } from "../src/sync/state.js";
-import { isSyncedLogin } from "../src/sync/tokens.js";
 import { isolatedEnv, tempHome } from "./helpers.js";
 
 /** No Keychain anywhere in this file: the file store, as on Linux. */
 const LINUX = "linux";
-const TOKEN = "sk-ant-oat01-synctoken0000000000000000";
-const TOKEN_RECORD = { token: TOKEN, createdAt: "2026-12-19T00:00:00.000Z", expiresAt: "2027-12-19T00:00:00.000Z" };
 const VLLM = {
   name: "gpu",
   provider: "vllm",
@@ -94,12 +90,17 @@ describe("snapshot", () => {
     assert.equal((await getRegistered("work", env)).dir.startsWith(env.ZCLAUDE_HOME), true);
   });
 
-  it("carries a Claude profile's synced token, as stored", async () => {
+  it("never carries a Claude profile's login: each machine gets its own through `sync login`", async () => {
     await fresh();
     await createProfile({ name: "work", provider: "anthropic", env, platform: LINUX });
-    assert.equal((await snapshot(options)).has("secret/work"), false);
-    await writeSecret("token:work", JSON.stringify(TOKEN_RECORD), { env, platform: LINUX });
-    assert.deepEqual((await snapshot(options)).get("secret/work"), { kind: "claude-token", ...TOKEN_RECORD });
+    const record = await getRegistered("work", env);
+    await writeFile(
+      join(record.dir, ".credentials.json"),
+      JSON.stringify({ claudeAiOauth: { accessToken: "a", refreshToken: "r" } }),
+    );
+    const synced = await snapshot(options);
+    assert.equal(synced.has("profile/work"), true);
+    assert.equal(synced.has("secret/work"), false);
   });
 
   it("carries the route table as written, the active account when it is not the default, and folder pins", async () => {
@@ -240,31 +241,19 @@ describe("apply", () => {
     );
   });
 
-  it("stores a Claude profile's token and installs it as the profile's login here", async () => {
-    await fresh();
-    await createProfile({ name: "work", provider: "anthropic", env, platform: LINUX });
-    const record = await getRegistered("work", env);
-    assert.equal(
-      await apply("secret/work", { kind: "claude-token", ...TOKEN_RECORD }, options),
-      "work signed in here with its synced one-year token",
-    );
-    assert.equal(JSON.parse(await readSecret("token:work", options)).token, TOKEN);
-    const login = JSON.parse(await readFile(join(record.dir, ".credentials.json"), "utf8"));
-    assert.equal(login.claudeAiOauth.accessToken, TOKEN);
-    assert.equal(isSyncedLogin(login), true);
-    assert.equal(await apply("secret/work", null, options), "work's synced credential removed");
-    assert.equal(await readSecret("token:work", options), null);
-  });
-
-  it("keeps a real login when a Claude profile's token arrives, and says so", async () => {
+  it("installs nothing from a Claude token another zclaude synced, and keeps the login here", async () => {
     await fresh();
     await createProfile({ name: "work", provider: "anthropic", env, platform: LINUX });
     const record = await getRegistered("work", env);
     const real = `${JSON.stringify({ claudeAiOauth: { accessToken: "real", refreshToken: "rt", expiresAt: 1 } })}\n`;
     await writeFile(join(record.dir, ".credentials.json"), real);
     assert.equal(
-      await apply("secret/work", { kind: "claude-token", ...TOKEN_RECORD }, options),
-      "work's Claude token stored (this machine keeps its own login for it)",
+      await apply(
+        "secret/work",
+        { kind: "claude-token", token: "sk-ant-oat01-x", expiresAt: "2027-12-19T00:00:00.000Z" },
+        options,
+      ),
+      "work: a credential kind this zclaude does not know",
     );
     assert.equal(await readFile(join(record.dir, ".credentials.json"), "utf8"), real);
   });

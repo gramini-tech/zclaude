@@ -46,7 +46,7 @@ export function shutOut(result) {
 
 /**
  * zclaude's own Keychain items: its Z.ai keys (`zclaude`), sync's secrets
- * (`zclaude-sync-…`, `zclaude-claude-token-…`) and the profiles' Claude logins
+ * (`zclaude-sync-…`) and the profiles' Claude logins
  * (`Claude Code-credentials-<8 hex>`). Not the default login's bare service.
  */
 const OWN_ITEM = /^(?:zclaude|zclaude-[\w.-]+|Claude Code-credentials-[0-9a-f]{8})$/u;

@@ -537,7 +537,6 @@ zclaude sync status [--json]
 zclaude sync now                 # one round now
 zclaude sync add mini            # join a machine you reach over SSH, and sign its accounts in, from here
 zclaude sync login mini          # sign the mini's Claude accounts in from this browser
-zclaude sync token work          # a Claude account's one-year token, for a machine nobody signs in for
 zclaude sync off                 # stop on this machine; --forget also removes its journal, --erase the whole vault
 ```
 
@@ -596,13 +595,8 @@ left in the vault; the mini's sync service installs it as that profile's login w
 from then on only the mini refreshes it. A working login the mini already has is kept unless you pass
 `--replace`, and one the mini has not picked up in 24 hours is deleted.
 
-For a machine nobody can sign in for, a one-year token from `claude setup-token` also syncs
-(`zclaude sync token <account>` runs it and stores what it prints). A machine that receives a Claude
-profile with no login of its own for it installs the token as that profile's login, in the profile's
-own credential item, so Claude Code, the router and the usage display read it like any login; a real
-login on that machine is never replaced, and zclaude never sets `CLAUDE_CODE_OAUTH_TOKEN` for it
-(anthropics/claude-code#37512). The token can only make model requests, so Remote Control and
-claude.ai connectors need a normal login on that machine. Z.ai keys sync as they are.
+A Claude login itself never syncs, and zclaude never sets `CLAUDE_CODE_OAUTH_TOKEN` for a profile
+(anthropics/claude-code#37512). Z.ai keys sync as they are.
 
 **What never syncs:** your default login (it belongs to Claude Code), usage, sessions, logs, the
 Google sign-in and the device keys.

@@ -15,18 +15,18 @@ import { updateSyncState } from "../src/sync/engine.js";
 import { putRegistered } from "../src/profiles/registry.js";
 import {
   AUTHORIZE_URL,
-  LOGIN_TTL_MS,
-  SCOPES,
-  WrongAccount,
   checkOwner,
+  LOGIN_TTL_MS,
   loginName,
   mintLogin,
   openLogin,
   receiveLogins,
+  SCOPES,
   sealLogin,
   sendLogin,
+  writeProfileLogin,
+  WrongAccount,
 } from "../src/sync/remote-login.js";
-import { writeProfileLogin } from "../src/sync/tokens.js";
 import { captureOutput, isolatedEnv, tempHome } from "./helpers.js";
 import { fakeDrive } from "./sync-fixtures.js";
 

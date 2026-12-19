@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.9
+
+- `zclaude sync token` is gone. `zclaude sync login <machine>` (or "Sign in another machine…" in the
+  editor's menu) is the one way to put Claude accounts on another machine: it mints a new login for
+  that machine in your browser here, for every account in one pass. A Claude login never syncs, so
+  `sync status` no longer lists accounts "with no synced token", and a `claude-token` credential
+  from an older zclaude's vault is ignored. Removed with it: sync/tokens.js (the setup-token login
+  installer and its expiry warnings) and the change mark file the sync watcher read for Keychain
+  token writes. `writeProfileLogin`, the one writer of a received login, moved to remote-login.js.
+
 ## 0.5.8
 
 - Windows: the shims are batch files (`claude.cmd`), and `setup`, `use` and the kill switch looked for

@@ -16,7 +16,7 @@ import { createDeviceKey, createKeyring, encodeKey } from "../src/sync/crypto.js
 import { grantName, requestJoin, requestName } from "../src/sync/devices.js";
 import { ownJournalPath, readSyncState, updateSyncState } from "../src/sync/engine.js";
 import { syncDir, syncStatePath } from "../src/sync/paths.js";
-import { changeMarkPath, readSecret, writeSecret } from "../src/sync/secrets.js";
+import { readSecret, writeSecret } from "../src/sync/secrets.js";
 import { KEYRING_NAME } from "../src/sync/vault.js";
 import { captureOutput, isolatedEnv, tempHome } from "./helpers.js";
 import { fakeDrive } from "./sync-fixtures.js";
@@ -36,10 +36,6 @@ async function syncedMachine() {
   await writeSecret("google", JSON.stringify({ refreshToken: "r", email: "me@example.com" }), { env, platform: LINUX });
   await writeSecret("vault", encodeKey(Buffer.alloc(32, 7)), { env, platform: LINUX });
   await writeSecret("device", JSON.stringify(createDeviceKey()), { env, platform: LINUX });
-  await writeSecret("token:work", JSON.stringify({ token: "t", expiresAt: "2027-12-19T00:00:00.000Z" }), {
-    env,
-    platform: LINUX,
-  });
   await writeFile(ownJournalPath(env), "{}");
   await updateSyncState(
     () => ({
@@ -54,7 +50,6 @@ async function syncedMachine() {
       lastError: "an old failure",
       fingerprint: "1,2,3",
       pending: [{ machine: "m-other", label: "other", code: "123456", at: T0 }],
-      tokens: { missing: ["a"], expiring: ["b"] },
     }),
     env,
   );
@@ -97,11 +92,8 @@ describe("sync off", () => {
     await syncedMachine();
     await sync(["off"]);
     assert.equal(await exists(ownJournalPath(env)), false, "no local journal to upload again");
-    assert.equal(await exists(changeMarkPath(env)), false);
-    for (const which of ["google", "vault", "device", "token:work"]) {
-      // Claude tokens belong to the profiles, which stay; the machine's own secrets go.
-      const left = await readSecret(which, { env, platform: LINUX });
-      assert.equal(left, which === "token:work" ? left : null, which);
+    for (const which of ["google", "vault", "device"]) {
+      assert.equal(await readSecret(which, { env, platform: LINUX }), null, which);
     }
     const state = await readSyncState(env);
     assert.notEqual(state.machine, "m-here", "a new machine id: nothing keyed to the old one is ever read again");
@@ -116,7 +108,6 @@ describe("sync off", () => {
         lastError: state.lastError,
         fingerprint: state.fingerprint,
         pending: state.pending,
-        tokens: state.tokens,
         fsm: state.fsm,
       },
       {
@@ -129,7 +120,6 @@ describe("sync off", () => {
         lastError: null,
         fingerprint: null,
         pending: [],
-        tokens: { missing: [], expiring: [] },
         fsm: { state: "off", failures: 0, retryAt: null, rejected: 0 },
       },
     );
@@ -214,7 +204,7 @@ describe("sync status", () => {
       assert.equal(summary.state, "idle");
       assert.equal(summary.email, "me@example.com");
       assert.equal(summary.machine.id, "m-here");
-      assert.deepEqual(summary.tokens, { missing: ["a"], expiring: ["b"] });
+      assert.equal(Object.hasOwn(summary, "tokens"), false, "no synced tokens to report");
       assert.equal(summary.pending[0].code, "123456");
     } finally {
       fsPromises.readFile = original;

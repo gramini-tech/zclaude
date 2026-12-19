@@ -47,12 +47,7 @@ describe("the keys agent", () => {
   });
 
   it("serves only zclaude's items: never the default login's, never another app's", async () => {
-    for (const ok of [
-      "zclaude",
-      "zclaude-sync-google",
-      "zclaude-claude-token-work",
-      "Claude Code-credentials-0a1b2c3d",
-    ])
+    for (const ok of ["zclaude", "zclaude-sync-google", "zclaude-sync-device", "Claude Code-credentials-0a1b2c3d"])
       assert.ok(isOwnItem(ok), ok);
     for (const no of ["Claude Code-credentials", "Chrome Safe Storage", "zclaudeX", "Claude Code-credentials-xyz"])
       assert.equal(isOwnItem(no), false, no);

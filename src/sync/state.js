@@ -3,7 +3,8 @@
 // The synced state is a set of keys, each with a JSON value:
 //
 //   profile/<name>   a profile as the registry keeps it, minus this machine's paths
-//   secret/<name>    its credential: a Z.ai key, or a Claude account's one-year token
+//   secret/<name>    its credential: a Z.ai key (a Claude login never syncs: `sync login`
+//                    mints one per machine, remote-login.js)
 //   router           the route table and mode
 //   active           the account new sessions start on
 //   pin/<folder>     a folder's own account, the folder written from the home directory (~/...)
@@ -32,8 +33,6 @@ import {
 } from "../profiles/registry.js";
 import { routerConfigPath, writeRouterConfig } from "../router/config.js";
 import { deleteCredential, loadCredential, readJson, saveCredential } from "../store.js";
-import { readSecret, removeSecret, writeSecret } from "./secrets.js";
-import { installSyncedLogin } from "./tokens.js";
 
 /** The profile fields that describe it on any machine; `dir` and credential service names are this machine's. */
 const PORTABLE = Object.freeze(["provider", "share", "label", "url", "network", "model", "equivalent", "account"]);
@@ -84,10 +83,6 @@ async function secretOf(record, { env, platform, security }) {
   if (record.provider === "zai") {
     const stored = await loadCredential({ env, platform, security, profile: record.name }).catch(() => null);
     return stored?.apiKey ? { kind: "zai", apiKey: stored.apiKey, email: stored.email || "" } : null;
-  }
-  if (record.provider === "anthropic") {
-    const token = await readSecret(`token:${record.name}`, { env, platform, security }).catch(() => null);
-    return token ? { kind: "claude-token", ...JSON.parse(token) } : null;
   }
   return null;
 }
@@ -142,26 +137,19 @@ export function hostTag(label) {
 
 /**
  * Move this machine's profile `name` aside to `<name>-<host>` (a free name),
- * keeping its directory, login and synced token, so a same-named profile from
+ * keeping its directory and login, so a same-named profile from
  * the vault can take the name. Returns the new name.
- */
-/**
  * @param {string} name
  * @param {string} label
- * @param {{env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, security?: any}} [options]
+ * @param {{env?: NodeJS.ProcessEnv}} [options]
  */
-export async function moveAside(name, label, { env = process.env, platform = process.platform, security } = {}) {
+export async function moveAside(name, label, { env = process.env } = {}) {
   const taken = new Set((await listRegistered(env)).map((record) => record.name));
   const base = `${name}-${hostTag(label)}`;
   let suffix = 1;
   while (taken.has(suffix === 1 ? base : `${base}-${suffix}`)) suffix += 1;
   const target = suffix === 1 ? base : `${base}-${suffix}`;
   await renameRegistered(name, target, env);
-  const token = await readSecret(`token:${name}`, { env, platform, security }).catch(() => null);
-  if (token) {
-    await writeSecret(`token:${target}`, token, { env, platform, security });
-    await removeSecret(`token:${name}`, { env, platform, security }).catch(() => {});
-  }
   log.info("sync", "profile moved aside for the vault's of the same name", { from: name, to: target });
   return target;
 }
@@ -203,7 +191,6 @@ async function applySecret(name, value, { env, platform, security }) {
   const record = await getRegistered(name, env).catch(() => null);
   if (given === null) {
     if (record?.provider === "zai") await deleteCredential({ env, platform, security, profile: name });
-    await removeSecret(`token:${name}`, { env, platform, security }).catch(() => {});
     return `${name}'s synced credential removed`;
   }
   if (given.kind === "zai") {
@@ -212,14 +199,6 @@ async function applySecret(name, value, { env, platform, security }) {
       { env, platform, security, profile: name },
     );
     return `${name}'s Z.ai key stored`;
-  }
-  if (given.kind === "claude-token") {
-    const token = Object.fromEntries(Object.entries(given).filter(([field]) => field !== "kind"));
-    await writeSecret(`token:${name}`, JSON.stringify(token), { env, platform, security });
-    const installed = record ? await installSyncedLogin(record, { env, platform, security }) : "no-token";
-    return installed === "installed"
-      ? `${name} signed in here with its synced one-year token`
-      : `${name}'s Claude token stored (this machine keeps its own login for it)`;
   }
   return `${name}: a credential kind this zclaude does not know`;
 }
