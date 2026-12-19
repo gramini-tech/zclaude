@@ -325,18 +325,24 @@ export async function uninstallShims({ env = process.env, platform = process.pla
  * Where the shims stand: written, and whether the shell asking already finds
  * the terminal shim before any other claude.
  */
-export function shimStatus({ env = process.env } = {}) {
+export function shimStatus({ env = process.env, platform = process.platform } = {}) {
   const dir = shimDir(env);
-  const terminal = existsSync(join(dir, TERMINAL_SHIM));
-  const wrapper = existsSync(join(dir, WRAPPER_SHIM));
+  // Windows has batch files (claude.cmd); looking for the POSIX names there
+  // read installed shims as missing, so `zclaude off` recorded none and `on`
+  // put none back (lt2, 20 Dec 2026).
+  const suffix = platform === "win32" ? ".cmd" : "";
+  const terminalName = `${TERMINAL_SHIM}${suffix}`;
+  const wrapperFile = join(dir, `${WRAPPER_SHIM}${suffix}`);
+  const terminal = existsSync(join(dir, terminalName));
+  const wrapper = existsSync(wrapperFile);
   const first = String(env.PATH ?? "")
-    .split(delimiter)
+    .split(platform === "win32" ? ";" : delimiter)
     .filter(Boolean)
-    .find((entry) => existsSync(join(entry, TERMINAL_SHIM)));
+    .find((entry) => existsSync(join(entry, terminalName)));
   return {
     installed: terminal && wrapper,
     dir,
-    wrapper: wrapper ? wrapperPath(env) : null,
+    wrapper: wrapper ? wrapperFile : null,
     onPath: Boolean(first) && canonicalConfigDir(resolve(first)) === dir,
   };
 }

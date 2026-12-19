@@ -63,7 +63,7 @@ export async function cmdOff({ env, options, platform = process.platform }) {
     at: new Date().toISOString(),
     routing: config.enabled === true,
     anthropic: config.anthropic,
-    shims: shimStatus({ env }).installed,
+    shims: shimStatus({ env, platform }).installed,
   };
   // The marker before anything else: from this write on, a shim still on disk
   // passes through, whatever happens to the steps after it.

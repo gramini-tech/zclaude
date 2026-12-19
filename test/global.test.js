@@ -79,6 +79,9 @@ describe("claude shims", () => {
       asked.some((line) => line.startsWith("powershell.exe")),
       "the user PATH is set through PowerShell",
     );
+    // Read back as installed, or `zclaude off` records none and `on` restores none.
+    assert.equal(shimStatus({ env, platform: "win32" }).installed, true);
+    assert.equal(shimStatus({ env, platform: "win32" }).wrapper, join(done.dir, "claude-vscode-wrapper.cmd"));
   });
 
   it("the shim runs the installing Node on the entry file with the mode and every argument", async () => {

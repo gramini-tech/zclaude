@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.8
+
+- Windows: the shims are batch files (`claude.cmd`), and `setup`, `use` and the kill switch looked for
+  the POSIX names, so installed shims read as missing: `zclaude off` recorded none and `zclaude on`
+  put none back. Found by the unattended check on a Windows machine; `setup editor` there now
+  installs the VS Code item without the `spawn EINVAL` it used to hit.
+
 ## 0.5.7
 
 - Every zclaude Keychain item reaches the keys agent from an SSH session, not only sync's: the

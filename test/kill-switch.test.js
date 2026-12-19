@@ -97,6 +97,16 @@ describe("zclaude off and on", () => {
     assert.equal(shimStatus({ env }).installed, false);
   });
 
+  it("on Windows records the batch shims it removes, and `on` writes them back", async () => {
+    const run = async () => ({ ok: true });
+    await installShims({ env, platform: "win32", node: "C:/node/node.exe", run });
+    await quietly(() => cmdOff({ env, options: {}, platform: "win32" }));
+    assert.equal((await offRecord(env)).shims, true);
+    assert.equal(shimStatus({ env, platform: "win32" }).installed, false);
+    await quietly(() => cmdOn({ env, options: {}, platform: "win32" }, { routerOn: async () => 0 }));
+    assert.equal(shimStatus({ env, platform: "win32" }).installed, true);
+  });
+
   it("`on` when zclaude is not off changes nothing", async () => {
     const { err } = await quietly(() => cmdOn({ env, options: {} }, { routerOn: async () => assert.fail("no") }));
     assert.match(err, /not off/u);
