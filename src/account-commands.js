@@ -7,6 +7,7 @@ import { installShims, shimStatus, uninstallShims } from "./global.js";
 import { log } from "./logger.js";
 import { findProfile, listProfiles } from "./profiles.js";
 import { info, success, warn } from "./ui/log.js";
+import { printView } from "./ui/panel.js";
 import { notPrimary } from "./profiles/local.js";
 
 function printJson(value) {
@@ -36,16 +37,57 @@ async function overview(env) {
   return { ...accounts, shims: shimStatus({ env }) };
 }
 
-function showOverview(state) {
-  info(`Active: ${describe(state.active)}${state.since ? ` (since ${state.since})` : ""}.`);
-  const pins = Object.entries(state.pins);
-  for (const [dir, account] of pins) info(`  ${dir} is pinned to ${describe(account)}.`);
-  if (!state.shims.installed) {
-    warn("The claude shims are not installed, so only `zclaude` launches follow this.");
-    info("  `zclaude setup shims` makes plain `claude` and the editor follow it too.");
-  } else if (!state.shims.onPath) {
-    warn(`This shell does not find ${state.shims.dir}/claude first. Open a new terminal.`);
+/** The account's name as the title says it. */
+function titleOf(account) {
+  if (account === DEFAULT_ACCOUNT) return "your default login";
+  if (account === AUTO_ACCOUNT) return "auto (the account with the most room)";
+  return account;
+}
+
+/**
+ * `zclaude use` with no account: where new sessions start, then the router,
+ * sync, the shims and the pins, each with the command that changes it.
+ */
+async function showOverview(state, env) {
+  const [{ loadRouterConfig }, { readSyncState, isOn }, { isOff }] = await Promise.all([
+    import("./router/config.js"),
+    import("./sync/engine.js"),
+    import("./kill-switch.js"),
+  ]);
+  if (isOff(env)) {
+    printView({
+      title: "zclaude is off: every claude starts on your default login",
+      hint: "`zclaude on` puts zclaude back as it was.",
+    });
+    return EXIT.OK;
   }
+  const [{ config }, sync] = await Promise.all([loadRouterConfig({ env }), readSyncState(env).catch(() => null)]);
+  const since = state.since
+    ? new Date(state.since).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+    : null;
+  const shims = state.shims.installed
+    ? state.shims.onPath
+      ? null
+      : { label: "shims", value: "this terminal finds another claude first", action: "open a new terminal" }
+    : { label: "shims", value: "not installed: only `zclaude` launches follow this", action: "zclaude setup shims" };
+  printView({
+    title: `New sessions start on ${titleOf(state.active)}`,
+    rows: [
+      since ? { label: "since", value: since } : null,
+      config.enabled
+        ? { label: "router", value: `on · ${config.anthropic}`, action: "zclaude router off" }
+        : { label: "router", value: "off", action: "zclaude router on" },
+      sync && isOn(sync)
+        ? { label: "sync", value: `on${sync.email ? ` · ${sync.email}` : ""}`, action: "zclaude sync status" }
+        : { label: "sync", value: "off", action: "zclaude sync on" },
+      shims,
+      ...Object.entries(state.pins).map(([dir, account]) => ({
+        label: "pinned",
+        value: `${dir} → ${titleOf(account)}`,
+      })),
+    ],
+    hint: "Switch: `zclaude use <account>` · usage: `zclaude usage` · kill switch: `zclaude off`",
+  });
   return EXIT.OK;
 }
 
@@ -92,7 +134,7 @@ export async function cmdUse({ options, env }) {
   if (extra.length > 0) throw usageError("`zclaude use` takes one account.");
   if (!name) {
     const state = await overview(env);
-    return options.json ? printJson(state) : showOverview(state);
+    return options.json ? printJson(state) : showOverview(state, env);
   }
   const account = await requireAccount(name, env, "be the account sessions start on");
   const next = await setActive(account.id, env);

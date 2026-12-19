@@ -72,11 +72,15 @@ function windowOf(usage, key) {
  * each carries its own. A per-model window resets with the week it belongs to,
  * so repeating that time beside it would be three columns saying one thing.
  */
-function cell(window, { timed = false, bars = true, now = Date.now() } = {}) {
+/**
+ * @param {{pct: number, resetsAt?: number | null} | null} window
+ * @param {{timed?: boolean, bars?: boolean, now?: number, colour?: (gauge: string, pct: number) => string}} [options]
+ */
+function cell(window, { timed = false, bars = true, now = Date.now(), colour = (text, _pct) => text } = {}) {
   const width = cellWidth({ timed, bars });
   if (!window) return "–".padStart(Math.round(width / 2)).padEnd(width);
   const pct = `${String(Math.round(window.pct)).padStart(4)}%`;
-  const shown = bars ? `${gauge(window.pct)}${pct}` : pct.trimStart().padStart(NUMBER);
+  const shown = bars ? `${colour(gauge(window.pct), window.pct)}${pct}` : pct.trimStart().padStart(NUMBER);
   return timed ? `${shown}  ${countdown(window.resetsAt, now).padEnd(CLOCK - 2)}` : shown;
 }
 
@@ -88,10 +92,14 @@ function cellWidth({ timed, bars }) {
  * Lay the table out, dropping the columns a narrow terminal has no room for.
  *
  * @param {Array<{name: string, usage?: object, busy?: object, loading?: boolean}>} rows
- * @param {{columns?: number, now?: number, nameWidth?: number, maxName?: number}} [options]
+ * @param {{columns?: number, now?: number, nameWidth?: number, maxName?: number, colour?: (gauge: string, pct: number) => string, heading?: string}} [options]
+ *   colour: paints a gauge by its percentage (the gauge's width is measured before, so codes do not shift columns)
  * @returns {{header: string, rows: string[], width: number}}
  */
-export function layout(rows, { columns = 80, now = Date.now(), nameWidth, maxName = MAX_NAME } = {}) {
+export function layout(
+  rows,
+  { columns = 80, now = Date.now(), nameWidth, maxName = MAX_NAME, colour, heading = "profile" } = {},
+) {
   const names = windowNames(rows);
   // A long name is cut rather than allowed to push every column right. The
   // built-in "Claude Code + Z.ai GLM Coding Plan" is 34 characters on its own,
@@ -128,7 +136,7 @@ export function layout(rows, { columns = 80, now = Date.now(), nameWidth, maxNam
   const columnWidth = (index) =>
     Math.max(cellWidth({ timed: timedAt(index), bars: keep.bars }), shown[index].label.length);
   const head = [
-    "profile".padEnd(keep.name),
+    heading.padEnd(keep.name),
     ...shown.map((window, index) => window.label.padEnd(columnWidth(index))),
     ...(keep.sessions ? ["sessions"] : []),
   ];
@@ -140,7 +148,7 @@ export function layout(rows, { columns = 80, now = Date.now(), nameWidth, maxNam
     const cells =
       state === undefined
         ? windows.map((window, index) =>
-            cell(window, { timed: timedAt(index), bars: keep.bars, now }).padEnd(columnWidth(index)),
+            padVisible(cell(window, { timed: timedAt(index), bars: keep.bars, now, colour }), columnWidth(index)),
           )
         : [
             state.padEnd(cellWidth({ timed: timedAt(0), bars: keep.bars })),
@@ -156,6 +164,13 @@ export function layout(rows, { columns = 80, now = Date.now(), nameWidth, maxNam
   });
   const render = (parts) => parts.join("  ").trimEnd();
   return { header: render(head), rows: laid.map((parts) => render(parts)), width: keep.name };
+}
+
+/** Pad to a width counted without colour codes. */
+function padVisible(text, width) {
+  // eslint-disable-next-line no-control-regex -- the escape is what is measured out
+  const shown = text.replaceAll(/\u{1B}\[[0-9;]*m/gu, "").length;
+  return text + " ".repeat(Math.max(0, width - shown));
 }
 
 /** A name in its column: padded, or cut with an ellipsis that says it was cut. */

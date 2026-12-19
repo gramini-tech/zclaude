@@ -52,12 +52,14 @@ export function accountLabel(identity) {
  *
  * `where` is "keychain", "file", "none" or "unknown". A plaintext file is
  * worth surfacing, so it is reported distinctly. "unknown" means the Keychain
- * would not answer: the item may well be there.
+ * would not answer: the item may well be there. `service` names the item when
+ * the directory does not: the default login's is the bare
+ * `Claude Code-credentials`, never one derived from `~/.claude`.
  * @param {string} configDir
- * @param {ProbeOptions} [options]
+ * @param {ProbeOptions & {service?: string}} [options]
  * @returns {Promise<{where: "keychain" | "file" | "none" | "unknown", secret: string | null}>}
  */
-export async function readLogin(configDir, { platform = process.platform, env = process.env, security } = {}) {
+export async function readLogin(configDir, { platform = process.platform, env = process.env, security, service } = {}) {
   const file = credentialFilePath(configDir);
   const onDisk = await stat(file)
     .then(() => true)
@@ -65,7 +67,11 @@ export async function readLogin(configDir, { platform = process.platform, env = 
   if (platform !== "darwin") return { where: onDisk ? "file" : "none", secret: null };
   let secret;
   try {
-    secret = await readCredential({ service: claudeCredentialService(configDir), env, ...(security && { security }) });
+    secret = await readCredential({
+      service: service ?? claudeCredentialService(configDir),
+      env,
+      ...(security && { security }),
+    });
   } catch {
     return { where: "unknown", secret: null };
   }

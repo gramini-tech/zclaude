@@ -282,9 +282,14 @@ describe("the extension sends only argv the CLI's api accepts", () => {
     );
   });
 
-  it("the terminal commands typed for the person stay human commands, never api", () => {
-    for (const line of ["account login", "account add", "self update"]) {
-      assert.ok(EXTENSION.includes(line), `${line} is still sent to the person's terminal`);
+  it("the commands run in a terminal for the person stay human commands, never api", () => {
+    for (const args of ['["account", "login", name]', '["account", "add"]', '["self", "update"]', '["sync", "on"]']) {
+      assert.ok(EXTENSION.includes(args), `${args} is still what the person's terminal runs`);
     }
+  });
+
+  it("runs a terminal's command as its process, never typed into a shell", () => {
+    assert.equal(EXTENSION.includes("sendText("), false, "typing into a fresh shell can be swallowed by its start-up");
+    assert.match(EXTENSION, /createTerminal\(\{ name: title, shellPath: binary, shellArgs: args/u);
   });
 });

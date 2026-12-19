@@ -12,7 +12,7 @@ import {
   registryPath,
   removeRegistered,
 } from "../src/profiles/registry.js";
-import { accountLabel, probeProfile, readIdentity } from "../src/profiles/probe.js";
+import { accountLabel, probeProfile, readIdentity, readLogin } from "../src/profiles/probe.js";
 import { isolatedEnv, tempHome } from "./helpers.js";
 
 describe("profile registry", () => {
@@ -193,6 +193,32 @@ describe("profile probe", () => {
     const probe = await probeProfile({ name: "y", dir }, { platform: "darwin", security: empty });
     assert.equal(probe.signedIn, false);
     assert.equal(probe.secret, null);
+  });
+});
+
+describe("reading a login", () => {
+  // The default login's item is the bare service. Deriving one from ~/.claude
+  // asked for an item that never exists, and the default login read as signed
+  // out while its numbers loaded (0.5.0).
+  it("asks for the service it is given rather than one derived from the directory", async () => {
+    const asked = [];
+    const security = async (args) => {
+      asked.push(args[args.indexOf("-s") + 1]);
+      return { code: 0, stdout: `${JSON.stringify({ claudeAiOauth: { accessToken: "a" } })}\n`, stderr: "" };
+    };
+    const login = await readLogin("/Users/x/.claude", {
+      platform: "darwin",
+      env: { USER: "x" },
+      security,
+      service: "Claude Code-credentials",
+    });
+    assert.deepEqual(asked, ["Claude Code-credentials"]);
+    assert.equal(login.where, "keychain");
+  });
+
+  it("the account list reads the default login by its record's service", async () => {
+    const source = await readFile(new URL("../src/profiles/commands/list.js", import.meta.url), "utf8");
+    assert.match(source, /readLogin\(record\.dir, \{[^}]*service: record\.credentialService/u);
   });
 });
 

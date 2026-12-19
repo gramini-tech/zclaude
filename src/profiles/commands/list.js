@@ -14,15 +14,7 @@ import {
 } from "../../credentials/identity.js";
 import { EXIT } from "../../errors.js";
 import { log } from "../../logger.js";
-import {
-  defaultLoginRecord,
-  formatCredits,
-  formatUsage,
-  signInHint,
-  usageForAll,
-  usageKeyOf,
-  usageRows,
-} from "../../usage/index.js";
+import { defaultLoginRecord, signInHint, usageForAll, usageKeyOf } from "../../usage/index.js";
 import { info, mask, paint } from "../../ui/log.js";
 import { readState, writeState } from "../../store.js";
 import { describeModel } from "../local.js";
@@ -143,7 +135,7 @@ async function defaultLoginRow(env, options = {}) {
   const record = defaultLoginRecord(env);
   const [identity, login] = await Promise.all([
     defaultIdentity(env),
-    readLogin(record.dir, { platform, env, ...(security && { security }) }),
+    readLogin(record.dir, { platform, env, service: record.credentialService, ...(security && { security }) }),
   ]);
   /** @type {boolean | "unknown"} */
   const signedIn = login.where === "unknown" ? "unknown" : login.where !== "none";
@@ -214,6 +206,12 @@ export async function cmdList({ env, options, platform = process.platform }) {
     process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
     return EXIT.OK;
   }
+  if (usage) return printUsageTable({ env, rows, builtin, usage, shared });
+  return printAccountList({ rows, builtin, shared });
+}
+
+/** `zclaude account list`: every account with its provider, its login and what it shares. */
+function printAccountList({ rows, builtin, shared }) {
   // Columns are sized from the content: an account is an email plus its
   // organization, which is how two profiles on one login stay distinguishable,
   // and that is wider than any fixed guess.
@@ -255,33 +253,79 @@ export async function cmdList({ env, options, platform = process.platform }) {
         `${indent}${grey(`signed in to the wrong account: this profile is for ${binding.boundTo}`)}\n`,
       );
     }
-    if (usage && local) process.stdout.write(`${indent}${grey("no limits: your own machine")}\n`);
-    else if (usage) writeUsageLines(usage[one.name], one.name, { indent, grey, builtin: !one.row });
   }
   if (rows.length === 0) info("No profiles yet. `zclaude account add` makes one.");
   return EXIT.OK;
 }
 
 /**
- * A row's usage on lines of its own: an account plus three windows and their
- * reset times does not fit in 80 columns, and this is the surface with room.
+ * `zclaude usage`: one table, a row per account, each window a coloured gauge
+ * with its number and when it resets; the account new sessions start on is
+ * ticked. A profile on the same account as an earlier row says so instead of
+ * repeating its numbers. Model servers are listed under it, and what needs
+ * doing (an expired login, a profile on the wrong account) comes last, each
+ * with its command.
  */
-function writeUsageLines(usage, name, { indent, grey, builtin }) {
-  const windows = usageRows(usage);
-  if (windows.length === 0) {
-    const numbers = formatUsage(usage);
-    if (numbers) process.stdout.write(`${indent}${grey(numbers)}\n`);
-    // "login expired" on its own leaves you to go and look up the cure.
-    const hint = signInHint(usage, builtin ? { id: name, builtin: true } : name);
-    if (hint) process.stdout.write(`${indent}${grey(`fix it: ${hint.how}`)}\n`);
-    return;
+async function printUsageTable({ env, rows, builtin, usage, shared }) {
+  const [{ readAccounts }, { liveSessions, byProfile }, { layout }, { printView, style, severityStyle }] =
+    await Promise.all([
+      import("../../active.js"),
+      import("../../sessions/index.js"),
+      import("../../usage/table.js"),
+      import("../../ui/panel.js"),
+    ]);
+  const [accounts, sessions] = await Promise.all([
+    readAccounts(env),
+    liveSessions({ env, reap: false, activity: false }).catch(() => []),
+  ]);
+  const busy = byProfile(sessions);
+  const named = [{ name: "claude", record: null }, ...rows.map(({ record }) => ({ name: record.name, record }))];
+  const plans = named.filter((one) => !isLocalServer(one.record));
+  const helpers = named.filter((one) => isLocalServer(one.record));
+  const table = layout(
+    plans.map((one) => ({ name: one.name, usage: usage[one.name], busy: busy.get(one.name) })),
+    {
+      columns: process.stdout.columns || 100,
+      heading: "account",
+      colour: (gauge, pct) => style(gauge, severityStyle(pct)),
+    },
+  );
+  // Two names for one account would repeat the same numbers. The account new
+  // sessions start on keeps them; otherwise the first name does, and every
+  // other name says whose they are.
+  const ownerOf = (one) => {
+    const group = new Set([one.name, ...(shared.get(one.name) ?? [])]);
+    if (group.has(accounts.active)) return accounts.active;
+    return plans.find((plan) => group.has(plan.name))?.name ?? one.name;
+  };
+  const lines = plans.map((one, index) => {
+    const mark = one.name === accounts.active ? style("✓ ", "green") : "  ";
+    const owner = ownerOf(one);
+    if (owner !== one.name)
+      return `${mark}${one.name.padEnd(table.width)}  ${style(`same account as ${owner}`, "grey")}`;
+    return `${mark}${table.rows[index]}`;
+  });
+  const helperLines = helpers.map(
+    (one) => `  ${one.name.padEnd(table.width)}  ${style("your own model server: a helper, no limits", "grey")}`,
+  );
+  const notes = [];
+  for (const one of plans) {
+    const hint = signInHint(usage[one.name], one.record ? one.name : { id: one.name, builtin: true });
+    if (hint) notes.push(`${one.name}: ${hint.why}   ${style(`→ ${hint.how}`, "grey")}`);
+    const binding = one.record
+      ? bindingSummary(one.record, rows.find((row) => row.record === one.record)?.probe.identity)
+      : null;
+    if (binding?.state === "drifted")
+      notes.push(`${one.name} is signed in to the wrong account (it is for ${binding.boundTo})`);
   }
-  for (const window of windows) {
-    const text = `${window.label.padEnd(12)} ${String(window.pct).padStart(3)}%  ${window.resets}`.trimEnd();
-    process.stdout.write(`${indent}${grey(text)}\n`);
-  }
-  const credits = formatCredits(usage?.credits);
-  if (credits) process.stdout.write(`${indent}${grey(credits)}\n`);
+  if (builtin.row.previous)
+    notes.push(`your default login was signed in outside zclaude; it was ${builtin.row.previous}`);
+  process.stdout.write(`  ${style(table.header, "grey")}\n${[...lines, ...helperLines].join("\n")}\n`);
+  printView({
+    notes,
+    hint: "Switch: `zclaude use <account>` · accounts: `zclaude account list` · refresh: `zclaude usage --force`",
+  });
+  return EXIT.OK;
 }
 
 // --------------------------------------------------------------------- show

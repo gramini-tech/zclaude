@@ -13,18 +13,22 @@ row per account: your default login first, then every profile `zclaude` knows. E
 rolling 5-hour window, the week and the separately metered weekly window for each model, with a bar
 and the time the window resets, plus how many Claude Code sessions are open on that account.
 
-Each row has a `use` link, which makes it the machine's account (`zclaude use`), and a `pin here`
-link, which gives this folder that account (`zclaude pin`). A row whose login has expired has a
-`sign in` link that opens a terminal running `zclaude account login <name>`; for the default login
-Claude Code asks for its own sign-in, so there is no link.
+The hover leads with the account new sessions start on and a **Switch** link, then one line each for
+the router and sync with their next action. In the table each row has a **Use** link, which makes it
+the machine's account (`zclaude use`); a row whose login has expired has a **Sign in** link that opens
+a terminal running `zclaude account login <name>`. For the default login Claude Code asks for its own
+sign-in, so there is no link.
 
-Clicking the item opens a list: Auto, the default login and each profile, each making that the
-machine's account. The list also carries:
+Clicking the item opens a menu in sections:
 
-- **Pin this folder to an account…** or, on a pinned folder, **Unpin this folder**.
-- **Refresh usage** fetches past the cache. This is the retry when the usage API errored.
-- **Add a profile…** opens a terminal running `zclaude account add`, because signing in needs a browser.
-- **Remove a profile…** runs the account removal behind a confirmation.
+- **New sessions start on**: Auto, the default login and each profile, with their usage.
+- **This folder**: pin it to an account, or unpin it (`zclaude pin`).
+- **Router**: sticky, balanced or off.
+- **More**: set up or run sync, add an account (a terminal, because signing in needs a browser),
+  remove one behind a confirmation, refresh usage past the cache, and turn zclaude off.
+
+A command that needs a terminal (signing in, adding an account, setting up sync) opens one in the
+editor area running zclaude itself, not typed into a shell.
 
 After a switch, sessions already open move to the new account at their next turn boundary, with no
 reload: the wrapper `zclaude setup shims` installs relays each panel's claude and ends it there, and

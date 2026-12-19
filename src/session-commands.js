@@ -8,12 +8,14 @@
 import { EXIT } from "./errors.js";
 import { allSessions, byAccount, byProfile } from "./sessions/index.js";
 import { elapsed } from "./usage/when.js";
-import { info, paint } from "./ui/log.js";
+import { info } from "./ui/log.js";
+import { printView, style } from "./ui/panel.js";
 
 const STATE_TEXT = Object.freeze({
   working: "active",
   idle: "idle",
-  unknown: "not tracked (outside zclaude)",
+  // Started outside zclaude: running, but its activity is not tracked.
+  unknown: "outside",
 });
 
 /**
@@ -33,33 +35,26 @@ export async function cmdSessions({ options, env }, { now = Date.now(), psImpl, 
     info("Sessions started by zclaude are tracked here; this machine only.");
     return EXIT.OK;
   }
-  const grey = (text) => paint(text, "grey", process.stdout);
+  const grey = (text) => style(text, "grey");
   const width = Math.max(...sessions.map((session) => (session.profile ?? "unknown").length), 7);
-  for (const session of sessions) {
+  const lines = sessions.map((session) => {
+    const dot = { working: style("●", "green"), idle: grey("○") }[session.state] ?? grey("·");
     const name = (session.profile ?? "unknown").padEnd(width);
-    const state = STATE_TEXT[session.state] ?? session.state;
-    const last = session.tracked ? elapsed(session.lastActiveAt || session.startedAt, now) : "";
-    const where = session.cwd ? grey(` ${session.cwd}`) : "";
+    const state = (STATE_TEXT[session.state] ?? session.state).padEnd(8);
+    const last = session.tracked ? elapsed(session.lastActiveAt || session.startedAt, now).padEnd(9) : " ".repeat(9);
     // A routed session is not spending the account its profile names, so the
     // profile column alone would mislead anybody reading this to decide where
     // to start the next one.
-    const via = session.routed ? grey(" routed") : "";
-    process.stdout.write(
-      `${name}  ${state.padEnd(22)} ${grey(`pid ${String(session.pid).padEnd(7)}`)}${last ? grey(last.padEnd(10)) : " ".repeat(10)}${via}${where}\n`,
-    );
-  }
-  const counts = byProfile(sessions);
-  const crowded = [...counts].filter(([, entry]) => entry.total > 1);
-  if (crowded.length > 0) {
-    info("");
-    for (const [profile, entry] of crowded) {
-      info(`"${profile}" is running ${entry.total} sessions, which share one account's limits.`);
-    }
-  }
-  if (sessions.some((session) => session.routed)) {
-    info("");
-    info("A routed session picks its account per request, so its profile name is where it started, not where it is.");
-    info("`zclaude router log` says where each request actually went.");
-  }
+    const via = session.routed ? "routed  " : " ".repeat(8);
+    return `${dot} ${name}  ${state} ${grey(last)} ${grey(via)}${grey(session.cwd ?? `pid ${session.pid}`)}`;
+  });
+  process.stdout.write(`${lines.join("\n")}\n`);
+  const crowded = [...byProfile(sessions)].filter(([, entry]) => entry.total > 1);
+  printView({
+    notes: crowded.map(([profile, entry]) => `${profile} runs ${entry.total} sessions on one account's limits`),
+    hint: sessions.some((session) => session.routed)
+      ? "A routed session's name is where it started; `zclaude router log` shows where each request went."
+      : null,
+  });
   return EXIT.OK;
 }

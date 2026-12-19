@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { password } from "@inquirer/prompts";
 
 import { openUrl } from "./browser.js";
+import { printView, style } from "./ui/panel.js";
 import { promptForCallback } from "./callback/paste.js";
 import { requireClaude, runClaude } from "./claude.js";
 import { acquire } from "./credentials/locks.js";
@@ -250,13 +251,6 @@ async function cmdNow({ env }, { connect: connectImpl, round }) {
   }
 }
 
-/** The first line of `sync status`: off, signed out and why, or on as whom. */
-function statusHead(state, off) {
-  if (state.fsm.state === "off") return off;
-  if (state.fsm.state === "signed_out") return `signed out: ${state.lastError ?? SIGNED_OUT_MESSAGE}`;
-  return `on as ${state.email}`;
-}
-
 /**
  * `sync status`: the sync record and nothing else. No secret is read and
  * Drive is not asked, so the editor can call it (as `api sync`) as often as
@@ -280,20 +274,45 @@ async function cmdStatus({ env, options }) {
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
     return EXIT.OK;
   }
-  const grey = (text) => paint(text, "grey", process.stdout);
-  const label = (text) => text.padEnd(10);
-  const head = statusHead(state, grey("off (`zclaude sync on`)"));
-  process.stdout.write(`${label("sync")}${head}\n`);
-  process.stdout.write(`${label("machine")}${state.label} ${grey(state.machine.slice(0, 8))}\n`);
-  if (state.lastSync) process.stdout.write(`${label("last")}${state.lastSync}, ${summary.keys} items in step\n`);
-  if (state.fsm.state === "waiting") warn(`Last round failed: ${state.lastError}; trying again after the backoff.`);
-  if (summary.enabled) reportTokenGaps(summary.tokens);
-  for (const one of state.pending) {
-    info(
-      `${one.label} asks to join (code ${showCode(one.code)}): \`zclaude sync approve ${one.machine}\` or \`zclaude sync deny ${one.machine}\`.`,
-    );
-  }
+  printView(syncView(state, summary));
   return EXIT.OK;
+}
+
+/** The next command for sync's state. */
+function syncHint(on, fsm) {
+  if (on) return "Sync now: `zclaude sync now` · stop: `zclaude sync off`";
+  if (fsm === "signed_out") return "Sign in again: `zclaude sync on`";
+  return "Turn it on: `zclaude sync on` (sign in with Google; the first machine sets a recovery passphrase)";
+}
+
+/** `sync status` as a view: off, signed out or on as whom, this machine, the last round, and who waits to join. */
+function syncView(state, summary) {
+  const grey = (text) => style(text, "grey");
+  const on = summary.enabled;
+  const title = on ? `Sync on · ${state.email}` : state.fsm.state === "signed_out" ? "Sync signed out" : "Sync off";
+  const fix = grey("→ zclaude sync token <account>");
+  const { missing, expiring } = summary.tokens;
+  const notes = [
+    state.fsm.state === "signed_out" ? (state.lastError ?? SIGNED_OUT_MESSAGE) : null,
+    state.fsm.state === "waiting" ? `the last round failed: ${state.lastError}; it tries again after a pause` : null,
+    on && missing.length > 0 ? `no synced token yet for ${missing.join(", ")}   ${fix}` : null,
+    on && expiring.length > 0 ? `synced tokens ending soon: ${expiring.join(", ")}   ${fix}` : null,
+  ].filter(Boolean);
+  return {
+    title,
+    rows: [
+      // The machine's id is only kept once sync is on; before that it is drawn afresh each time.
+      on ? { label: "machine", value: `${state.label} ${grey(state.machine.slice(0, 8))}` } : null,
+      state.lastSync ? { label: "last", value: `${state.lastSync} ${grey(`· ${summary.keys} items in step`)}` } : null,
+      ...state.pending.map((one) => ({
+        label: "joining",
+        value: `${one.label} ${grey(`code ${showCode(one.code)}`)}`,
+        action: `zclaude sync approve ${one.machine}`,
+      })),
+    ],
+    notes,
+    hint: syncHint(on, state.fsm.state),
+  };
 }
 
 /**

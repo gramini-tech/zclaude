@@ -37,7 +37,7 @@ describe("zclaude sessions", () => {
     }
   });
 
-  it("lists a live session with its profile, pid and how long it has been quiet", async () => {
+  it("lists a live session with its state, its profile, how long it has been quiet and its folder", async () => {
     const home = await tempHome();
     try {
       const env = envFor(home);
@@ -53,7 +53,7 @@ describe("zclaude sessions", () => {
         { env, now: NOW - 30 * 60_000 },
       );
       const result = await sessions(env);
-      assert.match(result.out, /^work\s+idle\s+pid \d+\s+30m ago\s+\/repo/mu);
+      assert.match(result.out, /^○ work\s+idle\s+30m ago\s+\/repo$/mu);
     } finally {
       await home.cleanup();
     }
@@ -77,8 +77,8 @@ describe("zclaude sessions", () => {
       );
       const result = await sessions(env);
       assert.match(result.out, /routed/u);
-      assert.match(result.err, /picks its account per request/u);
-      assert.match(result.err, /router log/u, "and says where to look for the truth");
+      assert.match(result.out, /name is where it started/u);
+      assert.match(result.out, /router log/u, "and says where to look for the truth");
     } finally {
       await home.cleanup();
     }
@@ -101,7 +101,7 @@ describe("zclaude sessions", () => {
       );
       const result = await sessions(env);
       assert.doesNotMatch(result.out, /routed/u);
-      assert.doesNotMatch(result.err, /per request/u);
+      assert.doesNotMatch(result.out, /where it started/u);
     } finally {
       await home.cleanup();
     }
@@ -119,7 +119,7 @@ describe("zclaude sessions", () => {
         );
       }
       const result = await sessions(env);
-      assert.match(result.err, /"work" is running 2 sessions, which share one account's limits/u);
+      assert.match(result.out, /! work runs 2 sessions on one account's limits/u);
     } finally {
       await home.cleanup();
     }

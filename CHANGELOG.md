@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.1
+
+### A calmer hover, a menu in sections, and status views in the CLI
+
+- The VS Code hover (0.13.0) leads with the account new sessions start on and one **Switch** link, then
+  one line each for the router and sync with their next step, then a compact table: `5h`, `Week` and
+  each model's week as bars, a dot and count for sessions, and one **Use** link a row. Pinning moved
+  to the menu, the twin-account and changed-login notes moved under the table, and the footer is
+  Refresh, Add account and Menu. Credits show only on an account that has them switched on.
+- The menu is in sections (where new sessions start, this folder, the router, more), one line a row,
+  each account with its usage; it gained sync and the kill switch, and lost the detail lines.
+- Signing in, adding an account and setting up sync open a terminal that runs zclaude itself, in the
+  editor area, instead of typing the command into a new shell; "Set up with Google" could do nothing
+  when the shell's start-up swallowed the typed line.
+- `zclaude use`, `zclaude usage`, `router status`, `sync status` and `sessions` print one shape: a
+  bold title, aligned rows each with the command that changes it, notes, and one hint. `zclaude usage`
+  is a table of coloured gauges with the account in use ticked and a twin saying whose numbers it
+  shares; router status groups the classes that go the same way and shows what answered lately even
+  with routing off.
+
+### Fixes
+
+- The default login read as signed out: its Keychain item was looked for under a name derived from
+  `~/.claude` instead of `Claude Code-credentials`, so the hover offered a sign-in and the status bar
+  a warning while its numbers loaded.
+- Choosing a menu row with no action (a section heading) fell through to switching account and
+  reopened the menu.
+
 ## 0.5.0
 
 ### Sync your profiles to every machine

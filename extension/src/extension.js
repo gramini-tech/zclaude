@@ -62,13 +62,29 @@ async function zclaudeVersion() {
   return found === "unknown" ? null : found;
 }
 
+/**
+ * Run a zclaude command in a terminal of its own, as the terminal's process:
+ * no shell in between and nothing typed into one, so a slow or unusual shell
+ * start-up cannot swallow it (typing into a fresh shell is how "Set up sync"
+ * once did nothing). It opens in the editor area, where it cannot be missed,
+ * and stays open on its output when the command ends.
+ * @param {string} title
+ * @param {string[]} args
+ */
+function zclaudeTerminal(title, args) {
+  if (!locate()) return null;
+  log(`terminal: zclaude ${args.join(" ")}`);
+  const location = vscode.TerminalLocation ? { location: vscode.TerminalLocation.Editor } : {};
+  const terminal = vscode.window.createTerminal({ name: title, shellPath: binary, shellArgs: args, ...location });
+  terminal.show();
+  return terminal;
+}
+
 /** Offer the update rather than just refusing. */
 async function reportTooOld(installed) {
   const choice = await vscode.window.showWarningMessage(outdatedText(installed), "Update zclaude");
   if (choice !== "Update zclaude") return;
-  const terminal = vscode.window.createTerminal("zclaude self update");
-  terminal.show();
-  terminal.sendText(`${binary} self update`);
+  zclaudeTerminal("zclaude: update", ["self", "update"]);
 }
 
 /** The default login, then every profile; with usage when asked and allowed. */
@@ -210,21 +226,23 @@ async function pick() {
     await reportTooOld(installed);
     return;
   }
-  const [{ entries }, { pick: auto }, sessions, accounts, router] = await Promise.all([
+  const [{ entries }, { pick: auto }, sessions, accounts, router, sync] = await Promise.all([
     readEntries({ usage: true }),
     readPick(),
     readBusy(),
     readAccounts(),
     readRouter(),
+    readSync(),
   ]);
   const here = folder();
   const busy = busyByName(entries, sessions);
   const current = accounts ? selection(accounts, here) : null;
   const chosen = await vscode.window.showQuickPick(
-    quickPickItems({ entries, chosen: current, folder: here, auto, busy, router }),
+    quickPickItems({ entries, chosen: current, folder: here, auto, busy, router, sync }),
     {
-      title: "The account Claude Code sessions start on",
-      placeHolder: "Hover the zc item in the status bar for usage",
+      title: "zclaude",
+      placeHolder: "Pick the account new Claude Code sessions start on, or an action",
+      matchOnDescription: true,
     },
   );
   if (!chosen) return;
@@ -250,6 +268,14 @@ async function act(chosen, { entries }) {
       await killSwitchOff();
       return;
     }
+    case ACTIONS.syncOn: {
+      syncOn();
+      return;
+    }
+    case ACTIONS.syncNow: {
+      await syncNow();
+      return;
+    }
     case ACTIONS.pin: {
       await pinHere();
       return;
@@ -270,14 +296,18 @@ async function act(chosen, { entries }) {
       await removeProfile(entries);
       return;
     }
-    default: {
+    case ACTIONS.use: {
       if (chosen.here) return;
       if (chosen.needsSignIn) {
         signInNamed(chosen.name);
         return;
       }
       await use(chosen.name);
+      break;
     }
+    default:
+    // A section heading or anything else without an action: nothing to do.
+    // (Falling through to `use` once reopened the menu for ever.)
   }
 }
 
@@ -336,10 +366,7 @@ async function readSync() {
  * handled here, so the editor opens one with the command typed.
  */
 function syncOn() {
-  if (!locate()) return;
-  const terminal = vscode.window.createTerminal("zclaude sync on");
-  terminal.show();
-  terminal.sendText(`${binary} sync on`);
+  zclaudeTerminal("zclaude: set up sync", ["sync", "on"]);
 }
 
 /** Join requests already asked about in this window, so each is asked once. */
@@ -532,18 +559,12 @@ async function settle(accounts, entries) {
  * @param {string} name
  */
 function signInNamed(name) {
-  if (!locate()) return;
-  const terminal = vscode.window.createTerminal(`zclaude sign in: ${name}`);
-  terminal.show();
-  terminal.sendText(`${binary} account login ${name}`);
+  zclaudeTerminal(`zclaude: sign in ${name}`, ["account", "login", name]);
 }
 
 /** Signing in needs a browser and a terminal, so this opens one. */
 function addProfile() {
-  if (!locate()) return;
-  const terminal = vscode.window.createTerminal("zclaude account add");
-  terminal.show();
-  terminal.sendText(`${binary} account add`);
+  zclaudeTerminal("zclaude: add account", ["account", "add"]);
 }
 
 async function removeProfile(entries) {

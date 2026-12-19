@@ -37,6 +37,8 @@ const ACTIONS = Object.freeze({
   routerBalanced: "zclaude.action.routerBalanced",
   routerOff: "zclaude.action.routerOff",
   off: "zclaude.action.off",
+  syncOn: "zclaude.action.syncOn",
+  syncNow: "zclaude.action.syncNow",
   pin: "zclaude.action.pin",
   unpin: "zclaude.action.unpin",
   refresh: "zclaude.action.refresh",
@@ -306,6 +308,13 @@ function severity(pct) {
 }
 
 /** Every window a column is needed for, in the order they first appear. */
+/** A column's heading: short, since the hover gives a column little width. */
+function columnTitle(name) {
+  if (name === "5 hours") return "5h";
+  if (name === "week") return "Week";
+  return name;
+}
+
 function windowNames(profiles, usage) {
   const models = [];
   for (const profile of profiles) {
@@ -405,12 +414,13 @@ function anchor(text, command, ...args) {
 }
 
 /**
- * The hover panel: every account, its windows, its sessions, and the things
- * you can do to it.
+ * The hover panel, in the order a glance needs it: where new sessions start
+ * and the one thing to do about it; the router and sync, each with its next
+ * step; every account's windows; then the notes and the footer actions.
  *
  * This is the popup, and it is a hover because that is the only anchored
  * surface an extension has. There is no API to open a hover on click, so the
- * rich view lives here and the click opens a plain list for picking.
+ * rich view lives here and the click opens the menu.
  *
  * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, busy?: Record<string, object>, version?: string | null, now?: number, error?: string | null, router?: object | null, sync?: object | null, editorClaude?: boolean}} args
  */
@@ -425,62 +435,71 @@ function hoverPanel({
   sync = null,
   editorClaude = true,
 }) {
-  const lines = ["**zclaude**: the account Claude Code sessions start on", ""];
   if (version !== undefined && !isSupported(version)) {
-    lines.push(outdatedText(version), "", link("Update zclaude", "zclaude.pick"));
-    return lines.join("\n");
+    return [
+      "#### $(warning) zclaude needs an update",
+      "",
+      outdatedText(version),
+      "",
+      link("$(cloud-download) Update", "zclaude.pick"),
+    ].join("\n");
   }
   if (error && entries.length === 0) {
-    lines.push(`The accounts could not be read: ${escapeHtml(error)}`, "");
-    return lines.join("\n");
+    return ["#### $(warning) zclaude could not read your accounts", "", escapeHtml(error)].join("\n");
   }
-  lines.push(usingLine({ entries, chosen }), "");
-  if (!editorClaude) {
-    lines.push(
-      `$(warning) The Claude Code extension is not installed in this editor, so there are no sessions here for zclaude to switch. ${link("Install it", "workbench.extensions.search", CLAUDE_CODE_EXTENSION)}`,
-      "",
-    );
-  }
-  const status = statusLines({ entries, router, sync, now });
-  for (const line of status) lines.push(line, "");
   const usage = usageByName(entries);
   const current = chosen?.account ?? DEFAULT_LOGIN;
-  if (entries.length > 0)
-    lines.push(accountTable({ entries, usage, busy, current, pinned: chosen?.pinned, now, router }), "");
-  const credit = entries.map((entry) => creditsText(usage[entry.name]?.credits)).find(Boolean);
-  if (credit) lines.push(escapeHtml(credit), "");
-  lines.push(
-    [
-      link("$(sync) Refresh", "zclaude.refresh"),
-      link("$(add) Add", "zclaude.add"),
-      link("$(trash) Remove", "zclaude.remove"),
-    ].join(" · "),
-  );
-  return lines.join("\n");
+  const missing = editorClaude
+    ? null
+    : `$(warning) Claude Code's extension is not installed in this editor. ${link("Install", "workbench.extensions.search", CLAUDE_CODE_EXTENSION)}`;
+  const table =
+    entries.length > 0 ? accountTable({ entries, usage, busy, current, pinned: chosen?.pinned, now, router }) : null;
+  const footer = [
+    link("$(refresh) Refresh", "zclaude.refresh"),
+    link("$(add) Add account", "zclaude.add"),
+    link("$(list-unordered) Menu", "zclaude.pick"),
+  ].join("&nbsp;&nbsp;·&nbsp;&nbsp;");
+  const blocks = [
+    headline({ entries, chosen }).join("\n"),
+    missing,
+    routerLine(router),
+    syncLine(sync, now),
+    table,
+    ...notes({ entries, now }),
+    "---",
+    footer,
+  ];
+  return blocks.filter(Boolean).join("\n\n");
 }
 
-/** The lines between "where sessions start" and the table: router, sync, a changed default login, shared accounts. */
-function statusLines({ entries, router, sync, now }) {
-  const lines = [routerLine(router), syncLine(sync, now), defaultLoginChange(entries, now)].filter(Boolean);
-  const shared = sharedAccountLines(profilesOf(entries));
-  for (const line of shared) lines.push(escapeHtml(line));
-  return lines;
+/** What changes the reading of the numbers: a default login signed in elsewhere, a profile on the wrong account, two names for one account. */
+function notes({ entries, now }) {
+  return [defaultLoginChange(entries, now), ...sharedAccountLines(profilesOf(entries)).map(escapeHtml)].filter(Boolean);
 }
 
-/** What a new session here starts on, and whether that reaches the editor at all. */
-function usingLine({ entries, chosen }) {
+/**
+ * The top of the hover: the account new sessions start on, as a heading, and
+ * the one action that changes it.
+ * @returns {string[]}
+ */
+function headline({ entries, chosen }) {
   const account = chosen?.account ?? DEFAULT_LOGIN;
   const fallback = defaultEntry(entries);
-  const who = fallback && fallback.signedIn !== false ? ` (${escapeHtml(accountOf(fallback))})` : "";
-  let name = `**${escapeHtml(account)}**`;
-  if (account === DEFAULT_LOGIN) name = `your default login${who}`;
-  else if (account === AUTO) name = "**auto**, the account with the most room";
-  const sentence = chosen?.pinned
-    ? `This folder is pinned to ${name}. ${link("Unpin", "zclaude.unpin")}`
-    : `New sessions start on ${name}, in every window and terminal.`;
-  if (chosen && !chosen.followed)
-    return `${sentence}\n\n$(warning) The claude shims are not installed, so only \`zclaude\` launches follow it. ${link("Install", "zclaude.install")}`;
-  return sentence;
+  let title = `$(account) ${escapeHtml(account)}`;
+  let what = "new sessions start here, in every window and terminal";
+  if (account === DEFAULT_LOGIN) {
+    title = "$(account) Default login";
+    if (fallback && fallback.signedIn !== false) what = `${escapeHtml(accountOf(fallback))} · ${what}`;
+  } else if (account === AUTO) {
+    title = "$(sparkle) Auto";
+    what = "each new session starts on the account with the most room";
+  }
+  if (chosen?.pinned) what = `$(pinned) this folder is pinned here · ${link("Unpin", "zclaude.unpin")}`;
+  const unfollowed =
+    chosen && !chosen.followed
+      ? ["", `$(warning) Only \`zclaude\` launches follow this. ${link("Install the shims", "zclaude.install")}`]
+      : [];
+  return [`#### ${title}`, "", `${what}&nbsp;&nbsp;${link("$(arrow-swap) Switch", "zclaude.pick")}`, ...unfollowed];
 }
 
 /**
@@ -512,7 +531,7 @@ function inUseBy(router) {
 /** The table itself, as HTML, because a hover renders one and nothing else does. */
 function accountTable({ entries, usage, busy, current, pinned, now, router = null }) {
   const names = windowNames(entries, usage);
-  const head = ["", ...names, "", ""].map((name) => `<th>${escapeHtml(name)}${GUTTER}</th>`).join("");
+  const head = ["", ...names.map(columnTitle), "", ""].map((name) => `<th>${escapeHtml(name)}${GUTTER}</th>`).join("");
   const routing = { inUse: inUseBy(router), movedTo: servedOn(router).get(current) ?? null };
   const rows = entries.map((entry) => profileRow({ entry, usage, busy, current, pinned, names, now, routing }));
   return `<table><tr>${head}</tr>${rows.join("")}</table>`;
@@ -524,47 +543,59 @@ function profileRow({ entry, usage, busy, current, pinned, names, now, routing }
   // A server of your own has no plan, so no windows to draw.
   const local = entry.primary === false;
   let cells = names.map((name) => windowCell(windowOf(own, name), now)).join("");
-  if (local) cells = `<td colspan="${names.length}">no limits: your own machine<br><small>&nbsp;</small></td>`;
+  if (local) cells = `<td colspan="${names.length}">${icon("server")}&nbsp;no limits<br><small>&nbsp;</small></td>`;
   else if (stopped) cells = `<td colspan="${names.length}">${escapeHtml(stopped)}<br><small>&nbsp;</small></td>`;
-  const counts = busy[entry.name];
-  const sessions = counts?.total ? `${counts.total} ${counts.working > 0 ? "active" : "open"}` : "";
   const isDefault = entry.name === DEFAULT_LOGIN;
   const here = entry.name === current;
-  const tick = here ? '<span class="codicon codicon-check"></span>&nbsp;' : "";
-  const title = isDefault ? "default login" : escapeHtml(entry.name);
+  const tick = here ? `${icon("check")}&nbsp;` : "";
+  const title = isDefault ? "default" : escapeHtml(entry.name);
+  // Extra-usage credits matter only on an account that has them switched on;
+  // "spent" on one that never had them says nothing about the plan.
+  const credit = own?.credits?.enabled || own?.credits?.spendLimitReached ? creditsText(own.credits) : "";
   return [
     "<tr>",
-    twoLines(`${tick}<b>${title}</b>`, escapeHtml(organisationOf(entry))),
+    twoLines(`${tick}<b>${title}</b>`, escapeHtml(credit || organisationOf(entry))),
     cells,
-    twoLines(sessions, ""),
+    twoLines(sessionsCell(busy[entry.name]), ""),
     actionCell({ entry, here, pinned, usage: own, routing }),
     "</tr>",
   ].join("");
+}
+
+/** A codicon inside the table's HTML, where `$(name)` is not expanded. */
+function icon(name) {
+  return `<span class="codicon codicon-${name}"></span>`;
+}
+
+/** How many sessions run on an account: a filled dot while one works, a hollow one while all wait. */
+function sessionsCell(counts) {
+  if (!counts?.total) return "";
+  return `${icon(counts.working > 0 ? "circle-filled" : "circle-outline")}&nbsp;${counts.total}`;
 }
 
 /** What the last column offers for one row. */
 function actionCell({ entry, here, pinned, usage, routing = { inUse: new Map(), movedTo: null } }) {
   // A local model server answers subagent work through the router; it is never
   // an account a session runs on, so it is offered no use or pin.
-  if (entry.primary === false) return twoLines("load balancing", entry.local ? "local" : "");
+  if (entry.primary === false) return twoLines("helper", "");
   const isDefault = entry.name === DEFAULT_LOGIN;
   const needsSignIn = NEEDS_SIGN_IN.has(usage?.state) || (isDefault && entry.signedIn === false);
   // A broken login is offered a way out ahead of anything else. The default
   // login belongs to Claude Code, which asks for its own sign-in.
   if (needsSignIn) {
-    return twoLines(isDefault ? "Claude Code asks" : anchor("sign in", "zclaude.signIn", entry.name), "");
+    return twoLines(isDefault ? "sign in to Claude Code" : anchor("Sign in", "zclaude.signIn", entry.name), "");
   }
   // "In use" follows the router: the account answering now, which is not the
   // starting account once that one is full (sticky) or always (balanced).
   const standingFor = routing.inUse.get(entry.name);
   if (standingFor) {
     const forWhom = standingFor.length > 0 ? `for ${standingFor.map((name) => escapeHtml(name)).join(", ")}` : "";
-    return twoLines(here && pinned ? "pinned here · in use" : "in use", forWhom);
+    return twoLines(`${icon("pulse")}&nbsp;answering`, forWhom);
   }
   if (here && routing.movedTo && routing.movedTo !== entry.name)
-    return twoLines(pinned ? "pinned here" : "starts here", `now on ${escapeHtml(routing.movedTo)}`);
-  if (here) return twoLines(pinned ? "pinned here" : "in use", "");
-  return twoLines(anchor("use", "zclaude.use", entry.name), anchor("pin here", "zclaude.pinHere", entry.name));
+    return twoLines(pinned ? icon("pinned") : "", `${icon("arrow-right")}&nbsp;${escapeHtml(routing.movedTo)}`);
+  if (here) return twoLines(pinned ? icon("pinned") : "", "");
+  return twoLines(anchor("Use", "zclaude.use", entry.name), "");
 }
 
 /**
@@ -582,7 +613,7 @@ function organisationOf(profile) {
   // organisation on screen is actively misleading: it is the wrong account's.
   if (profile.binding?.state === "drifted") return "wrong account";
   const twin = profile.sameAccountAs ?? [];
-  if (twin.length > 0) return `same as ${twin.join(", ")}`;
+  if (twin.length > 0) return `= ${twin.join(", ")}`;
   const account = accountOf(profile);
   const parts = account.split(" · ");
   return parts.length > 1 ? parts.at(-1) : account;
@@ -618,7 +649,7 @@ function sharedAccountLines(profiles) {
     const key = group.join("|");
     if (seen.has(key)) continue;
     seen.add(key);
-    lines.push(`$(warning) ${group.join(" and ")} are one account, so those rows report one quota.`);
+    lines.push(`$(info) ${group.join(" and ")} are one account: their rows show one quota.`);
   }
   return lines;
 }
@@ -654,7 +685,7 @@ function defaultLoginChange(entries, now) {
   const changed = defaultEntry(entries);
   if (!changed?.previous) return null;
   const when = changed.since ? ` at ${escapeHtml(localTime(Date.parse(changed.since), now))}` : "";
-  return `$(info) Your default login was signed in to ${escapeHtml(accountOf(changed))} outside zclaude${when}; it was ${escapeHtml(changed.previous)}. Its numbers and sessions are counted for the account it holds now.`;
+  return `$(info) Your default login is now ${escapeHtml(accountOf(changed))} (signed in outside zclaude${when}; it was ${escapeHtml(changed.previous)}).`;
 }
 
 /**
@@ -665,18 +696,13 @@ function defaultLoginChange(entries, now) {
  */
 function routerLine(router) {
   if (!router) return null;
-  if (!router.enabled) return `Router: off. ${link("Turn it on", "zclaude.routerOn")}`;
-  const mode =
-    router.anthropic === "balanced"
-      ? "balanced across your accounts"
-      : "sticky, each session on its own account until it is full";
-  const alternates = (router.alternates ?? [])
-    .map((one) => (one.up === false ? `${escapeHtml(one.name)} (unreachable)` : escapeHtml(one.name)))
-    .join(", ");
-  const helpers = alternates ? `; sonnet and haiku go to ${alternates} first` : "; no alternates yet";
-  const lately = (router.serving?.models ?? []).map((one) => `${escapeHtml(one.klass)} on ${escapeHtml(one.via)}`);
-  const now = lately.length > 0 ? ` Lately: ${lately.join(", ")}.` : "";
-  return `Router: on, ${mode}${helpers}.${now} ${link("Turn it off", "zclaude.routerOff")}`;
+  if (!router.enabled) return `$(arrow-swap) **Router** off&nbsp;&nbsp;${link("Turn on", "zclaude.routerOn")}`;
+  const mode = router.anthropic === "balanced" ? "balanced" : "sticky";
+  const alternates = (router.alternates ?? []).map((one) =>
+    one.up === false ? `$(warning) ${escapeHtml(one.name)} unreachable` : escapeHtml(one.name),
+  );
+  const helpers = alternates.length > 0 ? ` · helpers ${alternates.join(", ")}` : "";
+  return `$(arrow-swap) **Router** on · ${mode}${helpers}&nbsp;&nbsp;${link("Turn off", "zclaude.routerOff")}`;
 }
 
 /** Claude Code's own VS Code extension, whose sessions zclaude chooses the account for. */
@@ -716,104 +742,129 @@ function ago(iso, now = Date.now()) {
  */
 function syncLine(sync, now = Date.now()) {
   if (!sync) return null;
-  if (!sync.enabled) {
-    return `Sync: off. ${link("Sign in with Google", "zclaude.syncOn")} to keep your profiles the same on your other machines, encrypted in your own Drive.`;
-  }
-  const who = sync.email ? ` as ${escapeHtml(sync.email)}` : "";
-  const when = sync.lastSync ? `, last synced ${ago(sync.lastSync, now)}` : "";
-  const trouble = sync.lastError ? `\n\n$(warning) The last round failed: ${escapeHtml(sync.lastError)}` : "";
-  return `Sync: on${who}${when}. ${link("Sync now", "zclaude.syncNow")} · ${link("Sign out", "zclaude.syncOff")}${trouble}`;
+  if (!sync.enabled) return `$(cloud) **Sync** off&nbsp;&nbsp;${link("Set up with Google", "zclaude.syncOn")}`;
+  const when = sync.lastSync ? ` · synced ${ago(sync.lastSync, now)}` : "";
+  const line = `$(cloud) **Sync** on${when}&nbsp;&nbsp;${link("Sync now", "zclaude.syncNow")} · ${link("Stop", "zclaude.syncOff")}`;
+  return sync.lastError ? `${line}\n\n$(warning) The last sync failed: ${escapeHtml(sync.lastError)}` : line;
 }
 
-/** The router's rows in the click list: the modes it is not in, and off. */
+/** The router's rows in the menu: its three states, the current one ticked. */
 function routerItems(router) {
   if (!router) return [];
   const current = router.enabled ? (router.anthropic === "balanced" ? "balanced" : "sticky") : "off";
-  const rows = [
+  const mark = (state) => (current === state ? "$(check)" : "$(blank)");
+  return [
+    { label: "Router", kind: -1 },
     {
-      label: `${current === "sticky" ? "$(check) " : "$(blank) "}$(arrow-swap) Router: sticky`,
-      description: "each session on its own account until it is full; subagents on your alternates",
+      label: `${mark("sticky")} Sticky`,
+      description: "each session keeps its account; helpers take subagent work",
       action: ACTIONS.routerSticky,
       here: current === "sticky",
     },
     {
-      label: `${current === "balanced" ? "$(check) " : "$(blank) "}$(arrow-swap) Router: balanced`,
-      description: "the main agent spread across your accounts by the room each has",
+      label: `${mark("balanced")} Balanced`,
+      description: "spread every request across your accounts",
       action: ACTIONS.routerBalanced,
       here: current === "balanced",
     },
     {
-      label: `${current === "off" ? "$(check) " : "$(blank) "}$(circle-slash) Router: off`,
-      description: "each session on the account in use, straight to Anthropic",
+      label: `${mark("off")} Off`,
+      description: "straight to Anthropic on the account in use",
       action: ACTIONS.routerOff,
       here: current === "off",
     },
-    {
-      label: "$(blank) $(debug-disconnect) Turn zclaude off",
-      description: "the kill switch: every session on your default login, as if zclaude were not installed",
-      action: ACTIONS.off,
-      here: false,
-    },
   ];
-  return [{ label: "Router", kind: -1 }, ...rows];
+}
+
+/** One account's line in the menu: its windows and what runs on it, or why there are none. */
+function accountDescription(entry, usage, counts) {
+  const running = counts?.total
+    ? `${counts.working > 0 ? "$(circle-filled)" : "$(circle-outline)"} ${counts.total}`
+    : "";
+  return [menuUsage(usage) || shortAccount(entry), running].filter(Boolean).join(" ".repeat(3));
+}
+
+/** "5h 54% · wk 42%", with a model's own week only once it has been used. */
+function menuUsage(usage) {
+  if (!usage || Object.hasOwn(STATES, usage.state)) return usageText(usage);
+  const used = (usage.scoped ?? []).filter((scope) => Math.round(scope.pct) > 0);
+  return usageText({ ...usage, scoped: used });
+}
+
+/** "vipinr · Hoomanely Inc", for a row with no numbers to show. */
+function shortAccount(entry) {
+  const account = accountOf(entry);
+  return account.replace(/@[^ ]+/u, "");
 }
 
 /**
- * The click list: Auto, the default login and every profile, each choosing the
- * machine's account; then this folder's pin, and the actions.
+ * The menu: where new sessions start (Auto, the default login, every
+ * profile), this folder's pin, the router, and the rest. Each section is
+ * labelled, every row is one line, and the current choice is ticked.
  *
- * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean} | null, folder?: string | null, auto?: {profile?: string, reason?: string} | null, busy?: Record<string, object>, router?: object | null}} args
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean} | null, folder?: string | null, auto?: {profile?: string, reason?: string} | null, busy?: Record<string, object>, router?: object | null, sync?: object | null}} args
  */
-function quickPickItems({ entries = [], chosen = null, folder = null, auto = null, busy = {}, router = null }) {
+function quickPickItems({
+  entries = [],
+  chosen = null,
+  folder = null,
+  auto = null,
+  busy = {},
+  router = null,
+  sync = null,
+}) {
   const usage = usageByName(entries);
   const current = chosen?.account ?? DEFAULT_LOGIN;
-  const mark = (here) => (here ? "$(check) " : "$(blank) ");
-  const running = (name) => busyText(busy[name]);
-  const rows = entries
+  const mark = (here) => (here ? "$(check)" : "$(blank)");
+  const accounts = entries
     .filter((entry) => entry.primary !== false)
     .map((entry) => {
-      const isDefault = entry.name === DEFAULT_LOGIN;
-      const twin = entry.sameAccountAs ?? [];
-      const drifted =
-        entry.binding?.state === "drifted"
-          ? `$(warning) signed in as ${entry.binding.signedInAs}, not ${entry.binding.boundTo}`
-          : null;
-      const detail = [drifted, twin.length > 0 ? `$(warning) the same account as ${twin.join(", ")}` : null].filter(
-        Boolean,
-      );
+      const needsSignIn = NEEDS_SIGN_IN.has(usage[entry.name]?.state);
+      const drifted = entry.binding?.state === "drifted" ? `$(warning) signed in as ${entry.binding.signedInAs}` : null;
       return {
-        label: `${mark(entry.name === current)}${isDefault ? "Default login" : entry.name}`,
-        description: [accountOf(entry), running(entry.name)].filter(Boolean).join(" ".repeat(3)),
-        detail: detail.join("  ") || undefined,
+        label: `${mark(entry.name === current)} ${entry.name === DEFAULT_LOGIN ? "Default login" : entry.name}`,
+        description:
+          drifted ??
+          (needsSignIn ? "$(key) sign in needed" : accountDescription(entry, usage[entry.name], busy[entry.name])),
         action: ACTIONS.use,
         name: entry.name,
         here: entry.name === current,
-        needsSignIn: NEEDS_SIGN_IN.has(usage[entry.name]?.state),
+        needsSignIn,
       };
     });
   const pinning = folder
     ? [
+        { label: "This folder", kind: -1 },
         chosen?.pinned
-          ? { label: "$(pinned) Unpin this folder", description: "follow the machine's account", action: ACTIONS.unpin }
-          : { label: "$(pin) Pin this folder to an account…", action: ACTIONS.pin },
+          ? { label: "$(pinned) Unpin", description: "follow the machine's account again", action: ACTIONS.unpin }
+          : { label: "$(pin) Pin to an account…", description: "only sessions in this folder", action: ACTIONS.pin },
       ]
     : [];
+  const syncRow = sync?.enabled
+    ? { label: "$(cloud) Sync now", action: ACTIONS.syncNow }
+    : { label: "$(cloud) Set up sync…", description: "same profiles on your other machines", action: ACTIONS.syncOn };
   return [
+    { label: "New sessions start on", kind: -1 },
     {
-      label: `${mark(current === AUTO)}$(sparkle) Auto`,
-      description: auto?.profile ? `now ${auto.profile}` : "the account with the most room",
-      detail: auto?.reason ?? "each new session starts on whichever account has the most room left",
+      label: `${mark(current === AUTO)} $(sparkle) Auto`,
+      description: auto?.profile ? `most room now: ${auto.profile}` : "the account with the most room",
       action: ACTIONS.use,
       name: AUTO,
       here: current === AUTO,
     },
-    ...rows,
-    ...routerItems(router),
-    { label: "", kind: -1 },
+    ...accounts,
     ...pinning,
-    { label: "$(sync) Refresh usage", action: ACTIONS.refresh },
-    { label: "$(add) Add a profile…", action: ACTIONS.add, detail: "opens a terminal: signing in needs one" },
-    { label: "$(trash) Remove a profile…", action: ACTIONS.remove },
+    ...routerItems(router),
+    { label: "More", kind: -1 },
+    ...(sync ? [syncRow] : []),
+    { label: "$(add) Add account…", action: ACTIONS.add },
+    { label: "$(trash) Remove account…", action: ACTIONS.remove },
+    { label: "$(refresh) Refresh usage", action: ACTIONS.refresh },
+    {
+      label: "$(debug-disconnect) Turn zclaude off",
+      description: "every session on your default login",
+      action: ACTIONS.off,
+    },
   ];
 }
 

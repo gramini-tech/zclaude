@@ -137,12 +137,13 @@ describe("the picker's contents", () => {
   const chosenOf = (account, pinned = false) => ({ account, pinned, followed: true });
   const uses = (rows) => rows.filter((row) => row.action === items.ACTIONS.use);
 
-  it("leads with Auto, then the default login, then each profile, all choosing the machine's account", () => {
+  it("opens with a separator, then Auto, the default login and each profile, all choosing the machine's account", () => {
     const rows = items.quickPickItems({ entries });
-    assert.equal(rows[0].action, items.ACTIONS.use);
-    assert.equal(rows[0].name, items.AUTO);
-    assert.match(rows[1].label, /Default login$/u);
-    assert.equal(rows[1].name, "claude");
+    assert.deepEqual(rows[0], { label: "New sessions start on", kind: -1 });
+    assert.equal(rows[1].action, items.ACTIONS.use);
+    assert.equal(rows[1].name, items.AUTO);
+    assert.match(rows[2].label, /Default login$/u);
+    assert.equal(rows[2].name, "claude");
     assert.deepEqual(
       uses(rows).map((row) => row.name),
       ["auto", "claude", "work", "home"],
@@ -151,33 +152,64 @@ describe("the picker's contents", () => {
 
   it("ticks the default login with nothing chosen, and the chosen account otherwise", () => {
     const unchosen = items.quickPickItems({ entries });
-    assert.match(unchosen[1].label, /^\$\(check\) /u);
+    assert.match(unchosen[2].label, /^\$\(check\) /u);
     const chosen = items.quickPickItems({ entries, chosen: chosenOf("home") });
-    assert.match(chosen[1].label, /^\$\(blank\) /u);
-    assert.match(chosen[3].label, /^\$\(check\) home$/u);
-    assert.equal(chosen[3].here, true);
-    assert.equal(chosen[2].description, "work@example.com");
+    assert.match(chosen[2].label, /^\$\(blank\) /u);
+    assert.match(chosen[4].label, /^\$\(check\) home$/u);
+    assert.equal(chosen[4].here, true);
+    assert.equal(chosen[3].description, "work", "with no numbers, the account without its address");
   });
 
   it("ticks Auto when auto is the account", () => {
     const rows = items.quickPickItems({ entries, chosen: chosenOf("auto") });
-    assert.match(rows[0].label, /^\$\(check\) /u);
-    assert.equal(rows[0].here, true);
-    assert.match(rows[1].label, /^\$\(blank\) /u);
+    assert.equal(rows[1].label, "$(check) $(sparkle) Auto");
+    assert.equal(rows[1].here, true);
+    assert.match(rows[2].label, /^\$\(blank\) /u);
+    assert.equal(items.quickPickItems({ entries })[1].label, "$(blank) $(sparkle) Auto");
   });
 
-  it("describes Auto from `pick --json`", () => {
+  it("describes Auto from `pick --json`, on one line with no detail", () => {
     const rows = items.quickPickItems({ entries, auto: { profile: "home", reason: "the most room" } });
-    assert.equal(rows[0].description, "now home");
-    assert.equal(rows[0].detail, "the most room");
+    assert.equal(rows[1].description, "most room now: home");
+    assert.equal(rows[1].detail, undefined);
+    assert.equal(items.quickPickItems({ entries })[1].description, "the account with the most room");
   });
 
-  it("always offers refresh, add and remove after a separator", () => {
+  it("closes with a More section: add, remove, refresh and turning zclaude off", () => {
     const rows = items.quickPickItems({ entries });
     const actions = rows.filter((row) => row.kind !== -1).map((row) => row.action);
-    assert.deepEqual(actions.slice(-3), [items.ACTIONS.refresh, items.ACTIONS.add, items.ACTIONS.remove]);
-    assert.equal(rows.filter((row) => row.kind === -1).length, 1);
+    assert.deepEqual(actions.slice(-4), [
+      items.ACTIONS.add,
+      items.ACTIONS.remove,
+      items.ACTIONS.refresh,
+      items.ACTIONS.off,
+    ]);
+    assert.deepEqual(
+      rows.filter((row) => row.kind === -1).map((row) => row.label),
+      ["New sessions start on", "More"],
+    );
     assert.doesNotMatch(JSON.stringify(rows), /restore|switch/iu);
+  });
+
+  it("shows an account's usage, with a model's own week only once it has been used", () => {
+    const rows = items.quickPickItems({
+      entries: [
+        entry("work", { usage: usage(12.4, 60.6, [{ name: "Fable", pct: 0 }]) }),
+        entry("home", { usage: usage(3, 4, [{ name: "Fable", pct: 91 }]) }),
+      ],
+    });
+    assert.equal(rows.find((one) => one.name === "work").description, "5h 12% · wk 61%");
+    assert.equal(rows.find((one) => one.name === "home").description, "5h 3% · wk 4% · Fable 91%");
+  });
+
+  it("offers a sync row only when a sync status is given: set up when off, sync now when on", () => {
+    assert.ok(items.quickPickItems({ entries }).every((row) => !/sync/iu.test(row.label)));
+    const off = items.quickPickItems({ entries, sync: { enabled: false } }).find((row) => /sync/iu.test(row.label));
+    assert.equal(off.label, "$(cloud) Set up sync…");
+    assert.equal(off.action, items.ACTIONS.syncOn);
+    const on = items.quickPickItems({ entries, sync: { enabled: true } }).find((row) => /sync/iu.test(row.label));
+    assert.equal(on.label, "$(cloud) Sync now");
+    assert.equal(on.action, items.ACTIONS.syncNow);
   });
 
   it("offers them even with no accounts at all, so a first one can be added", () => {
@@ -217,15 +249,22 @@ describe("the picker's contents", () => {
     assert.equal(rows.find((one) => one.name === "work").needsSignIn, true);
   });
 
-  it("says when two names are one account or a profile is signed in as someone else", () => {
+  it("warns on the row of a profile signed in as someone else, and keeps twin names out of the menu", () => {
     const rows = items.quickPickItems({
       entries: [
         entry("a", { sameAccountAs: ["b"] }),
         entry("c", { binding: { state: "drifted", boundTo: "x", signedInAs: "y" } }),
       ],
     });
-    assert.match(rows.find((one) => one.name === "a").detail, /the same account as b/u);
-    assert.match(rows.find((one) => one.name === "c").detail, /signed in as y, not x/u);
+    assert.equal(rows.find((one) => one.name === "c").description, "$(warning) signed in as y");
+    const twin = rows.find((one) => one.name === "a");
+    assert.equal(twin.detail, undefined, "the twin warning lives in the hover's notes now");
+    assert.doesNotMatch(twin.description, /same account/u);
+  });
+
+  it("says a login that is out needs signing in, in the row's description", () => {
+    const rows = items.quickPickItems({ entries: [{ ...entry("work"), usage: { state: "dead" } }] });
+    assert.equal(rows.find((one) => one.name === "work").description, "$(key) sign in needed");
   });
 
   it("does not repeat zclaude's 'signed out' for a Z.ai profile, which has no Anthropic login", () => {
@@ -238,10 +277,18 @@ describe("the picker's contents", () => {
       entries: [entry("work")],
       busy: { work: { working: 1, idle: 0, unknown: 0, total: 1 } },
     });
-    assert.match(
-      rows.find((one) => one.name === "work").description,
-      /work@example\.com {3}\$\(circle-filled\) running/u,
-    );
+    assert.match(rows.find((one) => one.name === "work").description, /^work {3}\$\(circle-filled\) 1$/u);
+    const waiting = items.quickPickItems({
+      entries: [entry("work")],
+      busy: { work: { working: 0, idle: 2, unknown: 0, total: 2 } },
+    });
+    assert.match(waiting.find((one) => one.name === "work").description, /\$\(circle-outline\) 2$/u);
+  });
+
+  it("puts the pin rows under a This folder separator, and only with a folder open", () => {
+    const labels = (rows) => rows.filter((row) => row.kind === -1).map((row) => row.label);
+    assert.ok(labels(items.quickPickItems({ entries, folder: "/a" })).includes("This folder"));
+    assert.ok(!labels(items.quickPickItems({ entries })).includes("This folder"));
   });
 });
 
@@ -498,8 +545,8 @@ describe("the default login changed outside zclaude", () => {
   it("says so, with the previous account and the time, when the default entry has `previous`", () => {
     const since = new Date(NOW - 60_000).toISOString();
     const text = panel({ previous: "old@example.com · Old", since });
-    assert.match(text, /default login was signed in to me@example\.com · Acme outside zclaude/u);
-    assert.match(text, /it was old@example\.com · Old/u);
+    assert.match(text, /\$\(info\) Your default login is now me@example\.com · Acme \(signed in outside zclaude/u);
+    assert.match(text, /it was old@example\.com · Old\)\./u);
     const when = items.localTime(Date.parse(since), NOW);
     assert.ok(text.includes(` at ${when};`), "the time of the change");
   });
@@ -566,34 +613,44 @@ describe("the hover panel", () => {
   const withUsage = (name, usage) => entries.map((one) => (one.name === name ? { ...one, usage } : one));
   const noChoice = { chosen: chosenOf("claude") };
 
-  it("says which account new sessions start on", () => {
-    assert.match(panel(), /New sessions start on \*\*gramini\*\*, in every window and terminal\./u);
+  // The first row of a table is its heading, so the first account is the third piece.
+  const rowFor = (text, name) => text.split("<tr>").find((part) => part.includes(`<b>${name}</b>`));
+
+  it("opens with a heading naming the account new sessions start on, and a link to switch", () => {
+    const text = panel();
+    assert.ok(text.startsWith("#### $(account) gramini\n\n"), text.slice(0, 60));
     assert.match(
-      panel(noChoice),
-      /New sessions start on your default login \(me@example\.com · Acme\), in every window/u,
+      text,
+      /new sessions start here, in every window and terminal&nbsp;&nbsp;\[\$\(arrow-swap\) Switch\]\(command:zclaude\.pick\)/u,
     );
-    assert.match(panel({ chosen: chosenOf("auto") }), /\*\*auto\*\*, the account with the most room/u);
+    const bare = panel(noChoice);
+    assert.ok(bare.startsWith("#### $(account) Default login\n\n"));
+    assert.match(bare, /me@example\.com · Acme · new sessions start here, in every window/u);
+    const auto = panel({ chosen: chosenOf("auto") });
+    assert.ok(auto.startsWith("#### $(sparkle) Auto\n\n"));
+    assert.match(auto, /each new session starts on the account with the most room/u);
   });
 
   it("says when the folder is pinned, with a link to unpin it", () => {
     const text = panel({ chosen: chosenOf("gramini", { pinned: true }) });
-    assert.match(text, /This folder is pinned to \*\*gramini\*\*\. \[Unpin\]\(command:zclaude\.unpin\)/u);
-    assert.doesNotMatch(text, /New sessions start on/u);
+    assert.match(text, /\$\(pinned\) this folder is pinned here · \[Unpin\]\(command:zclaude\.unpin\)/u);
+    assert.doesNotMatch(text, /new sessions start here/u);
+    assert.doesNotMatch(panel(), /zclaude\.unpin/u);
   });
 
   it("warns, with an install link, when the claude shims are not installed", () => {
     const text = panel({ chosen: chosenOf("gramini", { followed: false }) });
     assert.match(
       text,
-      /shims are not installed, so only `zclaude` launches follow it\. \[Install\]\(command:zclaude\.install\)/u,
+      /\$\(warning\) Only `zclaude` launches follow this\. \[Install the shims\]\(command:zclaude\.install\)/u,
     );
-    assert.doesNotMatch(panel(), /shims are not installed/u);
+    assert.doesNotMatch(panel(), /Install the shims/u);
   });
 
-  it("puts the default login first, labelled as such, with its own usage", () => {
+  it("puts the default login first, named default, with its own usage", () => {
     const text = panel(noChoice);
     const rows = text.split("<tr>").slice(2);
-    assert.match(rows[0], /<b>default login<\/b>/u);
+    assert.match(rows[0], /<b>default<\/b>/u);
     assert.match(rows[0], /&nbsp;40%<br><small>1h<\/small>/u);
     assert.match(rows[0], /codicon-check/u, "it is ticked while it is the account");
     assert.doesNotMatch(panel().split("<tr>", 3)[2], /codicon-check/u, "and not ticked while a profile is");
@@ -601,35 +658,37 @@ describe("the hover panel", () => {
 
   it("gives the default login no link of its own: Claude Code asks for its sign-in", () => {
     const out = panel({ entries: [defaultLogin({ signedIn: false, usage: { state: "unauthorized" } })], ...noChoice });
-    assert.match(out, /Claude Code asks/u);
+    assert.match(out, /sign in to Claude Code/u);
     assert.doesNotMatch(out, /zclaude\.signIn/u);
   });
 
-  it("offers `use` and `pin here` on every row but the current one, Z.ai profiles included", () => {
+  it("offers `Use` on every row but the current one, Z.ai profiles included, and no pin link", () => {
     const text = panel();
-    assert.match(text, /<a href="command:zclaude\.use\?%5B%22max%22%5D">use<\/a>/u);
-    assert.match(text, /<a href="command:zclaude\.pinHere\?%5B%22max%22%5D">pin here<\/a>/u);
-    assert.match(text, /zclaude\.use\?%5B%22chinese%22%5D/u, "a Z.ai login is offered like any other");
-    assert.match(text, /zclaude\.pinHere\?%5B%22chinese%22%5D/u);
-    assert.doesNotMatch(text, /zclaude\.(?:use|pinHere)\?%5B%22gramini%22%5D/u, "gramini is the current one");
-    assert.doesNotMatch(text, /useHere|useDefault/u, "the 0.3 commands are gone");
+    assert.match(text, /<a href="command:zclaude\.use\?%5B%22max%22%5D">Use<\/a>/u);
+    assert.match(
+      text,
+      /<a href="command:zclaude\.use\?%5B%22chinese%22%5D">Use<\/a>/u,
+      "a Z.ai login is offered like any other",
+    );
+    assert.doesNotMatch(text, /zclaude\.use\?%5B%22gramini%22%5D/u, "gramini is the current one");
+    assert.doesNotMatch(text, /pinHere|useHere|useDefault/u, "pinning moved to the menu; the 0.3 commands are gone");
   });
 
-  it("marks the current row `in use`, or `pinned here` when the folder's pin put it there", () => {
+  it("ticks the current row and leaves its action empty, with a pin icon when the folder's pin put it there", () => {
     const text = panel();
     assert.match(text, /codicon codicon-check"><\/span>&nbsp;<b>gramini<\/b>/u);
-    assert.match(text, /<td>in use<br>/u);
-    assert.doesNotMatch(text, /pinned here/u);
+    assert.doesNotMatch(rowFor(text, "gramini"), /zclaude\.use|codicon-pinned/u);
+    assert.doesNotMatch(text, /in use|pinned here/u);
     const pinned = panel({ chosen: chosenOf("gramini", { pinned: true }) });
-    assert.match(pinned, /<td>pinned here<br>/u);
-    assert.doesNotMatch(pinned, /<td>in use<br>/u);
+    assert.match(rowFor(pinned, "gramini"), /<td><span class="codicon codicon-pinned"><\/span><br>/u);
+    assert.doesNotMatch(rowFor(pinned, "max"), /codicon-pinned/u, "only the current row carries the pin");
   });
 
-  it("offers a sign-in on a broken profile login, ahead of `use`", () => {
+  it("offers a sign-in on a broken profile login, in place of `Use`", () => {
     const text = panel({ entries: withUsage("max", { state: "dead", fiveHour: null, weekly: null, scoped: [] }) });
     assert.match(text, /login expired/u);
-    assert.match(text, /href="command:zclaude\.signIn\?%5B%22max%22%5D">sign in<\/a>/u);
-    assert.doesNotMatch(text, /zclaude\.(?:use|pinHere)\?%5B%22max%22%5D/u);
+    assert.match(text, /href="command:zclaude\.signIn\?%5B%22max%22%5D">Sign in<\/a>/u);
+    assert.doesNotMatch(text, /zclaude\.use\?%5B%22max%22%5D/u);
   });
 
   it("still offers `use` to an account whose numbers merely failed to arrive", () => {
@@ -649,10 +708,10 @@ describe("the hover panel", () => {
       entry("max", { sameAccountAs: ["hoomanely"] }),
     ];
     const text = panel({ entries: twinned });
-    assert.match(text, /hoomanely and max are one account, so those rows report one quota/u);
+    assert.match(text, /\$\(info\) hoomanely and max are one account: their rows show one quota\./u);
     assert.equal(text.match(/are one account/gu).length, 1);
-    assert.match(text, /same as max/u);
-    assert.match(text, /same as hoomanely/u);
+    assert.match(rowFor(text, "hoomanely"), /<small>= max<\/small>/u);
+    assert.match(rowFor(text, "max"), /<small>= hoomanely<\/small>/u);
   });
 
   it("says when a profile is holding an account it is not for", () => {
@@ -676,7 +735,8 @@ describe("the hover panel", () => {
   it("lays the accounts out as a table with a bar and a reset in every window", () => {
     const text = panel();
     assert.match(text, /<table>/u);
-    for (const label of ["5 hours", "week", "Fable"]) assert.match(text, new RegExp(`<th>${label}`, "u"));
+    for (const label of ["5h", "Week", "Fable"]) assert.match(text, new RegExp(`<th>${label}`, "u"));
+    assert.doesNotMatch(text, /<th>(?:5 hours|week)/u, "the headings are the short ones");
     assert.match(text, /&nbsp;66%<br><small>1h<\/small>/u);
     const cells = [...text.matchAll(/<td[^>]*>(.*?)<\/td>/gu)].map((match) => match[1]);
     assert.ok(
@@ -688,19 +748,75 @@ describe("the hover panel", () => {
   });
 
   it("counts sessions in their own column, for the default login too", () => {
-    assert.match(panel({ busy: { max: { total: 2, working: 1 } } }), /<td>2 active<br>/u);
-    assert.match(panel({ busy: { claude: { total: 1, working: 0 } } }), /<td>1 open<br>/u);
+    const working = panel({ busy: { max: { total: 2, working: 1 } } });
+    assert.match(rowFor(working, "max"), /<td><span class="codicon codicon-circle-filled"><\/span>&nbsp;2<br>/u);
+    const waiting = panel({ busy: { claude: { total: 1, working: 0 } } });
+    assert.match(rowFor(waiting, "default"), /<td><span class="codicon codicon-circle-outline"><\/span>&nbsp;1<br>/u);
+    assert.doesNotMatch(rowFor(waiting, "max"), /codicon-circle/u, "an account nobody uses shows no count");
+  });
+
+  it("puts the organisation under the name, or the credits when the account has them on", () => {
+    const credits = { enabled: true, remaining: 12.5, currency: "USD" };
+    const text = panel({
+      entries: [entry("max", { account: "a@b.com · Acme", usage: { ...usage(5, 3), credits } })],
+    });
+    assert.match(text, /<b>max<\/b><br><small>credits \$12\.50 left<\/small>/u);
+    const spent = panel({
+      entries: [
+        entry("max", {
+          account: "a@b.com · Acme",
+          usage: { ...usage(5, 3), credits: { enabled: false, reason: "out_of_credits" } },
+        }),
+      ],
+    });
+    assert.match(
+      spent,
+      /<b>max<\/b><br><small>Acme<\/small>/u,
+      "'spent' on an account that never had credits says nothing",
+    );
+    const limit = panel({
+      entries: [
+        entry("max", {
+          account: "a@b.com · Acme",
+          usage: { ...usage(5, 3), credits: { enabled: false, spendLimitReached: true } },
+        }),
+      ],
+    });
+    assert.match(limit, /<small>credit limit reached<\/small>/u);
   });
 
   it("says why a row has no numbers instead of drawing an empty bar", () => {
     assert.match(panel({ entries: withUsage("gramini", { state: "unauthorized" }) }), /sign in to see usage/u);
   });
 
-  it("carries refresh, add and remove as links, and no switching or restoring", () => {
+  it("ends with a rule and a footer of refresh, add and the menu; removing lives in the menu", () => {
     const text = panel();
-    for (const command of ["refresh", "add", "remove"])
-      assert.match(text, new RegExp(`command:zclaude\\.${command}`, "u"));
-    assert.doesNotMatch(text, /switch|restore/u);
+    const footer = text.slice(text.lastIndexOf("---"));
+    assert.equal(
+      footer,
+      "---\n\n[$(refresh) Refresh](command:zclaude.refresh)&nbsp;&nbsp;·&nbsp;&nbsp;[$(add) Add account](command:zclaude.add)&nbsp;&nbsp;·&nbsp;&nbsp;[$(list-unordered) Menu](command:zclaude.pick)",
+    );
+    assert.doesNotMatch(text, /zclaude\.remove|restore/u);
+  });
+
+  it("joins its blocks with blank lines, in the order a glance needs them", () => {
+    const text = panel({
+      router: { enabled: false, alternates: [] },
+      sync: { enabled: false },
+      editorClaude: false,
+    });
+    const at = (needle) => text.indexOf(needle);
+    const order = ["#### ", "Claude Code's extension is not installed", "**Router**", "**Sync**", "<table>", "---"];
+    const positions = order.map(at);
+    assert.ok(
+      positions.every((position) => position >= 0),
+      "every block is present",
+    );
+    assert.ok(
+      positions.every((position, index) => index === 0 || position > positions[index - 1]),
+      `in order: ${positions}`,
+    );
+    assert.match(text, /\n\n\$\(arrow-swap\) \*\*Router\*\* off/u);
   });
 
   it("drops the table entirely when zclaude is too old to fill it", () => {
@@ -710,7 +826,10 @@ describe("the hover panel", () => {
   });
 
   it("says why when the list could not be read at all", () => {
-    assert.match(hoverPanel({ entries: [], error: "exit 2", version: "9.9.9" }), /could not be read: exit 2/u);
+    const text = hoverPanel({ entries: [], error: "exit 2", version: "9.9.9" });
+    assert.ok(text.startsWith("#### $(warning) zclaude could not read your accounts"));
+    assert.match(text, /\n\nexit 2$/u);
+    assert.ok(hoverPanel({ entries: [], version: "0.0.1" }).startsWith("#### $(warning) zclaude needs an update"));
   });
 
   // An account name is an email address and an organisation: somebody else's
@@ -882,19 +1001,20 @@ describe("the router in the hover and the click list", () => {
   });
 
   it("routerLine offers to turn it on when off, and off when on, each as a command link", () => {
-    assert.match(items.routerLine(off), /^Router: off\. \[Turn it on\]\(command:zclaude\.routerOn\)$/u);
-    assert.match(
+    assert.equal(items.routerLine(off), "$(arrow-swap) **Router** off&nbsp;&nbsp;[Turn on](command:zclaude.routerOn)");
+    assert.equal(
       items.routerLine(sticky),
-      /^Router: on, sticky, each session on its own account until it is full; sonnet and haiku go to ml first\. \[Turn it off\]\(command:zclaude\.routerOff\)$/u,
+      "$(arrow-swap) **Router** on · sticky · helpers ml&nbsp;&nbsp;[Turn off](command:zclaude.routerOff)",
     );
   });
 
-  it("routerLine names the balanced mode, marks an unreachable alternate and escapes its name", () => {
+  it("routerLine names the balanced mode, marks an unreachable helper and escapes its name", () => {
     const line = items.routerLine(balanced);
-    assert.match(line, /balanced across your accounts/u);
-    assert.match(line, /glm\.&lt;b&gt; \(unreachable\)/u);
+    assert.match(line, /\*\*Router\*\* on · balanced · helpers ml, \$\(warning\) glm\.&lt;b&gt; unreachable&nbsp;/u);
     assert.doesNotMatch(line, /<b>/u);
-    assert.match(items.routerLine({ ...sticky, alternates: [] }), /no alternates yet/u);
+    const bare = items.routerLine({ ...sticky, alternates: [] });
+    assert.doesNotMatch(bare, /helpers/u, "no helpers to name");
+    assert.match(bare, /\*\*Router\*\* on · sticky&nbsp;/u);
   });
 
   it("routerItems has a header and the three states, ticking exactly the current one", () => {
@@ -914,8 +1034,11 @@ describe("the router in the hover and the click list", () => {
 
   it("the hover and the click list carry the router rows only when a router status is given", () => {
     const entries = [defaultLogin(), entry("work")];
-    assert.doesNotMatch(hoverPanel({ entries }), /Router:/u);
-    assert.match(hoverPanel({ entries, router: off }), /Router: off/u);
+    assert.doesNotMatch(hoverPanel({ entries }), /Router/u);
+    assert.match(hoverPanel({ entries, router: off }), /\*\*Router\*\* off/u);
+    const labels = new Set(items.quickPickItems({ entries, router: sticky }).map((row) => row.label));
+    assert.ok(labels.has("Router"), "a Router separator");
+    for (const label of ["$(check) Sticky", "$(blank) Balanced", "$(blank) Off"]) assert.ok(labels.has(label), label);
     assert.equal(
       items.quickPickItems({ entries }).some((row) => /^zclaude\.action\.router/u.test(row.action ?? "")),
       false,
@@ -942,15 +1065,19 @@ describe("the router in the hover and the click list", () => {
     }
   });
 
-  it("routerItems describes sticky as holding until the account is full", () => {
-    const stickyRow = items.routerItems(sticky).find((row) => row.action === items.ACTIONS.routerSticky);
-    assert.equal(
-      stickyRow.description,
-      "each session on its own account until it is full; subagents on your alternates",
+  it("routerItems describes each mode, sticky as each session keeping its account", () => {
+    const rows = items.routerItems(sticky);
+    const say = (action) => rows.find((row) => row.action === action).description;
+    assert.equal(say(items.ACTIONS.routerSticky), "each session keeps its account; helpers take subagent work");
+    assert.equal(say(items.ACTIONS.routerBalanced), "spread every request across your accounts");
+    assert.equal(say(items.ACTIONS.routerOff), "straight to Anthropic on the account in use");
+    assert.deepEqual(
+      rows.slice(1).map((row) => row.label),
+      ["$(check) Sticky", "$(blank) Balanced", "$(blank) Off"],
     );
   });
 
-  it("routerLine ends with what answered each class lately, escaped, and says nothing when nothing has", () => {
+  it("routerLine no longer says what answered each class lately, whatever serving data it carries", () => {
     const lately = {
       ...sticky,
       serving: {
@@ -960,16 +1087,34 @@ describe("the router in the hover and the click list", () => {
         ],
       },
     };
-    assert.match(
-      items.routerLine(lately),
-      /first\. Lately: haiku on ml, sonnet on chinese\. \[Turn it off\]\(command:zclaude\.routerOff\)$/u,
+    assert.equal(items.routerLine(lately), items.routerLine(sticky));
+    assert.doesNotMatch(items.routerLine(lately), /Lately|chinese/u);
+  });
+
+  it("syncLine is null without a sync status, so an older zclaude shows nothing", () => {
+    assert.equal(items.syncLine(null), null);
+    assert.doesNotMatch(hoverPanel({ entries: [defaultLogin()] }), /Sync/u);
+  });
+
+  it("syncLine offers set-up when off, and sync now and stop when on, with when it last ran", () => {
+    const NOW = 1_800_000_000_000;
+    assert.equal(
+      items.syncLine({ enabled: false }),
+      "$(cloud) **Sync** off&nbsp;&nbsp;[Set up with Google](command:zclaude.syncOn)",
     );
-    assert.match(
-      items.routerLine({ ...lately, serving: { models: [{ klass: "opus", via: "<b>x</b>", at: 1 }] } }),
-      /Lately: opus on &lt;b&gt;x&lt;\/b&gt;\./u,
+    const lastSync = new Date(NOW - 120_000).toISOString();
+    assert.equal(
+      items.syncLine({ enabled: true, lastSync }, NOW),
+      "$(cloud) **Sync** on · synced 2 min ago&nbsp;&nbsp;[Sync now](command:zclaude.syncNow) · [Stop](command:zclaude.syncOff)",
     );
-    assert.doesNotMatch(items.routerLine({ ...lately, serving: { models: [] } }), /Lately/u);
-    assert.doesNotMatch(items.routerLine(sticky), /Lately/u, "a router status without serving data reads as before");
+    assert.doesNotMatch(items.syncLine({ enabled: true }, NOW), /synced/u, "never synced, so no time");
+    assert.match(hoverPanel({ entries: [defaultLogin()], sync: { enabled: false } }), /\*\*Sync\*\* off/u);
+  });
+
+  it("syncLine adds the failure of the last sync, escaped", () => {
+    const line = items.syncLine({ enabled: true, lastError: "<b>no</b> network" });
+    assert.match(line, /\n\n\$\(warning\) The last sync failed: &lt;b&gt;no&lt;\/b&gt; network$/u);
+    assert.doesNotMatch(items.syncLine({ enabled: true }), /failed/u);
   });
 });
 
@@ -998,56 +1143,59 @@ describe("which account is answering now", () => {
   };
   const bar = (extra = {}) => items.statusBarText({ entries, chosen: chosenOf("gramini"), version: "9.9.9", ...extra });
 
-  it("marks the account answering now `in use`, and the ones it stands in for by name", () => {
+  const answering = (names = "&nbsp;") =>
+    `<td><span class="codicon codicon-pulse"></span>&nbsp;answering<br><small>${names}</small>`;
+  const useLink = (name) => new RegExp(`href="command:zclaude\\.use\\?%5B%22${name}%22%5D">Use</a>`, "u");
+
+  it("marks the account answering now `answering`, and the ones it stands in for by name", () => {
     const text = panel({ router: moved });
-    assert.match(rowOf(text, "gramini"), /<td>in use<br>/u, "an account answering its own sessions");
-    assert.match(rowOf(text, "hoomanely-alt"), /<td>in use<br><small>for max<\/small>/u);
-    assert.match(
-      rowOf(text, "max"),
-      /href="command:zclaude\.use\?%5B%22max%22%5D">use<\/a>/u,
-      "the account that moved off is simply offered again",
-    );
-    assert.doesNotMatch(text, /now on/u, "the chosen account's sessions did not move");
+    assert.ok(rowOf(text, "gramini").includes(answering()), "an account answering its own sessions");
+    assert.ok(rowOf(text, "hoomanely-alt").includes(answering("for max")));
+    assert.match(rowOf(text, "max"), useLink("max"), "the account that moved off is simply offered again");
+    assert.doesNotMatch(text, /codicon-arrow-right/u, "the chosen account's sessions did not move");
   });
 
-  it("says where the chosen account's sessions went, or that its pin still starts them here", () => {
+  it("says where the chosen account's sessions went, with its pin kept beside the arrow", () => {
+    const arrow = '<span class="codicon codicon-arrow-right"></span>&nbsp;hoomanely-alt';
     const movedChoice = panel({ router: moved, chosen: chosenOf("max") });
-    assert.match(rowOf(movedChoice, "max"), /<td>starts here<br><small>now on hoomanely-alt<\/small>/u);
-    assert.doesNotMatch(rowOf(movedChoice, "max"), /in use/u, "it is answering nothing itself");
-    assert.match(rowOf(movedChoice, "hoomanely-alt"), /<td>in use<br><small>for max<\/small>/u);
+    assert.ok(rowOf(movedChoice, "max").includes(`<td><br><small>${arrow}</small>`));
+    assert.doesNotMatch(rowOf(movedChoice, "max"), /answering/u, "it is answering nothing itself");
+    assert.ok(rowOf(movedChoice, "hoomanely-alt").includes(answering("for max")));
 
     const pinned = panel({ router: moved, chosen: chosenOf("max", { pinned: true }) });
-    assert.match(rowOf(pinned, "max"), /<td>pinned here<br><small>now on hoomanely-alt<\/small>/u);
-
-    const ownPin = panel({ router: moved, chosen: chosenOf("gramini", { pinned: true }) });
-    assert.match(
-      rowOf(ownPin, "gramini"),
-      /<td>pinned here · in use<br><small>&nbsp;<\/small>/u,
-      "pinned, and answering its own sessions: nobody else is named",
+    assert.ok(
+      rowOf(pinned, "max").includes(`<td><span class="codicon codicon-pinned"></span><br><small>${arrow}</small>`),
     );
   });
 
-  it("keeps `in use` on a chosen account that is answering other accounts' sessions too, and names them", () => {
+  it("shows answering, not the pin, on a pinned account that answers its own sessions", () => {
+    // The pin is still said in the heading above the table.
+    const ownPin = panel({ router: moved, chosen: chosenOf("gramini", { pinned: true }) });
+    assert.ok(rowOf(ownPin, "gramini").includes(answering()));
+    assert.match(ownPin, /this folder is pinned here/u);
+  });
+
+  it("keeps `answering` on a chosen account that is answering other accounts' sessions too, and names them", () => {
     const forTwo = {
       ...sticky,
       serving: serving(row("gramini")("gramini"), row("max")("gramini"), row("hoomanely-alt")("gramini")),
     };
     const text = panel({ router: forTwo });
-    assert.match(rowOf(text, "gramini"), /<td>in use<br><small>for max, hoomanely-alt<\/small>/u);
-    assert.match(rowOf(text, "max"), /href="command:zclaude\.use\?%5B%22max%22%5D">use<\/a>/u);
+    assert.ok(rowOf(text, "gramini").includes(answering("for max, hoomanely-alt")));
+    assert.match(rowOf(text, "max"), useLink("max"));
     const pinned = panel({ router: forTwo, chosen: chosenOf("gramini", { pinned: true }) });
-    assert.match(rowOf(pinned, "gramini"), /<td>pinned here · in use<br><small>for max, hoomanely-alt<\/small>/u);
+    assert.ok(rowOf(pinned, "gramini").includes(answering("for max, hoomanely-alt")));
   });
 
   it("shows a router that is off as no movement, whatever stale serving data it carries", () => {
     for (const router of [off, null]) {
       const text = panel({ router, chosen: chosenOf("max") });
-      assert.doesNotMatch(text, /now on|for max/u);
-      assert.match(rowOf(text, "max"), /<td>in use<br>/u);
+      assert.doesNotMatch(text, /answering|codicon-arrow-right|for max/u);
+      assert.doesNotMatch(rowOf(text, "max"), /zclaude\.use/u, "the current row has no `Use`");
       assert.equal(bar({ router, chosen: chosenOf("max") }), "zc max");
     }
     const untouched = panel({ router: off, chosen: chosenOf("gramini") });
-    assert.match(rowOf(untouched, "max"), /href="command:zclaude\.use\?%5B%22max%22%5D">use<\/a>/u);
+    assert.match(rowOf(untouched, "max"), useLink("max"));
   });
 
   it("escapes every name it repeats", () => {
@@ -1088,7 +1236,7 @@ describe("which account is answering now", () => {
     assert.equal(defaultMoved, "zc me $(arrow-right) ml", "the default login is named by its short label, as always");
   });
 
-  it("leaves a model server's row as load balancing, even while it is answering sessions", () => {
+  it("leaves a model server's row as a helper, even while it is answering sessions", () => {
     const server = entry("ml", {
       primary: false,
       local: true,
@@ -1099,8 +1247,8 @@ describe("which account is answering now", () => {
       router: { ...sticky, serving: serving(row("gramini")("ml")) },
     });
     const mlRow = rowOf(text, "ml");
-    assert.match(mlRow, /<td>load balancing<br><small>local<\/small>/u);
-    assert.doesNotMatch(mlRow, /in use|for gramini/u);
+    assert.match(mlRow, /<td>helper<br><small>&nbsp;<\/small>/u);
+    assert.doesNotMatch(mlRow, /answering|for gramini/u);
   });
 });
 
@@ -1140,11 +1288,18 @@ describe("a model server in the hover and the click list", () => {
       now: NOW,
     });
     const row = text.split("<tr>").find((part) => part.includes("<b>ml</b>"));
-    assert.match(row, /<td colspan="3">no limits: your own machine<br><small>&nbsp;<\/small><\/td>/u);
+    assert.match(
+      row,
+      /<td colspan="3"><span class="codicon codicon-server"><\/span>&nbsp;no limits<br><small>&nbsp;<\/small><\/td>/u,
+    );
     assert.doesNotMatch(row, /%|codicon-circle|Fable/u, "no bar and no number is drawn for it");
     const without = hoverPanel({ entries, chosen: chosenOf("claude"), busy: {}, version: "9.9.9", now: NOW });
     const plain = without.split("<tr>").find((part) => part.includes("<b>ml</b>"));
-    assert.match(plain, /<td colspan="2">no limits: your own machine<br>/u, "it adds no window column of its own");
+    assert.match(
+      plain,
+      /<td colspan="2"><span class="codicon codicon-server"><\/span>&nbsp;no limits<br>/u,
+      "it adds no window column of its own",
+    );
     assert.match(
       without.split("<tr>").find((part) => part.includes("<b>work</b>")),
       /<td>–<br>/u,
@@ -1161,8 +1316,12 @@ describe("a model server in the hover and the click list", () => {
       now: NOW,
     });
     const row = text.split("<tr>").find((part) => part.includes("<b>ml</b>"));
-    assert.match(row, /<td>load balancing<br><small>local<\/small>/u);
-    assert.match(row, /<td>2 active<br>/u, "the router's sessions on it are still counted");
+    assert.match(row, /<td>helper<br>/u);
+    assert.match(
+      row,
+      /<td><span class="codicon codicon-circle-filled"><\/span>&nbsp;2<br>/u,
+      "the router's sessions on it are still counted",
+    );
     assert.doesNotMatch(text, /zclaude\.(?:use|pinHere|signIn)\?%5B%22ml%22%5D/u);
     assert.match(text, /zclaude\.use\?%5B%22claude%22%5D/u, "the default login is still offered");
 
@@ -1175,8 +1334,8 @@ describe("a model server in the hover and the click list", () => {
     });
     assert.match(
       far.split("<tr>").find((part) => part.includes("<b>ml</b>")),
-      /<td>load balancing<br><small>&nbsp;<\/small>/u,
-      "a server on the internet is not called local",
+      /<td>helper<br><small>&nbsp;<\/small>/u,
+      "a server on the internet is a helper too",
     );
 
     const rows = items.quickPickItems({ entries, chosen: chosenOf("work") });

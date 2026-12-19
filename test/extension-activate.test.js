@@ -75,10 +75,13 @@ function stubVscode() {
       statusBar,
       createStatusBarItem: () => statusBar,
       createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
-      createTerminal: (name) => {
+      // A terminal runs zclaude as its own process; what it runs is recorded as
+      // the one command line it "sent", so a test reads it the same either way.
+      createTerminal: (options) => {
         const terminal = {
-          name,
-          sent: [],
+          name: options.name,
+          options,
+          sent: [[options.shellPath, ...(options.shellArgs ?? [])].join(" ")],
           show() {},
           sendText(text) {
             terminal.sent.push(text);
@@ -346,14 +349,15 @@ describe("the extension in a window", () => {
     const loaded = activated({ accounts: { active: "home" } });
     await settled();
     assert.equal(barText(loaded), "zc home");
-    assert.match(hover(loaded), /New sessions start on \*\*home\*\*, in every window and terminal/u);
+    assert.match(hover(loaded), /^#### \$\(account\) home\n\nnew sessions start here, in every window and terminal/u);
   });
 
   it("shows this folder's pin, marked, over the machine's account", async () => {
     const loaded = activated({ accounts: { active: "home", pins: { [FOLDER]: "work" } } });
     await settled();
     assert.equal(barText(loaded), "zc $(pinned) work");
-    assert.match(hover(loaded), /This folder is pinned to \*\*work\*\*\. \[Unpin\]\(command:zclaude\.unpin\)/u);
+    assert.match(hover(loaded), /^#### \$\(account\) work\n/u);
+    assert.match(hover(loaded), /this folder is pinned here · \[Unpin\]\(command:zclaude\.unpin\)/u);
   });
 
   it("follows a pin on a folder above the open one, and not one on a sibling that shares a prefix", async () => {
@@ -369,7 +373,10 @@ describe("the extension in a window", () => {
     const loaded = activated({ accounts: { active: "work", shims: SHIMS_OFF } });
     await settled();
     assert.equal(barText(loaded), "zc work $(warning)");
-    assert.match(hover(loaded), /shims are not installed.*\(command:zclaude\.install\)/su);
+    assert.match(
+      hover(loaded),
+      /Only `zclaude` launches follow this\. \[Install the shims\]\(command:zclaude\.install\)/u,
+    );
   });
 
   it("registers every command the manifest declares, and only those", async () => {
@@ -421,11 +428,11 @@ describe("the extension in a window", () => {
     const text = hover(loaded);
     assert.match(text, /<table>/u);
     assert.match(text, /background-color:/u);
-    assert.ok(text.indexOf("default login") < text.indexOf("<b>work</b>"));
+    assert.ok(text.indexOf("<b>default</b>") < text.indexOf("<b>work</b>"));
     for (const name of ["work", "home", "chinese"]) assert.match(text, new RegExp(`<b>${name}</b>`, "u"));
-    assert.match(text, /<td>1 active<br>/u, "sessions are counted");
+    assert.match(text, /codicon-circle-filled"><\/span>&nbsp;1<br>/u, "sessions are counted");
     assert.match(text, /zclaude\.use\?%5B%22work%22%5D/u);
-    assert.match(text, /zclaude\.pinHere\?%5B%22work%22%5D/u);
+    assert.doesNotMatch(text, /zclaude\.pinHere/u, "pinning is in the menu, not on every row");
   });
 
   it("opens the list with Auto, the default login and every profile, each choosing the machine's account", async () => {
@@ -433,9 +440,10 @@ describe("the extension in a window", () => {
     await settled();
     const picked = await click(loaded, () => null);
     const rows = picked.choices;
-    assert.match(rows[0].label, /Auto/u);
-    assert.match(rows[0].description, /now home/u);
-    assert.match(rows[1].label, /Default login/u);
+    assert.deepEqual([rows[0].kind, rows[0].label], [-1, "New sessions start on"]);
+    assert.match(rows[1].label, /Auto/u);
+    assert.match(rows[1].description, /now: home/u);
+    assert.match(rows[2].label, /Default login/u);
     assert.deepEqual(
       rows.filter((one) => one.action === "zclaude.action.use").map((one) => one.name),
       ["auto", "claude", "work", "home", "chinese"],
@@ -457,23 +465,20 @@ describe("the multi-provider router", () => {
   it("says in the hover that the router is off and links to turning it on", async () => {
     const loaded = activated();
     await settled();
-    assert.match(hover(loaded), /Router: off\. \[Turn it on\]\(command:zclaude\.routerOn\)/u);
+    assert.match(hover(loaded), /\*\*Router\*\* off&nbsp;&nbsp;\[Turn on\]\(command:zclaude\.routerOn\)/u);
   });
 
   it("says in the hover that it is on, in which mode, what answers sonnet and haiku, and links to turning it off", async () => {
     const loaded = activated({ router: ROUTER_ON });
     await settled();
-    assert.match(
-      hover(loaded),
-      /Router: on, balanced across your accounts; sonnet and haiku go to ml, glm\.chinese \(unreachable\) first\./u,
-    );
-    assert.match(hover(loaded), /\[Turn it off\]\(command:zclaude\.routerOff\)/u);
+    assert.match(hover(loaded), /\*\*Router\*\* on · balanced · helpers ml, \$\(warning\) glm\.chinese unreachable/u);
+    assert.match(hover(loaded), /\[Turn off\]\(command:zclaude\.routerOff\)/u);
   });
 
   it("shows no router line when zclaude cannot say (an older one)", async () => {
     const loaded = activated({ json: () => null });
     await settled();
-    assert.doesNotMatch(hover(loaded), /Router:/u);
+    assert.doesNotMatch(hover(loaded), /\*\*Router\*\*/u);
   });
 
   it("lists the router's three states in the click list and ticks the current one", async () => {
@@ -817,18 +822,18 @@ describe("what the extension shows of running sessions", () => {
       byAccount: [["key-work", { total: 3, working: 2 }]],
       byProfile: [["work", { total: 1, working: 0 }]],
     });
-    assert.match(text, /3 active/u);
-    assert.doesNotMatch(text, /1 open/u);
+    assert.match(text, /codicon-circle-filled"><\/span>&nbsp;3</u);
+    assert.doesNotMatch(text, /circle-outline"><\/span>&nbsp;1</u);
   });
 
   it("falls back to byProfile when an older zclaude sends no byAccount", async () => {
     const text = await shown({ sessions: [], byProfile: [["work", { total: 2, working: 1 }]] });
-    assert.match(text, /2 active/u);
+    assert.match(text, /codicon-circle-filled"><\/span>&nbsp;2</u);
   });
 
   it("shows nothing for a failed read of the sessions", async () => {
     const text = await shown(null);
-    assert.doesNotMatch(text, /active|open/u);
+    assert.doesNotMatch(text, /codicon-circle-(filled|outline)/u);
   });
 });
 
@@ -1019,7 +1024,7 @@ describe("the status bar item is never missing", () => {
     });
     await settled();
     assert.match(barText(loaded), /warning/u);
-    assert.match(hover(loaded), /could not be read: list exploded/u);
+    assert.match(hover(loaded), /could not read your accounts\n\nlist exploded/u);
   });
 
   it("stays on screen, showing the default login, when `use --json` fails", async () => {

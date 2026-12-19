@@ -239,7 +239,9 @@ describe("sync status", () => {
     assert.equal(signedOut.enabled, false, "the editor shows sign in, not on");
     assert.equal(signedOut.state, "signed_out");
     const text = (await sync(["status"])).out;
-    assert.match(text, /signed out: revoked/u);
+    assert.match(text, /^Sync signed out$/mu);
+    assert.match(text, /revoked/u, "with the reason");
+    assert.match(text, /Sign in again: `zclaude sync on`/u);
     for (const state of ["idle", "syncing", "waiting"]) {
       await updateSyncState(() => ({ fsm: { state, failures: 0, retryAt: null, rejected: 0 } }), env);
       assert.equal((await say()).enabled, true, state);

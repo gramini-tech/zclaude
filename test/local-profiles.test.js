@@ -785,18 +785,13 @@ describe("a model server in the listings", () => {
         fetched.every((url) => !url.includes(server.url)),
         `no fetch reaches the server: ${fetched.join(", ")}`,
       );
-      const lines = text.out.split("\n");
-      const at = lines.findIndex((line) => /^ml\s/u.test(line));
-      assert.equal(lines[at + 1].trim(), "no limits: your own machine");
-      const far = lines.findIndex((line) => /^far\s/u.test(line));
-      assert.equal(lines[far + 1].trim(), "no limits: your own machine");
-      assert.match(
-        lines[lines.findIndex((line) => /^work\s/u.test(line)) + 1],
-        /sign in to see usage|login expired|not signed in/u,
-      );
+      // A model server is a row of its own under the plans' table, with no windows.
+      assert.match(text.out, /^ {2}ml\s+your own model server: a helper, no limits$/mu);
+      assert.match(text.out, /^ {2}far\s+your own model server: a helper, no limits$/mu);
+      assert.match(text.out, /^ {2}work {2,}(sign in to see usage|login expired|not signed in)/mu);
       assert.match(
         (await account(["list"], { usage: true })).out,
-        /no limits: your own machine/u,
+        /your own model server: a helper, no limits/u,
         "`zclaude usage` is the same listing",
       );
       // Nothing was looked up, so the JSON carries no reading for it and the

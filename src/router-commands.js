@@ -38,9 +38,9 @@ import { pick } from "./accounts/rank.js";
 import { describeModel, describeNetwork } from "./profiles/local.js";
 import { info, paint, success, warn } from "./ui/log.js";
 import { confirmChoice } from "./ui/wizard.js";
+import { printView, style } from "./ui/panel.js";
 
 const grey = (text) => paint(text, "grey", process.stdout);
-const label = (text) => grey(text.padEnd(10));
 
 /** How a target reads in a chain, short enough to fit several on a line. */
 function describeTarget(target, anthropic = "sticky") {
@@ -134,41 +134,68 @@ async function cmdStatus({ env, options }) {
     return EXIT.OK;
   }
 
-  process.stdout.write(`${label("routing")}${config.enabled ? "on" : grey("off (`zclaude router on`)")}\n`);
-  process.stdout.write(
-    `${label("mode")}${config.anthropic === "balanced" ? "balanced: the main agent spread across your accounts by the room each has, zclaude injecting their logins" : "sticky: each session on its own login until its account is full, then on the account with most room"}\n`,
-  );
-  for (const line of servingLines(serving)) process.stdout.write(`${label("in use")}${line}\n`);
-  process.stdout.write(`${label("risk")}${grey(`Anthropic traffic passes through a local proxy; see ${TERMS_URL}`)}\n`);
-  for (const one of alternates) {
-    const reach = one.up === null ? "" : one.up ? "up" : "unreachable";
-    process.stdout.write(`${label("alternate")}${one.name}  ${grey(one.detail)}  ${reach}\n`);
-  }
-  if (alternates.length === 0)
-    info(
-      "No alternates yet: `zclaude account add <name> --provider vllm --url <url>` for a server of your own, or a Z.ai profile.",
-    );
-  if (state && health) {
-    process.stdout.write(
-      `${label("serving")}${routerUrl(state)} ${grey(`pid ${state.pid}, ${health.served} served`)}\n`,
-    );
-  } else if (state) {
-    process.stdout.write(`${label("serving")}${grey(`recorded at ${routerUrl(state)}, but it is not answering`)}\n`);
-  } else {
-    process.stdout.write(`${label("serving")}${grey("nothing shared is running")}\n`);
-    info("The next launch while routing is on starts it; `zclaude router status` says whether it is answering.");
-  }
-  process.stdout.write(`${label("table")}${path}${exists ? "" : grey("  (defaults; not written yet)")}\n`);
-  for (const warning of warnings) warn(warning);
-
-  const width = Math.max(...ROUTE_CLASSES.map((klass) => klass.length));
-  for (const klass of ROUTE_CLASSES) {
-    const entry = table[klass];
-    const chain = entry.to.join(grey(" then ")) || grey("nowhere");
-    process.stdout.write(`  ${klass.padEnd(width)}  ${chain}${entry.pinned ? grey("  (pinned)") : ""}\n`);
-    if (entry.detail) warn(`  ${klass}: ${entry.detail}`);
-  }
+  printView(statusView({ config, path, exists, warnings, state, health, alternates, serving, table }));
   return EXIT.OK;
+}
+
+/**
+ * `router status` as a view: on or off and the mode as the title, then the
+ * helpers, what answered lately, where each class goes, and the router
+ * itself, each with the command that changes it.
+ */
+function statusView({ config, path, exists, warnings, state, health, alternates, serving, table }) {
+  const mode =
+    config.anthropic === "balanced"
+      ? "every request on the account with the most room"
+      : "each session keeps its own login until its account is full";
+  const helpers = alternates.map((one) => ({
+    label: "helper",
+    value: `${one.name}  ${grey(one.detail)}${one.up === false ? `  ${style("unreachable", "red")}` : ""}`,
+  }));
+  if (helpers.length === 0)
+    helpers.push({
+      label: "helper",
+      value: grey("none yet"),
+      action: "zclaude account add <name> --provider vllm --url <url>",
+    });
+  // Classes that go the same way share a line: "fable, opus, unknown → own login".
+  const chains = new Map();
+  for (const klass of ROUTE_CLASSES) {
+    const chain = table[klass].to.join(" then ") || "nowhere";
+    chains.set(chain, [...(chains.get(chain) ?? []), klass]);
+  }
+  const routes = [...chains].map(([chain, classes], index) => ({
+    label: index === 0 ? "routes" : "",
+    value: `${classes.join(", ")} ${grey("→")} ${chain}`,
+  }));
+  // Shown whether routing is on or not: after `router off` it still serves the sessions on it.
+  const recent = servingLines(serving).map((line, index) => ({ label: index === 0 ? "lately" : "", value: line }));
+  let running = { label: "process", value: grey("not running; the next routed launch starts it") };
+  if (state && health)
+    running = {
+      label: "process",
+      value: `${routerUrl(state)} ${grey(`· pid ${state.pid} · ${health.served} served`)}`,
+    };
+  else if (state)
+    running = { label: "process", value: style(`recorded at ${routerUrl(state)} but not answering`, "red") };
+  return {
+    title: config.enabled ? `Router on · ${config.anthropic}` : "Router off",
+    rows: [
+      config.enabled
+        ? { label: "mode", value: mode, action: "zclaude router off" }
+        : { label: "mode", value: grey("sessions go straight to Anthropic"), action: "zclaude router on" },
+      ...helpers,
+      ...recent,
+      ...routes,
+      running,
+      { label: "table", value: `${path}${exists ? "" : grey(" (defaults)")}`, action: "zclaude router config" },
+    ],
+    notes: [
+      ...warnings,
+      ...ROUTE_CLASSES.filter((klass) => table[klass].detail).map((klass) => `${klass}: ${table[klass].detail}`),
+    ],
+    hint: `Log: \`zclaude router log --summary\` · page: \`zclaude router open\` · requests pass through a local proxy (${TERMS_URL})`,
+  };
 }
 
 /** "how long ago", short. */

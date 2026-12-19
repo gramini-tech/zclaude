@@ -173,13 +173,9 @@ zclaude router route opus work         # the hard turns stay on Claude</code></p
           window, its week, each model metered separately, and the time each one comes back in your own zone.
         </p>
         <pre class="code"><code>$ zclaude usage
-work      anthropic  you@company.com · Acme Inc
-          5 hours       80%  resets in 2h 30m (07:50 pm)
-          week          21%  resets in 6d 7h (Thu, 24 Sept, 12:30 am)
-          Fable week    33%  resets in 6d 7h (Thu, 24 Sept, 12:30 am)
-personal  anthropic  you@gmail.com · personal
-          5 hours        3%  resets in 4h 10m (09:30 pm)
-          week          12%</code></pre>
+  account   5 hours                  week                     Fable
+✓ work      ████████░░  80%  2h 30m  ██░░░░░░░░  21%  6d 7h   ███░░░░░░░  33%
+  personal  ░░░░░░░░░░   3%  4h 10m  █░░░░░░░░░  12%</code></pre>
         <p>
           The same table is in the menu while you pick a profile, and in a VS Code status bar item that shows every
           account from a hover. <code>zclaude auto</code> launches whichever Anthropic profile has the most room,

@@ -341,19 +341,23 @@ account outside zclaude, and what it held before.
 ## How much of each plan is left
 
 ```sh
-zclaude usage [--force]   # the numbers, spelled out; --force skips the one-minute cache
+zclaude usage [--force]   # one table; --force skips the one-minute cache
 ```
 
 ```
-work      anthropic you@company.com · Acme Inc    shares config + history
-           5 hours       80%  resets in 2h 30m (07:50 pm)
-           week          21%  resets in 6d 7h (Thu, 24 Sept, 12:30 am)
-           Fable week    33%  resets in 6d 7h (Thu, 24 Sept, 12:30 am)
-           credits spent
+  account   5 hours                  week                     Fable            sessions
+✓ work      ████████░░  80%  2h 30m  ██░░░░░░░░  21%  6d 7h   ███░░░░░░░  33%  1 open
+  claude    same account as work
+  personal  ░░░░░░░░░░   3%  4h 10m  █░░░░░░░░░  12%
+  ml        your own model server: a helper, no limits
+
+Switch: `zclaude use <account>` · accounts: `zclaude account list` · refresh: `zclaude usage --force`
 ```
 
 A row carries the rolling 5-hour window, the week, and each model window metered separately (Fable
-has its own). The reset clock appears on any window at 50% or more, because below that nobody is
+has its own); the gauges turn yellow at 60% and red at 85%, and the account new sessions start on is
+ticked. A second name for the same account says so rather than repeating its numbers, and an expired
+login is listed under the table with the command that fixes it. The reset clock appears on any window at 50% or more, because below that nobody is
 waiting for it. Reset times arrive in UTC and are shown in your own time zone and clock format: "in
 2h 30m" answers how long, "07:50 pm" answers when.
 
@@ -599,11 +603,13 @@ already on it. Clicking opens a plain list of accounts for picking. The popup is
 is the only anchored surface an extension has; VS Code renders Copilot's version of this with an
 internal widget extensions cannot reach, and there is no API to open a hover on command.
 
-Each row has a **use** link, which makes it the machine's account (`zclaude use`), and a **pin here**
-link, which gives this folder that account (`zclaude pin`); the list carries **Pin this folder**,
-**Unpin this folder**, **Refresh usage**, **Add a profile** (a terminal running `zclaude account add`,
-because signing in needs a browser) and **Remove a profile**, and a row whose login has expired has a
-**sign in** link. Clicking an account makes every new Claude Code session, in every window and
+The hover leads with the account new sessions start on and a **Switch** link, then the router and
+sync, each with its next action (**Turn off**, **Set up with Google**), then the table, where each row
+has a **Use** link (`zclaude use`) and a row whose login has expired a **Sign in** link. Clicking the
+item opens a menu in sections: where new sessions start (Auto, the default login, each profile, with
+their usage), **This folder** (pin or unpin, `zclaude pin`), **Router** (sticky, balanced, off) and
+**More** (sync, add or remove an account, refresh, turn zclaude off). Anything that needs a browser,
+such as signing in or setting up sync, opens a terminal in the editor running that zclaude command. Clicking an account makes every new Claude Code session, in every window and
 terminal, start on it; sessions already open move at their next turn boundary, with no reload, as
 [above](#switching-every-claude-at-once). When sync is on and another machine asks to join, a
 notification shows the machine's label and code with **Allow** and **Deny** (`zclaude sync approve`
@@ -637,11 +643,10 @@ zclaude sessions [--json]   # what is running, on which account, and whether it 
 ```
 
 ```
-work     active                  pid 41233  just now  /Users/you/work/api
-work     idle                    pid 39980  42m ago   /Users/you/work/docs
-client   not tracked (outside zclaude)  pid 65767
-
-"work" is running 2 sessions, which share one account's limits.
+● work    active   just now           /Users/you/work/api
+○ work    idle     42m ago            /Users/you/work/docs
+· client  outside                     pid 65767
+  ! work runs 2 sessions on one account's limits
 ```
 
 The menu marks a busy profile before you pick it (`● 2 running`, `○ idle`), and launching one that is

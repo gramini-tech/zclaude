@@ -143,9 +143,9 @@ async function fakeVllm({ tools, models = [{ id: "qwen3", max_model_len: 32_768 
 describe("zclaude router status", () => {
   it("is the default subcommand and says routing is off with nothing running", async () => {
     const { out } = await run([]);
-    assert.match(out, /routing\s+off/u);
-    assert.match(out, /sticky/u);
-    assert.match(out, /nothing shared is running/u);
+    assert.match(out, /^Router off$/mu);
+    assert.match(out, /→ zclaude router on/u, "with the command that turns it on");
+    assert.match(out, /process\s+not running/u);
     for (const klass of ROUTE_CLASSES) assert.match(out, new RegExp(klass, "u"));
   });
 
@@ -206,7 +206,8 @@ describe("zclaude router status", () => {
       assert.match(
         text,
         new RegExp(
-          `alternate\\s+ml\\s+local \\(this machine\\) at ${vllm.url}: qwen3 as sonnet \\(32768 tokens, no tools\\) and below\\s+up\\n`,
+          // A helper that answers says nothing more; only an unreachable one is marked.
+          `helper\\s+ml\\s+local \\(this machine\\) at ${vllm.url}: qwen3 as sonnet \\(32768 tokens, no tools\\) and below\\n`,
           "u",
         ),
       );
@@ -250,7 +251,7 @@ describe("zclaude router status", () => {
 
   it("says how to add a server when there are none", async () => {
     const { err, out } = await run(["status"]);
-    assert.match(out + err, /No alternates yet: `zclaude account add <name> --provider vllm --url <url>`/u);
+    assert.match(out + err, /helper\s+none yet\s+→ zclaude account add <name> --provider vllm --url <url>/u);
     assert.doesNotMatch(out + err, /router endpoint/u);
   });
 
@@ -358,15 +359,15 @@ describe("zclaude router status: what is in use", () => {
     assert.ok(body.serving.accounts.every((one) => Math.abs(Date.now() - one.at) < 5000));
 
     const text = plain((await run(["status"])).out);
-    assert.match(text, /in use\s+work's sessions on work, opus \d+ s ago\n/u);
-    assert.match(text, /in use\s+full's sessions on spare \(moved off full\), opus \d+ s ago\n/u);
-    assert.match(text, /in use\s+haiku work on ml \(qwen3\), \d+ s ago\n/u);
+    assert.match(text, /lately\s+work's sessions on work, opus \d+ s ago\n/u);
+    assert.match(text, /^ {11}full's sessions on spare \(moved off full\), opus \d+ s ago\n/mu);
+    assert.match(text, /^ {11}haiku work on ml \(qwen3\), \d+ s ago\n/mu);
     assert.doesNotMatch(text, /gone|full's sessions on full,/u);
   });
 
   it("says so in the status when nothing has answered in the window", async () => {
     const text = plain((await run(["status"])).out);
-    assert.match(text, /in use\s+nothing answered in the last 5 min\n/u);
+    assert.match(text, /lately\s+nothing answered in the last 5 min\n/u);
   });
 });
 
