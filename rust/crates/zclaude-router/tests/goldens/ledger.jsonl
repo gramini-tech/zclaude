@@ -1,0 +1,4 @@
+{"at":1,"klass":"opus","target":"session","via":"own login","kind":"session","session":"gramini","account":null,"attempts":1,"model":null,"status":200,"ms":13,"usage":null,"error":null}
+{"at":2,"klass":"sonnet","target":"alternates","via":"chinese","kind":"zai","session":null,"account":null,"attempts":2,"model":"glm-5.4","status":200,"ms":900,"usage":{"input":5,"output":6,"cacheRead":7,"cacheCreation":8},"error":null,"unchecked":true}
+{"at":3,"klass":"sonnet","target":null,"via":null,"kind":null,"session":null,"account":null,"attempts":1,"model":null,"status":200,"ms":0,"usage":null,"error":"x","moved":true,"crossOrg":true,"dropped":2,"commandCheck":true}
+{"at":4,"klass":"haiku","target":null,"via":null,"kind":null,"session":null,"account":null,"attempts":1,"model":null,"status":503,"ms":1,"usage":null,"error":"every target refused"}

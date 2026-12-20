@@ -1,0 +1,105 @@
+//! The router's classifier and ledger rows against what Node's own code
+//! produced for the same inputs (rust/goldens/node-writers.mjs).
+
+use http::{HeaderMap, HeaderValue};
+use serde_json::Value;
+use zclaude_router::classify::Request;
+use zclaude_router::ledger::{self, Row, Usage};
+
+#[test]
+fn classifies_and_keys_requests_as_node_does() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("goldens/classify.json")).unwrap();
+    let mut headers = HeaderMap::new();
+    headers.append(
+        "anthropic-beta",
+        HeaderValue::from_static("oauth-2025-04-20, x"),
+    );
+    headers.append(
+        "anthropic-beta",
+        HeaderValue::from_static("x,oauth-2025-04-20, ,y"),
+    );
+    for case in &cases {
+        let request = Request::read(Some(&case["body"]), &headers);
+        let strings = |v: &Value| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            request.klass,
+            case["klass"].as_str().unwrap(),
+            "{}",
+            case["body"]
+        );
+        assert_eq!(request.normalized, case["normalized"].as_str().unwrap());
+        assert_eq!(request.one_million, case["oneMillion"].as_bool().unwrap());
+        assert_eq!(request.betas, strings(&case["betas"]));
+        assert_eq!(request.tool_names, strings(&case["toolNames"]));
+        assert_eq!(
+            request.conversation_key(),
+            case["key"].as_str().unwrap(),
+            "key for {}",
+            case["body"]
+        );
+        assert_eq!(request.cache_ttl_ms, case["cacheTtlMs"].as_u64().unwrap());
+    }
+}
+
+/// The handler's row from the entry Node's `record()` was given (ms rounded, as `record()` does).
+fn row_from(entry: &Value) -> Row {
+    let text = |f: &str| entry.get(f).and_then(Value::as_str).map(str::to_owned);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let ms = entry
+        .get("ms")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+        .round() as u64;
+    Row {
+        at: entry["at"].as_u64().unwrap(),
+        klass: text("klass").unwrap_or_else(|| "unknown".into()),
+        target: text("target"),
+        via: text("via"),
+        kind: text("kind"),
+        session: text("session"),
+        account: text("account"),
+        attempts: entry.get("attempts").and_then(Value::as_u64).unwrap_or(1),
+        model: text("model"),
+        status: u16::try_from(entry.get("status").and_then(Value::as_u64).unwrap_or(0)).unwrap(),
+        ms,
+        usage: entry.get("usage").map(|u| Usage {
+            input: u["input"].as_u64().unwrap(),
+            output: u["output"].as_u64().unwrap(),
+            cache_read: u["cacheRead"].as_u64().unwrap(),
+            cache_creation: u["cacheCreation"].as_u64().unwrap(),
+        }),
+        error: text("error"),
+        moved: entry.get("moved") == Some(&Value::Bool(true)),
+        cross_org: entry.get("crossOrg") == Some(&Value::Bool(true)),
+        dropped: entry.get("dropped").and_then(Value::as_u64).unwrap_or(0),
+        command_check: entry.get("commandCheck") == Some(&Value::Bool(true)),
+        unchecked: entry.get("unchecked") == Some(&Value::Bool(true)),
+    }
+}
+
+#[test]
+fn writes_ledger_lines_as_node_does() {
+    let entries: Vec<Value> =
+        serde_json::from_str(include_str!("goldens/ledger-input.json")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for entry in &entries {
+        ledger::append(dir.path(), &row_from(entry));
+    }
+    let ours = std::fs::read_to_string(ledger::ledger_path(dir.path())).unwrap();
+    assert_eq!(ours, include_str!("goldens/ledger.jsonl"));
+    let recent = ledger::read_recent(dir.path(), 2);
+    assert_eq!(
+        recent
+            .iter()
+            .map(|r| r["at"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [4, 3],
+        "newest first"
+    );
+}

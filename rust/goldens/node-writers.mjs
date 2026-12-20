@@ -122,6 +122,87 @@ try {
   await recordSession(fields, { env: environment, now: 1_797_757_200_000, id });
   await copyFile(path.join(home, "sessions", `${id}.json`), path.join(out, "sessions", "record.json"));
   console.log("wrote sessions/record.json");
+
+  // The router's classifier and conversation key, on bodies chosen for their
+  // edges: a [1m] model, a non-Claude id, a surrogate pair split at the
+  // 8192-unit cut, a one-hour cache marker nested in a tool result, repeated betas.
+  const routerGoldens = new URL("../crates/zclaude-router/tests/goldens/", import.meta.url).pathname;
+  const { classifyRequest } = await import("../../src/router/classify.js");
+  const { cacheTtlOf, conversationKey } = await import("../../src/router/affinity.js");
+  const longSystem = `${"x".repeat(8191)}\u{1F600}tail`;
+  const bodies = [
+    { model: " Claude-Opus-5[1M] ", system: "s", messages: [{ role: "user", content: "hi" }] },
+    { model: "glm-5.4", tools: [{ name: "Bash" }, { name: "" }, { nameless: 1 }] },
+    {
+      model: "claude-sonnet-5",
+      system: [{ type: "text", text: longSystem }, { type: "text" }],
+      messages: [
+        { role: "assistant", content: "x" },
+        { role: "user", content: [{ type: "image" }, { type: "text", text: "first" }] },
+        {
+          role: "user",
+          content: [{ type: "tool_result", content: [{ type: "text", text: "r", cache_control: { ttl: "1h" } }] }],
+        },
+      ],
+    },
+    { model: "claude-3-haiku", messages: "not a list" },
+    {},
+  ];
+  const betas = ["oauth-2025-04-20, x", "x,oauth-2025-04-20, ,y"];
+  const classified = bodies.map((body) => {
+    const request = classifyRequest(body, { betas });
+    return {
+      body,
+      klass: request.klass,
+      normalized: request.normalized,
+      oneMillion: request.oneMillion,
+      betas: request.betas,
+      toolNames: request.toolNames,
+      key: conversationKey(request),
+      cacheTtlMs: cacheTtlOf(body),
+    };
+  });
+  await writeFile(path.join(routerGoldens, "classify.json"), `${JSON.stringify(classified, undefined, 2)}\n`);
+
+  // Ledger rows as record() keeps them and appendLedgerEntry() writes them.
+  const { createLedger } = await import("../../src/router/ledger.js");
+  const { appendLedgerEntry } = await import("../../src/router/ledger-file.js");
+  const ledger = createLedger();
+  const entries = [
+    {
+      at: 1,
+      klass: "opus",
+      target: "session",
+      via: "own login",
+      kind: "session",
+      session: "gramini",
+      status: 200,
+      ms: 12.6,
+    },
+    {
+      at: 2,
+      klass: "sonnet",
+      target: "alternates",
+      via: "chinese",
+      kind: "zai",
+      attempts: 2,
+      model: "glm-5.4",
+      status: 200,
+      ms: 900,
+      usage: { input: 5, output: 6, cacheRead: 7, cacheCreation: 8 },
+      unchecked: true,
+      bytes: 999,
+    },
+    { at: 3, klass: "sonnet", status: 200, commandCheck: true, moved: true, crossOrg: true, dropped: 2, error: "x" },
+    { at: 4, klass: "haiku", target: undefined, status: 503, ms: 1, error: "every target refused", dropped: 0 },
+  ];
+  for (const entry of entries) {
+    ledger.record(entry);
+    await appendLedgerEntry(ledger.recent(1)[0], { env: environment });
+  }
+  await copyFile(path.join(home, "router", "ledger.jsonl"), path.join(routerGoldens, "ledger.jsonl"));
+  await writeFile(path.join(routerGoldens, "ledger-input.json"), `${JSON.stringify(entries, undefined, 2)}\n`);
+  console.log(`wrote ${routerGoldens}`);
 } finally {
   await rm(home, { recursive: true, force: true });
 }

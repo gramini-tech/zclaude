@@ -1,0 +1,49 @@
+[
+  {
+    "at": 1,
+    "klass": "opus",
+    "target": "session",
+    "via": "own login",
+    "kind": "session",
+    "session": "gramini",
+    "status": 200,
+    "ms": 12.6
+  },
+  {
+    "at": 2,
+    "klass": "sonnet",
+    "target": "alternates",
+    "via": "chinese",
+    "kind": "zai",
+    "attempts": 2,
+    "model": "glm-5.4",
+    "status": 200,
+    "ms": 900,
+    "usage": {
+      "input": 5,
+      "output": 6,
+      "cacheRead": 7,
+      "cacheCreation": 8
+    },
+    "unchecked": true,
+    "bytes": 999
+  },
+  {
+    "at": 3,
+    "klass": "sonnet",
+    "status": 200,
+    "commandCheck": true,
+    "moved": true,
+    "crossOrg": true,
+    "dropped": 2,
+    "error": "x"
+  },
+  {
+    "at": 4,
+    "klass": "haiku",
+    "status": 503,
+    "ms": 1,
+    "error": "every target refused",
+    "dropped": 0
+  }
+]
