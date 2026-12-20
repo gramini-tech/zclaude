@@ -295,9 +295,12 @@ pub struct SettingsPlan {
     /// The private paths that were folded back (`env.permissions` style).
     pub folded: Vec<String>,
     pub error: Option<String>,
-    /// What the plan was computed against: apply refuses when either moved on.
+    /// What the plan was computed against: apply refuses when any of them moved on. The
+    /// profile's own copy counts too: a change Claude Code writes there between the plan
+    /// and the apply would otherwise be overwritten by a push built from the older copy.
     global_text: Option<String>,
     base_text: Option<String>,
+    home_text: Option<String>,
 }
 
 enum Read {
@@ -326,6 +329,7 @@ pub fn plan_settings(paths: &Paths, zai: bool) -> io::Result<SettingsPlan> {
         error: None,
         global_text: std::fs::read_to_string(&paths.global).ok(),
         base_text: std::fs::read_to_string(&paths.base).ok(),
+        home_text: std::fs::read_to_string(&paths.home).ok(),
     };
     let source = match read_json_state(&paths.global) {
         Read::Json(value) => value,
@@ -425,7 +429,8 @@ fn apply_locked(plan: &SettingsPlan) -> io::Result<Applied> {
     let paths = &plan.paths;
     let global_now = std::fs::read_to_string(&paths.global).ok();
     let base_now = std::fs::read_to_string(&paths.base).ok();
-    if global_now != plan.global_text || base_now != plan.base_text {
+    let home_now = std::fs::read_to_string(&paths.home).ok();
+    if global_now != plan.global_text || base_now != plan.base_text || home_now != plan.home_text {
         return Ok(Applied::Stale);
     }
     let mut done = SettingsDone {

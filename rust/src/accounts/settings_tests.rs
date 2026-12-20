@@ -77,6 +77,34 @@ fn a_plan_made_against_older_files_is_refused_as_stale() {
 }
 
 #[test]
+fn a_change_claude_code_writes_in_the_profile_during_a_sync_is_not_overwritten() {
+    let (_scratch, paths, lock) = setup();
+    sync_settings(&paths, false, &lock).unwrap();
+    // A first change inside the profile; a plan is made for it.
+    let first = std::fs::read_to_string(&paths.home)
+        .unwrap()
+        .replace("\"Bash(ls)\"", "\"Bash(ls)\",\n      \"Read\"");
+    std::fs::write(&paths.home, &first).unwrap();
+    let plan = plan_settings(&paths, false).unwrap();
+    // Before it is applied, the session writes a second change in the profile.
+    let second = first.replace("\"model\": \"claude-z\"", "\"model\": \"claude-y\"");
+    std::fs::write(&paths.home, &second).unwrap();
+    assert_eq!(
+        apply_settings(&plan, &lock).unwrap(),
+        Applied::Stale,
+        "the plan was made against an older copy"
+    );
+    assert_eq!(std::fs::read_to_string(&paths.home).unwrap(), second);
+    // Planned again, both changes reach the main settings.
+    sync_settings(&paths, false, &lock).unwrap();
+    let global = std::fs::read_to_string(&paths.global).unwrap();
+    assert!(
+        global.contains("\"Read\"") && global.contains("claude-y"),
+        "{global}"
+    );
+}
+
+#[test]
 fn neither_the_auth_keys_nor_the_zai_model_keys_cross_into_a_profile() {
     let (_scratch, paths, lock) = setup();
     sync_settings(&paths, true, &lock).unwrap();
