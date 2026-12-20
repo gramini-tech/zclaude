@@ -1,8 +1,10 @@
 //! zclaude's router: the proxy every Claude Code session talks to.
 
+pub mod check;
 pub mod classify;
 pub mod headers;
 pub mod ledger;
 pub mod retry;
+pub mod safeguard;
 pub mod server;
 pub mod sse;
