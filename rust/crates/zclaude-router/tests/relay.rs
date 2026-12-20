@@ -1,0 +1,218 @@
+//! The router end to end on scratch ports: a real client, the Rust router,
+//! and a fake Anthropic that records what reached it and streams its answer
+//! back in pieces. Nothing touches 34317 or the real API.
+
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bytes::Bytes;
+use http::{Request, Response};
+use http_body_util::{BodyExt, StreamBody};
+use hyper::body::{Frame, Incoming};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
+use tokio::net::TcpListener;
+use zclaude_router::server::{self, Router};
+
+const STREAM: [&str; 3] = [
+    "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5\",\"usage\":{\"input_tokens\":3}}}\n\n",
+    "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"pong \u{2500}\"}}\n\n",
+    "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2},\"safeguard_results\":[]}\n\n",
+];
+
+#[derive(Debug, Clone, Default)]
+struct Seen {
+    target: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+/// A fake Anthropic on a scratch port: records the request, streams STREAM in three chunks.
+async fn fake_anthropic() -> (String, Arc<Mutex<Option<Seen>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(None));
+    let record = Arc::clone(&seen);
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let record = Arc::clone(&record);
+            tokio::spawn(async move {
+                let service = service_fn(move |request: Request<Incoming>| {
+                    let record = Arc::clone(&record);
+                    async move {
+                        let target = request
+                            .uri()
+                            .path_and_query()
+                            .map_or("", |pq| pq.as_str())
+                            .to_owned();
+                        let headers = request
+                            .headers()
+                            .iter()
+                            .map(|(k, v)| {
+                                (k.as_str().to_owned(), v.to_str().unwrap_or("").to_owned())
+                            })
+                            .collect();
+                        let body = request
+                            .into_body()
+                            .collect()
+                            .await
+                            .unwrap()
+                            .to_bytes()
+                            .to_vec();
+                        *record.lock().unwrap() = Some(Seen {
+                            target,
+                            headers,
+                            body,
+                        });
+                        let chunks = futures_util::stream::unfold(0usize, |i| async move {
+                            let chunk = STREAM.get(i)?;
+                            tokio::time::sleep(Duration::from_millis(15)).await;
+                            Some((
+                                Ok::<_, Infallible>(Frame::data(Bytes::from_static(
+                                    chunk.as_bytes(),
+                                ))),
+                                i + 1,
+                            ))
+                        });
+                        let response = Response::builder()
+                            .header("content-type", "text/event-stream")
+                            .header("anthropic-ratelimit-unified-5h-utilization", "0.42")
+                            .body(StreamBody::new(chunks))
+                            .unwrap();
+                        Ok::<_, Infallible>(response)
+                    }
+                });
+                let _ = http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            });
+        }
+    });
+    (base, seen)
+}
+
+async fn router_at(base: &str, body_cap: Option<usize>) -> String {
+    let mut router = Router::new("zcr_test-token-0123456789abcdef".into(), base);
+    if let Some(cap) = body_cap {
+        router.body_cap = cap;
+    }
+    let listener = server::bind(0).await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(server::serve(listener, Arc::new(router)));
+    url
+}
+
+#[tokio::test]
+async fn relays_a_session_request_and_its_stream_byte_for_byte() {
+    let (base, seen) = fake_anthropic().await;
+    let router = router_at(&base, None).await;
+    let client = reqwest::Client::new();
+    let body = r#"{"model":"claude-opus-5","stream":true,"safeguards":{"m":1},"messages":[{"role":"user","content":"ping"}]}"#;
+    let response = client
+        .post(format!("{router}/v1/messages?beta=true"))
+        .header("authorization", "Bearer client-oauth")
+        .header(
+            "anthropic-beta",
+            "oauth-2025-04-20, dangerous-tool-use-2026-09-03",
+        )
+        .header("anthropic-version", "1999-01-01")
+        .header("x-zclaude-token", "zcr_test-token-0123456789abcdef")
+        .header("x-zclaude-profile", "gramini")
+        .header("x-claude-code-session-id", "s-1")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["x-zclaude-target"], "session/own login");
+    assert_eq!(
+        response.headers()["anthropic-ratelimit-unified-5h-utilization"],
+        "0.42"
+    );
+    let streamed = response.bytes().await.unwrap();
+    assert_eq!(
+        streamed,
+        STREAM.concat().as_bytes(),
+        "the stream arrives unchanged"
+    );
+
+    let seen = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        seen.target, "/v1/messages?beta=true",
+        "path and query go on"
+    );
+    assert_eq!(
+        seen.body,
+        body.as_bytes(),
+        "the body goes on byte for byte, safeguards included"
+    );
+    let header = |k: &str| {
+        seen.headers
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(header("authorization"), Some("Bearer client-oauth"));
+    assert_eq!(
+        header("anthropic-beta"),
+        Some("oauth-2025-04-20,dangerous-tool-use-2026-09-03")
+    );
+    assert_eq!(header("anthropic-version"), Some("2023-06-01"));
+    assert_eq!(header("accept-encoding"), Some("identity"));
+    assert_eq!(header("x-claude-code-session-id"), Some("s-1"));
+    assert_eq!(
+        header("x-zclaude-token"),
+        None,
+        "the admission token never leaves the machine"
+    );
+    assert_eq!(header("x-zclaude-profile"), None);
+
+    let health = client
+        .get(format!("{router}/__zclaude/healthz"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let health: serde_json::Value = serde_json::from_str(&health).unwrap();
+    assert_eq!(health["ok"], true);
+    assert_eq!(health["served"], 1);
+    assert!(health["lastServedAt"].is_u64());
+}
+
+#[tokio::test]
+async fn refuses_a_foreign_host_and_an_oversized_body_with_nodes_envelope() {
+    let (base, _seen) = fake_anthropic().await;
+    let router = router_at(&base, Some(1_024)).await;
+    let client = reqwest::Client::new();
+    let foreign = client
+        .post(format!("{router}/v1/messages"))
+        .header("host", "evil.example")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign.status(), 403);
+    let text = foreign.text().await.unwrap();
+    assert_eq!(
+        text,
+        r#"{"type":"error","error":{"type":"permission_error","message":"this router answers on 127.0.0.1 only"}}"#
+    );
+    let big = client
+        .post(format!("{router}/v1/messages"))
+        .body(vec![b'x'; 4_096])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(big.status(), 413);
+    assert!(
+        big.text()
+            .await
+            .unwrap()
+            .contains("the request body is larger than 1024 bytes")
+    );
+}

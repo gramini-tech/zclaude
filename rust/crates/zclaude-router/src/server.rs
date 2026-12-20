@@ -1,0 +1,342 @@
+//! The router's HTTP side (Node's router/server.js and the session path of
+//! handler.js): 127.0.0.1 only, `/__zclaude/healthz`, the Host check,
+//! admission by token, and every other request relayed. This first cut relays
+//! on the session's own login only (Node's `passthroughOnly` table); account
+//! selection, retries and the ledger build on it.
+
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use bytes::Bytes;
+use futures_util::{Stream, StreamExt};
+use http::{Request, Response, StatusCode};
+use http_body_util::{BodyExt, Full, Limited, StreamBody, combinators::UnsyncBoxBody};
+use hyper::body::{Frame, Incoming};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use serde_json::json;
+use tokio::net::TcpListener;
+
+use crate::headers::{self, Answered, Credential};
+use crate::sse::Tap;
+
+pub const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
+const DEFAULT_BODY_CAP: usize = 67_108_864;
+
+type Body = UnsyncBoxBody<Bytes, std::io::Error>;
+
+/// The router's settings and counters, shared by every connection.
+pub struct Router {
+    pub token: String,
+    pub body_cap: usize,
+    /// Where `session` and `anthropic` targets go: the API, or a test's fake.
+    pub anthropic_base: String,
+    pub upstream_timeout: Duration,
+    client: reqwest::Client,
+    started: Instant,
+    port: AtomicU64,
+    served: AtomicU64,
+    last_served_at: AtomicU64,
+}
+
+impl Router {
+    #[must_use]
+    pub fn new(token: String, anthropic_base: &str) -> Self {
+        let client = reqwest::Client::builder()
+            .pool_idle_timeout(Duration::from_secs(120))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default();
+        Self {
+            token,
+            body_cap: DEFAULT_BODY_CAP,
+            anthropic_base: anthropic_base.trim_end_matches('/').to_owned(),
+            upstream_timeout: Duration::from_secs(600),
+            client,
+            started: Instant::now(),
+            port: AtomicU64::new(0),
+            served: AtomicU64::new(0),
+            last_served_at: AtomicU64::new(0),
+        }
+    }
+
+    fn port(&self) -> u16 {
+        u16::try_from(self.port.load(Ordering::Relaxed)).unwrap_or(0)
+    }
+}
+
+/// Serve on a bound listener until the task is dropped.
+pub async fn serve(listener: TcpListener, router: Arc<Router>) -> std::io::Result<()> {
+    router
+        .port
+        .store(u64::from(listener.local_addr()?.port()), Ordering::Relaxed);
+    loop {
+        let (stream, _peer) = listener.accept().await?;
+        let _ = stream.set_nodelay(true);
+        let router = Arc::clone(&router);
+        tokio::spawn(async move {
+            let service = service_fn(move |request| {
+                let router = Arc::clone(&router);
+                async move { Ok::<_, Infallible>(handle(&router, request).await) }
+            });
+            let connection = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(70))
+                .keep_alive(true)
+                .serve_connection(TokioIo::new(stream), service);
+            if let Err(error) = connection.await {
+                tracing::debug!(%error, "connection ended");
+            }
+        });
+    }
+}
+
+/// Bind 127.0.0.1 only (port 0 for an ephemeral one).
+pub async fn bind(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+fn full(body: impl Into<Bytes>) -> Body {
+    Full::new(body.into())
+        .map_err(|never| match never {})
+        .boxed_unsync()
+}
+
+/// The router's own error envelope (hold.js): compact JSON, `content-type` only.
+fn fail(status: StatusCode, kind: &str, message: &str) -> Response<Body> {
+    let body =
+        json!({ "type": "error", "error": { "type": kind, "message": message } }).to_string();
+    let mut response = Response::new(full(body));
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("application/json"),
+    );
+    response
+}
+
+async fn handle(router: &Router, request: Request<Incoming>) -> Response<Body> {
+    let path = request.uri().path().to_owned();
+    if path == "/__zclaude/healthz" {
+        return healthz(router);
+    }
+    if !loopback_host(request.headers().get(http::header::HOST), router.port()) {
+        return fail(
+            StatusCode::FORBIDDEN,
+            "permission_error",
+            "this router answers on 127.0.0.1 only",
+        );
+    }
+    router.served.fetch_add(1, Ordering::Relaxed);
+    router.last_served_at.store(now_ms(), Ordering::Relaxed);
+    if path.starts_with("/__zclaude/") {
+        return fail(
+            StatusCode::NOT_FOUND,
+            "not_found_error",
+            "no such control endpoint",
+        );
+    }
+    // A missing or wrong token is not refused: the request goes on the
+    // session's own login only (Node's passthroughOnly). Every request goes
+    // that way in this first cut, so admission changes nothing yet.
+    let _admitted = admitted(router, request.headers());
+    relay(router, request).await
+}
+
+fn healthz(router: &Router) -> Response<Body> {
+    let last = router.last_served_at.load(Ordering::Relaxed);
+    let body = json!({
+        "ok": true,
+        "port": router.port(),
+        "pid": std::process::id(),
+        "uptimeMs": u64::try_from(router.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "served": router.served.load(Ordering::Relaxed),
+        "lastServedAt": if last == 0 { serde_json::Value::Null } else { last.into() },
+    });
+    let mut response = Response::new(full(body.to_string()));
+    let headers = response.headers_mut();
+    headers.insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("application/json"),
+    );
+    headers.insert(
+        http::header::CACHE_CONTROL,
+        http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+/// Node's Host check: a loopback name, and no port or the router's own.
+fn loopback_host(host: Option<&http::HeaderValue>, port: u16) -> bool {
+    let Some(host) = host.and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    let (name, given) = if host.ends_with(']') {
+        (host, "")
+    } else {
+        host.rsplit_once(':').map_or((host, ""), |(n, p)| (n, p))
+    };
+    let name = if name == "::1" && !given.is_empty() && !host.starts_with('[') {
+        host
+    } else {
+        name
+    };
+    ["127.0.0.1", "localhost", "[::1]", "::1"].contains(&name)
+        && (given.is_empty() || given == port.to_string())
+}
+
+/// The token compared in constant time (its length is not secret).
+fn admitted(router: &Router, headers: &http::HeaderMap) -> bool {
+    let given = headers
+        .get("x-zclaude-token")
+        .and_then(|v| v.to_str().ok())
+        .map_or("", str::trim);
+    let want = router.token.as_bytes();
+    let given = given.as_bytes();
+    given.len() == want.len()
+        && given
+            .iter()
+            .zip(want)
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
+async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let Ok(collected) = Limited::new(body, router.body_cap).collect().await else {
+        let message = format!("the request body is larger than {} bytes", router.body_cap);
+        return fail(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "invalid_request_error",
+            &message,
+        );
+    };
+    let body = collected.to_bytes();
+    let betas = headers::betas(&parts.headers);
+    let outgoing = headers::upstream(&parts.headers, Credential::Session, &betas, body.len());
+    // The query string goes on too (Node drops it, port spec 9.1; Claude Code sends `?beta=true`).
+    let path_and_query = parts.uri.path_and_query().map_or("/", |pq| pq.as_str());
+    let url = format!("{}{path_and_query}", router.anthropic_base);
+    let sent = router
+        .client
+        .request(parts.method.clone(), &url)
+        .headers(outgoing)
+        .body(body)
+        .timeout(router.upstream_timeout)
+        .send()
+        .await;
+    let upstream = match sent {
+        Ok(upstream) => upstream,
+        Err(error) => {
+            tracing::warn!(%error, "upstream unreachable");
+            let message = format!("every target for unknown refused this request ({error})");
+            return fail(StatusCode::SERVICE_UNAVAILABLE, "api_error", &message);
+        }
+    };
+    let answered = Answered {
+        target: "session/own login".into(),
+        klass: "unknown",
+        model: "",
+        attempt: 1,
+    };
+    let mut response = Response::new(Empty.boxed_unsync());
+    *response.status_mut() = upstream.status();
+    *response.headers_mut() = headers::downstream(upstream.headers(), &answered);
+    let tapped = Tapped {
+        inner: Box::pin(upstream.bytes_stream()),
+        tap: Some(Tap::new()),
+    };
+    *response.body_mut() =
+        BodyExt::boxed_unsync(StreamBody::new(tapped.map(|chunk| chunk.map(Frame::data))));
+    response
+}
+
+/// An empty body, before the stream replaces it.
+struct Empty;
+
+impl hyper::body::Body for Empty {
+    type Data = Bytes;
+    type Error = std::io::Error;
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        Poll::Ready(None)
+    }
+}
+
+/// The upstream's bytes, unchanged, read by the tap on the way past. When the
+/// stream ends or the client goes away (dropped), the tap's reading is final.
+struct Tapped {
+    inner: Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>>,
+    tap: Option<Tap>,
+}
+
+impl Stream for Tapped {
+    type Item = std::io::Result<Bytes>;
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match self.inner.as_mut().poll_next(cx) {
+            Poll::Ready(Some(Ok(chunk))) => {
+                if let Some(tap) = self.tap.as_mut() {
+                    tap.read(&chunk);
+                }
+                Poll::Ready(Some(Ok(chunk)))
+            }
+            Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(std::io::Error::other(error)))),
+            Poll::Ready(None) => {
+                self.finish();
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl Tapped {
+    fn finish(&mut self) {
+        if let Some(tap) = self.tap.take() {
+            let seen = tap.finish();
+            tracing::debug!(model = ?seen.model, usage = ?seen.usage, safeguards = seen.safeguard_results, "stream done");
+        }
+    }
+}
+
+impl Drop for Tapped {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answers_only_on_loopback_names() {
+        let host = |h: &str| http::HeaderValue::from_str(h).unwrap();
+        assert!(loopback_host(Some(&host("127.0.0.1:34317")), 34317));
+        assert!(loopback_host(Some(&host("localhost")), 34317));
+        assert!(loopback_host(Some(&host("[::1]:34317")), 34317));
+        assert!(
+            !loopback_host(Some(&host("127.0.0.1:9999")), 34317),
+            "another port"
+        );
+        assert!(
+            !loopback_host(Some(&host("evil.example:34317")), 34317),
+            "a rebinding name"
+        );
+        assert!(!loopback_host(None, 34317));
+    }
+}
