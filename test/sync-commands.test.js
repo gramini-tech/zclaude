@@ -248,6 +248,28 @@ describe("sync now", () => {
     await assert.rejects(sync(["now"], {}, { connect: async () => null }), /no longer accepts/u);
     assert.equal((await readSyncState(env)).fsm.state, "signed_out");
   });
+
+  it("puts the watch service back, even when the round fails: sync is on and nothing else would", async () => {
+    await updateSyncState(() => ({ fsm: { state: "idle", failures: 0, retryAt: null, rejected: 0 } }), env);
+    let installs = 0;
+    const install = async () => {
+      installs += 1;
+      return { installed: true };
+    };
+    await sync(["now"], {}, { service: { install } });
+    assert.equal(installs, 1);
+    const failing = async () => {
+      throw new Error("the Keychain refused a write");
+    };
+    await assert.rejects(sync(["now"], {}, { service: { install }, round: failing }), /Keychain refused/u);
+    assert.equal(installs, 2);
+    const refused = await sync(
+      ["now"],
+      {},
+      { service: { install: async () => ({ installed: false, detail: "no gui" }) } },
+    );
+    assert.match(refused.err, /background sync service is not running \(no gui\)/u);
+  });
 });
 
 describe("sync on", () => {
@@ -276,6 +298,23 @@ describe("sync on", () => {
       "the machine is recorded in the vault",
     );
     assert.equal(service.uninstalled.length, 0);
+  });
+
+  it("installs the watch service even when the first round fails, so the watch retries it", async () => {
+    // 0.5.6 on a machine joined over SSH: the round threw writing a Z.ai key, before the service went in.
+    const made = await createKeyring("a long recovery passphrase");
+    await drive.create(KEYRING_NAME, JSON.stringify(made.keyring));
+    await writeSecret("vault", encodeKey(made.vaultKey), { env, platform: LINUX });
+    let installs = 0;
+    const install = async () => {
+      installs += 1;
+      return { installed: true };
+    };
+    const failing = async () => {
+      throw new Error("the Keychain refused a write");
+    };
+    await assert.rejects(on({ service: { install }, round: failing }), /Keychain refused/u);
+    assert.equal(installs, 1);
   });
 
   it("starts the watch service once and records a session each time it runs", async () => {

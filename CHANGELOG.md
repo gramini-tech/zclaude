@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.12
+
+- `sync on` installs the watch service even when its first round fails, and `sync now` puts back a
+  watch service that is missing or down. A machine joined over SSH by 0.5.6 had sync on and no
+  service: its first round threw writing a Z.ai key, before the service went in, and nothing kept it
+  in step afterwards.
+
 ## 0.5.11
 
 - `zclaude setup` sizes the renewal's name column to the longest profile name; `hoomanely-alt` ran into

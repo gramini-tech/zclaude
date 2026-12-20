@@ -303,8 +303,16 @@ async function turnOn({ env, options, editor }, { service, signInImpl, round, ob
     () => ({ email: signed.email, session: randomUUID(), fsm: { ...freshFsm(), state: "idle" } }),
     env,
   );
-  const result = await round({ drive, env, vaultKey: opened.vaultKey });
-  const installed = await service.install({ env, logDir: logsDir(env) });
+  // The watch service goes in even when this first round fails: sync is on from here, and the watch is
+  // what retries. A round that threw before it (a Z.ai key the Keychain refused over SSH, 0.5.6) left a
+  // machine with sync on and nothing keeping it in step.
+  let installed;
+  let result;
+  try {
+    result = await round({ drive, env, vaultKey: opened.vaultKey });
+  } finally {
+    installed = await service.install({ env, logDir: logsDir(env) });
+  }
   if (installed.installed) {
     info(
       "A background service keeps this machine in step from now on, checking every 30 seconds; `zclaude sync now` runs a round at once.",
@@ -335,7 +343,7 @@ function reportRound(result) {
   success(`In step with ${result.machines.length} machine${result.machines.length === 1 ? "" : "s"}.`);
 }
 
-async function cmdNow({ env }, { connect: connectImpl, round }) {
+async function cmdNow({ env }, { connect: connectImpl, round, service }) {
   const connected = await connectImpl(env);
   const state = await readSyncState(env);
   if (!isOn(state)) throw usageError("Sync is off on this machine.", "`zclaude sync on` turns it on.");
@@ -353,7 +361,19 @@ async function cmdNow({ env }, { connect: connectImpl, round }) {
     }
     await updateSyncState(() => ({ lastError: error.message }), env);
     throw error;
+  } finally {
+    // Sync is on, so its watch service belongs here: put back one that is missing or down, whatever
+    // this round did (install is idempotent and leaves a running, current one alone).
+    await ensureWatch(service, env);
   }
+}
+
+/** Install the sync watch service, saying so when it cannot be. */
+async function ensureWatch(service, env) {
+  const result = await service
+    .install({ env, logDir: logsDir(env) })
+    .catch((error) => ({ installed: false, detail: error.message }));
+  if (!result.installed) warn(`The background sync service is not running (${result.detail}).`);
 }
 
 /**
