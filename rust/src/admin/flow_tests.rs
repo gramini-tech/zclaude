@@ -284,6 +284,34 @@ fn the_latest_lookup_is_remembered_for_a_day() {
     );
 }
 
+#[test]
+fn a_lookup_that_finds_no_release_is_remembered_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::at(dir.path().join("z"));
+    let none = serve(None, Vec::new());
+    let env = Env::from_pairs([
+        ("ZCLAUDE_RELEASES_URL", none.base.as_str()),
+        ("PATH", "/nonexistent"),
+    ]);
+    assert_eq!(latest_version(&home, &env, false), None);
+    assert_eq!(latest_version(&home, &env, false), None);
+    assert_eq!(
+        hits_on(&none, "releases/latest"),
+        1,
+        "no release yet: one lookup an hour, not one per call"
+    );
+    // A version found before survives a failed lookup, and the failure is retried within the hour.
+    let found = honest_release("v3.2.1", GOOD);
+    let up = Env::from_pairs([
+        ("ZCLAUDE_RELEASES_URL", found.base.as_str()),
+        ("PATH", "/nonexistent"),
+    ]);
+    assert_eq!(latest_version(&home, &up, true).as_deref(), Some("3.2.1"));
+    assert_eq!(latest_version(&home, &env, true).as_deref(), Some("3.2.1"));
+    let last = crate::admin::update::cached_latest(&home).unwrap();
+    assert!(!last.found && last.latest.as_deref() == Some("3.2.1"));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_signed_in_gh_serves_a_private_repository() {

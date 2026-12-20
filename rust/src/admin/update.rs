@@ -156,51 +156,77 @@ fn cache_path(home: &Home) -> PathBuf {
 }
 
 const CHECK_EVERY_MS: u64 = 24 * 60 * 60 * 1000;
+/// How long a lookup that found nothing (offline, no release yet) is remembered.
+const RETRY_FAILED_MS: u64 = 60 * 60 * 1000;
 
 /// The latest version the last check found and when it ran (ms since the epoch).
 #[must_use]
-pub fn cached_latest(home: &Home) -> Option<(String, u64)> {
+/// The last check, as `update-check.json` keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    /// The latest version known (from this check, else an earlier one).
+    pub latest: Option<String>,
+    pub at_ms: u64,
+    /// Whether this check reached a release.
+    pub found: bool,
+}
+
+#[must_use]
+pub fn cached_latest(home: &Home) -> Option<Checked> {
     let Read::Json(value) = read_json(&cache_path(home)) else {
         return None;
     };
-    Some((
-        value.get("latest")?.as_str()?.to_owned(),
-        value.get("checkedAt")?.as_u64()?,
-    ))
+    let latest = value
+        .get("latest")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    Some(Checked {
+        at_ms: value.get("checkedAt")?.as_u64()?,
+        // Files from before `found` was kept held only successful checks.
+        found: value
+            .get("found")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(latest.is_some()),
+        latest,
+    })
 }
 
-/// The latest version: the remembered one when it is under a day old and `refresh` is
-/// not set, else a new lookup (remembered on success). `None` when it cannot be found.
+/// The latest version: the remembered one while its check is recent (a day after a found
+/// release, an hour after a failed lookup) and `refresh` is not set, else a new lookup. Both
+/// outcomes are remembered, so an offline machine or a repository with no release costs one
+/// network round trip an hour, not one per call. `None` when none is known.
 #[must_use]
 pub fn latest_version(home: &Home, env: &Env, refresh: bool) -> Option<String> {
     let cached = cached_latest(home);
-    let fresh = cached.as_ref().is_some_and(|(_, at)| {
-        crate::model::time::now_ms()
-            .unsigned_abs()
-            .saturating_sub(*at)
-            < CHECK_EVERY_MS
+    let now = crate::model::time::now_ms().unsigned_abs();
+    let fresh = cached.as_ref().is_some_and(|last| {
+        let every = if last.found {
+            CHECK_EVERY_MS
+        } else {
+            RETRY_FAILED_MS
+        };
+        now.saturating_sub(last.at_ms) < every
     });
-    if fresh && !refresh {
-        return cached.map(|(v, _)| v);
+    let known = cached.and_then(|last| last.latest);
+    if (fresh || env.flag("ZCLAUDE_NO_UPDATE_CHECK")) && !refresh {
+        return known;
     }
-    if env.flag("ZCLAUDE_NO_UPDATE_CHECK") && !refresh {
-        return cached.map(|(v, _)| v);
-    }
-    match Source::pick(env).latest() {
-        Ok(release) => {
-            let version = release.version().to_owned();
-            let _ = write_json_atomic(
-                &cache_path(home),
-                &json!({ "latest": version, "checkedAt": crate::model::time::now_ms().unsigned_abs() }),
-                0o600,
-            );
-            Some(version)
-        }
+    let found = match Source::pick(env).latest() {
+        Ok(release) => Some(release.version().to_owned()),
         Err(error) => {
             tracing::debug!(target: "update", %error, "latest version not found");
-            cached.map(|(v, _)| v)
+            None
         }
-    }
+    };
+    let reached = found.is_some();
+    let latest = found.or(known);
+    // A failed lookup keeps the version known before and records when it was tried.
+    let _ = write_json_atomic(
+        &cache_path(home),
+        &json!({ "latest": latest, "checkedAt": now, "found": reached }),
+        0o600,
+    );
+    latest
 }
 
 /// Whether `kind` may be updated in place.
