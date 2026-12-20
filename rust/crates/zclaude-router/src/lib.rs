@@ -6,5 +6,6 @@ pub mod headers;
 pub mod ledger;
 pub mod retry;
 pub mod safeguard;
+pub mod select;
 pub mod server;
 pub mod sse;
