@@ -81,9 +81,20 @@ impl Filter {
     }
 
     /// The child's scrolling region: its full height, which leaves the bar row out.
+    /// Setting a region moves the cursor to the top left.
     #[must_use]
     pub fn region(&self) -> Vec<u8> {
         format!("\x1b[1;{}r", self.rows).into_bytes()
+    }
+
+    /// The region set again in the middle of the child's output, the cursor kept where
+    /// it was: after a screen switch (whose own save slot it just used) or a soft reset,
+    /// neither of which moves the cursor itself.
+    fn region_in_place(&self) -> Vec<u8> {
+        let mut out = b"\x1b7".to_vec();
+        out.extend_from_slice(&self.region());
+        out.extend_from_slice(b"\x1b8");
+        out
     }
 
     /// Pass `input` on into `out`, rewriting as above.
@@ -166,13 +177,13 @@ impl Filter {
                     .iter()
                     .any(|mode| matches!(*mode, b"1049" | b"1047" | b"47"));
                 if screen {
-                    out.extend_from_slice(&self.region());
+                    out.extend_from_slice(&self.region_in_place());
                 }
                 screen
             }
             (b'p', false) if body == b"!" => {
                 out.extend_from_slice(sequence);
-                out.extend_from_slice(&self.region());
+                out.extend_from_slice(&self.region_in_place());
                 true
             }
             (b'J', false) => {
@@ -249,13 +260,16 @@ mod tests {
     fn sets_the_region_again_after_a_screen_switch_or_a_reset_and_redraws() {
         let mut filter = Filter::new(23);
         let (out, after) = run(&mut filter, b"\x1b[?1049h");
-        assert_eq!(out, b"\x1b[?1049h\x1b[1;23r");
+        assert_eq!(
+            out, b"\x1b[?1049h\x1b7\x1b[1;23r\x1b8",
+            "the cursor kept where the switch left it"
+        );
         assert!(after.redraw);
         let (out, after) = run(&mut filter, b"\x1bc");
         assert_eq!(out, b"\x1bc\x1b[1;23r");
         assert!(after.redraw);
         let (out, _) = run(&mut filter, b"\x1b[!p");
-        assert_eq!(out, b"\x1b[!p\x1b[1;23r");
+        assert_eq!(out, b"\x1b[!p\x1b7\x1b[1;23r\x1b8");
     }
 
     #[test]

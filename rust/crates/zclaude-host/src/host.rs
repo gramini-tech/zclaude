@@ -43,6 +43,26 @@ impl Drop for RawMode {
     }
 }
 
+/// The child starts on a screen of its own, as it believes: the lines above the
+/// cursor are scrolled up into the terminal's scrollback (nothing is erased, and
+/// no blank lines are added), so the cursor's line is the top row, where the
+/// child and the shadow screen both start. `cursor_row` is 0-based.
+fn clean_top(rows: u16, cursor_row: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    if cursor_row > 0 {
+        out.extend_from_slice(format!("\x1b[{rows};1H").as_bytes());
+        out.extend(std::iter::repeat_n(b'\n', usize::from(cursor_row)));
+    }
+    out.extend_from_slice(b"\x1b[H");
+    out
+}
+
+/// The cursor put where the shadow screen has it (setting a region moves it to the top left).
+fn cursor_back(screen: &vt100::Screen) -> Vec<u8> {
+    let (row, col) = screen.cursor_position();
+    format!("\x1b[{};{}H", row + 1, col + 1).into_bytes()
+}
+
 /// A size vt100 accepts: never zero.
 fn nonzero(value: u16) -> std::num::NonZeroU16 {
     std::num::NonZeroU16::new(value).unwrap_or(std::num::NonZeroU16::MIN)
@@ -92,6 +112,12 @@ pub fn run(command: &[String]) -> Result<i32> {
             let _ = tx.send(Event::OutputDone);
         });
     }
+    // Raw mode, and where the cursor is, before anything else reads the keyboard: the
+    // terminal's answer to the position query arrives on stdin.
+    let _raw = RawMode::enter()?;
+    let (_, cursor_row) = crossterm::cursor::position().unwrap_or((0, 0));
+    let mut out = std::io::stdout().lock();
+    out.write_all(&clean_top(rows, cursor_row))?;
     spawn_input(tx.clone());
     spawn_ticks(tx.clone());
     spawn_resizes(tx.clone());
@@ -103,9 +129,7 @@ pub fn run(command: &[String]) -> Result<i32> {
         });
     }
 
-    let _raw = RawMode::enter()?;
     let mut host = Host::new(cols, rows);
-    let mut out = std::io::stdout().lock();
     out.write_all(&host.filter.region())?;
     host.dirty = true;
     host.flush_bar(&mut out)?;
@@ -355,6 +379,7 @@ impl Host {
             out.write_all(b"\x1b[?1049l")?;
         }
         out.write_all(&self.filter.region())?;
+        out.write_all(&cursor_back(self.shadow.screen()))?;
         let held = std::mem::take(&mut self.held);
         self.output(&held, out)?;
         self.dirty = true;
@@ -413,4 +438,25 @@ fn spawn_resizes(tx: Sender<Event>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starts_the_child_on_a_clean_top_row_without_erasing_anything() {
+        assert_eq!(
+            clean_top(24, 0),
+            b"\x1b[H",
+            "already at the top: nothing scrolled"
+        );
+        let moved = clean_top(24, 5);
+        assert_eq!(
+            moved,
+            [b"\x1b[24;1H".as_slice(), b"\n\n\n\n\n", b"\x1b[H"].concat(),
+            "the five lines above the cursor go up into scrollback, no more"
+        );
+        assert!(!moved.contains(&b'J'), "never an erase of the display");
+    }
 }
