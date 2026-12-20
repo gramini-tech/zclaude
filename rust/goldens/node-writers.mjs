@@ -267,6 +267,11 @@ try {
     { "retry-after": "3" },
   ].map((headers) => ({ headers, quota: readQuotaHeaders(new Headers(headers), now) ?? undefined }));
   Math.random = realRandom;
+
+  // The local page's favicon, drawn by Node's logo code (its one writer), for the
+  // Rust router to embed (it has no Node at run time).
+  const { faviconSvg } = await import("../../src/ui/logo.js");
+  await writeFile(new URL("../crates/zclaude-router/assets/favicon.svg", import.meta.url).pathname, faviconSvg());
   const retryGolden = { now, decided, observed };
   await writeFile(path.join(routerGoldens, "retry.json"), `${JSON.stringify(retryGolden, undefined, 2)}\n`);
   console.log(`wrote ${routerGoldens}`);

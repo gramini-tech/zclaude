@@ -4,7 +4,6 @@
 //! fixed asset map, and the read endpoints the page polls. No CORS, ever.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 use base64::Engine as _;
@@ -37,9 +36,34 @@ pub struct Control {
     sessions: Mutex<HashMap<String, (u64, String)>>,
     /// The ledger rows this router recorded, newest last (Node's in-memory ring).
     pub recent: Mutex<VecDeque<Value>>,
-    /// Where the page's files are (Node's src/router/ui in the installed app).
-    pub ui_dir: Option<PathBuf>,
 }
+
+/// The local page, compiled into the binary: no Node and no files at run time.
+/// Embedded from the repository's one copy (src/router/ui) until the Node
+/// version is retired and the files move into this crate; the favicon is drawn
+/// once by Node's logo code (rust/goldens/node-writers.mjs).
+const PAGE: [(&str, &str, &[u8]); 4] = [
+    (
+        "/ui",
+        "text/html; charset=utf-8",
+        include_bytes!("../../../../src/router/ui/app.html"),
+    ),
+    (
+        "/ui/app.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../src/router/ui/app.js"),
+    ),
+    (
+        "/ui/app.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../../../../src/router/ui/app.css"),
+    ),
+    (
+        "/ui/favicon.svg",
+        "image/svg+xml",
+        include_bytes!("../assets/favicon.svg"),
+    ),
+];
 
 fn random_id() -> String {
     let mut bytes = [0u8; 24];
@@ -124,15 +148,6 @@ pub struct Context<'a> {
 }
 
 impl Control {
-    /// A control plane serving the page's files from `ui_dir`.
-    #[must_use]
-    pub fn with_ui(ui_dir: Option<PathBuf>) -> Self {
-        Self {
-            ui_dir,
-            ..Self::default()
-        }
-    }
-
     /// Record a ledger row in the ring the page reads.
     pub fn remember(&self, row: Value) {
         let mut recent = self
@@ -204,9 +219,14 @@ impl Control {
                     &json!({ "ticket": ticket, "url": url, "expiresInMs": TICKET_MS }),
                 )
             }
-            ("GET", "/ui") => self.asset("app.html", "text/html; charset=utf-8"),
-            ("GET", "/ui/app.js") => self.asset("app.js", "text/javascript; charset=utf-8"),
-            ("GET", "/ui/app.css") => self.asset("app.css", "text/css; charset=utf-8"),
+            ("GET", page) if PAGE.iter().any(|(path, ..)| *path == page) => {
+                let (_, kind, bytes) = PAGE
+                    .iter()
+                    .find(|(path, ..)| *path == page)
+                    .copied()
+                    .unwrap_or(PAGE[0]);
+                reply(StatusCode::OK, kind, Bytes::from_static(bytes))
+            }
             ("GET", "/api/state") => send(StatusCode::OK, &(context.state)()),
             ("GET", "/api/log") => {
                 let asked_n = asked
@@ -269,21 +289,6 @@ impl Control {
             }
         }
         response
-    }
-
-    /// One of the page's fixed files (never a path taken from the URL).
-    fn asset(&self, file: &str, kind: &str) -> Response<Body> {
-        match self
-            .ui_dir
-            .as_ref()
-            .map(|dir| std::fs::read(dir.join(file)))
-        {
-            Some(Ok(bytes)) => reply(StatusCode::OK, kind, Bytes::from(bytes)),
-            _ => error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "the local page is not installed",
-            ),
-        }
     }
 }
 
