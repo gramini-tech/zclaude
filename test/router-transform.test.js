@@ -17,6 +17,7 @@ import {
   upstreamHeaders,
 } from "../src/router/headers.js";
 import { createUsageTap, readWholeUsage } from "../src/router/sse.js";
+import { errorSummary } from "../src/router/handler.js";
 
 const ANTHROPIC = { name: "work", kind: "anthropic" };
 const ZAI = { name: "glm", kind: "zai", model: "latest" };
@@ -123,6 +124,46 @@ describe("headers going upstream", () => {
     const out = upstreamHeaders({ target: ANTHROPIC, token: "t", bodyBytes: 0 });
     assert.equal(out.authorization, "Bearer t");
     assert.equal(out["content-length"], "0");
+  });
+});
+
+describe("thinking sent with another account's login", () => {
+  const thinking = { type: "enabled", budget_tokens: 1024 };
+  const body = { model: "claude-opus-5-5", thinking, messages: [] };
+  const account = { kind: "anthropic", name: "spare", profile: "spare" };
+
+  it("asks Anthropic to drop blocks from another organization rather than refuse them, with the beta that goes with it", () => {
+    const { body: sent, changes } = rewriteBody(body, account);
+    assert.deepEqual(sent.thinking, { ...thinking, block_binding: { prefix_mismatch_behavior: "drop_block" } });
+    assert.ok(changes.some((one) => /thinking/u.test(one)));
+    const headers = upstreamHeaders({ target: account, token: "t", thinkingBound: true, bodyBytes: 1 });
+    assert.match(headers["anthropic-beta"], /thinking-binding-controls-2026-08-01/u);
+  });
+
+  it("leaves the session's own login, a request without thinking, and the client's own binding exactly as sent", () => {
+    assert.deepEqual(rewriteBody(body, { kind: "session", name: "session" }).body.thinking, thinking);
+    assert.equal(rewriteBody({ model: "m", messages: [] }, account).body.thinking, undefined);
+    assert.deepEqual(rewriteBody({ ...body, thinking: { type: "disabled" } }, account).body.thinking, {
+      type: "disabled",
+    });
+    const own = { ...thinking, block_binding: { prefix_mismatch_behavior: "error" } };
+    assert.deepEqual(rewriteBody({ ...body, thinking: own }, account).body.thinking, own);
+    const headers = upstreamHeaders({ target: account, token: "t", bodyBytes: 1 });
+    assert.doesNotMatch(headers["anthropic-beta"], /thinking-binding/u);
+  });
+});
+
+describe("what an error reply said", () => {
+  it("keeps Anthropic's error type and message, or the start of anything else", () => {
+    assert.equal(
+      errorSummary(
+        '{"type":"error","error":{"type":"invalid_request_error","message":"Invalid `signature` in `thinking` block"}}',
+      ),
+      "invalid_request_error: Invalid `signature` in `thinking` block",
+    );
+    assert.equal(errorSummary("upstream connect error"), "upstream connect error");
+    assert.equal(errorSummary(""), null);
+    assert.equal(errorSummary("x".repeat(400)).length, 300);
   });
 });
 

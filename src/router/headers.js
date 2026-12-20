@@ -34,6 +34,8 @@ export const HOP_BY_HOP = Object.freeze([
 export const OAUTH_BETA = BETA_HEADER;
 /** What Anthropic calls the 1M-context beta, which is what `[1m]` actually means. */
 export const CONTEXT_1M_BETA = "context-1m-2025-08-07";
+/** What `thinking.block_binding` needs beside it (body.js boundThinking). */
+const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
 const DEFAULT_VERSION = "2023-06-01";
 
 /** Headers we always replace or drop, whatever the client sent. */
@@ -67,7 +69,7 @@ function entriesOf(incoming) {
 /**
  * The headers to send upstream.
  *
- * @param {{incoming?: object, target: {kind: string}, token: string, betas?: string[], oneMillion?: boolean, bodyBytes: number, allowBetas?: string[] | "passthrough" | "none"}} args
+ * @param {{incoming?: object, target: {kind: string}, token: string, betas?: string[], oneMillion?: boolean, thinkingBound?: boolean, bodyBytes: number, allowBetas?: string[] | "passthrough" | "none"}} args
  * @returns {Record<string, string>}
  */
 export function upstreamHeaders({
@@ -76,6 +78,7 @@ export function upstreamHeaders({
   token,
   betas = [],
   oneMillion = false,
+  thinkingBound = false,
   bodyBytes,
   allowBetas = target?.kind === "zai" || target?.kind === "endpoint" ? "none" : "passthrough",
 }) {
@@ -107,7 +110,7 @@ export function upstreamHeaders({
   // in a proxy like this.
   out["accept-encoding"] = "identity";
 
-  const wanted = betasFor({ target, betas, oneMillion, allowBetas });
+  const wanted = betasFor({ target, betas, oneMillion, thinkingBound, allowBetas });
   if (wanted.length > 0) out["anthropic-beta"] = wanted.join(",");
   return out;
 }
@@ -124,6 +127,7 @@ export function betasFor({
   target,
   betas = [],
   oneMillion = false,
+  thinkingBound = false,
   allowBetas = /** @type {string[] | "passthrough" | "none"} */ ("passthrough"),
 }) {
   if (Array.isArray(allowBetas)) return [...new Set(betas.filter((beta) => allowBetas.includes(beta)))];
@@ -134,6 +138,7 @@ export function betasFor({
     // relied on: the client sends it today and may not tomorrow.
     wanted.add(OAUTH_BETA);
     if (oneMillion) wanted.add(CONTEXT_1M_BETA);
+    if (thinkingBound) wanted.add(THINKING_BINDING_BETA);
   }
   return [...wanted];
 }

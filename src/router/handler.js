@@ -100,6 +100,7 @@ async function attemptOnce({ target, request, parsed, buffer, req, path, deps, s
       token: token.value,
       betas: request.betas,
       oneMillion: request.oneMillion,
+      thinkingBound: Boolean(next?.thinking?.block_binding),
       bodyBytes: sending.bytes,
       allowBetas: target.betas,
     }),
@@ -149,6 +150,25 @@ async function observeQuota({ target, upstream, req, deps }) {
   // this reading; then into the shared cache for every other reader.
   deps.selector?.observe?.(owner.name, quota);
   deps.observeUsage?.(owner, quota, { env: deps.env, now: deps.now() })?.catch?.(() => {});
+}
+
+/**
+ * What an error reply said, short enough for the ledger: Anthropic's error
+ * type and message, or the first characters of whatever came back. The 400s
+ * of 19 Dec 2026 could not be explained because nothing kept this.
+ */
+/** The ledger's error field for a reply that was not streamed: its summary when it failed. */
+const errorOf = (status, text) => (status >= 400 ? errorSummary(text) : null);
+
+export function errorSummary(text) {
+  const raw = String(text ?? "");
+  try {
+    const { error } = JSON.parse(raw);
+    if (error?.message) return `${error.type ?? "error"}: ${String(error.message).slice(0, 280)}`;
+  } catch {
+    // not JSON: the text itself
+  }
+  return raw.slice(0, 300) || null;
 }
 
 /** The profile a session says it started on (`x-zclaude-profile`), or null. */
@@ -529,6 +549,7 @@ async function commit({ res, answer, target, request, deps, startedAt, attemptIn
       status: upstream.status,
       ms: now() - startedAt,
       usage: read?.usage,
+      error: errorOf(upstream.status, text),
     });
     return;
   }

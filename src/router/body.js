@@ -167,8 +167,28 @@ export function rewriteBody(body, target, { resolvedModel = null, normalized = "
   }
 
   next = offPlatformBody(next, target, offPlatform, changes);
+  next = boundThinking(next, target, changes);
 
   return { body: next, changes };
+}
+
+/**
+ * Sent with another account's login, signed thinking from the conversation's
+ * earlier turns may belong to another organization, which Anthropic can refuse
+ * with a 400 ("Invalid signature in thinking block"). Its documented answer is
+ * to drop such blocks instead (`block_binding.prefix_mismatch_behavior:
+ * "drop_block"`, with the thinking-binding beta, headers.js), which costs only
+ * the dropped reasoning and is not billed. Measured 20 Dec 2026 with a
+ * subscription login: accepted, and a block replayed into another conversation
+ * came back listed as dropped. A session on its own login is left exactly as
+ * Claude Code sent it, and a binding the client chose itself is kept.
+ */
+function boundThinking(body, target, changes) {
+  const { thinking } = body;
+  const usable = thinking && typeof thinking === "object" && thinking.type !== "disabled" && !thinking.block_binding;
+  if (!usable || target?.kind !== "anthropic") return body;
+  changes.push("thinking from another account dropped rather than refused");
+  return { ...body, thinking: { ...thinking, block_binding: { prefix_mismatch_behavior: "drop_block" } } };
 }
 
 /**

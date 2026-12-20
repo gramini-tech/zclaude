@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.2
+
+- A request the router sends with another account's login asks Anthropic to drop signed thinking from
+  another organization rather than refuse it (`thinking.block_binding.prefix_mismatch_behavior:
+  "drop_block"` with the `thinking-binding-controls-2026-08-01` beta). Without it, a session rotated
+  from an account in one organization to one in another can fail with HTTP 400 "Invalid signature in
+  thinking block". Checked against the API with a subscription login: accepted, and a replayed block
+  came back listed as dropped. A session on its own login is sent exactly as Claude Code sent it.
+- The router's ledger keeps what an error reply said (Anthropic's error type and message, at most 300
+  characters), so a failure like the unexplained 400s of 19 Dec can be read afterwards.
+
 ## 0.6.1
 
 - **Sync gave a machine two ids.** The sync record invented a new machine id on every read until one
