@@ -75,6 +75,9 @@ print_stdout = "warn"
 clone_on_ref_ptr = "warn"
 dbg_macro = "warn"
 todo = "warn"
+# No std lock held across an await, and no future so large it is moved around the stack (gate 11).
+await_holding_lock = "deny"
+large_futures = "warn"
 unimplemented = "warn"
 
 [profile.release]
