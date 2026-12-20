@@ -33,7 +33,7 @@ fn tracing_events_land_as_redacted_json_lines() {
     let (dispatch, guard, path) = layer_to(&dir.path().join("nested"), 3, None);
     dispatcher::with_default(&dispatch, || {
         tracing::info!(target: "auth", key = "****abcd", token = "Bearer logger-test-secret-77", n = 3_u64, "credential resolved");
-        tracing::debug!(target: "crate::router::server", status = 200_i64, "response");
+        tracing::debug!(target: "zclaude::router::server", status = 200_i64, "response");
         tracing::trace!(target: "auth", "below the level");
         tracing::info!(target: "http", "excluded category");
         tracing::info!(target: "hyper::proto", "another crate");
@@ -183,4 +183,31 @@ fn a_run_with_logging_off_returns_at_once() {
         Ok(true),
         "init with logging off must return None at once"
     );
+}
+
+#[test]
+fn an_event_is_filed_under_the_area_of_the_module_it_came_from() {
+    assert_eq!(
+        category_of("zclaude::router::server").as_deref(),
+        Some("router")
+    );
+    assert_eq!(
+        category_of("zclaude::sync::config::watch").as_deref(),
+        Some("sync")
+    );
+    assert_eq!(
+        category_of("zclaude::model::store").as_deref(),
+        Some("core")
+    );
+    assert_eq!(
+        category_of("zclaude::admin::update").as_deref(),
+        Some("self")
+    );
+    assert_eq!(category_of("zclaude").as_deref(), Some("cli"), "the binary");
+    assert_eq!(
+        category_of("auth").as_deref(),
+        Some("auth"),
+        "a named category"
+    );
+    assert_eq!(category_of("hyper::proto"), None, "another crate");
 }

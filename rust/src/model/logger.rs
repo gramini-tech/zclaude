@@ -143,15 +143,25 @@ const fn level_index(level: Level) -> usize {
     }
 }
 
-/// The category an event is filed under, or `None` for another crate's event.
+/// The category an event is filed under, or `None` for another crate's event: a named
+/// category as its target (`target: "auth"`), else the area of the module it came from
+/// (`zclaude::router::server` is `router`; `model` and `admin` keep the names they had as
+/// crates, `core` and `self`), and the binary's own `cli`.
 fn category_of(target: &str) -> Option<String> {
-    let head = target.split("::").next().unwrap_or(target);
     if CATEGORIES.contains(&target) {
         return Some(target.to_owned());
     }
-    let area = head
-        .strip_prefix("zclaude_")
-        .or((head == "zclaude").then_some("cli"))?;
+    let mut parts = target.split("::");
+    if parts.next() != Some("zclaude") {
+        return None;
+    }
+    let area = match parts.next() {
+        Some("model") => "core",
+        Some("admin") => "self",
+        Some(area) if CATEGORIES.contains(&area) => area,
+        // The binary itself (`zclaude`), or a module that is no area.
+        _ => "cli",
+    };
     Some(area.to_owned())
 }
 
