@@ -499,6 +499,8 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             &home.router_dir().join("affinity.json"),
             state.started_at_ms,
         );
+    // Every sharing profile follows the global settings and links from file events.
+    let _following = zclaude::accounts::follow::start(home.clone(), &Env::process());
     let router = Arc::new(router);
     let keep = Arc::clone(&router);
     tokio::spawn(refresh(Arc::clone(&router), machine, home.clone()));

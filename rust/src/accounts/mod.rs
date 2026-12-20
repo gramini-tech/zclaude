@@ -18,6 +18,7 @@ mod cmd_read;
 mod cmd_shell;
 pub mod create;
 pub mod doctor;
+pub mod follow;
 pub mod fsx;
 pub mod http;
 pub mod identity;
