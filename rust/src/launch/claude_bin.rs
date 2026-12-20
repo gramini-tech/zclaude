@@ -9,7 +9,6 @@ use crate::model::paths::{Home, canonical_config_dir};
 use nix::unistd::{AccessFlags, access};
 
 use crate::launch::envs::Vars;
-use crate::launch::identity;
 
 const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set ZCLAUDE_CLAUDE_BIN=/path/to/claude.";
 
@@ -59,7 +58,7 @@ pub fn find_claude(vars: &Vars, home: &Home) -> Option<PathBuf> {
         return is_executable_file(&path).then_some(path);
     }
     let on_path = path_without_shims(vars.get("PATH").map_or("", String::as_str), home);
-    let user = identity::default_config_file(vars);
+    let user = crate::accounts::paths::config_file_path(&crate::launch::envs::env_of(vars));
     let user_home = user.parent().map(Path::to_owned).unwrap_or_default();
     let fallbacks = [
         user_home.join(".local/bin"),

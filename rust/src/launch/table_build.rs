@@ -22,7 +22,6 @@ use crate::launch::envs::Vars;
 use crate::launch::layered;
 use crate::launch::prepare::{self, LoginRecord, prepare_launch};
 use crate::launch::route::{own_custom_headers, router_url, routing_inject, routing_on};
-use crate::launch::share::Share;
 use crate::launch::table::{NO_ROUTER, RouterFacts, Table, TableProfile, table_stale, write_table};
 
 /// The router's answers for the table, or `None` with routing off.
@@ -69,17 +68,11 @@ fn anthropic_logins(home: &Home, cwd: &Path) -> Vec<LoginRecord> {
             Kind::Login {
                 provider: Provider::Anthropic,
                 dir,
-                share_config,
-                share_history,
                 ..
             } => Some(LoginRecord {
                 name: profile.name.clone(),
                 provider: prepare::Provider::Anthropic,
                 dir: dir.clone(),
-                share: Share {
-                    config: *share_config,
-                    history: *share_history,
-                },
                 bound: None,
             }),
             _ => None,

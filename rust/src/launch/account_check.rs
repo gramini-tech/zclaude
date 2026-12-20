@@ -14,7 +14,7 @@ use crate::model::cli::CliError;
 use crate::model::registry::Binding;
 use serde_json::Value;
 
-use crate::launch::identity;
+use crate::accounts::identity;
 use crate::launch::prepare::{LoginRecord, Provider};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -74,7 +74,7 @@ pub fn check_account(record: &LoginRecord) -> Result<(), CliError> {
     if record.provider != Provider::Anthropic {
         return Ok(());
     }
-    let block = identity::identity_block(&identity::config_file_in(&record.dir));
+    let block = identity::block_in(&crate::accounts::paths::config_file_in(&record.dir));
     let AccountState::Drifted(found) = account_state(record.bound.as_ref(), block.as_ref()) else {
         return Ok(());
     };
@@ -97,7 +97,6 @@ pub fn check_account(record: &LoginRecord) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launch::share::Share;
 
     fn binding(account: &str, org: &str) -> Binding {
         Binding {
@@ -148,10 +147,6 @@ mod tests {
             name: "work".into(),
             provider: Provider::Anthropic,
             dir: dir.path().to_string_lossy().into_owned(),
-            share: Share {
-                config: false,
-                history: false,
-            },
             bound: Some(binding("a", "o")),
         };
         assert!(check_account(&record).is_ok(), "no config file: signed out");

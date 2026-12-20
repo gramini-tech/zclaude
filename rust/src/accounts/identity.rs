@@ -143,3 +143,18 @@ pub fn identity_in(dir: &str) -> Option<Identity> {
     let canonical = canonical_config_dir(dir, std::path::Path::new("/")).ok()?;
     describe_identity(read_identity_block(&canonical).ok()?.as_ref())
 }
+
+/// The `oauthAccount` block of the config file at `path`, `None` when absent or unreadable.
+#[must_use]
+pub fn block_in(path: &Path) -> Option<Value> {
+    let Config::Json(config) = read_config(path) else {
+        return None;
+    };
+    oauth_account(&config).cloned()
+}
+
+/// The account key (`<accountUuid>/<organizationUuid>`) the config file at `path` is signed in as.
+#[must_use]
+pub fn account_key_in(path: &Path) -> Option<String> {
+    binding_of(describe_identity(block_in(path).as_ref()).as_ref()).map(|b| b.account_key())
+}

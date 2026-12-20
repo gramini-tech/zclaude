@@ -73,17 +73,12 @@ pub fn load_zai_key(record: &LoginRecord, env: &Env) -> Result<String, KeyError>
 mod tests {
     use super::*;
     use crate::launch::prepare::Provider;
-    use crate::launch::share::Share;
 
     fn record(root: &Path) -> LoginRecord {
         LoginRecord {
             name: "glm".into(),
             provider: Provider::Zai,
             dir: root.join("home").to_string_lossy().into_owned(),
-            share: Share {
-                config: false,
-                history: false,
-            },
             bound: None,
         }
     }

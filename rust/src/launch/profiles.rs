@@ -13,10 +13,9 @@ use crate::model::registry::{Kind, Provider, Registry};
 use crate::model::store::{self, Read};
 use serde_json::Value;
 
+use crate::accounts::identity;
 use crate::launch::envs::Vars;
-use crate::launch::identity;
 use crate::launch::prepare::{self, LoginRecord};
-use crate::launch::share::Share;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChoiceKind {
@@ -59,8 +58,14 @@ impl Choice {
 pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
     let cwd = std::env::current_dir().unwrap_or_default();
     let (registry, warnings) = Registry::read(&home.registry(), &cwd);
-    let default_account = identity::identity_block(&identity::default_config_file(vars))
-        .and_then(|b| identity::email(&b));
+    let default_account = identity::block_in(&crate::accounts::paths::config_file_path(
+        &crate::launch::envs::env_of(vars),
+    ))
+    .and_then(|b| {
+        b.get("emailAddress")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    });
     let mut choices = vec![
         Choice {
             id: "auto".to_owned(),
@@ -95,9 +100,8 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
         Kind::Login {
             provider,
             dir,
-            share_config,
-            share_history,
             account,
+            ..
         } => {
             let zai = *provider == Provider::Zai;
             let description = if zai {
@@ -107,8 +111,13 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
                     .as_ref()
                     .and_then(|a| a.email.clone())
                     .or_else(|| {
-                        identity::identity_block(&identity::config_file_in(dir))
-                            .and_then(|b| identity::email(&b))
+                        identity::block_in(&crate::accounts::paths::config_file_in(dir)).and_then(
+                            |b| {
+                                b.get("emailAddress")
+                                    .and_then(serde_json::Value::as_str)
+                                    .map(str::to_owned)
+                            },
+                        )
                     })
                     .unwrap_or_else(|| "Anthropic account, not signed in".to_owned())
             };
@@ -123,10 +132,6 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
                         prepare::Provider::Anthropic
                     },
                     dir: dir.clone(),
-                    share: Share {
-                        config: *share_config,
-                        history: *share_history,
-                    },
                     bound: account.clone(),
                 }),
             }

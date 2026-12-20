@@ -21,7 +21,6 @@ use crate::launch::envs::{
     Vars, ZaiSession, build_plain_env, build_profile_env, build_zai_env, overriding_auth_vars,
     process_vars, zai_anthropic_base,
 };
-use crate::launch::identity::{self, default_login_dir};
 use crate::launch::layered::{self, Layered, ModelFlags};
 use crate::launch::modes::with_permission_mode;
 use crate::launch::pairs::Pairs;
@@ -290,18 +289,19 @@ pub fn resolve_auto(home: &Home, interactive: bool, choices: &[Choice]) -> Choic
 /// The key a profile's numbers and sessions are filed under (usage's `usageKeyOf`).
 #[must_use]
 pub fn usage_key(choice: &Choice, vars: &Vars) -> Option<String> {
-    let from_file =
-        |path: &Path| identity::identity_block(path).and_then(|b| identity::account_key(&b));
+    let from_file = crate::accounts::identity::account_key_in;
     match &choice.kind {
         ChoiceKind::Auto => None,
         ChoiceKind::Local { .. } => Some(format!("local:{}", choice.id)),
         ChoiceKind::DefaultLogin => Some(
-            from_file(&identity::default_config_file(vars))
-                .unwrap_or_else(|| "slot:claude".to_owned()),
+            from_file(&crate::accounts::paths::config_file_path(
+                &crate::launch::envs::env_of(vars),
+            ))
+            .unwrap_or_else(|| "slot:claude".to_owned()),
         ),
         ChoiceKind::Login(record) if choice.is_zai() => Some(format!("zai:{}", record.name)),
         ChoiceKind::Login(record) => Some(
-            from_file(&identity::config_file_in(&record.dir))
+            from_file(&crate::accounts::paths::config_file_in(&record.dir))
                 .unwrap_or_else(|| format!("slot:{}", record.name)),
         ),
     }
@@ -341,9 +341,10 @@ pub fn launch_profile(
         profile: profile.id.clone(),
         account: Some(profile.description.clone()),
         account_key: usage_key(profile, ctx.vars),
-        config_dir: prepared
-            .as_ref()
-            .map_or_else(|| default_login_dir(ctx.vars), |p| p.config_dir.clone()),
+        config_dir: prepared.as_ref().map_or_else(
+            || crate::accounts::paths::default_login_dir(&crate::launch::envs::env_of(ctx.vars)),
+            |p| p.config_dir.clone(),
+        ),
         cwd: ctx.cwd.to_string_lossy().into_owned(),
         routed: routing.is_some(),
     };
