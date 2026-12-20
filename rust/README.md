@@ -10,6 +10,9 @@ rust/target/debug/zclaude-host                 # Claude Code under the bar
 rust/target/debug/zclaude-host -- bash         # any program
 ```
 
+`ZCLAUDE_HOST_LOG=<file>` appends what the host saw of the terminal (its size and cursor at start,
+every resize) to that file.
+
 Ctrl-] or ⌥Z opens the menu (its items do nothing yet but show on the bar); q, Esc or Ctrl-] closes
 it. Without a terminal on both ends the program runs directly, untouched.
 

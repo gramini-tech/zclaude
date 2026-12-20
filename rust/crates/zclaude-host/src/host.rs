@@ -68,6 +68,18 @@ fn nonzero(value: u16) -> std::num::NonZeroU16 {
     std::num::NonZeroU16::new(value).unwrap_or(std::num::NonZeroU16::MIN)
 }
 
+/// A line to the file named by `ZCLAUDE_HOST_LOG`, when set: what the host saw of the terminal.
+fn trace(line: &str) {
+    if let Some(path) = std::env::var_os("ZCLAUDE_HOST_LOG")
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 fn size() -> (u16, u16) {
     crossterm::terminal::size().unwrap_or((80, 24))
 }
@@ -115,7 +127,11 @@ pub fn run(command: &[String]) -> Result<i32> {
     // Raw mode, and where the cursor is, before anything else reads the keyboard: the
     // terminal's answer to the position query arrives on stdin.
     let _raw = RawMode::enter()?;
-    let (_, cursor_row) = crossterm::cursor::position().unwrap_or((0, 0));
+    let position = crossterm::cursor::position();
+    trace(&format!("start: size {cols}x{rows}, cursor {position:?}"));
+    // A terminal that does not answer: take the cursor to be on the last row, so the whole screen
+    // goes up into scrollback (a few blank lines at worst) rather than under the child's output.
+    let (_, cursor_row) = position.unwrap_or((0, rows.saturating_sub(1)));
     let mut out = std::io::stdout().lock();
     out.write_all(&clean_top(rows, cursor_row))?;
     spawn_input(tx.clone());
@@ -173,6 +189,7 @@ fn loop_events(
             Event::Input(bytes) => host.input(&bytes, out, writer)?,
             Event::Resize => {
                 let (cols, rows) = size();
+                trace(&format!("resize: {cols}x{rows}"));
                 host.resize(cols, rows, out)?;
                 master.resize(PtySize {
                     rows: host.child_rows(),
