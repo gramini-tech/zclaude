@@ -232,3 +232,38 @@ async fn sits_a_failing_server_out_and_goes_to_glm_with_its_key_and_model() {
         "no check without safeguards, and no Claude call"
     );
 }
+
+#[tokio::test]
+async fn sends_a_conversation_back_to_where_its_cache_is() {
+    let (claude_base, _) = fake(claude).await;
+    let (glm, glm_seen) = fake(|_, _, _| {
+        (
+            200,
+            "text/event-stream",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".into(),
+        )
+    })
+    .await;
+    // The local server refuses once (a 4xx: moved past, not penalised), then would answer.
+    let (local, local_seen) = fake(|_, _, nth| {
+        if nth == 0 {
+            (400, "application/json", r#"{"error":"once"}"#.into())
+        } else {
+            (200, "text/event-stream", TOOL_STREAM.into())
+        }
+    })
+    .await;
+    let router = router(&claude_base, &glm, &local).await;
+    haiku(&router, false).await;
+    haiku(&router, false).await;
+    assert_eq!(
+        glm_seen.lock().unwrap().len(),
+        2,
+        "the second turn goes back to GLM, where its cache is"
+    );
+    assert_eq!(
+        local_seen.lock().unwrap().len(),
+        1,
+        "though the local server is first in the route and would answer now"
+    );
+}

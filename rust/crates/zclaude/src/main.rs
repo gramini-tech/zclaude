@@ -51,6 +51,12 @@ async fn refresh(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
                 .table = loaded.table;
         }
         if tick.is_multiple_of(15) {
+            router
+                .routing
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .affinity
+                .save(&home.router_dir().join("affinity.json"));
             let machine = Arc::clone(&machine);
             if let Ok(snapshot) = tokio::task::spawn_blocking(move || machine.snapshot()).await {
                 router
@@ -189,7 +195,17 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         .write(&home)
         .context("could not write the router state")?;
     tracing::info!(port = bound, "Routing on http://127.0.0.1:{bound}.");
+    router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .affinity
+        .load(
+            &home.router_dir().join("affinity.json"),
+            state.started_at_ms,
+        );
     let router = Arc::new(router);
+    let keep = Arc::clone(&router);
     tokio::spawn(refresh(Arc::clone(&router), machine, home.clone()));
     let served = tokio::spawn(server::serve(listener, router));
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -198,6 +214,11 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         _ = terminate.recv() => {}
         result = served => { result??; }
     }
+    keep.routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .affinity
+        .save(&home.router_dir().join("affinity.json"));
     RouterState::remove(&home).context("could not remove the router state")?;
     tracing::info!("router stopped");
     Ok(())

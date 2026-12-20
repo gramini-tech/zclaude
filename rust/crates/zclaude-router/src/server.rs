@@ -237,6 +237,8 @@ pub struct Routing {
     pub table: RouteTable,
     pub snapshot: Snapshot,
     pub penalties: Penalties,
+    /// Where each conversation's prompt cache lives.
+    pub affinity: crate::affinity::Affinity,
 }
 
 /// No logins: account targets are skipped (a router run without a home).
@@ -255,6 +257,9 @@ impl Logins for NoLogins {
 struct Choosing<'a> {
     routing: &'a std::sync::Mutex<Routing>,
     own_login_only: bool,
+    /// The conversation, and where its cache was (looked up once, before the first pick, as Node does).
+    conversation: String,
+    prefer: Option<String>,
 }
 
 impl Selector for Choosing<'_> {
@@ -277,6 +282,7 @@ impl Selector for Choosing<'_> {
             table,
             snapshot,
             penalties,
+            ..
         } = &mut *routing;
         let mut picker = Picker {
             table,
@@ -284,7 +290,7 @@ impl Selector for Choosing<'_> {
             penalties,
             now_ms: now_ms(),
         };
-        picker.choose(ask, excluded, None)
+        picker.choose(ask, excluded, self.prefer.as_deref())
     }
 
     fn penalise(&mut self, key: &str, for_ms: Option<u64>, why: &str, klass: Option<&str>) {
@@ -295,6 +301,7 @@ impl Selector for Choosing<'_> {
         routing
             .penalties
             .penalise(key, for_ms, why, now_ms(), klass, None);
+        routing.affinity.release(&self.conversation);
     }
 }
 
@@ -345,9 +352,18 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
         prompt_tokens: (body.len() as f64 / 3.7).ceil() as u64,
         max_tokens: request.max_tokens,
     };
+    let conversation = request.conversation_key();
+    let prefer = router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .affinity
+        .get(&conversation, now_ms());
     let mut selector = Choosing {
         routing: &router.routing,
         own_login_only: !admitted(router, &parts.headers) || request.command_check,
+        conversation: conversation.clone(),
+        prefer,
     };
     let burst = burst_of(router);
     let attempts = Attempts {
@@ -451,6 +467,19 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
     let checked = request.auto_mode_check
         && matches!(target, Resolved::Zai { .. } | Resolved::Endpoint { .. });
     let status = upstream.status();
+    // An answer binds the conversation where it was served, for its cache's lifetime (Node's bindConversation).
+    if status.is_success() {
+        let mut routing = router
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        routing.affinity.bind(
+            &request.conversation_key(),
+            target.key(),
+            now_ms(),
+            Some(request.cache_ttl_ms),
+        );
+    }
     let via = via_of(target);
     let name = table_name(target).to_owned();
     let shown = if via == name {
