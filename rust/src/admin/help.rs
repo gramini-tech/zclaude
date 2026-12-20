@@ -24,10 +24,10 @@ Route requests across accounts and models                          zclaude help 
   zclaude open [--print|--lan]    the management console in a browser
 
 Sync your profiles to your other machines                          zclaude help sync
-  zclaude sync on|status|now|approve|deny|token|off ...
+  zclaude sync on|status|now|approve|deny|add|login|off ...
 
 Connect zclaude to this machine                                    zclaude help setup
-  zclaude setup [shims|editor|renewal] [--remove]
+  zclaude setup [shims|editor|services|renewal] [--remove]
 
 zclaude itself                                                     zclaude help self
   zclaude self info|log|doctor|update|uninstall|install
@@ -62,7 +62,6 @@ const START: &str = r"Start Claude Code
 
   Options zclaude takes before the account or --:
     --model <id>       the model for this session
-    --no-usage         the menu without its usage lookup (no network calls)
     --no-banner        skip the splash
     --verbose, --quiet more, or only warnings and errors, on the terminal
 
@@ -142,8 +141,9 @@ const ROUTER: &str = r#"Route requests across accounts and models
                                   so no window's room lapses unused while another is spent
   zclaude router off              sessions go straight to Anthropic from their next turn, on the
                                   account in use (`auto` is settled to the account it last ran
-                                  on); the router exits by itself once nothing has used it for ten
-                                  minutes. `zclaude off` is the switch back to the default login
+                                  on); the daemon keeps running, since it serves this command line,
+                                  the editor item and the console. `zclaude off` is the switch back
+                                  to the default login
   zclaude router status [--json]  the mode, the alternates and whether each answers
   zclaude router log [-n 50]      every routed request: class, who answered, model, tokens;
                                   --summary adds them up
@@ -190,9 +190,14 @@ const SYNC: &str = r"Sync your profiles to your other machines
   zclaude sync off --forget       also delete this machine's journal from the vault
   zclaude sync off --erase [--yes] delete the whole vault from Drive, for every machine
 
-  What syncs: profiles, Z.ai keys, local model servers, the
-  router table, the active account and folder pins (a pin applies where its folder exists).
-  Never: your default login, usage, sessions, logs, the Google sign-in and the vault key.
+  What syncs: profiles, Z.ai keys, local model servers, the router table, the active account and
+  folder pins (a pin applies where its folder exists); and Claude Code's own setup: settings.json
+  key by key (credentials and endpoints stay on each machine), CLAUDE.md, agents, commands, rules,
+  output styles, workflows, themes, hooks, skills and each project's auto-memory. A file changed
+  on two machines keeps the newer one and a `.conflict-<machine>-<time>` copy of the other
+  (MEMORY.md merges line by line); `sync status` lists the copies.
+  Never: your default login, transcripts and history, usage, sessions, logs, the Google sign-in
+  and the vault key.
 
   Everything is encrypted on this machine (AES-256-GCM under a vault key that only your machines
   hold: a joining machine receives it sealed to its own device key, and the recovery passphrase
@@ -245,7 +250,7 @@ const SELF: &str = r"zclaude itself
   Run-log options on any command: --log-level <level>, --log-file <path>, --no-log.
   Environment: ZCLAUDE_HOME (default ~/.zclaude), ZCLAUDE_CLAUDE_BIN, ZCLAUDE_PROFILE (the
   account a plain `zclaude` starts), ZAI_API_KEY (adding a Z.ai account without a terminal),
-  ZCLAUDE_NO_USAGE, ZCLAUDE_NO_SESSIONS, ZCLAUDE_NO_BANNER, ZCLAUDE_NO_UPDATE_CHECK,
+  ZCLAUDE_NO_SESSIONS, ZCLAUDE_NO_BANNER, ZCLAUDE_NO_UPDATE_CHECK,
   ZCLAUDE_NO_KEYCHAIN, ZCLAUDE_NO_NATIVE_CALLBACK, ZCLAUDE_LOGIN_TIMEOUT, ZCLAUDE_EXEC_DEPTH,
   ZCLAUDE_LOG_LEVEL, ZCLAUDE_LOG_CATEGORIES, ZCLAUDE_LOG, ZCLAUDE_LOG_DIR, ZCLAUDE_LOG_KEEP,
   ZCLAUDE_RELEASES_URL (where `self update` looks for releases).

@@ -44,7 +44,7 @@ const VALUE_FLAGS: [(&str, &str); 14] = [
     ("-n", "number"),
 ];
 
-const BOOL_FLAGS: [(&str, &str); 32] = [
+const BOOL_FLAGS: [(&str, &str); 31] = [
     ("--editor", "editor"),
     ("--no-banner", "noBanner"),
     ("--reconfigure", "reconfigure"),
@@ -63,7 +63,6 @@ const BOOL_FLAGS: [(&str, &str); 32] = [
     ("--force", "force"),
     ("--replace", "replace"),
     ("--usage", "usage"),
-    ("--no-usage", "noUsage"),
     ("--sso", "sso"),
     ("--console", "console"),
     ("--print", "print"),

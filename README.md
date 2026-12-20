@@ -639,7 +639,7 @@ same menu. The default login's row is read-only: when it has expired, Claude Cod
 itself the moment you launch it. In the editor, the row gets a **sign in** link that opens a
 terminal with the command already typed, because the flow needs a browser.
 
-Usage costs a network call per profile. The menu looks it up when a terminal is attached to show it, and `--no-usage` skips it. Answers are cached for a
+Usage costs a network call per profile; the launch menu makes none. Answers are cached for a
 minute and a `Retry-After` is obeyed across every surface, so the CLI and the extension cannot
 saturate the endpoint between them. Numbers served from that cache are marked `(cached)`.
 
@@ -964,7 +964,6 @@ These matter only when they come **before** a profile name or without one:
 | `--class <c>`                                                | the class a local model server stands in for       | n/a                             |
 | `--verbose`, `--quiet`                                       | more, or only warnings and errors, on the terminal | after the profile name, or `--` |
 | `--json`                                                     | machine-readable output for `usage` and friends    | after the profile name, or `--` |
-| `--no-usage`                                                 | the menu without its usage lookup                  | n/a                             |
 | `--no-banner`                                                | skip the splash                                    | n/a                             |
 | `-h`, `--help`                                               | zclaude's help                                     | `zclaude -- --help`             |
 | `-V`, `--version`                                            | zclaude's and claude's versions                    | `zclaude -- --version`          |
