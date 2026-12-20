@@ -194,13 +194,19 @@ pub fn claude_credential_service(canonical_dir: Option<&str>) -> String {
         None => BASE.to_owned(),
         Some(dir) => {
             let digest = Sha256::digest(dir.as_bytes());
-            let mut name = format!("{BASE}-");
-            for byte in &digest[..4] {
-                let _ = write!(name, "{byte:02x}");
-            }
-            name
+            format!("{BASE}-{}", hex(&digest[..4]))
         }
     }
+}
+
+/// Lowercase hex of some bytes, as Node's `digest("hex")` writes them.
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
 }
 
 /// The paths under zclaude's home that the core reads and writes.

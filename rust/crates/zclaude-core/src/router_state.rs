@@ -67,7 +67,7 @@ impl RouterState {
         if int("version") != Some(STATE_VERSION) || state.host != hostname() {
             return None;
         }
-        if !pid_exists(state.pid) {
+        if !pid_alive(state.pid) {
             let _ = std::fs::remove_file(&path);
             return None;
         }
@@ -129,8 +129,10 @@ pub fn router_token(home: &Home) -> io::Result<String> {
     Ok(token)
 }
 
+/// Whether a process exists (signal 0; EPERM means it exists under another user).
 #[cfg(unix)]
-fn pid_exists(pid: u32) -> bool {
+#[must_use]
+pub fn pid_alive(pid: u32) -> bool {
     use nix::errno::Errno;
     use nix::sys::signal::kill;
     use nix::unistd::Pid;
@@ -142,7 +144,8 @@ fn pid_exists(pid: u32) -> bool {
 }
 
 #[cfg(not(unix))]
-fn pid_exists(_pid: u32) -> bool {
+#[must_use]
+pub fn pid_alive(_pid: u32) -> bool {
     // Windows: process probing lands with the Windows phase; until then trust the record.
     true
 }

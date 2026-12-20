@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "6f1c1e0a-0000-4000-8000-000000000001",
+  "host": "MacBook-Pro.local",
+  "startedAt": 1797757200000,
+  "profile": "gramini",
+  "account": "me@example.com",
+  "accountKey": "a-1/o-1",
+  "configDir": "/Users/u/.zclaude/profiles/gramini/home",
+  "cwd": "/work",
+  "routed": true,
+  "pid": 4242,
+  "startToken": "Sat Dec 20 10:00:00 2026"
+}

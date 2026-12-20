@@ -104,6 +104,24 @@ try {
     await copyFile(usage, path.join(usageDirectory, `${name}.out.json`));
   }
   console.log(`wrote ${usageDirectory}`);
+
+  // sessions/<id>.json: a record as Node's launcher writes it (describeSession's
+  // fields, then the child's pid and start token).
+  const { recordSession } = await import("../../src/sessions/store.js");
+  const fields = {
+    profile: "gramini",
+    account: "me@example.com",
+    accountKey: "a-1/o-1",
+    configDir: "/Users/u/.zclaude/profiles/gramini/home",
+    cwd: "/work",
+    routed: true,
+    pid: 4242,
+    startToken: "Sat Dec 20 10:00:00 2026",
+  };
+  const id = "6f1c1e0a-0000-4000-8000-000000000001";
+  await recordSession(fields, { env: environment, now: 1_797_757_200_000, id });
+  await copyFile(path.join(home, "sessions", `${id}.json`), path.join(out, "sessions", "record.json"));
+  console.log("wrote sessions/record.json");
 } finally {
   await rm(home, { recursive: true, force: true });
 }
