@@ -1,10 +1,12 @@
-// The router: on or off and in which mode, the risk text a turn-on asks you
-// to read, the class routes, the alternates, the permission mode and the kill switch.
+// The router page: on or off and in which mode, the risk text a turn-on asks
+// you to read, the class routes as they are edited, the targets, the model
+// list, the accounts, the recent requests, the alternates, the permission mode
+// and the kill switch. The tables are drawn by router-tables.js.
 
 import { button, el, labelled, select, table } from "../dom.js";
 import { clock } from "../format.js";
-import { classesOf } from "../state.js";
 import { buttonRow, head, notice, pill, section } from "../ui.js";
+import { accountsBlock, modelsBlock, requestsBlock, routesBlock, targetsBlock } from "./router-tables.js";
 
 const MODES = [
   [
@@ -42,19 +44,6 @@ export function riskPanel(lines, mode) {
     el("p", { class: "muted", text: modeText(mode) }),
     list,
   );
-}
-
-function routeRow(routes, klass) {
-  const route = routes[klass] ?? {};
-  const to = (route.to ?? []).join(" then ") || "nowhere";
-  return [klass, to, route.detail ?? ""];
-}
-
-/** Which target each class goes to, in order. */
-export function routesTable(router) {
-  const routes = router?.routes ?? {};
-  const rows = classesOf({ classes: routes }).map((klass) => routeRow(routes, klass));
-  return table(["Class", "Goes to", ""], rows);
 }
 
 export function alternatesTable(alternates) {
@@ -115,7 +104,7 @@ export function killSwitch(overview, actions) {
 }
 
 export function createRouterPage(actions) {
-  const view = { mode: "sticky", accepted: false };
+  const view = { mode: "sticky", accepted: false, draft: {}, error: null, refreshing: false };
 
   function modeChoice() {
     const choice = select(
@@ -185,10 +174,45 @@ export function createRouterPage(actions) {
     );
   }
 
+  /** The routes as saved, the draft since, a refusal, and Save. */
+  function routes(data) {
+    const stale = Object.values(data.router.routes ?? {})
+      .map((route) => route.detail)
+      .filter(Boolean);
+    const warning = stale.length > 0 ? notice(stale.join("; "), "error") : null;
+    const handlers = {
+      change: (draft) => {
+        view.draft = draft;
+        view.error = null;
+        actions.changed();
+      },
+      save: async () => {
+        const saved = await actions.saveRoutes(view.draft);
+        view.draft = saved.left ?? {};
+        view.error = saved.error ?? null;
+        actions.changed();
+      },
+    };
+    return section("Routes", routesBlock(data.table, view, handlers), warning);
+  }
+
+  function models(data) {
+    const refresh = async () => {
+      view.refreshing = true;
+      actions.changed();
+      await actions.refreshModels();
+      view.refreshing = false;
+      actions.changed();
+    };
+    return section("Models", modelsBlock(data.models, view, refresh));
+  }
+
   return {
-    render(data) {
+    render(data, { now = Date.now() } = {}) {
       const { router } = data;
-      if (!router) return el("section", {}, head("Router"), el("p", { class: "empty", text: "Reading the router..." }));
+      if (!router) {
+        return el("section", {}, head("Router"), el("p", { class: "empty", text: "Reading the router..." }));
+      }
       const tone = router.enabled ? "ok" : "warn";
       const state = pill("routing", router.enabled ? `on, ${router.anthropic ?? "sticky"}` : "off", tone);
       const title = head("Router", el("div", { class: "pills" }, state));
@@ -199,7 +223,11 @@ export function createRouterPage(actions) {
         title,
         routingBlock(data),
         router.enabled ? null : consentPanel(router),
-        section("Routes", routesTable(router)),
+        routes(data),
+        section("Targets", targetsBlock(data.table, data.models)),
+        models(data),
+        accountsBlock(data.ranking, now),
+        requestsBlock(data.table, data.log),
         section("Alternates", alternatesTable(router.alternates)),
         traffic,
         modeForm(data.mode, actions),

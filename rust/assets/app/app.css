@@ -532,3 +532,56 @@ h2 {
 .link:hover {
   text-decoration: underline;
 }
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.chain select {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.pin {
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+  font-size: 11.5px;
+  cursor: help;
+}
+
+.status.ok {
+  color: var(--ok);
+}
+
+.status.wait {
+  color: var(--warn);
+}
+
+.status.bad {
+  color: var(--hot);
+}
+
+.block h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

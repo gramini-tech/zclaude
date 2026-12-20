@@ -32,7 +32,17 @@ function daemon() {
         profiles: [],
         router: { enabled: false, mode: "sticky" },
       },
-      state: { ranking: RANKING },
+      state: {
+        classes: ["opus"],
+        targets: { session: { kind: "session" }, alternates: { kind: "alternates" } },
+        routes: { opus: { to: ["session"] } },
+        ranking: RANKING,
+        summary: { requests: 2, tokens: 12 },
+      },
+      "log?n=100": { entries: [] },
+      "router/models": {
+        zai: { provider: "zai", models: [{ id: "glm-5", fast: false }], source: "cached", detail: "an hour old" },
+      },
       profiles: [WORK],
       "profiles/work": { ...WORK, binding: { state: "unbound" } },
       use: { active: "claude", since: null, pins: {} },
@@ -113,13 +123,22 @@ test("each page reads only what it shows, and a change on the feed re-reads exac
   );
 
   await app.followHash("#router");
-  assert.deepEqual(world.reads().slice(2).toSorted(alphabetical), ["/mode", "/overview", "/router", "/state"]);
+  await settled();
+  assert.deepEqual(world.reads().slice(2).toSorted(alphabetical), [
+    "/log?n=100",
+    "/mode",
+    "/overview",
+    "/router",
+    "/router/models",
+    "/state",
+  ]);
   assert.match(read(main), /^Router routing off/u);
   assert.equal(nav.byClass("active")[0].textContent, "Router");
 
   const before = world.calls.length;
   await app.store.handle({ kind: "files" });
-  assert.equal(world.calls.length, before + 4, "an event of a kind the page does not know re-reads the open page");
+  await settled();
+  assert.equal(world.calls.length, before + 5, "an event of a kind the page does not know re-reads the open page");
 
   await app.followHash("#sessions");
   assert.match(read(main), /^Sessions 0 running/u);
@@ -225,4 +244,71 @@ test("an ended session is said and nothing more is read", async () => {
   await app.followHash("#router");
   assert.equal(world.reads().length, reads);
   assert.match(read(main), /This page's session has ended/u);
+});
+
+test("a changed chain is saved as one PUT per class; one the daemon refused stays in the draft with its reason", async () => {
+  const world = daemon();
+  const { app, main } = boot(world, { hash: "#router" });
+  await app.start();
+  await settled();
+  const sonnet = main.byClass("chain")[2];
+  assert.equal(buttonNamed(main, "Save routes").disabled, true, "nothing to save yet");
+
+  sonnet.byTag("select")[0].value = "alternates";
+  sonnet.byTag("select")[0].dispatch("change");
+  await settled();
+  const save = buttonNamed(main, "Save routes");
+  assert.equal(save.disabled, false);
+  assert.deepEqual(
+    main
+      .byClass("chain")[2]
+      .byTag("select")
+      .map((pick) => pick.value),
+    ["alternates", ""],
+    "a blank in the middle of the saved chain is gone once the first slot changes",
+  );
+  save.click();
+  await settled();
+  const puts = world.writes().filter((call) => call.path === "router/routes");
+  assert.deepEqual(
+    puts.map((call) => call.body),
+    [{ class: "sonnet", to: ["alternates"] }],
+  );
+  assert.equal(puts[0].method, "PUT");
+  assert.deepEqual(puts[0].headers, { "content-type": "application/json", "x-zclaude-csrf": "csrf-value" });
+  assert.equal(buttonNamed(main, "Save routes").disabled, true, "a saved chain is no longer a draft");
+  assert.match(read(main), /Routes saved\./u);
+
+  world.refuse["PUT router/routes"] = [
+    400,
+    { error: 'The route table was not changed: sonnet: "nope" no longer exists', hint: "Name targets the table has." },
+  ];
+  main.byClass("chain")[1].byTag("select")[0].value = "nope";
+  main.byClass("chain")[1].byTag("select")[0].dispatch("change");
+  await settled();
+  buttonNamed(main, "Save routes").click();
+  await settled();
+  assert.equal(buttonNamed(main, "Save routes").disabled, false, "a refused chain is still a draft");
+  assert.match(
+    read(main),
+    /The route table was not changed: sonnet: "nope" no longer exists Name targets the table has\./u,
+  );
+});
+
+test("the model list is read apart from the page, and refreshed on request", async () => {
+  const world = daemon();
+  const { app, main } = boot(world, { hash: "#router" });
+  await app.start();
+  assert.match(read(main), /Reading the model list/u, "the page is drawn before the providers answer");
+  await settled();
+  const text = read(main);
+  assert.match(text, /session session whatever was requested alternates alternates whatever was requested/u);
+  assert.match(text, /Models zai .* glm-5 zai: cached \(an hour old\)/u);
+  assert.match(text, /Accounts No Claude account yet\. Nobody is sitting out\./u);
+  assert.match(text, /Recent requests 2 requests, 12 tokens\./u);
+  const before = world.reads().filter((path) => path === "/router/models").length;
+  buttonNamed(main, "Refresh the model list").click();
+  await settled();
+  assert.equal(world.reads().filter((path) => path === "/router/models").length, before + 1);
+  assert.equal(buttonNamed(main, "Refresh the model list").disabled, false);
 });

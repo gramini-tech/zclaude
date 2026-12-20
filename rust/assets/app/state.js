@@ -14,11 +14,26 @@ const PAGE_READS = {
   profiles: ["profiles"],
   profile: ["profile", "profiles"],
   sessions: ["use", "sessions", "profiles"],
-  router: ["router", "overview", "mode", "state"],
+  router: ["router", "overview", "mode", "state", "log"],
 };
 
-export const EVERYTHING = ["overview", "state", "profiles", "profile", "use", "sessions", "router", "mode"];
+/** Reads too slow to hold a page's first drawing (the model list asks the providers): drawn when they answer. */
+const SLOW_READS = { router: ["models"] };
 
+export const EVERYTHING = [
+  "overview",
+  "state",
+  "profiles",
+  "profile",
+  "use",
+  "sessions",
+  "router",
+  "mode",
+  "log",
+  "models",
+];
+
+const LOG_ROWS = 100;
 const CLASSES = ["fable", "opus", "sonnet", "haiku"];
 const CLASS_SET = new Set(CLASSES);
 
@@ -26,7 +41,8 @@ const CLASS_SET = new Set(CLASSES);
  * The store over an `api`. `reload(keys)` re-reads those keys and tells the
  * listeners once they have all answered; reads asked for while a batch is
  * running join the next batch, so a burst of events costs one extra round and
- * never two overlapping reads of a key. With no keys, the open page's are read.
+ * never two overlapping reads of a key; the promise answers once every read
+ * asked for has answered. With no keys, the open page's are read.
  */
 export function createStore(api) {
   const data = {
@@ -38,6 +54,12 @@ export function createStore(api) {
     sessions: null,
     router: null,
     mode: null,
+    /** The whole `api/state`: classes, targets, routes and the summary. */
+    table: null,
+    /** The newest requests, newest first. */
+    log: null,
+    /** The model list per provider, or `{ unavailable }` when it could not be read. */
+    models: null,
   };
   const route = { page: "overview", name: "" };
   const listeners = new Set();
@@ -47,7 +69,8 @@ export function createStore(api) {
       data.overview = await api.get("/overview");
     },
     state: async () => {
-      data.ranking = (await api.get("/state")).ranking ?? null;
+      data.table = await api.get("/state");
+      data.ranking = data.table.ranking ?? null;
     },
     profiles: async () => {
       data.profiles = (await api.get("/profiles")) ?? [];
@@ -73,39 +96,64 @@ export function createStore(api) {
     mode: async () => {
       data.mode = await api.get("/mode");
     },
+    log: async () => {
+      data.log = await api.get(`/log?n=${LOG_ROWS}`);
+    },
+    models: async () => {
+      try {
+        data.models = await api.get("/router/models");
+      } catch (error) {
+        // No network or a provider down is a fact about the list, shown where the list would be.
+        if (error.status === 401) throw error;
+        data.models = { unavailable: error.message };
+      }
+    },
   };
   let status = { ended: false, failure: "", message: null, loading: true };
-  let flushing = false;
 
   function notify() {
     for (const listener of listeners) listener();
   }
 
-  function failed(error) {
+  /** Why each key whose last read was refused; the entry goes when that key's next read succeeds. */
+  const failures = new Map();
+
+  function failed(key, error) {
     if (error?.status === 401) {
-      status = { ...status, ended: true, loading: false };
+      status = { ...status, ended: true, loading: false, failure: "" };
+      failures.clear();
       pending.clear();
       return;
     }
-    const text = error?.hint ? `${error.message} ${error.hint}` : String(error?.message ?? error);
-    status = { ...status, failure: text };
+    failures.set(key, error?.hint ? `${error.message} ${error.hint}` : String(error?.message ?? error));
   }
 
+  /** The round in flight; a read asked for meanwhile joins it and its promise answers when everything has. */
+  let running = null;
+
   async function flush() {
-    if (flushing) return;
-    flushing = true;
-    try {
-      while (pending.size > 0) {
-        const batch = [...pending];
-        pending.clear();
-        status = { ...status, failure: "" };
-        const results = await Promise.allSettled(batch.map((key) => readers[key]()));
-        for (const result of results) if (result.status === "rejected") failed(result.reason);
-        status = { ...status, loading: false };
-        notify();
+    if (running) {
+      // A round is in flight: what was just asked for joins its next batch.
+      await running;
+      if (pending.size === 0) return;
+    }
+    running = drain().finally(() => {
+      running = null;
+    });
+    await running;
+  }
+
+  async function drain() {
+    while (pending.size > 0) {
+      const batch = [...pending];
+      pending.clear();
+      const results = await Promise.allSettled(batch.map((key) => readers[key]()));
+      for (const [at, result] of results.entries()) {
+        if (result.status === "rejected") failed(batch[at], result.reason);
+        else failures.delete(batch[at]);
       }
-    } finally {
-      flushing = false;
+      status = { ...status, loading: false, failure: [...failures.values()].join(" ") };
+      notify();
     }
   }
 
@@ -123,7 +171,15 @@ export function createStore(api) {
       route.page = page;
       route.name = page === "profile" ? name : "";
       if (page !== "profile") data.profile = null;
-      return store.reload(store.pageKeys());
+      const shown = store.reload(store.pageKeys());
+      // The slow reads start once the page is drawn, and draw again when they answer.
+      const slow = async () => {
+        // Once the page's own round is done: a slow read must not hold its first drawing.
+        await shown;
+        await store.reload(SLOW_READS[page] ?? []);
+      };
+      slow();
+      return shown;
     },
 
     subscribe(listener) {

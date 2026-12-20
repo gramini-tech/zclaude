@@ -12,7 +12,7 @@ import {
   sessionRows,
   unpinQuestion,
 } from "../rust/assets/app/pages/sessions.js";
-import { createRouterPage, OFF_QUESTION, routesTable, servingLine } from "../rust/assets/app/pages/router.js";
+import { createRouterPage, OFF_QUESTION, servingLine } from "../rust/assets/app/pages/router.js";
 
 Object.defineProperty(globalThis, "document", { value: fakeDocument(), configurable: true });
 
@@ -370,7 +370,11 @@ test("sessions: what was typed survives a redraw caused by a change on the feed"
 test("router: the risk text is shown and accepted before routing can be turned on", () => {
   const { actions, calls } = fakeActions({ confirm: true, routerOn: { enabled: true } });
   const page = createRouterPage(actions);
-  const data = { router: ROUTER, overview: { off: false }, ranking: RANKING, mode: MODE };
+  const table = {
+    targets: { session: { kind: "session" }, alternates: { kind: "alternates" } },
+    routes: { opus: { to: ["session"] }, sonnet: { to: ["alternates", "session"] } },
+  };
+  const data = { router: ROUTER, table, overview: { off: false }, ranking: RANKING, mode: MODE };
   const node = rendered(page, data);
   const text = read(node);
   assert.match(text, /Router routing off/u);
@@ -378,19 +382,25 @@ test("router: the risk text is shown and accepted before routing can be turned o
   assert.match(text, /a warning/u);
   assert.match(text, /sticky risk one sticky risk two/u);
   assert.match(text, /Sticky: each session stays on its own account/u);
-  assert.match(text, /opus session/u);
   assert.match(text, /ml local no this machine/u);
   assert.equal(
     servingLine(ROUTER.serving),
     "In the last 5 minutes, 1 sessions answered and 0 model targets served them.",
   );
-  assert.deepEqual(
-    routesTable(ROUTER)
-      .byTag("tbody")[0]
-      .byTag("tr")
-      .map((row) => read(row)),
-    ["fable nowhere", "opus session", "sonnet nowhere", "haiku nowhere", "unknown nowhere"],
+  const chains = node.byClass("chain").map((chain) =>
+    chain
+      .byTag("select")
+      .map((pick) => pick.value)
+      .join(" > "),
   );
+  assert.deepEqual(
+    chains,
+    ["", "session > ", "alternates > session > ", ""],
+    "one chain per class, a spare slot to extend each",
+  );
+  assert.equal(read(node.find((n) => n.className === "pin")), "pinned");
+  assert.match(text, /Reading the model list/u);
+  assert.match(text, /Recent requests Metadata only\..* No request has gone through the router yet\./u);
 
   const turnOn = buttonNamed(node, "Turn routing on");
   assert.equal(turnOn.disabled, true, "nothing is sent before the risk is accepted");
@@ -433,7 +443,7 @@ test("router: routing on, the mode, and the kill switch both ways", () => {
   buttonNamed(node, "Turn routing off").click();
   assert.deepEqual(calls.pop(), ["routerOff"]);
 
-  const mode = node.byTag("select")[0];
+  const mode = node.byTag("select").find((pick) => pick.value === "claude");
   assert.deepEqual(
     mode.byTag("option").map((option) => option.textContent),
     ["claude", "auto"],

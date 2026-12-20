@@ -6,6 +6,10 @@ import { classesOf, createStore, EVERYTHING } from "../rust/assets/app/state.js"
 
 const HINT = "One of: auto, claude.";
 const alphabetical = (a, b) => a.localeCompare(b);
+const settled = () =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 
 /** An api that records each read, answers `200 {}` and refuses the paths it is told to. */
 function fakeApi({ refuse = {}, answers = {}, gate = false } = {}) {
@@ -72,8 +76,16 @@ test("whatever kind of change the daemon announces, the open page is re-read", a
   await store.open("sessions");
   await after({ kind: "session" }, "sessions", ["/profiles", "/sessions", "/use"]);
 
+  reads.length = 0;
   await store.open("router");
-  await after({ kind: "mode" }, "router", ["/mode", "/overview", "/router", "/state"]);
+  assert.deepEqual(
+    reads.slice(0, 5).toSorted(alphabetical),
+    ["/log?n=100", "/mode", "/overview", "/router", "/state"],
+    "the page's own round first",
+  );
+  await settled();
+  assert.deepEqual(reads.slice(5), ["/router/models"], "then the slow model list");
+  await after({ kind: "mode" }, "router", ["/log?n=100", "/mode", "/overview", "/router", "/state"]);
 
   reads.length = 0;
   await store.open("overview");
@@ -133,4 +145,35 @@ test("the classes keep the page's order and name any other the daemon adds", () 
     "haiku",
     "mistral",
   ]);
+});
+
+test("the model list is a fact on the page: where it came from, or why it is missing", async () => {
+  const answers = { "/router/models": { zai: { models: [], source: "live" } } };
+  const { api } = fakeApi({ answers });
+  const store = createStore(api);
+  await store.reload(["models"]);
+  assert.deepEqual(store.current.models, answers["/router/models"]);
+
+  const offline = fakeApi({ refuse: { "/router/models": new ApiError(502, "api.z.ai is not answering") } });
+  const down = createStore(offline.api);
+  await down.reload(["models"]);
+  assert.deepEqual(down.current.models, { unavailable: "api.z.ai is not answering" });
+  assert.equal(down.current.failure, "", "a missing list is shown with the list, not as a page failure");
+
+  const ended = fakeApi({ refuse: { "/router/models": new ApiError(401, "open this page") } });
+  const gone = createStore(ended.api);
+  await gone.reload(["models"]);
+  assert.equal(gone.current.ended, true);
+  assert.equal(gone.current.models, null);
+});
+
+test("the whole state is kept, with the ranking beside it, and the log newest first", async () => {
+  const state = { classes: ["opus"], targets: {}, routes: {}, ranking: { at: 1 }, summary: { requests: 3 } };
+  const log = { entries: [{ at: 9 }, { at: 8 }] };
+  const { api } = fakeApi({ answers: { "/state": state, "/log?n=100": log } });
+  const store = createStore(api);
+  await store.reload(["state", "log"]);
+  assert.equal(store.current.table, state);
+  assert.equal(store.current.ranking, state.ranking);
+  assert.equal(store.current.log, log);
 });

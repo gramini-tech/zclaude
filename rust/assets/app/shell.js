@@ -37,6 +37,9 @@ export function hashFor(page, name = "") {
  * reason and resolves to `undefined`, so a page never has to catch.
  */
 function createActions(api, store, confirm, open) {
+  /** The reason of the last write the daemon refused, for a page that shows it beside its own form. */
+  let refusal = null;
+
   async function write(run, reads, line) {
     let reply;
     try {
@@ -45,7 +48,8 @@ function createActions(api, store, confirm, open) {
       if (line) store.report(line(reply));
     } catch (error) {
       reply = undefined;
-      store.report(error.hint ? `${error.message} ${error.hint}` : error.message, "error");
+      refusal = error.hint ? `${error.message} ${error.hint}` : error.message;
+      store.report(refusal, "error");
     }
     return reply;
   }
@@ -101,6 +105,23 @@ function createActions(api, store, confirm, open) {
         ["router", "overview", "state"],
         () => `Routing is on, ${balanced ? "balanced" : "sticky"}.`,
       ),
+    /** Every changed chain as its own `PUT router/routes`; a chain the daemon refused stays in the draft, with the reason. */
+    saveRoutes: async (draft) => {
+      refusal = null;
+      const left = { ...draft };
+      for (const [klass, to] of Object.entries(draft)) {
+        const reply = await write(() => api.put("/router/routes", { class: klass, to }), []);
+        if (!reply) break;
+        delete left[klass];
+      }
+      if (Object.keys(left).length === 0) {
+        await store.reload(["router", "state"]);
+        store.report("Routes saved.");
+      }
+      return { left, error: refusal };
+    },
+    /** The model list again, straight from the providers. */
+    refreshModels: () => store.reload(["models"]),
     routerOff: () =>
       write(
         () => api.post("/router/off"),

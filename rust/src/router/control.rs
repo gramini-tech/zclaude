@@ -103,13 +103,12 @@ const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const HTML: &str = "text/html; charset=utf-8";
 
-/// The pages, compiled into the binary: no Node and no files at run time.
-/// `/app` is the management app (this crate's own, in assets/app: the shell
-/// and, under `pages/`, one module per page). `/ui` is Node's router page,
-/// embedded from the repository's one copy (src/router/ui) until the app's
-/// router section replaces it. The favicon is drawn once by Node's logo code
+/// The pages, compiled into the binary from this crate's own assets: no Node,
+/// no files and nothing from outside the crate at run time. `/app` is the
+/// management app (assets/app: the shell and, under `pages/`, one module per
+/// page). The favicon is drawn once by Node's logo code
 /// (rust/goldens/node-writers.mjs).
-const PAGE: [(&str, &str, &[u8]); 18] = [
+const PAGE: [(&str, &str, &[u8]); 16] = [
     page!("/app", "/assets/app/index.html", HTML),
     page!("/app/app.js", "/assets/app/app.js", JS),
     page!("/app/app.css", "/assets/app/app.css", CSS),
@@ -136,14 +135,16 @@ const PAGE: [(&str, &str, &[u8]); 18] = [
     ),
     page!("/app/pages/router.js", "/assets/app/pages/router.js", JS),
     page!(
+        "/app/pages/router-tables.js",
+        "/assets/app/pages/router-tables.js",
+        JS
+    ),
+    page!(
         "/app/pages/sessions.js",
         "/assets/app/pages/sessions.js",
         JS
     ),
-    page!("/ui", "/../src/router/ui/app.html", HTML),
-    page!("/ui/app.js", "/../src/router/ui/app.js", JS),
-    page!("/ui/app.css", "/../src/router/ui/app.css", CSS),
-    page!("/ui/favicon.svg", "/assets/favicon.svg", "image/svg+xml"),
+    page!("/app/favicon.svg", "/assets/favicon.svg", "image/svg+xml"),
 ];
 
 fn random_id() -> String {
@@ -333,12 +334,12 @@ impl Control {
             asked.method.as_str(),
             asked.path.trim_start_matches("/__zclaude"),
         );
-        if let ("GET", landing @ ("/ui" | "/app")) = route
+        if let ("GET", "/app") = route
             && let Some(ticket) = asked
                 .query
                 .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("ticket=")))
         {
-            return self.open_page(ticket, now, landing);
+            return self.open_page(ticket, now);
         }
         let Some(principal) = self.principal(asked.headers, context.token, now) else {
             return error(
@@ -421,7 +422,7 @@ impl Control {
     }
 
     /// A ticket from the CLI becomes a page session: 303 to the page with the two cookies.
-    fn open_page(&self, ticket: &str, now: u64, landing: &str) -> Response<Body> {
+    fn open_page(&self, ticket: &str, now: u64) -> Response<Body> {
         let valid = self
             .tickets
             .lock()
@@ -446,12 +447,7 @@ impl Control {
         );
         let age = SESSION_MS / 1000;
         let headers = response.headers_mut();
-        let to = if landing == "/ui" {
-            "/__zclaude/ui"
-        } else {
-            "/__zclaude/app"
-        };
-        headers.insert("location", HeaderValue::from_static(to));
+        headers.insert("location", HeaderValue::from_static("/__zclaude/app"));
         for cookie in [
             format!(
                 "zclaude_router_ui={id}; Path=/__zclaude/; HttpOnly; SameSite=Strict; Max-Age={age}"
@@ -529,8 +525,13 @@ mod tests {
                 .starts_with("http://127.0.0.1:34317/__zclaude/app?ticket=")
         );
         let query = format!("ticket={ticket}");
-        let opened = control.handle(&ask(&get, "/__zclaude/ui", Some(&query), &none), &context);
+        let opened = control.handle(&ask(&get, "/__zclaude/app", Some(&query), &none), &context);
         assert_eq!(opened.status(), 303);
+        assert_eq!(
+            opened.headers()["location"],
+            "/__zclaude/app",
+            "the one page the ticket opens"
+        );
         let cookies: Vec<String> = opened
             .headers()
             .get_all("set-cookie")
@@ -544,7 +545,7 @@ mod tests {
         assert_eq!(opened.headers()["content-security-policy"], CSP);
         assert_eq!(
             control
-                .handle(&ask(&get, "/__zclaude/ui", Some(&query), &none), &context)
+                .handle(&ask(&get, "/__zclaude/app", Some(&query), &none), &context)
                 .status(),
             403,
             "one use only"
@@ -577,6 +578,65 @@ mod tests {
                 .status(),
             404
         );
+    }
+
+    #[test]
+    fn node_s_page_is_gone_and_the_app_serves_its_own_favicon() {
+        let control = Control::default();
+        let state = || json!({});
+        let context = Context {
+            token: TOKEN,
+            port: 34_317,
+            host: "127.0.0.1:34317",
+            now_ms: 1_000,
+            state: &state,
+        };
+        let (post, get) = (Method::POST, Method::GET);
+        let mut cli = HeaderMap::new();
+        cli.insert(
+            "authorization",
+            HeaderValue::from_str(&format!("Bearer {TOKEN}")).unwrap(),
+        );
+        let minted = body(control.handle(&ask(&post, "/__zclaude/ticket", None, &cli), &context));
+        let query = format!("ticket={}", minted["ticket"].as_str().unwrap());
+        let opened = control.handle(&ask(&get, "/__zclaude/app", Some(&query), &cli), &context);
+        let first_cookie = opened
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .next()
+            .unwrap();
+        let id = first_cookie
+            .to_str()
+            .unwrap()
+            .trim_start_matches("zclaude_router_ui=")
+            .split(';')
+            .next()
+            .unwrap();
+        let mut page = HeaderMap::new();
+        page.insert(
+            "cookie",
+            HeaderValue::from_str(&format!("zclaude_router_ui={id}")).unwrap(),
+        );
+        for gone in [
+            "/__zclaude/ui",
+            "/__zclaude/ui/app.js",
+            "/__zclaude/ui/app.css",
+        ] {
+            assert_eq!(
+                control
+                    .handle(&ask(&get, gone, None, &page), &context)
+                    .status(),
+                404,
+                "Node's page is gone; {gone} is not served"
+            );
+        }
+        let favicon = control.handle(
+            &ask(&get, "/__zclaude/app/favicon.svg", None, &page),
+            &context,
+        );
+        assert_eq!(favicon.status(), 200);
+        assert_eq!(favicon.headers()["content-type"], "image/svg+xml");
     }
 
     #[test]

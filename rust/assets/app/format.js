@@ -11,6 +11,19 @@ export function clock(ms) {
   return `${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
+/** A moment as a local clock time with seconds, HH:MM:SS. */
+export function stamp(ms) {
+  if (!ms) return "";
+  const at = new Date(ms);
+  const two = (part) => String(part).padStart(2, "0");
+  return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+}
+
+/** A count as a person reads it: 1,234. */
+export function count(value) {
+  return typeof value === "number" ? value.toLocaleString() : "";
+}
+
 /** "in 12m", "in 3h 5m", "in 2d", or "now" when it has passed. */
 export function inText(ms, now = Date.now()) {
   if (!ms) return "";
