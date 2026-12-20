@@ -69,6 +69,7 @@ pub fn status(home: &Home) -> Result<Value> {
         "lastError": state.last_error,
         "keys": state.applied.len(),
         "pending": state.pending,
+        "conflicts": crate::sync::config::conflicts(home),
         "machines": state.devices.iter()
             .filter(|d| d.get("machine").and_then(Value::as_str) != Some(state.machine.as_str()))
             .collect::<Vec<_>>(),

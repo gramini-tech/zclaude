@@ -362,9 +362,24 @@ fn a_foreign_file_that_landed_during_a_round_is_one_more_round_but_the_machines_
 #[test]
 fn the_fingerprint_is_the_times_of_the_files_a_local_change_writes() {
     let m = machine();
-    assert_eq!(local_fingerprint(&m.home, &m.env), "0,0,0");
+    let none = local_fingerprint(&m.home, &m.env);
+    let (times, config) = none.rsplit_once(",c").unwrap();
+    assert_eq!(times, "0,0,0");
+    assert_eq!(
+        config.len(),
+        16,
+        "a digest of the configuration's times follows"
+    );
     std::fs::write(m.home.route_table(), "{}").unwrap();
     let one = local_fingerprint(&m.home, &m.env);
-    assert!(one.starts_with("0,0,") && !one.ends_with(",0"), "{one}");
-    assert_eq!(one.split(',').count(), 3);
+    assert!(
+        one.starts_with("0,0,") && !one.starts_with("0,0,0,"),
+        "{one}"
+    );
+    // A change to the synced configuration moves it too.
+    let claude = crate::sync::config::paths::claude_dir(&m.env);
+    std::fs::create_dir_all(&claude).unwrap();
+    std::fs::write(claude.join("CLAUDE.md"), "rules\n").unwrap();
+    let two = local_fingerprint(&m.home, &m.env);
+    assert_ne!(two.rsplit_once(",c").unwrap().1, config);
 }

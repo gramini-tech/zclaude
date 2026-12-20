@@ -7,6 +7,7 @@ use std::process::Command;
 use serde_json::json;
 
 use crate::sync::collate::hash_of;
+use crate::sync::config::{paths, watch};
 use crate::sync::crypto::{create_device_key, encode_key};
 use crate::sync::devices::{Approval, Me, approve, pending_requests, request_join};
 use crate::sync::drive::Drive;
@@ -173,6 +174,162 @@ fn node_opens_and_applies_what_a_rust_machine_pushed_approved_and_sealed() {
     );
 }
 
+/// A Rust machine with a synced configuration: a rule file, a skill, a memory index and settings
+/// holding a credential that must never reach the vault.
+fn machine_with_config() -> Machine {
+    let m = rust_machine();
+    let claude = paths::claude_dir(&m.env);
+    std::fs::create_dir_all(claude.join("skills/writer")).unwrap();
+    std::fs::write(claude.join("CLAUDE.md"), "# rules\n").unwrap();
+    std::fs::write(
+        claude.join("skills/writer/SKILL.md"),
+        "---\nname: writer\n---\nSee ${HOME}/x and /Users/u/none.\n",
+    )
+    .unwrap();
+    let memory = claude.join("projects/-srv-proj/memory/MEMORY.md");
+    std::fs::create_dir_all(memory.parent().unwrap()).unwrap();
+    std::fs::write(&memory, "> - [one](one.md): first\n").unwrap();
+    std::fs::write(
+        claude.join("settings.json"),
+        r#"{"env":{"ANTHROPIC_API_KEY":"never-in-the-vault","FOO":"one"},"outputStyle":"default"}"#,
+    )
+    .unwrap();
+    m
+}
+
+fn config_files_of(drive: &MemoryDrive) -> Vec<(String, String)> {
+    drive
+        .list()
+        .unwrap()
+        .into_iter()
+        .filter(|f| f.name.starts_with("config-") || f.name.starts_with("blob-"))
+        .map(|f| (f.name.clone(), drive.read(&f.id).unwrap()))
+        .collect()
+}
+
+#[test]
+fn node_rounds_beside_a_vault_of_config_files_and_leaves_them_byte_for_byte() {
+    let m = machine_with_config();
+    let drive = MemoryDrive::new();
+    drive.plant("keyring.json", &golden_text("drive/keyring.json"));
+    let clock = || NOW;
+    let mut local = Local::new(&m.home, &m.env);
+    local.daemon = Some(fake_daemon_with_profiles(m.home.root()).0);
+    let outcome = sync_round(
+        &drive,
+        &Round {
+            home: &m.home,
+            env: &m.env,
+            now: &clock,
+            vault_key: Some(vault_key()),
+        },
+        &mut local,
+    )
+    .unwrap();
+    assert!(
+        outcome
+            .applied
+            .iter()
+            .any(|l| l.starts_with("sent 5 configuration changes")),
+        "{outcome:?}"
+    );
+    let mut before = config_files_of(&drive);
+    assert_eq!(
+        before
+            .iter()
+            .filter(|(n, _)| n.starts_with("config-"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        before
+            .iter()
+            .filter(|(n, _)| n.starts_with("blob-"))
+            .count(),
+        5,
+        "one blob per distinct content: CLAUDE.md, SKILL.md, MEMORY.md and the two settings keys"
+    );
+    for (_, text) in &before {
+        assert!(
+            !text.contains("rules")
+                && !text.contains("never-in-the-vault")
+                && !text.contains("first"),
+            "{text}"
+        );
+    }
+    // Everything handed to Node, which runs a round of its own on a fresh machine and is
+    // checked (by the script) to have changed none of these files.
+    let out = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(out.path().join("drive")).unwrap();
+    for file in drive.list().unwrap() {
+        std::fs::write(
+            out.path().join("drive").join(&file.name),
+            drive.read(&file.id).unwrap(),
+        )
+        .unwrap();
+    }
+    let meta = json!({
+        "vaultKey": encode_key(&vault_key()),
+        "round": { "profiles": ["work"], "applied": ["work added"] },
+    });
+    std::fs::write(out.path().join("meta.json"), meta.to_string()).unwrap();
+    let result = node_verify(out.path());
+    assert!(
+        result.status.success(),
+        "Node refused the vault:\n{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    before.sort();
+    let mut after: Vec<(String, String)> = std::fs::read_dir(out.path().join("drive"))
+        .unwrap()
+        .flatten()
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read_to_string(e.path()).unwrap(),
+            )
+        })
+        .filter(|(n, _)| n.starts_with("config-") || n.starts_with("blob-"))
+        .collect();
+    after.sort();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn the_watcher_counts_only_the_synced_set() {
+    let m = machine();
+    let root = paths::claude_dir(&m.env);
+    let yes = |relative: &str| {
+        assert!(
+            watch::interesting(&root, &root.join(relative)),
+            "{relative}"
+        )
+    };
+    let no = |relative: &str| {
+        assert!(
+            !watch::interesting(&root, &root.join(relative)),
+            "{relative}"
+        )
+    };
+    yes("settings.json");
+    yes("CLAUDE.md");
+    yes("skills/writer/SKILL.md");
+    yes("skills");
+    yes("projects");
+    yes("projects/-srv-proj");
+    yes("projects/-Users-u-work-not-scratch/memory/MEMORY.md");
+    no("projects/-srv-proj/session.jsonl");
+    no(
+        "projects/-Users-u-Library-Application-Support-Claude-scratch-workspaces-w1/memory/MEMORY.md",
+    );
+    no("history.jsonl");
+    no("file-history/1");
+    no("skills/synced/x/SKILL.md");
+    no("todos/1.json");
+    no("settings.local.json");
+}
+
 #[test]
 fn node_notices_when_what_rust_wrote_is_wrong() {
     // The check bites: a journal whose hash differs from the one claimed fails Node's verification.
@@ -203,7 +360,10 @@ fn node_notices_when_what_rust_wrote_is_wrong() {
         )
         .unwrap();
     }
-    let wrong = json!({ "vaultKey": encode_key(&vault_key()), "journals": { machine_id: { "router": "not-the-hash" } } });
+    let wrong = json!({
+        "vaultKey": encode_key(&vault_key()),
+        "journals": { machine_id: { "router": "not-the-hash" } }
+    });
     std::fs::write(out.path().join("meta.json"), wrong.to_string()).unwrap();
     let result = node_verify(out.path());
     assert!(!result.status.success());

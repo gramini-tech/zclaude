@@ -192,6 +192,20 @@ fn print_view(summary: &Value) {
             get("machine")
         ));
     }
+    for one in summary
+        .get("conflicts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let get = |n: &str| one.get(n).and_then(Value::as_str).unwrap_or_default();
+        out(&format!(
+            "  conflict  {}  {}  ({} kept as the file)",
+            get("path"),
+            grey(get("file")),
+            get("kept")
+        ));
+    }
     let last_error = text("/lastError");
     if state == "signed_out" {
         out(&format!("  ! {}", last_error.unwrap_or(SIGNED_OUT_MESSAGE)));

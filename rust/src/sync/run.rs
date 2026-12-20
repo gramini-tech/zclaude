@@ -1,11 +1,13 @@
 //! The jobs sync runs in the background: the watch, and one round for a caller that wants one.
+//! The watch owns the vault's writes from this machine (one writer), so the watcher of the
+//! synced configuration lives here too: a local change runs a config-only round about two
+//! seconds after the last edit, under the same lock as every other round.
 
-use std::time::Duration;
-
+use crate::model::api::Client;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 
-use crate::model::api::Client;
+use crate::sync::config::watch::Watcher;
 use crate::sync::drive::Drive;
 use crate::sync::error::Result;
 use crate::sync::ops::{connect, round_on};
@@ -23,7 +25,8 @@ pub fn run_watch(home: &Home, env: &Env) -> Result<()> {
     };
     let round = |drive: &dyn Drive| round_on(drive, home, env);
     let now = crate::model::time::now_ms;
-    // A person is asked in two places: a system notification, and every open console and the editor, told now.
+    // A person is asked in two places: a system notification, and every open console and the
+    // editor, told now.
     let announce = |label: &str, code: &str| {
         notify_join(label, code);
         if let Ok(client) = Client::connect(home) {
@@ -40,9 +43,36 @@ pub fn run_watch(home: &Home, env: &Env) -> Result<()> {
         label,
     })?;
     watch.send(crate::sync::watch::Event::Start);
-    while let Some(ms) = watch.next_wake_ms(TICK_MS) {
-        std::thread::sleep(Duration::from_millis(u64::try_from(ms).unwrap_or(0)));
+    let config = Watcher::start(env);
+    loop {
+        let Some(ms) = watch.next_wake_ms(TICK_MS) else {
+            if watch.stopped() {
+                return Ok(());
+            }
+            std::thread::sleep(crate::sync::config::watch::SLICE);
+            continue;
+        };
+        let mut waited = 0_u64;
+        while waited < u64::try_from(ms).unwrap_or(0) {
+            std::thread::sleep(crate::sync::config::watch::SLICE);
+            waited += u64::try_from(crate::sync::config::watch::SLICE.as_millis()).unwrap_or(250);
+            if let Some(config) = &config
+                && config.due(crate::model::time::now_ms())
+            {
+                config.done();
+                match crate::sync::config::config_changed(home, env) {
+                    Ok(outcome) if !outcome.is_empty() => tracing::info!(
+                        applied = outcome.applied.len(),
+                        pushed = outcome.pushed,
+                        "configuration change sent"
+                    ),
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "the configuration round failed; the next tick carries it");
+                    }
+                }
+            }
+        }
         watch.wake();
     }
-    Ok(())
 }

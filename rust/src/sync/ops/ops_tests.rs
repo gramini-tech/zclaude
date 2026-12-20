@@ -50,6 +50,7 @@ fn status_is_shaped_as_nodes_api_sync_and_lists_the_other_machines() {
             "lastError",
             "keys",
             "pending",
+            "conflicts",
             "machines"
         ]
     );

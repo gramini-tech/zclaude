@@ -25,6 +25,7 @@ pub mod apply;
 pub mod ask;
 pub mod collate;
 pub mod commands;
+pub mod config;
 pub mod crypto;
 pub mod devices;
 pub mod drive;

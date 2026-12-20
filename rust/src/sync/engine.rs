@@ -337,6 +337,26 @@ fn finish_round(
     if !outcome.conflicts.is_empty() {
         tracing::warn!(keys = ?outcome.conflicts, "changed here and elsewhere; this machine's change kept");
     }
+    // The configuration and memory sync runs under this same lock, after the journal round.
+    match crate::sync::config::run_locked(drive, round.home, round.env, vault_key) {
+        Ok(config) => {
+            if config.pushed > 0 {
+                outcome.applied.push(format!(
+                    "sent {} configuration change{} from this machine",
+                    config.pushed,
+                    if config.pushed == 1 { "" } else { "s" }
+                ));
+            }
+            outcome.applied.extend(config.applied);
+            outcome.conflicts.extend(config.conflicts);
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the configuration round failed");
+            outcome
+                .applied
+                .push(format!("configuration not synced this round: {error}"));
+        }
+    }
     let (applied, stamp, pending) = (
         state.applied.clone(),
         clock.last().clone(),

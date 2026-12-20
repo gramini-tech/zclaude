@@ -165,6 +165,11 @@ async function verifyRound({ meta, drive, vaultKey, names, check }) {
   const node = homes("verify");
   node.use();
   await mkdir(path.join(node.root, "proj"), { recursive: true });
+  // What the newer zclaude keeps beside the journals (the configuration sync's manifests and
+  // contents), as it stands before Node's round: it must stand the same after it.
+  const later = () =>
+    Object.fromEntries(Object.entries(drive.dump()).filter(([name]) => /^(config|blob)-/u.test(name)));
+  const before = JSON.stringify(later());
   const result = await sync.engine.syncRound({
     drive,
     env: node.env,
@@ -188,6 +193,7 @@ async function verifyRound({ meta, drive, vaultKey, names, check }) {
   // live beside the journals) are neither read nor deleted by a round.
   const laterKinds = names.filter((one) => /^(config|blob)-/u.test(one));
   for (const name of laterKinds) check(drive.dump()[name] !== undefined, `Node left ${name} alone`);
+  check(JSON.stringify(later()) === before, "Node changed none of the config or blob files");
   check(result.pushed.length === 0, `Node had nothing of its own to push (pushed ${JSON.stringify(result.pushed)})`);
 }
 

@@ -456,11 +456,17 @@ pub fn local_fingerprint(home: &Home, env: &Env) -> String {
         home.route_table(),
     ];
     paths.extend(Local::new(home, env).zai_profile_files());
-    paths
-        .iter()
-        .map(|p| mtime_ms(p))
-        .collect::<Vec<_>>()
-        .join(",")
+    // Then a digest of the synced configuration and memory's modification times: a change the
+    // watcher missed still starts a round at the next tick.
+    format!(
+        "{},c{}",
+        paths
+            .iter()
+            .map(|p| mtime_ms(p))
+            .collect::<Vec<_>>()
+            .join(","),
+        crate::sync::config::files::fingerprint(env)
+    )
 }
 
 /// A system notification that a machine asks to join, so the person at the new machine does not
