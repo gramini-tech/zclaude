@@ -91,7 +91,9 @@ impl Manager<'_> {
         match self.platform {
             Platform::Darwin => {
                 let path = self.place.agent_path(RENEW_LABEL);
-                let result = write_file(&path, &self.renew_plist())
+                let result = self
+                    .make_log_dir()
+                    .and_then(|()| write_file(&path, &self.renew_plist()))
                     .map_err(|e| e.to_string())
                     .and_then(|()| self.load_agent(&self.place.label(RENEW_LABEL), &path));
                 Scheduled {

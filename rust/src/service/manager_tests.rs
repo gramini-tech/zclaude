@@ -57,10 +57,22 @@ impl Bed {
             run: &self.fake,
             platform,
             uid: 501,
-            log_dir: PathBuf::from("/Users/u/.zclaude/logs"),
+            log_dir: self.logs(),
             binary: PathBuf::from("/Users/u/.zclaude/bin/zclaude"),
             retry: Duration::ZERO,
         }
+    }
+
+    /// A real directory, so an install can make it; plists are compared with it said as Node's goldens say it.
+    fn logs(&self) -> PathBuf {
+        self.dir.path().join(".zclaude/logs")
+    }
+
+    fn as_node(&self, text: &str) -> String {
+        text.replace(
+            self.logs().to_string_lossy().as_ref(),
+            "/Users/u/.zclaude/logs",
+        )
     }
 
     fn agent(&self, base: &str) -> PathBuf {
@@ -75,7 +87,7 @@ fn a_launchd_install_writes_nodes_plist_then_reloads_under_the_scoped_label() {
     assert!(result.installed && !result.unchanged);
     let path = bed.agent("com.zclaude.router");
     assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
+        bed.as_node(&std::fs::read_to_string(&path).unwrap()),
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/goldens/service/router.scratch.plist"
@@ -323,7 +335,7 @@ fn a_refresh_rewrites_a_stale_file_leaves_a_current_one_and_never_installs() {
     std::fs::write(bed.agent("com.zclaude.router"), "an older node's plist").unwrap();
     assert_eq!(manager.refresh(&ROUTER).0, Refresh::Rewritten);
     assert_eq!(
-        std::fs::read_to_string(bed.agent("com.zclaude.router")).unwrap(),
+        bed.as_node(&std::fs::read_to_string(bed.agent("com.zclaude.router")).unwrap()),
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/goldens/service/router.scratch.plist"
@@ -367,7 +379,7 @@ fn the_renewal_schedule_is_nodes_plist_units_or_crontab_line() {
     let scheduled = bed.manager(Platform::Darwin).install_renewal();
     assert!(scheduled.installed);
     assert_eq!(
-        std::fs::read_to_string(scheduled.path.unwrap()).unwrap(),
+        bed.as_node(&std::fs::read_to_string(scheduled.path.unwrap()).unwrap()),
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/goldens/service/renew.scratch.plist"
@@ -483,4 +495,22 @@ fn a_stale_schedule_is_rewritten_by_a_refresh() {
     assert_eq!(manager.refresh_renewal().0, Refresh::Rewritten);
     assert!(manager.renewal_status().current);
     let _ = &bed.dir;
+}
+
+#[test]
+fn a_launchd_install_makes_the_log_directory_its_plist_names() {
+    let bed = Bed::scratch();
+    assert!(!bed.logs().exists());
+    assert!(bed.manager(Platform::Darwin).install(&ROUTER).installed);
+    let mode = std::os::unix::fs::PermissionsExt::mode(
+        &std::fs::metadata(bed.logs()).unwrap().permissions(),
+    );
+    assert_eq!(
+        mode & 0o777,
+        0o700,
+        "launchd opens the log before the job runs; owner only"
+    );
+    std::fs::remove_dir(bed.logs()).unwrap();
+    assert!(bed.manager(Platform::Darwin).install_renewal().installed);
+    assert!(bed.logs().is_dir(), "the renewal schedule's log too");
 }

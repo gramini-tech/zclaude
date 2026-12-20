@@ -93,8 +93,14 @@ echo "   rollback: sh $keep/rollback.sh"
 step "2. install the binary (copies to $installed, relinks ~/.local/bin/zclaude)"
 run "$binary" self install
 
-step "3. services: router, sync and keys re-pointed at the Rust binary (same labels), and the renewal schedule"
-run "$installed" setup services
+step "3. services: every service Node ran re-pointed at the Rust binary (same labels), and the renewal schedule"
+# `setup services` alone installs only the router; a Node sync or keys job left behind would point into app/,
+# which step 5 removes, and launchd would restart it in a loop.
+for name in router sync keys; do
+  if [ -f "$agents/com.zclaude.$name.plist" ] || [ "$name" = router ]; then
+    run "$installed" setup services "$name"
+  fi
+done
 run "$installed" setup renewal
 
 step "4. shims and the editor item"

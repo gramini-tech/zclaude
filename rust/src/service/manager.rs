@@ -211,6 +211,19 @@ impl Manager<'_> {
         }
     }
 
+    /// The directory a launchd job's output goes to (owner only). launchd opens the job's log
+    /// files before it runs the job and does not make their directory: without it the job
+    /// never starts.
+    pub(crate) fn make_log_dir(&self) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.log_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&self.log_dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+
     /// Install the service and start it. Idempotent: a loaded service whose
     /// file is unchanged is left running (a reload restarts it, which for the
     /// daemon cuts every reply it streams); one that exited cleanly is
@@ -252,7 +265,9 @@ impl Manager<'_> {
             }
             return held(None);
         }
-        let result = write_file(path, want)
+        let result = self
+            .make_log_dir()
+            .and_then(|()| write_file(path, want))
             .map_err(|e| e.to_string())
             .and_then(|()| self.load_agent(&label, path));
         tracing::info!(%label, ok = result.is_ok(), "service loaded");
