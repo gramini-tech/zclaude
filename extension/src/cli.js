@@ -1,18 +1,19 @@
-// Finding zclaude and talking to it.
+// Finding zclaude and running the two commands that need a channel of their own.
 //
-// The extension knows nothing about credentials, Keychains or config files. It
-// shells out to zclaude, asks for `--json`, and renders what comes back. That
-// keeps exactly one implementation of the risky parts, and it means this file
-// can be tested without VS Code.
+// The extension knows nothing about credentials, Keychains or config files.
+// Its reads and writes go to the daemon's API over HTTP (api.js); the binary
+// itself is run only for what needs a terminal-style channel: `sync on` and
+// `sync login` (JSON lines out, the passphrase on stdin), a sign-in, adding an
+// account or an update, each of which the sync or command-line side serves.
+// That keeps exactly one implementation of the risky parts, and it means this
+// file can be tested without VS Code.
 
 "use strict";
 
-const { execFile, spawn } = require("node:child_process");
+const { spawn } = require("node:child_process");
 const { accessSync, constants } = require("node:fs");
 const { homedir } = require("node:os");
 const { dirname, join } = require("node:path");
-
-const TIMEOUT_MS = 20_000;
 
 function isExecutable(path, access = accessSync) {
   try {
@@ -59,14 +60,13 @@ function findBinary(options = {}) {
 /**
  * The PATH to run zclaude with.
  *
- * zclaude is a Node script starting `#!/usr/bin/env node`, so running it needs
- * node on PATH — and an editor launched from the dock on macOS has
+ * The Rust binary needs nothing from PATH, but a Node one (which this
+ * extension still meets while both are installed) is a script starting
+ * `#!/usr/bin/env node`, and an editor launched from the dock on macOS has
  * `/usr/bin:/bin:/usr/sbin:/sbin`, which has no node on any machine using
- * Homebrew, nvm, volta or fnm. Every call then fails with
- * "env: node: No such file or directory" and the item can say nothing useful.
- *
- * The binary's own directory goes first: a tool installed by npm sits beside
- * the node that installed it. Then the usual places a node ends up.
+ * Homebrew, nvm, volta or fnm. Every call then fails with "env: node: No such
+ * file or directory". The binary's own directory goes first: a tool installed
+ * by npm sits beside the node that installed it. Then the usual places.
  */
 function pathFor(binary, env, platform) {
   if (platform === "win32") return env.PATH;
@@ -85,35 +85,11 @@ function pathFor(binary, env, platform) {
   return [...new Set([...current, ...extra])].join(":");
 }
 
-/** Run zclaude and return its output; never throws for a non-zero exit. */
-function run(
-  binary,
-  args,
-  { env = process.env, timeoutMs = TIMEOUT_MS, execFileImpl = execFile, platform = process.platform } = {},
-) {
-  const childEnv = { ...env, PATH: pathFor(binary, env, platform) };
-  return new Promise((resolve) => {
-    execFileImpl(binary, args, { env: childEnv, timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
-      resolve({ ok: !error, code: error?.code ?? 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-    });
-  });
-}
-
-/** Run a command that answers in JSON. Returns null when it did not. */
-async function runJson(binary, args, options = {}) {
-  const result = await run(binary, [...args, "--json"], options);
-  if (!result.ok && !result.stdout.trim()) return { data: null, error: result.stderr.trim() || `exit ${result.code}` };
-  try {
-    return { data: JSON.parse(result.stdout), error: null };
-  } catch {
-    return { data: null, error: result.stderr.trim() || "zclaude did not answer in JSON" };
-  }
-}
-
 /**
- * Start a zclaude command that talks back as it goes (`api sync-on`): each line
- * it writes on stdout is one JSON event, handed to `onEvent`; `send` writes a
- * line to its stdin. Resolves with the exit code and stderr when it ends.
+ * Start a zclaude command that talks back as it goes (`sync on --editor`,
+ * `sync login <machine> --editor`): each line it writes on stdout is one JSON
+ * event, handed to `onEvent`; `send` writes a line to its stdin (the recovery
+ * passphrase). Resolves with the exit code and stderr when it ends.
  * @param {string} binary
  * @param {string[]} args
  * @param {{onEvent: (event: object) => void, env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, spawnImpl?: typeof spawn}} options
@@ -157,10 +133,4 @@ function converse(binary, args, { onEvent, env = process.env, platform = process
   };
 }
 
-/** The zclaude version, from its own `--version`, or null. */
-async function version(binary, options = {}) {
-  const result = await run(binary, ["--version"], options);
-  return result.stdout.match(/zclaude (\d+\.\d+\.\d+)/u)?.[1] ?? null;
-}
-
-module.exports = { candidatePaths, converse, findBinary, pathFor, run, runJson, version };
+module.exports = { candidatePaths, converse, findBinary, pathFor };

@@ -37,8 +37,12 @@ the panel's next message starts a new claude on the new account, resuming the sa
 With [sync](https://github.com/gramini-tech/zclaude#sync-the-same-profiles-on-every-machine) on, the
 item shows sync's state and, when another machine asks to join, a notification with that machine's
 label and six-digit code and **Allow** / **Deny**: allow it only if the other screen shows the same
-code. It polls for requests only while sync is on. Commands also turn the router on and off and start,
-run and stop sync.
+code. Commands also turn the router on and off and start, run and stop sync.
+
+The status bar, its hover and the mode item refresh whenever the zclaude daemon announces a change
+(the account in use, a pin, the mode, the router, sync, a profile), and again when the window is
+focused. Nothing is polled. When the daemon is not running the item says so, with the command that
+starts it, and comes back by itself once it does.
 
 **zclaude: Turn zclaude off** (also the last row of the item's menu) is the kill switch: every new
 Claude Code session, here and in every terminal, starts on your default login as if zclaude were not
@@ -69,23 +73,26 @@ instead.
 
 ## What it needs
 
-[zclaude](https://github.com/gramini-tech/zclaude) 0.4.0 or newer on the machine:
+The Rust [zclaude](https://github.com/gramini-tech/zclaude) on the machine, with its daemon running
+(`zclaude setup services` installs it as a service; `zclaude router serve` runs it in a terminal):
 
 ```sh
 curl -fsSL https://gramini-tech.github.io/zclaude/install | bash
-# or, if you already have Node.js 20.17 or newer
-npm install -g github:gramini-tech/zclaude
 ```
 
-When it finds an older one the item says so and offers `zclaude self update`. The extension speaks to
-zclaude only through `zclaude api <verb>`, a reserved command group that no profile can shadow, and
-renders the answers; every change it makes is a `use`, a `pin`, a router switch or a sync command. It
-holds no credential logic of its own: every Keychain read happens in zclaude, which is also where
-the tests for that live.
+When the daemon running has no API (the Node version's router) the item says so and offers
+`zclaude self update`. The extension speaks to zclaude only through the daemon's API over HTTP
+(`/__zclaude/api/...`), finding it as the command line does: `ZCLAUDE_HOME`, else `~/.zclaude`, then
+`router/router.json` for the port and the token. It spawns no `zclaude` command to read or change
+anything. The binary itself runs only where a terminal-style channel is needed: `sync on --editor`
+and `sync login --editor` (one JSON line per step on stdout, the recovery passphrase on stdin), and
+a terminal for signing in, adding an account or updating. It holds no credential logic of its own:
+every Keychain read happens in the daemon, which is also where the tests for that live.
 
 If VS Code was started from the dock on macOS its `PATH` is not your shell's, so the extension also
 looks in `~/.local/bin`, `~/bin`, `~/.zclaude/app`, the npm global bin and Homebrew. When it still
-cannot find zclaude, set `zclaude.path`.
+cannot find zclaude, a command that needs the binary (setting up sync, signing in, updating) says so;
+set `zclaude.path`. Reading the status bar needs no binary, only the daemon.
 
 ## Settings
 

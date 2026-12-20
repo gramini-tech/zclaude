@@ -13,11 +13,11 @@
 "use strict";
 
 /**
- * The first zclaude with `use --json` and `pin`, which is how this extension
- * reads and sets the account. Raised whenever this extension starts calling
- * something an older zclaude lacks.
+ * What keeps the bar from showing an account: null (nothing does), "down" (no
+ * daemon answering), "update" (the zclaude running has no daemon API) or
+ * "failed" (the daemon refused or could not give the accounts).
  */
-const MINIMUM_ZCLAUDE = "0.4.0";
+const PROBLEMS = Object.freeze({ down: "down", update: "update", failed: "failed" });
 
 /** The name `zclaude account list` gives the login plain `claude` uses. */
 const DEFAULT_LOGIN = "claude";
@@ -47,33 +47,55 @@ const ACTIONS = Object.freeze({
   remove: "zclaude.action.remove",
 });
 
-/**
- * -1, 0 or 1, comparing dotted versions numerically. "0.2.9" is older than
- * "0.2.10", which a string comparison gets backwards.
- */
-function compareVersions(a, b) {
-  const parts = (text) =>
-    String(text ?? "")
-      .split(".")
-      .map((part) => Number(part) || 0);
-  const [left, right] = [parts(a), parts(b)];
-  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
-    const difference = (left[index] ?? 0) - (right[index] ?? 0);
-    if (difference !== 0) return difference > 0 ? 1 : -1;
-  }
-  return 0;
+/** What to say about a zclaude with no daemon API, which the extension reads everything through. */
+function outdatedText() {
+  return "The zclaude on this machine has no daemon API, which is what this build of the extension reads.";
 }
 
-/** Does this zclaude have what the extension needs? */
-function isSupported(version) {
-  return Boolean(version) && compareVersions(version, MINIMUM_ZCLAUDE) >= 0;
+/** The hover when no daemon answers: what starts one, and that this item comes back by itself. */
+function daemonDownPanel(detail = null) {
+  return [
+    "**zclaude** daemon is not answering.",
+    detail ? escapeHtml(detail) : null,
+    "",
+    "Start it with `zclaude setup services`, or run `zclaude router serve` in a terminal.",
+    "",
+    "This item comes back on its own once it does.",
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
 }
 
-/** What to say about a zclaude that predates this extension. */
-function outdatedText(version) {
-  return version
-    ? `zclaude ${version} is older than ${MINIMUM_ZCLAUDE}, which is what this build of the extension needs.`
-    : `This needs zclaude ${MINIMUM_ZCLAUDE} or newer.`;
+/** The hover when the daemon answered something other than the accounts. */
+function failedPanel(detail = null) {
+  return [
+    "#### $(warning) zclaude could not read your accounts",
+    "",
+    escapeHtml(detail),
+    "",
+    "See the zclaude output channel.",
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
+}
+
+/** The hover when this zclaude has no daemon API: update it. */
+function noApiPanel() {
+  return [
+    "#### $(warning) zclaude needs an update",
+    "",
+    outdatedText(),
+    "",
+    link("$(cloud-download) Update", "zclaude.pick"),
+  ].join("\n");
+}
+
+/** The hover for a problem that keeps the accounts off the bar; null when there is none. */
+function problemPanel(problem, detail = null) {
+  if (problem === PROBLEMS.down) return daemonDownPanel(detail);
+  if (problem === PROBLEMS.update) return noApiPanel();
+  if (problem === PROBLEMS.failed) return failedPanel(detail);
+  return null;
 }
 
 /**
@@ -177,7 +199,16 @@ function busyByName(entries, sessions) {
   return out;
 }
 
-/** `{name: usage}` from `list --json --usage`, which carries usage on each entry. */
+/** The readings `GET usage` gives, `{name: usage}`, put on each entry that has none of its own. */
+function withUsage(entries, readings) {
+  if (typeof readings !== "object" || !readings) return entries;
+  return entries.map((entry) => {
+    const reading = readings[entry.name];
+    return reading === undefined || entry.usage ? entry : { ...entry, usage: reading };
+  });
+}
+
+/** `{name: usage}` from the entries, which carry usage once `withUsage` has run. */
 function usageByName(entries) {
   return Object.fromEntries(entries.filter((entry) => entry.usage).map((entry) => [entry.name, entry.usage]));
 }
@@ -205,7 +236,7 @@ const DAY = 24 * HOUR;
 
 /**
  * How long until a window resets: "2h 8m", "45m", "6d 4h". This mirrors
- * src/usage/when.js rather than importing it — the extension is a separate
+ * src/usage/when.js rather than importing it: the extension is a separate
  * CommonJS bundle with no build step, so it cannot reach into the CLI's ESM.
  * @param {number | null} at epoch milliseconds, as zclaude's JSON carries it
  */
@@ -349,7 +380,7 @@ const CELLS = 5;
  *
  * VS Code's hover renders a safe subset of HTML: `span` may carry a
  * `background-color`, and the only way to give it width is to fill it with
- * something. Figure spaces are that something — fixed width, and invisible
+ * something. Figure spaces are that something: fixed width, and invisible
  * against the colour behind them.
  */
 function bar(pct) {
@@ -375,7 +406,7 @@ const GUTTER = "&nbsp;&nbsp;";
 /**
  * Two lines, and exactly two, in every cell of the table.
  *
- * A hover's cell cannot be told how to align vertically — there is no `valign`,
+ * A hover's cell cannot be told how to align vertically: there is no `valign`,
  * and `style` reaches a `span` but never a `td`. So cells of different heights
  * settle at different baselines and the rows look broken. One line each was the
  * first fix and it made the clock wrap instead, because bar, number and time on
@@ -423,31 +454,21 @@ function anchor(text, command, ...args) {
  * surface an extension has. There is no API to open a hover on click, so the
  * rich view lives here and the click opens the menu.
  *
- * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, busy?: Record<string, object>, version?: string | null, now?: number, error?: string | null, router?: object | null, sync?: object | null, editorClaude?: boolean}} args
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, busy?: Record<string, object>, problem?: "down" | "update" | "failed" | null, detail?: string | null, now?: number, router?: object | null, sync?: object | null, editorClaude?: boolean}} args
  */
 function hoverPanel({
   entries = [],
   chosen = null,
   busy = {},
-  version,
+  problem = null,
+  detail = null,
   now = Date.now(),
-  error = null,
   router = null,
   sync = null,
   editorClaude = true,
 }) {
-  if (version !== undefined && !isSupported(version)) {
-    return [
-      "#### $(warning) zclaude needs an update",
-      "",
-      outdatedText(version),
-      "",
-      link("$(cloud-download) Update", "zclaude.pick"),
-    ].join("\n");
-  }
-  if (error && entries.length === 0) {
-    return ["#### $(warning) zclaude could not read your accounts", "", escapeHtml(error)].join("\n");
-  }
+  const trouble = problemPanel(problem, detail);
+  if (trouble) return trouble;
   const usage = usageByName(entries);
   const current = chosen?.account ?? DEFAULT_LOGIN;
   const missing = editorClaude
@@ -605,7 +626,7 @@ function actionCell({ entry, here, pinned, usage, routing = { inUse: new Map(), 
  * The full "vipinr@hoomanely.com · Hoomanely Inc" under every name would make
  * the first column wider than the three usage columns put together, and the
  * address is already named in full above the table. The organisation is the
- * part that differs — except when it does not. Two profiles signed in to one
+ * part that differs, except when it does not. Two profiles signed in to one
  * account carry the same organisation and the same numbers, so the cell says
  * which other profile this one is, which is the only thing left that differs.
  */
@@ -661,10 +682,10 @@ function sharedAccountLines(profiles) {
  * of other people's icons, and a bare address identifies nothing. When the
  * router has moved this account's sessions elsewhere, the account answering
  * them follows an arrow.
- * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, version?: string | null, router?: object | null}} [args]
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, problem?: "down" | "update" | "failed" | null, router?: object | null}} [args]
  */
-function statusBarText({ entries = [], chosen = null, version, router = null } = {}) {
-  if (version !== undefined && !isSupported(version)) return "zc $(warning)";
+function statusBarText({ entries = [], chosen = null, problem = null, router = null } = {}) {
+  if (problem) return "zc $(warning)";
   const account = chosen?.account ?? DEFAULT_LOGIN;
   const fallback = defaultEntry(entries);
   if (account === DEFAULT_LOGIN && fallback?.signedIn === false) return "zc $(circle-slash)";
@@ -709,9 +730,9 @@ function routerLine(router) {
 /** Claude Code's own VS Code extension, whose sessions zclaude chooses the account for. */
 const CLAUDE_CODE_EXTENSION = "anthropic.claude-code";
 
-/** Whether zclaude answered that Claude Code is not installed (its exit 3 message). */
+/** Whether the daemon answered that Claude Code is not installed on this machine. */
 function claudeMissing(error) {
-  return typeof error === "string" && error.includes("`claude` command was not found");
+  return Boolean(error) && String(error.message).includes("`claude` command was not found");
 }
 
 /** The hover when Claude Code is missing: zclaude has nothing to do without it. */
@@ -890,19 +911,17 @@ module.exports = {
   AUTO,
   CONFIG_DIR_VAR,
   DEFAULT_LOGIN,
-  MINIMUM_ZCLAUDE,
+  PROBLEMS,
   accountOf,
   bar,
   busyByName,
   busyText,
-  compareVersions,
   configDirOf,
   countdown,
   creditsText,
   defaultEntry,
   escapeHtml,
   hoverPanel,
-  isSupported,
   localTime,
   outdatedText,
   pinFor,
@@ -917,6 +936,7 @@ module.exports = {
   statusBarText,
   syncLine,
   usageByName,
+  withUsage,
   usageText,
   withoutConfigDir,
 };

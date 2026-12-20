@@ -1,34 +1,39 @@
 // A status bar item that shows each account's usage and switches the account
 // Claude Code sessions start on, on the whole machine or for one folder.
 //
-// Everything it knows comes from `zclaude ... --json`, and every choice is made
-// by zclaude (`use`, `pin`). How a session started in the editor reaches the
-// account zclaude chose is Claude Code's `claudeCode.claudeProcessWrapper`
-// user setting, which `zclaude setup shims` writes (its one writer), and
-// which Claude Code reads for every session it starts, so nothing here needs
-// a reload. No login is ever touched, and nothing names a profile in settings.
+// Everything it knows comes from the zclaude daemon's API (api.js), and every
+// choice is made by the daemon (`use`, `pin`). The daemon announces each
+// change on `api/events`, so the bar, its hover and the mode item refresh when
+// something changes and when the window is focused, never on a timer. How a
+// session started in the editor reaches the account zclaude chose is Claude
+// Code's `claudeCode.claudeProcessWrapper` user setting, which `setup shims`
+// writes (its one writer) and Claude Code reads for every session it starts,
+// so nothing here needs a reload. No login is ever touched, and nothing names
+// a profile in settings.
 
 "use strict";
 
 const vscode = require("vscode");
 
-const { converse, findBinary, run, runJson, version } = require("./cli.js");
+const { converse, findBinary } = require("./cli.js");
+const { ApiError, Daemon, follow } = require("./api.js");
 const {
   ACTIONS,
   CLAUDE_CODE_EXTENSION,
   DEFAULT_LOGIN,
+  PROBLEMS,
   busyByName,
   claudeMissing,
   claudeMissingPanel,
   configDirOf,
   hoverPanel,
-  isSupported,
   outdatedText,
   profileForDir,
   profilesOf,
   quickPickItems,
   selection,
   statusBarText,
+  withUsage,
   withoutConfigDir,
 } = require("./items.js");
 
@@ -36,8 +41,17 @@ let item;
 /** The second item: the permission mode new sessions start in, which a click cycles. */
 let modeItem;
 let binary = null;
-let found = null;
 let output;
+/** The daemon every read and write goes to. */
+let daemon = null;
+/** The follower of `api/events`; stopped when the window goes. */
+let events = null;
+/** Whether the current outage has been said already (once per outage). */
+let outageSaid = false;
+
+/** The events of one burst (a write and its announcement) share one refresh, this long after the first. */
+const SETTLE_MS = 150;
+let refreshTimer = null;
 
 const ENV_SETTING = "environmentVariables";
 const WRAPPER_SETTING = "claudeProcessWrapper";
@@ -47,21 +61,17 @@ function settings() {
 }
 
 function locate() {
-  const next = findBinary({ setting: settings().get("path", "") });
-  if (next !== binary) found = null; // a different binary is a different version
-  binary = next;
+  binary = findBinary({ setting: settings().get("path", "") });
   return binary;
 }
 
-/**
- * Which zclaude this is, asked once per binary. An install that predates the
- * contract answers every --json call with nothing, which would otherwise show
- * as an empty list and no reason for it.
- */
-async function zclaudeVersion() {
-  if (!binary) return null;
-  found ??= (await version(binary)) ?? "unknown";
-  return found === "unknown" ? null : found;
+/** zclaude's binary was not found: say how to point at it, and open the settings when asked. */
+async function reportMissing() {
+  const choice = await vscode.window.showWarningMessage(
+    "zclaude was not found. Install it, or set zclaude.path.",
+    "Open settings",
+  );
+  if (choice === "Open settings") await vscode.commands.executeCommand("workbench.action.openSettings", "zclaude");
 }
 
 /**
@@ -69,12 +79,16 @@ async function zclaudeVersion() {
  * no shell in between and nothing typed into one, so a slow or unusual shell
  * start-up cannot swallow it (typing into a fresh shell is how "Set up sync"
  * once did nothing). It opens in the editor area, where it cannot be missed,
- * and stays open on its output when the command ends.
+ * and stays open on its output when the command ends. Null, after saying why,
+ * when there is no zclaude to run.
  * @param {string} title
  * @param {string[]} args
  */
 function zclaudeTerminal(title, args) {
-  if (!locate()) return null;
+  if (!locate()) {
+    reportMissing().catch(() => {});
+    return null;
+  }
   log(`terminal: zclaude ${args.join(" ")}`);
   const location = vscode.TerminalLocation ? { location: vscode.TerminalLocation.Editor } : {};
   const terminal = vscode.window.createTerminal({ name: title, shellPath: binary, shellArgs: args, ...location });
@@ -82,38 +96,54 @@ function zclaudeTerminal(title, args) {
   return terminal;
 }
 
-/** Offer the update rather than just refusing. */
-async function reportTooOld(installed) {
-  const choice = await vscode.window.showWarningMessage(outdatedText(installed), "Update zclaude");
-  if (choice !== "Update zclaude") return;
-  zclaudeTerminal("zclaude: update", ["self", "update"]);
+/** This zclaude has no daemon API: offer the update rather than just refusing. */
+async function reportTooOld() {
+  const choice = await vscode.window.showWarningMessage(outdatedText(), "Update zclaude");
+  if (choice === "Update zclaude") zclaudeTerminal("zclaude: update", ["self", "update"]);
 }
 
-/** The default login, then every profile; with usage when asked and allowed. */
-async function readEntries({ usage = false, force = false } = {}) {
-  if (!binary) return { entries: [], error: "zclaude was not found" };
-  const withUsage = usage && settings().get("showUsage", true);
-  const { data, error } = await runJson(binary, [
-    "api",
-    "accounts",
-    ...(withUsage ? ["--usage"] : []),
-    ...(force ? ["--force"] : []),
+/**
+ * The default login, then every profile, each with its usage reading when the
+ * hover is to show usage. The daemon caches each account's reading; `force`
+ * looks them up again first (the Refresh command).
+ * @returns {Promise<{entries: object[]}>}
+ */
+async function readEntries({ force = false } = {}) {
+  const wantUsage = settings().get("showUsage", true);
+  const [listed, readings] = await Promise.all([
+    daemon.get("profiles"),
+    wantUsage ? daemon.get(force ? "usage?force=1" : "usage") : Promise.resolve(null),
   ]);
-  return Array.isArray(data) ? { entries: data, error: null } : { entries: [], error };
+  if (!Array.isArray(listed)) throw new ApiError("refused", "the daemon's list of accounts was not a list");
+  return { entries: withUsage(listed, readings) };
 }
 
-/** `zclaude router status --json`: on or off, the mode, the alternates and the consent text. */
-async function readRouter() {
-  if (!binary) return null;
-  const { data } = await runJson(binary, ["api", "router"]);
-  return data && typeof data === "object" ? data : null;
+/**
+ * A read the bar can do without (`router`, `sync`, `sessions`, `best`, `use`):
+ * its value, or the fallback when this daemon cannot give it (an area it
+ * lacks, a read it refused). No daemon answering is still an error, since then
+ * nothing else will answer either.
+ */
+async function optional(path, fallback = null) {
+  try {
+    const value = await daemon.get(path);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : fallback;
+  } catch (error) {
+    if (error.kind !== "refused") throw error;
+    log(`zclaude ${path}: ${error.message}`);
+    return fallback;
+  }
 }
 
-/** `zclaude api mode`: the permission mode new sessions start in, what it means, and the next one. */
+/** On or off, the mode, the alternates and the consent text. */
+function readRouter() {
+  return optional("router");
+}
+
+/** The permission mode new sessions start in, what it means, and the next one. */
 async function readMode() {
-  if (!binary) return null;
-  const { data } = await runJson(binary, ["api", "mode"]);
-  return data && typeof data === "object" && data.mode ? data : null;
+  const mode = await optional("mode");
+  return mode?.mode ? mode : null;
 }
 
 const MODE_ICONS = Object.freeze({ claude: "$(gear)", auto: "$(shield)", edits: "$(edit)", bypass: "$(warning)" });
@@ -121,7 +151,12 @@ const MODE_ICONS = Object.freeze({ claude: "$(gear)", auto: "$(shield)", edits: 
 /** Show the mode on its item. */
 async function refreshMode() {
   if (!modeItem) return;
-  const mode = await readMode().catch(() => null);
+  let mode = null;
+  try {
+    mode = await readMode();
+  } catch (error) {
+    log(`mode: ${error.message}`);
+  }
   if (!mode) {
     modeItem.hide();
     return;
@@ -149,26 +184,23 @@ async function cycleMode() {
     );
     if (!answer) return;
     if (answer !== "Switch to bypass") {
-      await change(["api", "mode-set", "claude"], "change the permission mode");
+      await change("PUT", "mode", { mode: "claude" }, "change the permission mode");
       await refreshMode();
       return;
     }
   }
-  if (await change(["api", "mode-set", mode.next], "change the permission mode")) await refreshMode();
+  if (await change("PUT", "mode", { mode: mode.next }, "change the permission mode")) await refreshMode();
 }
 
 /** What is running, counted by account and by the profile each was started on. */
-async function readBusy() {
-  if (!binary) return {};
-  const { data } = await runJson(binary, ["api", "sessions"]);
-  return data && typeof data === "object" ? data : {};
+function readBusy() {
+  return optional("sessions", {});
 }
 
 /** Which profile Auto would launch, and why. */
 async function readPick() {
-  if (!binary) return { pick: null, error: "zclaude was not found" };
-  const { data, error } = await runJson(binary, ["api", "best"]);
-  return { pick: data?.profile ? data : null, error };
+  const best = await optional("best");
+  return { pick: best?.profile ? best : null };
 }
 
 /** The folder a Claude Code session in this window starts in, or null. */
@@ -177,12 +209,9 @@ function folder() {
   return Array.isArray(folders) && folders.length > 0 ? folders[0].uri.fsPath : null;
 }
 
-/** `zclaude use --json`: the active account, the pins and the shims. */
-async function readAccounts() {
-  if (!binary) return null;
-  const { data, error } = await runJson(binary, ["api", "state"]);
-  if (error) log(`zclaude use: ${error}`);
-  return data && typeof data === "object" ? data : null;
+/** `GET use`: the active account, the pins and the shims. */
+function readAccounts() {
+  return optional("use");
 }
 
 /** A hover that may carry theme icons and command links, which a plain one may not. */
@@ -198,62 +227,115 @@ function panel(markdown) {
   return text;
 }
 
+/** Whether no daemon answered: none runs, or the one that ran did not reply. */
+function isDown(error) {
+  return error.kind === "notRunning" || error.kind === "unreachable";
+}
+
+/** Which problem an error is: a zclaude with no daemon API, none answering, or one that answered something else. */
+function problemOf(error) {
+  if (error.kind === "noApi") return PROBLEMS.update;
+  return isDown(error) ? PROBLEMS.down : PROBLEMS.failed;
+}
+
+/**
+ * Say the daemon is gone, once per outage: a notification with what starts it.
+ * The bar carries the same words, so whoever misses the notification still
+ * reads them there.
+ */
+function sayOutage(error) {
+  if (outageSaid) return;
+  outageSaid = true;
+  const sentence = error.message.endsWith(".") ? error.message : `${error.message}.`;
+  tell(`${sentence} ${error.hint ?? ""}`.trim(), "warning");
+}
+
+/** The item, saying what keeps the accounts off it: not answering, no API, or a read that failed. */
+function showProblem(problem, error) {
+  const detail = problem === PROBLEMS.failed ? `${error.message}${error.hint ? ` ${error.hint}` : ""}` : null;
+  item.text = statusBarText({ problem });
+  item.tooltip = panel(hoverPanel({ problem, detail }));
+  modeItem?.hide();
+  if (problem === PROBLEMS.down) sayOutage(error);
+}
+
 /**
  * Update the item. It is already on screen by the time this runs, and it stays
  * there whatever happens here: a badge that says something is wrong beats one
  * that is not there.
+ *
+ * Every read is served by the daemon from what it caches for a minute, which
+ * is why this can run on every event and every window focus.
  */
 async function refreshStatusBar({ force = false } = {}) {
   if (!item) return;
   item.show();
-  if (!locate()) {
-    item.text = "zc $(warning)";
-    item.tooltip = new vscode.MarkdownString(
-      ["**zclaude** was not found.", "", "Install it, or set `zclaude.path`.", "", "Click for the settings."].join(
-        "\n",
-      ),
-    );
-    return;
-  }
   try {
-    const installed = await zclaudeVersion();
-    if (!isSupported(installed)) {
-      item.text = statusBarText({ version: installed });
-      item.tooltip = panel(hoverPanel({ version: installed }));
+    if (await daemon.lacksApi()) {
+      showProblem(PROBLEMS.update);
       return;
     }
-    // All of it is cached by zclaude for a minute, which is why this can run
-    // on every window focus without becoming a network call each time.
-    const [{ entries, error }, sessions, read, router, sync] = await Promise.all([
-      readEntries({ usage: true, force }),
+    const [{ entries }, sessions, read, router, sync] = await Promise.all([
+      readEntries({ force }),
       readBusy(),
       readAccounts(),
       readRouter(),
       readSync(),
     ]);
-    if (error) log(`zclaude account list: ${error}`);
-    // zclaude refuses everything without Claude Code (exit 3): say so plainly.
+    const busy = busyByName(entries, sessions);
+    const accounts = read ? await settle(read, entries) : null;
+    const chosen = accounts ? selection(accounts, folder()) : null;
+    item.text = entries.length > 0 ? statusBarText({ entries, chosen, router }) : "zc $(warning)";
+    const editorClaude = Boolean(vscode.extensions.getExtension(CLAUDE_CODE_EXTENSION));
+    item.tooltip = panel(hoverPanel({ entries, chosen, busy, router, sync, editorClaude }));
+    offerJoins(sync).catch((error) => log(`join request: ${error.message}`));
+    announceMoves(router);
+  } catch (error) {
     if (claudeMissing(error)) {
+      // zclaude has nothing to do without Claude Code: say so plainly.
       item.text = "zc $(circle-slash)";
       item.tooltip = panel(claudeMissingPanel());
       return;
     }
-    const busy = busyByName(entries, sessions);
-    const accounts = read ? await settle(read, entries) : null;
-    const chosen = accounts ? selection(accounts, folder()) : null;
-    item.text = entries.length > 0 ? statusBarText({ entries, chosen, version: installed, router }) : "zc $(warning)";
-    const editorClaude = Boolean(vscode.extensions.getExtension(CLAUDE_CODE_EXTENSION));
-    item.tooltip = panel(hoverPanel({ entries, chosen, busy, version: installed, error, router, sync, editorClaude }));
-    offerJoins(sync).catch((error_) => log(`join request: ${error_.message}`));
-    announceMoves(router);
-    setJoinPoll(Boolean(sync?.enabled));
-  } catch (error) {
     log(`could not read the accounts: ${error.message}`);
-    item.text = "zc $(warning)";
-    item.tooltip = panel(
-      ["**zclaude** could not be asked about the accounts.", "", "See the zclaude output channel."].join("\n"),
-    );
+    showProblem(problemOf(error), error);
   }
+}
+
+/** Refresh both items now. */
+function refreshAll() {
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  return Promise.all([refreshStatusBar(), refreshMode()]);
+}
+
+/** Refresh both items once the events of this burst have all arrived. */
+function refreshSoon() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    refreshAll().catch((error) => log(`refresh: ${error.message}`));
+  }, SETTLE_MS);
+}
+
+/** Say why a command could not run: the daemon is gone (once per outage), or what it refused. */
+async function report(error) {
+  if (isDown(error)) {
+    showProblem(PROBLEMS.down, error);
+    return;
+  }
+  if (error.kind !== "noApi") {
+    log(error.stack ?? error.message);
+    tell(`zclaude: ${error.message}${error.hint ? ` ${error.hint}` : ""}`, "error");
+    return;
+  }
+  showProblem(PROBLEMS.update);
+  await reportTooOld();
+}
+
+/** A command whose failures are said rather than left to the editor's own "command failed" notice. */
+function command(name, run) {
+  return vscode.commands.registerCommand(name, (...args) => Promise.resolve(run(...args)).catch(report));
 }
 
 /**
@@ -264,21 +346,12 @@ async function refreshStatusBar({ force = false } = {}) {
  * good at.
  */
 async function pick() {
-  if (!locate()) {
-    const choice = await vscode.window.showWarningMessage(
-      "zclaude was not found. Install it, or set zclaude.path.",
-      "Open settings",
-    );
-    if (choice === "Open settings") await vscode.commands.executeCommand("workbench.action.openSettings", "zclaude");
-    return;
-  }
-  const installed = await zclaudeVersion();
-  if (!isSupported(installed)) {
-    await reportTooOld(installed);
+  if (await daemon.lacksApi()) {
+    await reportTooOld();
     return;
   }
   const [{ entries }, { pick: auto }, sessions, accounts, router, sync] = await Promise.all([
-    readEntries({ usage: true }),
+    readEntries(),
     readPick(),
     readBusy(),
     readAccounts(),
@@ -320,7 +393,7 @@ async function act(chosen, { entries }) {
       return;
     }
     case ACTIONS.syncOn: {
-      syncOn();
+      await syncOn();
       return;
     }
     case ACTIONS.syncNow: {
@@ -366,14 +439,20 @@ async function act(chosen, { entries }) {
   }
 }
 
-/** Run one zclaude command that changes something, and say so when it fails. */
-async function change(args, what) {
-  if (!locate()) return false;
-  const result = await run(binary, args);
-  if (result.ok) return true;
-  log(result.stderr || result.stdout);
-  tell(`Could not ${what}. See the zclaude output.`, "error");
-  return false;
+/** Ask the daemon to change something, and say so, in its own words, when it does not. */
+async function change(method, path, body, what) {
+  try {
+    await daemon.call(method, path, body ?? undefined);
+    return true;
+  } catch (error) {
+    if (isDown(error)) {
+      sayOutage(error);
+      return false;
+    }
+    log(`could not ${what}: ${error.message}`);
+    tell(`Could not ${what}: ${error.message}`, "error");
+    return false;
+  }
 }
 
 /** The machine's account, for every new session in every window and terminal. */
@@ -382,8 +461,8 @@ async function use(name) {
     await pick();
     return;
   }
-  if (!(await change(["api", "use", name], `switch to ${name}`))) return;
-  await refreshStatusBar();
+  if (!(await change("POST", "use", { name }, `switch to ${name}`))) return;
+  await refreshAll();
   await offerRestart(`New Claude Code sessions start on ${name}.`);
 }
 
@@ -393,26 +472,27 @@ async function use(name) {
  * modal with the CLI's own words, then passed on as --yes.
  */
 async function routerOn(mode) {
-  if (!locate()) return;
-  const router = await readRouter();
+  const router = await readRouter().catch((error) => {
+    report(error);
+    return null;
+  });
   const risk = router?.risk?.[mode] ?? [];
   const answer = await vscode.window.showWarningMessage(
     `Turn the zclaude router on, ${mode}?`,
     { modal: true, detail: risk.join("\n\n") },
     "Turn it on",
   );
-  if (answer !== "Turn it on") return;
-  const args = ["api", "router-on", ...(mode === "balanced" ? ["--balanced"] : [])];
-  if (!(await change(args, "turn the router on"))) return;
-  await refreshStatusBar();
+  const on =
+    answer === "Turn it on" &&
+    (await change("POST", "router/on", { balanced: mode === "balanced" }, "turn the router on"));
+  if (!on) return;
+  await refreshAll();
   tell(`The router is on, ${mode}. Open Claude Code sessions move onto it at their next turn boundary.`);
 }
 
-/** `zclaude sync status --json`: on or off, as whom, the last round; null from a zclaude without sync. */
-async function readSync() {
-  if (!binary) return null;
-  const { data } = await runJson(binary, ["api", "sync"]);
-  return data && typeof data === "object" ? data : null;
+/** `GET sync`: on or off, as whom, the last round, the machines; null from a daemon without sync. */
+function readSync() {
+  return optional("sync");
 }
 
 /** "123456" as "123 456", as both screens show it. */
@@ -455,14 +535,18 @@ function askRecoveryPassphrase(problem = null) {
 
 /**
  * Set up sync from the editor, with no terminal: zclaude runs as
- * `api sync-on` and says each step (sync-commands.js editorChannel). The
- * Google page opens in the browser, the recovery passphrase is asked in VS
- * Code's own masked input box and handed to zclaude on its stdin, and a
- * machine that joins shows the code to approve, with the passphrase as the
- * other way in. Nothing says it is done before the vault is open.
+ * `sync on --editor` and says each step as a JSON line on stdout, taking the
+ * passphrase on its stdin (the sync lane's editor channel). The Google page
+ * opens in the browser, the recovery passphrase is asked in VS Code's own
+ * masked input box and handed to zclaude on its stdin, and a machine that
+ * joins shows the code to approve, with the passphrase as the other way in.
+ * Nothing says it is done before the vault is open.
  */
 async function syncOn() {
-  if (!locate()) return;
+  if (!locate()) {
+    await reportMissing();
+    return;
+  }
   log("sync: setting up from the editor");
   /** @type {{how?: string, email?: string | null} | null} */
   let finished = null;
@@ -503,7 +587,7 @@ async function syncOn() {
           finished = event;
         },
       };
-      const talk = converse(binary, ["api", "sync-on"], {
+      const talk = converse(binary, ["sync", "on", "--editor"], {
         onEvent: (event) => {
           const step = steps[event.event];
           if (step) Promise.resolve(step(event)).catch((error) => log(`sync: ${error.message}`));
@@ -514,7 +598,7 @@ async function syncOn() {
     },
   );
   if (outcome.stderr) log(outcome.stderr);
-  await refreshStatusBar();
+  await refreshAll();
   if (finished) {
     const how =
       {
@@ -554,14 +638,22 @@ async function pickMachine(machines) {
 
 /**
  * Sign another machine's Claude accounts in from here
- * (`zclaude api sync-login <machine>`): one page opens listing each account
- * with its own link, to paste into the browser profile where that account is
- * signed in, and each login reaches that machine sealed to it. Progress is one
- * notification; the page's address is also written to the zclaude output.
+ * (`zclaude sync login <machine> --editor`): one page opens listing each
+ * account with its own link, to paste into the browser profile where that
+ * account is signed in, and each login reaches that machine sealed to it. Each
+ * step is a JSON line on stdout (the sync lane's editor channel). Progress is
+ * one notification; the page's address is also written to the zclaude output.
  */
 async function syncLogin() {
-  if (!locate()) return;
-  const machines = (await readSync())?.machines ?? [];
+  if (!locate()) {
+    await reportMissing();
+    return;
+  }
+  const sync = await readSync().catch((error) => {
+    report(error);
+    return null;
+  });
+  const machines = sync?.machines ?? [];
   if (machines.length === 0) {
     tell("No other machine syncs yet. Turn sync on there first, then sign it in from here.");
     return;
@@ -574,7 +666,7 @@ async function syncLogin() {
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Signing in ${picked.label}`, cancellable: true },
     async (progress, token) => {
-      const talk = converse(binary, ["api", "sync-login", picked.label], {
+      const talk = converse(binary, ["sync", "login", picked.label, "--editor"], {
         onEvent: (event) => {
           switch (event.event) {
             case "account": {
@@ -670,18 +762,17 @@ async function offerJoins(sync) {
       `Allow (${code})`,
       "Deny",
     );
-    if (answer === "Deny") await change(["api", "sync-deny", request.machine], `refuse ${request.label}`);
-    else if (
-      answer?.startsWith("Allow") &&
-      (await change(["api", "sync-approve", request.machine], `approve ${request.label}`))
-    )
+    // Several machines can ask at once: the request's own id, where the record carries one.
+    const named = { name: request.machine, requestId: request.requestId };
+    if (answer === "Deny") await change("POST", "sync/deny", named, `refuse ${request.label}`);
+    else if (answer?.startsWith("Allow") && (await change("POST", "sync/approve", named, `approve ${request.label}`)))
       tell(`${request.label} is approved; it syncs within a few seconds.`);
   }
 }
 
 async function syncNow() {
-  if (!(await change(["api", "sync-now"], "sync"))) return;
-  await refreshStatusBar({ force: true });
+  if (!(await change("POST", "sync/now", null, "sync"))) return;
+  await refreshAll();
   tell("This machine is in step with your other machines.");
 }
 
@@ -695,14 +786,14 @@ async function syncOff() {
     },
     "Stop syncing",
   );
-  if (answer !== "Stop syncing" || !(await change(["api", "sync-off"], "turn sync off"))) return;
-  await refreshStatusBar();
+  if (answer !== "Stop syncing" || !(await change("POST", "sync/off", null, "turn sync off"))) return;
+  await refreshAll();
   tell("Sync is off on this machine.");
 }
 
 async function routerOff() {
-  if (!(await change(["api", "router-off"], "turn the router off"))) return;
-  await refreshStatusBar();
+  if (!(await change("POST", "router/off", null, "turn the router off"))) return;
+  await refreshAll();
   tell(
     "The router is off. Sessions stay on the account in use and go straight to Anthropic from their next turn boundary.",
   );
@@ -723,14 +814,14 @@ async function killSwitchOff() {
     },
     "Turn zclaude off",
   );
-  if (answer !== "Turn zclaude off" || !(await change(["api", "off"], "turn zclaude off"))) return;
-  await refreshStatusBar();
+  if (answer !== "Turn zclaude off" || !(await change("POST", "off", null, "turn zclaude off"))) return;
+  await refreshAll();
   tell("zclaude is off. New sessions start on your default login.");
 }
 
 async function killSwitchOn() {
-  if (!(await change(["api", "on"], "turn zclaude back on"))) return;
-  await refreshStatusBar();
+  if (!(await change("POST", "on", null, "turn zclaude back on"))) return;
+  await refreshAll();
   tell("zclaude is on again.");
 }
 
@@ -750,15 +841,15 @@ async function pinHere(name) {
     );
     if (!chosen) return;
   }
-  if (!(await change(["api", "pin", chosen, "--dir", here], `pin this folder to ${chosen}`))) return;
-  await refreshStatusBar();
+  if (!(await change("POST", "pin", { name: chosen, dir: here }, `pin this folder to ${chosen}`))) return;
+  await refreshAll();
   await offerRestart(`Claude Code sessions in this folder start on ${chosen}.`);
 }
 
 async function unpin() {
   const here = folder();
-  if (!here || !(await change(["api", "unpin", "--dir", here], "unpin this folder"))) return;
-  await refreshStatusBar();
+  if (!here || !(await change("DELETE", `pin?dir=${encodeURIComponent(here)}`, null, "unpin this folder"))) return;
+  await refreshAll();
   await offerRestart("This folder follows the machine's account again.");
 }
 
@@ -777,8 +868,8 @@ async function offerRestart(message) {
 }
 
 async function installShims() {
-  if (!(await change(["api", "shims"], "install the claude shims"))) return;
-  await refreshStatusBar();
+  if (!(await change("POST", "setup/shims", null, "install the claude shims"))) return;
+  await refreshAll();
   await offerRestart("Claude Code sessions in this editor now follow `zclaude use`.");
 }
 
@@ -803,11 +894,11 @@ async function migrateVariables(accounts, entries) {
     const name = profileForDir(configDirOf(value), entries);
     if (!name) continue;
     if (local) {
-      if (!here || !(await change(["api", "pin", name, "--dir", here], `move this workspace's pin to ${name}`)))
-        continue;
+      const pinned = here && (await change("POST", "pin", { name, dir: here }, `move this workspace's pin to ${name}`));
+      if (!pinned) continue;
     } else if (
       accounts.active === DEFAULT_LOGIN &&
-      !(await change(["api", "use", name], `make ${name} the active account`))
+      !(await change("POST", "use", { name }, `make ${name} the active account`))
     ) {
       continue;
     }
@@ -827,6 +918,7 @@ async function settle(accounts, entries) {
   try {
     if (await migrateVariables(accounts, entries)) return (await readAccounts()) ?? accounts;
   } catch (error) {
+    if (error.kind === "notRunning") throw error;
     log(`could not update Claude Code's settings: ${error.message}`);
   }
   return accounts;
@@ -861,14 +953,10 @@ async function removeProfile(entries) {
     { modal: true },
     "Remove",
   );
-  if (confirm !== "Remove") return;
-  const result = await run(binary, ["api", "remove", name]);
-  if (!result.ok) {
-    log(result.stderr || result.stdout);
-    tell(`Could not remove "${name}". See the zclaude output.`, "error");
-    return;
-  }
-  await refreshStatusBar();
+  const gone =
+    confirm === "Remove" && (await change("DELETE", `profiles/${encodeURIComponent(name)}`, null, `remove "${name}"`));
+  if (!gone) return;
+  await refreshAll();
 }
 
 /**
@@ -891,23 +979,24 @@ function activate(context) {
   item.name = "zclaude account";
   item.text = "zc";
   item.tooltip = "zclaude: click to choose the account Claude Code sessions start on";
-  // Visible before anything is asked of the disk or of zclaude. Nothing below
-  // this line is allowed to decide whether the item exists.
+  // Visible before anything is asked of the daemon. Nothing below this line is
+  // allowed to decide whether the item exists.
   item.show();
   modeItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
   modeItem.command = "zclaude.cycleMode";
   modeItem.name = "zclaude permission mode";
+  daemon = new Daemon();
   context.subscriptions.push(
     item,
     modeItem,
-    vscode.commands.registerCommand("zclaude.cycleMode", () => cycleMode()),
-    vscode.commands.registerCommand("zclaude.pick", () => pick()),
-    vscode.commands.registerCommand("zclaude.refresh", () => refreshStatusBar({ force: true })),
-    vscode.commands.registerCommand("zclaude.use", (name) => use(name)),
-    vscode.commands.registerCommand("zclaude.pinHere", (name) => pinHere(name)),
-    vscode.commands.registerCommand("zclaude.unpin", () => unpin()),
-    vscode.commands.registerCommand("zclaude.install", () => installShims()),
-    vscode.commands.registerCommand("zclaude.routerOn", async () => {
+    command("zclaude.cycleMode", () => cycleMode()),
+    command("zclaude.pick", () => pick()),
+    command("zclaude.refresh", () => refreshAll()),
+    command("zclaude.use", (name) => use(name)),
+    command("zclaude.pinHere", (name) => pinHere(name)),
+    command("zclaude.unpin", () => unpin()),
+    command("zclaude.install", () => installShims()),
+    command("zclaude.routerOn", async () => {
       const mode = await vscode.window.showQuickPick(
         [
           { label: "sticky", description: "each session on its own account; subagents on your alternates" },
@@ -917,64 +1006,57 @@ function activate(context) {
       );
       if (mode) await routerOn(mode.label);
     }),
-    vscode.commands.registerCommand("zclaude.routerOff", () => routerOff()),
-    vscode.commands.registerCommand("zclaude.off", () => killSwitchOff()),
-    vscode.commands.registerCommand("zclaude.on", () => killSwitchOn()),
-    vscode.commands.registerCommand("zclaude.syncOn", () => syncOn()),
-    vscode.commands.registerCommand("zclaude.syncLogin", () => syncLogin()),
-    vscode.commands.registerCommand("zclaude.syncNow", () => syncNow()),
-    vscode.commands.registerCommand("zclaude.syncOff", () => syncOff()),
-    vscode.commands.registerCommand("zclaude.signIn", (name) => signInNamed(name)),
-    vscode.commands.registerCommand("zclaude.add", () => addProfile()),
-    vscode.commands.registerCommand("zclaude.remove", async () => removeProfile((await readEntries()).entries)),
+    command("zclaude.routerOff", () => routerOff()),
+    command("zclaude.off", () => killSwitchOff()),
+    command("zclaude.on", () => killSwitchOn()),
+    command("zclaude.syncOn", () => syncOn()),
+    command("zclaude.syncLogin", () => syncLogin()),
+    command("zclaude.syncNow", () => syncNow()),
+    command("zclaude.syncOff", () => syncOff()),
+    command("zclaude.signIn", (name) => signInNamed(name)),
+    command("zclaude.add", () => addProfile()),
+    command("zclaude.remove", async () => removeProfile((await readEntries()).entries)),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (
         event.affectsConfiguration(`claudeCode.${ENV_SETTING}`) ||
         event.affectsConfiguration(`claudeCode.${WRAPPER_SETTING}`)
       )
-        refreshStatusBar().catch(() => {});
+        refreshAll().catch(() => {});
     }),
     vscode.window.onDidChangeWindowState((state) => {
-      if (!state.focused) return;
-      refreshStatusBar().catch(() => {});
-      refreshMode().catch(() => {});
+      // A refresh on focus catches up on anything announced while this window
+      // could not be shown (asleep, or a stream that went silent).
+      if (state.focused) refreshAll().catch(() => {});
     }),
+    {
+      dispose: stop,
+    },
   );
-  refreshStatusBar().catch(() => {});
-  refreshMode().catch(() => {});
-  // Nothing is polled until a refresh finds sync on (readSync is too small to
-  // be worth a call while sync is off, and `api sync` is not free).
+  // The daemon's announcements drive every refresh; the first connection is
+  // itself a refresh, and so is each one after an outage. Nothing is polled.
+  events = follow({
+    onEvent: refreshSoon,
+    onDown: (error) => {
+      // A daemon with no API (the Node router) answers 404 to the stream: that is the update state, not an outage.
+      if (item) showProblem(problemOf(error), error);
+    },
+    onUp: () => {
+      outageSaid = false;
+      refreshAll().catch(() => {});
+    },
+  });
 }
 
-/**
- * A machine asking to join is waiting on someone; this window's own refreshes
- * come only with focus, so while sync is on its state alone is read every
- * JOIN_POLL_MS. With sync off there is nothing to approve and no poll.
- */
-function setJoinPoll(on) {
-  if (on && !joinPoll) {
-    joinPoll = setInterval(() => {
-      readSync()
-        .then((sync) => {
-          offerJoins(sync);
-          if (!sync?.enabled) setJoinPoll(false);
-        })
-        .catch(() => {});
-    }, JOIN_POLL_MS);
-    // Never the reason a process stays alive (the extension host ends when the window does).
-    joinPoll.unref?.();
-  } else if (!on && joinPoll) {
-    clearInterval(joinPoll);
-    joinPoll = null;
-  }
+/** Stop following the daemon and let the pending refresh go. */
+function stop() {
+  events?.stop();
+  events = null;
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
 }
-
-/** How often a window with sync on looks for machines asking to join: one small zclaude call. */
-const JOIN_POLL_MS = 20_000;
-let joinPoll = null;
 
 function deactivate() {
-  if (joinPoll) clearInterval(joinPoll);
+  stop();
   item?.dispose();
   output?.dispose();
 }
