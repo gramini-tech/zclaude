@@ -200,19 +200,15 @@ fn replay(step: &Value, root: &Path, env: &Env, now: Now) -> Result<(), String> 
             crate::accounts::store::patch_state(&home, step.get("patch").unwrap_or(&Value::Null))
                 .map_err(|e| e.to_string())
         }
-        "writeRenewState" => crate::accounts::store::write_renew_state(
-            &home,
+        "writeRenewState" => crate::model::renew_state::RenewState::from_value(
             step.get("state").unwrap_or(&Value::Null),
         )
+        .write(&home)
         .map_err(|e| e.to_string()),
-        "forgetRenew" => {
-            let state = Value::Object(crate::accounts::store::read_renew_state(&home));
-            crate::accounts::store::write_renew_state(
-                &home,
-                &crate::accounts::store::without_profile(&state, text(step, "name")),
-            )
-            .map_err(|e| e.to_string())
-        }
+        "forgetRenew" => crate::model::renew_state::RenewState::read(&home)
+            .without_profile(text(step, "name"))
+            .write(&home)
+            .map_err(|e| e.to_string()),
         "linkShares" => {
             let profile = profile_of(&registry, text(step, "profile"))?;
             let share = share_of(step.get("share"))?;

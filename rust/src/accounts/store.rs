@@ -13,7 +13,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
 use crate::model::store;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::accounts::clock::Now;
 use crate::accounts::fsx::mkdir_private;
@@ -260,54 +260,4 @@ pub fn patch_state(home: &Home, patch: &Value) -> io::Result<()> {
         }
     }
     store::write_json_atomic(&home.root().join("state.json"), &Value::Object(next), 0o600)
-}
-
-/// `renew.json`: what the renewal job did last time and which profiles it gave up on.
-#[must_use]
-pub fn read_renew_state(home: &Home) -> Map<String, Value> {
-    let empty = Map::new();
-    let Value::Object(parsed) =
-        json(store::read_json(&home.root().join("renew.json"))).unwrap_or(Value::Object(empty))
-    else {
-        return Map::new();
-    };
-    let object = |key: &str| {
-        parsed
-            .get(key)
-            .filter(|v| v.is_object())
-            .cloned()
-            .unwrap_or_else(|| Value::Object(Map::new()))
-    };
-    let mut out = Map::new();
-    out.insert(
-        "lastRun".into(),
-        parsed.get("lastRun").cloned().unwrap_or(Value::Null),
-    );
-    out.insert("results".into(), object("results"));
-    out.insert("quarantined".into(), object("quarantined"));
-    out.insert(
-        "rotates".into(),
-        parsed
-            .get("rotates")
-            .filter(|v| v.is_boolean())
-            .cloned()
-            .unwrap_or(Value::Null),
-    );
-    out
-}
-
-pub fn write_renew_state(home: &Home, state: &Value) -> io::Result<()> {
-    store::write_json_atomic(&home.root().join("renew.json"), state, 0o600)
-}
-
-/// Forget a profile in the renewal state: it was deleted, or signed in again.
-#[must_use]
-pub fn without_profile(state: &Value, name: &str) -> Value {
-    let mut out = state.clone();
-    for section in ["results", "quarantined"] {
-        if let Some(entries) = out.get_mut(section).and_then(Value::as_object_mut) {
-            let _ = entries.shift_remove(name);
-        }
-    }
-    out
 }

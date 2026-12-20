@@ -468,6 +468,8 @@ impl Machine {
     #[must_use]
     pub fn accounts(&self) -> Vec<AccountState> {
         let usage = UsageCache::read(&self.home.usage());
+        let renew = crate::model::renew_state::RenewState::read(&self.home);
+        let now = crate::model::time::now_js();
         let sessions = crate::model::sessions::read_sessions(&self.home);
         let mut out = Vec::new();
         let mut tokens = HashMap::new();
@@ -517,9 +519,17 @@ impl Machine {
                     login.as_ref().and_then(|l| l.subscription_type.as_deref()),
                 ),
                 signed_out: login.is_none() || state.is_some_and(|s| SIGNED_OUT.contains(&s)),
-                // Renewal state (quarantine, expired refresh) comes with the renew port.
-                refresh_expired: false,
-                quarantined: false,
+                refresh_expired: login
+                    .as_ref()
+                    .and_then(|l| l.refresh_expires_at_ms)
+                    .is_some_and(|at| at <= now),
+                quarantined: renew.is_quarantined(
+                    &profile.name,
+                    login
+                        .as_ref()
+                        .and_then(credentials::OAuth::lineage)
+                        .as_deref(),
+                ),
                 drifted,
                 windows,
                 sessions: sessions

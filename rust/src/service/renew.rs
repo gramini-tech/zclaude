@@ -21,10 +21,10 @@ use crate::model::lock::{Lock, Policy};
 use crate::model::paths::Home;
 use serde_json::{Value, json};
 
+use crate::model::renew_state::{RenewState, fingerprint};
 use crate::service::busy::system_ps;
 use crate::service::keychain::SystemKeychain;
 use crate::service::lineage::{Machine, Refreshed, TOKEN_URL};
-use crate::service::renew_state::{RenewState, fingerprint};
 
 /// Refresh anything expiring inside this window; leave the rest alone.
 pub const HORIZON_MS: f64 = 2.0 * 60.0 * 60.0 * 1000.0;

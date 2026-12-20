@@ -9,7 +9,6 @@ use crate::model::registry::{Kind, Profile, Provider, Registry};
 use crate::model::usage::UsageCache;
 use crate::router::machine::{self, AccountState, AccountWindow};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::accounts::clock::Now;
 use crate::accounts::identity::describe_identity;
@@ -66,17 +65,6 @@ fn weight_of(
     (floor, named.map(str::to_owned))
 }
 
-/// A stable, non-reversible mark for a token, so state carries no secret.
-#[must_use]
-pub fn token_fingerprint(token: Option<&str>) -> Option<String> {
-    let token = token.filter(|t| !t.is_empty())?;
-    Some(crate::model::paths::hex(
-        Sha256::digest(token.as_bytes())
-            .get(..8)
-            .unwrap_or_default(),
-    ))
-}
-
 /// Every Anthropic profile, read once (registry, renewal state, each identity and credential).
 pub fn inventory(
     registry: &Registry,
@@ -86,7 +74,7 @@ pub fn inventory(
     now: Now,
 ) -> Vec<Account> {
     let usage = UsageCache::read(&home.usage());
-    let renew = crate::accounts::store::read_renew_state(home);
+    let renew = crate::model::renew_state::RenewState::read(home);
     let sessions = crate::model::sessions::read_sessions(home);
     let alive = crate::model::sessions::running(&sessions);
     let live: Vec<&crate::model::sessions::SessionRecord> = sessions
@@ -121,7 +109,7 @@ pub fn inventory(
 /// What the inventory reads for every account once.
 struct Reads<'a> {
     usage: &'a UsageCache,
-    renew: &'a serde_json::Map<String, Value>,
+    renew: &'a crate::model::renew_state::RenewState,
     live: &'a [&'a crate::model::sessions::SessionRecord],
 }
 
@@ -173,18 +161,13 @@ fn account_of(
         .and_then(|o| o.get("refreshTokenExpiresAt"))
         .and_then(Value::as_f64)
         .is_some_and(|at| at <= now.ms as f64);
-    let login_tag = token_fingerprint(
-        oauth
-            .and_then(|o| o.get("refreshToken"))
-            .and_then(Value::as_str),
-    );
+    let login_tag = oauth
+        .and_then(|o| o.get("refreshToken"))
+        .and_then(Value::as_str)
+        .and_then(crate::model::renew_state::fingerprint);
     let quarantined = reads
         .renew
-        .get(&profile.name)
-        .and_then(|entry| entry.get("fingerprint"))
-        .and_then(Value::as_str)
-        .zip(login_tag.as_deref())
-        .is_some_and(|(kept, tag)| kept == tag);
+        .is_quarantined(&profile.name, login_tag.as_deref());
     let drifted = account
         .zip(crate::accounts::identity::binding_of(
             read.identity.as_ref(),

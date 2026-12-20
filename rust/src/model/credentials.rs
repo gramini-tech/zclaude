@@ -14,7 +14,6 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use crate::model::env::Env;
 use crate::model::paths::claude_credential_service;
@@ -211,6 +210,8 @@ pub struct OAuth {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_at_ms: Option<f64>,
+    /// When the refresh token itself stops working (`refreshTokenExpiresAt`).
+    pub refresh_expires_at_ms: Option<f64>,
     pub subscription_type: Option<String>,
     pub rate_limit_tier: Option<String>,
     /// The whole blob, kept in order: a refresh changes only `claudeAiOauth` keys.
@@ -227,6 +228,7 @@ pub fn parse_login(text: &str) -> Option<OAuth> {
         access_token: text("accessToken")?,
         refresh_token: text("refreshToken"),
         expires_at_ms: oauth.get("expiresAt").and_then(Value::as_f64),
+        refresh_expires_at_ms: oauth.get("refreshTokenExpiresAt").and_then(Value::as_f64),
         subscription_type: text("subscriptionType"),
         rate_limit_tier: text("rateLimitTier"),
         blob,
@@ -240,12 +242,12 @@ impl OAuth {
         self.expires_at_ms.is_none_or(|at| now_ms + 300_000.0 >= at)
     }
 
-    /// A refresh token's lineage: the first 16 hex of its SHA-256.
+    /// A refresh token's lineage: its fingerprint (the first 16 hex of its SHA-256).
     #[must_use]
     pub fn lineage(&self) -> Option<String> {
-        let token = self.refresh_token.as_deref()?;
-        let digest = Sha256::digest(token.as_bytes());
-        Some(crate::model::paths::hex(digest.get(..8)?))
+        self.refresh_token
+            .as_deref()
+            .and_then(crate::model::renew_state::fingerprint)
     }
 }
 

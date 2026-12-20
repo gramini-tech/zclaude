@@ -38,9 +38,15 @@ pub struct RenewState {
 impl RenewState {
     #[must_use]
     pub fn read(home: &Home) -> Self {
-        let Read::Json(value) = store::read_json(&home.root().join("renew.json")) else {
-            return Self::default();
-        };
+        match store::read_json(&home.root().join("renew.json")) {
+            Read::Json(value) => Self::from_value(&value),
+            _ => Self::default(),
+        }
+    }
+
+    /// The four fields Node keeps, from a state as written or handed in; anything else is dropped.
+    #[must_use]
+    pub fn from_value(value: &Value) -> Self {
         let object = |key: &str| {
             value
                 .get(key)

@@ -15,7 +15,6 @@ mod manager;
 mod models;
 mod names;
 mod renew;
-mod renew_state;
 mod router_cmd;
 mod router_log;
 mod routing;

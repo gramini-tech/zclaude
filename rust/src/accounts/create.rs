@@ -153,11 +153,9 @@ pub fn delete_profile(
     }
     let removed = registry.remove(&profile.name);
     save_registry(home, registry)?;
-    let renew = crate::accounts::store::read_renew_state(home);
-    let _ = crate::accounts::store::write_renew_state(
-        home,
-        &crate::accounts::store::without_profile(&Value::Object(renew), &profile.name),
-    );
+    let _ = crate::model::renew_state::RenewState::read(home)
+        .without_profile(&profile.name)
+        .write(home);
     tracing::info!(target: "profile", "profile deleted; name = {}", profile.name);
     Ok(Deleted {
         root,

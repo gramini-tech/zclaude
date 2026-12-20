@@ -8,10 +8,10 @@ use crate::model::env::Env;
 use crate::model::sessions::SessionRecord;
 use serde_json::{Value, json};
 
+use crate::model::renew_state::RenewState;
 use crate::service::keychain::fake::Memory;
 use crate::service::lineage::Machine;
 use crate::service::renew::{self, Options, Step};
-use crate::service::renew_state::RenewState;
 use crate::service::testkit::{Fake, Scratch, answer, closed_port_url, login};
 
 const NOW: f64 = 1_000_000_000_000.0;
@@ -258,7 +258,7 @@ fn a_dead_lineage_is_quarantined_once_and_not_retried_until_a_new_sign_in() {
     let quarantined = setup.state().quarantined["work"].clone();
     assert_eq!(
         quarantined["fingerprint"],
-        crate::service::renew_state::fingerprint("dead-refresh").unwrap()
+        crate::model::renew_state::fingerprint("dead-refresh").unwrap()
     );
     assert_eq!(quarantined["detail"], "invalid_grant");
     assert_eq!(fake.calls(), 1);
