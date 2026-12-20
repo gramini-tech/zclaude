@@ -205,7 +205,7 @@ fn join_vault(
     // Ctrl-C while waiting for the approval withdraws the request.
     let abort = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&abort);
-    let _ = ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed));
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, flag);
     let mut ask: Box<dyn Ask> = if editor {
         Box::new(EditorAsk::default())
     } else {
