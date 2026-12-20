@@ -29,6 +29,9 @@ impl Logins for Shared {
     fn zai_base(&self) -> String {
         self.0.zai_base()
     }
+    fn observe(&self, owner: Option<&str>, headers: &reqwest::header::HeaderMap) {
+        self.0.observe(owner, headers);
+    }
 }
 
 /// Every 2 s the route table when its file changed (Node's watchConfig), every 30 s the

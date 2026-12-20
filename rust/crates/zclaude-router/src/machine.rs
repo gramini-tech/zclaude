@@ -219,7 +219,14 @@ pub struct Machine {
     pub env: Env,
     pub cwd: PathBuf,
     zai_models: Mutex<Vec<ZaiModel>>,
+    /// The last reading written per account key: (when, five-hour %, weekly %).
+    observed: Mutex<HashMap<String, (u64, f64, f64)>>,
 }
+
+/// A reading is written when a window moved by this many points (Node's `OBSERVE_STEP`)...
+const OBSERVE_STEP: f64 = 1.0;
+/// ...or this long after the last write (Node's `OBSERVE_MS`).
+const OBSERVE_MS: u64 = 30_000;
 
 impl Machine {
     #[must_use]
@@ -229,7 +236,34 @@ impl Machine {
             env,
             cwd,
             zai_models: Mutex::new(Vec::new()),
+            observed: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The usage key of the account a profile (or, with `None` or `claude`, the
+    /// default login) is signed in to now, from its `.claude.json`.
+    fn live_key(&self, owner: Option<&str>) -> Option<String> {
+        let file = match owner.filter(|o| *o != "claude") {
+            None => PathBuf::from(self.env.pick("HOME")?).join(".claude.json"),
+            Some(name) => {
+                let profile = self
+                    .registry()
+                    .profiles
+                    .into_iter()
+                    .find(|p| p.name == name)?;
+                let Kind::Login { dir, .. } = profile.kind else {
+                    return None;
+                };
+                Path::new(&dir).join(".claude.json")
+            }
+        };
+        let value: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+        let account = value.get("oauthAccount")?;
+        Some(format!(
+            "{}/{}",
+            account.get("accountUuid")?.as_str()?,
+            account.get("organizationUuid")?.as_str()?
+        ))
     }
 
     fn registry(&self) -> Registry {
@@ -539,6 +573,41 @@ impl Logins for Machine {
         )
     }
 
+    /// Node's throttled `observeUsage`: filed under the account the slot is
+    /// signed in to now (its `.claude.json`), written off the request path.
+    fn observe(&self, owner: Option<&str>, headers: &http::HeaderMap) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+        #[allow(clippy::cast_precision_loss)]
+        let Some(reading) = crate::retry::read_quota_headers(headers, now as f64) else {
+            return;
+        };
+        let Some(key) = self.live_key(owner) else {
+            return;
+        };
+        let five = reading.five_hour.as_ref().map_or(0.0, |w| w.pct);
+        let weekly = reading.weekly.as_ref().map_or(0.0, |w| w.pct);
+        {
+            let mut seen = self
+                .observed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((at, f, w)) = seen.get(&key)
+                && (five - f).abs() < OBSERVE_STEP
+                && (weekly - w).abs() < OBSERVE_STEP
+                && now.saturating_sub(*at) < OBSERVE_MS
+            {
+                return;
+            }
+            seen.insert(key.clone(), (now, five, weekly));
+        }
+        let home = self.home.clone();
+        std::thread::spawn(move || {
+            let _ = zclaude_core::usage::observe(&home, &key, &reading);
+        });
+    }
+
     fn zai_base(&self) -> String {
         self.env.pick("ZCLAUDE_ANTHROPIC_BASE_URL").map_or_else(
             || format!("{}/api/anthropic", self.zai_api_base()),
@@ -599,6 +668,50 @@ mod tests {
             !critical.eligible("haiku"),
             "a critical window floors at 99"
         );
+    }
+
+    #[test]
+    fn files_quota_readings_under_the_live_account_and_throttles_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let config = dir.path().join("profiles/work/home");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            config.join(".claude.json"),
+            r#"{"oauthAccount":{"accountUuid":"a-1","organizationUuid":"o-1"}}"#,
+        )
+        .unwrap();
+        let registry = format!(
+            r#"{{"version":1,"profiles":{{"work":{{"provider":"anthropic","dir":"{}"}}}}}}"#,
+            config.display()
+        );
+        std::fs::write(home.registry(), registry).unwrap();
+        let machine = Machine::new(home.clone(), Env::default(), PathBuf::from("/"));
+        let headers = |pct: &str| {
+            let mut out = http::HeaderMap::new();
+            out.insert(crate::retry::FIVE_HOUR, pct.parse().unwrap());
+            out
+        };
+        let pct = || {
+            std::thread::sleep(Duration::from_millis(300));
+            UsageCache::read(&home.usage())
+                .window("a-1/o-1", "fiveHour")
+                .map(|w| w.pct)
+        };
+        machine.observe(Some("work"), &headers("0.40"));
+        assert_eq!(
+            pct(),
+            Some(40.0),
+            "filed under the account its .claude.json names"
+        );
+        machine.observe(Some("work"), &headers("0.405"));
+        assert_eq!(
+            pct(),
+            Some(40.0),
+            "half a point and seconds later: not written"
+        );
+        machine.observe(Some("work"), &headers("0.42"));
+        assert_eq!(pct(), Some(42.0), "a point or more: written");
     }
 
     #[test]

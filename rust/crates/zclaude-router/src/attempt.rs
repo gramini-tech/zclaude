@@ -45,6 +45,10 @@ pub trait Logins: Send + Sync {
     fn zai_base(&self) -> String {
         "https://api.z.ai/api/anthropic".into()
     }
+
+    /// File the quota a reply reported under the account that answered (a
+    /// profile, or `None` for the default login). Never blocks the request.
+    fn observe(&self, _owner: Option<&str>, _headers: &HeaderMap) {}
 }
 
 /// The body a target is sent (Node's `rewriteBody` for session and account
@@ -285,22 +289,15 @@ impl Attempts<'_> {
                 return (None, decision);
             }
         };
-        let status = upstream.status();
-        let json = upstream
-            .headers()
-            .get(http::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.contains("json"));
-        let upstream = if json {
-            let (status, headers) = (upstream.status(), upstream.headers().clone());
-            Upstream::Whole {
-                status,
-                headers,
-                body: upstream.bytes().await.unwrap_or_default(),
-            }
-        } else {
-            Upstream::Stream(upstream)
+        // The reply's quota headers, filed under the account it went out on.
+        let owner = match target {
+            Resolved::Session { .. } => self.request.session_profile.as_deref(),
+            Resolved::Anthropic { profile, .. } => Some(profile.as_str()),
+            _ => None,
         };
+        self.logins.observe(owner, upstream.headers());
+        let status = upstream.status();
+        let upstream = read_if_json(upstream).await;
         let text = match &upstream {
             Upstream::Whole { body, .. } => String::from_utf8_lossy(body).into_owned(),
             Upstream::Stream(_) => String::new(),
