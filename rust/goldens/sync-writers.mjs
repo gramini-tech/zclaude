@@ -227,17 +227,21 @@ async function verify(directory) {
 
   if (problems.length > 0) {
     console.error(JSON.stringify({ ok: false, problems }, undefined, 2));
-    // eslint-disable-next-line n/no-process-exit, unicorn/no-process-exit -- the exit code is the verdict the Rust interop test reads (it runs this script as a child)
-    process.exit(1);
+    return false;
   }
   console.log(JSON.stringify({ ok: true }));
+  return true;
 }
 
 if (process.argv[2] === "--verify") {
-  await verify(process.argv[3]);
-  await rm(base, { recursive: true, force: true });
-  // eslint-disable-next-line n/no-process-exit, unicorn/no-process-exit -- ending here is what keeps a verify run from rewriting the goldens below
-  process.exit(0);
+  let isVerified;
+  try {
+    isVerified = await verify(process.argv[3]);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+  // eslint-disable-next-line n/no-process-exit, unicorn/no-process-exit -- the exit code is the verdict the Rust interop test reads; ending here keeps a verify run from rewriting the goldens below
+  process.exit(isVerified ? 0 : 1);
 }
 
 const passphrase = "correct horse battery staple";

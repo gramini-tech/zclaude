@@ -174,7 +174,9 @@ await step(
     entry: {
       name: "ml",
       provider: "vllm",
-      url: "https://ml.example.lan:8003/",
+      // The step's record must be what the call below ran: a LAN model server on plain http.
+      // eslint-disable-next-line sonarjs/no-clear-text-protocols, unicorn/prefer-https
+      url: "http://ml.example.lan:8003/",
       network: "lan",
       model: { id: " qwen-local ", contextWindow: 131_072, tools: true },
       equivalent: "haiku",
