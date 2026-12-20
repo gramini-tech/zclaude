@@ -48,7 +48,7 @@ pub struct Seen {
     pub stop_reason: Option<String>,
     /// The `error` event's `error.type` and `error.message`, if one came.
     pub error: Option<(String, String)>,
-    /// Thinking blocks the API reports it dropped (`thinking_dropped`).
+    /// Thinking blocks the API reports it dropped (see [`dropped_thinking`]).
     pub dropped_thinking: u64,
     /// Whether the final `message_delta` carried `safeguard_results`.
     pub safeguard_results: bool,
@@ -154,6 +154,7 @@ impl Tap {
                         self.seen.model = Some(model.to_owned());
                     }
                     self.usage(message.get("usage"));
+                    self.seen.dropped_thinking = dropped_thinking(message);
                 }
             }
             "message_delta" => {
@@ -165,13 +166,6 @@ impl Tap {
                     || value.pointer("/delta/safeguard_results").is_some()
                 {
                     self.seen.safeguard_results = true;
-                }
-            }
-            "content_block_start" => {
-                if value.pointer("/content_block/type").and_then(Value::as_str)
-                    == Some("thinking_dropped")
-                {
-                    self.seen.dropped_thinking += 1;
                 }
             }
             "error" => {
@@ -196,15 +190,33 @@ impl Tap {
     }
 }
 
+/// How many thinking blocks a message says the API dropped from the request
+/// (the `drop_block` binding): entries of `input_transformations` whose type
+/// starts with `thinking_dropped`, as Node's sse.js counts them. Shared by the
+/// stream's `message_start` and by a reply that came whole.
+#[must_use]
+pub fn dropped_thinking(message: &Value) -> u64 {
+    let Some(list) = message
+        .get("input_transformations")
+        .and_then(Value::as_array)
+    else {
+        return 0;
+    };
+    let dropped = |one: &&Value| {
+        one.get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind.starts_with("thinking_dropped"))
+    };
+    list.iter().filter(dropped).count() as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const STREAM: &str = concat!(
         "event: message_start\n",
-        "data: {\"type\":\"message_start\",\"message\":{\"model\":\"m-1\",\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":3000,\"output_tokens\":1}}}\n\n",
-        "event: content_block_start\n",
-        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking_dropped\"}}\n\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"model\":\"m-1\",\"input_transformations\":[{\"type\":\"thinking_dropped\",\"reason\":\"organization_binding_mismatch\"},{\"type\":\"other\"}],\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":3000,\"output_tokens\":1}}}\n\n",
         "event: content_block_delta\n",
         "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"h\u{e9}llo \u{2500}\"}}\n\n",
         "event: message_delta\n",
