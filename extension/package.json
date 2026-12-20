@@ -6,7 +6,7 @@
     "name": "Gramini Labs",
     "url": "https://gramini.com"
   },
-  "version": "0.15.2",
+  "version": "0.16.0",
   "icon": "icon.png",
   "publisher": "gramini-labs",
   "license": "MIT",
@@ -99,6 +99,10 @@
       {
         "command": "zclaude.syncOff",
         "title": "zclaude: Stop syncing on this machine"
+      },
+      {
+        "command": "zclaude.cycleMode",
+        "title": "zclaude: Switch the permission mode new sessions start in"
       }
     ],
     "configuration": {

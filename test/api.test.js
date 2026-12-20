@@ -27,7 +27,7 @@ function stubs() {
     return name;
   };
   const handlers = Object.fromEntries(
-    ["account", "sessions", "use", "pin", "router", "setup", "sync", "off", "on"].map((n) => [n, handler(n)]),
+    ["account", "sessions", "use", "pin", "router", "setup", "sync", "off", "on", "mode"].map((n) => [n, handler(n)]),
   );
   return { calls, handlers };
 }
@@ -75,6 +75,8 @@ describe("zclaude api: each verb is one human command", () => {
     { argv: ["sync-login", "mini"], name: "sync", args: ["login", "mini"], extra: { editor: true } },
     { argv: ["off"], name: "off", args: [], extra: {} },
     { argv: ["on"], name: "on", args: [], extra: {} },
+    { argv: ["mode"], name: "mode", args: [], extra: {} },
+    { argv: ["mode-set", "next"], name: "mode", args: ["next"], extra: {} },
   ];
 
   for (const { argv, name, args, extra } of cases) {

@@ -33,6 +33,8 @@ const {
 } = require("./items.js");
 
 let item;
+/** The second item: the permission mode new sessions start in, which a click cycles. */
+let modeItem;
 let binary = null;
 let found = null;
 let output;
@@ -105,6 +107,54 @@ async function readRouter() {
   if (!binary) return null;
   const { data } = await runJson(binary, ["api", "router"]);
   return data && typeof data === "object" ? data : null;
+}
+
+/** `zclaude api mode`: the permission mode new sessions start in, what it means, and the next one. */
+async function readMode() {
+  if (!binary) return null;
+  const { data } = await runJson(binary, ["api", "mode"]);
+  return data && typeof data === "object" && data.mode ? data : null;
+}
+
+const MODE_ICONS = Object.freeze({ claude: "$(gear)", auto: "$(shield)", edits: "$(edit)", bypass: "$(warning)" });
+
+/** Show the mode on its item. */
+async function refreshMode() {
+  if (!modeItem) return;
+  const mode = await readMode().catch(() => null);
+  if (!mode) {
+    modeItem.hide();
+    return;
+  }
+  modeItem.text = `${MODE_ICONS[mode.mode] ?? ""} ${mode.mode}`.trim();
+  modeItem.tooltip = new vscode.MarkdownString(
+    [`**Permission mode: ${mode.mode}**`, "", mode.text, "", `Click to switch to **${mode.next}**.`].join("\n"),
+  );
+  modeItem.show();
+}
+
+/**
+ * The click: the next mode. Switching into bypass asks first, the way turning
+ * the router on does, because it turns every prompt and check off.
+ */
+async function cycleMode() {
+  const mode = await readMode();
+  if (!mode) return;
+  if (mode.next === "bypass") {
+    const answer = await vscode.window.showWarningMessage(
+      "Start new sessions with bypass permissions? Nothing asks and nothing is checked, for any model.",
+      { modal: true },
+      "Switch to bypass",
+      "Skip to the next mode",
+    );
+    if (!answer) return;
+    if (answer !== "Switch to bypass") {
+      await change(["api", "mode-set", "claude"], "change the permission mode");
+      await refreshMode();
+      return;
+    }
+  }
+  if (await change(["api", "mode-set", mode.next], "change the permission mode")) await refreshMode();
 }
 
 /** What is running, counted by account and by the profile each was started on. */
@@ -844,8 +894,13 @@ function activate(context) {
   // Visible before anything is asked of the disk or of zclaude. Nothing below
   // this line is allowed to decide whether the item exists.
   item.show();
+  modeItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+  modeItem.command = "zclaude.cycleMode";
+  modeItem.name = "zclaude permission mode";
   context.subscriptions.push(
     item,
+    modeItem,
+    vscode.commands.registerCommand("zclaude.cycleMode", () => cycleMode()),
     vscode.commands.registerCommand("zclaude.pick", () => pick()),
     vscode.commands.registerCommand("zclaude.refresh", () => refreshStatusBar({ force: true })),
     vscode.commands.registerCommand("zclaude.use", (name) => use(name)),
@@ -880,10 +935,13 @@ function activate(context) {
         refreshStatusBar().catch(() => {});
     }),
     vscode.window.onDidChangeWindowState((state) => {
-      if (state.focused) refreshStatusBar().catch(() => {});
+      if (!state.focused) return;
+      refreshStatusBar().catch(() => {});
+      refreshMode().catch(() => {});
     }),
   );
   refreshStatusBar().catch(() => {});
+  refreshMode().catch(() => {});
   // Nothing is polled until a refresh finds sync on (readSync is too small to
   // be worth a call while sync is off, and `api sync` is not free).
 }
