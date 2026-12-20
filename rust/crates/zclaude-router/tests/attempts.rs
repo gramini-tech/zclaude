@@ -91,7 +91,7 @@ async fn router_with(base: &str, home: &std::path::Path) -> String {
         ],
         ..Snapshot::default()
     };
-    let listener = server::bind(0).await.unwrap();
+    let listener = server::bind(0, server::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(server::serve(listener, Arc::new(router)));
     url

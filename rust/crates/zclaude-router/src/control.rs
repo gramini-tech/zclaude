@@ -168,6 +168,8 @@ pub struct Asked<'a> {
 pub struct Context<'a> {
     pub token: &'a str,
     pub port: u16,
+    /// The `Host` the caller named (already checked), so a link minted over the LAN opens over the LAN.
+    pub host: &'a str,
     pub now_ms: u64,
     /// `/api/state`'s body, built by the router (table, accounts, sitting out).
     pub state: &'a dyn Fn() -> Value,
@@ -245,10 +247,7 @@ impl Control {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .insert(ticket.clone(), now + TICKET_MS);
-                let url = format!(
-                    "http://127.0.0.1:{}/__zclaude/app?ticket={ticket}",
-                    context.port
-                );
+                let url = format!("http://{}/__zclaude/app?ticket={ticket}", context.host);
                 send(
                     StatusCode::OK,
                     &json!({ "ticket": ticket, "url": url, "expiresInMs": TICKET_MS }),
@@ -377,6 +376,7 @@ mod tests {
         let context = Context {
             token: TOKEN,
             port: 34_317,
+            host: "127.0.0.1:34317",
             now_ms: 1_000,
             state: &state,
         };
@@ -462,6 +462,7 @@ mod tests {
         let context = Context {
             token: TOKEN,
             port: 1,
+            host: "127.0.0.1:1",
             now_ms: 1,
             state: &state,
         };

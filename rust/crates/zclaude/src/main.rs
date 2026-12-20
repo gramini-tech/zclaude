@@ -94,10 +94,11 @@ fn main() -> Result<()> {
     {
         ["router", "serve", rest @ ..] => serve(rest),
         ["router", "snapshot"] => snapshot(),
-        ["open"] => open_app(false),
-        ["open", "--print"] => open_app(true),
+        ["open"] => open_app(false, false),
+        ["open", "--print"] => open_app(true, false),
+        ["open", "--lan"] => open_app(true, true),
         _ => bail!(
-            "usage: zclaude open [--print] | zclaude router serve [--port N] | zclaude router snapshot"
+            "usage: zclaude open [--print | --lan] | zclaude router serve [--port N] | zclaude router snapshot"
         ),
     }
 }
@@ -105,7 +106,7 @@ fn main() -> Result<()> {
 /// The management app: ask the running daemon for a one-time link (the router
 /// token proves this is the command line), print it, and open it in the browser
 /// unless `print_only`. The page itself lives in the daemon, never in this process.
-fn open_app(print_only: bool) -> Result<()> {
+fn open_app(print_only: bool, lan: bool) -> Result<()> {
     let env = Env::process();
     let home = Home::from_env(&env)?;
     let Some(state) = zclaude_core::router_state::RouterState::read(&home)
@@ -116,41 +117,92 @@ fn open_app(print_only: bool) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let reply: serde_json::Value = runtime.block_on(async {
-        let response = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{}/__zclaude/ticket", state.port))
-            .bearer_auth(&state.token)
-            .timeout(std::time::Duration::from_secs(5))
-            .send()
-            .await?;
-        let status = response.status();
-        let body: serde_json::Value = response.json().await?;
-        if !status.is_success() {
-            bail!(
-                "the daemon refused a link: {}",
-                body["error"].as_str().unwrap_or("unknown")
-            );
+    if lan {
+        // One link per address (each is one use): the daemon names the address it was asked on.
+        let addresses = network_addresses();
+        if addresses.is_empty() {
+            bail!("this machine has no LAN or VPN address");
         }
-        Ok::<_, anyhow::Error>(body)
-    })?;
-    let Some(url) = reply["url"].as_str() else {
-        bail!("the daemon's reply had no link");
-    };
+        for ip in addresses {
+            match runtime.block_on(mint(&format!("{ip}:{}", state.port), &state.token)) {
+                Ok(url) => println!("{url}"),
+                Err(error) => println!("{ip}: {error:#}"),
+            }
+        }
+        println!(
+            "(each link: one use, valid for 60 seconds; ZCLAUDE_LISTEN=local in ~/.zclaude/settings keeps the daemon on this machine)"
+        );
+        return Ok(());
+    }
+    let url = runtime.block_on(mint(&format!("127.0.0.1:{}", state.port), &state.token))?;
     println!("{url}");
     println!("(one use, valid for 60 seconds)");
     if !print_only {
         let opener = if cfg!(target_os = "macos") {
-            vec!["open", url]
+            vec!["open", url.as_str()]
         } else if cfg!(windows) {
-            vec!["cmd", "/C", "start", "", url]
+            vec!["cmd", "/C", "start", "", url.as_str()]
         } else {
-            vec!["xdg-open", url]
+            vec!["xdg-open", url.as_str()]
         };
         let _ = std::process::Command::new(opener[0])
             .args(&opener[1..])
             .status();
     }
     Ok(())
+}
+
+/// A one-time console link from the daemon at `host`, proving the command line with the router token.
+async fn mint(host: &str, token: &str) -> Result<String> {
+    let response = reqwest::Client::new()
+        .post(format!("http://{host}/__zclaude/ticket"))
+        .bearer_auth(token)
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await?;
+    let status = response.status();
+    let body: serde_json::Value = response.json().await?;
+    if !status.is_success() {
+        bail!(
+            "the daemon refused a link: {}",
+            body["error"].as_str().unwrap_or("unknown")
+        );
+    }
+    body["url"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("the daemon's reply had no link"))
+}
+
+/// The names a peer from the network may call this machine: its host name,
+/// `<host>.local` (Bonjour), and any listed in `ZCLAUDE_LISTEN_NAMES` (comma
+/// separated, e.g. a Tailscale `MagicDNS` name). IP addresses need no listing.
+fn own_names(configured: Option<&str>) -> Vec<String> {
+    let host = zclaude_core::router_state::hostname().to_lowercase();
+    let short = host.split('.').next().unwrap_or(&host).to_owned();
+    let mut names = vec![host.clone(), format!("{short}.local"), short];
+    names.extend(
+        configured
+            .unwrap_or_default()
+            .split(',')
+            .map(|n| n.trim().to_lowercase())
+            .filter(|n| !n.is_empty()),
+    );
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// This machine's IPv4 addresses other than loopback (LAN, VPN), for `open --lan`.
+fn network_addresses() -> Vec<std::net::Ipv4Addr> {
+    if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|i| match i.ip() {
+            std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => Some(ip),
+            _ => None,
+        })
+        .collect()
 }
 
 /// What the router's machine layer sees, read only: accounts with the classes each can take,
@@ -212,7 +264,9 @@ fn serve(rest: &[&str]) -> Result<()> {
 }
 
 async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
-    let listener = match server::bind(port).await {
+    let settings = zclaude_core::settings::read(&home);
+    let listen = server::Listen::from_setting(settings.get("ZCLAUDE_LISTEN").map(String::as_str));
+    let listener = match server::bind(port, listen).await {
         Ok(listener) => listener,
         Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
             let held = RouterState::read(&home).map_or_else(
@@ -221,7 +275,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             );
             bail!("port {port} is already held by {held}.");
         }
-        Err(error) => return Err(error).context("could not listen on 127.0.0.1"),
+        Err(error) => return Err(error).context(format!("could not listen ({listen:?})")),
     };
     let bound = listener.local_addr()?.port();
     let token =
@@ -234,6 +288,10 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             std::time::Duration::from_millis(table.upstream_timeout_ms as u64);
     }
     router.home = Some(home.root().to_owned());
+    router.names = own_names(settings.get("ZCLAUDE_LISTEN_NAMES").map(String::as_str));
+    if listen == server::Listen::All {
+        tracing::info!(names = ?router.names, "listening on every interface; other machines need the router token");
+    }
     let machine = Arc::new(Machine::new(
         home.clone(),
         Env::process(),

@@ -54,6 +54,8 @@ pub struct Router {
     pub control: Arc<crate::control::Control>,
     /// Auto mode's command check for helper replies, run on Claude.
     pub checker: Arc<crate::check::Checker>,
+    /// The names a peer from the network may call this machine (its host name, `<host>.local`, configured ones).
+    pub names: Vec<String>,
     client: reqwest::Client,
     started: Instant,
     port: AtomicU64,
@@ -79,6 +81,7 @@ impl Router {
             logins: Box::new(NoLogins),
             control: Arc::new(crate::control::Control::default()),
             checker: Arc::new(crate::check::Checker::new(client.clone(), anthropic_base)),
+            names: Vec::new(),
             client,
             started: Instant::now(),
             port: AtomicU64::new(0),
@@ -98,13 +101,13 @@ pub async fn serve(listener: TcpListener, router: Arc<Router>) -> std::io::Resul
         .port
         .store(u64::from(listener.local_addr()?.port()), Ordering::Relaxed);
     loop {
-        let (stream, _peer) = listener.accept().await?;
+        let (stream, peer) = listener.accept().await?;
         let _ = stream.set_nodelay(true);
         let router = Arc::clone(&router);
         tokio::spawn(async move {
             let service = service_fn(move |request| {
                 let router = Arc::clone(&router);
-                async move { Ok::<_, Infallible>(handle(&router, request).await) }
+                async move { Ok::<_, Infallible>(handle(&router, request, peer).await) }
             });
             let connection = http1::Builder::new()
                 .timer(TokioTimer::new())
@@ -118,9 +121,33 @@ pub async fn serve(listener: TcpListener, router: Arc<Router>) -> std::io::Resul
     }
 }
 
-/// Bind 127.0.0.1 only (port 0 for an ephemeral one).
-pub async fn bind(port: u16) -> std::io::Result<TcpListener> {
-    TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await
+/// Where the daemon listens (`ZCLAUDE_LISTEN` in ~/.zclaude/settings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listen {
+    /// Every IPv4 interface, so the LAN and a VPN (Tailscale) reach it: the default.
+    All,
+    /// 127.0.0.1 only.
+    Local,
+}
+
+impl Listen {
+    /// `local` (or `loopback`) keeps the daemon on this machine; anything else is every interface.
+    #[must_use]
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some("local" | "loopback") => Self::Local,
+            _ => Self::All,
+        }
+    }
+}
+
+/// Bind as `listen` says (port 0 for an ephemeral one).
+pub async fn bind(port: u16, listen: Listen) -> std::io::Result<TcpListener> {
+    let ip = match listen {
+        Listen::All => [0, 0, 0, 0],
+        Listen::Local => [127, 0, 0, 1],
+    };
+    TcpListener::bind(SocketAddr::from((ip, port))).await
 }
 
 fn now_ms() -> u64 {
@@ -148,16 +175,27 @@ fn fail(status: StatusCode, kind: &str, message: &str) -> Response<Body> {
     response
 }
 
-async fn handle(router: &Router, request: Request<Incoming>) -> Response<Body> {
+/// One request. A loopback peer is this machine and is treated as before; a peer
+/// from the network (LAN, VPN) must name this machine by an IP address or one of
+/// its own names (so a rebinding page cannot reach it), and its data-plane
+/// requests must carry the router token (never relayed on its own login).
+async fn handle(router: &Router, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
     let path = request.uri().path().to_owned();
     if path == "/__zclaude/healthz" {
         return healthz(router);
     }
-    if !loopback_host(request.headers().get(http::header::HOST), router.port()) {
+    let local = peer.ip().is_loopback();
+    let host = request.headers().get(http::header::HOST);
+    let named = if local {
+        loopback_host(host, router.port())
+    } else {
+        network_host(host, router.port(), &router.names)
+    };
+    if !named {
         return fail(
             StatusCode::FORBIDDEN,
             "permission_error",
-            "this router answers on 127.0.0.1 only",
+            "this router answers to its loopback address, an IP address or this machine's own name",
         );
     }
     // The control plane is not counted as served (Node counts the data plane only).
@@ -172,6 +210,7 @@ async fn handle(router: &Router, request: Request<Incoming>) -> Response<Body> {
         let context = crate::control::Context {
             token: &router.token,
             port: router.port(),
+            host: host.and_then(|h| h.to_str().ok()).unwrap_or("127.0.0.1"),
             now_ms: now_ms(),
             state: &state,
         };
@@ -179,10 +218,17 @@ async fn handle(router: &Router, request: Request<Incoming>) -> Response<Body> {
     }
     router.served.fetch_add(1, Ordering::Relaxed);
     router.last_served_at.store(now_ms(), Ordering::Relaxed);
-    // A missing or wrong token is not refused: the request goes on the
-    // session's own login only (Node's passthroughOnly). Every request goes
-    // that way in this first cut, so admission changes nothing yet.
-    let _admitted = admitted(router, request.headers());
+    // On this machine a missing or wrong token is not refused: the request goes
+    // on the session's own login only (Node's passthroughOnly). From the network
+    // it is refused, so the daemon is never an open relay.
+    let admitted = admitted(router, request.headers());
+    if !local && !admitted {
+        return fail(
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            "a request from another machine needs this router's token in x-zclaude-token",
+        );
+    }
     relay(router, request).await
 }
 
@@ -210,10 +256,8 @@ fn healthz(router: &Router) -> Response<Body> {
 }
 
 /// Node's Host check: a loopback name, and no port or the router's own.
-fn loopback_host(host: Option<&http::HeaderValue>, port: u16) -> bool {
-    let Some(host) = host.and_then(|h| h.to_str().ok()) else {
-        return false;
-    };
+/// A `Host` header's name and port (the port empty when not given).
+fn split_host(host: &str) -> (&str, &str) {
     let (name, given) = if host.ends_with(']') {
         (host, "")
     } else {
@@ -224,8 +268,29 @@ fn loopback_host(host: Option<&http::HeaderValue>, port: u16) -> bool {
     } else {
         name
     };
+    (name, given)
+}
+
+fn loopback_host(host: Option<&http::HeaderValue>, port: u16) -> bool {
+    let Some(host) = host.and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    let (name, given) = split_host(host);
     ["127.0.0.1", "localhost", "[::1]", "::1"].contains(&name)
         && (given.is_empty() || given == port.to_string())
+}
+
+/// From the network: an IP literal (a rebinding page can only use a domain
+/// name), or one of this machine's own names.
+fn network_host(host: Option<&http::HeaderValue>, port: u16, names: &[String]) -> bool {
+    let Some(host) = host.and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    let (name, given) = split_host(host);
+    let bare = name.trim_start_matches('[').trim_end_matches(']');
+    let ours = bare.parse::<std::net::IpAddr>().is_ok()
+        || names.iter().any(|n| n.eq_ignore_ascii_case(bare));
+    ours && (given.is_empty() || given == port.to_string())
 }
 
 /// The token compared in constant time (its length is not secret).
@@ -764,5 +829,18 @@ mod tests {
             "a rebinding name"
         );
         assert!(!loopback_host(None, 34317));
+    }
+
+    #[test]
+    fn answers_the_network_by_ip_or_its_own_names_only() {
+        let host = |h: &str| http::HeaderValue::from_str(h).unwrap();
+        let names = vec!["studio".to_owned(), "studio.local".to_owned()];
+        let ok = |h: &str| network_host(Some(&host(h)), 34317, &names);
+        assert!(ok("192.168.1.20:34317") && ok("100.101.102.103:34317") && ok("[fd7a::1]:34317"));
+        assert!(ok("studio.local:34317") && ok("STUDIO:34317"));
+        assert!(!ok("evil.example:34317"), "a rebinding name");
+        assert!(!ok("192.168.1.20:9999"), "another port");
+        assert_eq!(Listen::from_setting(None), Listen::All);
+        assert_eq!(Listen::from_setting(Some("local")), Listen::Local);
     }
 }

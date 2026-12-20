@@ -120,7 +120,7 @@ async fn router_with_home(
     if let Some(cap) = body_cap {
         router.body_cap = cap;
     }
-    let listener = server::bind(0).await.unwrap();
+    let listener = server::bind(0, server::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(server::serve(listener, Arc::new(router)));
     url
@@ -221,7 +221,7 @@ async fn refuses_a_foreign_host_and_an_oversized_body_with_nodes_envelope() {
     let text = foreign.text().await.unwrap();
     assert_eq!(
         text,
-        r#"{"type":"error","error":{"type":"permission_error","message":"this router answers on 127.0.0.1 only"}}"#
+        r#"{"type":"error","error":{"type":"permission_error","message":"this router answers to its loopback address, an IP address or this machine's own name"}}"#
     );
     let big = client
         .post(format!("{router}/v1/messages"))

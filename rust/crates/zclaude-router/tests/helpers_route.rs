@@ -137,7 +137,7 @@ async fn router(claude: &str, glm: &str, local: &str) -> String {
         }],
         ..Snapshot::default()
     };
-    let listener = server::bind(0).await.unwrap();
+    let listener = server::bind(0, server::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(server::serve(listener, Arc::new(router)));
     url
