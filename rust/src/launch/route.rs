@@ -23,7 +23,7 @@ use serde_json::Value;
 
 use crate::launch::conflicts;
 use crate::launch::envs::Vars;
-use crate::launch::pairs::Pairs;
+use crate::model::pairs::Pairs;
 
 /// The header a session carries the router's admission token in.
 const TOKEN_HEADER: &str = "x-zclaude-token";

@@ -9,7 +9,7 @@
 use crate::model::paths::Home;
 use crate::model::store;
 
-use crate::launch::pairs::Pairs;
+use crate::model::pairs::Pairs;
 
 /// The table's format version, checked by the shims; a shim of another version takes the slow path.
 pub const TABLE_VERSION: u32 = 1;

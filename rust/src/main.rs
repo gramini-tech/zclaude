@@ -430,7 +430,7 @@ fn serve(rest: &[&str]) -> Result<()> {
 
 async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     let settings = zclaude::model::settings::read(&home);
-    let listen = server::Listen::from_setting(settings.get("ZCLAUDE_LISTEN").map(String::as_str));
+    let listen = server::Listen::from_setting(settings.get("ZCLAUDE_LISTEN"));
     let listener = match server::bind(port, listen).await {
         Ok(listener) => listener,
         Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
@@ -462,7 +462,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             std::time::Duration::from_millis(table.upstream_timeout_ms as u64);
     }
     router.home = Some(home.root().to_owned());
-    router.names = own_names(settings.get("ZCLAUDE_LISTEN_NAMES").map(String::as_str));
+    router.names = own_names(settings.get("ZCLAUDE_LISTEN_NAMES"));
     if listen == server::Listen::All {
         tracing::info!(names = ?router.names, "listening on every interface; other machines need the router token");
     }

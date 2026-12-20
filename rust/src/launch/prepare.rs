@@ -13,7 +13,7 @@ use crate::model::paths::Home;
 use crate::model::registry::{Binding, Registry};
 
 use crate::launch::envs::{Vars, env_of};
-use crate::launch::pairs::Pairs;
+use crate::model::pairs::Pairs;
 
 pub use crate::accounts::create::Prepared;
 pub use crate::model::registry::Provider;

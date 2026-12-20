@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use crate::model::env::Env;
 
 use crate::launch::layered::Models;
-use crate::launch::pairs::Pairs;
+use crate::model::pairs::Pairs;
 
 /// A process environment as a plain map.
 pub type Vars = BTreeMap<String, String>;

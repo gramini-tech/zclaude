@@ -3,40 +3,107 @@
 //! behaviour, never a project's `.zclaude/env` (a cloned repository must not
 //! be able to switch checks off).
 
-use std::collections::BTreeMap;
-
+use crate::model::pairs::Pairs;
 use crate::model::paths::Home;
 
 /// The permission modes, in the order a switch cycles through them (Node's `PERMISSION_MODES`).
 pub const PERMISSION_MODES: [&str; 4] = ["claude", "auto", "edits", "bypass"];
 
-/// The file's `KEY=value` lines (quotes and an `export ` prefix removed, comments skipped).
+/// `~/.zclaude/settings` as Node reads it: dotenv lines, the same parser as every
+/// other settings file (a file that cannot be read is empty here; the launcher's
+/// layered read reports why).
 #[must_use]
-pub fn read(home: &Home) -> BTreeMap<String, String> {
+pub fn read(home: &Home) -> Pairs {
     let text = std::fs::read_to_string(home.root().join("settings")).unwrap_or_default();
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(|line| line.strip_prefix("export ").unwrap_or(line).split_once('='))
-        .map(|(key, value)| {
-            let value = value.trim();
-            let unquoted = value
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-                .unwrap_or_else(|| value.split(" #").next().unwrap_or(value).trim());
-            (key.trim().to_owned(), unquoted.to_owned())
-        })
-        .collect()
+    parse_dotenv(&text, "settings").0
+}
+
+fn valid_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// A quoted value, or `None` when the quote never closes or text follows it
+/// (Node's `parseQuoted`); inside double quotes a backslash escapes.
+fn parse_quoted(rest: &[char], quote: char) -> Option<String> {
+    let mut out = String::new();
+    let mut i = 1;
+    while let Some(&ch) = rest.get(i) {
+        if quote == '"'
+            && ch == '\\'
+            && let Some(&next) = rest.get(i + 1)
+        {
+            out.push(if next == 'n' { '\n' } else { next });
+            i += 2;
+            continue;
+        }
+        if ch == quote {
+            let tail: String = rest.get(i + 1..).unwrap_or_default().iter().collect();
+            let tail = tail.trim();
+            return (tail.is_empty() || tail.starts_with('#')).then_some(out);
+        }
+        out.push(ch);
+        i += 1;
+    }
+    None
+}
+
+fn strip_inline_comment(value: &str) -> &str {
+    let cut = value
+        .char_indices()
+        .zip(value.chars().skip(1))
+        .find(|((_, c), next)| c.is_whitespace() && *next == '#')
+        .map(|((at, _), _)| at);
+    cut.map_or(value, |at| value.get(..at).unwrap_or(value))
+        .trim()
+}
+
+/// Dotenv text as values and warnings; never fails (Node's `parseDotenv`).
+#[must_use]
+pub fn parse_dotenv(text: &str, file: &str) -> (Pairs, Vec<String>) {
+    let mut values = Pairs::default();
+    let mut warnings = Vec::new();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for (index, raw) in text.split('\n').enumerate() {
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let number = index + 1;
+        let body = line.strip_prefix("export ").map_or(line, str::trim);
+        let Some((key, rest)) = body.split_once('=') else {
+            let shown: String = line.chars().take(40).collect();
+            warnings.push(format!(
+                "{file}:{number}: expected KEY=value, ignoring \"{shown}\""
+            ));
+            continue;
+        };
+        let (key, rest) = (key.trim(), rest.trim());
+        if !valid_key(key) {
+            warnings.push(format!("{file}:{number}: invalid variable name \"{key}\""));
+            continue;
+        }
+        let chars: Vec<char> = rest.chars().collect();
+        match chars.first() {
+            Some(&quote @ ('"' | '\'')) => match parse_quoted(&chars, quote) {
+                Some(value) => values.set(key, value),
+                None => warnings.push(format!("{file}:{number}: unterminated quote for {key}")),
+            },
+            _ => values.set(key, strip_inline_comment(rest)),
+        }
+    }
+    (values, warnings)
 }
 
 /// The permission mode new sessions start in (`claude` when unset or unknown).
 #[must_use]
 pub fn permission_mode(home: &Home) -> &'static str {
-    let set = read(home)
-        .get("ZCLAUDE_PERMISSION_MODE")
-        .cloned()
-        .unwrap_or_default();
+    let settings = read(home);
+    let set = settings.get("ZCLAUDE_PERMISSION_MODE").unwrap_or_default();
     PERMISSION_MODES
         .iter()
         .copied()
@@ -144,8 +211,8 @@ mod tests {
         assert_eq!(permission_mode(&home), "claude");
         std::fs::write(dir.path().join("settings"), "# managed by zclaude\nZCLAUDE_MODEL=\"glm-5.4\"\nexport ZCLAUDE_PERMISSION_MODE=edits # note\nODD='x y'\n").unwrap();
         let values = read(&home);
-        assert_eq!(values["ZCLAUDE_MODEL"], "glm-5.4");
-        assert_eq!(values["ODD"], "x y");
+        assert_eq!(values.get("ZCLAUDE_MODEL"), Some("glm-5.4"));
+        assert_eq!(values.get("ODD"), Some("x y"));
         assert_eq!(permission_mode(&home), "edits");
         std::fs::write(
             dir.path().join("settings"),

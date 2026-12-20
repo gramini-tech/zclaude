@@ -22,7 +22,6 @@ use crate::launch::envs::{
 };
 use crate::launch::layered::{self, Layered, ModelFlags};
 use crate::launch::modes::with_permission_mode;
-use crate::launch::pairs::Pairs;
 use crate::launch::prepare::{Prepared, prepare_launch};
 use crate::launch::profiles::{
     Choice, ChoiceKind, find_profile, last_profile, list_profiles, take_profile_argument,
@@ -32,6 +31,7 @@ use crate::launch::prompt;
 use crate::launch::route::{Routing, maybe_route};
 use crate::launch::run::{RunOptions, SessionSeed, run_claude};
 use crate::launch::{auto, relay::Wanted};
+use crate::model::pairs::Pairs;
 
 /// Everything a launch reads about the world it starts in.
 pub struct Ctx<'a> {
