@@ -381,7 +381,7 @@ impl Registry {
     #[must_use]
     pub fn sorted(&self) -> Vec<&Profile> {
         let mut profiles: Vec<&Profile> = self.profiles.iter().collect();
-        profiles.sort_by(|a, b| locale_compare(&a.name, &b.name));
+        profiles.sort_by(|a, b| crate::model::collate::locale_compare(&a.name, &b.name));
         profiles
     }
 
@@ -530,52 +530,6 @@ pub enum PutError {
     Invalid(String),
 }
 
-/// Node's `String.prototype.localeCompare` for the names a profile may have:
-/// punctuation first (in the collation's own order), then digits, then letters
-/// case-insensitively, the lowercase spelling ahead of the uppercase one.
-#[must_use]
-pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    /// The collation's order of the characters a name may hold before letters.
-    const PUNCT: [char; 32] = [
-        '_', '-', ',', ';', ':', '!', '?', '.', '\'', '"', '(', ')', '[', ']', '{', '}', '@', '*',
-        '/', '\\', '&', '#', '%', '`', '^', '+', '<', '=', '>', '|', '~', '$',
-    ];
-    /// `(class, value)`: whitespace, punctuation in the collation's order, digits, letters (lowercased).
-    fn weight(c: char) -> (u8, u32) {
-        if c.is_whitespace() {
-            return (0, 0);
-        }
-        if let Some(position) = PUNCT.iter().position(|p| *p == c) {
-            return (1, u32::try_from(position).unwrap_or(u32::MAX));
-        }
-        if let Some(digit) = c.to_digit(10) {
-            return (2, digit);
-        }
-        (3, u32::from(c.to_lowercase().next().unwrap_or(c)))
-    }
-    for (a, b) in a.chars().zip(b.chars()) {
-        let (ca, wa) = weight(a);
-        let (cb, wb) = weight(b);
-        let order = ca.cmp(&cb).then(wa.cmp(&wb));
-        if order != Ordering::Equal {
-            return order;
-        }
-    }
-    let by_length = a.chars().count().cmp(&b.chars().count());
-    if by_length != Ordering::Equal {
-        return by_length;
-    }
-    // Same word, different case: the lowercase spelling comes first.
-    for (a, b) in a.chars().zip(b.chars()) {
-        let order = a.is_uppercase().cmp(&b.is_uppercase());
-        if order != Ordering::Equal {
-            return order;
-        }
-    }
-    Ordering::Equal
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,7 +666,7 @@ mod tests {
     fn lists_names_as_locale_compare_does() {
         // What Node's ["a-b", "a.b", "a_b", "B", "a", "10", "9"].sort((a, b) => a.localeCompare(b)) prints.
         let mut names = ["a-b", "a.b", "a_b", "B", "a", "10", "9"];
-        names.sort_by(|a, b| locale_compare(a, b));
+        names.sort_by(|a, b| crate::model::collate::locale_compare(a, b));
         assert_eq!(names, ["10", "9", "a", "a_b", "a-b", "a.b", "B"]);
     }
 

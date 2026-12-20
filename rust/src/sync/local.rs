@@ -21,7 +21,7 @@ use crate::model::registry::{Kind, Profile, Provider, Registry};
 use crate::model::store::{self, Read};
 use serde_json::{Map, Value, json};
 
-use crate::sync::collate::locale_compare;
+use crate::model::collate::locale_compare;
 
 /// The profile fields that describe it on any machine; `dir` and credential service names are this machine's.
 const PORTABLE: [&str; 8] = [

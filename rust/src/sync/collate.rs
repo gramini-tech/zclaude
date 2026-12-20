@@ -5,47 +5,14 @@
 //! letters; `a` before `A`). A different order would hash every stored value
 //! differently from the Node machines and push all of them again.
 //!
-//! The collation here is the CLDR root order for ASCII, taken from Node's own
-//! output (rust/goldens/sync-writers.mjs lists the order it was checked
-//! against). A character outside ASCII sorts after every ASCII one by code
-//! point, which Node does not promise: the keys that reach this hash are field
-//! names and profile names, which are ASCII.
+//! The collation is `model::collate`'s, checked here against Node's own output
+//! (rust/goldens/sync-writers.mjs).
 
-use std::cmp::Ordering;
-
+use crate::model::collate::locale_compare;
 use crate::model::js::array_index;
 use base64::Engine as _;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-
-/// ASCII from least to greatest at the first level: whitespace, punctuation,
-/// symbols, digits, then letters (case is the third level). Controls are
-/// ignorable and absent.
-const PRIMARY_ORDER: &str =
-    "\t\n\u{b}\u{c}\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
-
-fn primary(c: char) -> Option<u32> {
-    if c.is_ascii() {
-        let lower = c.to_ascii_lowercase();
-        return PRIMARY_ORDER
-            .find(lower)
-            .and_then(|at| u32::try_from(at).ok());
-    }
-    Some(1000 + u32::from(c))
-}
-
-/// `a.localeCompare(b, "en")`.
-#[must_use]
-pub fn locale_compare(a: &str, b: &str) -> Ordering {
-    let keys = |s: &str| -> Vec<(u32, bool)> {
-        s.chars()
-            .filter_map(|c| primary(c).map(|p| (p, c.is_ascii_uppercase())))
-            .collect()
-    };
-    let (ka, kb) = (keys(a), keys(b));
-    let first = ka.iter().map(|k| k.0).cmp(kb.iter().map(|k| k.0));
-    first.then_with(|| ka.iter().map(|k| k.1).cmp(kb.iter().map(|k| k.1)))
-}
 
 /// The value as `canonical` in engine.js builds it: keys sorted, `undefined` as null.
 fn canonical(value: &Value) -> Value {

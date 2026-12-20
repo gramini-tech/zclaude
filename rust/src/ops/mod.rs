@@ -7,7 +7,6 @@ mod choice;
 mod commands;
 mod live;
 mod mode;
-mod order;
 mod shims;
 mod switch;
 mod table;

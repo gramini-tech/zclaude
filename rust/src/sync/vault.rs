@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 
-use crate::sync::collate::locale_compare;
+use crate::model::collate::locale_compare;
 use crate::sync::crypto::{DeviceKey, Key, create_keyring, decode_key, keyring_opens};
 use crate::sync::devices::{
     JoinRequest, Me, Pace, WaitEnd, request_join, wait_for_grant, withdraw,

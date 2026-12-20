@@ -1,5 +1,7 @@
 use super::*;
+use crate::model::collate::locale_compare;
 use crate::sync::testkit::golden_json;
+use std::cmp::Ordering;
 
 #[test]
 fn orders_every_printable_ascii_character_as_node_does() {

@@ -4,6 +4,7 @@
 pub mod active;
 pub mod api;
 pub mod cli;
+pub mod collate;
 pub mod credentials;
 pub mod env;
 pub mod js;

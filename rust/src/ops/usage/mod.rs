@@ -17,8 +17,8 @@ use crate::router::attempt::Logins;
 use crate::router::machine::Machine;
 use serde_json::{Map, Value};
 
+use crate::model::collate::locale_compare;
 use crate::ops::choice::{base_dir, now_ms};
-use crate::ops::order::locale_compare;
 use lookup::{Record, Source, Sources};
 
 pub use fetch::Endpoints;

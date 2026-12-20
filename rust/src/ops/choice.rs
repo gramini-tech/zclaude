@@ -11,7 +11,7 @@ use crate::model::registry::{CLASS_ORDER, Kind, Registry};
 use crate::model::usage::iso_from_ms;
 use serde_json::{Value, json};
 
-use crate::ops::order::locale_compare;
+use crate::model::collate::locale_compare;
 use crate::ops::shims;
 
 /// The folder the daemon was started in: only a base for a relative path, which clients never send.
