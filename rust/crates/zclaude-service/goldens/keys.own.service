@@ -1,0 +1,10 @@
+[Unit]
+Description=zclaude keys: sync's Keychain secrets for commands in an SSH session
+
+[Service]
+ExecStart=/Users/u/.zclaude/bin/zclaude sync keys
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

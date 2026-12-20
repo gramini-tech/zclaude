@@ -1,0 +1,98 @@
+{
+  "claude": {
+    "state": "unauthorized",
+    "fiveHour": null,
+    "weekly": null,
+    "scoped": [],
+    "credits": null,
+    "fetchedAt": 0,
+    "detail": null,
+    "account": "slot:claude"
+  },
+  "chinese": {
+    "state": "unauthorized",
+    "fiveHour": null,
+    "weekly": null,
+    "scoped": [],
+    "credits": null,
+    "fetchedAt": 0,
+    "detail": null,
+    "account": "zai:chinese"
+  },
+  "other": {
+    "state": "unauthorized",
+    "fiveHour": null,
+    "weekly": null,
+    "scoped": [],
+    "credits": null,
+    "fetchedAt": 0,
+    "detail": null,
+    "account": "a-2/o-2"
+  },
+  "twin": {
+    "state": "ok",
+    "fiveHour": {
+      "pct": 91,
+      "resetsAt": 1797778517171
+    },
+    "weekly": {
+      "pct": 64,
+      "resetsAt": 1798046717171
+    },
+    "scoped": [
+      {
+        "name": "Opus",
+        "pct": 3.5,
+        "resetsAt": null,
+        "severity": "warning"
+      }
+    ],
+    "credits": {
+      "enabled": true,
+      "currency": "USD",
+      "limit": 50,
+      "used": 12.5,
+      "remaining": 37.5,
+      "pct": 25,
+      "spendLimitReached": false,
+      "reason": null,
+      "userDisabled": false
+    },
+    "fetchedAt": 1797773117171,
+    "detail": null,
+    "account": "a-1/o-1"
+  },
+  "work": {
+    "state": "ok",
+    "fiveHour": {
+      "pct": 91,
+      "resetsAt": 1797778517171
+    },
+    "weekly": {
+      "pct": 64,
+      "resetsAt": 1798046717171
+    },
+    "scoped": [
+      {
+        "name": "Opus",
+        "pct": 3.5,
+        "resetsAt": null,
+        "severity": "warning"
+      }
+    ],
+    "credits": {
+      "enabled": true,
+      "currency": "USD",
+      "limit": 50,
+      "used": 12.5,
+      "remaining": 37.5,
+      "pct": 25,
+      "spendLimitReached": false,
+      "reason": null,
+      "userDisabled": false
+    },
+    "fetchedAt": 1797773117171,
+    "detail": null,
+    "account": "a-1/o-1"
+  }
+}

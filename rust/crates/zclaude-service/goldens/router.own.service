@@ -1,0 +1,10 @@
+[Unit]
+Description=zclaude router: one router for every Claude Code session on this machine
+
+[Service]
+ExecStart=/Users/u/.zclaude/bin/zclaude router serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

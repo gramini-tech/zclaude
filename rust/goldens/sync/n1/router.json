@@ -1,0 +1,44 @@
+{
+  "_readme": [
+    "zclaude router — which account or provider answers each class of model.",
+    "",
+    "The default: the main agent (opus, fable) goes to Anthropic with your session's own login, passed",
+    "through untouched. Sonnet- and haiku-class work, which is what subagents and helpers ask for, goes to",
+    "the alternates first: your own model servers (vLLM; `zclaude account add <name> --provider vllm`), then each",
+    "Z.ai profile's GLM model (latest for sonnet, latest:fast for haiku); and back to your own login when",
+    "none of them can take the request (too large, needs tools they lack, or unreachable).",
+    "",
+    "targets: somewhere a request can go, named once and referenced by the routes below. Kinds: session",
+    "(your session's own login), anthropic (a profile's login, read by zclaude; `profile: auto` is the",
+    "account with most room), zai (a Z.ai profile, with a model selector) and alternates (every local",
+    "model server that maps the class, then every Z.ai profile).",
+    "",
+    "routes: one ordered list of targets per class; the first that can take a request wins.",
+    "",
+    "anthropic: sticky (default) or balanced. Sticky keeps each session on its own account. Balanced spreads",
+    "the session targets across all your Anthropic accounts by the room each has left, which means zclaude",
+    "reads and injects their logins.",
+    "",
+    "hold: what to do when nothing in the chain can take the request. The ceiling is capped in code at",
+    "240s, inside Claude Code's own 300s stream watchdog."
+  ],
+  "version": 2,
+  "burst": {
+    "9": "nine",
+    "10": "ten",
+    "maxWaitMs": 5000,
+    "maxAttempts": 4,
+    "Zed": 1,
+    "alpha": 2,
+    "_x": 3
+  },
+  "Mixed": {
+    "b": 1,
+    "B": 2,
+    "a": 3,
+    "A": 4,
+    "a-b": 5,
+    "a_b": 6,
+    "a1": 7
+  }
+}

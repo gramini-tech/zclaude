@@ -1,0 +1,21 @@
+{
+  "lastRun": "2026-12-20T09:00:00.000Z",
+  "results": {
+    "work": {
+      "state": "renewed",
+      "at": "2026-12-20T09:00:00.000Z"
+    },
+    "play": {
+      "state": "quarantined",
+      "at": "2026-12-20T09:00:00.000Z"
+    }
+  },
+  "quarantined": {
+    "play": {
+      "fingerprint": "454349e422f05297",
+      "at": "2026-12-19T09:00:00.000Z",
+      "detail": "invalid_grant"
+    }
+  },
+  "rotates": true
+}

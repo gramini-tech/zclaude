@@ -210,10 +210,11 @@ fn render(message: &Value) -> Option<(bool, String)> {
 #[must_use]
 pub fn transcript(messages: &[Value]) -> String {
     let entries: Vec<(bool, String)> = messages.iter().filter_map(render).collect();
-    let Some(first_user) = entries.iter().position(|(user, _)| *user) else {
+    let Some((first_user, (_, asked))) = entries.iter().enumerate().find(|(_, (user, _))| *user)
+    else {
         return String::new();
     };
-    let first = clip(&entries[first_user].1, TRANSCRIPT_BUDGET / 2);
+    let first = clip(asked, TRANSCRIPT_BUDGET / 2);
     let mut left = TRANSCRIPT_BUDGET.saturating_sub(first.chars().count());
     let mut recent = Vec::new();
     for (_, entry) in entries.iter().skip(first_user + 1).rev() {

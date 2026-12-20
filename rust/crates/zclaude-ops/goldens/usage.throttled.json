@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "accounts": {
+    "a-1/o-1": {
+      "state": "throttled",
+      "fiveHour": null,
+      "weekly": null,
+      "scoped": [],
+      "credits": null,
+      "fetchedAt": 0,
+      "detail": null,
+      "retryAfterMs": 90000,
+      "backoffUntil": 1797757290000
+    }
+  },
+  "backoffUntil": 0,
+  "buckets": {
+    "anthropic": {
+      "tokens": 7,
+      "at": 1797757200000
+    }
+  },
+  "claims": {
+    "a-1/o-1": {
+      "until": 0,
+      "at": 1797757200000
+    }
+  }
+}

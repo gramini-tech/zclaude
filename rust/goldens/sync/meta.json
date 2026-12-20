@@ -1,0 +1,86 @@
+{
+  "fixedNow": 1797757200000,
+  "passphrase": "correct horse battery staple",
+  "vaultKey": "aE1+fcNoV0H60BSYPA5eiYwgE0yKkaW6WT3TvQnrqHk=",
+  "n1": {
+    "home": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n1/.zclaude",
+    "userHome": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n1",
+    "machine": "8930abfb-e711-4de2-b871-8b41aefc066b",
+    "label": "MacBook-Pro.local",
+    "round": {
+      "applied": [],
+      "pushed": [
+        "profile/glm",
+        "profile/ml",
+        "profile/work",
+        "secret/glm",
+        "router",
+        "active",
+        "pin/~/proj"
+      ],
+      "conflicts": [],
+      "machines": [
+        "MacBook-Pro.local"
+      ],
+      "pending": []
+    }
+  },
+  "n2": {
+    "home": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n2/.zclaude",
+    "userHome": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n2",
+    "machine": "ae0d6753-0227-4da6-a158-4e2521c9f36a",
+    "label": "MacBook-Pro.local",
+    "round": {
+      "applied": [
+        "glm added (from MacBook-Pro.local)",
+        "ml added (from MacBook-Pro.local)",
+        "work added (from MacBook-Pro.local)",
+        "glm's Z.ai key stored (from MacBook-Pro.local)",
+        "router table updated (from MacBook-Pro.local)",
+        "new sessions start on work (from MacBook-Pro.local)",
+        "~/proj pinned to glm (from MacBook-Pro.local)"
+      ],
+      "pushed": [],
+      "conflicts": [],
+      "machines": [
+        "MacBook-Pro.local",
+        "MacBook-Pro.local"
+      ],
+      "pending": []
+    }
+  },
+  "joiner": {
+    "machine": "11111111-2222-4333-8444-555555555555",
+    "label": "b-laptop",
+    "device": {
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEABp8LGlnNYqOIcsQCtnjZ+MVqgm80z4jcPL4wHTYPRnc=\n-----END PUBLIC KEY-----\n",
+      "privateKey": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VuBCIEIAiP0VIEWoHsJIaFGPp2j3prpt6ZZA4V+SiYDFW2yjpB\n-----END PRIVATE KEY-----\n"
+    },
+    "requestId": "262b50c6-b7fb-4ba1-ab5d-29ccaf37cd77",
+    "approved": "granted"
+  },
+  "login": {
+    "machine": "11111111-2222-4333-8444-555555555555",
+    "profile": "work",
+    "accessToken": "test-access-not-real",
+    "accountUuid": "a-1"
+  },
+  "registryWork": {
+    "name": "work",
+    "provider": "anthropic",
+    "dir": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n1/.zclaude/profiles/work/home",
+    "share": {
+      "config": true,
+      "history": false
+    },
+    "createdAt": "2026-12-20T09:00:00.000Z",
+    "label": "Work",
+    "account": {
+      "accountUuid": "a-1",
+      "organizationUuid": "o-1",
+      "email": "me@example.com",
+      "organization": "Example Inc",
+      "boundAt": "2026-12-01T00:00:00.000Z"
+    }
+  }
+}

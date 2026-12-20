@@ -362,7 +362,10 @@ impl Control {
                     .app
                     .as_ref()
                     .map_or_else(|| json!({}), |app| app.overview());
-                overview["router"] = (context.state)()["router"].take();
+                if let Some(fields) = overview.as_object_mut() {
+                    let router = (context.state)().get("router").cloned();
+                    fields.insert("router".to_owned(), router.unwrap_or_default());
+                }
                 send(StatusCode::OK, &overview)
             }
             ("GET", "/api/log") => {

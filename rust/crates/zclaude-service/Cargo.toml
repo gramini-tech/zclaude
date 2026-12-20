@@ -9,9 +9,16 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "blocking"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
 tracing = "0.1.45"
 zclaude-core = { version = "0.1.0", path = "../zclaude-core" }
+zclaude-router = { version = "0.1.0", path = "../zclaude-router" }
+
+[target."cfg(unix)".dependencies]
+nix = { version = "0.32.0", features = ["user"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -20,7 +20,6 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json", "r
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "signal", "net"] }
 tracing = "0.1.45"
-tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 zclaude-core = { version = "0.1.0", path = "../zclaude-core" }
 zclaude-router = { version = "0.1.0", path = "../zclaude-router" }
 zclaude-accounts = { version = "0.1.0", path = "../zclaude-accounts" }

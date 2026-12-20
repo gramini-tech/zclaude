@@ -1,0 +1,79 @@
+//! Filesystem pieces the profile writers share: private directories (0700), the
+//! mode a file had, and a plain-object test.
+
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use serde_json::Value;
+
+/// Create a directory and every missing parent, private to the user.
+pub fn mkdir_private(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
+/// The mode a file has, or `fallback` when it does not exist.
+#[must_use]
+pub fn mode_or(path: &Path, fallback: u32) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            return meta.permissions().mode() & 0o777;
+        }
+    }
+    fallback
+}
+
+/// Whether `path` exists (the link itself, not what it points at).
+#[must_use]
+pub fn exists(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+/// A JSON object that is not an array and not null.
+#[must_use]
+pub fn is_plain_object(value: &Value) -> bool {
+    value.is_object()
+}
+
+/// Write a file through the atomic writer with the mode it had, else `fallback`.
+pub fn write_atomic(path: &Path, text: &str, fallback: u32) -> io::Result<()> {
+    zclaude_core::store::write_text_atomic(path, text, mode_or(path, fallback))
+}
+
+/// `JSON.stringify(value, null, 2)` with the newline every settings file ends in.
+#[must_use]
+pub fn serialise(value: &Value) -> String {
+    let mut text = serde_json::to_string_pretty(value).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+/// Parsed JSON, `None` for a missing file, `Some(Err(()))` for one that does not parse.
+#[must_use]
+pub fn read_json(path: &Path) -> Option<Result<Value, ()>> {
+    let text = fs::read_to_string(path).ok()?;
+    Some(serde_json::from_str(&text).map_err(|_| ()))
+}
+
+/// Give a file a mode (no-op off Unix).
+pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
+        Ok(())
+    }
+}

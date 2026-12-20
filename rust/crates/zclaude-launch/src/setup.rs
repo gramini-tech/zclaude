@@ -1,0 +1,212 @@
+//! `zclaude setup shims [--remove]` and the shims' API (command-groups.js
+//! `installShimsCommand`, `removeShimsCommand`). Installing and removing run
+//! in the CLI process, so they work while the daemon is down; the same work is
+//! served on `setup/shims` for the console and the editor extension, with the
+//! reply bodies Node's `zclaude api shims` printed.
+
+use serde_json::{Value, json};
+use zclaude_core::api::{ApiError, Call, Ctx, Reply};
+use zclaude_core::cli::{self, CliError, Outcome, Parsed};
+use zclaude_core::env::Env;
+use zclaude_core::paths::Home;
+
+use crate::editors::{EditorResult, Outcome as Editor};
+use crate::envs::{Vars, process_vars};
+use crate::profiles::write_state;
+use crate::shims::{self, Installed, Removed};
+
+fn editors_json(editors: &[EditorResult]) -> Value {
+    editors
+        .iter()
+        .map(|e| json!({ "label": e.label, "path": e.path.to_string_lossy(), "outcome": e.outcome.name() }))
+        .collect()
+}
+
+fn paths_json(paths: &[std::path::PathBuf]) -> Value {
+    paths
+        .iter()
+        .map(|p| Value::from(p.to_string_lossy()))
+        .collect()
+}
+
+fn installed_json(done: &Installed) -> Value {
+    json!({
+        "dir": done.dir.to_string_lossy(),
+        "wrapper": done.wrapper.to_string_lossy(),
+        "rc": paths_json(&done.rc),
+        "editors": editors_json(&done.editors),
+    })
+}
+
+fn removed_json(done: &Removed) -> Value {
+    json!({ "rc": paths_json(&done.rc), "editors": editors_json(&done.editors) })
+}
+
+fn status_json(home: &Home, vars: &Vars) -> Value {
+    let status = shims::shim_status(home, vars);
+    json!({
+        "installed": status.installed,
+        "dir": status.dir.to_string_lossy(),
+        "wrapper": status.wrapper.map(|w| Value::from(w.to_string_lossy())),
+        "onPath": status.on_path,
+    })
+}
+
+fn program() -> Result<std::path::PathBuf, ApiError> {
+    std::env::current_exe()
+        .map_err(|e| ApiError::internal(format!("cannot tell which zclaude to hand over to: {e}")))
+}
+
+/// Shims are on by default and every install puts them back; removing them by
+/// hand is recorded as this machine's choice, which only `setup shims` undoes.
+fn declined(home: &Home, declined: bool) {
+    if let Err(error) = write_state(home, "shimsDeclined", declined.into()) {
+        tracing::warn!(%error, "shimsDeclined not recorded");
+    }
+}
+
+fn install(home: &Home, vars: &Vars) -> Result<Installed, ApiError> {
+    let done = shims::install_shims(home, vars, &program()?)?;
+    declined(home, false);
+    Ok(done)
+}
+
+fn remove(home: &Home, vars: &Vars) -> Result<Removed, ApiError> {
+    let done = shims::uninstall_shims(home, vars)?;
+    declined(home, true);
+    Ok(done)
+}
+
+/// `GET setup/shims`, `POST setup/shims`, `DELETE setup/shims`.
+#[must_use]
+pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
+    if call.segments() != ["setup", "shims"] {
+        return None;
+    }
+    let vars = process_vars();
+    let reply = match call.method.as_str() {
+        "GET" => Ok(status_json(ctx.home, &vars)),
+        "POST" => install(ctx.home, &vars).map(|done| installed_json(&done)),
+        "DELETE" => remove(ctx.home, &vars).map(|done| removed_json(&done)),
+        other => Err(ApiError::invalid(format!(
+            "{other} is not a call on setup/shims"
+        ))),
+    };
+    if reply.is_ok() && call.writes() {
+        (ctx.emit)(json!({ "kind": "shims" }));
+    }
+    Some(reply)
+}
+
+/// What happened to each editor's wrapper setting.
+fn report_editors(editors: &[EditorResult]) {
+    for editor in editors {
+        let label = editor.label;
+        match editor.outcome {
+            Editor::Set => cli::info(&format!(
+                "  {label}: new Claude Code sessions follow it now, no reload needed."
+            )),
+            Editor::Removed => cli::info(&format!(
+                "  {label}: Claude Code's process wrapper setting removed."
+            )),
+            Editor::Foreign => cli::warn(&format!(
+                "  {label}: claudeCode.claudeProcessWrapper is set to something else, so it was left alone."
+            )),
+            Editor::Unchanged => {}
+        }
+    }
+}
+
+/// `zclaude setup shims [--remove] [--json]`.
+pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
+    let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
+    let vars = process_vars();
+    if parsed.arg(1).is_some() {
+        return Err(CliError::usage("`zclaude setup` takes one part at a time."));
+    }
+    if parsed.flag("remove") {
+        let done = remove(&home, &vars).map_err(CliError::from)?;
+        if parsed.flag("json") {
+            cli::print_json(&removed_json(&done));
+            return Ok(cli::exit::OK);
+        }
+        cli::success("Shims removed; plain `claude` is Claude Code's own again in new terminals.");
+        cli::info("  Updates leave them out from now on; `zclaude setup shims` puts them back.");
+        for path in &done.rc {
+            cli::info(&format!("  Took the PATH line out of {}.", path.display()));
+        }
+        report_editors(&done.editors);
+        return Ok(cli::exit::OK);
+    }
+    let done = install(&home, &vars).map_err(CliError::from)?;
+    if parsed.flag("json") {
+        cli::print_json(&installed_json(&done));
+        return Ok(cli::exit::OK);
+    }
+    cli::success(&format!("Shims written to {}.", done.dir.display()));
+    for path in &done.rc {
+        cli::info(&format!(
+            "  {} puts them first on PATH; open a new terminal to pick it up.",
+            path.display()
+        ));
+    }
+    if done.rc.is_empty() {
+        cli::warn(&format!(
+            "No ~/.zshrc or ~/.bashrc was found. Put {} first on PATH yourself for plain `claude`.",
+            done.dir.display()
+        ));
+    }
+    report_editors(&done.editors);
+    Ok(cli::exit::OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reply_bodies_have_nodes_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join(".zclaude"));
+        let vars: Vars = [("HOME".to_owned(), dir.path().to_string_lossy().into_owned())]
+            .into_iter()
+            .collect();
+        let keys = |v: &Value| {
+            v.as_object()
+                .map(|m| m.keys().cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            keys(&status_json(&home, &vars)),
+            ["installed", "dir", "wrapper", "onPath"]
+        );
+        let done = shims::install_shims(&home, &vars, std::path::Path::new("/z/zclaude")).unwrap();
+        assert_eq!(
+            keys(&installed_json(&done)),
+            ["dir", "wrapper", "rc", "editors"]
+        );
+        assert_eq!(
+            status_json(&home, &vars).get("installed"),
+            Some(&Value::Bool(true))
+        );
+        let gone = shims::uninstall_shims(&home, &vars).unwrap();
+        assert_eq!(keys(&removed_json(&gone)), ["rc", "editors"]);
+        assert_eq!(status_json(&home, &vars).get("wrapper"), Some(&Value::Null));
+    }
+
+    #[test]
+    fn other_paths_and_other_verbs_are_not_this_areas() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let emit = |_: Value| {};
+        let env = Env::default();
+        let ctx = Ctx {
+            home: &home,
+            env: &env,
+            emit: &emit,
+        };
+        assert!(api(&ctx, &Call::new("GET", "profiles", Value::Null)).is_none());
+        let reply = api(&ctx, &Call::new("PUT", "setup/shims", Value::Null)).unwrap();
+        assert!(reply.is_err());
+    }
+}

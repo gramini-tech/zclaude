@@ -7,3 +7,6 @@ install.sh
 tmp/
 # Byte-exact files written by the Node version, which the Rust crates are tested against.
 rust/crates/*/tests/goldens/
+rust/crates/*/goldens/
+rust/goldens/*/
+rust/goldens/**/*.json

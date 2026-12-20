@@ -1,0 +1,87 @@
+{
+  "machine": "ae0d6753-0227-4da6-a158-4e2521c9f36a",
+  "label": "MacBook-Pro.local",
+  "email": null,
+  "session": null,
+  "fsm": {
+    "state": "off",
+    "failures": 0,
+    "retryAt": null,
+    "rejected": 0
+  },
+  "pageToken": null,
+  "clock": [
+    1797757200000,
+    6,
+    "ae0d6753-0227-4da6-a158-4e2521c9f36a"
+  ],
+  "applied": {
+    "profile/glm": {
+      "h": [
+        1797757200000,
+        0,
+        "8930abfb-e711-4de2-b871-8b41aefc066b"
+      ],
+      "hash": "nyovRsAzS607ycmpLW-4XEpUmZRyB6WcIJBfLSslSng"
+    },
+    "profile/ml": {
+      "h": [
+        1797757200000,
+        1,
+        "8930abfb-e711-4de2-b871-8b41aefc066b"
+      ],
+      "hash": "pDbglhH5sxmJE-3ttXy9gcTdwaZxVctKhEfEQZjU87s"
+    },
+    "profile/work": {
+      "h": [
+        1797757200000,
+        2,
+        "8930abfb-e711-4de2-b871-8b41aefc066b"
+      ],
+      "hash": "qjVepd_z5iGf39xBxKH9q2Msw20HoVWe-jCcamQ8AqU"
+    },
+    "secret/glm": {
+      "h": [
+        1797757200000,
+        3,
+        "8930abfb-e711-4de2-b871-8b41aefc066b"
+      ],
+      "hash": "tFuLktJPfoZRvg8BUKuE0UbxkYq2w8NyjBaMiGAQ9W4"
+    },
+    "router": {
+      "h": [
+        1797757200000,
+        4,
+        "8930abfb-e711-4de2-b871-8b41aefc066b"
+      ],
+      "hash": "_uLAMt0bRj0mvJIt1l0zIKKgdpuAkXi2TfAzWJo1JU4"
+    },
+    "active": {
+      "h": [
+        1797757200000,
+        5,
+        "8930abfb-e711-4de2-b871-8b41aefc066b"
+      ],
+      "hash": "3T6JVdOl_-t6fT2yLwbilPcfV_G3F-muCsdlZuGjF9o"
+    },
+    "pin/~/proj": {
+      "h": [
+        1797757200000,
+        6,
+        "8930abfb-e711-4de2-b871-8b41aefc066b"
+      ],
+      "hash": "hsAN_M-9xjjXYg9RunpC3qQVHG-wQrF2PxLW4eYyHYE"
+    }
+  },
+  "lastSync": "2026-12-20T09:00:01.000Z",
+  "lastError": null,
+  "fingerprint": null,
+  "pending": [],
+  "devices": [
+    {
+      "machine": "8930abfb-e711-4de2-b871-8b41aefc066b",
+      "label": "MacBook-Pro.local",
+      "at": 1797757200000
+    }
+  ]
+}

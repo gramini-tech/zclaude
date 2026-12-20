@@ -9,7 +9,11 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+getrandom = "0.4.4"
+nix = { version = "0.32.0", features = ["signal", "fs"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
+signal-hook = "0.3.18"
 tracing = "0.1.45"
 zclaude-core = { version = "0.1.0", path = "../zclaude-core" }
 

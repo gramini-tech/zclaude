@@ -87,12 +87,16 @@ fn adapt_for_endpoint(body: &mut Map<String, Value>) {
         if message.get("role").and_then(Value::as_str) == Some("user") && !pending.is_empty() {
             let mut joined = content;
             joined.append(&mut pending);
-            kept["content"] = Value::Array(joined);
+            if let Some(fields) = kept.as_object_mut() {
+                fields.insert("content".to_owned(), Value::Array(joined));
+            }
             messages.push(kept);
             continue;
         }
         if !content.is_empty() {
-            kept["content"] = Value::Array(content);
+            if let Some(fields) = kept.as_object_mut() {
+                fields.insert("content".to_owned(), Value::Array(content));
+            }
             messages.push(kept);
         }
     }

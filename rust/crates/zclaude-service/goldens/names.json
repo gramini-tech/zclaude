@@ -1,0 +1,19 @@
+{
+  "scratchScope": "9da23ec5",
+  "ownScope": "",
+  "routerLabelScratch": "com.zclaude.router.9da23ec5",
+  "routerLabelOwn": "com.zclaude.router",
+  "syncLabelScratch": "com.zclaude.sync.9da23ec5",
+  "keysUnitScratch": "zclaude-keys-9da23ec5.service",
+  "renewTimerScratch": "zclaude-renew-9da23ec5.timer",
+  "renewLabelScratch": "com.zclaude.renew.9da23ec5",
+  "renewTimerPaths": {
+    "dir": "/Users/u/.config/systemd/user",
+    "service": "/Users/u/.config/systemd/user/zclaude-renew-9da23ec5.service",
+    "timer": "/Users/u/.config/systemd/user/zclaude-renew-9da23ec5.timer"
+  },
+  "syncAgentPath": "/Users/u/Library/LaunchAgents/com.zclaude.sync.9da23ec5.plist",
+  "syncUnitPath": "/Users/u/.config/systemd/user/zclaude-sync-9da23ec5.service",
+  "renewAgentPath": "/Users/u/Library/LaunchAgents/com.zclaude.renew.9da23ec5.plist",
+  "otherScope": "627258e9"
+}

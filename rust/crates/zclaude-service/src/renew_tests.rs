@@ -1,0 +1,436 @@
+//! The renewal against a fake token endpoint and an in-memory Keychain: the
+//! one-refresher rules, the quarantine, the fan-out and every refusal. No real
+//! login is read and no real refresh is made.
+
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+use zclaude_core::env::Env;
+use zclaude_core::sessions::SessionRecord;
+
+use crate::keychain::fake::Memory;
+use crate::lineage::Machine;
+use crate::renew::{self, Options, Step};
+use crate::renew_state::RenewState;
+use crate::testkit::{Fake, Scratch, answer, closed_port_url, login};
+
+const NOW: f64 = 1_000_000_000_000.0;
+const DEFAULT_SERVICE: &str = "Claude Code-credentials";
+
+fn rotated() -> Value {
+    json!({"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 3600, "scope": "user:inference user:profile"})
+}
+
+struct Setup {
+    scratch: Scratch,
+    keychain: Memory,
+    env: Env,
+}
+
+impl Setup {
+    fn new(profiles: &[&str]) -> Self {
+        let scratch = Scratch::new(profiles);
+        let home = scratch.dir.path().join("userhome");
+        std::fs::create_dir_all(&home).unwrap();
+        let env = Env::from_pairs([("HOME", home.to_str().unwrap()), ("USER", "tester")]);
+        Self {
+            scratch,
+            keychain: Memory::default(),
+            env,
+        }
+    }
+
+    fn store(&self, profile: &str, text: &str) {
+        self.keychain
+            .items
+            .borrow_mut()
+            .insert(self.scratch.service(profile), text.to_owned());
+    }
+
+    fn held(&self, profile: &str) -> Value {
+        serde_json::from_str(&self.keychain.items.borrow()[&self.scratch.service(profile)]).unwrap()
+    }
+
+    fn run(&self, url: &str, force: bool, ps: Option<&str>) -> Result<renew::Report, String> {
+        let ps = |_: &[&str]| ps.map(str::to_owned);
+        let machine = Machine {
+            home: &self.scratch.home,
+            env: &self.env,
+            keychain: &self.keychain,
+            ps: &ps,
+            token_url: url,
+            cwd: PathBuf::from("/"),
+        };
+        renew::run(
+            &machine,
+            &Options {
+                force,
+                horizon_ms: renew::HORIZON_MS,
+                now_ms: NOW,
+                after_renew: &|_| {},
+            },
+        )
+    }
+
+    fn state(&self) -> RenewState {
+        RenewState::read(&self.scratch.home)
+    }
+}
+
+fn expiring() -> u64 {
+    1_000_000_000_000 + 60_000
+}
+
+#[test]
+fn a_login_about_to_expire_is_refreshed_and_written_back_whole() {
+    let setup = Setup::new(&["work"]);
+    setup.store("work", &login("old-access", "old-refresh", expiring()));
+    let fake = Fake::start(vec![answer(200, rotated())]);
+    let report = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(
+        report.entries[0].step,
+        Step::Renewed {
+            rotated: true,
+            written: vec!["work".into()]
+        }
+    );
+    assert_eq!(fake.body(0)["grant_type"], "refresh_token");
+    assert_eq!(fake.body(0)["refresh_token"], "old-refresh");
+    assert_eq!(fake.body(0)["client_id"], crate::lineage::OAUTH_CLIENT_ID);
+    let held = setup.held("work");
+    let oauth = &held["claudeAiOauth"];
+    assert_eq!(oauth["accessToken"], "new-access");
+    assert_eq!(oauth["refreshToken"], "new-refresh");
+    assert_eq!(
+        oauth["expiresAt"], 1_000_003_600_000_u64,
+        "now + expires_in, as an integer"
+    );
+    assert_eq!(oauth["scopes"], json!(["user:inference", "user:profile"]));
+    assert_eq!(
+        oauth["subscriptionType"], "max",
+        "what the refresh does not touch is kept"
+    );
+    assert_eq!(held["other"], json!({"kept": true}));
+    let text = setup.keychain.items.borrow()[&setup.scratch.service("work")].clone();
+    let keys: Vec<&str> = ["accessToken", "refreshToken", "expiresAt", "scopes"].to_vec();
+    let positions: Vec<usize> = keys.iter().map(|k| text.find(k).unwrap()).collect();
+    assert!(
+        positions.windows(2).all(|w| w[0] < w[1]),
+        "key order is the original's: {text}"
+    );
+    let state = setup.state();
+    assert_eq!(state.rotates, Some(true));
+    assert_eq!(state.last_run.as_deref(), Some("2001-09-09T01:46:40.000Z"));
+    assert_eq!(state.results["work"]["state"], "renewed");
+    assert_eq!(
+        *setup.keychain.writes.borrow(),
+        [setup.scratch.service("work")],
+        "only the profile's own item"
+    );
+}
+
+#[test]
+fn a_fresh_login_is_left_alone_unless_forced() {
+    let setup = Setup::new(&["work"]);
+    setup.store("work", &login("a", "r", 1_000_000_000_000 + 3 * 3_600_000));
+    let fake = Fake::start(vec![answer(200, rotated())]);
+    let report = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(report.entries[0].step.state(), "fresh");
+    assert_eq!(report.entries[0].step.describe(), "still fresh for 3.0h");
+    assert_eq!(fake.calls(), 0, "no call when nothing is about to expire");
+    let forced = setup.run(&fake.url, true, Some("")).unwrap();
+    assert_eq!(forced.entries[0].step.state(), "renewed");
+    assert_eq!(fake.calls(), 1);
+}
+
+#[test]
+fn a_profile_with_a_live_session_is_never_refreshed() {
+    let setup = Setup::new(&["work", "play"]);
+    setup.store("work", &login("a", "rw", expiring()));
+    setup.store("play", &login("b", "rp", expiring()));
+    for (id, profile, routed) in [("s1", "work", false), ("s2", "play", true)] {
+        SessionRecord {
+            id: id.into(),
+            host: "h".into(),
+            started_at_ms: 1,
+            profile: profile.into(),
+            account: None,
+            account_key: None,
+            config_dir: String::new(),
+            cwd: String::new(),
+            routed,
+            pid: std::process::id(),
+            start_token: None,
+        }
+        .write(&setup.scratch.home)
+        .unwrap();
+    }
+    let fake = Fake::start(vec![answer(200, rotated())]);
+    let report = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(
+        report.entries[0].step.state(),
+        "in-use",
+        "work has an unrouted session: Claude Code refreshes it"
+    );
+    assert!(
+        report.entries[0]
+            .step
+            .describe()
+            .contains("\"work\" has a session running")
+    );
+    assert_eq!(
+        report.entries[1].step.state(),
+        "renewed",
+        "a routed session never reads the login, so play may be renewed"
+    );
+    assert_eq!(fake.calls(), 1);
+    assert_eq!(setup.held("work")["claudeAiOauth"]["refreshToken"], "rw");
+}
+
+#[test]
+fn an_unknown_session_list_reads_as_busy() {
+    let setup = Setup::new(&["work"]);
+    setup.store("work", &login("a", "r", expiring()));
+    let fake = Fake::start(vec![answer(200, rotated())]);
+    let report = setup.run(&fake.url, false, None).unwrap();
+    assert_eq!(report.entries[0].step.state(), "in-use");
+    assert!(
+        report.entries[0]
+            .step
+            .describe()
+            .contains("could not be established")
+    );
+    assert_eq!(fake.calls(), 0);
+}
+
+#[test]
+fn a_login_shared_with_the_default_login_is_never_refreshed_or_written() {
+    let setup = Setup::new(&["work"]);
+    let shared = login("a", "shared-refresh", expiring());
+    setup.store("work", &shared);
+    setup
+        .keychain
+        .items
+        .borrow_mut()
+        .insert(DEFAULT_SERVICE.into(), shared);
+    let fake = Fake::start(vec![answer(200, rotated())]);
+    let report = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(report.entries[0].step.state(), "in-use");
+    assert!(
+        report.entries[0]
+            .step
+            .describe()
+            .contains("default Claude Code login")
+    );
+    assert_eq!(fake.calls(), 0);
+    assert_eq!(setup.keychain.writes.borrow().len(), 0);
+}
+
+#[test]
+fn a_dead_lineage_is_quarantined_once_and_not_retried_until_a_new_sign_in() {
+    let setup = Setup::new(&["work", "play"]);
+    setup.store("work", &login("a", "dead-refresh", expiring()));
+    setup.store("play", &login("b", "other", expiring()));
+    let fake = Fake::start(vec![
+        answer(400, json!({"error": "invalid_grant"})),
+        answer(200, rotated()),
+    ]);
+    let first = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(
+        first.entries.len(),
+        1,
+        "the first dead lineage ends the run"
+    );
+    assert_eq!(
+        first.entries[0].step,
+        Step::Dead(Some("invalid_grant".into()))
+    );
+    assert!(
+        first
+            .stopped
+            .as_deref()
+            .unwrap()
+            .contains("\"work\" needs signing in again")
+    );
+    let quarantined = setup.state().quarantined["work"].clone();
+    assert_eq!(
+        quarantined["fingerprint"],
+        crate::renew_state::fingerprint("dead-refresh").unwrap()
+    );
+    assert_eq!(quarantined["detail"], "invalid_grant");
+    assert_eq!(fake.calls(), 1);
+    let again = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(again.entries[0].step.state(), "quarantined");
+    assert_eq!(
+        again.entries[1].step.state(),
+        "renewed",
+        "the run goes on to the next profile"
+    );
+    assert_eq!(fake.calls(), 2, "the dead one was not asked again");
+    // Signing in again changes the token, which clears the quarantine by itself.
+    setup.store("work", &login("a2", "fresh-signin", expiring()));
+    let third = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(third.entries[0].step.state(), "renewed");
+    assert!(setup.state().quarantined.get("work").is_none());
+}
+
+#[test]
+fn an_ambiguous_refusal_or_a_dead_network_never_quarantines() {
+    let setup = Setup::new(&["work"]);
+    setup.store("work", &login("a", "r", expiring()));
+    let busy = Fake::start(vec![answer(500, json!({"error": "overloaded"}))]);
+    let report = setup.run(&busy.url, false, Some("")).unwrap();
+    assert_eq!(
+        report.entries[0].step,
+        Step::Unreachable(Some("overloaded".into()))
+    );
+    let denied = Fake::start(vec![answer(400, json!({"error": "invalid_request"}))]);
+    assert_eq!(
+        setup.run(&denied.url, false, Some("")).unwrap().entries[0]
+            .step
+            .state(),
+        "unreachable"
+    );
+    let down = setup.run(&closed_port_url(), false, Some("")).unwrap();
+    assert_eq!(down.entries[0].step.state(), "unreachable");
+    assert_eq!(setup.state().quarantined.len(), 0);
+    assert_eq!(
+        setup.held("work")["claudeAiOauth"]["refreshToken"],
+        "r",
+        "nothing was written"
+    );
+    let no_token = Fake::start(vec![answer(200, json!({"expires_in": 5}))]);
+    assert_eq!(
+        setup.run(&no_token.url, false, Some("")).unwrap().entries[0]
+            .step
+            .state(),
+        "unreachable"
+    );
+}
+
+#[test]
+fn a_store_that_cannot_take_the_new_token_is_named_and_stops_the_run() {
+    let mut setup = Setup::new(&["work", "play"]);
+    setup.keychain.refuse_writes_to = Some(setup.scratch.service("work"));
+    setup.store("work", &login("a", "r", expiring()));
+    setup.store("play", &login("b", "r2", expiring()));
+    let fake = Fake::start(vec![answer(200, rotated())]);
+    let report = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(report.entries.len(), 1);
+    assert_eq!(report.entries[0].step.state(), "not-stored");
+    assert!(
+        report
+            .stopped
+            .as_deref()
+            .unwrap()
+            .contains("could not be stored for work")
+    );
+    setup.keychain.refuse_writes_to = None;
+}
+
+#[test]
+fn a_keychain_that_will_not_answer_stops_the_run_and_is_not_read_as_signed_out() {
+    let mut setup = Setup::new(&["work", "play"]);
+    setup.keychain.shut_out = true;
+    let fake = Fake::start(vec![answer(200, rotated())]);
+    let report = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(report.entries.len(), 1);
+    assert_eq!(report.entries[0].step.state(), "keychain-unreadable");
+    assert!(report.stopped.is_some());
+    assert_eq!(fake.calls(), 0);
+    setup.keychain.shut_out = false;
+}
+
+#[test]
+fn a_profile_with_no_login_is_skipped_and_the_plaintext_copy_follows_only_where_it_exists() {
+    let setup = Setup::new(&["work", "bare"]);
+    setup.store("work", &login("a", "r", expiring()));
+    let file = PathBuf::from(format!("{}/.credentials.json", setup.scratch.dir("work")));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, format!("{}\n", login("a", "r", expiring()))).unwrap();
+    let fake = Fake::start(vec![answer(200, rotated())]);
+    let report = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(report.entries[0].step.state(), "renewed");
+    assert_eq!(report.entries[1].step, Step::NoLogin);
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        on_disk["claudeAiOauth"]["refreshToken"], "new-refresh",
+        "the file copy that existed is written too"
+    );
+    let bare = PathBuf::from(format!("{}/.credentials.json", setup.scratch.dir("bare")));
+    assert!(!bare.exists(), "no file is created where there was none");
+}
+
+#[test]
+fn two_profiles_on_one_account_are_refreshed_once() {
+    let setup = Setup::new(&["work", "twin"]);
+    let same = login("a", "same-refresh", expiring());
+    setup.store("work", &same);
+    setup.store("twin", &same);
+    let fake = Fake::start(vec![answer(200, rotated())]);
+    let report = setup.run(&fake.url, false, Some("")).unwrap();
+    assert_eq!(
+        report.entries[0].step,
+        Step::Renewed {
+            rotated: true,
+            written: vec!["work".into(), "twin".into()]
+        }
+    );
+    assert_eq!(report.entries[1].step, Step::Shared);
+    assert_eq!(
+        fake.calls(),
+        1,
+        "the second would have spent a token that was already the current one"
+    );
+}
+
+#[test]
+fn a_busy_credentials_lock_fails_the_run_without_touching_anything() {
+    let setup = Setup::new(&["work"]);
+    setup.store("work", &login("a", "r", expiring()));
+    let _held = zclaude_core::lock::Lock::acquire(
+        &setup.scratch.home.credentials_lock(),
+        zclaude_core::lock::Policy::CREDENTIALS,
+    )
+    .unwrap();
+    let fake = Fake::start(vec![answer(200, rotated())]);
+    // The run's own wait is the policy's nine seconds; a stale-free live lock is waited for, never stolen.
+    let started = std::time::Instant::now();
+    let error = setup.run(&fake.url, false, Some("")).unwrap_err();
+    assert!(error.contains("held by another process"), "{error}");
+    assert!(started.elapsed() >= std::time::Duration::from_secs(8));
+    assert_eq!(fake.calls(), 0);
+    assert!(
+        setup.state().last_run.is_none(),
+        "a run that did not happen leaves no record"
+    );
+}
+
+#[test]
+fn the_report_says_what_json_callers_read() {
+    let report = renew::Report {
+        entries: vec![
+            renew::Entry {
+                profile: "work".into(),
+                step: Step::Renewed {
+                    rotated: false,
+                    written: vec!["work".into()],
+                },
+            },
+            renew::Entry {
+                profile: "play".into(),
+                step: Step::Dead(None),
+            },
+        ],
+        stopped: Some("x".into()),
+        rotates: Some(false),
+    };
+    let value = report.to_value();
+    assert_eq!(value["results"][0]["state"], "renewed");
+    assert_eq!(value["results"][1]["detail"], Value::Null);
+    assert_eq!(value["stopped"], "x");
+    assert_eq!(
+        report.entries[1].step.describe(),
+        "the refresh token was rejected (invalid_grant)"
+    );
+}

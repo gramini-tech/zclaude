@@ -1,0 +1,54 @@
+//! What can stop a sync operation. Each variant carries the sentence a person reads.
+
+use crate::crypto::CryptoError;
+use crate::keychain::KeychainError;
+use crate::secrets::SecretError;
+use crate::state::StateError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SyncError {
+    /// Google no longer lets zclaude in (revoked, password change, six months unused).
+    #[error(
+        "Google no longer accepts zclaude's sign-in ({0}). Run `zclaude sync on` to sign in again."
+    )]
+    SignedOut(String),
+    /// The vault was made again under another key and this machine still holds the old one.
+    #[error(
+        "The vault in Drive was made again, and this machine's key does not open it. Run `zclaude sync off`, then `zclaude sync on` to join the new one."
+    )]
+    WrongVaultKey,
+    #[error("{0}")]
+    Drive(String),
+    #[error("{0}")]
+    Local(String),
+    #[error("Cancelled.")]
+    Cancelled,
+    #[error("Sync is off on this machine.")]
+    Off,
+    #[error("another sync is running; try again in a moment")]
+    Busy,
+    #[error("{}", .0.message)]
+    Api(#[from] zclaude_core::api::ApiError),
+    #[error(transparent)]
+    Crypto(#[from] CryptoError),
+    #[error(transparent)]
+    Secret(#[from] SecretError),
+    #[error(transparent)]
+    Keychain(#[from] KeychainError),
+    #[error(transparent)]
+    State(#[from] StateError),
+}
+
+impl SyncError {
+    #[must_use]
+    pub fn local(message: impl Into<String>) -> Self {
+        Self::Local(message.into())
+    }
+
+    #[must_use]
+    pub const fn is_signed_out(&self) -> bool {
+        matches!(self, Self::SignedOut(_))
+    }
+}
+
+pub type Result<T> = std::result::Result<T, SyncError>;

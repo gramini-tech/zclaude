@@ -194,7 +194,7 @@ pub fn claude_credential_service(canonical_dir: Option<&str>) -> String {
         None => BASE.to_owned(),
         Some(dir) => {
             let digest = Sha256::digest(dir.as_bytes());
-            format!("{BASE}-{}", hex(&digest[..4]))
+            format!("{BASE}-{}", hex(digest.get(..4).unwrap_or_default()))
         }
     }
 }

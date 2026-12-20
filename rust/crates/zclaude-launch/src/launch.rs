@@ -1,0 +1,662 @@
+//! `zclaude [profile] [claude args...]` (cli.js `cmdLaunch`, `launchProfile`,
+//! `launchAnthropic`, `launchZai`): choose the profile, build its environment,
+//! route it through the daemon when routing is on, apply the permission mode,
+//! start Claude Code and wait. `exec` (the shims' entry) comes through
+//! [`launch_profile`] too: one launch path.
+
+use std::path::{Path, PathBuf};
+
+use zclaude_core::cli::{self, CliError, Outcome, Parsed, exit};
+use zclaude_core::env::Env;
+use zclaude_core::paths::Home;
+use zclaude_core::registry::CLASS_ORDER;
+use zclaude_core::router_state::hostname;
+use zclaude_core::sessions::{read_sessions, running};
+use zclaude_core::settings::permission_mode;
+
+use crate::account_check::check_account;
+use crate::claude_bin::require_claude;
+use crate::conflicts::{self, Found};
+use crate::envs::{
+    Vars, ZaiSession, build_plain_env, build_profile_env, build_zai_env, overriding_auth_vars,
+    process_vars, zai_anthropic_base,
+};
+use crate::identity::{self, default_login_dir};
+use crate::layered::{self, Layered, ModelFlags};
+use crate::modes::with_permission_mode;
+use crate::pairs::Pairs;
+use crate::prepare::{Prepared, prepare_launch};
+use crate::profiles::{
+    Choice, ChoiceKind, find_profile, last_profile, list_profiles, take_profile_argument,
+    write_state,
+};
+use crate::prompt;
+use crate::route::{Routing, maybe_route};
+use crate::run::{RunOptions, SessionSeed, run_claude};
+use crate::zai_key::{KeyError, load_zai_key};
+use crate::{auto, relay::Wanted};
+
+/// Everything a launch reads about the world it starts in.
+pub struct Ctx<'a> {
+    pub home: &'a Home,
+    pub vars: &'a Vars,
+    pub env: &'a Env,
+    pub cwd: &'a Path,
+    pub interactive: bool,
+}
+
+/// Whether the router is decided here or by the caller.
+pub enum RoutingPlan {
+    Decide,
+    /// The caller decided; `None` is a decision that this session goes unrouted.
+    Given(Option<Routing>),
+}
+
+pub struct Request<'a> {
+    pub bin: PathBuf,
+    pub profile: &'a Choice,
+    pub claude_input: Vec<String>,
+    pub models: ModelFlags,
+    pub layered: &'a Layered,
+    /// The shims' mode: nobody is at a prompt, so a settings conflict is said and the session still starts.
+    pub lenient: bool,
+    pub forward_signals: bool,
+    pub relay: Option<Wanted>,
+}
+
+const PROFILE_SOURCES: [(&str, &str); 3] = [
+    ("env", "ZCLAUDE_PROFILE in this shell"),
+    ("project", "the project's .zclaude/env"),
+    ("user", "your ~/.zclaude/settings"),
+];
+
+fn flags_of(parsed: &Parsed) -> ModelFlags {
+    let take = |name: &str| parsed.value(name).map(str::to_owned);
+    ModelFlags {
+        primary: take("model"),
+        subagent: take("subagentModel"),
+        fast: take("fastModel"),
+    }
+}
+
+fn ctx_error(error: impl std::fmt::Display) -> CliError {
+    CliError::internal(error.to_string())
+}
+
+/// `zclaude [profile] [claude args...]`.
+pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
+    let vars = process_vars();
+    let home = Home::from_env(env).map_err(ctx_error)?;
+    let cwd = std::env::current_dir()?;
+    let interactive = cli::interactive();
+    let bin = require_claude(&vars, &home)?;
+    let layered = layered::load(&cwd, &home);
+    for file in [&layered.project, &layered.user] {
+        for warning in &file.warnings {
+            cli::warn(warning);
+        }
+    }
+    let (choices, registry_warnings) = list_profiles(&home, &vars);
+    for warning in &registry_warnings {
+        cli::warn(warning);
+    }
+    // `zclaude work` is `zclaude --account work`; anything that is not a profile
+    // name is left alone and reaches claude as before.
+    let (named, claude_input) = match parsed.value("profile") {
+        Some(_) => (None, parsed.passthrough.clone()),
+        None => take_profile_argument(&parsed.passthrough, &choices),
+    };
+    let ctx = Ctx {
+        home: &home,
+        vars: &vars,
+        env,
+        cwd: &cwd,
+        interactive,
+    };
+    let wanted = named.as_deref().or_else(|| parsed.value("profile"));
+    let profile = select_profile(&ctx, wanted, &layered, &choices)?;
+    let request = Request {
+        bin,
+        profile: &profile,
+        claude_input,
+        models: flags_of(parsed),
+        layered: &layered,
+        lenient: false,
+        forward_signals: false,
+        relay: None,
+    };
+    launch_profile(&ctx, request, RoutingPlan::Decide, || {})
+}
+
+/// The profile this launch is for: named, configured, or asked for.
+fn select_profile(
+    ctx: &Ctx<'_>,
+    wanted: Option<&str>,
+    layered: &Layered,
+    choices: &[Choice],
+) -> Result<Choice, CliError> {
+    let configured = layered::profile_default(ctx.env, layered);
+    let mut via = if wanted.is_some() {
+        "flag"
+    } else {
+        configured.as_ref().map_or("menu", |(s, _)| *s)
+    };
+    let mut id = wanted
+        .map(str::to_owned)
+        .or_else(|| configured.map(|(_, v)| v));
+    // A profile named by a config file may simply not exist on this machine:
+    // .zclaude/env is committed and a teammate has their own profiles. That is a
+    // reason to ask rather than to fail; a wrong --account is still an error.
+    if let Some(name) = &id
+        && via != "flag"
+        && find_profile(choices, name).is_none()
+    {
+        let source = PROFILE_SOURCES
+            .iter()
+            .find(|(k, _)| *k == via)
+            .map_or("Your configuration", |(_, text)| *text);
+        cli::warn(&format!(
+            "{source} names the profile \"{name}\", which does not exist here."
+        ));
+        id = None;
+        via = "menu";
+    }
+    let id = match id {
+        Some(id) => id,
+        None => ask_which(ctx, choices)?,
+    };
+    tracing::info!(%id, via, "profile selected");
+    let Some(found) = find_profile(choices, &id) else {
+        let available: Vec<&str> = choices.iter().map(|c| c.id.as_str()).collect();
+        return Err(CliError::usage(format!("Unknown profile \"{id}\"."))
+            .with_hint(format!("Available: {}", available.join(", "))));
+    };
+    if let ChoiceKind::Local { equivalent } = &found.kind {
+        return Err(not_primary(&found.id, equivalent));
+    }
+    if matches!(found.kind, ChoiceKind::Auto) {
+        return Ok(resolve_auto(ctx.home, ctx.interactive, choices));
+    }
+    Ok(found.clone())
+}
+
+/// The question for a launch with no profile named and none configured.
+fn ask_which(ctx: &Ctx<'_>, choices: &[Choice]) -> Result<String, CliError> {
+    if !ctx.interactive {
+        return Err(
+            CliError::usage("No profile selected and no terminal to ask.")
+                .with_hint("Name one (`zclaude work`), pass --account, or set ZCLAUDE_PROFILE."),
+        );
+    }
+    // A local model server is not something to launch, so the menu offers only what a session can run on.
+    let rows: Vec<&Choice> = choices.iter().filter(|c| c.launchable()).collect();
+    let busy = if ctx.env.flag("ZCLAUDE_NO_SESSIONS") {
+        std::collections::BTreeMap::default()
+    } else {
+        busy_by_profile(ctx, &rows)
+    };
+    let picked = prompt::choose_profile(&rows, last_profile(ctx.home).as_deref(), &busy)
+        .ok_or_else(|| CliError::new(exit::INTERRUPTED, "No profile chosen."))?;
+    if let Err(error) = write_state(ctx.home, "lastProfile", picked.clone().into()) {
+        cli::debug(&format!("state not saved: {error}"));
+    }
+    Ok(picked)
+}
+
+/// Running sessions per row, counted by the account each row holds now
+/// rather than by the name a session was started under.
+fn busy_by_profile(ctx: &Ctx<'_>, rows: &[&Choice]) -> std::collections::BTreeMap<String, usize> {
+    let records = read_sessions(ctx.home);
+    let alive = running(&records);
+    let live: Vec<_> = records
+        .iter()
+        .zip(alive)
+        .filter(|(_, up)| *up)
+        .map(|(r, _)| r)
+        .collect();
+    rows.iter()
+        .filter_map(|row| {
+            let key = usage_key(row, ctx.vars)?;
+            let n = live
+                .iter()
+                .filter(|r| r.account_key.as_deref() == Some(key.as_str()))
+                .count();
+            Some((row.id.clone(), n))
+        })
+        .collect()
+}
+
+fn not_primary(name: &str, equivalent: &str) -> CliError {
+    let klass = if CLASS_ORDER.contains(&equivalent) {
+        equivalent
+    } else {
+        "sonnet"
+    };
+    let at = CLASS_ORDER.iter().position(|c| *c == klass).unwrap_or(0);
+    let answered: Vec<&str> = CLASS_ORDER.iter().take(at + 1).rev().copied().collect();
+    let phrase = match answered.as_slice() {
+        [only] => format!("{only}-class"),
+        [rest @ .., last] => format!(
+            "{} and {last}-class",
+            rest.iter()
+                .map(|c| format!("{c}-"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        [] => String::new(),
+    };
+    CliError::usage(format!("\"{name}\" is a local model server, so it cannot run a session."))
+        .with_hint(format!("It answers {phrase} work for your sessions through the router (`zclaude router on`); the main agent stays on Claude."))
+}
+
+/// Turn `auto` into a real profile, or the default login when none can be read.
+pub fn resolve_auto(home: &Home, interactive: bool, choices: &[Choice]) -> Choice {
+    let default_login = || {
+        choices
+            .iter()
+            .find(|c| matches!(c.kind, ChoiceKind::DefaultLogin))
+            .cloned()
+    };
+    let picked = auto::pick(home);
+    let real = picked
+        .as_ref()
+        .ok()
+        .and_then(|(target, _)| find_profile(choices, target))
+        .filter(|c| c.launchable());
+    match (real, picked) {
+        (Some(choice), Ok((_, reason))) => {
+            if interactive {
+                cli::info(&format!("Auto chose {}: {reason}.", choice.id));
+            }
+            choice.clone()
+        }
+        (_, outcome) => {
+            let why = outcome.map_or_else(
+                |e| e,
+                |(target, _)| format!("{target} is not a profile here"),
+            );
+            cli::warn(&format!(
+                "Auto could not choose a profile ({why}), so this runs on your default login."
+            ));
+            default_login().unwrap_or_else(|| Choice {
+                id: "claude".into(),
+                description: String::new(),
+                kind: ChoiceKind::DefaultLogin,
+            })
+        }
+    }
+}
+
+/// The key a profile's numbers and sessions are filed under (usage's `usageKeyOf`).
+#[must_use]
+pub fn usage_key(choice: &Choice, vars: &Vars) -> Option<String> {
+    let from_file =
+        |path: &Path| identity::identity_block(path).and_then(|b| identity::account_key(&b));
+    match &choice.kind {
+        ChoiceKind::Auto => None,
+        ChoiceKind::Local { .. } => Some(format!("local:{}", choice.id)),
+        ChoiceKind::DefaultLogin => Some(
+            from_file(&identity::default_config_file(vars))
+                .unwrap_or_else(|| "slot:claude".to_owned()),
+        ),
+        ChoiceKind::Login(record) if choice.is_zai() => Some(format!("zai:{}", record.name)),
+        ChoiceKind::Login(record) => Some(
+            from_file(&identity::config_file_in(&record.dir))
+                .unwrap_or_else(|| format!("slot:{}", record.name)),
+        ),
+    }
+}
+
+/// Start claude on a chosen profile. The one launch path: `zclaude <profile>`,
+/// the menu and the shims all end here.
+pub fn launch_profile(
+    ctx: &Ctx<'_>,
+    request: Request<'_>,
+    routing: RoutingPlan,
+    on_spawn: impl FnOnce(),
+) -> Outcome {
+    let profile = request.profile;
+    let routing = match routing {
+        RoutingPlan::Given(routing) => routing,
+        RoutingPlan::Decide if profile.is_zai() => None,
+        RoutingPlan::Decide => {
+            maybe_route(ctx.home, ctx.vars, ctx.cwd, ctx.interactive, &profile.id)
+        }
+    };
+    let prepared = match profile.login() {
+        Some(record) => {
+            check_account(record)?;
+            let prepared = prepare_launch(
+                record,
+                ctx.vars,
+                ctx.home,
+                routing.as_ref().map(|r| &r.inject),
+            )?;
+            report_preparation(&prepared, &record.name);
+            Some(prepared)
+        }
+        None => None,
+    };
+    let session = SessionSeed {
+        profile: profile.id.clone(),
+        account: Some(profile.description.clone()),
+        account_key: usage_key(profile, ctx.vars),
+        config_dir: prepared
+            .as_ref()
+            .map_or_else(|| default_login_dir(ctx.vars), |p| p.config_dir.clone()),
+        cwd: ctx.cwd.to_string_lossy().into_owned(),
+        routed: routing.is_some(),
+    };
+    let mode = permission_mode(ctx.home);
+    let plan = Plan {
+        session,
+        mode,
+        routing,
+        prepared,
+    };
+    if profile.is_zai() {
+        launch_zai(ctx, request, plan, on_spawn)
+    } else {
+        launch_anthropic(ctx, request, plan, on_spawn)
+    }
+}
+
+/// What the launch worked out before it knows which provider it is.
+struct Plan {
+    session: SessionSeed,
+    mode: &'static str,
+    routing: Option<Routing>,
+    prepared: Option<Prepared>,
+}
+
+/// Tell the user what a launch had to work around.
+fn report_preparation(prepared: &Prepared, name: &str) {
+    if prepared.recreated {
+        cli::warn(&format!(
+            "{name}: its directory was missing and has been recreated. Claude Code keys credentials by that path, so an earlier login for it may still apply; run `zclaude account login {name}` if it is signed out."
+        ));
+    }
+    if !prepared.occupied.is_empty() {
+        cli::warn(&format!(
+            "{name}: {} exist inside the profile as real files, so they are not shared.",
+            prepared.occupied.join(", ")
+        ));
+    }
+    if !prepared.adopted.is_empty() {
+        cli::info(&format!(
+            "{name}: now shares {}; what the profile had there was merged in.",
+            prepared.adopted.join(", ")
+        ));
+    }
+    for kept in &prepared.kept {
+        cli::warn(&format!(
+            "{name}: files that differ from the shared copy were kept at {kept}."
+        ));
+    }
+    if !prepared.detached.is_empty() {
+        cli::warn(&format!(
+            "{name}: {} stopped being shared. Run `zclaude account check`.",
+            prepared.detached.join(", ")
+        ));
+    }
+    if !prepared.folded.is_empty() {
+        cli::info(&format!(
+            "{name}: settings changed in this profile now apply everywhere ({}).",
+            prepared.folded.join(", ")
+        ));
+    }
+    if let Some(error) = &prepared.settings_error {
+        cli::warn(&format!("{name}: {error}"));
+    }
+}
+
+/// The Anthropic path: build the child environment, check it, and hand over.
+fn launch_anthropic(
+    ctx: &Ctx<'_>,
+    request: Request<'_>,
+    plan: Plan,
+    on_spawn: impl FnOnce(),
+) -> Outcome {
+    let Plan {
+        session,
+        mode,
+        routing,
+        prepared,
+    } = plan;
+    let mut chosen = prepared
+        .as_ref()
+        .map(|p| p.claude_args.clone())
+        .unwrap_or_default();
+    if let Some(model) = &request.models.primary {
+        chosen.extend(["--model".to_owned(), model.clone()]);
+    }
+    chosen.extend(request.claude_input.iter().cloned());
+    let args = with_permission_mode(chosen, &request.claude_input, mode);
+    let mut extra = layered::extra_env(request.layered);
+    if let Some(routing) = &routing {
+        merge(&mut extra, &routing.inject);
+    }
+    let child = match &prepared {
+        Some(p) => build_profile_env(ctx.vars, &p.config_dir, &extra),
+        None => build_plain_env(ctx.vars, &extra),
+    };
+    if prepared.is_some() {
+        let outranked: &[&str] = if routing.is_some() {
+            &Routing::OUTRANKED
+        } else {
+            &[]
+        };
+        resolve_settings_conflict(ctx, &child, request.lenient, outranked)?;
+    }
+    report_inherited_auth(&child, &request.profile.id, routing.as_ref());
+    warn_if_busy(ctx, &session);
+    let options = RunOptions {
+        session: Some(session),
+        forward_signals: request.forward_signals,
+        relay: request.relay,
+    };
+    run_claude(ctx.home, &request.bin, &args, &child, options, on_spawn)
+}
+
+fn merge(into: &mut Pairs, from: &Pairs) {
+    for (key, value) in from.iter() {
+        into.set(key, value);
+    }
+}
+
+/// Pick the models, and hand off to claude on the profile's Z.ai key.
+fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl FnOnce()) -> Outcome {
+    let Plan {
+        session,
+        mode,
+        prepared,
+        ..
+    } = plan;
+    let (Some(record), Some(prepared)) = (request.profile.login(), prepared) else {
+        return Err(CliError::internal("a Z.ai profile without a directory"));
+    };
+    let key = load_zai_key(record, ctx.env).map_err(|error| match error {
+        KeyError::Missing => CliError::new(
+            exit::AUTH,
+            format!("Profile \"{}\" has no Z.ai key stored.", record.name),
+        )
+        .with_hint(format!(
+            "Run `zclaude account login {}` first.",
+            record.name
+        )),
+        KeyError::Unreadable(why) => CliError::new(
+            exit::AUTH,
+            format!(
+                "The Z.ai key for \"{}\" could not be read: {why}",
+                record.name
+            ),
+        ),
+    })?;
+    let models = layered::resolve_models(&request.models, ctx.env, request.layered);
+    let extra = layered::extra_env(request.layered);
+    let base = zai_anthropic_base(ctx.env);
+    let child = build_zai_env(
+        ctx.vars,
+        &extra,
+        &ZaiSession {
+            api_key: &key,
+            anthropic_base: &base,
+            models: &models,
+            config_dir: Some(&prepared.config_dir),
+        },
+    );
+    resolve_settings_conflict(ctx, &child, request.lenient, &[])?;
+    cli::info(&format!(
+        "Launching claude on {} (subagents: {}, fast: {})",
+        models.primary, models.subagent, models.fast
+    ));
+    warn_if_busy(ctx, &session);
+    let chosen: Vec<String> = prepared
+        .claude_args
+        .iter()
+        .chain(&request.claude_input)
+        .cloned()
+        .collect();
+    let args = with_permission_mode(chosen, &request.claude_input, mode);
+    let options = RunOptions {
+        session: Some(session),
+        forward_signals: request.forward_signals,
+        relay: request.relay,
+    };
+    run_claude(ctx.home, &request.bin, &args, &child, options, on_spawn)
+}
+
+/// Ask what to do when a settings file would override this session. Claude
+/// Code applies its settings `env` block over the process environment, so a
+/// value there silently wins; that is a decision for the user, never a warning
+/// zclaude shrugs off, and zclaude never edits those files itself.
+fn resolve_settings_conflict(
+    ctx: &Ctx<'_>,
+    child: &Vars,
+    lenient: bool,
+    outranked: &[&str],
+) -> Result<(), CliError> {
+    let found = conflicts::settings_conflicts(child, ctx.cwd, outranked);
+    if found.is_empty() {
+        return Ok(());
+    }
+    let explanation = explain(&found);
+    tracing::warn!(
+        files = found.len(),
+        "settings env block overrides the session"
+    );
+    if ctx.env.flag("ZCLAUDE_ALLOW_SETTINGS_OVERRIDE") {
+        cli::warn(&format!(
+            "{explanation}\nContinuing because ZCLAUDE_ALLOW_SETTINGS_OVERRIDE is set."
+        ));
+        return Ok(());
+    }
+    if lenient {
+        // A session started through a shim has nobody at a prompt, and refusing
+        // would leave an editor with a panel that never starts. Said, then run.
+        cli::warn(&format!(
+            "{explanation}\nStarting anyway: this claude was started through the zclaude shim."
+        ));
+        return Ok(());
+    }
+    if found.iter().any(|f| f.tier == conflicts::Tier::Managed) {
+        cli::warn(
+            "Managed settings come from a machine-wide policy. No profile can opt out of them; ask whoever set the policy.",
+        );
+    }
+    if !ctx.interactive {
+        return Err(CliError::usage(format!("{explanation}\nThe session would not run the way zclaude configured it."))
+            .with_hint("Edit that env block, or set ZCLAUDE_ALLOW_SETTINGS_OVERRIDE=1 to launch anyway. zclaude never edits Claude Code's files."));
+    }
+    eprintln!("{explanation}");
+    if prompt::quit_or_continue("Claude Code will apply those settings values.") {
+        return Ok(());
+    }
+    let mut keys: Vec<&str> = found
+        .iter()
+        .flat_map(|f| f.conflicts.iter().map(|c| c.key))
+        .collect();
+    keys.dedup();
+    cli::info(&format!(
+        "Remove or adjust {} in {}, then run zclaude again.",
+        keys.join(", "),
+        files_of(&found)
+    ));
+    Err(CliError::new(
+        exit::INTERRUPTED,
+        "Stopped to let you edit the settings file.",
+    ))
+}
+
+fn files_of(found: &[Found]) -> String {
+    found
+        .iter()
+        .map(|f| format!("{} ({})", f.path.display(), f.tier.name()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn explain(found: &[Found]) -> String {
+    let verb = if found.len() == 1 {
+        "has an env block"
+    } else {
+        "have env blocks"
+    };
+    format!(
+        "{} {verb} that Claude Code applies over the environment zclaude sets:\n{}",
+        files_of(found),
+        conflicts::describe(found).join("\n")
+    )
+}
+
+/// An API key inherited from the shell replaces an account login. It is
+/// reported rather than stripped: someone may have set it deliberately.
+fn report_inherited_auth(child: &Vars, profile: &str, routing: Option<&Routing>) {
+    let ours: Vec<&str> = routing
+        .map(|r| r.inject.iter().map(|(k, _)| k).collect())
+        .unwrap_or_default();
+    let inherited: Vec<&str> = overriding_auth_vars(child)
+        .into_iter()
+        .filter(|k| !ours.contains(k))
+        .collect();
+    if inherited.is_empty() {
+        return;
+    }
+    cli::warn(&format!(
+        "{} is set in this shell, so claude will use it instead of the {profile} account login.",
+        inherited.join(", ")
+    ));
+    tracing::warn!(profile, keys = ?inherited, "inherited auth variables");
+}
+
+/// Say so when this account is already busy. Informative, never a gate: two
+/// sessions on one account is legitimate, and the reason to mention it is that
+/// the second one shares the first one's five-hour window.
+fn warn_if_busy(ctx: &Ctx<'_>, session: &SessionSeed) {
+    if !ctx.interactive || ctx.env.flag("ZCLAUDE_NO_SESSIONS") {
+        return;
+    }
+    let Some(key) = &session.account_key else {
+        return;
+    };
+    let records = read_sessions(ctx.home);
+    let alive = running(&records);
+    let mine = records
+        .iter()
+        .zip(alive)
+        .filter(|(r, up)| *up && r.host == hostname() && r.account_key.as_deref() == Some(key))
+        .count();
+    if mine == 0 {
+        return;
+    }
+    let plural = if mine == 1 { "" } else { "s" };
+    cli::info(&format!(
+        "\"{}\" already has {mine} session{plural} running.",
+        session.profile
+    ));
+    cli::info("  They share one account's limits. `zclaude sessions` shows what is where.");
+}
+
+#[cfg(test)]
+#[path = "launch_tests.rs"]
+mod launch_tests;

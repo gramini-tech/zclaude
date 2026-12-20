@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "accounts": {
+    "a-1/o-1": {
+      "state": "ok",
+      "fiveHour": {
+        "pct": 42.5,
+        "resetsAt": 1797768000123
+      },
+      "weekly": {
+        "pct": 7,
+        "resetsAt": 1798156800000
+      },
+      "scoped": [
+        {
+          "name": "Opus",
+          "pct": 3.5,
+          "resetsAt": null,
+          "severity": "warning"
+        }
+      ],
+      "credits": {
+        "enabled": true,
+        "currency": "USD",
+        "limit": 50,
+        "used": 12.5,
+        "remaining": 37.5,
+        "pct": 25,
+        "spendLimitReached": false,
+        "reason": null,
+        "userDisabled": false
+      },
+      "fetchedAt": 1797757200000,
+      "detail": null
+    }
+  },
+  "backoffUntil": 0,
+  "buckets": {
+    "anthropic": {
+      "tokens": 7,
+      "at": 1797757200000
+    }
+  },
+  "claims": {
+    "a-1/o-1": {
+      "until": 0,
+      "at": 1797757200000
+    }
+  }
+}

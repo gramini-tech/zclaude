@@ -1,0 +1,4 @@
+# mine
+ZCLAUDE_MODEL=glm-5.4
+ZCLAUDE_PERMISSION_MODE=auto
+OTHER="a b"

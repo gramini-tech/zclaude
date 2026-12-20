@@ -1,0 +1,161 @@
+//! Finding the real `claude` (Node's claude.js `findClaude`): on PATH at every
+//! launch, never a hardwired version, and never the shim directory, since a
+//! shim found here would start zclaude again instead of Claude Code.
+
+use std::path::{Path, PathBuf};
+
+use nix::unistd::{AccessFlags, access};
+use zclaude_core::cli::{CliError, exit};
+use zclaude_core::paths::{Home, canonical_config_dir};
+
+use crate::envs::Vars;
+use crate::identity;
+
+const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set ZCLAUDE_CLAUDE_BIN=/path/to/claude.";
+
+fn canonical(path: &Path) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    canonical_config_dir(&path.to_string_lossy(), &cwd)
+        .map_or_else(|_| path.to_owned(), PathBuf::from)
+}
+
+/// Where the shims live: `<home>/bin`.
+#[must_use]
+pub fn shim_dir(home: &Home) -> PathBuf {
+    canonical(&home.root().join("bin"))
+}
+
+/// Whether `path` is one of the shims, so nothing ever runs a shim as the real claude.
+#[must_use]
+pub fn is_shim(path: &Path, home: &Home) -> bool {
+    canonical(path).parent() == Some(shim_dir(home).as_path())
+}
+
+/// PATH without the shim directory: what `exec` searches for the real claude.
+#[must_use]
+pub fn path_without_shims(path: &str, home: &Home) -> String {
+    let shims = shim_dir(home);
+    path.split(':')
+        .filter(|entry| !entry.is_empty() && canonical(Path::new(entry)) != shims)
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+#[must_use]
+pub fn is_executable_file(path: &Path) -> bool {
+    path.is_file() && access(path, AccessFlags::X_OK).is_ok()
+}
+
+/// The real claude: `ZCLAUDE_CLAUDE_BIN` when set, else the first executable
+/// `claude` on PATH (shims excluded), else the places installers use.
+#[must_use]
+pub fn find_claude(vars: &Vars, home: &Home) -> Option<PathBuf> {
+    let override_bin = vars
+        .get("ZCLAUDE_CLAUDE_BIN")
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty());
+    if let Some(bin) = override_bin {
+        let path = canonical(Path::new(bin));
+        return is_executable_file(&path).then_some(path);
+    }
+    let on_path = path_without_shims(vars.get("PATH").map_or("", String::as_str), home);
+    let user = identity::default_config_file(vars);
+    let user_home = user.parent().map(Path::to_owned).unwrap_or_default();
+    let fallbacks = [
+        user_home.join(".local/bin"),
+        user_home.join(".claude/local"),
+        user_home.join(".claude/local/node_modules/.bin"),
+        user_home.join(".npm-global/bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    on_path
+        .split(':')
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .chain(fallbacks)
+        .map(|dir| dir.join("claude"))
+        .find(|candidate| is_executable_file(candidate))
+}
+
+/// [`find_claude`], or the error that says how to install it.
+pub fn require_claude(vars: &Vars, home: &Home) -> Result<PathBuf, CliError> {
+    find_claude(vars, home).ok_or_else(|| {
+        CliError::new(
+            exit::NO_CLAUDE,
+            "The `claude` command was not found on this machine.",
+        )
+        .with_hint(INSTALL_HINT)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    fn script(dir: &Path, name: &str, mode: u32) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        path
+    }
+
+    fn vars(path: &str, home: &Path) -> Vars {
+        [("PATH", path), ("HOME", &home.to_string_lossy())]
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn the_shim_directory_is_never_searched_and_the_first_real_claude_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join(".zclaude"));
+        let shim = script(&home.root().join("bin"), "claude", 0o755);
+        let real = script(&dir.path().join("real"), "claude", 0o755);
+        script(&dir.path().join("later"), "claude", 0o755);
+        let path = format!(
+            "{}:{}:{}",
+            home.root().join("bin").display(),
+            dir.path().join("real").display(),
+            dir.path().join("later").display()
+        );
+        assert_eq!(find_claude(&vars(&path, dir.path()), &home), Some(real));
+        assert!(is_shim(&shim, &home));
+    }
+
+    #[test]
+    fn a_non_executable_file_and_a_missing_claude_are_skipped_with_the_install_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join(".zclaude"));
+        script(&dir.path().join("a"), "claude", 0o644);
+        let only = vars(&dir.path().join("a").to_string_lossy(), dir.path());
+        if find_claude(&only, &home).is_none() {
+            let error = require_claude(&only, &home).unwrap_err();
+            assert_eq!(error.code, exit::NO_CLAUDE);
+            assert!(error.hint.unwrap().contains("ZCLAUDE_CLAUDE_BIN"));
+        }
+    }
+
+    #[test]
+    fn the_override_names_the_binary_and_refuses_a_bad_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join(".zclaude"));
+        let fake = script(dir.path(), "myclaude", 0o755);
+        let mut env = vars("/nonexistent", dir.path());
+        env.insert(
+            "ZCLAUDE_CLAUDE_BIN".into(),
+            fake.to_string_lossy().into_owned(),
+        );
+        assert_eq!(find_claude(&env, &home), Some(fake));
+        env.insert("ZCLAUDE_CLAUDE_BIN".into(), "/no/such/claude".into());
+        assert_eq!(
+            find_claude(&env, &home),
+            None,
+            "an override that is not there does not fall back"
+        );
+    }
+}

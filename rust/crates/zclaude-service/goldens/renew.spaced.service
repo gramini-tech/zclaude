@@ -1,0 +1,6 @@
+[Unit]
+Description=Keep zclaude profile logins alive
+
+[Service]
+Type=oneshot
+ExecStart="/Users/u/My Apps & Co/zclaude" self renew

@@ -1,0 +1,10 @@
+[Unit]
+Description=zclaude sync: keeps this machine's profiles in step with your other machines
+
+[Service]
+ExecStart=/Users/u/.zclaude/bin/zclaude sync watch
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

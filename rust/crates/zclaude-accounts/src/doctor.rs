@@ -1,0 +1,251 @@
+//! `zclaude account check`: what is wrong with the profiles and the shell. Every
+//! profile is read once, and every check is answered from that one read.
+
+use serde_json::{Value, json};
+use zclaude_core::credentials::Security;
+use zclaude_core::env::Env;
+use zclaude_core::paths::{CLAUDE_COMMANDS, Home};
+use zclaude_core::registry::{Profile, Provider, Registry};
+
+use crate::binding::{AccountState, account_state, describe_binding};
+use crate::clock::Now;
+use crate::create::prepare_launch;
+use crate::fsx::exists;
+use crate::keychain::Keychain;
+use crate::list::{Row, rows, same_account_groups};
+use crate::probe::Where;
+use crate::server::{list_models, timeouts};
+use crate::share::detached_shares;
+
+/// One thing wrong, and how to fix it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub what: String,
+    pub fix: Option<String>,
+}
+
+impl Problem {
+    fn new(what: impl Into<String>) -> Self {
+        Self {
+            what: what.into(),
+            fix: None,
+        }
+    }
+
+    fn with(mut self, fix: impl Into<String>) -> Self {
+        self.fix = Some(fix.into());
+        self
+    }
+
+    /// As the API and `--json` carry it.
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        let mut out = json!({ "what": self.what });
+        if let Some(fix) = &self.fix
+            && let Some(object) = out.as_object_mut()
+        {
+            object.insert("fix".into(), fix.clone().into());
+        }
+        out
+    }
+}
+
+/// What is wrong with one profile, from the read the listing already made of it.
+#[must_use]
+pub fn check_profile(profile: &Profile, probed: &crate::probe::Probe) -> Vec<Problem> {
+    if profile.is_local() {
+        return check_local(profile);
+    }
+    let name = &profile.name;
+    let Some(dir) = profile.dir() else {
+        return Vec::new();
+    };
+    let mut problems = Vec::new();
+    if !exists(std::path::Path::new(dir)) {
+        problems.push(
+            Problem::new(format!("{dir} is gone")).with(format!(
+                "Recreate it with `zclaude account add {name}` after `zclaude account remove {name}`. An empty directory at the same path would reuse the old credential."
+            )),
+        );
+        return problems;
+    }
+    let detached = detached_shares(dir, profile.share().unwrap_or((true, true)));
+    if !detached.is_empty() {
+        problems.push(
+            Problem::new(format!(
+                "{name}: {} stopped being shared (a write replaced the link)",
+                detached.join(", ")
+            ))
+            .with("Run `zclaude account check --fix` to relink after moving the local copy aside."),
+        );
+    }
+    if CLAUDE_COMMANDS.contains(&name.as_str()) {
+        problems.push(
+            Problem::new(format!(
+                "{name}: shares a name with a claude command, so `zclaude {name}` starts the profile"
+            ))
+            .with("Use `zclaude -- {name}` to reach claude's own command, or rename the profile."),
+        );
+    }
+    match probed.credential {
+        Where::File => problems.push(Problem::new(format!(
+            "{name}: credentials are in a plaintext file, not the Keychain"
+        ))),
+        Where::Unknown => problems.push(Problem::new(format!(
+            "{name}: the Keychain could not be read (locked, or running over SSH)"
+        ))),
+        _ => {}
+    }
+    if profile.provider() == Some(Provider::Zai) && probed.key.is_none() {
+        problems.push(
+            Problem::new(format!("{name}: no Z.ai key stored"))
+                .with(format!("Run `zclaude account login {name}`.")),
+        );
+    }
+    problems
+}
+
+/// `account check` for a local server: it still answers, and still serves what it maps.
+fn check_local(profile: &Profile) -> Vec<Problem> {
+    let zclaude_core::registry::Kind::Local {
+        url,
+        model,
+        network,
+        ..
+    } = &profile.kind
+    else {
+        return Vec::new();
+    };
+    match list_models(url, &timeouts()) {
+        Err(error) => vec![
+            Problem::new(format!(
+                "{}: {url} is not answering ({error})",
+                profile.name
+            ))
+            .with(if network == "vpn" {
+                "Is the VPN up?"
+            } else {
+                "Is the server running?"
+            }),
+        ],
+        Ok(served) if served.iter().all(|one| one.id != model.id) => vec![
+            Problem::new(format!(
+                "{}: {url} no longer serves {}",
+                profile.name, model.id
+            ))
+            .with(format!(
+                "`zclaude account remove {}` and add it again for the model it serves now.",
+                profile.name
+            )),
+        ],
+        Ok(_) => Vec::new(),
+    }
+}
+
+/// Two profiles signed in to one account. Legitimate for a moment, but they share
+/// a quota, so it is nearly always a sign-in that picked the wrong organisation.
+#[must_use]
+pub fn check_shared_accounts(rows: &[Row]) -> Vec<Problem> {
+    let accounts: Vec<(String, Option<String>, Option<String>)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.profile.name.clone(),
+                row.probe
+                    .identity
+                    .as_ref()
+                    .and_then(|i| i.account_uuid.clone()),
+                row.probe
+                    .identity
+                    .as_ref()
+                    .and_then(|i| i.organization_uuid.clone()),
+            )
+        })
+        .collect();
+    same_account_groups(&accounts)
+        .into_iter()
+        .map(|names| {
+            let last = names.last().cloned().unwrap_or_default();
+            Problem::new(format!(
+                "{} are signed in to the same account, so they share one quota and report the same usage",
+                names.join(" and ")
+            ))
+            .with(format!(
+                "One address can hold two accounts in two organisations. `zclaude account login {last}` and pick the other organisation, or remove the profile you do not need."
+            ))
+        })
+        .collect()
+}
+
+/// A profile signed in to an account it is not for. It cannot happen through
+/// `zclaude account login`, which undoes such a sign-in; it can still happen from
+/// outside: `/logout` inside a session, or a plain `claude` in that directory.
+#[must_use]
+pub fn check_drift(rows: &[Row]) -> Vec<Problem> {
+    rows.iter()
+        .filter_map(|row| {
+            if row.profile.provider() != Some(Provider::Anthropic) || row.profile.account().is_none() {
+                return None;
+            }
+            let (state, bound, found) = account_state(&row.profile, row.probe.identity.as_ref());
+            if state != AccountState::Drifted {
+                return None;
+            }
+            Some(
+                Problem::new(format!(
+                    "{} is for {} but is signed in as {}",
+                    row.profile.name,
+                    describe_binding(bound),
+                    describe_binding(found.as_ref())
+                ))
+                .with(format!(
+                    "`zclaude account login {}` to sign back in as the right one; another account gets a profile of its own (`zclaude account add <name>`).",
+                    row.profile.name
+                )),
+            )
+        })
+        .collect()
+}
+
+/// Every check, for the whole machine. `environment` are the shell's own problems,
+/// which only the caller's process can see.
+#[must_use]
+pub fn check_all(
+    registry: &Registry,
+    home: &Home,
+    env: &Env,
+    security: &impl Security,
+    kc: &impl Keychain,
+    environment: Vec<Problem>,
+) -> Vec<Problem> {
+    let rows = rows(registry, home, env, security, kc);
+    let mut found = environment;
+    found.extend(check_shared_accounts(&rows));
+    found.extend(check_drift(&rows));
+    for row in &rows {
+        found.extend(check_profile(&row.profile, &row.probe));
+    }
+    found
+}
+
+/// `--fix`: bring every profile's directory up to date. Answers, per profile,
+/// the items that hold local copies and so were left alone.
+pub fn fix(registry: &Registry, home: &Home, env: &Env, now: Now) -> Vec<(String, Vec<String>)> {
+    let mut left = Vec::new();
+    for profile in &registry.profiles {
+        // A model server has no config directory to relink.
+        if profile.is_local() {
+            continue;
+        }
+        match prepare_launch(home, env, profile, None, now) {
+            Ok(prepared) if !prepared.occupied.is_empty() => {
+                left.push((profile.name.clone(), prepared.occupied));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(target: "profile", "check --fix could not prepare {}: {error}", profile.name);
+            }
+        }
+    }
+    left
+}

@@ -1,0 +1,96 @@
+//! `GET usage`: how much of every account's quota is left, from the shared
+//! cache or one lookup per account the machine's budget allows (Node's
+//! `usageForAll`). The reply maps each name to its reading; `zclaude usage`
+//! joins it with the account list.
+
+mod fetch;
+mod lookup;
+mod pace;
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
+use zclaude_core::api::{Call, Ctx};
+use zclaude_core::credentials::Login;
+use zclaude_core::paths::Home;
+use zclaude_core::registry::{Kind, Provider, Registry};
+use zclaude_router::attempt::Logins;
+use zclaude_router::machine::Machine;
+
+use crate::choice::{base_dir, now_ms};
+use crate::order::locale_compare;
+use lookup::{Record, Source, Sources};
+
+pub use fetch::Endpoints;
+pub use lookup::for_all;
+
+/// The default login first, then every registered login of either provider (a local server has no quota).
+fn records(ctx: &Ctx<'_>) -> Vec<Record> {
+    let home_dir = ctx
+        .env
+        .pick("HOME")
+        .map_or_else(|| PathBuf::from("/"), PathBuf::from);
+    let default = Record {
+        name: "claude".to_owned(),
+        source: Source::Anthropic {
+            login: Login::Default {
+                home_dir: home_dir.clone(),
+            },
+            identity_file: home_dir.join(".claude.json"),
+        },
+    };
+    let (registry, _) = Registry::read(&ctx.home.registry(), &base_dir());
+    let mut sorted: Vec<_> = registry.profiles.iter().collect();
+    sorted.sort_by(|a, b| locale_compare(&a.name, &b.name));
+    let profiles = sorted.into_iter().filter_map(|p| match &p.kind {
+        Kind::Login {
+            provider: Provider::Anthropic,
+            dir,
+            ..
+        } => Some(Record {
+            name: p.name.clone(),
+            source: Source::Anthropic {
+                login: Login::Profile {
+                    canonical_dir: dir.clone(),
+                },
+                identity_file: Path::new(dir).join(".claude.json"),
+            },
+        }),
+        Kind::Login {
+            provider: Provider::Zai,
+            ..
+        } => Some(Record {
+            name: p.name.clone(),
+            source: Source::Zai,
+        }),
+        Kind::Local { .. } => None,
+    });
+    std::iter::once(default).chain(profiles).collect()
+}
+
+/// `GET usage[?force=1]`: `{ "<name>": reading, ... }`.
+pub(crate) fn get(ctx: &Ctx<'_>, call: &Call) -> Value {
+    let force = matches!(call.query("force"), Some("1" | "true"));
+    let machine = Machine::new(ctx.home.clone(), ctx.env.clone(), base_dir());
+    let zai_key = |name: &str| machine.zai_key(Some(name));
+    let sources = Sources {
+        env: ctx.env,
+        endpoints: Endpoints::live(ctx.env.pick("ZCLAUDE_BASE_URL")),
+        zai_key: &zai_key,
+    };
+    readings(ctx.home, &records(ctx), &sources, force)
+}
+
+/// The readings as the reply's JSON object.
+pub(crate) fn readings(
+    home: &Home,
+    records: &[Record],
+    sources: &Sources<'_>,
+    force: bool,
+) -> Value {
+    let found = for_all(home, records, sources, now_ms(), force);
+    Value::Object(found.into_iter().collect::<Map<String, Value>>())
+}
+
+#[cfg(test)]
+mod tests;

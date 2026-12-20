@@ -1,0 +1,5 @@
+# mine
+ZCLAUDE_MODEL=glm-5.4
+export ZCLAUDE_PERMISSION_MODE=bypass # old
+ZCLAUDE_PERMISSION_MODE=auto
+OTHER="a b"

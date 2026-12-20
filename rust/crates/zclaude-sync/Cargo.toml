@@ -9,9 +9,25 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+aes-gcm = "0.10.3"
+base64 = "0.23.1"
+ctrlc = "3.5.2"
+getrandom = "0.4.4"
+hkdf = "0.13.0"
+if-addrs = "0.16.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls", "json"] }
+scrypt = { version = "0.11.0", default-features = false }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
+thiserror = "2.0.21"
 tracing = "0.1.45"
+unicode-normalization = "0.1.26"
+url = "2.5.9"
+x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
 zclaude-core = { version = "0.1.0", path = "../zclaude-core" }
+
+[target."cfg(unix)".dependencies]
+nix = { version = "0.32.0", features = ["term", "poll", "fs"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

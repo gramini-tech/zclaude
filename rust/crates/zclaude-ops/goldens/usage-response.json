@@ -1,0 +1,30 @@
+{
+  "five_hour": {
+    "utilization": 42.5,
+    "resets_at": "2026-12-20T12:00:00.123456+00:00"
+  },
+  "seven_day": {
+    "utilization": 7,
+    "resets_at": "2026-12-25T00:00:00+00:00"
+  },
+  "limits": [
+    {
+      "kind": "weekly_scoped",
+      "percent": 3.5,
+      "severity": "warning",
+      "scope": {
+        "model": {
+          "display_name": "Opus"
+        }
+      }
+    }
+  ],
+  "extra_usage": {
+    "is_enabled": true,
+    "currency": "USD",
+    "decimal_places": 2,
+    "monthly_limit": 5000,
+    "used_credits": 1250,
+    "utilization": 25
+  }
+}

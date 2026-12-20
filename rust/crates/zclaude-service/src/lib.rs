@@ -1,21 +1,56 @@
-//! The daemon and what else zclaude runs on the machine: the OS services (launchd, systemd) for the router, sync, renewal and keys, the `router` command group, and login renewal (Node's os-service, daemon, router/service, router-commands, renew/, renew-commands).
+//! The daemon's operating-system side and everything that keeps zclaude
+//! running on a machine: the OS services (launchd, systemd) for the daemon,
+//! sync and keys, the `router` command group that switches and reads routing,
+//! `setup` for the services and the renewal schedule, and login renewal.
+//!
+//! Ported from Node's os-service.js, daemon.js, router/service.js,
+//! router-commands.js, router/catalogue.js, renew/ and renew-commands.js.
 
-use zclaude_core::api::{Call, Ctx, Reply};
+mod api;
+mod busy;
+mod defs;
+mod keychain;
+mod lineage;
+mod manager;
+mod models;
+mod names;
+mod renew;
+mod renew_state;
+mod router_cmd;
+mod router_log;
+mod routing;
+mod schedule;
+mod setup;
+mod setup_cmd;
+mod system;
+mod text;
+mod view;
+
 use zclaude_core::cli::{CliError, Outcome, Parsed};
 use zclaude_core::env::Env;
 
-/// The API calls this area answers; `None` when the path is not this area's.
-#[must_use]
-pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
-    let _ = (ctx, call);
-    None
+pub use api::api;
+pub use defs::{Def, KEYS, ROUTER, SERVICES, SYNC};
+pub use manager::{Installed, Refresh};
+pub use renew::renew_now;
+pub use system::{ensure_daemon, install, refresh_services, remove_all};
+
+/// The `zclaude` commands this area owns: `router ...` and `setup services|renewal`.
+pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
+    match parsed.command.as_str() {
+        "router" => router_cmd::run(parsed, env),
+        "setup" => setup_cmd::run(parsed, env),
+        other => Err(CliError::internal(format!(
+            "`zclaude {other}` is not a service command"
+        ))),
+    }
 }
 
-/// The `zclaude` commands this area owns.
-pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
-    let _ = env;
-    Err(CliError::internal(format!(
-        "`zclaude {}` is not built in Rust yet",
-        parsed.command
-    )))
-}
+#[cfg(test)]
+mod api_tests;
+#[cfg(test)]
+mod manager_tests;
+#[cfg(test)]
+mod renew_tests;
+#[cfg(test)]
+mod testkit;

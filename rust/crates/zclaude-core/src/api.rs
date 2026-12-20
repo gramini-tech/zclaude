@@ -162,11 +162,10 @@ impl ApiError {
     /// The error as the daemon sends it: `{"error": message, "hint": hint}`.
     #[must_use]
     pub fn to_value(&self) -> Value {
-        let mut body = serde_json::json!({ "error": self.message });
-        if let Some(hint) = &self.hint {
-            body["hint"] = Value::String(hint.clone());
+        match &self.hint {
+            Some(hint) => serde_json::json!({ "error": self.message, "hint": hint }),
+            None => serde_json::json!({ "error": self.message }),
         }
-        body
     }
 }
 

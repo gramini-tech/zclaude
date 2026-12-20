@@ -546,12 +546,17 @@ fn state_of(router: &Router) -> serde_json::Value {
     let mut by_class = serde_json::Map::new();
     let mut tokens = 0u64;
     for row in recent.iter() {
-        let target = row["via"]
-            .as_str()
-            .or_else(|| row["target"].as_str())
+        let target = row
+            .get("via")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| row.get("target").and_then(serde_json::Value::as_str))
             .unwrap_or("(none)")
             .to_owned();
-        let klass = row["klass"].as_str().unwrap_or("unknown").to_owned();
+        let klass = row
+            .get("klass")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned();
         for (map, key) in [(&mut by_target, target), (&mut by_class, klass)] {
             let count = map
                 .get(&key)
@@ -560,15 +565,21 @@ fn state_of(router: &Router) -> serde_json::Value {
                 + 1;
             map.insert(key, count.into());
         }
-        tokens += row["usage"]["input"].as_u64().unwrap_or(0)
-            + row["usage"]["output"].as_u64().unwrap_or(0);
+        tokens += row
+            .pointer("/usage/input")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+            + row
+                .pointer("/usage/output")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
     }
     json!({
-        "router": { "port": router.port(), "mode": table["anthropic"], "enabled": table["enabled"], "pid": std::process::id() },
+        "router": { "port": router.port(), "mode": table.get("anthropic"), "enabled": table.get("enabled"), "pid": std::process::id() },
         "config": { "path": "router.json", "exists": true, "warnings": [] },
         "classes": zclaude_core::route_table::ROUTE_CLASSES,
-        "targets": table["targets"],
-        "routes": table["routes"],
+        "targets": table.get("targets"),
+        "routes": table.get("routes"),
         "accounts": accounts,
         "sittingOut": sitting_out,
         "summary": { "requests": recent.len(), "tokens": tokens, "byTarget": by_target, "byClass": by_class },

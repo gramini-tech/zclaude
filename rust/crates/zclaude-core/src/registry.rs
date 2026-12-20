@@ -220,6 +220,43 @@ impl Profile {
         }
     }
 
+    /// The login's provider, or `None` for a local model server.
+    #[must_use]
+    pub fn provider(&self) -> Option<Provider> {
+        match &self.kind {
+            Kind::Login { provider, .. } => Some(*provider),
+            Kind::Local { .. } => None,
+        }
+    }
+
+    /// The canonical config directory of a login profile.
+    #[must_use]
+    pub fn dir(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Login { dir, .. } => Some(dir),
+            Kind::Local { .. } => None,
+        }
+    }
+
+    /// `(config, history)`: what a login profile borrows from the default setup.
+    #[must_use]
+    pub fn share(&self) -> Option<(bool, bool)> {
+        match &self.kind {
+            Kind::Login {
+                share_config,
+                share_history,
+                ..
+            } => Some((*share_config, *share_history)),
+            Kind::Local { .. } => None,
+        }
+    }
+
+    /// A local model server (Node's `isLocalServer`): never an account a session runs on.
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        matches!(self.kind, Kind::Local { .. })
+    }
+
     #[must_use]
     pub fn account(&self) -> Option<&Binding> {
         match &self.kind {
@@ -339,6 +376,204 @@ impl Registry {
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
         store::write_json_atomic(path, &self.to_value(), 0o600)
     }
+
+    /// Node's `listRegistered`: the profiles by name in `localeCompare` order.
+    #[must_use]
+    pub fn sorted(&self) -> Vec<&Profile> {
+        let mut profiles: Vec<&Profile> = self.profiles.iter().collect();
+        profiles.sort_by(|a, b| locale_compare(&a.name, &b.name));
+        profiles
+    }
+
+    /// The names in `listRegistered` order.
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
+        self.sorted().iter().map(|p| p.name.clone()).collect()
+    }
+
+    /// The Z.ai profile a route means when it names none: the first by name.
+    #[must_use]
+    pub fn first_zai(&self) -> Option<&Profile> {
+        self.sorted().into_iter().find(|p| {
+            matches!(
+                p.kind,
+                Kind::Login {
+                    provider: Provider::Zai,
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Node's `putRegistered`: add or replace a profile. `entry` is Node's
+    /// own argument (`name`, `provider`, `share`, `dir`, `label`, `account`,
+    /// `url`, `network`, `model`, `equivalent`), `now` the clock's ISO time
+    /// for a profile's `createdAt` when it has none, `default_dir` the
+    /// standard layout for a profile created without a `dir`, and `cwd` for a
+    /// relative one. Which account a profile is for outlives a re-register
+    /// that does not name one.
+    pub fn put(
+        &mut self,
+        entry: &Value,
+        now: &str,
+        cwd: &Path,
+        default_dir: Option<&Path>,
+    ) -> Result<Profile, PutError> {
+        let name = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .ok_or(PutError::NoName)?
+            .to_owned();
+        let existing = self.get(&name);
+        let provider = entry.get("provider").and_then(Value::as_str);
+        let mut record = entry.clone();
+        if let Some(object) = record.as_object_mut() {
+            let created = existing
+                .and_then(|p| p.created_at.clone())
+                .unwrap_or_else(|| now.to_owned());
+            object.insert("createdAt".into(), created.into());
+            if provider != Some("vllm") {
+                let dir = match entry.get("dir").and_then(Value::as_str) {
+                    Some(dir) => dir.to_owned(),
+                    None => default_dir
+                        .ok_or(PutError::NoDir)?
+                        .to_string_lossy()
+                        .into_owned(),
+                };
+                object.insert("dir".into(), dir.into());
+                let account = match entry.get("account") {
+                    Some(Value::Null) | None => existing.and_then(|p| p.account().cloned()),
+                    given => given.and_then(Binding::from_value),
+                };
+                object.insert(
+                    "account".into(),
+                    account.map_or(Value::Null, |a| a.to_value()),
+                );
+                let _ = object.shift_remove("url");
+                let _ = object.shift_remove("network");
+                let _ = object.shift_remove("model");
+                let _ = object.shift_remove("equivalent");
+            }
+        }
+        let profile = Profile::from_value(&name, &record, cwd).ok_or_else(|| {
+            PutError::Invalid(format!("\"{name}\" needs a server URL and a model."))
+        })?;
+        self.replace(profile.clone());
+        Ok(profile)
+    }
+
+    /// Node's `patchRegistered`: known fields replaced in place, `share` merged
+    /// key by key. `None` when there is no such profile.
+    pub fn patch(&mut self, name: &str, patch: &Value, cwd: &Path) -> Option<Profile> {
+        let current = self.get(name)?;
+        let mut record = current.to_value();
+        if let (Some(out), Some(given)) = (record.as_object_mut(), patch.as_object()) {
+            for (key, value) in given {
+                if key == "share" {
+                    let share = out
+                        .get_mut("share")
+                        .and_then(Value::as_object_mut)
+                        .filter(|_| value.is_object());
+                    if let Some(share) = share
+                        && let Some(given) = value.as_object()
+                    {
+                        for (field, flag) in given {
+                            let _ = share.insert(field.clone(), flag.clone());
+                        }
+                    }
+                } else {
+                    let _ = out.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        let next = Profile::from_value(name, &record, cwd)?;
+        self.replace(next.clone());
+        Some(next)
+    }
+
+    /// Node's `removeRegistered`: whether there was one to take away.
+    pub fn remove(&mut self, name: &str) -> bool {
+        let before = self.profiles.len();
+        self.profiles.retain(|p| p.name != name);
+        before != self.profiles.len()
+    }
+
+    /// Node's `renameRegistered`: only the registry changes; the directory, and
+    /// so the Keychain item Claude Code derives from its path, stays where it is.
+    /// The renamed profile goes to the end of the file's order, as a deleted key
+    /// re-added to a JavaScript object does. `None` when `from` does not exist.
+    pub fn rename(&mut self, from: &str, to: &str) -> Option<Profile> {
+        let index = self.profiles.iter().position(|p| p.name == from)?;
+        let mut renamed = self.profiles.remove(index);
+        to.clone_into(&mut renamed.name);
+        self.profiles.push(renamed.clone());
+        Some(renamed)
+    }
+
+    fn replace(&mut self, profile: Profile) {
+        match self.profiles.iter_mut().find(|p| p.name == profile.name) {
+            Some(slot) => *slot = profile,
+            None => self.profiles.push(profile),
+        }
+    }
+}
+
+/// Why a profile could not be registered.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PutError {
+    #[error("a profile needs a name")]
+    NoName,
+    #[error("a config directory is required")]
+    NoDir,
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// Node's `String.prototype.localeCompare` for the names a profile may have:
+/// punctuation first (in the collation's own order), then digits, then letters
+/// case-insensitively, the lowercase spelling ahead of the uppercase one.
+#[must_use]
+pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    /// The collation's order of the characters a name may hold before letters.
+    const PUNCT: [char; 32] = [
+        '_', '-', ',', ';', ':', '!', '?', '.', '\'', '"', '(', ')', '[', ']', '{', '}', '@', '*',
+        '/', '\\', '&', '#', '%', '`', '^', '+', '<', '=', '>', '|', '~', '$',
+    ];
+    /// `(class, value)`: whitespace, punctuation in the collation's order, digits, letters (lowercased).
+    fn weight(c: char) -> (u8, u32) {
+        if c.is_whitespace() {
+            return (0, 0);
+        }
+        if let Some(position) = PUNCT.iter().position(|p| *p == c) {
+            return (1, u32::try_from(position).unwrap_or(u32::MAX));
+        }
+        if let Some(digit) = c.to_digit(10) {
+            return (2, digit);
+        }
+        (3, u32::from(c.to_lowercase().next().unwrap_or(c)))
+    }
+    for (a, b) in a.chars().zip(b.chars()) {
+        let (ca, wa) = weight(a);
+        let (cb, wb) = weight(b);
+        let order = ca.cmp(&cb).then(wa.cmp(&wb));
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    let by_length = a.chars().count().cmp(&b.chars().count());
+    if by_length != Ordering::Equal {
+        return by_length;
+    }
+    // Same word, different case: the lowercase spelling comes first.
+    for (a, b) in a.chars().zip(b.chars()) {
+        let order = a.is_uppercase().cmp(&b.is_uppercase());
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    Ordering::Equal
 }
 
 #[cfg(test)]
@@ -468,5 +703,60 @@ mod tests {
             "same person, other organization: another account"
         );
         assert_eq!(a.account_key(), "u/o");
+    }
+
+    #[test]
+    fn lists_names_as_locale_compare_does() {
+        // What Node's ["a-b", "a.b", "a_b", "B", "a", "10", "9"].sort((a, b) => a.localeCompare(b)) prints.
+        let mut names = ["a-b", "a.b", "a_b", "B", "a", "10", "9"];
+        names.sort_by(|a, b| locale_compare(a, b));
+        assert_eq!(names, ["10", "9", "a", "a_b", "a-b", "a.b", "B"]);
+    }
+
+    #[test]
+    fn put_patch_remove_and_rename_as_node_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.json");
+        std::fs::write(&path, NODE_FILE).unwrap();
+        let (mut registry, _) = Registry::read(&path, cwd());
+        let entry =
+            json!({ "name": "new", "provider": "zai", "label": "GLM", "dir": "/n/new/home" });
+        let made = registry
+            .put(&entry, "2026-12-20T10:00:00.000Z", cwd(), None)
+            .unwrap();
+        assert_eq!(made.created_at.as_deref(), Some("2026-12-20T10:00:00.000Z"));
+        let again = registry
+            .put(
+                &json!({ "name": "new", "provider": "zai", "dir": "/n/new/home" }),
+                "2026-12-21T00:00:00.000Z",
+                cwd(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            again.created_at.as_deref(),
+            Some("2026-12-20T10:00:00.000Z"),
+            "createdAt is kept"
+        );
+        assert_eq!(
+            again.label, None,
+            "a re-register without a label has none, as Node's spread"
+        );
+        let local = json!({ "name": "srv", "provider": "vllm" });
+        assert_eq!(
+            registry.put(&local, "", cwd(), None).unwrap_err(),
+            PutError::Invalid("\"srv\" needs a server URL and a model.".into())
+        );
+        let patched = registry.patch("chinese", &json!({ "account": { "accountUuid": "a", "organizationUuid": "o", "boundAt": "t" } }), cwd()).unwrap();
+        assert_eq!(
+            patched.account().map(Binding::account_key).as_deref(),
+            Some("a/o")
+        );
+        assert!(registry.remove("chinese"));
+        assert!(!registry.remove("chinese"));
+        let renamed = registry.rename("gramini", "gram").unwrap();
+        assert_eq!(renamed.name, "gram");
+        assert!(registry.rename("gramini", "x").is_none());
+        assert_eq!(registry.names(), ["2", "gram", "ml", "new"]);
     }
 }

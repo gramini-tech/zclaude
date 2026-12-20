@@ -1,0 +1,262 @@
+//! What can be launched (Node's profiles.js): two built-ins and the profiles
+//! you added.
+//!
+//! `auto` stands for "whichever account has the most room" and resolves to a
+//! real profile at launch. `claude` is the default Claude Code login, launched
+//! with nothing changed (zclaude never sets `CLAUDE_CONFIG_DIR` for it and never
+//! writes its login). Every other entry is a registered profile: its own config
+//! directory and login (Anthropic or Z.ai), or a local model server, which is
+//! listed so `zclaude` can say what it is but is never launched.
+
+use serde_json::Value;
+use zclaude_core::paths::{Home, folds_case};
+use zclaude_core::registry::{Kind, Provider, Registry};
+use zclaude_core::store::{self, Read};
+
+use crate::envs::Vars;
+use crate::identity;
+use crate::prepare::{self, LoginRecord};
+use crate::share::Share;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChoiceKind {
+    Auto,
+    DefaultLogin,
+    Login(LoginRecord),
+    Local { equivalent: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub description: String,
+    pub kind: ChoiceKind,
+}
+
+impl Choice {
+    #[must_use]
+    pub fn is_zai(&self) -> bool {
+        matches!(&self.kind, ChoiceKind::Login(record) if record.provider == prepare::Provider::Zai)
+    }
+
+    /// A local model server: listed, never launched.
+    #[must_use]
+    pub const fn launchable(&self) -> bool {
+        !matches!(self.kind, ChoiceKind::Local { .. })
+    }
+
+    #[must_use]
+    pub const fn login(&self) -> Option<&LoginRecord> {
+        match &self.kind {
+            ChoiceKind::Login(record) => Some(record),
+            _ => None,
+        }
+    }
+}
+
+/// Every choice, the built-ins first, and the registry's warnings.
+#[must_use]
+pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let (registry, warnings) = Registry::read(&home.registry(), &cwd);
+    let default_account = identity::identity_block(&identity::default_config_file(vars))
+        .and_then(|b| identity::email(&b));
+    let mut choices = vec![
+        Choice {
+            id: "auto".to_owned(),
+            description: "the Anthropic profile with the most room left".to_owned(),
+            kind: ChoiceKind::Auto,
+        },
+        Choice {
+            id: "claude".to_owned(),
+            description: default_account.map_or_else(
+                || "your default login, unchanged".to_owned(),
+                |a| format!("{a} (your default login)"),
+            ),
+            kind: ChoiceKind::DefaultLogin,
+        },
+    ];
+    choices.extend(registry.profiles.iter().map(|profile| match &profile.kind {
+        Kind::Local {
+            equivalent,
+            model,
+            url,
+            ..
+        } => Choice {
+            id: profile.name.clone(),
+            description: format!(
+                "model server {url} · {} (stands in for {equivalent})",
+                model.id
+            ),
+            kind: ChoiceKind::Local {
+                equivalent: equivalent.clone(),
+            },
+        },
+        Kind::Login {
+            provider,
+            dir,
+            share_config,
+            share_history,
+            account,
+        } => {
+            let zai = *provider == Provider::Zai;
+            let description = if zai {
+                "Z.ai GLM Coding Plan".to_owned()
+            } else {
+                account
+                    .as_ref()
+                    .and_then(|a| a.email.clone())
+                    .or_else(|| {
+                        identity::identity_block(&identity::config_file_in(dir))
+                            .and_then(|b| identity::email(&b))
+                    })
+                    .unwrap_or_else(|| "Anthropic account, not signed in".to_owned())
+            };
+            Choice {
+                id: profile.name.clone(),
+                description,
+                kind: ChoiceKind::Login(LoginRecord {
+                    name: profile.name.clone(),
+                    provider: if zai {
+                        prepare::Provider::Zai
+                    } else {
+                        prepare::Provider::Anthropic
+                    },
+                    dir: dir.clone(),
+                    share: Share {
+                        config: *share_config,
+                        history: *share_history,
+                    },
+                    bound: account.clone(),
+                }),
+            }
+        }
+    }));
+    (choices, warnings)
+}
+
+/// A profile by the name someone typed. Case is folded on filesystems that fold
+/// it, because that is how the name was stored when the profile was made.
+#[must_use]
+pub fn find_profile<'a>(choices: &'a [Choice], id: &str) -> Option<&'a Choice> {
+    if id.is_empty() {
+        return None;
+    }
+    choices.iter().find(|c| c.id == id).or_else(|| {
+        folds_case()
+            .then(|| {
+                choices
+                    .iter()
+                    .find(|c| c.id.to_lowercase() == id.to_lowercase())
+            })
+            .flatten()
+    })
+}
+
+/// `zclaude work` means `zclaude --account work`. Only an exact name that
+/// exists is taken, so claude's own arguments keep passing straight through;
+/// profile names cannot be one of claude's commands. Returns the profile and
+/// what is left for claude.
+#[must_use]
+pub fn take_profile_argument(args: &[String], choices: &[Choice]) -> (Option<String>, Vec<String>) {
+    let Some(first) = args.first().filter(|a| !a.starts_with('-')) else {
+        return (None, args.to_vec());
+    };
+    let Some(found) = find_profile(choices, first) else {
+        return (None, args.to_vec());
+    };
+    // `zclaude work -- --help`: the separator has done its job once the name is
+    // taken, and claude would treat it as an argument of its own.
+    let rest = args.get(1..).unwrap_or_default();
+    let rest = if rest.first().is_some_and(|a| a == "--") {
+        rest.get(1..).unwrap_or_default()
+    } else {
+        rest
+    };
+    (Some(found.id.clone()), rest.to_vec())
+}
+
+/// `state.json`'s `lastProfile`, the menu's default.
+#[must_use]
+pub fn last_profile(home: &Home) -> Option<String> {
+    let Read::Json(state) = store::read_json(&home.root().join("state.json")) else {
+        return None;
+    };
+    state
+        .get("lastProfile")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// Merge one key into `state.json`, keeping the others (Node's `writeState`).
+pub fn write_state(home: &Home, key: &str, value: Value) -> std::io::Result<()> {
+    let path = home.root().join("state.json");
+    let mut state = match store::read_json(&path) {
+        Read::Json(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    state.insert(key.to_owned(), value);
+    store::write_json_atomic(&path, &Value::Object(state), 0o600)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REGISTRY: &str = include_str!("../../zclaude-core/tests/goldens/profiles.json");
+
+    fn home_with_registry() -> (tempfile::TempDir, Home) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("profiles.json"), REGISTRY).unwrap();
+        let home = Home::at(dir.path());
+        (dir, home)
+    }
+
+    #[test]
+    fn lists_the_builtins_then_what_the_registry_holds() {
+        let (_keep, home) = home_with_registry();
+        let (choices, warnings) = list_profiles(&home, &Vars::new());
+        let ids: Vec<&str> = choices.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids.get(..2), Some(&["auto", "claude"][..]));
+        assert!(ids.len() > 2, "the golden registry holds profiles");
+        assert_eq!(warnings, Vec::<String>::new());
+        let named = choices.get(2).unwrap();
+        assert!(named.login().is_some_and(|l| l.dir.starts_with('/')));
+    }
+
+    #[test]
+    fn a_profile_name_as_the_first_word_is_taken_and_anything_else_passes() {
+        let (_keep, home) = home_with_registry();
+        let (choices, _) = list_profiles(&home, &Vars::new());
+        let name = choices.get(2).unwrap().id.clone();
+        let words = |s: &[&str]| s.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            take_profile_argument(&words(&[&name, "-p", "hi"]), &choices),
+            (Some(name.clone()), words(&["-p", "hi"]))
+        );
+        assert_eq!(
+            take_profile_argument(&words(&[&name, "--", "--help"]), &choices),
+            (Some(name.clone()), words(&["--help"]))
+        );
+        assert_eq!(
+            take_profile_argument(&words(&["-p", &name]), &choices),
+            (None, words(&["-p", &name]))
+        );
+        assert_eq!(
+            take_profile_argument(&words(&["resume"]), &choices),
+            (None, words(&["resume"]))
+        );
+        assert_eq!(take_profile_argument(&[], &choices), (None, vec![]));
+    }
+
+    #[test]
+    fn state_keeps_the_keys_it_does_not_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        std::fs::write(dir.path().join("state.json"), r#"{"shimsDeclined":true}"#).unwrap();
+        write_state(&home, "lastProfile", Value::from("work")).unwrap();
+        assert_eq!(last_profile(&home).as_deref(), Some("work"));
+        let text = std::fs::read_to_string(dir.path().join("state.json")).unwrap();
+        assert!(text.contains("shimsDeclined"));
+    }
+}

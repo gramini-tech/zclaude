@@ -6,9 +6,14 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
+use serde_json::json;
 use zclaude_core::api::{Call, Client, Ctx, Reply};
 use zclaude_core::cli::{self, CliError, Outcome, Parsed};
 use zclaude_core::env::Env;
+use zclaude_core::logger;
+
+/// This build's version, as the run log's header and `--version` print it.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 use zclaude_core::paths::Home;
 use zclaude_core::route_table::RouteTable;
 use zclaude_core::router_state::{self, RouterState};
@@ -84,14 +89,18 @@ fn main() -> std::process::ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let daemon = matches!(argv.first().map(String::as_str), Some("router"))
         && matches!(argv.get(1).map(String::as_str), Some("serve" | "snapshot"));
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("ZCLAUDE_LOG")
-                .unwrap_or_else(|_| if daemon { "info" } else { "warn" }.into()),
-        )
-        .with_writer(std::io::stderr)
-        .init();
+    let env = Env::process();
     if daemon {
+        // The daemon's run log, with its events also on stderr (launchd keeps that stream).
+        let _log = logger::init(
+            &env,
+            &logger::Options {
+                argv: argv.clone(),
+                version: VERSION.to_owned(),
+                stderr: Some(tracing::Level::INFO),
+                ..logger::Options::default()
+            },
+        );
         let rest: Vec<&str> = argv.iter().skip(2).map(String::as_str).collect();
         let ran = if argv.get(1).map(String::as_str) == Some("serve") {
             serve(&rest)
@@ -106,7 +115,13 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
-    let code = match cli::parse(&argv).and_then(|parsed| run_command(&parsed)) {
+    let code = match cli::parse(&argv).and_then(|parsed| {
+        let _log = logger::init(
+            &env,
+            &logger::Options::for_command(&parsed, &env, &argv, VERSION),
+        );
+        run_command(&parsed, &env)
+    }) {
         Ok(code) => code,
         Err(error) => {
             cli::error(&error.message);
@@ -120,28 +135,42 @@ fn main() -> std::process::ExitCode {
 }
 
 /// One command, sent to the area that owns it.
-fn run_command(parsed: &Parsed) -> Outcome {
+fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
     cli::set_levels(parsed.flag("quiet"), parsed.flag("verbose"));
-    let env = Env::process();
     match parsed.command.as_str() {
-        "launch" | "exec" => zclaude_launch::command(parsed, &env),
-        "account" => zclaude_accounts::command(parsed, &env),
+        "launch" | "exec" => zclaude_launch::command(parsed, env),
+        "account" => zclaude_accounts::command(parsed, env),
         "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" => {
-            zclaude_ops::command(parsed, &env)
+            zclaude_ops::command(parsed, env)
         }
-        "sync" => zclaude_sync::command(parsed, &env),
-        "setup" if parsed.arg(0) == Some("shims") => zclaude_launch::command(parsed, &env),
-        "setup" if parsed.arg(0) == Some("editor") => zclaude_self::command(parsed, &env),
-        "router" | "setup" => zclaude_service::command(parsed, &env),
-        "self" | "help" | "version" => zclaude_self::command(parsed, &env),
+        "sync" => zclaude_sync::command(parsed, env),
+        "setup" if parsed.arg(0) == Some("shims") => zclaude_launch::command(parsed, env),
+        "setup" if parsed.arg(0) == Some("editor") => zclaude_self::command(parsed, env),
+        "router" | "setup" => zclaude_service::command(parsed, env),
+        // The renewal schedule runs this with the daemon possibly down: in process, under the lock.
+        "self" if parsed.arg(0) == Some("renew") => zclaude_service::renew_now(parsed, env),
+        "self" | "help" | "version" => zclaude_self::command(parsed, env),
         "open" => open_app(parsed.flag("print"), parsed.flag("lan"))
             .map(|()| cli::exit::OK)
             .map_err(|e| CliError::internal(format!("{e:#}"))),
-        "api" => legacy_api(parsed, &env),
+        "api" => legacy_api(parsed, env),
         other => Err(CliError::usage(format!(
             "`zclaude {other}` is not a command."
         ))),
     }
+}
+
+/// `text` safe inside a query string's value (unreserved bytes kept, the rest percent-encoded).
+fn query_value(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 /// The daemon's side of the one API: overview from the machine layer, every
@@ -178,7 +207,11 @@ impl zclaude_router::control::App for Daemon {
 fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
     let verb = parsed.arg(0).unwrap_or_default();
     let name = parsed.arg(1).unwrap_or_default();
-    let named = serde_json::json!({ "name": name });
+    let named = json!({ "name": name });
+    let here = std::env::current_dir()
+        .map_err(|e| CliError::internal(format!("no working folder: {e}")))?
+        .to_string_lossy()
+        .into_owned();
     let (method, path, body): (&str, String, Option<serde_json::Value>) = match verb {
         "accounts" => ("GET", "profiles".into(), None),
         "best" => ("GET", "best".into(), None),
@@ -186,13 +219,18 @@ fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
         "state" => ("GET", "use".into(), None),
         "router" => ("GET", "router".into(), None),
         "use" => ("POST", "use".into(), Some(named)),
-        "pin" => ("POST", "pin".into(), Some(named)),
-        "unpin" => ("DELETE", "pin".into(), None),
+        // A pin is for a folder: the caller's, never the daemon's working directory.
+        "pin" => (
+            "POST",
+            "pin".into(),
+            Some(json!({ "name": name, "dir": here })),
+        ),
+        "unpin" => ("DELETE", format!("pin?dir={}", query_value(&here)), None),
         "shims" => ("POST", "setup/shims".into(), None),
         "router-on" => (
             "POST",
             "router/on".into(),
-            Some(serde_json::json!({ "balanced": parsed.flag("balanced") })),
+            Some(json!({ "balanced": parsed.flag("balanced") })),
         ),
         "router-off" => ("POST", "router/off".into(), None),
         "sync" => ("GET", "sync".into(), None),
@@ -231,7 +269,9 @@ fn open_app(print_only: bool, lan: bool) -> Result<()> {
     let Some(state) = zclaude_core::router_state::RouterState::read(&home)
         .filter(|s| zclaude_core::router_state::pid_alive(s.pid))
     else {
-        bail!("the zclaude daemon is not running (start it with `zclaude router on`)");
+        bail!(
+            "the zclaude daemon is not running (start it with `zclaude setup services`, or `zclaude router serve` in a terminal)"
+        );
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -244,28 +284,29 @@ fn open_app(print_only: bool, lan: bool) -> Result<()> {
         }
         for ip in addresses {
             match runtime.block_on(mint(&format!("{ip}:{}", state.port), &state.token)) {
-                Ok(url) => println!("{url}"),
-                Err(error) => println!("{ip}: {error:#}"),
+                Ok(url) => cli::out(&url),
+                Err(error) => cli::out(&format!("{ip}: {error:#}")),
             }
         }
-        println!(
-            "(each link: one use, valid for 60 seconds; ZCLAUDE_LISTEN=local in ~/.zclaude/settings keeps the daemon on this machine)"
+        cli::out(
+            "(each link: one use, valid for 60 seconds; ZCLAUDE_LISTEN=local in ~/.zclaude/settings keeps the daemon on this machine)",
         );
         return Ok(());
     }
     let url = runtime.block_on(mint(&format!("127.0.0.1:{}", state.port), &state.token))?;
-    println!("{url}");
-    println!("(one use, valid for 60 seconds)");
+    cli::out(&url);
+    cli::out("(one use, valid for 60 seconds)");
     if !print_only {
-        let opener = if cfg!(target_os = "macos") {
-            vec!["open", url.as_str()]
+        let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
+            ("open", &[])
         } else if cfg!(windows) {
-            vec!["cmd", "/C", "start", "", url.as_str()]
+            ("cmd", &["/C", "start", ""])
         } else {
-            vec!["xdg-open", url.as_str()]
+            ("xdg-open", &[])
         };
-        let _ = std::process::Command::new(opener[0])
-            .args(&opener[1..])
+        let _ = std::process::Command::new(program)
+            .args(args)
+            .arg(&url)
             .status();
     }
     Ok(())
@@ -284,11 +325,13 @@ async fn mint(host: &str, token: &str) -> Result<String> {
     if !status.is_success() {
         bail!(
             "the daemon refused a link: {}",
-            body["error"].as_str().unwrap_or("unknown")
+            body.get("error")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unknown")
         );
     }
-    body["url"]
-        .as_str()
+    body.get("url")
+        .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| anyhow::anyhow!("the daemon's reply had no link"))
 }
@@ -332,7 +375,7 @@ fn snapshot() -> Result<()> {
     let machine = Machine::new(home, env, std::env::current_dir().unwrap_or_default());
     let snap = machine.snapshot();
     for account in &snap.accounts {
-        println!(
+        cli::out(&format!(
             "account  {:<14} can take: {}",
             account.name,
             if account.eligible.is_empty() {
@@ -340,22 +383,22 @@ fn snapshot() -> Result<()> {
             } else {
                 account.eligible.join(", ")
             }
-        );
+        ));
     }
     for class in ["fable", "opus", "sonnet", "haiku"] {
-        println!(
+        cli::out(&format!(
             "rank     {class:<7} {}",
             snap.ranked
                 .get(class)
                 .map_or_else(String::new, |r| r.join(" > "))
-        );
+        ));
     }
-    println!("zai      {}", snap.zai.join(", "));
+    cli::out(&format!("zai      {}", snap.zai.join(", ")));
     for server in &snap.local {
-        println!(
+        cli::out(&format!(
             "local    {} {} as {} (tools: {})",
             server.name, server.model, server.equivalent, server.tools
-        );
+        ));
     }
     Ok(())
 }
@@ -399,7 +442,16 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     let bound = listener.local_addr()?.port();
     let token =
         router_state::router_token(&home).context("could not read or make the router token")?;
-    let mut router = Router::new(token.clone(), ANTHROPIC_BASE);
+    // ZCLAUDE_UPSTREAM_ANTHROPIC points the daemon at another Anthropic endpoint (gate 10's
+    // fake upstream, a recording proxy); unset, the real API.
+    let upstream = Env::process()
+        .pick("ZCLAUDE_UPSTREAM_ANTHROPIC")
+        .unwrap_or(ANTHROPIC_BASE)
+        .to_owned();
+    if upstream != ANTHROPIC_BASE {
+        tracing::warn!(%upstream, "Anthropic requests go to an override, not the real API");
+    }
+    let mut router = Router::new(token.clone(), &upstream);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     {
         router.body_cap = table.body_bytes as usize;

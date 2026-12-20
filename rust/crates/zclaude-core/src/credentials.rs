@@ -245,7 +245,7 @@ impl OAuth {
     pub fn lineage(&self) -> Option<String> {
         let token = self.refresh_token.as_deref()?;
         let digest = Sha256::digest(token.as_bytes());
-        Some(crate::paths::hex(&digest[..8]))
+        Some(crate::paths::hex(digest.get(..8)?))
     }
 }
 

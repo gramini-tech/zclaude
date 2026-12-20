@@ -1,0 +1,153 @@
+[
+  {
+    "name": "claude",
+    "builtin": true,
+    "provider": "anthropic",
+    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-ops-goldens-gZQDvp/table/.claude",
+    "signedIn": false,
+    "identity": null,
+    "accountKey": "slot:claude",
+    "account": "not signed in",
+    "since": null,
+    "previous": null,
+    "sameAccountAs": []
+  },
+  {
+    "name": "chinese",
+    "provider": "zai",
+    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-ops-goldens-gZQDvp/table/profiles/chinese/home",
+    "share": {
+      "config": true,
+      "history": true
+    },
+    "signedIn": false,
+    "identity": null,
+    "accountKey": "zai:chinese",
+    "credential": "none",
+    "account": "z.ai coding plan, no key stored",
+    "sameAccountAs": [],
+    "binding": {
+      "state": "unbound",
+      "boundTo": null,
+      "signedInAs": null
+    }
+  },
+  {
+    "name": "ml",
+    "provider": "vllm",
+    "dir": null,
+    "share": {
+      "config": false,
+      "history": false
+    },
+    "signedIn": null,
+    "identity": null,
+    "accountKey": "local:ml",
+    "credential": "none",
+    "account": "local (VPN) model server",
+    "sameAccountAs": [],
+    "binding": {
+      "state": "unbound",
+      "boundTo": null,
+      "signedInAs": null
+    },
+    "primary": false,
+    "url": "http://ml.example.lan:8003",
+    "network": "vpn",
+    "local": true,
+    "model": {
+      "id": "q",
+      "contextWindow": 1000,
+      "tools": true
+    },
+    "equivalent": "haiku"
+  },
+  {
+    "name": "other",
+    "provider": "anthropic",
+    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-ops-goldens-gZQDvp/table/profiles/other/home",
+    "share": {
+      "config": true,
+      "history": true
+    },
+    "signedIn": false,
+    "identity": {
+      "email": "other@example.com",
+      "organization": null,
+      "organizationUuid": "o-2",
+      "accountUuid": "a-2",
+      "seat": null,
+      "tier": null,
+      "organizationTier": null
+    },
+    "accountKey": "a-2/o-2",
+    "credential": "none",
+    "account": "signed out",
+    "sameAccountAs": [],
+    "binding": {
+      "state": "unbound",
+      "boundTo": null,
+      "signedInAs": "other@example.com"
+    }
+  },
+  {
+    "name": "twin",
+    "provider": "anthropic",
+    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-ops-goldens-gZQDvp/table/profiles/twin/home",
+    "share": {
+      "config": true,
+      "history": true
+    },
+    "signedIn": false,
+    "identity": {
+      "email": "twin@example.com",
+      "organization": null,
+      "organizationUuid": "o-1",
+      "accountUuid": "a-1",
+      "seat": null,
+      "tier": null,
+      "organizationTier": null
+    },
+    "accountKey": "a-1/o-1",
+    "credential": "none",
+    "account": "signed out",
+    "sameAccountAs": [
+      "work"
+    ],
+    "binding": {
+      "state": "unbound",
+      "boundTo": null,
+      "signedInAs": "twin@example.com"
+    }
+  },
+  {
+    "name": "work",
+    "provider": "anthropic",
+    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-ops-goldens-gZQDvp/table/profiles/work/home",
+    "share": {
+      "config": true,
+      "history": true
+    },
+    "signedIn": false,
+    "identity": {
+      "email": "work@example.com",
+      "organization": null,
+      "organizationUuid": "o-1",
+      "accountUuid": "a-1",
+      "seat": null,
+      "tier": null,
+      "organizationTier": null
+    },
+    "accountKey": "a-1/o-1",
+    "credential": "none",
+    "account": "signed out",
+    "sameAccountAs": [
+      "twin"
+    ],
+    "binding": {
+      "state": "unbound",
+      "boundTo": null,
+      "signedInAs": "work@example.com"
+    }
+  }
+]

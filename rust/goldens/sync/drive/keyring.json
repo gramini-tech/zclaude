@@ -1,0 +1,1 @@
+{"v":1,"kdf":{"name":"scrypt","N":131072,"r":8,"p":1,"salt":"E5RhoDvlMVZYN+5vvnmKTg=="},"wrap":{"iv":"xeDgcleLdgxLwlM2","ct":"Kk7tHgPjp5Fx8J6+bkVclAEMB6K8ini9VM+n/Ql6sKA=","tag":"8WbqAJY0Hf59xSPXgtffMw=="},"check":{"iv":"mWPfwO4dxLgbNnTp","ct":"/F9s3KPuAalClcV08O1wCQ5vsk2T2brPNnxiTxY=","tag":"q5IgR8XjjMQLthlo2SflUg=="},"createdAt":"2026-12-20T09:00:00.000Z"}

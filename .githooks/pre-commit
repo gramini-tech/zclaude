@@ -40,6 +40,6 @@ if [ -n "$staged_rust" ]; then
   else
     packages=$(printf '%s\n' "$staged_rust" | sed -n 's|^rust/crates/\([^/]*\)/.*|-p \1|p' | sort -u | tr '\n' ' ')
     # shellcheck disable=SC2086
-    cargo clippy --manifest-path rust/Cargo.toml $packages --all-targets --quiet -- -D warnings
+    cargo clippy --manifest-path rust/Cargo.toml $packages --no-deps --all-targets --quiet -- -D warnings
   fi
 fi

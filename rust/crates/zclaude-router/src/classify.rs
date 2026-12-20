@@ -247,8 +247,9 @@ impl Request {
         ]
         .join("\0");
         let digest = Sha256::digest(joined.as_bytes());
-        digest[..8]
+        digest
             .iter()
+            .take(8)
             .fold(String::with_capacity(16), |mut out, b| {
                 use std::fmt::Write as _;
                 let _ = write!(out, "{b:02x}");

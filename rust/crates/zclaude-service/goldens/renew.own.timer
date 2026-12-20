@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep zclaude profile logins alive
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=21600s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
