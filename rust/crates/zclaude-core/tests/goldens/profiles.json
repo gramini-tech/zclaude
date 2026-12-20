@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "profiles": {
+    "2": {
+      "name": "2",
+      "provider": "anthropic",
+      "dir": "/srv/two/home",
+      "share": {
+        "config": true,
+        "history": true
+      },
+      "createdAt": "2026-12-20T09:28:06.863Z",
+      "account": null
+    },
+    "gramini": {
+      "name": "gramini",
+      "provider": "anthropic",
+      "dir": "/Users/u/.zclaude/profiles/gramini/home",
+      "share": {
+        "config": true,
+        "history": false
+      },
+      "createdAt": "2026-12-20T09:28:06.861Z",
+      "account": {
+        "accountUuid": "a-1",
+        "organizationUuid": "o-1",
+        "email": "me@example.com",
+        "organization": "Example Inc",
+        "boundAt": "2026-12-01T00:00:00.000Z"
+      }
+    },
+    "chinese": {
+      "name": "chinese",
+      "provider": "zai",
+      "dir": "/Users/u/.zclaude/profiles/chinese/home",
+      "share": {
+        "config": true,
+        "history": true
+      },
+      "createdAt": "2026-12-20T09:28:06.862Z",
+      "label": "GLM",
+      "account": null
+    },
+    "ml": {
+      "name": "ml",
+      "provider": "vllm",
+      "dir": null,
+      "share": {
+        "config": false,
+        "history": false
+      },
+      "url": "http://ml.example.lan:8003",
+      "network": "vpn",
+      "model": {
+        "id": "qwen-local",
+        "contextWindow": 131072,
+        "tools": true
+      },
+      "equivalent": "haiku",
+      "createdAt": "2026-12-20T09:28:06.862Z",
+      "account": null
+    }
+  }
+}

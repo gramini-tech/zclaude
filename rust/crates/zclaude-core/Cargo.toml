@@ -7,3 +7,15 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tracing = "0.1.45"
+unicode-normalization = "0.1.26"
+url = "2.5.9"
+
+[dev-dependencies]
+tempfile = "3.27.0"
