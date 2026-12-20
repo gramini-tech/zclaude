@@ -64,6 +64,36 @@ fn router_on_and_off_switch_routing_in_the_table_and_announce_it() {
 }
 
 #[test]
+fn a_context_window_is_set_by_hand_cleared_and_announced() {
+    let scratch = Scratch::new(&["work"]);
+    let put = |body: Value| call(&scratch, "PUT", "router/models/context", body);
+    for bad in [
+        json!({"contextWindow": 100_000}),
+        json!({"id": "glm-5.3", "contextWindow": 5}),
+        json!({"id": "glm-5.3", "contextWindow": "1M"}),
+    ] {
+        let (reply, events) = put(bad.clone());
+        assert_eq!(
+            reply.unwrap().unwrap_err().kind,
+            ErrorKind::Invalid,
+            "{bad}"
+        );
+        assert_eq!(events, Vec::<Value>::new());
+    }
+    let (reply, events) = put(json!({"id": "GLM-5.3[1m]", "contextWindow": 500_000}));
+    assert_eq!(
+        reply.unwrap().unwrap(),
+        json!({"id": "glm-5.3", "contextWindow": 500_000})
+    );
+    assert_eq!(events, [json!({"kind": "router", "models": "GLM-5.3[1m]"})]);
+    let known = crate::service::models::known_context_windows(&scratch.home);
+    assert_eq!(known.get("glm-5.3"), Some(&500_000));
+    let (cleared, _) = put(json!({"id": "glm-5.3", "contextWindow": null}));
+    assert!(cleared.unwrap().is_ok());
+    assert!(crate::service::models::known_context_windows(&scratch.home).is_empty());
+}
+
+#[test]
 fn a_bad_route_is_refused_with_every_problem_and_changes_nothing() {
     let scratch = Scratch::new(&["work"]);
     let (reply, events) = call(
@@ -249,6 +279,10 @@ impl Bed {
             sources: Sources {
                 anthropic_url: anthropic,
                 zai_url: zai.unwrap_or("http://unused.invalid").to_owned(),
+                zai_docs_url: zai.map_or_else(
+                    || "http://unused.invalid".to_owned(),
+                    |base| format!("{}/docs/overview.md", base.trim_end_matches("/models")),
+                ),
                 zai_key: zai.map(|_| "zai-key".to_owned()),
             },
             now_ms,
@@ -315,6 +349,66 @@ fn the_catalogue_asks_with_a_login_token_caches_for_six_hours_and_never_refreshe
     .unwrap();
     assert_eq!(on_disk["version"], 1);
     assert_eq!(on_disk["providers"]["anthropic"]["source"], "live");
+}
+
+#[test]
+fn z_ai_models_get_the_published_window_and_a_window_set_by_hand_wins() {
+    let bed = Bed::new(2_000_000_000_000);
+    let anthropic = Fake::start(vec![answer(200, &anthropic_listing())]);
+    let page = "| Model | Strength | Context |\n|---|---|---|\n| GLM-5.3 | coding | 1M |\n| GLM-4.5 | older | 128K |\n";
+    let zai = Fake::start(vec![
+        answer(
+            200,
+            &json!({"data": [{"id": "glm-5.3"}, {"id": "glm-4.5"}, {"id": "glm-x"}]}),
+        ),
+        crate::model::testkit::Answer::status(200, page),
+    ]);
+    let home = &bed.scratch.home;
+    let listed = bed.list(&anthropic.url, Some(&zai.url), 1.0, false);
+    let window = |list: &[crate::service::models::Catalogue], id: &str| {
+        list[1]
+            .models
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| (m.context_window, m.context_from.clone()))
+            .unwrap()
+    };
+    assert_eq!(
+        window(&listed, "glm-5.3"),
+        (Some(1_000_000.0), Some("published".into()))
+    );
+    assert_eq!(
+        window(&listed, "glm-4.5"),
+        (Some(128_000.0), Some("published".into()))
+    );
+    assert_eq!(
+        window(&listed, "glm-x"),
+        (None, None),
+        "not in the table: unknown"
+    );
+    let known = crate::service::models::known_context_windows(home);
+    assert_eq!(
+        known.get("glm-5.3"),
+        Some(&1_000_000),
+        "the launcher reads the cache, no network"
+    );
+    crate::service::models::set_context_override(home, "GLM-4.5", Some(64_000)).unwrap();
+    let cached = bed.list(&anthropic.url, Some(&zai.url), 2.0, false);
+    assert_eq!(
+        window(&cached, "glm-4.5"),
+        (Some(64_000.0), Some("override".into()))
+    );
+    assert_eq!(
+        crate::service::models::known_context_windows(home).get("glm-4.5"),
+        Some(&64_000)
+    );
+    crate::service::models::set_context_override(home, "glm-4.5", None).unwrap();
+    let back = bed.list(&anthropic.url, Some(&zai.url), 3.0, false);
+    assert_eq!(
+        window(&back, "glm-4.5"),
+        (Some(128_000.0), Some("published".into())),
+        "cleared: the published one"
+    );
 }
 
 #[test]

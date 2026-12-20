@@ -546,6 +546,7 @@ fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl Fn
             anthropic_base: &base,
             models: &models,
             config_dir: Some(&prepared.config_dir),
+            windows: &crate::service::models::known_context_windows(ctx.home),
         },
     );
     resolve_settings_conflict(ctx, &child, request.lenient, &[])?;

@@ -30,24 +30,8 @@ pub const OVERRIDING_AUTH_KEYS: [&str; 3] = [
 ];
 
 const DEFAULT_ZAI_BASE: &str = "https://api.z.ai";
-const FALLBACK_CONTEXT_WINDOW: u64 = 200_000;
-const ONE_MILLION: u64 = 1_048_576;
-
-/// Model context windows from Z.ai's own model registry (the models endpoint does not report them).
-const CONTEXT_WINDOWS: [(&str, u64); 9] = [
-    ("glm-5.4", ONE_MILLION),
-    ("glm-5.3-flash", ONE_MILLION),
-    ("glm-5.3", ONE_MILLION),
-    ("glm-5.2", ONE_MILLION),
-    ("glm-5.1", 200_000),
-    ("glm-5", 200_000),
-    ("glm-5-turbo", 204_800),
-    ("glm-4.7", 200_000),
-    ("glm-4.5-air", 128_000),
-];
-
-/// Z.ai caps glm-5.4's auto-compact window at half its context.
-const AUTO_COMPACT_WINDOWS: [(&str, u64); 1] = [("glm-5.4", 512_000)];
+/// A window this large or larger is Claude Code's 1M path (`[1m]` on the id).
+const ONE_MILLION: u64 = 1_000_000;
 
 /// The running process's environment as a map (variables that are not UTF-8 are left out).
 #[must_use]
@@ -113,6 +97,9 @@ pub struct ZaiSession<'a> {
     pub anthropic_base: &'a str,
     pub models: &'a Models,
     pub config_dir: Option<&'a str>,
+    /// Context windows by model (`service::models::known_context_windows`: Z.ai's published
+    /// table, or what was set in the console).
+    pub windows: &'a std::collections::BTreeMap<String, u64>,
 }
 
 /// A Z.ai profile's environment: the extra lines first, the Z.ai essentials after so they win.
@@ -129,9 +116,16 @@ pub fn build_zai_env(base: &Vars, extra: &Pairs, session: &ZaiSession<'_>) -> Va
         "1".to_owned(),
     );
     apply(&mut env, extra);
-    let primary = format_model_for_claude(&session.models.primary);
-    let subagent = format_model_for_claude(&session.models.subagent);
-    let fast = format_model_for_claude(&session.models.fast);
+    let window = |model: &str| {
+        session
+            .windows
+            .get(&crate::service::models::context_key(model))
+            .copied()
+    };
+    let for_claude = |model: &str| format_model_for_claude(model, window(model));
+    let primary = for_claude(&session.models.primary);
+    let subagent = for_claude(&session.models.subagent);
+    let fast = for_claude(&session.models.fast);
     let set = |env: &mut Vars, key: &str, value: String| {
         env.insert(key.to_owned(), value);
     };
@@ -146,46 +140,24 @@ pub fn build_zai_env(base: &Vars, extra: &Pairs, session: &ZaiSession<'_>) -> Va
     set(&mut env, "ANTHROPIC_DEFAULT_SONNET_MODEL", subagent.clone());
     set(&mut env, "CLAUDE_CODE_SUBAGENT_MODEL", subagent);
     set(&mut env, "ANTHROPIC_DEFAULT_HAIKU_MODEL", fast);
-    set(
-        &mut env,
-        "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
-        auto_compact_window_for(&session.models.primary).to_string(),
-    );
+    // Z.ai's Claude Code guide sets the compact window to the model's context window
+    // (`1000000` for a 1M model); with no window known, Claude Code keeps its own.
+    if let Some(n) = window(&session.models.primary) {
+        set(&mut env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW", n.to_string());
+    }
     if let Some(dir) = session.config_dir {
         set(&mut env, "CLAUDE_CONFIG_DIR", dir.to_owned());
     }
     env
 }
 
-/// Strip Claude Code's `[1m]` suffix and lowercase, for table lookups.
-fn normalize_model_id(model: &str) -> String {
-    let lower = model.trim().to_lowercase();
-    lower.strip_suffix("[1m]").unwrap_or(&lower).to_owned()
-}
-
-fn context_window_for(model: &str) -> u64 {
-    let key = normalize_model_id(model);
-    CONTEXT_WINDOWS
-        .iter()
-        .find(|(id, _)| *id == key)
-        .map_or(FALLBACK_CONTEXT_WINDOW, |(_, size)| *size)
-}
-
-fn auto_compact_window_for(model: &str) -> u64 {
-    let key = normalize_model_id(model);
-    AUTO_COMPACT_WINDOWS
-        .iter()
-        .find(|(id, _)| *id == key)
-        .map_or_else(|| context_window_for(&key), |(_, size)| *size)
-}
-
 /// Claude Code enables its 1M-context path only for ids ending in `[1m]`.
-fn format_model_for_claude(model: &str) -> String {
+fn format_model_for_claude(model: &str, window: Option<u64>) -> String {
     let id = model.trim();
     if id.is_empty() || id.to_lowercase().ends_with("[1m]") {
         return id.to_owned();
     }
-    if context_window_for(id) >= 1_000_000 {
+    if window.is_some_and(|n| n >= ONE_MILLION) {
         format!("{id}[1m]")
     } else {
         id.to_owned()
@@ -273,6 +245,15 @@ mod tests {
                 anthropic_base: "https://z/api/anthropic",
                 models: &models,
                 config_dir: Some("/p/home"),
+                // As Z.ai's overview publishes them (1M, 200K, 1M).
+                windows: &[
+                    ("glm-5.4", 1_000_000),
+                    ("glm-5.1", 200_000),
+                    ("glm-5.3-flash", 1_000_000),
+                ]
+                .into_iter()
+                .map(|(id, n)| (id.to_owned(), n))
+                .collect(),
             },
         );
         let get = |k: &str| env.get(k).map(String::as_str);
@@ -284,7 +265,7 @@ mod tests {
             get("ANTHROPIC_DEFAULT_HAIKU_MODEL"),
             Some("glm-5.3-flash[1m]")
         );
-        assert_eq!(get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), Some("512000"));
+        assert_eq!(get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), Some("1000000"));
         assert_eq!(
             get("API_TIMEOUT_MS"),
             Some("1"),
@@ -295,9 +276,35 @@ mod tests {
     }
 
     #[test]
-    fn unknown_models_fall_back_to_a_200k_window_and_blank_keys_are_not_overrides() {
-        assert_eq!(context_window_for("nope[1M]"), FALLBACK_CONTEXT_WINDOW);
-        assert_eq!(normalize_model_id(" GLM-5.4[1m] "), "glm-5.4");
+    fn an_unknown_window_leaves_the_id_and_the_compact_window_alone() {
+        assert_eq!(format_model_for_claude("glm-9", None), "glm-9");
+        assert_eq!(format_model_for_claude("glm-9", Some(200_000)), "glm-9");
+        assert_eq!(
+            format_model_for_claude("glm-9", Some(1_000_000)),
+            "glm-9[1m]"
+        );
+        assert_eq!(format_model_for_claude("glm-9[1M]", None), "glm-9[1M]");
+        let models = Models {
+            primary: "glm-9".into(),
+            subagent: "glm-9".into(),
+            fast: "glm-9".into(),
+        };
+        let env = build_zai_env(
+            &Vars::new(),
+            &Pairs::default(),
+            &ZaiSession {
+                api_key: "k",
+                anthropic_base: "https://z",
+                models: &models,
+                config_dir: None,
+                windows: &std::collections::BTreeMap::new(),
+            },
+        );
+        assert_eq!(env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), None);
+    }
+
+    #[test]
+    fn blank_keys_are_not_overrides() {
         let found = overriding_auth_vars(&env_of(&vars(&[
             ("ANTHROPIC_API_KEY", "  "),
             ("ANTHROPIC_AUTH_TOKEN", "t"),

@@ -12,7 +12,7 @@ mod defs;
 mod keychain;
 mod lineage;
 mod manager;
-mod models;
+pub mod models;
 mod names;
 mod renew;
 mod router_cmd;

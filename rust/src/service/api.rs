@@ -39,6 +39,7 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
         ["router", "log"] if call.method == "GET" => Ok(router_log(ctx.home, call)),
         ["router", "routes"] if call.method == "PUT" => set_route(ctx, call),
         ["router", "models"] if call.method == "GET" => Ok(models(ctx, call)),
+        ["router", "models", "context"] if call.method == "PUT" => set_context(ctx, call),
         ["router", "config"] => router_config(ctx, call),
         ["setup"] if call.method == "GET" => Ok(with_manager(ctx.home, ctx, |m| {
             setup::status_value(m, ctx.home, crate::model::time::now_js())
@@ -163,6 +164,10 @@ pub fn catalogue(home: &Home, env: &crate::model::env::Env, force: bool) -> Valu
         sources: Sources {
             anthropic_url: ANTHROPIC_MODELS_URL,
             zai_url: format!("{base}/api/coding/paas/v4/models"),
+            zai_docs_url: env
+                .pick("ZCLAUDE_ZAI_DOCS_URL")
+                .unwrap_or(crate::service::models::ZAI_DOCS_URL)
+                .to_owned(),
             zai_key,
         },
         now_ms: crate::model::time::now_js(),
@@ -180,6 +185,31 @@ fn models(ctx: &Ctx<'_>, call: &Call) -> Value {
         ctx.env,
         matches!(call.query("force"), Some("1" | "true")),
     )
+}
+
+/// `PUT router/models/context {id, contextWindow}`: one model's context window by hand,
+/// over what its provider or Z.ai's published table says; `null` goes back to those.
+fn set_context(ctx: &Ctx<'_>, call: &Call) -> Reply {
+    let id = call
+        .field("id")
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| ApiError::invalid("which model?"))?;
+    let window = match call.body.get("contextWindow") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .filter(|n| (1_000..=100_000_000).contains(n))
+                .ok_or_else(|| {
+                    ApiError::invalid(
+                        "contextWindow is a token count, from 1000 to 100000000, or null",
+                    )
+                })?,
+        ),
+    };
+    crate::service::models::set_context_override(ctx.home, id, window)?;
+    (ctx.emit)(json!({ "kind": "router", "models": id }));
+    Ok(json!({ "id": crate::service::models::context_key(id), "contextWindow": window }))
 }
 
 /// The service a path names; the daemon's own is only ever left as it is from inside the daemon.

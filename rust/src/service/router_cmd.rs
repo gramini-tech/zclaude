@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::model::view::{self, Row};
 use crate::service::api::{DAEMON_WAIT, api};
-use crate::service::models::{Catalogue, Model, Source, resolve_model};
+use crate::service::models::{Catalogue, resolve_model};
 use crate::service::routing::{self, TERMS_URL};
 
 const SUBCOMMANDS: [&str; 8] = [
@@ -567,36 +567,6 @@ fn route(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
 
 // ------------------------------------------------------------------- models
 
-fn catalogue_from(value: &Value, provider: &'static str) -> Catalogue {
-    let models = value
-        .get("models")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|m| {
-            Some(Model {
-                id: m.get("id")?.as_str()?.to_owned(),
-                label: m
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                context_window: None,
-                max_output: None,
-                released_at: None,
-                fast: m.get("fast") == Some(&Value::Bool(true)),
-            })
-        })
-        .collect();
-    Catalogue {
-        provider,
-        models,
-        source: Source::Live,
-        fetched_at: 0.0,
-        detail: None,
-    }
-}
-
 fn models(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     let force = if parsed.flag("force") { "1" } else { "0" };
     let all = ask(
@@ -647,7 +617,7 @@ fn models(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
 /// What each Z.ai target's selector resolves to today: the question somebody editing a route table actually has.
 fn resolve_targets(home: &Home, env: &Env, all: &Value) -> Outcome {
     let config = ask(home, env, "GET", "router/config", &[], &Value::Null)?;
-    let zai = catalogue_from(all.get("zai").unwrap_or(&Value::Null), "zai");
+    let zai = Catalogue::from_value("zai", all.get("zai").unwrap_or(&Value::Null));
     let targets: Vec<(&String, &str)> = config
         .pointer("/config/targets")
         .and_then(Value::as_object)

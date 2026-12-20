@@ -6,9 +6,14 @@
 //! Two rules hold it together. It never mints a token: listing models is not
 //! worth a refresh (lineage.rs explains why a second refresher signs people
 //! out). And it never fails a caller: an unreachable provider answers from the
-//! last live list, else with nothing and the reason. Node pins a Z.ai context
-//! window table as a last resort; that is a hardcoded model-version table
-//! (project rule 8) and is not carried over.
+//! last live list, else with nothing and the reason.
+//!
+//! Z.ai's list has no context windows. Z.ai publishes them in its models overview
+//! (a table with a Context column, `1M`, `200K`), read with the list and kept with
+//! it; a per-model override (`model-overrides.json`, set from the console) wins
+//! (owner, 20 Dec 2026: "read it from a config setting exposed in the web
+//! management interface ... and for now build it by parsing what's published").
+//! No model version is written into the code.
 
 use std::cmp::Ordering;
 use std::time::Duration;
@@ -27,6 +32,8 @@ const BETA_HEADER: &str = "oauth-2025-04-20";
 const TTL_MS: f64 = 6.0 * 60.0 * 60.0 * 1000.0;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const PAGE_LIMIT: u32 = 100;
+/// Where Z.ai publishes each model's context window (a markdown table).
+pub const ZAI_DOCS_URL: &str = "https://docs.z.ai/guides/overview/overview.md";
 
 /// One model, as the catalogue lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +44,8 @@ pub struct Model {
     pub max_output: Option<f64>,
     pub released_at: Option<String>,
     pub fast: bool,
+    /// Where the context window came from: `provider`, `published` or `override`.
+    pub context_from: Option<String>,
 }
 
 impl Model {
@@ -48,6 +57,7 @@ impl Model {
             "maxOutput": self.max_output,
             "releasedAt": self.released_at,
             "fast": self.fast,
+            "contextFrom": self.context_from,
         })
     }
 
@@ -66,7 +76,139 @@ impl Model {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             fast: value.get("fast").and_then(Value::as_bool).unwrap_or(false),
+            context_from: value
+                .get("contextFrom")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         })
+    }
+}
+
+/// A model id as the context tables key it: lowercase, without Claude Code's `[1m]`.
+#[must_use]
+pub fn context_key(id: &str) -> String {
+    let lower = id.trim().to_lowercase();
+    lower.strip_suffix("[1m]").unwrap_or(&lower).to_owned()
+}
+
+/// `1M`, `200K`, `128k`, `131072` as tokens; decimal units, as Z.ai's Claude Code guide
+/// counts them (`CLAUDE_CODE_AUTO_COMPACT_WINDOW: 1000000` for a 1M model).
+fn tokens(text: &str) -> Option<u64> {
+    let text = text.trim().to_uppercase();
+    let (number, unit) = match text.chars().last()? {
+        'M' => (text.get(..text.len() - 1)?, 1_000_000.0),
+        'K' => (text.get(..text.len() - 1)?, 1_000.0),
+        _ => (text.as_str(), 1.0),
+    };
+    let value: f64 = number.trim().parse().ok()?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positive, below 2^53
+    (value > 0.0 && value < 1e12).then(|| (value * unit).round() as u64)
+}
+
+/// Every model in Z.ai's published overview with its context window: the rows of any
+/// markdown table whose header names a `Model` and a `Context` column (rows quoted with
+/// `>` count too). Cells that are not a size (`multiple resolutions`) are skipped.
+#[must_use]
+pub fn parse_published_contexts(markdown: &str) -> std::collections::BTreeMap<String, u64> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut columns: Option<(usize, usize)> = None;
+    for line in markdown.lines() {
+        let row = line.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
+        if !row.starts_with('|') {
+            columns = None;
+            continue;
+        }
+        let cells: Vec<&str> = row
+            .trim()
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        let at = |name: &str| cells.iter().position(|c| c.eq_ignore_ascii_case(name));
+        if let (Some(model), Some(context)) = (at("model"), at("context")) {
+            columns = Some((model, context));
+            continue;
+        }
+        let Some((model, context)) = columns else {
+            continue;
+        };
+        if let (Some(id), Some(size)) = (
+            cells.get(model).map(|m| context_key(m)),
+            cells.get(context).and_then(|c| tokens(c)),
+        ) && !id.is_empty()
+            && !id.starts_with('-')
+        {
+            out.insert(id, size);
+        }
+    }
+    out
+}
+
+/// `<home>/model-overrides.json`: context windows set by hand, per model id.
+fn overrides_path(home: &Home) -> std::path::PathBuf {
+    home.root().join("model-overrides.json")
+}
+
+/// The context windows set by hand.
+#[must_use]
+pub fn context_overrides(home: &Home) -> std::collections::BTreeMap<String, u64> {
+    match store::read_json(&overrides_path(home)) {
+        Read::Json(value) => value
+            .get("contextWindow")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, n)| Some((context_key(id), n.as_u64().filter(|n| *n > 0)?)))
+            .collect(),
+        _ => std::collections::BTreeMap::new(),
+    }
+}
+
+/// Set (or with `None` clear) one model's context window by hand.
+pub fn set_context_override(home: &Home, id: &str, window: Option<u64>) -> std::io::Result<()> {
+    let mut all = context_overrides(home);
+    match window {
+        Some(n) => all.insert(context_key(id), n),
+        None => all.remove(&context_key(id)),
+    };
+    store::write_json_atomic(
+        &overrides_path(home),
+        &json!({ "version": 1, "contextWindow": all }),
+        0o600,
+    )
+}
+
+/// Every context window zclaude knows without asking anyone: the last catalogue's (from
+/// the provider or Z.ai's published table), then the ones set by hand over them. Read by
+/// the launcher, which never waits on the network.
+#[must_use]
+pub fn known_context_windows(home: &Home) -> std::collections::BTreeMap<String, u64> {
+    let mut known = std::collections::BTreeMap::new();
+    if let Read::Json(value) = store::read_json(&home.root().join("models.json")) {
+        for provider in PROVIDERS {
+            let catalogue = value
+                .pointer(&format!("/providers/{provider}"))
+                .map(|v| Catalogue::from_value(provider, v));
+            for model in catalogue.into_iter().flat_map(|c| c.models) {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                if let Some(n) = model.context_window.filter(|n| *n > 0.0) {
+                    known.insert(context_key(&model.id), n as u64);
+                }
+            }
+        }
+    }
+    known.extend(context_overrides(home));
+    known
+}
+
+/// Put the hand-set windows over a catalogue's.
+fn apply_overrides(catalogue: &mut Catalogue, overrides: &std::collections::BTreeMap<String, u64>) {
+    for model in &mut catalogue.models {
+        #[allow(clippy::cast_precision_loss)] // token counts far below 2^52
+        if let Some(n) = overrides.get(&context_key(&model.id)) {
+            model.context_window = Some(*n as f64);
+            model.context_from = Some("override".to_owned());
+        }
     }
 }
 
@@ -110,7 +252,9 @@ impl Catalogue {
         })
     }
 
-    fn from_value(provider: &'static str, value: &Value) -> Self {
+    /// A catalogue as `to_value` wrote it (the cache, or an API reply).
+    #[must_use]
+    pub fn from_value(provider: &'static str, value: &Value) -> Self {
         Self {
             provider,
             models: value
@@ -221,6 +365,7 @@ fn anthropic_model(entry: &Value) -> Option<Model> {
     Some(Model {
         fast: is_fast_tier(&id, &label),
         context_window: positive(entry.get("max_input_tokens")),
+        context_from: positive(entry.get("max_input_tokens")).map(|_| "provider".to_owned()),
         max_output: positive(entry.get("max_tokens")),
         released_at: entry
             .get("created_at")
@@ -235,6 +380,8 @@ fn anthropic_model(entry: &Value) -> Option<Model> {
 pub struct Sources<'a> {
     pub anthropic_url: &'a str,
     pub zai_url: String,
+    /// Where Z.ai publishes its models' context windows (`ZAI_DOCS_URL`).
+    pub zai_docs_url: String,
     /// A Z.ai key, if any profile has one.
     pub zai_key: Option<String>,
 }
@@ -260,6 +407,20 @@ fn get(url: &str, headers: &[(&str, String)]) -> Result<Value, String> {
         return Err(format!("HTTP {}", response.status().as_u16()));
     }
     response.json().map_err(|e| e.to_string())
+}
+
+fn get_text(url: &str) -> Result<String, String> {
+    let response = reqwest::blocking::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(url)
+        .send()
+        .map_err(|e| e.without_url().to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status().as_u16()));
+    }
+    response.text().map_err(|e| e.to_string())
 }
 
 fn rows(listing: &Value) -> Vec<Value> {
@@ -334,6 +495,7 @@ impl Lister<'_> {
                         max_output: None,
                         released_at: None,
                         fast: is_fast_tier(id, ""),
+                        context_from: None,
                     })
                     .collect();
                 if models.is_empty() {
@@ -342,8 +504,41 @@ impl Lister<'_> {
                         "the models endpoint returned nothing usable",
                     );
                 }
+                self.publish_contexts(&mut models);
                 order_models(&mut models);
                 self.live("zai", models)
+            }
+        }
+    }
+
+    /// Each Z.ai model's context window from Z.ai's published table; when that page cannot
+    /// be read or parsed this time, the window the last catalogue had for the model stays.
+    fn publish_contexts(&self, models: &mut [Model]) {
+        let published = match get_text(&self.sources.zai_docs_url) {
+            Ok(text) => parse_published_contexts(&text),
+            Err(why) => {
+                tracing::debug!(%why, "Z.ai's published context windows not read");
+                std::collections::BTreeMap::new()
+            }
+        };
+        let before: std::collections::BTreeMap<String, (f64, Option<String>)> = self
+            .cache()
+            .get("zai")
+            .map(|v| Catalogue::from_value("zai", v).models)
+            .into_iter()
+            .flatten()
+            .filter(|m| m.context_from.as_deref() != Some("override"))
+            .filter_map(|m| Some((context_key(&m.id), (m.context_window?, m.context_from))))
+            .collect();
+        for model in models {
+            let key = context_key(&model.id);
+            #[allow(clippy::cast_precision_loss)] // token counts far below 2^52
+            if let Some(n) = published.get(&key) {
+                model.context_window = Some(*n as f64);
+                model.context_from = Some("published".to_owned());
+            } else if let Some((n, from)) = before.get(&key) {
+                model.context_window = Some(*n);
+                model.context_from.clone_from(from);
             }
         }
     }
@@ -381,7 +576,15 @@ impl Lister<'_> {
 
     /// Every model a provider has, newest first. A fresh live answer is served from the cache;
     /// a stale one beats the empty fallback (the ids were real once), with the reason kept.
+    #[must_use]
     pub fn list(&self, provider: &'static str, force: bool) -> Catalogue {
+        let mut catalogue = self.list_unset(provider, force);
+        apply_overrides(&mut catalogue, &context_overrides(self.home));
+        catalogue
+    }
+
+    /// The catalogue as fetched or cached, before the hand-set windows.
+    fn list_unset(&self, provider: &'static str, force: bool) -> Catalogue {
         let cache = self.cache();
         let cached = cache
             .get(provider)
@@ -416,6 +619,7 @@ impl Lister<'_> {
         }
     }
 
+    #[must_use]
     pub fn list_all(&self, force: bool) -> Vec<Catalogue> {
         PROVIDERS.iter().map(|p| self.list(p, force)).collect()
     }
@@ -491,6 +695,7 @@ mod tests {
             max_output: None,
             released_at: released.map(str::to_owned),
             fast: is_fast_tier(id, ""),
+            context_from: None,
         }
     }
 
@@ -577,5 +782,31 @@ mod tests {
         assert_eq!(parsed.context_window, Some(1000.0));
         assert_eq!(parsed.max_output, None, "a zero is nobody saying");
         assert!(anthropic_model(&json!({"display_name": "x"})).is_none());
+    }
+
+    #[test]
+    fn z_ai_s_published_overview_gives_each_model_its_context_window() {
+        // The page as docs.z.ai served it on 20 Dec 2026 (goldens/service/zai-overview.md).
+        let page = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/goldens/service/zai-overview.md"
+        ));
+        let windows = parse_published_contexts(page);
+        assert_eq!(windows.get("glm-5.4"), Some(&1_000_000));
+        assert_eq!(windows.get("glm-5.3-flash"), Some(&1_000_000));
+        assert_eq!(
+            windows.get("glm-5.2"),
+            Some(&1_000_000),
+            "a row quoted with >"
+        );
+        assert_eq!(windows.get("glm-5.1"), Some(&200_000));
+        assert_eq!(windows.get("glm-4.6"), Some(&200_000));
+        assert_eq!(windows.get("glm-image"), None, "not a size: skipped");
+        assert!(windows.len() >= 10, "{windows:?}");
+        assert_eq!(tokens("128k"), Some(128_000));
+        assert_eq!(tokens("131072"), Some(131_072));
+        assert_eq!(tokens("1.5M"), Some(1_500_000));
+        assert_eq!(tokens("multiple resolutions"), None);
+        assert_eq!(context_key(" GLM-5.4[1m] "), "glm-5.4");
     }
 }
