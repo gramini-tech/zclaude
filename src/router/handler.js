@@ -157,6 +157,21 @@ async function observeQuota({ target, upstream, req, deps }) {
  * type and message, or the first characters of whatever came back. The 400s
  * of 19 Dec 2026 could not be explained because nothing kept this.
  */
+/**
+ * What the move watch (moves.js) adds to a ledger row: `crossOrg` when the
+ * request went to an account in another organization than the session's own,
+ * `moved` on the first such request, and how many thinking blocks Anthropic
+ * dropped.
+ */
+function moveFields(deps, row, { status, error, dropped }) {
+  const seen = deps.moves?.note({ session: row.session, account: row.account, status, error, dropped });
+  return {
+    ...(seen?.crossOrg && { crossOrg: true }),
+    ...(seen?.moved && { moved: true }),
+    ...(dropped > 0 && { dropped }),
+  };
+}
+
 /** The ledger's error field for a reply that was not streamed: its summary when it failed. */
 const errorOf = (status, text) => (status >= 400 ? errorSummary(text) : null);
 
@@ -522,6 +537,26 @@ function bindConversation({ request, target, upstream, deps }) {
  * After `writeHead` the account is fixed and nothing can be retried, which is
  * why every decision is above this line. Keep it that way.
  */
+/** A reply that came whole (an error, or a non-streamed answer): sent on, and recorded. */
+function commitWhole({ res, answer, target, request, deps, startedAt, attemptIndex, via }) {
+  const { upstream } = answer;
+  const { now = Date.now, ledger } = deps;
+  const text = upstream.text ?? "";
+  res.end(text);
+  const read = readWholeUsage(text);
+  const row = ledgerRow({ startedAt, request, target, via, attemptIndex });
+  const error = errorOf(upstream.status, text);
+  ledger?.record({
+    ...row,
+    model: read?.model ?? answer.resolved ?? request.normalized,
+    status: upstream.status,
+    ms: now() - startedAt,
+    usage: read?.usage,
+    error,
+    ...moveFields(deps, row, { status: upstream.status, error, dropped: read?.dropped ?? 0 }),
+  });
+}
+
 async function commit({ res, answer, target, request, deps, startedAt, attemptIndex }) {
   const { upstream } = answer;
   const { now = Date.now, ledger } = deps;
@@ -540,17 +575,7 @@ async function commit({ res, answer, target, request, deps, startedAt, attemptIn
   bindConversation({ request, target, upstream, deps });
 
   if (!upstream.body) {
-    const text = upstream.text ?? "";
-    res.end(text);
-    const read = readWholeUsage(text);
-    ledger?.record({
-      ...ledgerRow({ startedAt, request, target, via, attemptIndex }),
-      model: read?.model ?? answer.resolved ?? request.normalized,
-      status: upstream.status,
-      ms: now() - startedAt,
-      usage: read?.usage,
-      error: errorOf(upstream.status, text),
-    });
+    commitWhole({ res, answer, target, request, deps, startedAt, attemptIndex, via });
     return;
   }
 
@@ -575,14 +600,17 @@ async function commit({ res, answer, target, request, deps, startedAt, attemptIn
     // An aborted stream still billed what it produced, so this runs on that
     // path too. Skipping it is how an account drifts out of step with reality
     // after somebody hits escape ten times.
+    const row = ledgerRow({ startedAt, request, target, via, attemptIndex });
+    const error = seen.sawError ? seen.errorDetail : null;
     ledger?.record({
-      ...ledgerRow({ startedAt, request, target, via, attemptIndex }),
+      ...row,
       model: seen.model ?? answer.resolved ?? request.normalized,
       status: upstream.status,
       ms: now() - startedAt,
       usage: usageKnown ? seen.usage : null,
       bytes: seen.bytes,
-      error: seen.sawError ? seen.errorDetail : null,
+      error,
+      ...moveFields(deps, row, { status: upstream.status, error, dropped: seen.dropped }),
     });
   }
 }

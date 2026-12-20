@@ -113,7 +113,12 @@ async function cmdStatus({ env, options }) {
     }),
   );
 
-  const [alternates, serving] = await Promise.all([alternatesNow(config, env), readServing({ env })]);
+  const [alternates, serving, entries] = await Promise.all([
+    alternatesNow(config, env),
+    readServing({ env }),
+    readLedgerFile({ env, limit: Number.MAX_SAFE_INTEGER }).catch(() => []),
+  ]);
+  const moves = crossOrgMoves(entries);
   if (options.json) {
     const running = state ? { pid: state.pid, port: state.port, live: Boolean(health), health } : null;
     const summary = {
@@ -127,6 +132,7 @@ async function cmdStatus({ env, options }) {
       // Which account each session's requests are on now, and which alternate
       // answered each class last (router/serving.js).
       serving,
+      moves,
       targets: config.targets,
       routes: table,
     };
@@ -134,8 +140,35 @@ async function cmdStatus({ env, options }) {
     return EXIT.OK;
   }
 
-  printView(statusView({ config, path, exists, warnings, state, health, alternates, serving, table }));
+  printView(statusView({ config, path, exists, warnings, state, health, alternates, serving, table, moves }));
   return EXIT.OK;
+}
+
+/**
+ * Sessions moved to an account in another organization than their own (the
+ * move watch, router/moves.js), from the ledger's `moved` rows: how many moves
+ * worked and failed, and the last one, so the first real move is visible here.
+ */
+export function crossOrgMoves(entries) {
+  const moved = entries.filter((one) => one.moved);
+  const failed = moved.filter((one) => !(one.status >= 200 && one.status < 300));
+  const last = moved.at(-1) ?? null;
+  return { worked: moved.length - failed.length, failed: failed.length, last };
+}
+
+/** The status line for moves across organizations, once there has been one. */
+function movesLine(moves) {
+  if (!moves?.last) return [];
+  const when = new Date(moves.last.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const ok = moves.last.status >= 200 && moves.last.status < 300;
+  const result = ok ? "worked" : style(`failed (${moves.last.status})`, "red");
+  const tally = `${moves.worked} worked${moves.failed > 0 ? `, ${style(`${moves.failed} failed`, "red")}` : ""}`;
+  return [
+    {
+      label: "cross-org",
+      value: `${tally} ${grey(`· last ${when}: ${moves.last.session} → ${moves.last.account}`)} ${result}`,
+    },
+  ];
 }
 
 /**
@@ -143,7 +176,7 @@ async function cmdStatus({ env, options }) {
  * helpers, what answered lately, where each class goes, and the router
  * itself, each with the command that changes it.
  */
-function statusView({ config, path, exists, warnings, state, health, alternates, serving, table }) {
+function statusView({ config, path, exists, warnings, state, health, alternates, serving, table, moves = null }) {
   const mode =
     config.anthropic === "balanced"
       ? "every request on the account with the most room"
@@ -186,6 +219,7 @@ function statusView({ config, path, exists, warnings, state, health, alternates,
         : { label: "mode", value: grey("sessions go straight to Anthropic"), action: "zclaude router on" },
       ...helpers,
       ...recent,
+      ...movesLine(moves),
       ...routes,
       running,
       { label: "table", value: `${path}${exists ? "" : grey(" (defaults)")}`, action: "zclaude router config" },

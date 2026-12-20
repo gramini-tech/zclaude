@@ -38,6 +38,7 @@ const SAMPLE_CHARS = 200;
  * @property {number} bytes
  * @property {boolean} parsed false when the stream outran the parser
  * @property {boolean} usageSeen whether a message_start or message_delta arrived
+ * @property {number} dropped thinking blocks Anthropic dropped from the request (droppedThinking)
  * @property {string | null} sample the first `data:` line, kept for a stream that carried no usage
  */
 
@@ -64,6 +65,7 @@ export function createUsageTap() {
     parsed: true,
     usageSeen: false,
     sample: null,
+    dropped: 0,
   };
   let tail = "";
 
@@ -86,6 +88,7 @@ export function createUsageTap() {
       // burn estimator counts spend that never happened.
       if (typeof event.message?.model === "string") state.model = event.message.model;
       readUsage(event.message?.usage, state.usage);
+      state.dropped = droppedThinking(event.message);
       state.usageSeen = true;
       return;
     }
@@ -144,5 +147,15 @@ export function readWholeUsage(text) {
   }
   const usage = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 };
   readUsage(body?.usage, usage);
-  return { model: typeof body?.model === "string" ? body.model : null, usage };
+  return { model: typeof body?.model === "string" ? body.model : null, usage, dropped: droppedThinking(body) };
+}
+
+/**
+ * How many thinking blocks Anthropic dropped from the request rather than
+ * refusing it (the thinking-binding beta, body.js boundThinking): its
+ * `input_transformations`, on the message itself.
+ */
+export function droppedThinking(message) {
+  const list = Array.isArray(message?.input_transformations) ? message.input_transformations : [];
+  return list.filter((one) => String(one?.type ?? "").startsWith("thinking_dropped")).length;
 }

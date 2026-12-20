@@ -516,6 +516,42 @@ describe("the multi-provider router", () => {
     assert.match(hover(loaded), /\[Turn off\]\(command:zclaude\.routerOff\)/u);
   });
 
+  it("announces each move to an account in another organization once, with how it went, never one from before", async () => {
+    const extra = {
+      router: {
+        ...ROUTER_ON,
+        moves: { worked: 1, failed: 0, last: { at: 1, session: "old", account: "max", status: 200 } },
+      },
+    };
+    const loaded = activated(extra);
+    await settled();
+    assert.ok(
+      loaded.recorded.messages.every((text) => !/another organization/u.test(text)),
+      "not replayed",
+    );
+    extra.router.moves.last = { at: 2, session: "gramini", account: "max", status: 200, dropped: 1 };
+    await loaded.recorded.commands.get("zclaude.refresh")();
+    await settled();
+    assert.ok(
+      loaded.recorded.messages.some((text) =>
+        /gramini moved to max, an account in another organization\. It worked; 1 thinking block dropped\./u.test(text),
+      ),
+    );
+    await loaded.recorded.commands.get("zclaude.refresh")();
+    await settled();
+    assert.equal(loaded.recorded.messages.filter((text) => /another organization/u.test(text)).length, 1, "said once");
+    extra.router.moves.last = {
+      at: 3,
+      session: "hoomanely",
+      account: "max",
+      status: 400,
+      error: "invalid_request_error: x",
+    };
+    await loaded.recorded.commands.get("zclaude.refresh")();
+    await settled();
+    assert.ok(loaded.recorded.messages.some((text) => /It failed: HTTP 400, invalid_request_error: x/u.test(text)));
+  });
+
   it("shows no router line when zclaude cannot say (an older one)", async () => {
     const loaded = activated({ json: () => null });
     await settled();

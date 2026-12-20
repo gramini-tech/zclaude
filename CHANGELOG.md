@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.3
+
+- A watch on moves across organizations (0.6.2 drops foreign thinking on them): the first request a session sends to an account in another organization is
+  marked in the ledger (`moved`, and `crossOrg` on every request there, with how many thinking blocks
+  Anthropic dropped), logged as worked or failed, counted on a `cross-org` line in `zclaude router
+  status`, and announced by the VS Code extension (0.15.2) once per move. The router itself starts no
+  process, so it never notifies on its own.
+
 ## 0.6.2
 
 - A request the router sends with another account's login asks Anthropic to drop signed thinking from

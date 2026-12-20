@@ -15,6 +15,7 @@ import { HOST, loadRouterConfig, routerConfigPath } from "./config.js";
 import { createAffinity } from "./affinity.js";
 import { createLedger } from "./ledger.js";
 import { createSelector } from "./select.js";
+import { createMoveWatch } from "./moves.js";
 import { createTokenCache } from "./credentials.js";
 import { createControl } from "./control.js";
 import { startRouter } from "./server.js";
@@ -90,6 +91,15 @@ function buildDeps({ env, config, security, fetchImpl, ledger }) {
       // under the account that profile (or the default login) holds.
       recordForProfile: (name) =>
         !name || name === "claude" ? Promise.resolve(defaultLoginRecord(env)) : selector.record(name),
+      // Sessions moved to an account in another organization: said each time, with how it went.
+      moves: createMoveWatch({
+        orgOf: (name) => {
+          const account = selector.snapshot().accounts.find((one) => one.name === name);
+          return account?.organizationUuid
+            ? { id: account.organizationUuid, name: account.organization ?? null }
+            : null;
+        },
+      }),
       catalogue: {
         list: (options) => listModels({ security, fetchImpl, ...options }),
         resolve: resolveModel,

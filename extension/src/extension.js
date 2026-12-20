@@ -195,6 +195,7 @@ async function refreshStatusBar({ force = false } = {}) {
     const editorClaude = Boolean(vscode.extensions.getExtension(CLAUDE_CODE_EXTENSION));
     item.tooltip = panel(hoverPanel({ entries, chosen, busy, version: installed, error, router, sync, editorClaude }));
     offerJoins(sync).catch((error_) => log(`join request: ${error_.message}`));
+    announceMoves(router);
     setJoinPoll(Boolean(sync?.enabled));
   } catch (error) {
     log(`could not read the accounts: ${error.message}`);
@@ -574,6 +575,29 @@ async function syncLogin() {
       : null,
   ].filter(Boolean);
   tell(`${picked.label}: ${parts.join(" · ") || "nothing to sign in"}.`, summary.failed.length > 0 ? "error" : "info");
+}
+
+/** The last move across organizations this window has seen; the first read only sets it. */
+let movesSeen = null;
+
+/**
+ * Say when the router moved a session to an account in another organization,
+ * and whether that worked (\`zclaude router status\` keeps the tally). Each
+ * move is said once; one made before this window opened is not replayed.
+ */
+function announceMoves(router) {
+  const last = router?.moves?.last ?? null;
+  const at = last?.at ?? 0;
+  if (movesSeen === null || at <= movesSeen) {
+    movesSeen = Math.max(movesSeen ?? 0, at);
+    return;
+  }
+  movesSeen = at;
+  const what = `${last.session} moved to ${last.account}, an account in another organization`;
+  if (last.status >= 200 && last.status < 300) {
+    const dropped = last.dropped ? `; ${last.dropped} thinking block${last.dropped === 1 ? "" : "s"} dropped` : "";
+    tell(`zclaude: ${what}. It worked${dropped}.`);
+  } else tell(`zclaude: ${what}. It failed: HTTP ${last.status}${last.error ? `, ${last.error}` : ""}.`, "error");
 }
 
 /** Join requests already asked about in this window, so each is asked once. */
