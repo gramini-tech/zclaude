@@ -6,30 +6,13 @@
     <title>zclaude</title>
     <link rel="icon" href="/__zclaude/ui/favicon.svg" />
     <link rel="stylesheet" href="/__zclaude/app/app.css" />
-    <script src="/__zclaude/app/app.js" defer></script>
+    <script type="module" src="/__zclaude/app/app.js"></script>
   </head>
   <body>
     <aside class="nav">
       <div class="brand"><img src="/__zclaude/ui/favicon.svg" alt="" /><span>zclaude</span></div>
-      <nav>
-        <a href="#overview" class="active" data-section="overview">Overview</a>
-        <a href="/__zclaude/ui">Router</a>
-      </nav>
-      <div class="version" id="version"></div>
+      <nav id="nav" aria-label="Pages"></nav>
     </aside>
-    <main>
-      <section id="overview">
-        <header class="head">
-          <h1>Overview</h1>
-          <div class="pills" id="pills"></div>
-        </header>
-        <p class="notice" id="notice" hidden></p>
-        <h2>Claude accounts</h2>
-        <div class="cards" id="accounts"></div>
-        <h2 id="others-title" hidden>Other profiles</h2>
-        <ul class="others" id="others"></ul>
-        <footer class="foot" id="updated"></footer>
-      </section>
-    </main>
+    <main id="main"></main>
   </body>
 </html>

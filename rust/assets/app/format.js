@@ -1,0 +1,52 @@
+// How the page says times and levels. The countdowns take `now` (ms), so a
+// test can ask about a fixed moment.
+
+const MINUTE = 60_000;
+
+/** A moment as a local clock time, HH:MM. */
+export function clock(ms) {
+  if (!ms) return "";
+  const at = new Date(ms);
+  const two = (part) => String(part).padStart(2, "0");
+  return `${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
+/** "in 12m", "in 3h 5m", "in 2d", or "now" when it has passed. */
+export function inText(ms, now = Date.now()) {
+  if (!ms) return "";
+  const left = ms - now;
+  if (left <= 0) return "now";
+  const minutes = Math.round(left / MINUTE);
+  if (minutes < 60) return `in ${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `in ${hours}h ${minutes % 60}m`;
+  return `in ${Math.round(hours / 24)}d`;
+}
+
+/** "resets in 12m" for a usage window; "resetting" once its reset time passed. */
+export function resetsText(ms, now = Date.now()) {
+  if (!ms) return "";
+  const left = inText(ms, now);
+  return left === "now" ? "resetting" : `resets ${left}`;
+}
+
+/** A date and time for things that happened (started at, created at). */
+export function dateTime(value) {
+  if (!value) return "";
+  const ms = typeof value === "number" ? value : Date.parse(value);
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  return new Date(ms).toLocaleString();
+}
+
+/** A usage bar's tone. */
+export function level(pct, critical) {
+  const value = Number(pct) || 0;
+  if (critical || value >= 90) return "hot";
+  if (value >= 70) return "warn";
+  return "ok";
+}
+
+/** The first word of a sentence, so a long server message still fits a status line. */
+export function firstLine(text) {
+  return String(text ?? "").split("\n", 1)[0];
+}

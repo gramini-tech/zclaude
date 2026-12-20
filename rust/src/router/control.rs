@@ -1,7 +1,8 @@
 //! The control plane under `/__zclaude/` (Node's router/control.js, port spec
 //! 6.2): who is asking (the router token as a bearer is the CLI; a page
 //! cookie is the browser), one-time tickets that open the local page, its
-//! fixed asset map, and the read endpoints the page polls. No CORS, ever.
+//! fixed asset map, and the read endpoints the page re-reads when the daemon
+//! announces a change. No CORS, ever.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -87,59 +88,62 @@ impl Events {
     }
 }
 
+/// One embedded page file: its served path, its content type and its bytes.
+macro_rules! page {
+    ($path:literal, $file:literal, $kind:expr) => {
+        (
+            $path,
+            $kind,
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), $file)),
+        )
+    };
+}
+
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+const HTML: &str = "text/html; charset=utf-8";
+
 /// The pages, compiled into the binary: no Node and no files at run time.
-/// `/app` is the management app (this crate's own, in assets/app). `/ui` is
-/// Node's router page, embedded from the repository's one copy (src/router/ui)
-/// until the app's router section replaces it. The favicon is drawn once by
-/// Node's logo code (rust/goldens/node-writers.mjs).
-const PAGE: [(&str, &str, &[u8]); 7] = [
-    (
-        "/app",
-        "text/html; charset=utf-8",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/app/index.html"
-        )),
+/// `/app` is the management app (this crate's own, in assets/app: the shell
+/// and, under `pages/`, one module per page). `/ui` is Node's router page,
+/// embedded from the repository's one copy (src/router/ui) until the app's
+/// router section replaces it. The favicon is drawn once by Node's logo code
+/// (rust/goldens/node-writers.mjs).
+const PAGE: [(&str, &str, &[u8]); 18] = [
+    page!("/app", "/assets/app/index.html", HTML),
+    page!("/app/app.js", "/assets/app/app.js", JS),
+    page!("/app/app.css", "/assets/app/app.css", CSS),
+    page!("/app/api.js", "/assets/app/api.js", JS),
+    page!("/app/dom.js", "/assets/app/dom.js", JS),
+    page!("/app/format.js", "/assets/app/format.js", JS),
+    page!("/app/shell.js", "/assets/app/shell.js", JS),
+    page!("/app/state.js", "/assets/app/state.js", JS),
+    page!("/app/ui.js", "/assets/app/ui.js", JS),
+    page!(
+        "/app/pages/overview.js",
+        "/assets/app/pages/overview.js",
+        JS
     ),
-    (
-        "/app/app.js",
-        "text/javascript; charset=utf-8",
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/app/app.js")),
+    page!(
+        "/app/pages/profile-detail.js",
+        "/assets/app/pages/profile-detail.js",
+        JS
     ),
-    (
-        "/app/app.css",
-        "text/css; charset=utf-8",
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/app/app.css")),
+    page!(
+        "/app/pages/profiles.js",
+        "/assets/app/pages/profiles.js",
+        JS
     ),
-    (
-        "/ui",
-        "text/html; charset=utf-8",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../src/router/ui/app.html"
-        )),
+    page!("/app/pages/router.js", "/assets/app/pages/router.js", JS),
+    page!(
+        "/app/pages/sessions.js",
+        "/assets/app/pages/sessions.js",
+        JS
     ),
-    (
-        "/ui/app.js",
-        "text/javascript; charset=utf-8",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../src/router/ui/app.js"
-        )),
-    ),
-    (
-        "/ui/app.css",
-        "text/css; charset=utf-8",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../src/router/ui/app.css"
-        )),
-    ),
-    (
-        "/ui/favicon.svg",
-        "image/svg+xml",
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/favicon.svg")),
-    ),
+    page!("/ui", "/../src/router/ui/app.html", HTML),
+    page!("/ui/app.js", "/../src/router/ui/app.js", JS),
+    page!("/ui/app.css", "/../src/router/ui/app.css", CSS),
+    page!("/ui/favicon.svg", "/assets/favicon.svg", "image/svg+xml"),
 ];
 
 fn random_id() -> String {

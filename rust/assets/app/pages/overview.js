@@ -1,0 +1,157 @@
+// The overview: zclaude and the router as pills, who goes next per class, the
+// accounts with their usage windows, who sits out, and when the next re-rank is.
+
+import { el } from "../dom.js";
+import { clock, dateTime, inText, level, resetsText } from "../format.js";
+import { classesOf } from "../state.js";
+import { head, notice, pill, section } from "../ui.js";
+
+const WINDOW_NAMES = { fiveHour: "5-hour", weekly: "Weekly" };
+
+/** zclaude on or off, the router, the permission mode. */
+export function pills(overview) {
+  const router = overview?.router ?? {};
+  const bypass = overview?.permissionMode === "bypass";
+  return [
+    pill("zclaude", overview ? (overview.off ? "off" : "on") : "...", overview?.off ? "hot" : "ok"),
+    pill("router", router.enabled ? `on, ${router.mode ?? "sticky"}` : "off", router.enabled ? "ok" : "warn"),
+    pill("permissions", overview?.permissionMode ?? "claude", bypass ? "hot" : ""),
+  ];
+}
+
+export function offNotice(overview) {
+  if (!overview?.off) return null;
+  const since = overview.offSince ? ` since ${dateTime(overview.offSince)}` : "";
+  const text = `zclaude is switched off${since}. No session starts until it is switched on again.`;
+  return notice(text, "error");
+}
+
+/** One usage window: its name, how full, when it resets, and the bar. */
+export function windowRow(win, now = Date.now()) {
+  const pct = Math.max(0, Math.min(100, Number(win.pct) || 0));
+  const fill = el("div", { class: level(pct, win.critical) });
+  // CSSOM writes are allowed by the page's style-src 'self' policy; inline style attributes are not.
+  fill.style.width = `${pct}%`;
+  const name = `${WINDOW_NAMES[win.name] ?? win.name}${win.critical ? " (critical)" : ""}`;
+  const figure = el("span", { class: "pct", text: `${Math.round(pct)}%` });
+  const label = el("div", { class: "window-label" }, el("span", { text: name }), figure);
+  label.append(` ${resetsText(win.resetsAtMs, now)}`);
+  return el("div", { class: "window" }, label, el("div", { class: "bar" }, fill));
+}
+
+export function accountCard(account, now = Date.now()) {
+  const flags = [
+    account.signedOut && "signed out",
+    account.refreshExpired && "login expired",
+    account.quarantined && "quarantined",
+    account.drifted && "signed in to another account",
+  ].filter(Boolean);
+  const title = el("div", { class: "card-head" }, el("span", { class: "name", text: account.name }));
+  title.append(el("span", { class: "plan", text: account.plan ?? "" }));
+  const card = el("article", { class: "card" }, title);
+  card.append(
+    flags.length > 0
+      ? el("div", { class: "flags" }, ...flags.map((flag) => el("span", { class: "flag", text: flag })))
+      : null,
+  );
+  if (account.windows?.length > 0) for (const win of account.windows) card.append(windowRow(win, now));
+  else card.append(el("p", { class: "empty", text: "No usage seen yet." }));
+  const sessions = account.sessions === 1 ? "1 session open" : `${account.sessions ?? 0} sessions open`;
+  const perWeek = account.windowsPerWeek ? `, ${account.windowsPerWeek} windows a week` : "";
+  card.append(el("div", { class: "card-foot", text: `${sessions}${perWeek}` }));
+  return card;
+}
+
+/** "spend by HH:MM" for an account with a deadline; "no deadline" for one without. */
+export function deadlineText(deadline, now = Date.now()) {
+  if (!deadline) return "no deadline";
+  if (deadline <= now) return `spending since ${clock(deadline)}`;
+  return `spend by ${clock(deadline)} (${inText(deadline, now)})`;
+}
+
+function orderRow(row, now) {
+  const when = el("span", { class: "muted", text: ` ${deadlineText(row.deadline, now)}` });
+  return el("li", {}, el("span", { text: row.name }), when);
+}
+
+/** One class's order: who goes next on top, the rest below, each with its deadline. */
+export function orderCard(klass, rows, now = Date.now()) {
+  const [next, ...rest] = rows ?? [];
+  const body = [];
+  if (!next) body.push(el("p", { class: "empty", text: `No account can take ${klass} work right now.` }));
+  else {
+    const nextName = el("b", { text: next.name });
+    const nextWhen = el("span", { class: "muted", text: ` ${deadlineText(next.deadline, now)}` });
+    body.push(el("div", { class: "next" }, el("span", { class: "k", text: "Next" }), nextName, nextWhen));
+    if (rest.length > 0) body.push(el("ol", { class: "order" }, ...rest.map((row) => orderRow(row, now))));
+  }
+  return el("article", { class: "card order-card" }, el("h3", { text: klass }), ...body);
+}
+
+export function sittingOutList(list, now = Date.now()) {
+  if (!list || list.length === 0) return el("p", { class: "empty", text: "Nobody is sitting out." });
+  const rows = list.map((row) => {
+    const until = ` ${row.klass ?? "every class"}, until ${clock(row.until)} (${inText(row.until, now)})`;
+    return el(
+      "li",
+      {},
+      el("b", { text: row.name }),
+      el("span", { class: "muted", text: until }),
+      el("span", { class: "why", text: row.why }),
+    );
+  });
+  return el("ul", { class: "rows" }, ...rows);
+}
+
+/** When the ranking was made and when the next re-rank is due. */
+export function rankFoot(ranking, now = Date.now()) {
+  if (!ranking) return "";
+  const next = ranking.nextEvent
+    ? ` Next re-rank ${clock(ranking.nextEvent)} (${inText(ranking.nextEvent, now)}).`
+    : "";
+  return `Ranked at ${clock(ranking.at)}.${next}`;
+}
+
+/** Who goes next, per class, in the page's fixed class order. */
+export function orderSection(ranking, now = Date.now()) {
+  const classes = ranking?.classes ?? {};
+  const cards = classesOf(ranking).map((klass) => orderCard(klass, classes[klass], now));
+  return section("Who goes next", el("div", { class: "cards" }, ...cards));
+}
+
+export function otherProfiles(profiles) {
+  if (!profiles || profiles.length === 0) return null;
+  const rows = profiles.map((profile) => {
+    const kind = profile.kind === "zai" ? "Z.ai" : `local, ${profile.url}`;
+    return el("li", {}, el("span", { text: profile.name }), el("span", { class: "muted", text: ` ${kind}` }));
+  });
+  return section("Other profiles", el("ul", { class: "rows" }, ...rows));
+}
+
+export function createOverviewPage() {
+  return {
+    render(data, { now = Date.now() } = {}) {
+      const { overview, ranking } = data;
+      const accounts = overview?.accounts ?? [];
+      const cards = accounts.map((account) => accountCard(account, now));
+      const title = head("Overview", el("div", { class: "pills" }, ...pills(overview)));
+      const rank = el("footer", { class: "foot", text: rankFoot(ranking, now) });
+      return el(
+        "section",
+        {},
+        title,
+        offNotice(overview),
+        orderSection(ranking, now),
+        section("Sitting out", sittingOutList(ranking?.sittingOut, now), rank),
+        section(
+          "Claude accounts",
+          accounts.length > 0
+            ? el("div", { class: "cards" }, ...cards)
+            : el("p", { class: "empty", text: "No Claude accounts yet." }),
+        ),
+        otherProfiles(overview?.profiles),
+        overview?.version ? el("footer", { class: "foot", text: `daemon ${overview.version}` }) : null,
+      );
+    },
+  };
+}
