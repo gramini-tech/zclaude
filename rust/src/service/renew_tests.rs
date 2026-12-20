@@ -85,7 +85,7 @@ fn expiring() -> u64 {
 fn a_login_about_to_expire_is_refreshed_and_written_back_whole() {
     let setup = Setup::new(&["work"]);
     setup.store("work", &login("old-access", "old-refresh", expiring()));
-    let fake = Fake::start(vec![answer(200, rotated())]);
+    let fake = Fake::start(vec![answer(200, &rotated())]);
     let report = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(
         report.entries[0].step,
@@ -136,7 +136,7 @@ fn a_login_about_to_expire_is_refreshed_and_written_back_whole() {
 fn a_fresh_login_is_left_alone_unless_forced() {
     let setup = Setup::new(&["work"]);
     setup.store("work", &login("a", "r", 1_000_000_000_000 + 3 * 3_600_000));
-    let fake = Fake::start(vec![answer(200, rotated())]);
+    let fake = Fake::start(vec![answer(200, &rotated())]);
     let report = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(report.entries[0].step.state(), "fresh");
     assert_eq!(report.entries[0].step.describe(), "still fresh for 3.0h");
@@ -168,7 +168,7 @@ fn a_profile_with_a_live_session_is_never_refreshed() {
         .write(&setup.scratch.home)
         .unwrap();
     }
-    let fake = Fake::start(vec![answer(200, rotated())]);
+    let fake = Fake::start(vec![answer(200, &rotated())]);
     let report = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(
         report.entries[0].step.state(),
@@ -194,7 +194,7 @@ fn a_profile_with_a_live_session_is_never_refreshed() {
 fn an_unknown_session_list_reads_as_busy() {
     let setup = Setup::new(&["work"]);
     setup.store("work", &login("a", "r", expiring()));
-    let fake = Fake::start(vec![answer(200, rotated())]);
+    let fake = Fake::start(vec![answer(200, &rotated())]);
     let report = setup.run(&fake.url, false, None).unwrap();
     assert_eq!(report.entries[0].step.state(), "in-use");
     assert!(
@@ -216,7 +216,7 @@ fn a_login_shared_with_the_default_login_is_never_refreshed_or_written() {
         .items
         .borrow_mut()
         .insert(DEFAULT_SERVICE.into(), shared);
-    let fake = Fake::start(vec![answer(200, rotated())]);
+    let fake = Fake::start(vec![answer(200, &rotated())]);
     let report = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(report.entries[0].step.state(), "in-use");
     assert!(
@@ -235,8 +235,8 @@ fn a_dead_lineage_is_quarantined_once_and_not_retried_until_a_new_sign_in() {
     setup.store("work", &login("a", "dead-refresh", expiring()));
     setup.store("play", &login("b", "other", expiring()));
     let fake = Fake::start(vec![
-        answer(400, json!({"error": "invalid_grant"})),
-        answer(200, rotated()),
+        answer(400, &json!({"error": "invalid_grant"})),
+        answer(200, &rotated()),
     ]);
     let first = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(
@@ -281,13 +281,13 @@ fn a_dead_lineage_is_quarantined_once_and_not_retried_until_a_new_sign_in() {
 fn an_ambiguous_refusal_or_a_dead_network_never_quarantines() {
     let setup = Setup::new(&["work"]);
     setup.store("work", &login("a", "r", expiring()));
-    let busy = Fake::start(vec![answer(500, json!({"error": "overloaded"}))]);
+    let busy = Fake::start(vec![answer(500, &json!({"error": "overloaded"}))]);
     let report = setup.run(&busy.url, false, Some("")).unwrap();
     assert_eq!(
         report.entries[0].step,
         Step::Unreachable(Some("overloaded".into()))
     );
-    let denied = Fake::start(vec![answer(400, json!({"error": "invalid_request"}))]);
+    let denied = Fake::start(vec![answer(400, &json!({"error": "invalid_request"}))]);
     assert_eq!(
         setup.run(&denied.url, false, Some("")).unwrap().entries[0]
             .step
@@ -302,7 +302,7 @@ fn an_ambiguous_refusal_or_a_dead_network_never_quarantines() {
         "r",
         "nothing was written"
     );
-    let no_token = Fake::start(vec![answer(200, json!({"expires_in": 5}))]);
+    let no_token = Fake::start(vec![answer(200, &json!({"expires_in": 5}))]);
     assert_eq!(
         setup.run(&no_token.url, false, Some("")).unwrap().entries[0]
             .step
@@ -317,7 +317,7 @@ fn a_store_that_cannot_take_the_new_token_is_named_and_stops_the_run() {
     setup.keychain.refuse_writes_to = Some(setup.scratch.service("work"));
     setup.store("work", &login("a", "r", expiring()));
     setup.store("play", &login("b", "r2", expiring()));
-    let fake = Fake::start(vec![answer(200, rotated())]);
+    let fake = Fake::start(vec![answer(200, &rotated())]);
     let report = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.entries[0].step.state(), "not-stored");
@@ -335,7 +335,7 @@ fn a_store_that_cannot_take_the_new_token_is_named_and_stops_the_run() {
 fn a_keychain_that_will_not_answer_stops_the_run_and_is_not_read_as_signed_out() {
     let mut setup = Setup::new(&["work", "play"]);
     setup.keychain.shut_out = true;
-    let fake = Fake::start(vec![answer(200, rotated())]);
+    let fake = Fake::start(vec![answer(200, &rotated())]);
     let report = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.entries[0].step.state(), "keychain-unreadable");
@@ -351,7 +351,7 @@ fn a_profile_with_no_login_is_skipped_and_the_plaintext_copy_follows_only_where_
     let file = PathBuf::from(format!("{}/.credentials.json", setup.scratch.dir("work")));
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, format!("{}\n", login("a", "r", expiring()))).unwrap();
-    let fake = Fake::start(vec![answer(200, rotated())]);
+    let fake = Fake::start(vec![answer(200, &rotated())]);
     let report = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(report.entries[0].step.state(), "renewed");
     assert_eq!(report.entries[1].step, Step::NoLogin);
@@ -370,7 +370,7 @@ fn two_profiles_on_one_account_are_refreshed_once() {
     let same = login("a", "same-refresh", expiring());
     setup.store("work", &same);
     setup.store("twin", &same);
-    let fake = Fake::start(vec![answer(200, rotated())]);
+    let fake = Fake::start(vec![answer(200, &rotated())]);
     let report = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(
         report.entries[0].step,
@@ -396,7 +396,7 @@ fn a_busy_credentials_lock_fails_the_run_without_touching_anything() {
         crate::model::lock::Policy::CREDENTIALS,
     )
     .unwrap();
-    let fake = Fake::start(vec![answer(200, rotated())]);
+    let fake = Fake::start(vec![answer(200, &rotated())]);
     // The run's own wait is the policy's nine seconds; a stale-free live lock is waited for, never stolen.
     let started = std::time::Instant::now();
     let error = setup.run(&fake.url, false, Some("")).unwrap_err();

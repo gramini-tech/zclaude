@@ -2,92 +2,46 @@
 //! endpoint, and a scratch home with registered profiles. Nothing here touches
 //! a real login, Keychain item or service.
 
-use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::model::testkit::{Answer, Requests, http_server};
 
 use crate::model::paths::Home;
 use crate::model::registry::{Kind, Profile, Provider, Registry};
 use serde_json::{Value, json};
 
-/// One scripted answer.
-pub struct Answer {
-    pub status: u16,
-    pub body: Value,
+/// A scripted answer: a status and a JSON body.
+pub fn answer(status: u16, body: &Value) -> Answer {
+    Answer::status(status, &body.to_string())
 }
 
-pub fn answer(status: u16, body: Value) -> Answer {
-    Answer { status, body }
-}
-
-/// A server that answers each connection with the next scripted answer (the last repeats) and records every request body.
+/// A server that answers each request with the next scripted answer (the last
+/// repeats) and records every request (`model::testkit`'s server).
 pub struct Fake {
     pub url: String,
-    pub bodies: Arc<Mutex<Vec<String>>>,
+    pub seen: Requests,
 }
 
 impl Fake {
     pub fn start(answers: Vec<Answer>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let bodies = Arc::new(Mutex::new(Vec::new()));
-        let seen_bodies = Arc::clone(&bodies);
-        std::thread::spawn(move || {
-            for (turn, stream) in listener.incoming().enumerate() {
-                let Ok(mut stream) = stream else { break };
-                let mut raw = Vec::new();
-                let mut buffer = [0u8; 4096];
-                let body_at = loop {
-                    let n = stream.read(&mut buffer).unwrap_or(0);
-                    raw.extend_from_slice(&buffer[..n]);
-                    if let Some(at) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                        break at + 4;
-                    }
-                    if n == 0 {
-                        break raw.len();
-                    }
-                };
-                let head = String::from_utf8_lossy(&raw[..body_at]).into_owned();
-                let length = head
-                    .lines()
-                    .find_map(|l| {
-                        l.to_lowercase()
-                            .strip_prefix("content-length:")
-                            .map(|v| v.trim().parse::<usize>().unwrap_or(0))
-                    })
-                    .unwrap_or(0);
-                while raw.len() < body_at + length {
-                    let n = stream.read(&mut buffer).unwrap_or(0);
-                    if n == 0 {
-                        break;
-                    }
-                    raw.extend_from_slice(&buffer[..n]);
-                }
-                seen_bodies
-                    .lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(&raw[body_at..]).into_owned());
-                let pick = turn.min(answers.len().saturating_sub(1));
-                let (status, body) = answers
-                    .get(pick)
-                    .map_or((500, json!({})), |a| (a.status, a.body.clone()));
-                let text = body.to_string();
-                let reply = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
-                    text.len()
-                );
-                let _ = stream.write_all(reply.as_bytes());
-            }
+        let turn = AtomicUsize::new(0);
+        let (url, seen) = http_server(move |_| {
+            let at = turn.fetch_add(1, Ordering::SeqCst);
+            answers
+                .get(at.min(answers.len().saturating_sub(1)))
+                .cloned()
+                .unwrap_or_else(|| Answer::status(500, "{}"))
         });
-        Self { url, bodies }
+        Self { url, seen }
     }
 
     pub fn calls(&self) -> usize {
-        self.bodies.lock().unwrap().len()
+        self.seen.lock().unwrap().len()
     }
 
     pub fn body(&self, n: usize) -> Value {
-        serde_json::from_str(&self.bodies.lock().unwrap()[n]).unwrap_or(Value::Null)
+        serde_json::from_str(&self.seen.lock().unwrap()[n].body).unwrap_or(Value::Null)
     }
 }
 

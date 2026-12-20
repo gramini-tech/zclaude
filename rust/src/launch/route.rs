@@ -261,21 +261,10 @@ mod tests {
     }
 
     fn fake_router(body: &'static str) -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().take(2).flatten() {
-                let mut stream = stream;
-                let mut buffer = [0u8; 512];
-                let _ = stream.read(&mut buffer);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            }
+        let (base, _) = crate::model::testkit::http_server(move |_| {
+            crate::model::testkit::Answer::status(200, body)
         });
-        port
+        base.rsplit(':').next().unwrap().parse().unwrap()
     }
 
     #[test]

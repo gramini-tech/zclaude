@@ -1,9 +1,6 @@
 //! A launch on a scratch home with a fake `claude` that records its argv and
 //! environment: what zclaude hands Claude Code, per profile kind.
 
-use std::io::{Read as _, Write as _};
-use std::net::TcpListener;
-
 use crate::model::router_state::{RouterState, hostname};
 use serde_json::json;
 
@@ -89,21 +86,10 @@ fn a_named_profile_gets_its_directory_and_loses_the_hijack_keys() {
 fn a_routed_session_carries_the_router_and_its_admission_token_in_a_settings_file() {
     let w = world();
     registry(&w, &[login(&w, "work", "anthropic")]);
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten().take(4) {
-            let mut stream = stream;
-            let mut buffer = [0u8; 512];
-            let _ = stream.read(&mut buffer);
-            let body = r#"{"ok":true}"#;
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-        }
+    let (base, _) = crate::model::testkit::http_server(|_| {
+        crate::model::testkit::Answer::status(200, r#"{"ok":true}"#)
     });
+    let port: u16 = base.rsplit(':').next().unwrap().parse().unwrap();
     std::fs::write(w.home.route_table(), r#"{"version":2,"enabled":true}"#).unwrap();
     RouterState {
         pid: std::process::id(),

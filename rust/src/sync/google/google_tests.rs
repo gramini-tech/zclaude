@@ -1,7 +1,8 @@
 use serde_json::json;
 
 use super::*;
-use crate::sync::testkit::{Answer, Seen, http_server, machine};
+use crate::model::testkit::{Answer, Seen, http_server};
+use crate::sync::testkit::machine;
 
 fn client(base: &str) -> ClientConfig {
     ClientConfig {
@@ -16,7 +17,7 @@ fn client(base: &str) -> ClientConfig {
 /// Answers the token endpoint with a short-lived access token and Drive calls from `drive`.
 fn google(
     drive: impl Fn(&Seen) -> Answer + Send + 'static,
-) -> (String, crate::sync::testkit::Requests) {
+) -> (String, crate::model::testkit::Requests) {
     http_server(move |seen| {
         if seen.path() == "/token" {
             return match seen.form("grant_type").as_deref() {
@@ -335,7 +336,7 @@ fn sign_in_fixture(
 ) -> (
     crate::sync::testkit::Machine,
     String,
-    crate::sync::testkit::Requests,
+    crate::model::testkit::Requests,
 ) {
     let m = machine();
     let (base, seen) = http_server(token);

@@ -268,10 +268,10 @@ fn anthropic_listing() -> Value {
 #[test]
 fn the_catalogue_asks_with_a_login_token_caches_for_six_hours_and_never_refreshes() {
     let bed = Bed::new(2_000_000_000_000);
-    let anthropic = Fake::start(vec![answer(200, anthropic_listing())]);
+    let anthropic = Fake::start(vec![answer(200, &anthropic_listing())]);
     let zai = Fake::start(vec![answer(
         200,
-        json!({"data": [{"id": "glm-4.5"}, {"id": "glm-5.3-flash"}, {"id": "glm-5.3"}]}),
+        &json!({"data": [{"id": "glm-4.5"}, {"id": "glm-5.3-flash"}, {"id": "glm-5.3"}]}),
     )]);
     let now = 1_000_000_000_000.0;
     let first = bed.list(&anthropic.url, Some(&zai.url), now, false);
@@ -325,7 +325,7 @@ fn an_unreachable_provider_answers_from_the_last_live_list_or_says_why_it_has_no
     assert_eq!(empty[0].source, Source::Fallback);
     assert!(empty[0].models.is_empty() && empty[0].detail.is_some());
     assert_eq!(empty[1].detail.as_deref(), Some("no Z.ai key is stored"));
-    let good = Fake::start(vec![answer(200, anthropic_listing())]);
+    let good = Fake::start(vec![answer(200, &anthropic_listing())]);
     bed.list(&good.url, None, 1_000.0, false);
     let stale = bed.list(&down, None, 1_000.0 + 7.0 * 3_600_000.0, false);
     assert_eq!(
@@ -335,10 +335,10 @@ fn an_unreachable_provider_answers_from_the_last_live_list_or_says_why_it_has_no
     );
     assert!(stale[0].detail.is_some(), "and the reason stays");
     assert_eq!(stale[0].models.len(), 2);
-    let refused = Fake::start(vec![answer(503, json!({}))]);
+    let refused = Fake::start(vec![answer(503, &json!({}))]);
     let by_status = Bed::new(2_000_000_000_000).list(&refused.url, None, 1.0, false);
     assert_eq!(by_status[0].detail.as_deref(), Some("HTTP 503"));
-    let nothing = Fake::start(vec![answer(200, json!({"data": []}))]);
+    let nothing = Fake::start(vec![answer(200, &json!({"data": []}))]);
     assert!(
         Bed::new(2_000_000_000_000).list(&nothing.url, None, 1.0, false)[0]
             .detail
@@ -351,7 +351,7 @@ fn an_unreachable_provider_answers_from_the_last_live_list_or_says_why_it_has_no
 #[test]
 fn an_expired_token_is_not_used_and_not_refreshed() {
     let bed = Bed::new(500);
-    let fake = Fake::start(vec![answer(200, anthropic_listing())]);
+    let fake = Fake::start(vec![answer(200, &anthropic_listing())]);
     let listed = bed.list(&fake.url, None, 1_000.0, false);
     assert_eq!(
         listed[0].detail.as_deref(),

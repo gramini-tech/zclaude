@@ -1,9 +1,9 @@
 //! The usage lookup against a local server standing in for Anthropic's endpoint,
 //! checked against the cache file Node's own `usageForAll` wrote for the same answer.
 
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::Path;
+
+use crate::model::testkit::{Answer, http_server};
 
 use crate::model::credentials::Login;
 use crate::model::env::Env;
@@ -27,25 +27,23 @@ const NODE_THROTTLED: &str = include_str!(concat!(
     "/goldens/ops/usage.throttled.json"
 ));
 
-/// A server answering `count` requests with the same reply; returns its URL.
-fn serve(status: &str, headers: &str, body: &'static str, count: usize) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/api/oauth/usage", listener.local_addr().unwrap());
-    let reply = format!(
-        "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    std::thread::spawn(move || {
-        for _ in 0..count {
-            let Ok((mut stream, _)) = listener.accept() else {
-                return;
-            };
-            let mut request = [0_u8; 4096];
-            let _ = stream.read(&mut request);
-            let _ = stream.write_all(reply.as_bytes());
-        }
+/// A server answering every request with the same reply (status line, `Name: value\r\n`
+/// headers, body); returns its usage endpoint's URL.
+fn serve(status: &str, headers: &str, body: &'static str, _count: usize) -> String {
+    let code: u16 = status.split_whitespace().next().unwrap().parse().unwrap();
+    let headers: Vec<(String, String)> = headers
+        .split("\r\n")
+        .filter_map(|line| line.split_once(':'))
+        .map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned()))
+        .collect();
+    let (base, _) = http_server(move |_| {
+        headers
+            .iter()
+            .fold(Answer::status(code, body), |answer, (k, v)| {
+                answer.with_header(k, v)
+            })
     });
-    url
+    format!("{base}/api/oauth/usage")
 }
 
 struct World {

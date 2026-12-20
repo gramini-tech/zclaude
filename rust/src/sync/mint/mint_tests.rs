@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use serde_json::json;
 
 use super::*;
-use crate::sync::testkit::{Answer, Requests, Seen, http_server};
+use crate::model::testkit::{Answer, Requests, Seen, http_server};
 
 fn binding(uuid: &str) -> Option<Binding> {
     Binding::from_value(

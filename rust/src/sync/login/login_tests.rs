@@ -4,9 +4,10 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::*;
+use crate::model::testkit::{Answer, http_server};
 use crate::sync::devices::list_devices;
 use crate::sync::drive::memory::MemoryDrive;
-use crate::sync::testkit::{Answer, golden_drive, http_server, machine_from, meta, vault_key};
+use crate::sync::testkit::{golden_drive, machine_from, meta, vault_key};
 
 fn device(machine: &str, label: &str) -> Device {
     Device {

@@ -1,11 +1,9 @@
 //! The update path end to end against a fake release server on a loopback port,
 //! and against a fake `gh`. Nothing here touches the real `~/.zclaude` or the network.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+
+use crate::model::testkit::{Answer, Requests, http_server};
 
 use crate::model::env::Env;
 use crate::model::paths::{Home, hex};
@@ -14,83 +12,46 @@ use sha2::{Digest, Sha256};
 use crate::admin::release::{REPO, ReleaseError, SUMS_ASSET, Source, this_asset};
 use crate::admin::update::{Outcome, UpdateError, latest_version, update_binary};
 
-/// A fake GitHub: `/repos/<repo>/releases/latest` and the files it names.
+/// A fake GitHub: `/repos/<repo>/releases/latest` and the files it names (`model::testkit`'s server).
 struct FakeServer {
     base: String,
-    hits: Arc<Mutex<Vec<String>>>,
-    stop: Arc<AtomicBool>,
-}
-
-impl Drop for FakeServer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        let _ = TcpStream::connect(self.base.trim_start_matches("http://"));
-    }
-}
-
-fn answer(stream: &mut TcpStream, status: &str, body: &[u8]) {
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(body);
+    hits: Requests,
 }
 
 /// Serve `tag` (or a 404 for the latest release when `None`) with the given files.
 fn serve(tag: Option<&str>, files: Vec<(String, Vec<u8>)>) -> FakeServer {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let hits = Arc::new(Mutex::new(Vec::new()));
-    let stop = Arc::new(AtomicBool::new(false));
-    let release = tag.map(|tag| {
-        let assets: Vec<serde_json::Value> = files
-            .iter()
-            .map(|(name, _)| {
-                serde_json::json!({
-                    "name": name,
-                    "url": format!("{base}/assets/{name}"),
-                    "browser_download_url": format!("{base}/download/{name}"),
-                })
-            })
-            .collect();
-        serde_json::json!({ "tag_name": tag, "assets": assets }).to_string()
-    });
-    let (log, halt) = (Arc::clone(&hits), Arc::clone(&stop));
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            if halt.load(Ordering::Relaxed) {
-                break;
-            }
-            let Ok(mut stream) = stream else { continue };
-            let mut buf = [0_u8; 4096];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let request = String::from_utf8_lossy(buf.get(..n).unwrap_or_default()).into_owned();
-            let path = request
-                .split_whitespace()
-                .nth(1)
-                .unwrap_or_default()
-                .to_owned();
-            log.lock().unwrap().push(path.clone());
-            if path == format!("/repos/{REPO}/releases/latest") {
-                match &release {
-                    Some(json) => answer(&mut stream, "200 OK", json.as_bytes()),
-                    None => answer(&mut stream, "404 Not Found", b"{}"),
+    let tag = tag.map(str::to_owned);
+    let (base, hits) = http_server(move |seen| {
+        let path = seen.path();
+        let base = format!("http://{}", seen.header("host").unwrap_or_default());
+        if path == format!("/repos/{REPO}/releases/latest") {
+            return match &tag {
+                Some(tag) => {
+                    let assets: Vec<serde_json::Value> = files
+                        .iter()
+                        .map(|(name, _)| {
+                            serde_json::json!({
+                                "name": name,
+                                "url": format!("{base}/assets/{name}"),
+                                "browser_download_url": format!("{base}/download/{name}"),
+                            })
+                        })
+                        .collect();
+                    Answer::ok(&serde_json::json!({ "tag_name": tag, "assets": assets }))
                 }
-            } else if let Some(name) = path
-                .strip_prefix("/download/")
-                .or_else(|| path.strip_prefix("/assets/"))
-            {
-                match files.iter().find(|(n, _)| n == name) {
-                    Some((_, bytes)) => answer(&mut stream, "200 OK", bytes),
-                    None => answer(&mut stream, "404 Not Found", b""),
-                }
-            } else {
-                answer(&mut stream, "404 Not Found", b"");
-            }
+                None => Answer::status(404, "{}"),
+            };
+        }
+        let name = path
+            .strip_prefix("/download/")
+            .or_else(|| path.strip_prefix("/assets/"));
+        match name.and_then(|name| files.iter().find(|(n, _)| n == name)) {
+            Some((_, bytes)) => Answer::bytes(200, bytes.clone())
+                .with_header("content-type", "application/octet-stream"),
+            None => Answer::status(404, ""),
         }
     });
-    FakeServer { base, hits, stop }
+    FakeServer { base, hits }
 }
 
 fn sum_of(bytes: &[u8]) -> String {
@@ -140,7 +101,7 @@ fn hits_on(server: &FakeServer, needle: &str) -> usize {
         .lock()
         .unwrap()
         .iter()
-        .filter(|p| p.contains(needle))
+        .filter(|seen| seen.path().contains(needle))
         .count()
 }
 

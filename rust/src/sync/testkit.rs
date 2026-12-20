@@ -2,8 +2,6 @@
 //! (rust/goldens/sync, from rust/goldens/sync-writers.mjs), scratch machines built from
 //! them, a vault folder holding them, and a stand-in for the daemon's API.
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -172,161 +170,22 @@ pub fn fake_daemon_with_profiles(home: &Path) -> (Client, Calls) {
 
 /// A stand-in daemon that also runs `hook` on each call (method, path, body).
 pub fn fake_daemon_doing(hook: impl Fn(&str, &str, &Value) + Send + 'static) -> (Client, Calls) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
     let calls: Calls = Arc::default();
     let seen = Arc::clone(&calls);
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let mut parts = line.split_whitespace();
-            let (method, target) = (
-                parts.next().unwrap().to_owned(),
-                parts.next().unwrap().to_owned(),
-            );
-            let mut length = 0;
-            loop {
-                let mut header = String::new();
-                reader.read_line(&mut header).unwrap();
-                if header.trim().is_empty() {
-                    break;
-                }
-                if let Some(v) = header.to_lowercase().strip_prefix("content-length:") {
-                    length = v.trim().parse().unwrap();
-                }
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            let path = target.trim_start_matches("/__zclaude/api/").to_owned();
-            let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            hook(&method, &path, &body);
-            seen.lock().unwrap().push((method, path, body));
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}")
-                .unwrap();
-        }
+    let (base, _) = crate::model::testkit::http_server(move |request| {
+        let path = request
+            .target
+            .trim_start_matches("/__zclaude/api/")
+            .to_owned();
+        let body: Value = serde_json::from_str(&request.body).unwrap_or(Value::Null);
+        hook(&request.method, &path, &body);
+        seen.lock()
+            .unwrap()
+            .push((request.method.clone(), path, body));
+        crate::model::testkit::Answer::status(200, "{}")
     });
+    let address = base.trim_start_matches("http://").parse().unwrap();
     (Client::at(address, "test-token"), calls)
-}
-
-/// One request a stand-in HTTP server saw.
-#[derive(Debug, Clone)]
-pub struct Seen {
-    pub method: String,
-    /// Path and query, as sent.
-    pub target: String,
-    pub headers: Vec<(String, String)>,
-    pub body: String,
-}
-
-impl Seen {
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-    }
-
-    pub fn query(&self, name: &str) -> Option<String> {
-        url::Url::parse(&format!("http://x{}", self.target))
-            .ok()?
-            .query_pairs()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.into_owned())
-    }
-
-    pub fn path(&self) -> &str {
-        self.target.split('?').next().unwrap_or_default()
-    }
-
-    pub fn form(&self, name: &str) -> Option<String> {
-        url::form_urlencoded::parse(self.body.as_bytes())
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.into_owned())
-    }
-}
-
-/// What a stand-in server answers.
-pub struct Answer {
-    pub status: u16,
-    pub body: String,
-}
-
-impl Answer {
-    pub fn ok(body: &Value) -> Self {
-        Self {
-            status: 200,
-            body: body.to_string(),
-        }
-    }
-
-    pub fn status(status: u16, body: &str) -> Self {
-        Self {
-            status,
-            body: body.to_owned(),
-        }
-    }
-}
-
-pub type Requests = Arc<Mutex<Vec<Seen>>>;
-
-/// A local HTTP server answering with `handler`; returns its base address and what it was asked.
-pub fn http_server(handler: impl Fn(&Seen) -> Answer + Send + 'static) -> (String, Requests) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let seen: Requests = Arc::default();
-    let log = Arc::clone(&seen);
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                continue;
-            }
-            let mut parts = line.split_whitespace();
-            let (method, target) = (
-                parts.next().unwrap().to_owned(),
-                parts.next().unwrap().to_owned(),
-            );
-            let (mut headers, mut length) = (Vec::new(), 0);
-            loop {
-                let mut header = String::new();
-                reader.read_line(&mut header).unwrap();
-                let header = header.trim_end().to_owned();
-                if header.is_empty() {
-                    break;
-                }
-                if let Some((k, v)) = header.split_once(':') {
-                    if k.eq_ignore_ascii_case("content-length") {
-                        length = v.trim().parse().unwrap();
-                    }
-                    headers.push((k.to_owned(), v.trim().to_owned()));
-                }
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            let request = Seen {
-                method,
-                target,
-                headers,
-                body: String::from_utf8(body).unwrap(),
-            };
-            let answer = handler(&request);
-            log.lock().unwrap().push(request);
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
-                answer.status,
-                answer.body.len(),
-                answer.body
-            );
-        }
-    });
-    (base, seen)
 }
 
 /// The vault's entries as Node's journal holds them: key to value.

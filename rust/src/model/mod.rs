@@ -23,6 +23,8 @@ pub mod router_state;
 pub mod sessions;
 pub mod settings;
 pub mod store;
+#[cfg(test)]
+pub mod testkit;
 pub mod time;
 pub mod usage;
 pub mod view;
