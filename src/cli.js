@@ -26,13 +26,15 @@ import { notPrimary } from "./profiles/local.js";
 import { ownCustomHeaders, routingInject } from "./router/inject.js";
 import { findProfile, listProfiles, takeProfileArgument } from "./profiles.js";
 import { defaultLoginDir } from "./profiles/launch.js";
-import { OWN_COMMANDS } from "./profiles/paths.js";
+import { CLAUDE_COMMANDS, OWN_COMMANDS } from "./profiles/paths.js";
 import { getRegistered } from "./profiles/registry.js";
 import {
   extraEnv,
   fileConfiguresModels,
   loadLayeredConfig,
   MANAGED_KEYS,
+  permissionMode,
+  withPermissionMode,
   projectEnvPath,
   resolveModels,
   resolveProfileDefault,
@@ -56,7 +58,7 @@ const zaiSignIn = async (...args) => (await import("./zai-login.js")).zaiSignIn(
 export const COMMAND_NAMES = OWN_COMMANDS;
 const COMMANDS = new Set(COMMAND_NAMES);
 // Commands that take their own subcommand and names, collected into options.args.
-const COMMAND_GROUPS = new Set(["account", "router", "sync", "setup", "self", "use", "pin", "help", "api"]);
+const COMMAND_GROUPS = new Set(["account", "router", "sync", "setup", "self", "use", "pin", "help", "api", "mode"]);
 const VALUE_FLAGS = Object.freeze({
   "--callback-port": "callbackPort",
   "--account": "profile",
@@ -346,7 +348,17 @@ async function askWhichProfile({ profiles, store, usageEnabled, busy, state, env
   const picked = store
     ? await (
         await import("./ui/profile-menu.js")
-      ).chooseProfileWithUsage(profiles, { defaultId: state.lastProfile, store, usageEnabled, busy })
+      ).chooseProfileWithUsage(profiles, {
+        defaultId: state.lastProfile,
+        store,
+        usageEnabled,
+        busy,
+        mode: await permissionMode(env),
+        cycleMode: async () => {
+          const { nextPermissionMode, setPermissionMode } = await import("./settings.js");
+          return setPermissionMode(nextPermissionMode(await permissionMode(env)), env);
+        },
+      })
     : {
         id: await (await import("./ui/menu.js")).chooseProfile(profiles, { defaultId: state.lastProfile }),
         action: "launch",
@@ -620,6 +632,7 @@ async function cmdExec({ options, passthrough, env, cwd }) {
     // session pointed at a router that is gone can only fail until it is
     // restarted, and the restart starts it unrouted on the same account.
     const routedAtStart = await routingOn(env);
+    const modeAtStart = await permissionMode(env);
     const routing = profile.zai ? null : await maybeRoute({ env, interactive: false, profile: profile.id });
     const { readRouterState } = await import("./router/state.js");
     const wanted = async () => {
@@ -630,6 +643,7 @@ async function cmdExec({ options, passthrough, env, cwd }) {
         log.warn("exec", "the router this session used is gone; moving it at the next turn boundary");
         return true;
       }
+      if ((await permissionMode(env)) !== modeAtStart) return true;
       return now.account !== account || (await routingOn(env)) !== routedAtStart;
     };
     return await launchProfile({
@@ -670,11 +684,12 @@ async function launchAnthropic(one) {
   const { bin, profile, prepared, routing, session, options, env, cwd, interactive, lenient, forwardSignals, onSpawn } =
     one;
   const { relay } = one;
-  const args = [
+  const chosen = [
     ...(prepared?.claudeArgs ?? []),
     ...(options.model ? ["--model", options.model] : []),
     ...one.claudeInput,
   ];
+  const args = withPermissionMode(chosen, one.claudeInput, CLAUDE_COMMANDS, await permissionMode(env));
   const extra = { ...one.extra, ...routing?.inject };
   const childEnv = prepared
     ? buildProfileEnv({ baseEnv: env, configDir: prepared.configDir, extra })
@@ -817,7 +832,9 @@ async function launchZai({
   await resolveSettingsConflict({ env, childEnv, cwd, interactive, lenient });
   info(`Launching claude on ${models.primary} (subagents: ${models.subagent}, fast: ${models.fast})`);
   await warnIfBusy(session, env, interactive);
-  return runClaude(bin, [...prepared.claudeArgs, ...claudeInput], childEnv, {
+  const zaiArgs = [...prepared.claudeArgs, ...claudeInput];
+  const launchArgs = withPermissionMode(zaiArgs, claudeInput, CLAUDE_COMMANDS, await permissionMode(env));
+  return runClaude(bin, launchArgs, childEnv, {
     session,
     trackerEnv: env,
     forwardSignals,
@@ -1047,7 +1064,7 @@ async function cmdVersion({ env }) {
 
 /** The commands that work without Claude Code installed: help, the version, and zclaude's own update, info and removal. */
 // The kill switch is among them: turning zclaude off must never depend on anything else being right.
-const WITHOUT_CLAUDE = new Set(["help", "version", "self", "off", "on"]);
+const WITHOUT_CLAUDE = new Set(["help", "version", "self", "off", "on", "mode"]);
 
 /**
  * One entry per command word, each loading its own module when it runs. A
@@ -1089,6 +1106,7 @@ const COMMAND_HANDLERS = {
     (await import("./kill-switch.js")).cmdOn(context, {
       routerOn: async (inner) => (await import("./router-commands.js")).cmdRouterGroup(inner, { interactive: false }),
     }),
+  mode: async (context) => (await import("./mode-commands.js")).cmdMode(context),
   api: async (context) => (await groups()).cmdApiGroup(context, COMMAND_HANDLERS),
   launch: cmdLaunch,
 };

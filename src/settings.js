@@ -13,6 +13,9 @@ export const MANAGED_KEYS = Object.freeze({
   subagent: "ZCLAUDE_SUBAGENT_MODEL",
   fast: "ZCLAUDE_FAST_MODEL",
   profile: "ZCLAUDE_PROFILE",
+  // The permission mode every session zclaude starts in (`zclaude mode`).
+  // Read from the user file only, never a project's.
+  mode: "ZCLAUDE_PERMISSION_MODE",
 });
 const MANAGED_SET = new Set(Object.values(MANAGED_KEYS));
 
@@ -123,16 +126,15 @@ export function updateDotenv(existingText, updates, { header } = {}) {
     const eq = body.indexOf("=");
     const key = eq > 0 && !line.startsWith("#") ? body.slice(0, eq).trim() : null;
     if (key && Object.hasOwn(updates, key)) {
-      if (pending.has(key)) {
-        output.push(`${key}=${formatValue(updates[key])}`);
-        pending.delete(key);
-      }
+      // null removes the line.
+      if (pending.has(key) && updates[key] !== null) output.push(`${key}=${formatValue(updates[key])}`);
+      pending.delete(key);
       continue;
     }
     output.push(rawLine);
   }
   if (header && output.length === 0) output.push(...header.split("\n"));
-  for (const [key, value] of pending) output.push(`${key}=${formatValue(value)}`);
+  for (const [key, value] of pending) if (value !== null) output.push(`${key}=${formatValue(value)}`);
   return `${output.join("\n")}\n`;
 }
 
@@ -238,6 +240,66 @@ export function resolveProfileDefault({ env = process.env, layered } = {}) {
     ["user", layered?.user?.values?.[MANAGED_KEYS.profile]],
   ]);
   return found;
+}
+
+/**
+ * The permission modes zclaude can start sessions in, in the order a switch
+ * cycles through them: `claude` leaves it to Claude Code (its own settings and
+ * default), `auto` is auto mode, `edits` is Accept edits, and `bypass` is
+ * Claude Code's bypass-permissions mode (no prompts and no checks, for any
+ * model; zclaude's own command check never runs on such a session either).
+ */
+export const PERMISSION_MODES = Object.freeze(["claude", "auto", "edits", "bypass"]);
+const MODE_ARGS = Object.freeze({
+  claude: [],
+  auto: ["--permission-mode", "auto"],
+  edits: ["--permission-mode", "acceptEdits"],
+  bypass: ["--dangerously-skip-permissions"],
+});
+
+/**
+ * The mode new sessions start in. Only the user's own file counts: a
+ * project's `.zclaude/env` is meant to be committed, and a cloned repository
+ * must never be able to switch permission checks off.
+ */
+export async function permissionMode(env = process.env) {
+  const { values } = await readSettingsFile(userSettingsPath(env));
+  const mode = values[MANAGED_KEYS.mode];
+  return PERMISSION_MODES.includes(mode) ? mode : "claude";
+}
+
+/** Set the mode (`claude` removes the line, leaving it to Claude Code). */
+export async function setPermissionMode(mode, env = process.env) {
+  if (!PERMISSION_MODES.includes(mode))
+    throw new Error(`"${mode}" is not a mode: one of ${PERMISSION_MODES.join(", ")}.`);
+  await writeSettingsFile(userSettingsPath(env), { [MANAGED_KEYS.mode]: mode === "claude" ? null : mode });
+  return mode;
+}
+
+/** The mode after this one, for a switch that cycles. */
+export function nextPermissionMode(mode) {
+  return PERMISSION_MODES[(PERMISSION_MODES.indexOf(mode) + 1) % PERMISSION_MODES.length];
+}
+
+/** Words after which claude is not starting a session. */
+const NOT_A_SESSION = new Set(["--version", "-v", "--help", "-h"]);
+
+/**
+ * The arguments a session starts with in a mode: the mode's flags first,
+ * unless the launch already chose a permission mode (the editor's own setting
+ * wins) or is not a session at all (`claude mcp list`, `claude --version`).
+ * @param {string[]} args the whole argument list
+ * @param {string[]} input what the person (or the editor) passed
+ * @param {readonly string[]} claudeCommands Claude Code's own subcommands
+ * @param {string} mode one of PERMISSION_MODES
+ */
+export function withPermissionMode(args, input, claudeCommands, mode) {
+  const flags = MODE_ARGS[mode] ?? [];
+  if (flags.length === 0) return args;
+  const chosen = args.some((arg) => arg === "--dangerously-skip-permissions" || arg.startsWith("--permission-mode"));
+  const command = input.length > 0 && !input[0].startsWith("-") && claudeCommands.includes(input[0]);
+  if (chosen || command || input.some((arg) => NOT_A_SESSION.has(arg))) return args;
+  return [...flags, ...args];
 }
 
 /** Non-managed KEY=value lines, user file first so the project file wins. */

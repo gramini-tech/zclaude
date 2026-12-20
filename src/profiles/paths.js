@@ -62,6 +62,7 @@ export const OWN_COMMANDS = Object.freeze([
   "api",
   "off",
   "on",
+  "mode",
 ]);
 
 /**

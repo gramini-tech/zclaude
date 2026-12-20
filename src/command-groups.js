@@ -136,6 +136,9 @@ export const API_VERBS = Object.freeze({
   "sync-deny": { command: "sync", args: ["deny"], takes: 1, changes: true },
   remove: { command: "account", args: ["remove"], takes: 1, extra: { yes: true }, changes: true },
   off: { command: "off", args: [], changes: true },
+  // The permission mode new sessions start in: read it, or set it (a mode, or `next` to cycle).
+  mode: { command: "mode", args: [] },
+  "mode-set": { command: "mode", args: [], takes: 1, changes: true },
   on: { command: "on", args: [], changes: true },
 });
 

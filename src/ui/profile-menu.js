@@ -84,12 +84,14 @@ export function renderUsageDetail(usage, now = Date.now(), columns = 80) {
 }
 
 /** The lines under the list: what is happening and which keys do what. */
-export function renderFooter({ loading, count, total, usageEnabled, canSignIn = false }) {
-  if (!usageEnabled) return "↑↓ move · enter launch · a add a profile";
+export function renderFooter({ loading, count, total, usageEnabled, canSignIn = false, mode = null }) {
+  // The permission mode new sessions start in, and the key that cycles it (zclaude mode).
+  const modeKey = mode ? ` · m mode: ${mode}` : "";
+  if (!usageEnabled) return `↑↓ move · enter launch · a add a profile${modeKey}`;
   // The sign-in key only appears on a row that needs it. A key listed on every
   // row that does nothing on most of them teaches people to stop reading.
   const signIn = canSignIn ? " · s sign in" : "";
-  const keys = `↑↓ move · enter launch · a add a profile · r refresh${signIn}`;
+  const keys = `↑↓ move · enter launch · a add a profile · r refresh${signIn}${modeKey}`;
   if (loading) return `${keys}   (usage ${count}/${total})`;
   return count === total ? keys : `${keys} (some usage missing)`;
 }
@@ -102,7 +104,8 @@ export function renderFooter({ loading, count, total, usageEnabled, canSignIn = 
  */
 
 const menuPrompt = createPrompt((config, done) => {
-  const { profiles, store, usageEnabled, busy } = config;
+  const { profiles, store, usageEnabled, busy, cycleMode } = config;
+  const [mode, setMode] = useState(config.mode ?? null);
   const [cursor, setCursor] = useState(
     Math.max(
       0,
@@ -140,6 +143,13 @@ const menuPrompt = createPrompt((config, done) => {
     if (key.name === "s" && hintFor(cursor)?.here) {
       setDone(true);
       done({ id: profiles[cursor].id, action: "signIn" });
+      return;
+    }
+    // The permission mode cycles in place: the footer shows the new one.
+    if (cycleMode && key.name === "m") {
+      cycleMode()
+        .then(setMode)
+        .catch(() => {});
       return;
     }
     if (key.name === "a") {
@@ -199,6 +209,7 @@ const menuPrompt = createPrompt((config, done) => {
       total: measurable.length,
       usageEnabled,
       canSignIn: Boolean(hint?.here),
+      mode,
     }),
     "grey",
     process.stderr,
@@ -208,9 +219,14 @@ const menuPrompt = createPrompt((config, done) => {
 
 /**
  * @param {MenuProfile[]} profiles
- * @param {{defaultId?: string, store?: object, usageEnabled?: boolean, busy?: Map<string, object>}} [options]
+ * @param {{defaultId?: string, store?: object, usageEnabled?: boolean, busy?: Map<string, object>, mode?: string | null, cycleMode?: () => Promise<string>}} [options]
  * @returns {Promise<{id: string | null, action: "launch" | "signIn" | "add"}>} what to do, and to which profile
  */
-export function chooseProfileWithUsage(profiles, { defaultId, store, usageEnabled = true, busy } = {}) {
-  return guard(menuPrompt({ profiles, defaultId, store, usageEnabled, busy }, { signal: withSignal() }));
+export function chooseProfileWithUsage(
+  profiles,
+  { defaultId, store, usageEnabled = true, busy, mode, cycleMode } = {},
+) {
+  return guard(
+    menuPrompt({ profiles, defaultId, store, usageEnabled, busy, mode, cycleMode }, { signal: withSignal() }),
+  );
 }

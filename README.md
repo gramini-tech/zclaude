@@ -177,6 +177,25 @@ If zclaude itself is broken, `touch ~/.zclaude/off` does the same for every shim
 terminal shim starts the next `claude` on PATH and the editor wrapper starts the editor's own claude,
 neither starting Node. `zclaude on` (or deleting the file) undoes it.
 
+### The permission mode new sessions start in
+
+```sh
+zclaude mode            # show it
+zclaude mode auto       # or claude, edits, bypass
+zclaude mode next       # the next one, as the menu's m key and the editor's button do
+```
+
+`claude` (the default) leaves it to Claude Code's own settings; `auto` starts sessions in auto mode;
+`edits` in Accept edits (file edits run, everything else asks); `bypass` with
+`--dangerously-skip-permissions`, where nothing asks and nothing is checked, for any model, and
+zclaude's own command check for helper turns never runs either. A session that chose its own mode
+keeps it (the editor's permission setting wins), and `claude mcp list`-style commands are left alone.
+The mode lives in `~/.zclaude/settings` as `ZCLAUDE_PERMISSION_MODE` and is read from that file only,
+never from a project's `.zclaude/env`, so a cloned repository can never switch the checks off. New
+sessions start in it; open editor sessions move at their next turn; an open terminal session keeps
+the mode it started with. In bypass, the rules that only auto mode enforces (`autoMode` allow and
+deny lists) do not apply; hooks still run.
+
 `zclaude` on its own shows a menu of everything you have set up; naming a profile skips it. Anything
 else you type is passed straight to `claude`, so `zclaude mcp list` and `zclaude -p "hi"` work as
 you would expect, and a profile can never be named after one of claude's own commands.
@@ -669,7 +688,8 @@ sync, each with its next action (**Turn off**, **Set up with Google**), then the
 has a **Use** link (`zclaude use`) and a row whose login has expired a **Sign in** link. Clicking the
 item opens a menu in sections: where new sessions start (Auto, the default login, each profile, with
 their usage), **This folder** (pin or unpin, `zclaude pin`), **Router** (sticky, balanced, off) and
-**More** (sync, add or remove an account, refresh, turn zclaude off). Anything that needs a browser,
+**More** (sync, add or remove an account, refresh, turn zclaude off). A second item beside it shows
+the permission mode (`zclaude mode`) and cycles to the next one on a click, asking first before bypass. Anything that needs a browser,
 such as signing in or setting up sync, opens a terminal in the editor running that zclaude command. Clicking an account makes every new Claude Code session, in every window and
 terminal, start on it; sessions already open move at their next turn boundary, with no reload, as
 [above](#switching-every-claude-at-once). When sync is on and another machine asks to join, a

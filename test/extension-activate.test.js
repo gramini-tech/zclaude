@@ -39,13 +39,19 @@ function stubVscode() {
     progress: [],
   };
   const disposable = () => ({ dispose() {} });
-  const statusBar = { text: "", tooltip: null, command: null, shown: false, show() {}, hide() {}, dispose() {} };
-  statusBar.show = () => {
-    statusBar.shown = true;
+  const item = () => {
+    const made = { text: "", tooltip: null, command: null, shown: false, show() {}, hide() {}, dispose() {} };
+    made.show = () => {
+      made.shown = true;
+    };
+    made.hide = () => {
+      made.shown = false;
+    };
+    return made;
   };
-  statusBar.hide = () => {
-    statusBar.shown = false;
-  };
+  // The account item is the first one made; the permission-mode item comes after it.
+  const statusBar = item();
+  const statusBars = [];
 
   const vscode = {
     StatusBarAlignment: { Left: 1, Right: 2 },
@@ -86,7 +92,11 @@ function stubVscode() {
     },
     window: {
       statusBar,
-      createStatusBarItem: () => statusBar,
+      createStatusBarItem: () => {
+        const made = statusBars.length === 0 ? statusBar : item();
+        statusBars.push(made);
+        return made;
+      },
       createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
       // A terminal runs zclaude as its own process; what it runs is recorded as
       // the one command line it "sent", so a test reads it the same either way.
@@ -447,7 +457,7 @@ describe("the extension in a window", () => {
     const verbs = new Set(loaded.asked.map((args) => args[1]));
     assert.deepEqual(
       [...verbs].toSorted((a, b) => a.localeCompare(b)),
-      ["accounts", "best", "router", "sessions", "state", "sync"],
+      ["accounts", "best", "mode", "router", "sessions", "state", "sync"],
     );
     assert.ok(
       loaded.asked.some((args) => args.join(" ") === "api router"),
