@@ -7,7 +7,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Kind, Profile, Provider, Registry};
 use crate::model::usage::UsageCache;
-use crate::router::machine::{self, AccountState, AccountWindow};
+use crate::router::machine::{AccountState, AccountWindow};
 use serde_json::{Value, json};
 
 use crate::accounts::clock::Now;
@@ -255,7 +255,7 @@ fn ranked_windows(usage: &UsageCache, key: &str, entry: Option<&Value>) -> Vec<A
 #[must_use]
 pub fn pick(accounts: &[Account], klass: &str, now: Now) -> (Option<String>, String) {
     let states: Vec<AccountState> = accounts.iter().map(|a| a.rank.clone()).collect();
-    let ranked = machine::rank(&states, klass);
+    let ranked = crate::router::rank::rank(&states, klass, crate::model::time::js(now.ms));
     if let Some(best) = ranked.first() {
         let account = states.iter().find(|a| &a.name == best);
         let used = match account {

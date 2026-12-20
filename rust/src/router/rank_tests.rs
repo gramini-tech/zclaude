@@ -1,0 +1,206 @@
+use super::*;
+
+const HOUR: f64 = MS_PER_HOUR;
+const NOW: f64 = 1_000.0 * HOUR;
+
+fn window(name: &str, pct: f64, resets_in_hours: Option<f64>) -> AccountWindow {
+    AccountWindow::new(name, pct, false, resets_in_hours.map(|h| NOW + h * HOUR))
+}
+
+fn account(name: &str, weight: f64, windows: Vec<AccountWindow>) -> AccountState {
+    AccountState {
+        name: name.into(),
+        weight,
+        windows,
+        ..AccountState::default()
+    }
+}
+
+#[test]
+fn full_signed_out_and_drifted_accounts_drop_out_and_a_passed_reset_counts_as_reset() {
+    let accounts = vec![
+        account("full", 20.0, vec![window("fiveHour", 96.0, Some(2.0))]),
+        AccountState {
+            signed_out: true,
+            ..account("out", 20.0, vec![])
+        },
+        AccountState {
+            drifted: true,
+            ..account("drifted", 20.0, vec![])
+        },
+        account(
+            "came-back",
+            5.0,
+            vec![window("fiveHour", 100.0, Some(-0.5))],
+        ),
+    ];
+    assert_eq!(rank(&accounts, "opus", NOW), ["came-back"]);
+}
+
+#[test]
+fn a_models_own_window_binds_that_class_only_and_a_critical_window_binds_as_99() {
+    let fable_spent = account("roomy", 5.0, vec![window("Fable", 99.0, Some(30.0))]);
+    assert!(!eligible(&fable_spent, "fable", NOW) && eligible(&fable_spent, "opus", NOW));
+    let critical = account(
+        "c",
+        5.0,
+        vec![AccountWindow::new("weekly", 10.0, true, Some(NOW + HOUR))],
+    );
+    assert!(!eligible(&critical, "haiku", NOW));
+}
+
+#[test]
+fn room_that_lapses_soon_is_spent_before_fresh_room() {
+    let accounts = vec![
+        account("fresh-big", 20.0, vec![]),
+        account(
+            "open-half",
+            5.0,
+            vec![
+                window("fiveHour", 50.0, Some(1.0)),
+                window("weekly", 30.0, Some(100.0)),
+            ],
+        ),
+    ];
+    assert_eq!(
+        rank(&accounts, "opus", NOW),
+        ["open-half", "fresh-big"],
+        "a five-hour window resetting in an hour with room left is used before a fresh account opens one"
+    );
+}
+
+#[test]
+fn a_weekly_budget_that_resets_soon_is_drained_first() {
+    let accounts = vec![
+        account("late", 5.0, vec![window("weekly", 20.0, Some(120.0))]),
+        account("soon", 5.0, vec![window("weekly", 60.0, Some(10.0))]),
+    ];
+    assert_eq!(rank(&accounts, "opus", NOW), ["soon", "late"]);
+}
+
+#[test]
+fn with_nothing_running_the_most_room_goes_first() {
+    let accounts = vec![
+        account("pro", 1.0, vec![]),
+        account("max", 20.0, vec![]),
+        account("five", 5.0, vec![]),
+    ];
+    assert_eq!(rank(&accounts, "opus", NOW), ["max", "five", "pro"]);
+}
+
+/// Node's order (rank.js), the baseline the simulation measures against: most
+/// room first, a window not yet opened ahead, then a lower weekly figure.
+fn node_rank(accounts: &[AccountState], klass: &str, now_ms: f64) -> Vec<String> {
+    let mut eligible: Vec<&AccountState> = accounts
+        .iter()
+        .filter(|a| eligible(a, klass, now_ms))
+        .collect();
+    let closed = |a: &AccountState| {
+        a.windows
+            .iter()
+            .find(|w| w.name == "fiveHour")
+            .is_none_or(|w| live(w, now_ms).1.is_none())
+    };
+    let weekly = |a: &AccountState| {
+        a.windows
+            .iter()
+            .find(|w| w.name == "weekly")
+            .map_or(0.0, |w| live(w, now_ms).0)
+    };
+    eligible.sort_by(|a, b| {
+        capacity(b, klass, now_ms)
+            .total_cmp(&capacity(a, klass, now_ms))
+            .then_with(|| closed(b).cmp(&closed(a)))
+            .then_with(|| weekly(a).total_cmp(&weekly(b)))
+    });
+    eligible.into_iter().map(|a| a.name.clone()).collect()
+}
+
+/// A week of demand, minute by minute: during working hours one stream of opus
+/// work goes to the first account `ranker` names; a minute nobody can take is a
+/// stall. A work-minute costs `burn / weight` percent of the five-hour window and
+/// `1 / weekly_ratio` of that of the weekly one; windows open on first use and
+/// reset five hours or seven days later. Returns the stalled minutes.
+fn stalled_minutes(
+    mut accounts: Vec<AccountState>,
+    burn: f64,
+    weekly_ratio: f64,
+    working_hours: f64,
+    ranker: fn(&[AccountState], &str, f64) -> Vec<String>,
+) -> u32 {
+    let mut stalled = 0;
+    for minute in 0..7 * 24 * 60 {
+        let now = NOW + f64::from(minute) * 60_000.0;
+        for account in &mut accounts {
+            for w in &mut account.windows {
+                if w.resets_at_ms.is_some_and(|at| at <= now) {
+                    w.pct = 0.0;
+                    w.resets_at_ms = None;
+                }
+            }
+        }
+        if f64::from(minute % (24 * 60)) >= working_hours * 60.0 {
+            continue;
+        }
+        let Some(first) = ranker(&accounts, "opus", now).into_iter().next() else {
+            stalled += 1;
+            continue;
+        };
+        let account = accounts.iter_mut().find(|a| a.name == first).unwrap();
+        let cost = burn / account.weight;
+        for (name, spent, hours) in [
+            ("fiveHour", cost, 5.0),
+            ("weekly", cost / weekly_ratio, 168.0),
+        ] {
+            let w = account.windows.iter_mut().find(|w| w.name == name).unwrap();
+            w.pct += spent;
+            w.resets_at_ms.get_or_insert(now + hours * HOUR);
+        }
+    }
+    stalled
+}
+
+fn pool(weekly: &[(f64, Option<f64>)]) -> Vec<AccountState> {
+    weekly
+        .iter()
+        .enumerate()
+        .map(|(i, (pct, resets))| {
+            account(
+                &format!("acct{i}"),
+                5.0,
+                vec![
+                    window("fiveHour", 0.0, None),
+                    window("weekly", *pct, *resets),
+                ],
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn reset_aware_order_stalls_less_than_most_room_first_when_weekly_budgets_bind() {
+    // One account's weekly window resets in 20 hours with 45% left; Node's order
+    // leaves it for the roomier ones and that 45% is lost at the reset.
+    let accounts = pool(&[(55.0, Some(20.0)), (20.0, Some(120.0)), (0.0, None)]);
+    let node = stalled_minutes(accounts.clone(), 2.6, 8.0, 16.0, node_rank);
+    let ours = stalled_minutes(accounts, 2.6, 8.0, 16.0, rank);
+    eprintln!("weekly-bound week: stalled minutes, Node's order {node}, reset-aware {ours}");
+    assert!(
+        ours < node,
+        "reset-aware {ours} must stall less than Node's {node}"
+    );
+}
+
+#[test]
+fn reset_aware_order_stalls_less_than_most_room_first_when_five_hour_windows_bind() {
+    // Weekly room to spare (a weekly window holds 100 five-hour windows), round-the-
+    // clock demand, two accounts: only the five-hour windows limit the work.
+    let accounts = pool(&[(0.0, None), (0.0, None)]);
+    let node = stalled_minutes(accounts.clone(), 4.0, 100.0, 24.0, node_rank);
+    let ours = stalled_minutes(accounts, 4.0, 100.0, 24.0, rank);
+    eprintln!("five-hour-bound week: stalled minutes, Node's order {node}, reset-aware {ours}");
+    assert!(
+        ours <= node,
+        "reset-aware {ours} must not stall more than Node's {node}"
+    );
+}

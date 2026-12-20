@@ -19,15 +19,6 @@ use serde_json::Value;
 use crate::router::attempt::Logins;
 use crate::router::select::{Account, LocalServer, Snapshot};
 
-/// The classes ranked, with how much of a plan's room one request of each takes (Node's `CLASS_WEIGHT`).
-const CLASS_WEIGHTS: [(&str, f64); 4] = [
-    ("fable", 2.0),
-    ("opus", 1.0),
-    ("sonnet", 0.2),
-    ("haiku", 0.04),
-];
-/// A window at or past this is too full to send to.
-const CEILING: f64 = 95.0;
 const SIGNED_OUT: [&str; 2] = ["unauthorized", "dead"];
 
 /// One Anthropic account as ranking needs it (Node's inventory row, the fields rank.js reads).
@@ -116,75 +107,6 @@ impl AccountWindow {
             resets_at_ms,
         }
     }
-}
-
-impl AccountState {
-    fn usable(&self) -> bool {
-        !self.signed_out && !self.refresh_expired && !self.quarantined && !self.drifted
-    }
-
-    /// Node's `binding`: the fullest window that binds this class (a critical one floors at 99).
-    fn binding(&self, klass: &str) -> f64 {
-        self.windows
-            .iter()
-            .filter(|w| {
-                w.name == "fiveHour" || w.name == "weekly" || w.name.to_lowercase() == klass
-            })
-            .map(|w| if w.critical { w.pct.max(99.0) } else { w.pct })
-            .fold(0.0, f64::max)
-    }
-
-    #[must_use]
-    pub fn eligible(&self, klass: &str) -> bool {
-        self.usable() && self.binding(klass) < CEILING
-    }
-
-    fn capacity(&self, klass: &str) -> f64 {
-        let weight = CLASS_WEIGHTS
-            .iter()
-            .find(|(c, _)| *c == klass)
-            .map_or(1.0, |(_, w)| *w);
-        self.weight * (CEILING - self.binding(klass)).max(0.0) / 100.0 / weight
-    }
-
-    fn window_pct(&self, name: &str) -> f64 {
-        self.windows
-            .iter()
-            .find(|w| w.name == name)
-            .map_or(0.0, |w| w.pct)
-    }
-
-    /// Node's `windowClosed`: no five-hour window yet (none, or 0% with no reset).
-    fn window_closed(&self) -> bool {
-        self.windows
-            .iter()
-            .find(|w| w.name == "fiveHour")
-            .is_none_or(|w| w.pct == 0.0 && w.resets_at_ms.is_none())
-    }
-
-    /// FNV-1a over the account uuid (or name), Node's tiebreak.
-    fn tiebreak(&self) -> u32 {
-        let text = self.account_uuid.as_deref().unwrap_or(&self.name);
-        text.encode_utf16().fold(2_166_136_261_u32, |hash, unit| {
-            (hash ^ u32::from(unit)).wrapping_mul(16_777_619)
-        })
-    }
-}
-
-/// Node's `rank`: eligible accounts, most capacity first, then an unopened
-/// five-hour window, a lower weekly figure, fewer sessions, the tiebreak.
-#[must_use]
-pub fn rank(accounts: &[AccountState], klass: &str) -> Vec<String> {
-    let mut eligible: Vec<&AccountState> = accounts.iter().filter(|a| a.eligible(klass)).collect();
-    eligible.sort_by(|a, b| {
-        b.capacity(klass)
-            .total_cmp(&a.capacity(klass))
-            .then_with(|| b.window_closed().cmp(&a.window_closed()))
-            .then_with(|| a.window_pct("weekly").total_cmp(&b.window_pct("weekly")))
-            .then_with(|| a.sessions.cmp(&b.sessions))
-            .then_with(|| a.tiebreak().cmp(&b.tiebreak()))
-    });
-    eligible.into_iter().map(|a| a.name.clone()).collect()
 }
 
 /// A plan's weight from its rate-limit tier, else a floor from its subscription (Node's `weightOf`).
@@ -553,6 +475,7 @@ impl Machine {
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         let states = self.accounts();
+        let now = crate::model::time::now_js();
         let classes = ["fable", "opus", "sonnet", "haiku"];
         let accounts = states
             .iter()
@@ -560,14 +483,14 @@ impl Machine {
                 name: a.name.clone(),
                 eligible: classes
                     .iter()
-                    .filter(|c| a.eligible(c))
+                    .filter(|c| crate::router::rank::eligible(a, c, now))
                     .map(|c| (*c).to_owned())
                     .collect(),
             })
             .collect();
         let ranked: HashMap<String, Vec<String>> = classes
             .iter()
-            .map(|c| ((*c).to_owned(), rank(&states, c)))
+            .map(|c| ((*c).to_owned(), crate::router::rank::rank(&states, c, now)))
             .collect();
         let registry = self.registry();
         let zai = registry
@@ -777,56 +700,6 @@ impl Logins for Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn account(name: &str, weight: f64, five: f64, weekly: f64) -> AccountState {
-        AccountState {
-            name: name.into(),
-            weight,
-            windows: vec![
-                AccountWindow::new("fiveHour", five, false, Some(1.0)),
-                AccountWindow::new("weekly", weekly, false, Some(1.0)),
-            ],
-            ..AccountState::default()
-        }
-    }
-
-    #[test]
-    fn ranks_by_room_weighted_by_plan_as_node_does() {
-        let accounts = vec![
-            account("pro-empty", 1.0, 0.0, 0.0),
-            account("max-half", 20.0, 50.0, 10.0),
-            account("full", 20.0, 96.0, 10.0),
-            AccountState {
-                signed_out: true,
-                ..account("out", 20.0, 0.0, 0.0)
-            },
-            AccountState {
-                drifted: true,
-                ..account("drifted", 20.0, 0.0, 0.0)
-            },
-        ];
-        assert_eq!(
-            rank(&accounts, "opus"),
-            ["max-half", "pro-empty"],
-            "20 x 45% beats 1 x 95%; full, signed out and drifted drop out"
-        );
-        let fable_spent = AccountState {
-            windows: vec![AccountWindow::new("Fable", 99.0, false, Some(1.0))],
-            ..account("roomy", 5.0, 0.0, 0.0)
-        };
-        assert!(
-            !fable_spent.eligible("fable") && fable_spent.eligible("opus"),
-            "a model's own window binds that class only"
-        );
-        let critical = AccountState {
-            windows: vec![AccountWindow::new("weekly", 10.0, true, Some(1.0))],
-            ..account("c", 5.0, 0.0, 0.0)
-        };
-        assert!(
-            !critical.eligible("haiku"),
-            "a critical window floors at 99"
-        );
-    }
 
     #[test]
     fn files_quota_readings_under_the_live_account_and_throttles_them() {
