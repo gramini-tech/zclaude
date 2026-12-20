@@ -1,47 +1,53 @@
 #!/usr/bin/env bash
-# zclaude installer for a fresh machine (macOS or Linux, x64 or arm64).
+# zclaude installer for a fresh machine (macOS or Linux, arm64 or x86_64).
 #
 #   curl -fsSL https://gramini-tech.github.io/zclaude/install | bash
 #
-# What it does, in order:
-#   1. Uses the Node.js already on the machine when it is 20.17 or newer. Only
-#      when Node is missing or too old does it download an official build into
-#      ~/.zclaude/node (verified against nodejs.org's SHASUMS256). A system Node
-#      is never replaced or upgraded.
-#   2. Downloads zclaude into ~/.zclaude/app and installs its runtime
-#      dependency (@inquirer/prompts). Re-running the installer updates it.
-#   3. Links ~/.local/bin/zclaude and adds ~/.local/bin to your shell PATH.
+# zclaude is one binary. What this does, in order:
+#   1. Downloads the binary for this platform from the GitHub release and
+#      refuses it unless its SHA-256 is the one in the release's SHA256SUMS.
+#      No runtime and no build tools are needed.
+#   2. Puts it at ~/.zclaude/bin/zclaude (a temporary file, then one rename) and
+#      runs `zclaude self install`, which links it onto PATH.
+#   3. Puts the claude shims in (`zclaude setup shims`), unless the kill switch
+#      is off or you removed them yourself.
 #   4. Installs Claude Code with Anthropic's installer if `claude` is missing.
+#   5. Offers the VS Code status bar item and the background token renewal when
+#      there is a terminal to ask on, and installs them without asking when
+#      there is not.
+#   6. Runs `zclaude setup services`: the daemon, kept running by launchd or systemd.
+#
+# Where the release comes from, first match wins:
+#   ZCLAUDE_INSTALL_SOURCE    a local directory holding the binary and SHA256SUMS (offline
+#                             installs; the output directory of scripts/release-rust.sh)
+#   ZCLAUDE_INSTALL_BASE_URL  a URL under which both files can be fetched
+#   gh                        the GitHub CLI, when installed and signed in (private repository)
+#   GH_TOKEN / GITHUB_TOKEN   the GitHub API with that token
+#   otherwise                 the public download address of the release
 #
 # Knobs (environment variables):
-#   ZCLAUDE_INSTALL_REF        git ref to install (default: main)
-#   ZCLAUDE_INSTALL_SOURCE     local checkout dir or .tgz instead of GitHub (offline installs)
-#   ZCLAUDE_INSTALL_DIR        where zclaude lives (default: ~/.zclaude/app)
-#   ZCLAUDE_BIN_DIR            where the zclaude command is linked (default: the first
-#                              writable directory already on PATH, else ~/.local/bin)
-#   ZCLAUDE_NODE_VERSION       Node major to download when needed (default: 22)
-#   ZCLAUDE_INSTALL_FORCE_NODE set to 1 to download a private Node even if one is installed
-#   ZCLAUDE_INSTALL_NO_CLAUDE  set to 1 to skip installing Claude Code
-#   ZCLAUDE_INSTALL_NO_RC      set to 1 to leave shell rc files alone
-#   ZCLAUDE_INSTALL_NO_VSIX    set to 1 to skip the VS Code status bar item
-#   ZCLAUDE_INSTALL_NO_RENEW   set to 1 to skip the background token renewal
-#   ZCLAUDE_NO_KEYCHAIN        set to 1 to leave the macOS Keychain items alone
+#   ZCLAUDE_INSTALL_REF         the release tag to install, such as v0.7.0 (default: the latest)
+#   ZCLAUDE_INSTALL_NO_CLAUDE   set to 1 to skip installing Claude Code
+#   ZCLAUDE_INSTALL_NO_RC       set to 1 to leave shell rc files alone
+#   ZCLAUDE_INSTALL_NO_VSIX     set to 1 to skip the VS Code status bar item
+#   ZCLAUDE_INSTALL_NO_RENEW    set to 1 to skip the background token renewal
+#   ZCLAUDE_INSTALL_NO_SERVICES set to 1 to skip `zclaude setup services`
+#   ZCLAUDE_HOME                where zclaude keeps everything (default ~/.zclaude)
+#   ZCLAUDE_NO_KEYCHAIN         set to 1 to leave the macOS Keychain items alone
 #
-#   install.sh --uninstall     runs `zclaude self uninstall`, which removes
-#                              everything zclaude put on the machine.
-#                              Add --keep-config to keep ~/.zclaude.
+# Windows: this script is for macOS and Linux. There, download
+# zclaude-x86_64-pc-windows-msvc.exe from the release and put it on PATH.
+#
+#   install.sh --uninstall [--keep-config]   runs `zclaude self uninstall`, which removes
+#                                             everything zclaude put on the machine.
 set -euo pipefail
 
 REPO="gramini-tech/zclaude"
-REF="${ZCLAUDE_INSTALL_REF:-main}"
 ZCLAUDE_HOME="${ZCLAUDE_HOME:-$HOME/.zclaude}"
-APP_DIR="${ZCLAUDE_INSTALL_DIR:-$ZCLAUDE_HOME/app}"
-NODE_DIR="$ZCLAUDE_HOME/node"
-BIN_DIR="${ZCLAUDE_BIN_DIR:-}"
-NODE_MAJOR="${ZCLAUDE_NODE_VERSION:-22}"
-SOURCE="${ZCLAUDE_INSTALL_SOURCE:-}"
-MIN_MAJOR=20
-MIN_MINOR=17
+BIN_DIR="$ZCLAUDE_HOME/bin"
+BIN="$BIN_DIR/zclaude"
+TAG="${ZCLAUDE_INSTALL_REF:-}"
+TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 
 if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
   C_INFO=$'\033[36m'; C_OK=$'\033[32m'; C_WARN=$'\033[33m'; C_ERR=$'\033[31m'; C_RESET=$'\033[0m'
@@ -53,57 +59,143 @@ ok() { printf '%s✓%s %s\n' "$C_OK" "$C_RESET" "$*" >&2; }
 warn() { printf '%s!%s %s\n' "$C_WARN" "$C_RESET" "$*" >&2; }
 die() { printf '%s✗%s %s\n' "$C_ERR" "$C_RESET" "$*" >&2; exit 1; }
 
-need() { command -v "$1" >/dev/null 2>&1 || die "'$1' is required but not installed."; }
+# ---------------------------------------------------------------- uninstall
+# zclaude removes itself: every profile's login, its services, the claude shims,
+# the editor item, the binary, this command's link and PATH line.
+if [ "${1:-}" = "--uninstall" ]; then
+  [ -x "$BIN" ] || die "No zclaude installation in $BIN_DIR to remove."
+  shift
+  exec "$BIN" self uninstall "$@"
+fi
+[ -z "${1:-}" ] || die "Unknown argument: $1 (only --uninstall [--keep-config] is supported)"
+
+# ----------------------------------------------------------------- platform
+case "$(uname -s)" in
+  Darwin) OS=apple-darwin ;;
+  Linux) OS=unknown-linux-musl ;;
+  *) die "Unsupported OS: $(uname -s). zclaude runs on macOS and Linux; on Windows download zclaude-x86_64-pc-windows-msvc.exe from github.com/$REPO/releases." ;;
+esac
+case "$(uname -m)" in
+  arm64 | aarch64) CPU=aarch64 ;;
+  x86_64 | amd64) CPU=x86_64 ;;
+  *) die "Unsupported CPU architecture: $(uname -m)." ;;
+esac
+ASSET="zclaude-$CPU-$OS"
+
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+  elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else die "Neither shasum nor sha256sum is available to verify the download."; fi
+}
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/zclaude-install.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
-# ----------------------------------------------------------------- platform
-case "$(uname -s)" in
-  Darwin) PLATFORM=darwin ;;
-  Linux) PLATFORM=linux ;;
-  *) die "Unsupported OS: $(uname -s). zclaude runs on macOS and Linux (use npm on Windows)." ;;
-esac
-case "$(uname -m)" in
-  arm64 | aarch64) ARCH=arm64 ;;
-  x86_64 | amd64) ARCH=x64 ;;
-  *) die "Unsupported CPU architecture: $(uname -m)." ;;
-esac
-
-path_has() { case ":$PATH:" in *":$1:"*) return 0 ;; *) return 1 ;; esac; }
-
-# Link into a directory that is already on PATH when there is a sensible one,
-# so the command works in the shell that ran the installer without any PATH
-# edit. Falls back to ~/.local/bin, which is then added to the shell profile.
-choose_bin_dir() {
-  local candidate
-  # Only ever inside the home directory: an installer piped from curl should
-  # not write into /usr/local or a Homebrew prefix.
-  for candidate in "$HOME/.local/bin" "$HOME/bin"; do
-    path_has "$candidate" || continue
-    if [ -d "$candidate" ] && [ -w "$candidate" ]; then
-      echo "$candidate"
-      return 0
-    fi
-    if [ ! -d "$candidate" ] && [ -w "$HOME" ]; then
-      echo "$candidate"
-      return 0
-    fi
-  done
-  echo "$HOME/.local/bin"
+# --------------------------------------------------------------------- fetch
+# fetch_via_api NAME DEST: an asset by its API address, for a private repository and a token.
+fetch_via_api() {
+  local name="$1" dest="$2" release url
+  if [ -n "$TAG" ]; then
+    release="https://api.github.com/repos/$REPO/releases/tags/$TAG"
+  else
+    release="https://api.github.com/repos/$REPO/releases/latest"
+  fi
+  curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "$release" -o "$WORK/release.json" \
+    || die "Could not look up the release on GitHub."
+  # In the API's JSON an asset's "url" comes right before its "name".
+  url="$(grep -oE '"url": ?"[^"]*/releases/assets/[0-9]+", ?"id": ?[0-9]+, ?"node_id": ?"[^"]*", ?"name": ?"'"$name"'"' "$WORK/release.json" \
+    | head -n 1 | sed -E 's/^"url": ?"([^"]*)".*/\1/')"
+  [ -n "$url" ] || die "The release has no asset named $name."
+  curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" "$url" -o "$dest" \
+    || die "Could not download $name."
 }
 
-if [ -z "$BIN_DIR" ]; then BIN_DIR="$(choose_bin_dir)"; fi
+# fetch NAME DEST
+fetch() {
+  local name="$1" dest="$2" url
+  if [ -n "${ZCLAUDE_INSTALL_SOURCE:-}" ]; then
+    [ -f "$ZCLAUDE_INSTALL_SOURCE/$name" ] || die "$ZCLAUDE_INSTALL_SOURCE has no $name."
+    cp "$ZCLAUDE_INSTALL_SOURCE/$name" "$dest"
+  elif [ -n "${ZCLAUDE_INSTALL_BASE_URL:-}" ]; then
+    url="${ZCLAUDE_INSTALL_BASE_URL%/}/$name"
+    curl -fsSL "$url" -o "$dest" || die "Could not download $url."
+  elif command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    local args=(release download)
+    [ -n "$TAG" ] && args+=("$TAG")
+    gh "${args[@]}" -R "$REPO" -p "$name" -D "$WORK/gh" --clobber >/dev/null || die "gh could not download $name."
+    mv "$WORK/gh/$name" "$dest"
+  elif [ -n "$TOKEN" ]; then
+    fetch_via_api "$name" "$dest"
+  else
+    if [ -n "$TAG" ]; then url="https://github.com/$REPO/releases/download/$TAG/$name"
+    else url="https://github.com/$REPO/releases/latest/download/$name"; fi
+    curl -fsSL "$url" -o "$dest" || die "Could not download $url. If the repository is private, sign in with gh or set GH_TOKEN."
+  fi
+}
 
-# ---------------------------------------------------------------- uninstall
-# zclaude removes itself (`zclaude self uninstall`): every profile's login, its
-# services, the claude shims, the editor extension, the app with its private
-# Node, this script's link and its PATH line. One implementation, in Node.
-if [ "${1:-}" = "--uninstall" ]; then
-  [ -x "$APP_DIR/zclaude" ] || die "No zclaude installation in $APP_DIR to remove."
-  shift
-  exec "$APP_DIR/zclaude" self uninstall "$@"
+if [ -z "${ZCLAUDE_INSTALL_SOURCE:-}" ] && ! command -v curl >/dev/null 2>&1; then die "'curl' is required but not installed."; fi
+mkdir -p "$WORK/gh"
+
+if [ -n "${ZCLAUDE_INSTALL_SOURCE:-}" ]; then
+  info "Installing zclaude from $ZCLAUDE_INSTALL_SOURCE ($ASSET)"
+else
+  info "Downloading $ASSET${TAG:+ ($TAG)} from github.com/$REPO"
 fi
+fetch "$ASSET" "$WORK/$ASSET"
+fetch SHA256SUMS "$WORK/SHA256SUMS"
+
+WANT="$(awk -v name="$ASSET" '{ f = $2; sub(/^\*/, "", f); if (f == name) { print $1; exit } }' "$WORK/SHA256SUMS")"
+[ -n "$WANT" ] || die "SHA256SUMS does not list $ASSET, so it cannot be verified; refusing to install."
+GOT="$(sha256_of "$WORK/$ASSET")"
+[ "$GOT" = "$WANT" ] || die "Checksum mismatch for $ASSET (expected $WANT, got $GOT); refusing to install."
+ok "Checksum verified ($ASSET)"
+
+# ------------------------------------------------------------------ install
+chmod 755 "$WORK/$ASSET"
+"$WORK/$ASSET" --version >/dev/null 2>&1 || die "The downloaded binary does not run on this machine."
+mkdir -p "$BIN_DIR"
+mv "$WORK/$ASSET" "$BIN_DIR/.zclaude-install.$$"
+mv -f "$BIN_DIR/.zclaude-install.$$" "$BIN"
+ok "$("$BIN" --version | head -n 1) installed at $BIN"
+
+"$BIN" self install || warn "Could not put zclaude on PATH. Run: $BIN self install"
+
+# -------------------------------------------------------------------- shims
+# Every install puts them in. They stay out when the kill switch is off, or when
+# `zclaude setup shims --remove` recorded that they were taken out on purpose.
+if [ -e "$ZCLAUDE_HOME/off" ]; then
+  info "zclaude is off (the kill switch); the claude shims stay out."
+elif grep -qs '"shimsDeclined": *true' "$ZCLAUDE_HOME/state.json"; then
+  info "You removed the claude shims; they stay out. Put them back with: zclaude setup shims"
+else
+  "$BIN" setup shims || warn "The claude shims were not written. Try: zclaude setup shims"
+fi
+
+# --------------------------------------------------------------- claude code
+if command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; then
+  ok "Claude Code found: $(command -v claude || echo "$HOME/.local/bin/claude")"
+elif [ -n "${ZCLAUDE_INSTALL_NO_CLAUDE:-}" ]; then
+  warn "Skipping Claude Code (ZCLAUDE_INSTALL_NO_CLAUDE is set). zclaude needs it: https://claude.ai/install.sh"
+else
+  info "Claude Code not found; running Anthropic's installer (https://claude.ai/install.sh)"
+  curl -fsSL https://claude.ai/install.sh | bash || warn "Claude Code's installer did not finish. Install it later with: curl -fsSL https://claude.ai/install.sh | bash"
+fi
+
+# ------------------------------------------------------------------- extras
+# Ask when there is a terminal to ask on; install silently when there is not.
+# `curl | bash` puts the script itself on stdin, so reading there would eat the
+# rest of it, which is exactly the case where no answer is possible anyway.
+ask_yes() {
+  local answer
+  [ -t 0 ] || return 0
+  printf '%s·%s %s [Y/n] ' "$C_INFO" "$C_RESET" "$1" >&2
+  read -r answer || return 0
+  case "$answer" in
+    [nN]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
 # Every VS Code-shaped editor's CLI on this machine. PATH first, then the
 # standard install locations, because a GUI install does not put `code` on PATH
 # until you ask it to.
@@ -136,199 +228,11 @@ find_editors() {
   done
 }
 
-if [ -n "${1:-}" ]; then die "Unknown argument: $1 (only --uninstall [--keep-config] is supported)"; fi
-
-# --------------------------------------------------------------------- node
-version_ok() {
-  local raw major minor
-  raw="$("$1" --version 2>/dev/null || true)"
-  raw="${raw#v}"
-  major="${raw%%.*}"
-  minor="${raw#*.}"
-  minor="${minor%%.*}"
-  [[ "$major" =~ ^[0-9]+$ ]] || return 1
-  [[ "$minor" =~ ^[0-9]+$ ]] || minor=0
-  [ "$major" -gt "$MIN_MAJOR" ] && return 0
-  [ "$major" -eq "$MIN_MAJOR" ] && [ "$minor" -ge "$MIN_MINOR" ]
-}
-
-find_node() {
-  local candidate
-  for candidate in "$NODE_DIR/bin/node" "$(command -v node 2>/dev/null || true)" /opt/homebrew/bin/node /usr/local/bin/node; do
-    [ -n "$candidate" ] && [ -x "$candidate" ] && version_ok "$candidate" && { echo "$candidate"; return 0; }
-  done
-  return 1
-}
-
-sha256_of() {
-  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
-  elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
-  else die "Neither shasum nor sha256sum is available to verify downloads."; fi
-}
-
-install_node() {
-  need curl
-  need tar
-  local existing
-  existing="$(command -v node 2>/dev/null || true)"
-  if [ -n "$existing" ]; then
-    info "Found Node.js $("$existing" --version 2>/dev/null) at $existing, but zclaude needs $MIN_MAJOR.$MIN_MINOR+; leaving it untouched and adding a private Node $NODE_MAJOR for zclaude"
-  else
-    info "Node.js is not installed; downloading a private Node $NODE_MAJOR build for zclaude from nodejs.org"
-  fi
-  local sums entry file sha url
-  sums="$(curl -fsSL "https://nodejs.org/dist/latest-v${NODE_MAJOR}.x/SHASUMS256.txt")" || die "Could not fetch the Node.js release list."
-  entry="$(printf '%s\n' "$sums" | grep -E "node-v[0-9.]+-${PLATFORM}-${ARCH}\.tar\.gz$" | head -n 1)"
-  [ -n "$entry" ] || die "No Node $NODE_MAJOR build for ${PLATFORM}-${ARCH} on nodejs.org."
-  sha="${entry%% *}"
-  file="${entry##* }"
-  url="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x/${file}"
-  info "Fetching $file"
-  curl -fL --progress-bar -o "$WORK/$file" "$url" || die "Download failed: $url"
-  [ "$(sha256_of "$WORK/$file")" = "$sha" ] || die "Checksum mismatch for $file; refusing to install."
-  rm -rf "$NODE_DIR.tmp"
-  mkdir -p "$NODE_DIR.tmp"
-  tar -xzf "$WORK/$file" -C "$NODE_DIR.tmp" --strip-components=1
-  rm -rf "$NODE_DIR"
-  mv "$NODE_DIR.tmp" "$NODE_DIR"
-  ok "Node.js $("$NODE_DIR/bin/node" --version) installed in $NODE_DIR (private to zclaude; your PATH is not changed for it)"
-  echo "$NODE_DIR/bin/node"
-}
-
-NODE_BIN="$(find_node || true)"
-if [ -n "${ZCLAUDE_INSTALL_FORCE_NODE:-}" ] && [ ! -x "$NODE_DIR/bin/node" ]; then NODE_BIN=""; fi
-if [ -z "$NODE_BIN" ]; then
-  NODE_BIN="$(install_node | tail -n 1)"
-else
-  ok "Using Node.js $("$NODE_BIN" --version) at $NODE_BIN"
-fi
-NODE_BIN_DIR="$(cd "$(dirname "$NODE_BIN")" && pwd)"
-NPM_BIN="$NODE_BIN_DIR/npm"
-[ -x "$NPM_BIN" ] || NPM_BIN="$(command -v npm 2>/dev/null || true)"
-[ -n "$NPM_BIN" ] || die "npm was not found next to $NODE_BIN."
-
-# Copy a checkout into the staging directory.
-#
-# Through an archive file rather than `tar -cf - . | tar -xf -`: with a pipe, a
-# read that stumbles kills the writer with EPIPE and the only message is
-# "tar: Write error", which says nothing about which end failed or why. Writing
-# the archive first keeps the two errors apart. One retry, because the usual
-# cause is a file changing while it is read — a live checkout, a build running
-# beside it — and the second attempt almost always catches a quiet moment.
-copy_source() {
-  local from="$1" to="$2" archive="$WORK/source.tar" attempt=1
-  while [ "$attempt" -le 2 ]; do
-    rm -f "$archive"
-    # ./tmp is a checkout's gitignored scratch (drafts, logs, audit rigs): never part of zclaude.
-    if tar -C "$from" --exclude=node_modules --exclude=.git --exclude=coverage --exclude=./tmp \
-      --exclude='*.tgz' --exclude=.DS_Store -cf "$archive" . 2>"$WORK/tar.err"; then
-      if tar -C "$to" -xf "$archive" 2>"$WORK/tar.err"; then
-        rm -f "$archive"
-        return 0
-      fi
-    fi
-    [ "$attempt" -eq 2 ] && break
-    warn "Copying $from did not finish ($(tr '\n' ' ' <"$WORK/tar.err" | head -c 120)); trying once more"
-    attempt=$((attempt + 1))
-  done
-  [ -s "$WORK/tar.err" ] && cat "$WORK/tar.err" >&2
-  return 1
-}
-
-# ------------------------------------------------------------------ zclaude
-STAGE="$WORK/app"
-mkdir -p "$STAGE"
-if [ -n "$SOURCE" ]; then
-  if [ -d "$SOURCE" ]; then
-    info "Installing zclaude from local directory $SOURCE"
-    copy_source "$SOURCE" "$STAGE" || die "Could not copy $SOURCE. Is anything writing to it?"
-  elif [ -f "$SOURCE" ]; then
-    info "Installing zclaude from local archive $SOURCE"
-    tar -xzf "$SOURCE" -C "$STAGE" --strip-components=1
-  else
-    die "ZCLAUDE_INSTALL_SOURCE=$SOURCE is neither a directory nor a file."
-  fi
-else
-  need curl
-  need tar
-  info "Downloading zclaude ($REF) from github.com/$REPO"
-  curl -fsSL -o "$WORK/zclaude.tar.gz" "https://codeload.github.com/$REPO/tar.gz/$REF" || die "Could not download zclaude ($REF)."
-  tar -xzf "$WORK/zclaude.tar.gz" -C "$STAGE" --strip-components=1
-fi
-if [ ! -f "$STAGE/package.json" ] || [ ! -f "$STAGE/bin/zclaude.js" ]; then
-  die "The downloaded archive does not look like zclaude."
-fi
-
-info "Installing zclaude's runtime dependency"
-(cd "$STAGE" && PATH="$NODE_BIN_DIR:$PATH" "$NPM_BIN" install --omit=dev --ignore-scripts --no-fund --no-audit --no-update-notifier --loglevel=error) || die "npm install failed."
-
-mkdir -p "$(dirname "$APP_DIR")"
-rm -rf "$APP_DIR.tmp"
-mv "$STAGE" "$APP_DIR.tmp"
-rm -rf "$APP_DIR"
-mv "$APP_DIR.tmp" "$APP_DIR"
-chmod +x "$APP_DIR/zclaude" "$APP_DIR/bin/zclaude.js"
-VERSION="$(PATH="$NODE_BIN_DIR:$PATH" "$NODE_BIN" -p 'require(process.argv[1] + "/package.json").version' "$APP_DIR")"
-ok "zclaude $VERSION installed in $APP_DIR"
-
-mkdir -p "$BIN_DIR"
-ln -sfn "$APP_DIR/zclaude" "$BIN_DIR/zclaude"
-ok "Linked $BIN_DIR/zclaude"
-
-# --------------------------------------------------------------------- path
-if ! path_has "$BIN_DIR"; then
-  if [ -n "${ZCLAUDE_INSTALL_NO_RC:-}" ]; then
-    warn "$BIN_DIR is not on your PATH. Add it yourself: export PATH=\"$BIN_DIR:\$PATH\""
-  else
-    case "$(basename "${SHELL:-sh}")" in
-      zsh) RC="$HOME/.zshrc" ;;
-      bash) if [ "$PLATFORM" = "darwin" ]; then RC="$HOME/.bash_profile"; else RC="$HOME/.bashrc"; fi ;;
-      fish) RC="" ;;
-      *) RC="$HOME/.profile" ;;
-    esac
-    LINE="export PATH=\"$BIN_DIR:\$PATH\" # added by the zclaude installer"
-    if [ -n "$RC" ]; then
-      if ! grep -Fqs "# added by the zclaude installer" "$RC"; then
-        printf '\n%s\n' "$LINE" >>"$RC"
-        ok "Added $BIN_DIR to PATH in $RC (open a new terminal, or run: source $RC)"
-      fi
-    else
-      warn "Add $BIN_DIR to your PATH (fish): fish_add_path $BIN_DIR"
-    fi
-  fi
-fi
-
-# --------------------------------------------------------------- claude code
-if command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; then
-  ok "Claude Code found: $(command -v claude || echo "$HOME/.local/bin/claude")"
-elif [ -n "${ZCLAUDE_INSTALL_NO_CLAUDE:-}" ]; then
-  warn "Skipping Claude Code (ZCLAUDE_INSTALL_NO_CLAUDE is set). zclaude needs it: https://claude.ai/install.sh"
-else
-  need curl
-  info "Claude Code not found; running Anthropic's installer (https://claude.ai/install.sh)"
-  curl -fsSL https://claude.ai/install.sh | bash || warn "Claude Code's installer did not finish. Install it later with: curl -fsSL https://claude.ai/install.sh | bash"
-fi
-
-# --------------------------------------------------------------- extras
-# Ask when there is a terminal to ask on; install silently when there is not.
-# `curl | bash` puts the script itself on stdin, so reading there would eat the
-# rest of it — which is exactly the case where no answer is possible anyway.
-ask_yes() {
-  local answer
-  [ -t 0 ] || return 0
-  printf '%s·%s %s [Y/n] ' "$C_INFO" "$C_RESET" "$1" >&2
-  read -r answer || return 0
-  case "$answer" in
-    [nN]*) return 1 ;;
-    *) return 0 ;;
-  esac
-}
-
 if [ -n "${ZCLAUDE_INSTALL_NO_VSIX:-}" ]; then
   info "Skipping the VS Code status bar item (ZCLAUDE_INSTALL_NO_VSIX is set)."
 elif [ -n "$(find_editors)" ]; then
-  if ask_yes "Install the zclaude self info bar item into VS Code?"; then
-    "$BIN_DIR/zclaude" setup editor || warn "The VS Code item did not install. Try: zclaude setup editor"
+  if ask_yes "Install the zclaude status bar item into VS Code?"; then
+    "$BIN" setup editor || warn "The VS Code item did not install. Try: zclaude setup editor"
   else
     info "Skipped it. Add it later with: zclaude setup editor"
   fi
@@ -338,24 +242,30 @@ fi
 # fresh machine does not have yet.
 if [ -n "${ZCLAUDE_INSTALL_NO_RENEW:-}" ]; then
   info "Skipping the background token renewal (ZCLAUDE_INSTALL_NO_RENEW is set)."
-elif "$BIN_DIR/zclaude" account list --json 2>/dev/null | grep -q '"provider": *"anthropic"'; then
+elif "$BIN" account list --json 2>/dev/null | grep -q '"provider": *"anthropic"'; then
   if ask_yes "Keep each profile's Claude Code login refreshed in the background?"; then
-    "$BIN_DIR/zclaude" setup renewal || warn "The renewal job did not install. Try: zclaude setup renewal"
+    "$BIN" setup renewal || warn "The renewal job did not install. Try: zclaude setup renewal"
   else
     info "Skipped it. Set it up later with: zclaude setup renewal"
   fi
 fi
 
-# Services and schedules already on this machine (router, sync, keys agent,
-# renewal) are rewritten to run this installation; nothing absent is added.
-"$BIN_DIR/zclaude" self services || warn "A background service could not be rewritten. Run: zclaude self services"
+# ----------------------------------------------------------------- services
+# The daemon serves the API every client reads (the CLI, the editor item and the
+# web console) and routes when routing is on. On a machine that already had it,
+# this rewrites its service file for the binary just installed.
+if [ -n "${ZCLAUDE_INSTALL_NO_SERVICES:-}" ]; then
+  info "Skipping the daemon (ZCLAUDE_INSTALL_NO_SERVICES is set). Start it later with: zclaude setup services"
+else
+  "$BIN" setup services || warn "The daemon's service did not install. Try: zclaude setup services"
+fi
 
 # ------------------------------------------------------------------- verify
-if ! "$BIN_DIR/zclaude" --version >/dev/null 2>&1; then
-  die "zclaude was installed but '$BIN_DIR/zclaude --version' failed. Run it with --verbose to see why."
+if ! "$BIN" --version >/dev/null 2>&1; then
+  die "zclaude was installed but '$BIN --version' failed. Run it with --verbose to see why."
 fi
-if path_has "$BIN_DIR"; then
+if command -v zclaude >/dev/null 2>&1 && [ "$(command -v zclaude)" != "$BIN" ]; then
   ok "Ready. Run: zclaude"
 else
-  ok "Ready. Run it now with $BIN_DIR/zclaude, or open a new terminal and type zclaude."
+  ok "Ready. Run it now with $BIN, or open a new terminal and type zclaude."
 fi

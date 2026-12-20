@@ -12,6 +12,11 @@ going across them.
 Every command, with the options each takes, is in `zclaude help` and `zclaude help <topic>` (start,
 switch, account, usage, router, sync, setup, self). This page explains how it all works.
 
+zclaude was rewritten from Node.js into Rust in December 2026 and is now one binary of about 6.5 MB.
+A daemon of its own routes the requests and serves one API to the command line, the VS Code item
+and the web console. It reads the files the Node version wrote, so a machine moves to it and back
+without losing a profile or a setting.
+
 ## The thing it fixes
 
 Claude Code keeps one login per machine. Sign in to a second account and the first is signed out,
@@ -56,14 +61,14 @@ of it. Switching accounts for the whole machine moves no login either: `zclaude 
 which account new sessions start on, and the `claude` shim starts every new claude in that
 directory:
 
-| You want                                       | Do this                                                                                   |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| every terminal and editor on another account   | `zclaude use work` (the install puts the shims in)                                        |
-| one folder on its own account                  | `zclaude pin work` in it, or "Pin this folder" in the VS Code item                        |
-| each new session on the account with most room | `zclaude use auto`                                                                        |
-| carry a conversation on after a window fills   | `zclaude use <other>`; an editor session moves by itself, a terminal one with `claude -c` |
-| a session that carries on mid-turn, unattended | the [router](#routing-one-router-your-accounts-and-your-own-models)                       |
-| one terminal on another login, nothing else    | `zclaude account shell work`                                                              |
+| You want                                               | Do this                                                                                   |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| every terminal and editor on another account           | `zclaude use work` (the install puts the shims in)                                        |
+| one folder on its own account                          | `zclaude pin work` in it, or "Pin this folder" in the VS Code item                        |
+| each new session on the account the router ranks first | `zclaude use auto`                                                                        |
+| carry a conversation on after a window fills           | `zclaude use <other>`; an editor session moves by itself, a terminal one with `claude -c` |
+| a session that carries on mid-turn, unattended         | the [router](#routing-one-router-your-accounts-and-your-own-models)                       |
+| one terminal on another login, nothing else            | `zclaude account shell work`                                                              |
 
 ## What people use it for
 
@@ -85,6 +90,10 @@ your most expensive model. The router sends that class of work to your own model
 [Z.ai GLM Coding Plan](https://z.ai/subscribe) first (`zclaude account add ml --provider vllm --url
 http://ml.lan:8003`), so your Claude window lasts through a lot more work.
 
+**Let no window's room lapse.** A five-hour window resets whether or not you spent it. The router
+uses first the room that resets first and keeps as reserve the room that lasts, so a week of demand
+on several accounts stalls less ([the order it picks in](#the-order-earliest-deadline-first)).
+
 **Know what is left before you start.** Claude Code says nothing about your remaining quota until it
 stops you. `zclaude usage` says it ([below](#how-much-of-each-plan-is-left)), and the same table is
 in the launch menu and in the VS Code status bar item.
@@ -98,8 +107,9 @@ in the launch menu and in the VS Code status bar item.
   by the operating system; when it is not answering, a session starts unrouted.
 - **It never logs your prompts.** The router records the class, the account, the model id, the
   status, the duration and the token counts. No prompts, no responses, and no flag that changes it.
-- **macOS and Linux are the tested platforms.** Windows works through the npm install; the scheduled
-  token renewal is something you set up yourself there.
+- **macOS and Linux are the tested platforms.** The installer and the services (launchd, systemd)
+  are for them. Each release also carries `zclaude-x86_64-pc-windows-msvc.exe`: put it on your PATH
+  as `zclaude.exe`; the scheduled token renewal is something you set up yourself there.
 - **It is nobody's official product.** Independent and MIT licensed, using the environment variables
   Claude Code documents and the browser sign-in Z.ai's own desktop app uses.
 
@@ -109,55 +119,72 @@ Pick one. All of them end with a `zclaude` command on your PATH. Every command b
 and `self` refuses, naming the install command to run, while Claude Code itself is missing.
 
 ```sh
-curl -fsSL https://gramini-tech.github.io/zclaude/install | bash   # macOS or Linux, x64 or arm64
-npx github:gramini-tech/zclaude                 # with Node 20.17 or newer: run it once, nothing kept
-npx github:gramini-tech/zclaude self install    # install globally through npm, then just type zclaude
-npm install -g github:gramini-tech/zclaude      # the same, directly (the one to use on Windows)
-npm install -g zclaude                     # once published to the npm registry
+curl -fsSL https://gramini-tech.github.io/zclaude/install | bash   # macOS or Linux, arm64 or x86_64
 ```
 
-**From a clone:** `git clone https://github.com/gramini-tech/zclaude.git && cd zclaude && npm install`,
-then `ln -s "$PWD/zclaude" ~/.local/bin/zclaude`. The `zclaude` bash runner finds a suitable Node
-(PATH, `~/.zclaude/node`, nvm, volta, fnm, Homebrew) and executes `bin/zclaude.js`.
+**A release binary.** Each release on
+[github.com/gramini-tech/zclaude/releases](https://github.com/gramini-tech/zclaude/releases) carries
+one binary per platform and a `SHA256SUMS` file: `zclaude-aarch64-apple-darwin`,
+`zclaude-x86_64-apple-darwin`, `zclaude-x86_64-unknown-linux-musl`, `zclaude-aarch64-unknown-linux-musl`
+and `zclaude-x86_64-pc-windows-msvc.exe`. Download the one for your machine, check it against
+`SHA256SUMS`, put it on your PATH and run `zclaude self install` from it. The Linux binaries are
+static, so they run on any distribution. This is the way on Windows, where the script above does
+not run.
 
-The installer uses the Node.js already on your machine when it is 20.17 or newer, and only otherwise
-downloads an official build into `~/.zclaude/node` for zclaude alone (checksum-verified; a system
-Node is never replaced). It puts zclaude in `~/.zclaude/app`, links `~/.local/bin/zclaude`, adds
-`~/.local/bin` to your shell PATH, and runs Anthropic's Claude Code installer if `claude` is missing.
-It puts the `claude` shims in (see [Switching every claude at once](#switching-every-claude-at-once))
-unless the kill switch is off or you removed them yourself. When it finds VS Code it offers the status
-bar item, and with an Anthropic profile already there it offers the token renewal; both install
-silently when there is no terminal to ask on. Last, it rewrites every background service already on
-the machine (router, sync, keys agent, renewal) to run the copy it just installed. Re-running it
-updates zclaude in place, and
+**From source.** A recent Rust toolchain, then:
+
+```sh
+git clone https://github.com/gramini-tech/zclaude.git && cd zclaude
+cargo build --release --manifest-path rust/Cargo.toml
+rust/target/release/zclaude self install
+```
+
+The installer downloads the binary for this machine from the latest GitHub release
+(`ZCLAUDE_INSTALL_REF=v1.2.3` names another) and refuses it unless its SHA-256 is the line for it
+in the release's `SHA256SUMS`. It puts it at `~/.zclaude/bin/zclaude`, then `zclaude self install`
+links the command into `~/.local/bin` or `~/bin` when one of those is on your PATH, and otherwise
+adds `~/.zclaude/bin` to your shell profile. It puts the `claude` shims in (see
+[Switching every claude at once](#switching-every-claude-at-once)) unless the kill switch is off or
+you removed them yourself. It runs Anthropic's Claude Code installer if `claude` is missing. When
+it finds VS Code it offers the status bar item, and with an Anthropic profile already there it
+offers the token renewal; both install silently when there is no terminal to ask on. Last,
+`zclaude setup services` installs the daemon as a user service (a LaunchAgent on macOS, a systemd
+user unit on Linux). Most commands read or change the machine's state through that daemon (the
+account order, usage, sessions, profiles), so keep it running: without it they refuse, naming
+`zclaude setup services`. Re-running the installer updates zclaude in place, and
 `curl -fsSL https://gramini-tech.github.io/zclaude/install | bash -s -- --uninstall` removes
-everything (the app, the private Node, the command, the PATH line, `~/.zclaude`, the stored Z.ai
-keys and each profile's Claude Code login; `--keep-config` keeps `~/.zclaude`).
+everything (the binary, the command, the PATH line, `~/.zclaude`, the stored Z.ai keys and each
+profile's Claude Code login; `--keep-config` keeps `~/.zclaude`).
 
-Knobs: `ZCLAUDE_INSTALL_REF` (git ref, default `main`), `ZCLAUDE_INSTALL_DIR`, `ZCLAUDE_BIN_DIR`,
-`ZCLAUDE_NODE_VERSION` (default 22), `ZCLAUDE_INSTALL_FORCE_NODE=1` (private Node even if one exists),
-`ZCLAUDE_INSTALL_NO_CLAUDE=1`, `ZCLAUDE_INSTALL_NO_RC=1` (do not touch rc files),
-`ZCLAUDE_INSTALL_NO_VSIX=1` (skip the VS Code item), `ZCLAUDE_INSTALL_NO_RENEW=1` (skip the token
-renewal), `ZCLAUDE_INSTALL_SOURCE` (a local checkout or `.tgz` for offline installs).
+Knobs: `ZCLAUDE_INSTALL_REF` (the release tag, default the latest), `ZCLAUDE_INSTALL_SOURCE` (a
+local directory holding the binary and `SHA256SUMS`, for offline installs),
+`ZCLAUDE_INSTALL_BASE_URL` (a mirror), `ZCLAUDE_INSTALL_NO_CLAUDE=1`, `ZCLAUDE_INSTALL_NO_RC=1` (do
+not touch rc files), `ZCLAUDE_INSTALL_NO_VSIX=1` (skip the VS Code item),
+`ZCLAUDE_INSTALL_NO_RENEW=1` (skip the token renewal), `ZCLAUDE_INSTALL_NO_SERVICES=1` (skip the
+daemon's service). A private repository needs `gh` signed in, or `GH_TOKEN`.
 
 ### Updating
 
-The version number goes up with every commit. Once a day an interactive launch checks GitHub
-(`ZCLAUDE_NO_UPDATE_CHECK=1` disables it) and prints a one-line notice when a newer version exists.
-
 ```sh
-zclaude self update [--force]        # re-runs whichever install path put zclaude here
-npx github:gramini-tech/zclaude self update     # the same, without a global install
-zclaude self uninstall [--keep-config]          # remove zclaude, its profiles and their logins; or keep ~/.zclaude
+zclaude self update [--force]            # the latest release's binary for this platform
+zclaude self uninstall [--keep-config]   # remove zclaude, its profiles and their logins; or keep ~/.zclaude
+zclaude self services                    # rewrite every service and schedule for the binary installed now
 ```
 
-`zclaude self update` re-runs the curl installer for installer-based setups, `npm install -g` for
-npm-based ones (on Windows too), and tells you to `git pull` in a checkout, then reports the version
-it reads back from what it installed. Either way the new copy then rewrites the shims and any service
-file an older version wrote, so nothing keeps running the old code by a path that no longer exists. A
-running router keeps the code it started with until it restarts, which an update leaves to you
-(`launchctl kickstart -k gui/$(id -u)/com.zclaude.router` on macOS,
-`systemctl --user restart zclaude-router` on Linux), since a restart cuts the replies it is streaming.
+`zclaude self update` looks up the latest release on GitHub, downloads this platform's binary,
+checks it against the release's `SHA256SUMS`, runs it once to see that it answers `--version`, and
+only then replaces the installed binary, in one rename. A daemon running as a service is restarted
+onto the new version, which cuts any reply it is streaming at that moment, so update while nothing
+is streaming. A daemon started by hand (`zclaude router serve`) keeps the old version until you
+restart it. A source checkout is told to `git pull` and `cargo build --release` instead. A private
+repository needs `gh` signed in or `GH_TOKEN`, and `ZCLAUDE_RELEASES_URL` points at a mirror.
+`zclaude self services` rewrites the router, sync and keys services and the renewal schedule where
+they no longer match this installation. `zclaude self uninstall` goes through the running daemon,
+which is the only thing that can sign every profile out and stop its own service; without a daemon
+it refuses, and `--force` removes files only.
+
+`zclaude self info` and `zclaude self doctor` say when a newer release exists, from a lookup on
+GitHub remembered for a day (`ZCLAUDE_NO_UPDATE_CHECK=1` skips the lookup).
 
 ### The kill switch
 
@@ -167,15 +194,14 @@ zclaude on       # put back what `zclaude off` turned off
 ```
 
 `zclaude off` writes `~/.zclaude/off`, turns routing off, and removes the `claude` shims, their PATH
-line and the editors' process wrapper setting. The router finishes the sessions still pointed at it
-before it stops, so nothing open is cut; open editor sessions move to the default login at their next
+line and the editors' process wrapper setting. The daemon goes on serving the sessions still pointed at it, so nothing open is cut; open editor sessions move to the default login at their next
 turn boundary, and an open terminal session runs on as it started. Profiles, their logins, the
 renewal job and sync stay, since none of them decides which login a claude starts on. `zclaude on`
 writes the shims back and turns routing on again in the mode it was in.
 
 If zclaude itself is broken, `touch ~/.zclaude/off` does the same for every shim on the machine: the
 terminal shim starts the next `claude` on PATH and the editor wrapper starts the editor's own claude,
-neither starting Node. `zclaude on` (or deleting the file) undoes it.
+neither starting zclaude. `zclaude on` (or deleting the file) undoes it.
 
 ### The permission mode new sessions start in
 
@@ -221,12 +247,12 @@ extension, stay on the account they were on.
 
 A profile is a name plus four things:
 
-| Field          | What it means                                                                       |
-| -------------- | ----------------------------------------------------------------------------------- |
-| **provider**   | `anthropic` (a Claude subscription or Console billing) or `zai` (a GLM Coding Plan) |
-| **directory**  | its own Claude Code config directory, under `~/.zclaude/profiles/<name>/home`       |
-| **sharing**    | what it borrows from your main setup: settings, history, both (the default) or none |
-| **credential** | its own login. Anthropic logins live in Claude Code's own store, Z.ai keys in yours |
+| Field          | What it means                                                                                                                                                                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **provider**   | `anthropic` (a Claude subscription or Console billing) or `zai` (a GLM Coding Plan); a model server of your own is a [local profile](#your-own-model-servers-local-profiles) |
+| **directory**  | its own Claude Code config directory, under `~/.zclaude/profiles/<name>/home`                                                                                                |
+| **sharing**    | what it borrows from your main setup: settings, history, both (the default) or none                                                                                          |
+| **credential** | its own login. Anthropic logins live in Claude Code's own store, Z.ai keys in yours                                                                                          |
 
 Claude Code keys its credential store by the config directory: `Claude Code-credentials` for the
 default login and `Claude Code-credentials-<8 hex>` for a profile; `zclaude account show <name>`
@@ -282,12 +308,14 @@ nothing moves a profile from one account to another.
 
 ```sh
 zclaude work                               # one launch; everything after the name goes to claude
-zclaude auto                               # whichever Anthropic profile has the most room
+zclaude auto                               # the Anthropic account the router ranks first
 zclaude --account work                     # the explicit form, for scripts and aliases
 ZCLAUDE_PROFILE=work zclaude               # same thing through the environment
 zclaude account shell work                 # a subshell where plain `claude` is that account
 eval "$(zclaude account env work)"         # the same variables for the shell you are in
 zclaude account list [--usage]             # your default login first, then each profile
+zclaude account best [--class c]           # the account the router ranks first for a class, and why
+zclaude account share work config          # what it borrows: all, config, history or none
 zclaude account show work                  # directory, credential item, identity, shares
 zclaude account login work                 # sign in again, as the account it is for
 zclaude account logout work                # sign out of that profile only
@@ -319,7 +347,7 @@ stored key, which still exists on your Z.ai account until you revoke it there.
 ```sh
 zclaude setup shims        # the claude shims, on PATH and in the editor (every install does this)
 zclaude use work             # every new session, anywhere on this machine, starts on work
-zclaude use auto             # ... or on whichever Anthropic profile has the most room
+zclaude use auto             # ... or on the Anthropic account the router ranks first
 zclaude use claude           # back to your default login
 zclaude pin personal [--dir d]  # this folder (or --dir) keeps its own account
 zclaude pin --clear [--dir d]   # and follows the machine again
@@ -333,7 +361,7 @@ marked line in `~/.zshrc` and `~/.bashrc`, so a plain `claude` typed anywhere st
 the same command writes into every installed editor's user settings, so every panel and tab does
 too. The kill switch bypasses them: `zclaude off` takes them out with everything else and
 `zclaude on` puts them back. `zclaude setup shims --remove` takes both out and records that choice,
-so updates leave them out until `zclaude setup shims` is run again. The shims name the Node and the
+so updates leave them out until `zclaude setup shims` is run again. The shims name the
 zclaude that wrote them, and every install or update rewrites them for the new copy.
 
 ### How a launch picks its account
@@ -345,13 +373,13 @@ active account.
 
 zclaude rewrites a small table (`~/.zclaude/launch.env`, `launch.cmd` on Windows) whenever the active
 account, a pin, a profile or the routing changes. The `claude` shim reads it itself, matches the
-folder against the pins, exports the profile's config directory (never for the default login) and the
-router's variables, and runs claude directly. Node costs about 55 ms before zclaude runs a line, and
-it is not on that path: a `claude` through the shim starts about as fast as the plain one. Node runs
-for a session an editor starts (the wrapper, which can hand the session over to another account),
-the menu, zclaude's own commands, and the few cases the table cannot answer: a Z.ai profile, whose
-key stays in the Keychain; `auto` when its last pick is stale; routing on with the router not
-running; a table that is missing, which the next `zclaude exec` rewrites. Every write that would
+folder against the pins, exports the profile's config directory (never for the default login) and
+the router's variables, and runs claude directly. No zclaude process starts on that path, so a
+`claude` through the shim starts about as fast as the plain one. The zclaude binary runs for a
+session an editor starts (the wrapper, which can hand the session over to another account), the
+menu, zclaude's own commands, and the few cases the table cannot answer: a Z.ai profile, whose key
+stays in the Keychain; `auto` when its last pick is stale; routing on with the daemon not running;
+a table that is missing, which the next `zclaude exec` rewrites. Every write that would
 change an answer removes the table, so a stale answer cannot outlive the change that made it stale.
 
 A switch takes effect for every session that starts after it. In the editor it also moves the
@@ -405,61 +433,107 @@ stopped it, and nothing for an account that never turned it on.
 ## Routing: one router, your accounts and your own models
 
 ```sh
-zclaude router on [--balanced]    # sticky: each session on its own account; balanced: spread by room
-zclaude router status             # the mode, the alternates and whether each answers
+zclaude router on                 # sticky: each conversation stays on its account while nothing is lapsing
+zclaude router on --balanced      # balanced: every turn takes the first account in the order
+zclaude router status [--json]    # the mode, the order, the alternates and whether each answers
 zclaude router log [-n 50] [--summary]   # every routed request; --summary adds them up
 zclaude router route sonnet glm   # change where a class goes
 zclaude router config [--init]    # the route table and its file (~/.zclaude/router.json)
-zclaude router models             # what each provider publishes now
-zclaude router open [--print]     # the local page: the table and a live log, loopback only
+zclaude router models [--force]   # what each provider publishes now
+zclaude open [--print] [--lan]    # the console in a browser: accounts, usage, the table and a live log
 zclaude router off
 ```
 
-There is one router for the machine. `zclaude router on` installs it as a user service (a
-LaunchAgent on macOS, a systemd user unit on Linux) and the operating system keeps it running; every
-routed session, in every terminal and editor window, talks to it. One router means one memory of
-which conversation is cached where, and one log of where every request went. When it is not
-answering, a session starts unrouted rather than running a private copy. Turning routing on or off
-reaches the editor's open sessions at their next turn boundary, with no reload; after `router off`
-it goes on handling the sessions still pointed at it and exits by itself ten minutes after the last
-one. With routing off, sessions start on the account in use without the router; `auto`, which picks
-by room per session, is settled to the account it last ran on. An editor session whose router has
-gone away (a crash, a service unloaded) moves at its next turn boundary and starts again unrouted on
-the same account, and a launch that finds the router down loads its service again before starting
-unrouted. Switching between sticky and balanced, or editing the route table, takes effect on the next
-request: the router re-reads its table when the file changes, and `zclaude router on` never restarts
-a router already running as configured, since a restart cuts every reply it is streaming.
+The daemon is one for the machine, installed as a user service by every install (a LaunchAgent on
+macOS, a systemd user unit on Linux) and kept running by the operating system whether routing is on
+or off, since the CLI, the VS Code item and the console all read its API. `zclaude router on` turns
+routing on: from then on every routed session, in every terminal and editor window, sends its
+requests to the daemon. One daemon means one memory of which conversation is cached where, and one
+log of where every request went. When it is not answering, a session starts unrouted rather than
+running a private copy, and a command that needs live state (`zclaude usage`, `zclaude sessions`,
+`zclaude account list`) says so and names `zclaude setup services`. Turning routing on or off reaches the editor's open sessions at their next
+turn boundary, with no reload; after `router off` the daemon keeps running and goes on handling the
+sessions still pointed at it. With routing off, sessions start on the account in use without the
+router; `auto`, which picks by the router's order per session, is settled to the account it last ran
+on. An editor session whose daemon has gone away (a crash, a service unloaded) moves at its next
+turn boundary and starts again unrouted on the same account, and a launch that finds it down loads
+its service again before starting unrouted. Switching between sticky and balanced, or editing the
+route table, takes effect on the next request: the daemon sees the file change at once, and
+`zclaude router on` never restarts a daemon already running, since a restart cuts every reply it is
+streaming.
 
-A session carries a token that admits it to the router, kept in `~/.zclaude/router/token` and reused
-by every router that starts, so a restart leaves open sessions routed; a session without it is
+A session carries a token that admits it to the daemon, kept in `~/.zclaude/router/token` and reused
+by every daemon that starts, so a restart leaves open sessions routed; a session without it is
 passed to Anthropic with its own login, because a refusal reads to Claude Code as a lost sign-in.
 Claude Desktop's Code sessions are not routed: Desktop carries their model traffic itself and its
 only hook for a launcher is an administrator policy, which zclaude does not write.
 
-### Sticky and balanced
+### Sticky, balanced, and which account goes first
 
-**Sticky** (the default) keeps each session on its own account while that account has room. Requests
-for Anthropic carry the session's own login exactly as Claude Code sent it; zclaude does not read,
-store or refresh it, and only where sonnet- and haiku-class work goes changes. When the session's
-own account fills up for the model it is using (95% of its tightest window, or a 429 saying its quota
-is spent), the session's requests go to the account with the most room for that model, with that
-account's login, as balanced sends them; the session goes back once its own account has room.
+**Sticky** (the default) keeps each conversation on the account that holds its prompt cache.
+Requests for Anthropic carry the session's own login exactly as Claude Code sent it; zclaude does not
+read, store or refresh it. A conversation moves only when the account ranked first has much less time
+to its deadline than its own (under two thirds: `MOVE_MARGIN` = 1.5) and it has spent 10 minutes on
+its account (`MIN_DWELL_MS`), because a move makes the new account re-read the whole cached context
+once. A conversation with no cache yet moves freely, and an account with no deadline always yields to
+one whose room is lapsing. When a conversation moves, zclaude reads the new account's login and sends
+the request with it, as balanced does, until the session's own account ranks first again.
 
-Room is always counted for the model class a request asks for. The 5-hour and weekly windows bind
-every model; a model with a window of its own (Fable has a weekly one) is also bound by that. So a
-Fable session moves between the accounts whose Fable window has room, skipping one whose Fable limit
-is spent even when its other windows are nearly empty, while Opus, Sonnet and Haiku work keeps using
-that account.
+**Balanced** sends the main agent's work to the account ranked first at each turn, and zclaude reads
+each account's login to do it.
 
-**Balanced** spreads the main agent across all your Anthropic accounts by the room each has left,
-measured in work rather than percent (a few percent of a Max 20x seat is more than half of a 5x
-seat), the tightest window binding, an account at 95% of any window left alone. zclaude reads each
-account's login and sends the request with it.
+Either way, [the alternates](#the-alternates) come first for sonnet- and haiku-class work, and room
+is counted for the model class a request asks for. The 5-hour and weekly windows bind every model; a
+model with a window of its own (Fable has a weekly one) is also bound by that. So a Fable session
+moves between the accounts whose Fable window has room, skipping one whose Fable limit is spent even
+when its other windows are nearly empty, while Opus, Sonnet and Haiku work keeps using that account.
 
-Either way, a conversation stays where its prompt cache is: a routed conversation is bound to the
-account or model that answered it, keyed on its system prompt, tool names and first user turn, for as
-long as its cache lives (an hour when the request asks for Anthropic's one-hour cache, five minutes
-otherwise). The bindings are kept on disk, so a router restart costs no conversation its cache.
+### The order: earliest deadline first
+
+Every usage window holds room that is lost when the window resets. Whichever account does a piece of
+work, the same work gets done, so the order the accounts are used in decides one thing: which room is
+still there when demand outruns the pool. "Use the account with the most room left" gets this
+backwards. It keeps a large plan busy while smaller plans' five-hour windows reset unused, and it
+brings every account to its limit at the same moment.
+
+So each account gets a deadline per class of work (fable, opus, sonnet, haiku): the latest moment it
+can start being spent and still use all of its perishable room. The account with the earliest
+deadline goes first.
+
+| The account's windows                                                        | Its deadline                                                                        |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| A five-hour window is running and has room                                   | that window's reset                                                                 |
+| A weekly budget is running and the plan has five-hour windows                | the weekly reset, less the time its five-hour windows need to deliver the room left |
+| A weekly budget is running and the plan has no five-hour limit (Ultra-class) | the weekly reset                                                                    |
+| Nothing is running                                                           | none: the account waits in reserve, most room first                                 |
+
+The second row matters most. A weekly budget can only be spent through five-hour windows, so 45% of
+a week on a plan whose week holds eight windows needs 18 hours of windows. If the week resets in 20
+hours, that account must start now. A plan without five-hour limits can spend its whole week in one
+stretch, so it has no such pressure and becomes base load while the Pro windows are spent as they
+come round.
+
+A window at 95% or more takes no more work, and a window whose reset time has passed counts as reset
+at once. How many five-hour windows a week holds is not published: zclaude starts from 8 and learns
+each account's own ratio from the quota headers on its responses, and keeps it in
+`~/.zclaude/router/pace.json`. Ties are broken by room left, then by fewer open sessions, then by a
+stable hash of the account, so two machines rank the same accounts the same way.
+
+Replayed against most-room-first on the same demand (`rust/src/router/rank_tests.rs`): with weekly
+budgets binding, the minutes with no account able to work fell from 1254 to 935; with one Ultra and
+two Pro accounts, the Pro weekly room left to lapse fell from 190% to 24%. When only five-hour windows
+bind, both orders stall equally, since there is no reset-time information to exploit.
+
+The order is applied at every turn, even while the current account still has room, because room that
+lapses unused is money spent for nothing. It is recomputed only when something changes, never on a
+timer: a window resets, a penalty starts or ends, quota headers arrive, a login, the route table or
+the kill switch changes, a session starts or ends, or the Mac wakes from sleep. One file watcher
+(FSEvents on macOS, inotify on Linux) and one timer set for the earliest reset cover all of it; idle,
+the daemon does no work. `zclaude router status` prints the order as `order` rows
+(`fable, opus → pro (spend by 14:20) then ultra`), who sits out until when, and when the next
+re-rank is due. `zclaude account best` names the account ranked first for a class and why, and
+`zclaude auto` and `zclaude use auto` start new sessions on it. The whole mechanism, with its
+tables, is in [docs/ranking.md](docs/ranking.md).
 
 ### The alternates
 
@@ -500,10 +574,10 @@ Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-an
 third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" or
 "route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users".
 
-- **Sticky** passes each session's own login through untouched while its account has room. Whether a
-  proxy of your own Claude Code on your own machine counts as intermediating is not something
-  zclaude can tell you. Once that account is full, sticky reads another account's login for the
-  session, as balanced does.
+- **Sticky** passes each session's own login through untouched while its account ranks first. Whether
+  a proxy of your own Claude Code on your own machine counts as intermediating is not something
+  zclaude can tell you. When the session moves, sticky reads another account's login for it, as
+  balanced does.
 - **Balanced** reads your accounts' logins and sends requests with them, which is what those words
   describe. [better-ccflare](https://github.com/tombii/better-ccflare), a proxy that balances
   subscription accounts the same way, warns that Anthropic bans accounts used outside Claude Code.
@@ -531,11 +605,14 @@ Every request is recorded in one file, `~/.zclaude/router/ledger.jsonl` (rotated
 target, the account or model that answered, model id, status, duration and token counts. No prompts
 and no responses, not behind a flag.
 
-`zclaude router open` edits the route table in a browser and streams the log. It binds to loopback
-only and checks the `Host` header on every request. The command mints a single-use link valid for
-sixty seconds (`--print` prints the link instead of opening the browser); the router's token never
-reaches the browser, and the proxy path ignores cookies, so a hostile page cannot make your browser
-spend your quota.
+`zclaude open` opens the console, a management page the daemon serves itself (it is embedded in the
+binary): accounts with their windows, sessions, the route table, the live log, the modes, sync,
+settings and updates. Every action on it is the same API call the CLI command makes, so the page and
+the CLI cannot disagree. The command mints a single-use link valid for sixty seconds (`--print`
+prints it instead of opening the browser), and the browser's session is a cookie the proxy path never
+accepts, so a hostile page cannot make your browser spend your quota. The daemon listens on every
+interface by default, so `zclaude open --lan` prints one link per LAN or VPN address, for a phone or
+another computer; `ZCLAUDE_LISTEN=local` in `~/.zclaude/settings` keeps it on this machine.
 
 The router never writes a login, the default one or a profile's, and never `~/.claude.json`. It never
 refreshes an OAuth token another process might be holding: a sticky session refreshes its own, and
@@ -562,8 +639,7 @@ same menu. The default login's row is read-only: when it has expired, Claude Cod
 itself the moment you launch it. In the editor, the row gets a **sign in** link that opens a
 terminal with the command already typed, because the flow needs a browser.
 
-Usage costs a network call per profile. The menu looks it up when a terminal is attached to show it,
-`--no-usage` skips it, and `ZCLAUDE_NO_USAGE=1` turns it off everywhere. Answers are cached for a
+Usage costs a network call per profile. The menu looks it up when a terminal is attached to show it, and `--no-usage` skips it. Answers are cached for a
 minute and a `Retry-After` is obeyed across every surface, so the CLI and the extension cannot
 saturate the endpoint between them. Numbers served from that cache are marked `(cached)`.
 
@@ -657,8 +733,17 @@ pass `--replace`, and one the mini has not picked up in 24 hours is deleted.
 A Claude login itself never syncs, and zclaude never sets `CLAUDE_CODE_OAUTH_TOKEN` for a profile
 (anthropics/claude-code#37512). Z.ai keys sync as they are.
 
-**What never syncs:** your default login (it belongs to Claude Code), usage, sessions, logs, the
-Google sign-in and the device keys.
+**Claude Code's own configuration travels too.** The global `settings.json` (top-level key by key;
+keys that hold a credential never), `CLAUDE.md`, `agents/`, `commands/`, `rules/`, `output-styles/`,
+`workflows/`, `themes/`, `hooks/`, `skills/` and each project's auto-memory
+(`projects/<project>/memory/`: `MEMORY.md` and its files) reach every machine the same way, in the
+same encrypted vault. A change here reaches the vault about two seconds after your last edit, lands
+in the other machines' global files, and their daemons push it to every sharing profile. `MEMORY.md`
+merges three ways by line; any other text file changed on two machines keeps the newer and puts the
+other beside it as `<name>.conflict-<machine>-<UTC>.md`, which `zclaude sync status` lists.
+
+**What never syncs:** transcripts, your default login (it belongs to Claude Code), usage, sessions,
+logs, the Google sign-in and the device keys. A profile's private settings stay on their machine.
 
 **Stopping.** `zclaude sync off` stops syncing on this machine, signs it out of Google and removes
 the vault key and device key from it; profiles stay as they are. `--forget` also deletes this
@@ -694,7 +779,7 @@ such as signing in or setting up sync, opens a terminal in the editor running th
 terminal, start on it; sessions already open move at their next turn boundary, with no reload, as
 [above](#switching-every-claude-at-once). When sync is on and another machine asks to join, a
 notification shows the machine's label and code with **Allow** and **Deny** (`zclaude sync approve`
-and `zclaude sync deny`); it polls for one only while sync is on. Commands also turn the router on
+and `zclaude sync deny`). Commands also turn the router on
 and off and start, run and stop sync.
 
 The editor reaches the account through Claude Code's `claudeCode.claudeProcessWrapper` user setting,
@@ -704,14 +789,17 @@ nothing needs a reload. A wrapper someone else set is left alone, and the instal
 zclaude 0.3 wrote into `claudeCode.environmentVariables` is moved to `zclaude pin` and the entry
 removed.
 
-The extension holds no credential logic. It asks zclaude through one reserved command group,
-`zclaude api <verb>`, which no profile can shadow and no help page shows, and renders the answer, so
-every Keychain read happens in one place with one set of tests. If VS Code was started from the dock
-on macOS its PATH is not your shell's, so the extension also looks in `~/.local/bin`, `~/bin`,
-`~/.zclaude/app`, the npm global bin and Homebrew; the `zclaude.path` setting covers anywhere else,
-and `zclaude.showUsage` (default on) turns the usage lookup off. It needs zclaude 0.4.0 or newer;
-with an older one the item marks itself with a warning and offers to run `zclaude self update`. The
-packaged `extension/zclaude.vsix` is committed to this repository and ships inside the npm package.
+The extension holds no credential logic and reads none of zclaude's files except the daemon's port
+and token. It calls the same `/__zclaude/api` the CLI calls, with the router token as a bearer, and
+follows `api/events`, the server-sent stream on which the daemon announces every change, so the
+status bar and the hover redraw when something changes and poll nothing. Every Keychain read happens
+in the daemon, with one set of tests. The two flows that need a terminal (`zclaude sync on`,
+`zclaude sync login`) run the binary in a VS Code terminal. If VS Code was started from the dock on
+macOS its PATH is not your shell's, so the extension also looks in `~/.local/bin`, `~/bin` and
+Homebrew; the `zclaude.path` setting covers anywhere else, and `zclaude.showUsage` (default on) turns
+the usage lookup off. With a zclaude that has no daemon API (a version from before the rewrite)
+the item marks itself with a warning and offers to run `zclaude self update`. The packaged
+`extension/zclaude.vsix` is embedded in the zclaude binary, and `zclaude setup editor` installs it.
 It is not on the Marketplace yet.
 
 ## What is already running
@@ -752,10 +840,10 @@ refreshes **only** what is inside two hours of expiring; `zclaude setup` shows w
 scheduled, the last run and anything quarantined; `zclaude setup renewal --remove` removes it. It
 lives as a LaunchAgent at `~/Library/LaunchAgents/com.zclaude.renew.plist` on macOS, a systemd user
 timer under `~/.config/systemd/user/` on Linux, and a marked `crontab` line where systemd is not in
-charge; on Windows it prints the `schtasks` command rather than running it. The schedule names Node and
-this installation's entry in full, since a scheduler starts its job with a bare PATH; `zclaude setup`
-warns when the schedule runs some other command or has not run for twelve hours, and every install or
-`zclaude self update` rewrites it, along with the router, sync and keys services, for the new copy.
+charge; on Windows it prints the `schtasks` command rather than running it. The schedule names the zclaude
+binary in full, since a scheduler starts its job with a bare PATH; `zclaude setup` warns when the
+schedule runs some other command or has not run for twelve hours, and `zclaude self services` rewrites
+it, along with the router, sync and keys services, where they no longer match this installation.
 
 ### One refresher per login
 
@@ -780,20 +868,24 @@ profile removes the schedule with it, and every uninstall path (`zclaude self un
 `install.sh --uninstall`) takes the plist, timer or crontab line away; `--keep-config` keeps the
 profiles, so it keeps the schedule.
 
-## Auto: the profile with the most room
+## Auto: the account the router ranks first
 
-`zclaude auto` starts a session on the Anthropic profile that has the most room. It is a choice made
-once, at launch, and it never moves a login or touches a running session; for failover in the middle
-of a session use the [router](#routing-one-router-your-accounts-and-your-own-models), which asks the
-same question on every request. Auto is the first row in the launch menu and a row in the editor's
-hover, and it never refuses: when nothing has room it still names the account that comes back first,
-and when no account can be read it launches your default login.
+`zclaude auto` starts a session on the Anthropic account the router ranks first right now, and
+`zclaude use auto` does the same for every new session. It is a choice made at launch, by
+[the order above](#the-order-earliest-deadline-first): the account whose room runs out first, by its
+five-hour window, its week and the model class asked for. It never moves a login or touches a running
+session; for failover in the middle of a session use the
+[router](#routing-one-router-your-accounts-and-your-own-models), which asks the same question on
+every turn. Auto is the first row in the launch menu and a row in the editor's hover, and it never
+refuses: when nothing has room it still names the account that comes back first, and when no account
+can be read it launches your default login. `zclaude account best` prints the choice and the reason
+(`--class` for a class other than opus).
 
 Room is measured in work, not percent: 3% used on a Max 20x seat is more room than 55% used on a 5x
-seat, so each percentage is multiplied by the plan's size. The tightest window decides and the model
-class binds too (the Fable window has a ceiling of its own); a profile at 95% is left alone, and a
-login that failed is a state, never read as an empty account. The ranking is the same code the router
-uses for `"profile": "auto"`, so the two cannot disagree.
+seat, so each percentage is multiplied by the plan's size. A profile at 95% is left alone, and a
+login that failed is a state, never read as an empty account. The order is the daemon's one copy of
+it (`ranking` in `GET /__zclaude/api/state`), so the CLI, the menu, the editor item and the router
+cannot disagree.
 
 ## Z.ai GLM Coding Plan
 
@@ -900,26 +992,37 @@ sessions; `zclaude account list` shows which profiles share history.
 
 ## Sharing, and what profiles do not isolate
 
-A new profile shares your settings and history by default. Pick something else with `--share config`,
-`--share history` or `--share none`, or in the wizard.
+Every profile shares your settings and history by default: there is one global `~/.claude`, and a
+profile's directory links to the items it shares, so every account reads and writes one copy of them.
+Pick something else with `--share config`, `--share history` or `--share none`, or in the wizard, or
+later with `zclaude account share <name> all|config|history|none`.
 
-**Shared settings** symlink the directories Claude Code reads rather than owns (`agents`, `commands`,
-`skills`, `rules`, `output-styles`, `workflows`, `themes`, `plugins`, and `ide`) plus `CLAUDE.md`.
-Your `settings.json` cannot be a link, because Claude Code rewrites it with a temp file and a rename,
-so the profile's `settings.json` is a copy zclaude refreshes every time the profile starts, by any
-route. A change Claude Code makes inside a profile (`/model`, `/permissions`) is noticed against the
-copy zclaude last wrote and folded back into `~/.claude/settings.json` before the refresh, so your
-settings keep one home. The copy drops authentication keys always, and for a Z.ai profile also the
-model keys and `model`, which are never folded back either, because a settings `env` block outranks
-the process environment and would otherwise override the GLM models you selected.
+**Shared settings** link the directories Claude Code reads rather than owns (`agents`, `commands`,
+`skills`, `rules`, `output-styles`, `workflows`, `themes`, `plugins` and `ide`) plus `CLAUDE.md`.
+Your `settings.json` cannot be a link, because Claude Code rewrites it with a temp file and a
+rename, so the profile's `settings.json` is a copy zclaude manages. The daemon watches it: a change
+Claude Code makes inside a profile (`/model`, `/permissions`) is folded into `~/.claude/settings.json`
+and pushed to every other sharing profile within about 150 ms of the last write, so your settings
+keep one home and running sessions follow, since Claude Code reloads settings it sees change. Before
+a profile starts, zclaude checks with a few `stat` calls (about 75 µs for the whole set) that its
+copy is in step, and puts it in step itself only when the daemon is down. The copy drops
+authentication keys always, and for a Z.ai profile also the model keys and `model`, which are never
+folded back either, because a settings `env` block outranks the process environment and would
+otherwise override the GLM models you selected.
 
-**Shared history** symlinks `projects/`, `history.jsonl` and what a transcript refers to: rewind
+**Shared history** links `projects/`, `history.jsonl` and what a transcript refers to: rewind
 checkpoints, pasted text, `plans`, `tasks`, `todos` and `session-env`. So `/resume`, rewind and
-prompt history span profiles, and a work transcript can be continued from a personal profile; use
-`--share config` if that is not what you want. A profile that already had its own copy of something
-now shared has it merged the first time it starts; a file that would overwrite a different one is
-kept beside the profile as `<item>.unmerged-<time>`, and nothing is deleted that the shared copy does
-not already hold byte for byte.
+prompt history span profiles, and a work transcript can be continued from a personal profile; make
+the profile private if that is not what you want. A sharing profile found holding its own copy of
+something (a write replaced the link with a real file) has that copy folded back into the shared one
+and the link restored; a file that would overwrite a different one is kept beside the profile as
+`<item>.unmerged-<time>`, and nothing is deleted that the shared copy does not already hold byte for
+byte.
+
+**Private by choice.** Turning privacy on starts the profile's private settings as a copy of the
+global ones at that moment (hooks and permissions carry on working) and its private history empty.
+Turning it off re-links the profile to the global items and moves what it made private, intact and
+unmerged, to `<profile root>/private-archive/<UTC timestamp>/`; nothing private is folded back.
 
 **Never shared:** credentials, `.claude.json`, caches, sessions and telemetry. A new profile is
 seeded from a short allowlist of your `.claude.json` (onboarding state, theme, install method and
@@ -963,31 +1066,32 @@ and the shims `~/.zclaude/bin`.
 
 ### Environment variables
 
-| Variable                                                                                                                                             | Effect                                                                                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `ZAI_API_KEY`                                                                                                                                        | a key for `zclaude account add <name> --provider zai` where there is no terminal; checked and stored, never read at launch |
-| `ZCLAUDE_PROFILE`                                                                                                                                    | default profile, skips the menu                                                                                            |
-| `CLAUDE_CONFIG_DIR`                                                                                                                                  | never set by zclaude for the default login; an inherited value is left as it is, and it hides your default login           |
-| `ZCLAUDE_HOME`                                                                                                                                       | config directory (default `~/.zclaude`)                                                                                    |
-| `ZCLAUDE_CLAUDE_BIN`                                                                                                                                 | path to `claude`                                                                                                           |
-| `ZCLAUDE_EXEC_DEPTH`                                                                                                                                 | set on a claude zclaude starts; a chain deeper than eight is refused as a shim calling itself                              |
-| `ZCLAUDE_KEYS_AGENT`                                                                                                                                 | set by zclaude in the keys agent's own process, so it reads the Keychain itself and never asks itself                      |
-| `ZCLAUDE_INSTALL_KIND`                                                                                                                               | force how `self update` and `self uninstall` work: `installer`, `npm` or `checkout`                                        |
-| `ZCLAUDE_NO_KEYCHAIN=1`                                                                                                                              | use the file store even on macOS                                                                                           |
-| `ZCLAUDE_NO_NATIVE_CALLBACK=1`                                                                                                                       | always paste the redirect URL                                                                                              |
-| `ZCLAUDE_NO_BANNER=1`                                                                                                                                | skip the splash                                                                                                            |
-| `ZCLAUDE_NO_USAGE=1`                                                                                                                                 | never look up plan usage                                                                                                   |
-| `ZCLAUDE_NO_SESSIONS=1`                                                                                                                              | do not track running sessions, and do not report them                                                                      |
-| `ZCLAUDE_ALLOW_SETTINGS_OVERRIDE=1`                                                                                                                  | launch even when a settings `env` block overrides this session                                                             |
-| `ZCLAUDE_NO_UPDATE_CHECK=1`                                                                                                                          | skip the daily check for a newer version                                                                                   |
-| `ZCLAUDE_ROUTER`                                                                                                                                     | set on a routed session's child process, to the router's port; you never set this yourself                                 |
-| `ZCLAUDE_GOOGLE_CLIENT_ID`, `ZCLAUDE_GOOGLE_CLIENT_SECRET`                                                                                           | sync: an OAuth client of your own instead of Gramini's published one                                                       |
-| `ZCLAUDE_GOOGLE_CLIENT_URL`                                                                                                                          | sync: where the OAuth client is read from (default `https://gramini.com/zclaude/google-oauth.json`)                        |
-| `ZCLAUDE_LOGIN_TIMEOUT`                                                                                                                              | seconds to wait for the browser (default 300)                                                                              |
-| `ZCLAUDE_KEY_NAME`                                                                                                                                   | name of the key minted on your Z.ai account (default `zclaude`)                                                            |
-| `ZCLAUDE_BASE_URL`                                                                                                                                   | API base (default `https://api.z.ai`)                                                                                      |
-| `ZAI_OAUTH_CLIENT_ID`, `ZAI_OAUTH_AUTHORIZE_URL`, `ZAI_OAUTH_TOKEN_URL`, `ZAI_OAUTH_REDIRECT_URI`, `ZAI_BIZ_LOGIN_URL`, `ZCLAUDE_ANTHROPIC_BASE_URL` | endpoint overrides if Z.ai changes its allowlist or paths                                                                  |
-| `ZCLAUDE_ZAI`                                                                                                                                        | ignored: it belonged to the old environment-only profiles                                                                  |
+| Variable                                                                                                                                             | Effect                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ZAI_API_KEY`                                                                                                                                        | a key for `zclaude account add <name> --provider zai` where there is no terminal; checked and stored, never read at launch                              |
+| `ZCLAUDE_PROFILE`                                                                                                                                    | default profile, skips the menu                                                                                                                         |
+| `CLAUDE_CONFIG_DIR`                                                                                                                                  | never set by zclaude for the default login; an inherited value is left as it is, and it hides your default login                                        |
+| `ZCLAUDE_HOME`                                                                                                                                       | config directory (default `~/.zclaude`)                                                                                                                 |
+| `ZCLAUDE_CLAUDE_BIN`                                                                                                                                 | path to `claude`                                                                                                                                        |
+| `ZCLAUDE_EXEC_DEPTH`                                                                                                                                 | set on a claude zclaude starts; a chain deeper than eight is refused as a shim calling itself                                                           |
+| `ZCLAUDE_KEYS_AGENT`                                                                                                                                 | set by zclaude in the keys agent's own process, so it reads the Keychain itself and never asks itself                                                   |
+| `ZCLAUDE_NO_KEYCHAIN=1`                                                                                                                              | use the file store even on macOS                                                                                                                        |
+| `ZCLAUDE_NO_NATIVE_CALLBACK=1`                                                                                                                       | always paste the redirect URL                                                                                                                           |
+| `ZCLAUDE_NO_BANNER=1`                                                                                                                                | skip the splash                                                                                                                                         |
+| `ZCLAUDE_NO_SESSIONS=1`                                                                                                                              | do not track running sessions, and do not report them                                                                                                   |
+| `ZCLAUDE_ALLOW_SETTINGS_OVERRIDE=1`                                                                                                                  | launch even when a settings `env` block overrides this session                                                                                          |
+| `ZCLAUDE_NO_UPDATE_CHECK=1`                                                                                                                          | skip the daily check for a newer version                                                                                                                |
+| `ZCLAUDE_LISTEN`                                                                                                                                     | `local` (or `loopback`) in `~/.zclaude/settings` keeps the daemon on `127.0.0.1`; unset, it listens on every interface, for the LAN and a VPN           |
+| `ZCLAUDE_LISTEN_NAMES`                                                                                                                               | comma-separated names a network peer may call this machine by (its host name and `<host>.local` are always allowed; add a Tailscale MagicDNS name, say) |
+| `ZCLAUDE_RELEASES_URL`                                                                                                                               | where `self update` looks for releases (a mirror or a test server; default the GitHub API)                                                              |
+| `ZCLAUDE_ROUTER`                                                                                                                                     | set on a routed session's child process, to the router's port; you never set this yourself                                                              |
+| `ZCLAUDE_GOOGLE_CLIENT_ID`, `ZCLAUDE_GOOGLE_CLIENT_SECRET`                                                                                           | sync: an OAuth client of your own instead of Gramini's published one                                                                                    |
+| `ZCLAUDE_GOOGLE_CLIENT_URL`                                                                                                                          | sync: where the OAuth client is read from (default `https://gramini.com/zclaude/google-oauth.json`)                                                     |
+| `ZCLAUDE_LOGIN_TIMEOUT`                                                                                                                              | seconds to wait for the browser (default 300)                                                                                                           |
+| `ZCLAUDE_KEY_NAME`                                                                                                                                   | name of the key minted on your Z.ai account (default `zclaude`)                                                                                         |
+| `ZCLAUDE_BASE_URL`                                                                                                                                   | API base (default `https://api.z.ai`)                                                                                                                   |
+| `ZAI_OAUTH_CLIENT_ID`, `ZAI_OAUTH_AUTHORIZE_URL`, `ZAI_OAUTH_TOKEN_URL`, `ZAI_OAUTH_REDIRECT_URI`, `ZAI_BIZ_LOGIN_URL`, `ZCLAUDE_ANTHROPIC_BASE_URL` | endpoint overrides if Z.ai changes its allowlist or paths                                                                                               |
+| `ZCLAUDE_ZAI`                                                                                                                                        | ignored: it belonged to the old environment-only profiles                                                                                               |
 
 The installer's variables are under [Install](#install) and the log's under [Run logs](#run-logs).
 
@@ -995,7 +1099,7 @@ The installer's variables are under [Install](#install) and the log's under [Run
 
 Claude Code applies the `env` block of its settings files **over** the process environment, and it
 reads four tiers: your user settings, `./.claude/settings.json`, `./.claude/settings.local.json`, and
-machine-wide managed policy. On the Node path (`zclaude <profile>`), if any of them sets a variable
+machine-wide managed policy. On a zclaude launch (`zclaude <profile>`), if any of them sets a variable
 zclaude is about to set to a different value, the session would silently run with the file's value,
 so zclaude stops and asks whether to quit and edit the file or launch anyway. It never edits the
 file, and a run without a terminal exits with code 2; `ZCLAUDE_ALLOW_SETTINGS_OVERRIDE=1` launches
@@ -1006,10 +1110,10 @@ plain `claude`. Identical values and the `opus`, `sonnet` and `haiku` aliases ar
 
 A `zclaude` command writes a structured JSON-lines log to
 `~/.zclaude/logs/zclaude-<date>-<time>-<pid>.log` (every one from the last day, up to 1000, and the
-30 newest beyond that; the editor's polling `api` calls write none, its changes do): the run header, every
+30 newest beyond that): the run header, every
 settings file read, the profile and models chosen, each HTTP call with status and timing, and claude's
 exit code, secrets redacted (`****xxxx`). A `claude` through the shim writes none, since it starts
-no Node.
+claude itself.
 
 ```
 zclaude self log            # latest run, one line per entry
@@ -1033,22 +1137,22 @@ When a run fails, the error line on the terminal is followed by the path of that
 
 ## Troubleshooting
 
-| Symptom                                                                         | What is going on                                                                                                                                                                                                                              |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `zclaude` exits 3 before doing anything                                         | Claude Code is not installed, or not on the PATH this shell has. The line names the install command; `ZCLAUDE_CLAUDE_BIN` points at a `claude` kept somewhere else.                                                                           |
-| A profile says "signed out" right after you signed in                           | The sign-in ran with a different config directory. `zclaude account show <name>` prints the directory and the credential item; run `zclaude account login <name>` again.                                                                      |
-| `zclaude account add` removed the profile it just made                          | The sign-in did not finish (browser closed, wrong account refused), and a half-made profile is never kept. Run it again, or pass `--no-login` and sign in later.                                                                              |
-| Plain `claude` in a new terminal is signed out                                  | Your shell exports `CLAUDE_CONFIG_DIR`, probably from `eval "$(zclaude account env …)"`. `zclaude self info` reports it. Unset it, and prefer `zclaude account shell`.                                                                        |
-| Plain `claude` is on the wrong account                                          | zclaude never changes it. Whatever `claude /login` last signed in is what it uses; `zclaude account list` shows it as the first row.                                                                                                          |
-| The VS Code extension changed accounts                                          | Something launched the editor from a pinned shell. Start it from a clean terminal.                                                                                                                                                            |
-| `zclaude account remove` refuses                                                | A session is running on that profile. Quit it, or pass `--force`.                                                                                                                                                                             |
-| "unknown (keychain locked?)" in `zclaude account list`                          | The Keychain could not be queried, which happens over SSH and on a locked screen. It is not a claim that you are signed out.                                                                                                                  |
-| A profile keeps asking to trust a folder                                        | Trust is per config directory. Answer once per profile, or let `zclaude account add` carry your trusted folders over when settings are shared.                                                                                                |
-| A profile was signed out on its own                                             | `invalid_grant` on a refresh: another client held the same login. Sign it in again with `zclaude account login <name>`; zclaude itself never refreshes a login it does not own.                                                               |
-| Shared agents or commands stopped updating                                      | A write turned the symlink into a real file. `zclaude account check` names it; move the local copy aside and run `zclaude account check --fix`.                                                                                               |
-| `zclaude` exits 2 naming a settings file, or a Z.ai profile ignores your models | A settings `env` block overrides the session. zclaude names the file and the keys; edit that block, or set `ZCLAUDE_ALLOW_SETTINGS_OVERRIDE=1`.                                                                                               |
-| A new machine waits to join                                                     | Nobody has approved it. On a machine already syncing, `zclaude sync status` shows its label and code; `zclaude sync approve <machine>` lets it in.                                                                                            |
-| Every `claude` start pays Node's 55 ms                                          | The shim answers only an Anthropic profile, your default login or a fresh `auto` pick from its table. A Z.ai profile, routing on with the router not running, or a missing table takes the Node path; `zclaude setup` shows what is in place. |
+| Symptom                                                                         | What is going on                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zclaude` exits 3 before doing anything                                         | Claude Code is not installed, or not on the PATH this shell has. The line names the install command; `ZCLAUDE_CLAUDE_BIN` points at a `claude` kept somewhere else.                                                                                                                                                           |
+| A profile says "signed out" right after you signed in                           | The sign-in ran with a different config directory. `zclaude account show <name>` prints the directory and the credential item; run `zclaude account login <name>` again.                                                                                                                                                      |
+| `zclaude account add` removed the profile it just made                          | The sign-in did not finish (browser closed, wrong account refused), and a half-made profile is never kept. Run it again, or pass `--no-login` and sign in later.                                                                                                                                                              |
+| Plain `claude` in a new terminal is signed out                                  | Your shell exports `CLAUDE_CONFIG_DIR`, probably from `eval "$(zclaude account env …)"`. `zclaude self info` reports it. Unset it, and prefer `zclaude account shell`.                                                                                                                                                        |
+| Plain `claude` is on the wrong account                                          | zclaude never changes it. Whatever `claude /login` last signed in is what it uses; `zclaude account list` shows it as the first row.                                                                                                                                                                                          |
+| The VS Code extension changed accounts                                          | Something launched the editor from a pinned shell. Start it from a clean terminal.                                                                                                                                                                                                                                            |
+| `zclaude account remove` refuses                                                | A session is running on that profile. Quit it, or pass `--force`.                                                                                                                                                                                                                                                             |
+| "unknown (keychain locked?)" in `zclaude account list`                          | The Keychain could not be queried, which happens over SSH and on a locked screen. It is not a claim that you are signed out.                                                                                                                                                                                                  |
+| A profile keeps asking to trust a folder                                        | Trust is per config directory. Answer once per profile, or let `zclaude account add` carry your trusted folders over when settings are shared.                                                                                                                                                                                |
+| A profile was signed out on its own                                             | `invalid_grant` on a refresh: another client held the same login. Sign it in again with `zclaude account login <name>`; zclaude itself never refreshes a login it does not own.                                                                                                                                               |
+| Shared agents or commands stopped updating                                      | A write turned the symlink into a real file. `zclaude account check` names it; move the local copy aside and run `zclaude account check --fix`.                                                                                                                                                                               |
+| `zclaude` exits 2 naming a settings file, or a Z.ai profile ignores your models | A settings `env` block overrides the session. zclaude names the file and the keys; edit that block, or set `ZCLAUDE_ALLOW_SETTINGS_OVERRIDE=1`.                                                                                                                                                                               |
+| A new machine waits to join                                                     | Nobody has approved it. On a machine already syncing, `zclaude sync status` shows its label and code; `zclaude sync approve <machine>` lets it in.                                                                                                                                                                            |
+| `claude` through the shim starts zclaude for some accounts                      | The shim answers an Anthropic profile, your default login or a fresh `auto` pick from its table and runs claude itself, with no zclaude process. A Z.ai profile (its key is in the Keychain), routing on with the daemon not running, or a missing table goes through `zclaude exec`; `zclaude setup` shows what is in place. |
 
 ## Exit codes
 
@@ -1099,11 +1203,15 @@ profile in needs a browser and so a terminal.
   restrict third parties intermediating subscription credentials. See
   [Before you turn it on](#before-you-turn-it-on-the-risk-to-your-accounts). Routing is off until
   you accept that, per machine, with `zclaude router on`.
-- **The router binds `127.0.0.1` and nothing else**, with no setting that changes it in any mode, and
-  a contract test asserts no other address appears in its source. A `Host` header that does not name
-  it is refused. The proxied paths take a bearer token and ignore cookies entirely, so a hostile page
-  in your browser cannot make the browser spend your quota; the local page takes a cookie those paths
-  never accept, obtained through a single-use link that expires in sixty seconds.
+- **The daemon listens on every interface by default**, so the LAN and a VPN reach the console and
+  the API; `ZCLAUDE_LISTEN=local` in `~/.zclaude/settings` keeps it on `127.0.0.1`. A request from
+  another machine must name this machine in its `Host` header (an IP address or one of its names),
+  the proxy path takes the router token, and the console needs a ticket that only `zclaude open --lan`
+  on this machine mints, through a single-use link that expires in sixty seconds. The link is plain
+  HTTP: on a Wi-Fi LAN the token and the ticket travel in clear, so use it on a network you trust or
+  over an encrypted VPN (Tailscale, WireGuard). The proxied paths ignore cookies entirely, so a
+  hostile page in your browser cannot make the browser spend your quota; the console takes a cookie
+  those paths never accept.
 - **The router's request log is metadata only**: class, target, account, model id, status, duration
   and token counts. No prompts and no responses, not behind a flag, and no setting turns it on.
 - **Sync** keeps its secrets (the Google sign-in, the vault key, the device key) in your credential
@@ -1111,23 +1219,77 @@ profile in needs a browser and so a terminal.
   policy](https://gramini.com/privacy/zclaude) says what sits where. Secrets are masked in every log
   line and error message.
 
+## Performance
+
+zclaude sits in the path of every Claude Code request on a machine, so it is built to cost nothing
+you notice. `rust/bench/gate10.py` measures it against a fake Anthropic API that streams replies in
+chunks, comparing requests through the daemon with requests made directly. Measured on an
+Apple-silicon MacBook Pro, 20 Dec 2026:
+
+| Measure                         | Result                                                 |
+| ------------------------------- | ------------------------------------------------------ |
+| Added latency to the first byte | 0.055 ms median, 0.364 ms at the 99th percentile       |
+| Resident memory                 | 8.6 MB idle, 11.8 MB with 20 replies streaming at once |
+| CPU while idle                  | 0.00 s in a 20 s window                                |
+| Start to listening              | 8.7 ms                                                 |
+| Release binary                  | 6.5 MB, one file                                       |
+
+For comparison, the router this one replaced held about 155 MB resident.
+
+What produces those numbers:
+
+- **Async Rust end to end.** One tokio runtime, hyper for the server, reqwest on rustls for
+  upstream. A streamed reply is forwarded frame by frame as it arrives, and the tap that reads usage
+  from the stream keeps a few counters, never the reply.
+- **Nothing on the request path touches disk or spawns a process.** Each account's access token is
+  held in memory and refilled when its login changes; the account order is a snapshot swapped in
+  whole and read under a short lock, so a request never waits for a re-rank.
+- **No polling.** The daemon re-ranks when a file event, a timer set for the next window reset, a
+  penalty or a wake from sleep tells it to ([docs/ranking.md](docs/ranking.md)). Idle, it does no
+  work at all.
+- **Clients get events.** The CLI, the VS Code item and the console read one HTTP API.
+  `/__zclaude/api/events` is a server-sent event stream: an open client holds one idle connection,
+  the daemon writes an 11-byte keepalive every 15 seconds, and a change costs one small JSON message
+  per client (`{"kind":"ranking", ...}` when the order changes, `{"kind":"files"}` when a state file
+  was written outside the API).
+- **Quota readings are throttled.** `usage.json` is rewritten only when a window moves by a point or
+  30 seconds have passed, and off the request path.
+- **Shared settings cost microseconds.** A profile's check that it is in step is a few `stat` calls
+  (about 75 µs at launch), and a settings change made in one profile reaches the others within about
+  150 ms of the last write.
+- **A small binary.** Fat link-time optimisation, one codegen unit, stripped symbols and size
+  optimisation for cold dependencies, with the request path (hyper, h2, http, bytes, tokio, rustls,
+  serde_json) kept at full optimisation. That took the binary from 9.5 MB to 6.5 MB without moving
+  the latency figures above.
+
+The budget each number is held to, and the gates every change passes, are in
+[docs/performance.md](docs/performance.md).
+
 ## Development
 
+One crate in `rust/` (`rust/src/lib.rs` holds every module and `rust/src/main.rs` is the binary),
+plus the VS Code extension in `extension/`, whose packaged `extension/zclaude.vsix` is embedded in
+the binary.
+
 ```sh
-npm test               # node:test unit, contract and end-to-end suites
-npm run lint           # eslint (recommended + unicorn + n + promise + security + sonarjs), prettier, knip, tsc --checkJs, shellcheck
-npm run test:coverage  # same tests with coverage thresholds (80% lines, 75% branches and functions)
-npm run check          # everything CI runs, plus npm pack --dry-run
+cargo build --manifest-path rust/Cargo.toml     # rust/target/debug/zclaude
+cargo test --manifest-path rust/Cargo.toml room_that_lapses_soon_is_spent_before_fresh_room   # one test, by name, in the one test binary
+python3 rust/bench/gate10.py                    # the performance gate, against a fake Anthropic API
+scripts/cutover-rehearse.sh rust/target/debug/zclaude   # the cut-over and its rollback, on a scratch home
 ```
 
-The lint toolchain needs Node 22 or newer (the runtime itself works on 20.17+). `npm install` points
-git at `.githooks`, so the pre-commit hook runs `npm run lint` and the coverage-gated tests before
-every commit (`ZCLAUDE_SKIP_HOOKS=1` bypasses it). `test/contract.test.js` pins the Z.ai endpoints,
-the child environment, the exit codes, the credential-key derivation and the documentation of every
-flag, subcommand and variable; `test/profile-launch.test.js` hashes `~/.claude` before and after
-creating and deleting a profile; `test/e2e.test.js` runs the real binary against a fake Z.ai server
-and a fake `claude`; `test/interactive.test.js` drives the menu inside a real pseudo-terminal.
-Publishing to npm: `npm publish --access public` from a clean checkout.
+`git config core.hooksPath .githooks` installs the pre-commit hook. It judges the staged paths only,
+in about 30 seconds, and runs no tests: rustfmt on the staged Rust files; clippy with warnings as
+errors on the crate, which denies `unsafe` code and warns, as errors, on `unwrap`, `expect`, `panic`,
+unchecked indexing, stray printing and `todo!` outside tests; `scripts/one-test-binary.sh`, which
+holds that the whole application has exactly one test binary; prettier and eslint on staged
+JavaScript; ShellCheck on staged shell scripts. `ZCLAUDE_SKIP_HOOKS=1` bypasses it.
+
+Tests run once, on a finished batch, chosen by impact: a test runs when one of its inputs changed,
+and a new test is shown to fail when the change it guards is reverted. Before a release come the
+compatibility goldens (files written by the previous zclaude, read and rewritten byte for byte), gate 10,
+a written review of every module, a shadow run beside the old router on real logins, and the
+cut-over rehearsal; [docs/performance.md](docs/performance.md) lists them.
 
 ## Who makes this
 
