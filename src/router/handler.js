@@ -239,6 +239,8 @@ async function runAttempts({ first, request, parsed, buffer, req, path, deps, pi
         untilMs: decision.penaltyMs,
         why: decision.why,
         now: deps.now(),
+        // A model's own limit benches the account for this class only.
+        klass: decision.scope === "model" ? request.klass : null,
       });
       deps.affinity?.release(request);
     }

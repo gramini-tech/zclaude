@@ -11,8 +11,10 @@ import { after, beforeEach, describe, it } from "node:test";
 
 import { agentPath, installDaemon, unitPath } from "../src/router/daemon.js";
 import { putRegistered } from "../src/profiles/registry.js";
-import { cmdSelfUninstall, globalPackageDir } from "../src/self-commands.js";
-import { loadCredential, saveCredential } from "../src/store.js";
+import { cmdSelfServices, cmdSelfUninstall, globalPackageDir } from "../src/self-commands.js";
+import { shimStatus } from "../src/global.js";
+import { offMarkerPath } from "../src/config.js";
+import { loadCredential, readState, saveCredential, writeState } from "../src/store.js";
 
 const home = await mkdtemp(join(tmpdir(), "zclaude-self-uninstall-"));
 const bin = join(home, "stubs");
@@ -98,5 +100,51 @@ describe("where npm put the global package", () => {
       globalPackageDir("C:/Users/v/AppData/Roaming/npm", "win32"),
       join("C:/Users/v/AppData/Roaming/npm", "node_modules", "zclaude"),
     );
+  });
+});
+
+describe("every install puts the claude shims in", () => {
+  const services = async () => {
+    const out = [];
+    const original = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (chunk) => {
+      out.push(String(chunk));
+      return true;
+    };
+    try {
+      await quietly(() => cmdSelfServices({ env, options: { json: true } }));
+    } finally {
+      process.stdout.write = original;
+    }
+    return JSON.parse(out.join(""));
+  };
+
+  it("installs them where there were none, rewrites them after, and puts the PATH line in the shell rc", async () => {
+    await writeFile(join(home, ".zshrc"), "export EDITOR=vi\n");
+    assert.equal((await services()).shims.state, "rewritten");
+    assert.equal(shimStatus({ env }).installed, true);
+    assert.match(await readFile(join(home, ".zshrc"), "utf8"), /export EDITOR=vi\n.*zclaude/su);
+    assert.equal((await services()).shims.state, "current", "present: written again for this copy");
+    assert.equal(
+      (await readFile(join(home, ".zshrc"), "utf8")).split("\n").filter((line) => line.includes(".zclaude/bin")).length,
+      1,
+      "one PATH line, however often it runs",
+    );
+  });
+
+  it("leaves them out while the kill switch is off, and where they were removed by hand", async () => {
+    await writeFile(offMarkerPath(env), "{}");
+    try {
+      assert.equal((await services()).shims.state, "off");
+    } finally {
+      await rm(offMarkerPath(env), { force: true });
+    }
+    await writeState({ shimsDeclined: true }, env);
+    try {
+      assert.equal((await services()).shims.state, "declined");
+    } finally {
+      await writeState({ shimsDeclined: false }, env);
+    }
+    assert.equal((await readState(env)).shimsDeclined, false);
   });
 });

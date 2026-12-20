@@ -5,6 +5,7 @@ import { AUTO_ACCOUNT, DEFAULT_ACCOUNT, readAccounts, setActive, setPin } from "
 import { EXIT, usageError } from "./errors.js";
 import { installShims, shimStatus, uninstallShims } from "./global.js";
 import { log } from "./logger.js";
+import { writeState } from "./store.js";
 import { findProfile, listProfiles } from "./profiles.js";
 import { info, success, warn } from "./ui/log.js";
 import { printView } from "./ui/panel.js";
@@ -93,6 +94,7 @@ async function showOverview(state, env) {
 
 export async function installShimsCommand({ env, platform = process.platform, options }) {
   const done = await installShims({ env, platform });
+  await writeState({ shimsDeclined: false }, env);
   if (options.json) return printJson({ ...done, ...(await overview(env)) });
   success(`Shims written to ${done.dir}.`);
   for (const path of done.rc) info(`  ${path} puts them first on PATH; open a new terminal to pick it up.`);
@@ -118,8 +120,12 @@ function reportEditors(editors) {
 
 export async function removeShimsCommand({ env, platform = process.platform, options }) {
   const done = await uninstallShims({ env, platform });
+  // Shims are on by default and every install puts them back (self-commands.js ensureShims), so
+  // removing them by hand is recorded as this machine's choice, which only `setup shims` undoes.
+  await writeState({ shimsDeclined: true }, env);
   if (options.json) return printJson(done);
   success("Shims removed; plain `claude` is Claude Code's own again in new terminals.");
+  info("  Updates leave them out from now on; `zclaude setup shims` puts them back.");
   for (const path of done.rc) info(`  Took the PATH line out of ${path}.`);
   reportEditors(done.editors);
   return EXIT.OK;

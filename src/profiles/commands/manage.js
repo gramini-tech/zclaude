@@ -14,6 +14,7 @@ import { claudeCredentialService } from "../keychain-name.js";
 import { createProfile, defaultConfigDir, deleteProfile } from "../launch.js";
 import { validateProfileName } from "../paths.js";
 import { forgetCredential } from "../probe.js";
+import { forgetShadow } from "../shadow.js";
 import { isLocalServer, listRegistered, renameRegistered } from "../registry.js";
 import { mcpServersWithSecrets, readDefaultConfig, trustedProjects } from "../seed.js";
 import { loadRouterConfig } from "../../router/config.js";
@@ -181,8 +182,10 @@ export async function cmdRemove({ args, options, env, interactive, platform = pr
     const { removed } = await deleteCredential({ env, profile: record.name });
     if (removed.length > 0) info(`Removed the Z.ai key from: ${removed.join(", ")}.`);
     info(`The key still exists on your Z.ai account; revoke it at ${CONSOLE_KEYS_URL} if you no longer need it.`);
-  } else if (record.dir && (await forgetCredential(record.dir, { platform }))) {
-    info(`Removed the Claude Code login (${claudeCredentialService(record.dir)}).`);
+  } else if (record.dir) {
+    await forgetShadow(record, { env, platform });
+    if (await forgetCredential(record.dir, { platform }))
+      info(`Removed the Claude Code login (${claudeCredentialService(record.dir)}).`);
   }
   const { root } = await deleteProfile(record, env);
   success(root ? `Removed "${record.name}" and ${root}.` : `Removed "${record.name}".`);

@@ -53,7 +53,8 @@ const OWN_ITEM = /^(?:zclaude|zclaude-[\w.-]+|Claude Code-credentials-[0-9a-f]{8
 export const isOwnItem = (service) => OWN_ITEM.test(String(service));
 
 /** Whether this process runs in an SSH session, where the Keychain answers nobody. */
-const inSsh = (env) => Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY);
+/** Whether this process runs in an SSH session. */
+export const inSsh = (env) => Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY);
 
 /** Set in the keys agent's own process (sync/keys-agent.js): it uses the Keychain itself, never itself. */
 export const AGENT_FLAG = "ZCLAUDE_KEYS_AGENT";

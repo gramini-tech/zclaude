@@ -7,8 +7,9 @@ import { chmod, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from "nod
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { cmdProfile, forgetAllProfiles, signInProfile } from "../src/profile-commands.js";
+import { cmdProfile, forgetAllProfiles, launchContext, signInProfile } from "../src/profile-commands.js";
 import { exportLines } from "../src/profiles/commands/shell.js";
+import { forgetShadow } from "../src/profiles/shadow.js";
 import { claudeCredentialService } from "../src/profiles/keychain-name.js";
 import { getRegistered, listRegistered, putRegistered } from "../src/profiles/registry.js";
 import { loadCredential, readState, saveCredential } from "../src/store.js";
@@ -264,22 +265,26 @@ describe("profile commands", () => {
       const refused = await profile(["login", "work"]);
       assert.equal(refused.value, 4, "the browser flow succeeded; the account it reached did not");
       assert.match(refused.err, /is for me@x\.y · Acme, and that sign-in landed on me@x\.y · Other/u);
-      assert.match(refused.err, /--rebind/u, "it names the way to do this on purpose");
+      assert.match(refused.err, /pick the other organisation/u);
+      assert.match(
+        refused.err,
+        /add a profile of its own: `zclaude account add <name>`/u,
+        "another account gets its own profile",
+      );
       assert.match(refused.err, /Nothing was changed/u);
 
       assert.equal(await liveOrg("work"), "org-Acme", "the previous login is back in place");
       assert.equal((await bindingOf("work")).organizationUuid, "org-Acme");
     });
 
-    it("accepts the new account with --rebind, and says what it was", async () => {
+    it("never moves a profile to another account: there is no --rebind", async () => {
       await addWork();
       await profile(["login", "work"]);
       env.ZC_ORG = "Other";
-      const moved = await profile(["login", "work"], { rebind: true });
-      assert.equal(moved.value, 0);
-      assert.match(moved.err, /signed in as me@x\.y · Other/u);
-      assert.equal(await liveOrg("work"), "org-Other");
-      assert.equal((await bindingOf("work")).organizationUuid, "org-Other");
+      const refused = await profile(["login", "work"], { rebind: true });
+      assert.equal(refused.value, 4);
+      assert.equal(await liveOrg("work"), "org-Acme");
+      assert.equal((await bindingOf("work")).organizationUuid, "org-Acme");
     });
 
     it("refuses a sign-in onto an account another profile already means", async () => {
@@ -306,22 +311,18 @@ describe("profile commands", () => {
       assert.notEqual((await bindingOf("work")).organizationUuid, (await bindingOf("personal")).organizationUuid);
     });
 
-    it("reports a login changed from outside, and rebind accepts it", async () => {
+    it("reports a login changed from outside, refuses to launch it, and only a sign-in as its own account clears it", async () => {
       await addWork();
       await profile(["login", "work"]);
       const record = await getRegistered("work", env);
       // What `/logout` and a fresh login inside a session leave behind.
-      await writeFile(
-        join(record.dir, ".claude.json"),
-        JSON.stringify({
-          oauthAccount: {
-            emailAddress: "me@x.y",
-            organizationName: "Other",
-            accountUuid: "uuid-1",
-            organizationUuid: "org-Other",
-          },
-        }),
-      );
+      const other = {
+        emailAddress: "me@x.y",
+        organizationName: "Other",
+        accountUuid: "uuid-1",
+        organizationUuid: "org-Other",
+      };
+      await writeFile(join(record.dir, ".claude.json"), JSON.stringify({ oauthAccount: other }));
 
       const doctored = await profile(["doctor"]);
       assert.match(doctored.err, /work is for me@x\.y · Acme but is signed in as me@x\.y · Other/u);
@@ -335,18 +336,32 @@ describe("profile commands", () => {
         /signed in to the wrong account: this profile is for me@x\.y · Acme/u,
       );
 
-      const rebound = await profile(["rebind", "work"]);
-      assert.equal(rebound.value, 0);
-      assert.match(rebound.err, /now for me@x\.y · Other, and no longer for me@x\.y · Acme/u);
-      assert.doesNotMatch((await profile(["doctor"])).err, /signed in as/u);
-    });
-
-    it("has nothing to bind a Z.ai profile to, and says so", async () => {
-      await profile(["add", "glm"], { provider: "zai", share: "none" });
-      const refused = await rejects(() =>
-        cmdProfile({ options: { args: ["rebind", "glm"] }, env, cwd: home.dir }, { zaiLogin, interactive: false }),
+      assert.match(
+        (await profile(["doctor"])).err,
+        /`zclaude account add <name>`/u,
+        "another account gets its own profile",
       );
-      assert.match(refused.message, /name no account to bind to/u);
+      // The shadow kept at sign-in puts its own login back, so the /login lasted only in its session.
+      const launched = await captureOutput(async () => launchContext(await getRegistered("work", env), env));
+      assert.match(launched.err, /"work" was holding me@x\.y · Other/u);
+      assert.match(launched.err, /Put back its own login, me@x\.y · Acme/u);
+      assert.equal(await liveOrg("work"), "org-Acme", "its own account again");
+      // With no shadow to put back, it does not launch as the wrong account.
+      await forgetShadow(await getRegistered("work", env), { env });
+      await writeFile(join(record.dir, ".claude.json"), JSON.stringify({ oauthAccount: other }));
+      await assert.rejects(
+        launchContext(await getRegistered("work", env), env),
+        /"work" is for me@x\.y · Acme, but its login is now me@x\.y · Other, and no copy of its own login was kept/u,
+      );
+      await writeFile(join(record.dir, ".claude.json"), JSON.stringify({ oauthAccount: other }));
+      const unknown = await rejects(() =>
+        cmdProfile({ options: { args: ["rebind", "work"] }, env, cwd: home.dir }, { zaiLogin, interactive: false }),
+      );
+      assert.match(unknown.message, /not a command|Unknown|is not/u, "rebind is gone");
+
+      env.ZC_ORG = "Acme";
+      assert.equal((await profile(["login", "work"])).value, 0, "signed in again as its own account");
+      assert.doesNotMatch((await profile(["doctor"])).err, /signed in as/u);
     });
   });
 
@@ -440,7 +455,6 @@ describe("profile commands", () => {
     for (const [args, what] of [
       ["login", "be signed in to; it has no login"],
       ["logout", "be signed out; it has no login"],
-      ["rebind", "be bound to an account"],
       ["shell", "run a session"],
       ["env", "run a session"],
     ]) {

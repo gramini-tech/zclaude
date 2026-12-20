@@ -92,6 +92,32 @@ describe("telling the two kinds of 429 apart", () => {
   });
 });
 
+describe("whose limit a quota 429 is", () => {
+  const open = { [QUOTA_HEADERS.fiveHour]: "0.4", [QUOTA_HEADERS.weekly]: "0.6" };
+
+  it("the model's own, when the 5-hour and weekly windows both still have room", () => {
+    const answer = headers({ ...open, [QUOTA_HEADERS.status]: "rejected", "retry-after": "7200" });
+    assert.equal(classifyThrottle(answer, "", { now: NOW }).scope, "model");
+    const decision = classifyFailure({ status: 429, headers: answer, burst: BURST, now: NOW });
+    assert.equal(decision.action, "next-target");
+    assert.equal(decision.scope, "model");
+    assert.equal(decision.penaltyMs, 7_200_000, "its retry-after, not the 5-hour reset");
+    assert.match(decision.why, /still takes other models/u);
+  });
+
+  it("the account's, when a general window is spent, says so, or was not reported", () => {
+    for (const [why, extra] of [
+      ["five-hour spent", { [QUOTA_HEADERS.fiveHour]: "1" }],
+      ["weekly status", { [QUOTA_HEADERS.weeklyStatus]: "rejected" }],
+      ["no weekly header", { [QUOTA_HEADERS.weekly]: "" }],
+    ]) {
+      const answer = headers({ ...open, [QUOTA_HEADERS.status]: "rejected", ...extra });
+      assert.equal(classifyFailure({ status: 429, headers: answer, burst: BURST, now: NOW }).scope, "account", why);
+    }
+    assert.equal(classifyFailure({ status: 429, headers: quota(), burst: BURST, now: NOW }).scope, "account");
+  });
+});
+
 describe("what to do with an upstream response", () => {
   const decide = (input) => classifyFailure({ burst: BURST, now: NOW, ...input });
 

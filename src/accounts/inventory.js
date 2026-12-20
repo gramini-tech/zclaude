@@ -13,6 +13,7 @@ import { isQuarantined, readRenewState, tokenFingerprint } from "../renew/state.
 import { accountKey, configFileIn, describeIdentity, readIdentityBlock } from "../credentials/identity.js";
 import { describeCredential, parseCredential } from "../credentials/keychain.js";
 import { readLogin } from "../profiles/probe.js";
+import { accountState } from "../profiles/binding.js";
 import { usageForAll } from "../usage/index.js";
 
 /**
@@ -53,6 +54,7 @@ async function describeProfile(record, { env, security, platform, renewState }) 
     where: login.where,
     secret: login.secret,
     credential: blob ? describeCredential(blob) : null,
+    loginTag: tokenFingerprint(blob?.claudeAiOauth?.refreshToken),
     quarantined: isQuarantined(renewState, record.name, tokenFingerprint(blob?.claudeAiOauth?.refreshToken)),
   };
 }
@@ -119,7 +121,7 @@ function whoIs(identity) {
   };
 }
 
-function accountFrom({ record, identity, credential, quarantined }, { usage, sessions }) {
+function accountFrom({ record, identity, credential, loginTag, quarantined }, { usage, sessions }) {
   const own = usage[record.name] ?? null;
   const { weight, tier, known } = weightOf(credential, identity);
   return {
@@ -131,6 +133,10 @@ function accountFrom({ record, identity, credential, quarantined }, { usage, ses
     tierKnown: known,
     refreshExpired: credential?.refreshExpired === true,
     quarantined,
+    // Holding another account's login than the one it is for: never used until it is signed in again.
+    drifted: accountState(record, identity).state === "drifted",
+    // Which login it holds (a fingerprint, no secret): the router keeps the shadow copy current when it changes.
+    loginTag: loginTag ?? null,
     state: own?.state ?? "unknown",
     windows: own ? { fiveHour: own.fiveHour, weekly: own.weekly, scoped: own.scoped ?? [] } : null,
     credits: own?.credits ?? null,

@@ -18,6 +18,7 @@ import { eligibility, rank } from "../accounts/rank.js";
 import { inventory } from "../accounts/inventory.js";
 import { getRegistered, listRegistered } from "../profiles/registry.js";
 import { CLASS_ORDER, answersClass } from "../profiles/local.js";
+import { keepShadow } from "../profiles/shadow.js";
 
 /** How often the snapshot is refreshed when nothing forces it. */
 export const SNAPSHOT_MS = 30_000;
@@ -67,12 +68,33 @@ export function createSelector({
 } = {}) {
   /** @type {{accounts: object[], zai: string[], local: object[], records: Map<string, object>, at: number}} */
   let snapshot = { accounts: [], zai: [], local: [], records: new Map(), at: 0 };
-  /** @type {Map<string, {until: number, why: string}>} */
+  /**
+   * What is sitting out: a name (the whole account or alternate), or a name and a class (an
+   * account whose model-specific window is spent, still open to every other class).
+   * @type {Map<string, {until: number, why: string, name: string, klass: string | null}>}
+   */
   const penalties = new Map();
+  const penaltyKey = (name, klass) => (klass ? `${name}\u{0}${klass}` : name);
   /** @type {Promise<void> | null} */
   let refreshing = null;
   /** @type {Map<string, {ok: boolean, at: number, check: Promise<boolean> | null, answered: boolean}>} */
   const health = new Map();
+  /** The login each profile held at the last snapshot, so its shadow is written only when that changes. */
+  const shadowed = new Map();
+
+  /**
+   * A refresh rotates a profile's token, which makes the shadow kept of its
+   * own login (shadow.js) stale; the snapshot sees every change, so the shadow
+   * is written again then, in the background, while the login is its own.
+   */
+  function keepShadows(accounts, records) {
+    for (const one of accounts) {
+      if (one.drifted || !one.loginTag || shadowed.get(one.name) === one.loginTag) continue;
+      shadowed.set(one.name, one.loginTag);
+      const record = records.get(one.name);
+      if (record?.account) keepShadow(record, { env, security }).catch(() => shadowed.delete(one.name));
+    }
+  }
 
   /** Ask an endpoint for its model list once; concurrent askers share the one probe. */
   function probeEndpoint(entry, now) {
@@ -188,6 +210,7 @@ export function createSelector({
         const local = registered.filter((record) => record.provider === "vllm");
         const records = new Map(registered.map((record) => /** @type {[string, object]} */ ([record.name, record])));
         snapshot = { accounts: taken.accounts ?? [], zai, local, records, at: now };
+        keepShadows(snapshot.accounts, records);
       } catch (error) {
         // A snapshot that cannot be taken is not a reason to refuse traffic.
         // The last one stands, and a pinned target does not need one at all.
@@ -201,15 +224,34 @@ export function createSelector({
     return snapshot;
   }
 
-  /** Whether this account is sitting out, and until when. */
-  function penalised(name, now) {
-    const held = penalties.get(name);
-    if (!held) return null;
-    if (held.until <= now) {
-      penalties.delete(name);
+  /** One penalty entry, dropped once it has expired. */
+  function held(key, now) {
+    const entry = penalties.get(key);
+    if (!entry) return null;
+    if (entry.until <= now) {
+      penalties.delete(key);
       return null;
     }
-    return held;
+    return entry;
+  }
+
+  /**
+   * Whether this account is sitting out, and until when: entirely, or (given
+   * a class) for that class's own window.
+   * @param {string} name
+   * @param {number} now
+   * @param {string | null} [klass]
+   */
+  function penalised(name, now, klass = null) {
+    return held(name, now) ?? (klass ? held(penaltyKey(name, klass), now) : null);
+  }
+
+  /** When an account's own window for a class resets, from the snapshot, or null. */
+  function scopedReset(name, klass, now) {
+    const account = snapshot.accounts.find((one) => one.name === name);
+    const window = (account?.windows?.scoped ?? []).find((one) => String(one.name).toLowerCase() === klass);
+    const at = window ? Date.parse(window.resetsAt) : NaN;
+    return Number.isFinite(at) && at > now ? at - now : null;
   }
 
   /**
@@ -227,7 +269,7 @@ export function createSelector({
   function ownHasRoom(request, klass, now) {
     const own = request?.sessionProfile;
     if (!own) return true;
-    if (penalised(own, now)) return false;
+    if (penalised(own, now, klass)) return false;
     const account = snapshot.accounts.find((one) => one.name === own);
     return !account || eligibility(account, klass).ok;
   }
@@ -261,13 +303,13 @@ export function createSelector({
         log.warn("router", "a route names a profile that is not registered", { target: entry.name });
         return [];
       }
-      if (penalised(entry.profile, now) || excluded.has(entry.profile)) return [];
+      if (penalised(entry.profile, now, klass) || excluded.has(entry.profile)) return [];
       return [{ ...entry, record }];
     }
     const ranked = rank(snapshot.accounts, klass);
     const out = [];
     for (const { account } of ranked) {
-      const skip = penalised(account.name, now) || excluded.has(account.name);
+      const skip = penalised(account.name, now, klass) || excluded.has(account.name);
       if (skip) continue;
       const record = await registeredRecord(account.name);
       if (record) out.push({ ...entry, profile: account.name, record });
@@ -358,19 +400,32 @@ export function createSelector({
       snapshot = { ...snapshot, accounts: snapshot.accounts.map((one) => (same(one) ? fold(one) : one)) };
     },
 
-    /** Sit an account out for a while, with the reason kept for the status page. */
-    penalise(name, { untilMs, why, now = Date.now() }) {
+    /**
+     * Sit an account out for a while, with the reason kept for the status
+     * page. With a class, only that class sits out (the account's own window
+     * for that model is spent), until the given time or, when none was given,
+     * until that window resets by the snapshot, else for half an hour.
+     * @param {string | null | undefined} name
+     * @param {{untilMs?: number | null, why: string, now?: number, klass?: string | null}} options
+     */
+    penalise(name, { untilMs, why, now = Date.now(), klass = null }) {
       if (!name) return;
-      penalties.set(name, { until: now + Math.max(0, untilMs ?? 0), why });
-      log.info("router", "account sitting out", { name, forMs: untilMs, why });
+      const forMs = klass ? (untilMs ?? scopedReset(name, klass, now) ?? 30 * 60_000) : (untilMs ?? 0);
+      penalties.set(penaltyKey(name, klass), { until: now + Math.max(0, forMs), why, name, klass });
+      log.info("router", klass ? "account sitting out for one model" : "account sitting out", {
+        name,
+        klass,
+        forMs,
+        why,
+      });
     },
 
     /** What is sitting out and why, for `router status` and the page. */
     sittingOut(now = Date.now()) {
       const out = [];
-      for (const [name] of penalties) {
-        const held = penalised(name, now);
-        if (held) out.push({ name, until: held.until, why: held.why });
+      for (const [key] of penalties) {
+        const entry = held(key, now);
+        if (entry) out.push({ name: entry.name, klass: entry.klass, until: entry.until, why: entry.why });
       }
       return out;
     },

@@ -102,6 +102,32 @@ const spent = (value) => typeof value === "string" && /reject|exhaust|exceed/iu.
  * is burst, because pacing once costs a second and rotating costs a cache.
  */
 export function classifyThrottle(headers, bodyText, { quotaThresholdMs = 60_000, now = Date.now() } = {}) {
+  const quota = classifyQuota(headers, bodyText, { quotaThresholdMs, now });
+  if (quota.kind !== "quota") return quota;
+  return { ...quota, scope: generalWindowsOpen(headers) ? "model" : "account" };
+}
+
+/**
+ * Whether the 5-hour and weekly windows both say they still have room. Those
+ * two bind every model; when a quota refusal comes with both open, what ran
+ * out is a limit of the model's own (Fable has a weekly window of its own), so
+ * the account still serves every other class. Unknown counts as closed: with
+ * no headers the refusal is taken to be the whole account's.
+ */
+function generalWindowsOpen(headers) {
+  const fiveHour = utilization(headers, "fiveHour");
+  const weekly = utilization(headers, "weekly");
+  if (
+    fiveHour === null ||
+    weekly === null ||
+    spent(header(headers, QUOTA_HEADERS.fiveHourStatus)) ||
+    spent(header(headers, QUOTA_HEADERS.weeklyStatus))
+  )
+    return false;
+  return fiveHour < 100 && weekly < 100;
+}
+
+function classifyQuota(headers, bodyText, { quotaThresholdMs, now }) {
   const status = header(headers, QUOTA_HEADERS.status);
   if (spent(status)) return { kind: "quota", why: status };
   // Each window also reports its own status. The unified one is the aggregate,
@@ -135,7 +161,8 @@ export function classifyThrottle(headers, bodyText, { quotaThresholdMs = 60_000,
  * @property {"serve" | "retry-same" | "next-target" | "surface"} action
  * @property {number} waitMs how long to wait before the retry, when retrying
  * @property {boolean} penalise whether to take this account out of rotation
- * @property {number | null} penaltyMs for how long
+ * @property {number | null} penaltyMs for how long (null: until the window that refused resets, when known)
+ * @property {"account" | "model"} [scope] what sits out: the whole account, or only this class on it
  * @property {string} why one line, for the log and for the client
  */
 
@@ -183,11 +210,22 @@ export function classifyFailure({
   if (status === 429) {
     const throttle = classifyThrottle(headers, bodyText, { quotaThresholdMs: burst.quotaThresholdMs, now });
     if (throttle.kind === "quota") {
+      if (throttle.scope === "model") {
+        // The model's own window: the 5-hour reset says nothing about it, so the
+        // selector sits the class out until that window's own reset.
+        return decide("next-target", {
+          penalise: true,
+          penaltyMs: retryAfterMs(headers, now),
+          scope: "model",
+          why: `this model's own limit is spent (${throttle.why}); the account still takes other models`,
+        });
+      }
       const reset = resetSeconds(headers);
       const until = reset === null ? retryAfterMs(headers, now) : Math.max(0, reset * 1000 - now);
       return decide("next-target", {
         penalise: true,
         penaltyMs: until ?? 5 * 60_000,
+        scope: "account",
         why: `quota exhausted: ${throttle.why}`,
       });
     }

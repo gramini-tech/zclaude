@@ -20,6 +20,7 @@
 
 import { log } from "../logger.js";
 import { listRegistered } from "../profiles/registry.js";
+import { keepShadow } from "../profiles/shadow.js";
 import { readStore, refreshLineage, storeOf } from "../credentials/lineage.js";
 import { withCredentialsLock } from "../credentials/locks.js";
 import { isQuarantined, readRenewState, tokenFingerprint, withoutProfile, writeRenewState } from "./state.js";
@@ -148,6 +149,8 @@ async function renewOne(profile, { env, security, fetchImpl, now, horizonMs, for
     rotated: refreshed.rotated,
     written: refreshed.written,
   });
+  // The old refresh token is retired now: the shadow of the profile's own login follows the new one.
+  await keepShadow(profile, { env, security }).catch(() => "skipped");
   // A fresh sign-in clears an old quarantine for the same profile.
   return {
     state_: "renewed",

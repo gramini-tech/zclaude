@@ -94,7 +94,7 @@ describe("zclaude account", () => {
       const unknown = await failure(() => cmdAccountGroup(context(env, ["frobnicate"]), noDeps));
       assert.equal(unknown.exitCode, EXIT.USAGE);
       assert.match(unknown.message, /`zclaude account frobnicate` is not a command/u);
-      assert.match(unknown.hint, /add, list, show, login, logout, rename, remove, rebind, check, shell, env, best/u);
+      assert.match(unknown.hint, /add, list, show, login, logout, rename, remove, check, shell, env, best/u);
     });
   });
 });

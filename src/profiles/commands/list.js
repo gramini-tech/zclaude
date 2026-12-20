@@ -390,7 +390,7 @@ export async function cmdShow({ args, env, options }) {
     probe.identity?.organization ? `${label("organization")}${probe.identity.organization}` : null,
     payload.binding.boundTo ? `${label("is for")}${payload.binding.boundTo}` : null,
     payload.binding.state === "drifted"
-      ? `${label("")}${grey(`signed in to the wrong account; \`zclaude account login ${record.name}\` or \`… rebind ${record.name}\``)}`
+      ? `${label("")}${grey(`signed in to the wrong account, so it is not used; \`zclaude account login ${record.name}\``)}`
       : null,
     zai ? `${label("z.ai key")}${zai.source} ${mask(zai.apiKey)}${zai.email ? ` · ${zai.email}` : ""}` : null,
     detached.length > 0

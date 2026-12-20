@@ -6,7 +6,7 @@
 // handlers live with their subjects under profiles/commands/:
 //
 //   list.js     `list`, `show`, and the summary lines other surfaces reuse
-//   sign-in.js  `login`, `logout`, `rebind`
+//   sign-in.js  `login`, `logout`
 //   manage.js   `add`, `remove`, `rename`
 //   doctor.js   `check`
 //   shell.js    `shell`, `env`
@@ -19,7 +19,7 @@ import { cmdDoctor } from "./profiles/commands/doctor.js";
 import { cmdList, cmdShow } from "./profiles/commands/list.js";
 import { cmdAdd, cmdRemove, cmdRename } from "./profiles/commands/manage.js";
 import { cmdShell, cmdEnv } from "./profiles/commands/shell.js";
-import { cmdLoginProfile, cmdLogoutProfile, cmdRebind } from "./profiles/commands/sign-in.js";
+import { cmdLoginProfile, cmdLogoutProfile } from "./profiles/commands/sign-in.js";
 
 // What the launcher, the other command groups and the tests reach this group by.
 export { addProfileInteractively } from "./profiles/commands/manage.js";
@@ -39,7 +39,6 @@ const SUBCOMMANDS = Object.freeze({
   shell: cmdShell,
   env: cmdEnv,
   doctor: cmdDoctor,
-  rebind: cmdRebind,
 });
 
 const PROFILE_SUBCOMMANDS = Object.freeze(Object.keys(SUBCOMMANDS));

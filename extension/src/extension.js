@@ -502,11 +502,11 @@ async function pickMachine(machines) {
 }
 
 /**
- * Sign another machine's Claude accounts in from this browser
- * (`zclaude api sync-login <machine>`): each account's sign-in opens here in
- * turn, and its login reaches that machine sealed to it. Progress is one
- * notification; each link is also written to the zclaude output, for an
- * account kept in another browser.
+ * Sign another machine's Claude accounts in from here
+ * (`zclaude api sync-login <machine>`): one page opens listing each account
+ * with its own link, to paste into the browser profile where that account is
+ * signed in, and each login reaches that machine sealed to it. Progress is one
+ * notification; the page's address is also written to the zclaude output.
  */
 async function syncLogin() {
   if (!locate()) return;
@@ -527,14 +527,16 @@ async function syncLogin() {
         onEvent: (event) => {
           switch (event.event) {
             case "account": {
-              const who = event.who ? ` as ${event.who}` : "";
-              progress.report({
-                message: `${event.index + 1}/${event.total} ${event.name}: allow it in your browser${who}`,
-              });
+              progress.report({ message: `${event.index + 1}/${event.total} signed in (${event.name})` });
+              break;
+            }
+            case "wrong": {
+              progress.report({ message: `${event.name}: ${event.why}; open its link in the right browser profile` });
               break;
             }
             case "open": {
-              log(`sign-in link: ${event.url}`);
+              log(`sign-in page: ${event.url}`);
+              progress.report({ message: "copy each account's link into the browser profile where it is signed in" });
               Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(event.url))).catch(() => {});
               break;
             }

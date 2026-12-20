@@ -465,6 +465,51 @@ describe("sticky mode: when a session keeps its own login and when it moves off 
     }
   });
 
+  it("moves a Fable session to where Fable has room, not to the emptiest account", async () => {
+    // roomy is the emptiest by its 5-hour window but its own Fable window is spent; spare has Fable room.
+    const w = await standing([
+      shaped("full", { windows: scoped(97, "Fable") }),
+      shaped("roomy", { windows: { ...scoped(99, "Fable"), fiveHour: { pct: 1, resetsAt: null } } }),
+      shaped("spare", { windows: { ...scoped(20, "Fable"), fiveHour: { pct: 40, resetsAt: null } } }),
+    ]);
+    try {
+      const chosen = await w.own("full", { klass: "fable" });
+      assert.equal(chosen.target.profile, "spare");
+      assert.deepEqual(
+        chosen.rest.map((one) => one.profile),
+        [],
+        "no account whose Fable window is spent is behind it",
+      );
+      assert.equal((await w.own("full", { klass: "opus" })).target.kind, "session", "opus work stays put");
+    } finally {
+      await w.cleanup();
+    }
+  });
+
+  it("a model's own limit benches the account for that class only, until that window resets", async () => {
+    const resetsAt = new Date(NOW + 3 * 3_600_000).toISOString();
+    const w = await standing([
+      shaped("full", { windows: { ...scoped(40, "Fable"), scoped: [{ name: "Fable", pct: 40, resetsAt }] } }),
+      account("roomy", { fiveHour: 30 }),
+    ]);
+    try {
+      w.selector.penalise("full", { untilMs: null, why: "this model's own limit is spent", now: NOW, klass: "fable" });
+      assert.equal((await w.own("full", { klass: "fable" })).target.profile, "roomy", "fable moves");
+      assert.equal((await w.own("full", { klass: "opus" })).target.kind, "session", "opus keeps its own login");
+      assert.equal(
+        (await w.own("roomy", { klass: "fable" })).target.kind,
+        "session",
+        "another account's fable work is untouched",
+      );
+      const [held] = w.selector.sittingOut(NOW + 1000);
+      assert.deepEqual([held.name, held.klass], ["full", "fable"]);
+      assert.equal(held.until, Date.parse(resetsAt), "until the Fable window's own reset, from the snapshot");
+      assert.equal((await w.own("full", { klass: "fable", now: Date.parse(resetsAt) + 1 })).target.kind, "session");
+    } finally {
+      await w.cleanup();
+    }
+  });
+
   it("moves off an account that is sitting out, whatever its numbers say, and back once it is over", async () => {
     const w = await standing([account("full", { fiveHour: 2 }), account("roomy", { fiveHour: 60 })]);
     try {

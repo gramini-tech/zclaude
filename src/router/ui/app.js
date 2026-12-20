@@ -167,7 +167,9 @@ function renderAccounts() {
   }
   const out = state.data.sittingOut ?? [];
   $("#sitting-out").textContent =
-    out.length === 0 ? "" : `sitting out: ${out.map((one) => `${one.name} (${one.why})`).join(", ")}`;
+    out.length === 0
+      ? ""
+      : `sitting out: ${out.map((one) => `${one.name}${one.klass ? ` for ${one.klass}` : ""} (${one.why})`).join(", ")}`;
 }
 
 // ---------------------------------------------------------------------- log

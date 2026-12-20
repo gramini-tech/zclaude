@@ -1,22 +1,26 @@
 // What a launch says about the profile it is starting, on the launcher's behalf.
 
 import { info, warn } from "../../ui/log.js";
+import { usageError } from "../../errors.js";
 import { accountState, boundElsewhere, describeBinding } from "../binding.js";
 import { prepareLaunch } from "../launch.js";
 import { canonicalConfigDir } from "../paths.js";
 import { readIdentity } from "../probe.js";
+import { keepShadow, restoreShadow } from "../shadow.js";
+import { log } from "../../logger.js";
 import { bindAccount, otherAccounts } from "./sign-in.js";
 
 /**
  * Check which account a profile is about to run as, and say so when it is not
  * the one the profile means.
  *
- * Warned rather than refused. A profile's account can change from outside
- * zclaude (`/logout` in a session, a plain `claude` in that directory), and
- * refusing to start would leave somebody mid-task with no way to run anything
- * while they sorted it out. What is at stake is the reporting, not the session:
- * the usage row, the plan size and every rotation decision would describe the
- * wrong account.
+ * A profile's account can change from outside zclaude (`/login` in a
+ * session, a plain `claude` in that directory), and a profile running as
+ * another account makes its usage row, plan size and every rotation decision
+ * describe someone else (owner, 20 Dec 2026: wrong accounts are never linked
+ * to profiles; an account that changed gets a new profile). So the shadow of
+ * its own login (shadow.js) is put back, and kept current while it matches;
+ * with no shadow to put back, the launch is refused.
  *
  * A profile with no binding (signed in outside zclaude, with a plain `claude`
  * in its directory) acquires one here: the first launch is when the profile is
@@ -25,12 +29,28 @@ import { bindAccount, otherAccounts } from "./sign-in.js";
 async function reportAccount(record, env) {
   if (record.provider !== "anthropic") return;
   const { state, bound, found } = accountState(record, await readIdentity(record.dir));
-  if (state === "drifted") {
-    warn(`"${record.name}" is for ${describeBinding(bound)}, but its login is now ${describeBinding(found)}.`);
-    info(`  Usage and rotation for "${record.name}" describe the wrong account.`);
-    info(`  \`zclaude account login ${record.name}\` to sign back in as the right one,`);
-    info(`  \`zclaude account rebind ${record.name}\` to accept the change.`);
+  if (state === "matches") {
+    await keepShadow(record, { env }).catch((error) => log.warn("profile", "shadow login not kept", { error }));
     return;
+  }
+  if (state === "drifted") {
+    // A /login inside a session lasts only in that session: the profile's own login comes back here.
+    const back = await restoreShadow(record, { env });
+    if (back.restored) {
+      log.warn("profile", "another account's login replaced by the profile's own", {
+        name: record.name,
+        was: found.accountUuid,
+        bound: bound.accountUuid,
+      });
+      warn(`"${record.name}" was holding ${describeBinding(found)} (a /login inside a session, most likely).`);
+      info(`  Put back its own login, ${describeBinding(bound)}. Another account gets a profile of its own.`);
+      return;
+    }
+    // Never run as the wrong account: its usage, plan and rotation would all describe someone else.
+    throw usageError(
+      `"${record.name}" is for ${describeBinding(bound)}, but its login is now ${describeBinding(found)}, and ${back.why}.`,
+      `\`zclaude account login ${record.name}\` signs it back in as the right one; for ${describeBinding(found)}, add a profile of its own: \`zclaude account add <name>\`.`,
+    );
   }
   if (state !== "unbound" || !found) return;
   const taken = boundElsewhere(await otherAccounts(record.name, env), found);

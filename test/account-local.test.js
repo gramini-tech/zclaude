@@ -214,7 +214,6 @@ describe("a model server is never an account", () => {
     const refused = [
       ["login", "be signed in to; it has no login"],
       ["logout", "be signed out; it has no login"],
-      ["rebind", "be bound to an account"],
       ["shell", "run a session"],
       ["env", "run a session"],
     ];

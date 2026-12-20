@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.6.0
+
+- **Routing follows the model's own limits.** A quota 429 whose headers show the 5-hour and weekly
+  windows still open is the model's own limit (Fable has a weekly one): the account sits out for that
+  class only, until that window resets, and keeps answering every other class. Sticky rotation already
+  ranked by the session's class; a Fable session now moves only between accounts whose Fable window
+  has room. The router page names the class an account sits out for.
+- **The claude shims are on by default.** Every install, `self install` and `self update` puts them in
+  (or rewrites them for the new copy) through `self services`, unless the kill switch is off or they
+  were removed with `setup shims --remove`, which is remembered.
+- **`sync login` is one page.** Every account being signed in for the machine is listed with its
+  address, organisation, its own link and a Copy button, to paste into the browser profile where that
+  account lives (Claude keeps one account per browser profile). A consent made as another account is
+  answered with who it was, who it should be and the same link to try again, while the rest of the
+  batch goes on; each login is sealed and sent as it passes, the page shows each status live and says
+  Done when all are in, and **Finish now** ends early. `--lan` (on by itself over SSH) also serves the
+  page on the network, where Claude shows a code to paste into the row. A machine is found by any part
+  of its name only it has (`mini` for `vrmacmini.local`).
+- **A profile is one account for its whole life.** `zclaude account rebind` and `account login --rebind`
+  are deleted. A sign-in that lands on another account, or names none, is undone, and a failed undo
+  signs the profile out rather than leaving the wrong account. A shadow copy of each profile's own
+  login is kept while it matches and put back at the next launch over a `/login` as another account
+  made inside a session; with no shadow, the launch is refused. The router skips a profile holding
+  another account's login. `sync login` refuses a profile not bound to an account, and the receiving
+  machine checks the account sealed with each login against its own record before installing it.
+
 ## 0.5.14
 
 - After an npm update on Windows, `self update` reads the installed version from `<prefix>\node_modules`

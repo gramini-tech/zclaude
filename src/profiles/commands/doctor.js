@@ -125,7 +125,7 @@ function checkDrift(rows) {
     if (state !== "drifted") continue;
     problems.push({
       what: `${record.name} is for ${describeBinding(bound)} but is signed in as ${describeBinding(found)}`,
-      fix: `\`zclaude account login ${record.name}\` to sign back in as the right one, or \`zclaude account rebind ${record.name}\` to accept the change.`,
+      fix: `\`zclaude account login ${record.name}\` to sign back in as the right one; another account gets a profile of its own (\`zclaude account add <name>\`).`,
     });
   }
   return problems;

@@ -158,10 +158,21 @@ describe("zclaude sync add", () => {
       await onJoin({ code: code ?? request.code, machine: "m-mini", label: "mini" });
       return { machine: "m-mini", label: "mini", how: "approved", email: "me@example.com" };
     };
-  const mint = async () => ({
-    blob: { claudeAiOauth: { accessToken: "t", refreshToken: "r", expiresAt: 9e15 } },
-    owner: { accountUuid: "a", organizationUuid: "o", email: null, organization: null },
-  });
+  /** The batch sign-in, answering for every account as its own, without a browser. */
+  const mint = async ({ accounts, onPage, onSettled }) => {
+    onPage("http://localhost:1/k/", new Map(), []);
+    const results = new Map();
+    for (const one of accounts) {
+      const minted = {
+        blob: { claudeAiOauth: { accessToken: "t", refreshToken: "r", expiresAt: 9e15 } },
+        owner: { accountUuid: "a", organizationUuid: "o", email: null, organization: null },
+      };
+      one.check(minted.owner);
+      await onSettled(one.name, minted);
+      results.set(one.name, minted);
+    }
+    return results;
+  };
   const pickUp = async () => {
     for (const file of drive.files.values()) if (file.name.startsWith("login-m-mini-")) await drive.remove(file.id);
   };

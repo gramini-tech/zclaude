@@ -14,7 +14,7 @@ Switch accounts for every session                                  zclaude help 
   zclaude pin [account]           give this folder an account of its own
 
 Manage accounts                                                    zclaude help account
-  zclaude account add|list|show|login|logout|rename|remove|rebind|check|shell|env
+  zclaude account add|list|show|login|logout|rename|remove|check|shell|env
 
 See usage and what is running                                      zclaude help usage
   zclaude usage                   each account's five-hour and weekly windows, and when they reset
@@ -54,7 +54,7 @@ const TOPICS = Object.freeze({
   hooks, plugins and history unless you said otherwise, so a conversation continues on any of
   them: \`zclaude work -c\`.
 
-  With the shims in place (\`zclaude setup shims\`) a plain \`claude\` starts the same way. The
+  With the shims in place (every install puts them in) a plain \`claude\` starts the same way. The
   shim reads the account from a small table zclaude rewrites whenever the active account, a
   pin, a profile or the routing changes, and runs claude itself: Node starts only for a session
   an editor starts, the menu, and zclaude's own commands.
@@ -86,7 +86,7 @@ const TOPICS = Object.freeze({
   zclaude pin --clear [--dir d]   the folder follows \`zclaude use\` again
   zclaude pin                     list the pinned folders
 
-  For every claude to follow, the shims must be in place once: \`zclaude setup shims\`.
+  Every claude follows it through the shims, which every install puts in (\`zclaude setup shims\`).
 `,
 
   account: `Manage accounts
@@ -103,13 +103,12 @@ const TOPICS = Object.freeze({
   zclaude account list [--usage]  your default login, then every profile, with the account each
                                   holds; --usage adds what each has left
   zclaude account show <name>     everything about one profile: directory, login, shares
-  zclaude account login <name>    sign it in again; --rebind accepts a different account than
-                                  the one it was for
+  zclaude account login <name>    sign it in again, as the account it is for; another account
+                                  is refused and gets a profile of its own
   zclaude account logout <name>   sign it out
   zclaude account rename <a> <b>  a new name; the login and directory stay
   zclaude account remove <name>   the profile, its login and its directory; --yes skips the
                                   question, --force removes one that is running
-  zclaude account rebind <name>   accept the account the profile holds now as the one it is for
   zclaude account check [--fix]   check every profile and this shell; --fix relinks shares
   zclaude account shell <name>    a terminal where plain \`claude\` is that account, until you exit
   zclaude account env <name>      the same variables, printed for a script to evaluate
@@ -174,11 +173,15 @@ const TOPICS = Object.freeze({
                                   join a machine you reach over SSH and sign its Claude accounts
                                   in, all from here: its Google sign-in opens in this browser
                                   through an SSH tunnel, its join is approved when its code matches,
-                                  then each account's sign-in opens here as with \`sync login\`
-  zclaude sync login <machine> [account...] [--replace]
-                                  sign another machine's Claude accounts in from this browser: each
-                                  account's sign-in opens here, and its login reaches that machine
-                                  sealed to it; --replace replaces a login it already has
+                                  then its accounts are signed in here as with \`sync login\`
+  zclaude sync login <machine> [account...] [--replace] [--lan]
+                                  sign another machine's Claude accounts in from here: one page
+                                  lists each account with its own link to paste into the browser
+                                  profile where that account is signed in to claude.ai; each login
+                                  reaches that machine sealed to it; <machine> may be any part of
+                                  its name only it has; --replace replaces a login it already has;
+                                  --lan (on by itself over SSH) also serves the page on your network,
+                                  where Claude shows a code to paste into the row
   zclaude sync off                stop syncing on this machine; profiles stay as they are
   zclaude sync off --forget       also delete this machine's journal from the vault
   zclaude sync off --erase [--yes] delete the whole vault from Drive, for every machine
@@ -200,7 +203,8 @@ const TOPICS = Object.freeze({
   zclaude setup                   what is in place
   zclaude setup shims             a \`claude\` first on PATH and your editors' Claude Code process
                                   wrapper, so every claude follows \`zclaude use\` and the router;
-                                  takes effect in new terminals, and in editors at once
+                                  takes effect in new terminals, and in editors at once. Every
+                                  install puts them in; --remove takes them out for good
   zclaude setup editor            the zclaude item in VS Code, Cursor, Windsurf and VSCodium
   zclaude setup renewal           a job that keeps rarely used logins from expiring
   zclaude setup <part> --remove   take that part out again

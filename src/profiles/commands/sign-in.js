@@ -1,9 +1,10 @@
 // Signing a profile in and out, and undoing a sign-in that landed on the
-// wrong account. Anthropic profiles go through Claude Code's own login; a Z.ai
+// wrong account. A profile is one account for its whole life: a sign-in that
+// lands on any other is undone, and an account that changed gets a new profile. Anthropic profiles go through Claude Code's own login; a Z.ai
 // profile through the Z.ai key flow, injected by the launcher (zaiLogin), so
 // this module never reaches back into it.
 
-import { EXIT, usageError } from "../../errors.js";
+import { EXIT } from "../../errors.js";
 import { log } from "../../logger.js";
 import { info, success, warn } from "../../ui/log.js";
 import { buildProfileEnv, overridingAuthVars, requireClaude, runClaude } from "../../claude.js";
@@ -11,6 +12,7 @@ import { CONSOLE_KEYS_URL } from "../../config.js";
 import { bindingFrom, configFileIn } from "../../credentials/identity.js";
 import { boundElsewhere, describeBinding, restoreLogin, sameBinding, snapshotLogin } from "../binding.js";
 import { claudeCredentialService } from "../keychain-name.js";
+import { forgetShadow, keepShadow } from "../shadow.js";
 import { forgetCredential, probeProfile, readIdentity } from "../probe.js";
 import { isLocalServer, listRegistered, patchRegistered } from "../registry.js";
 import { deleteCredential } from "../../store.js";
@@ -56,17 +58,14 @@ export async function bindAccount(record, binding, env) {
  * profile's; or nothing identifies the account at all, which means the next
  * comparison cannot be made either.
  */
-function judgeSignIn({ record, found, taken, rebind }) {
+function judgeSignIn({ record, found, taken }) {
   const bound = record.account ?? null;
   if (!found) {
-    // Nothing identifies the account, so nothing can be said about whether it
-    // is the right one. Refusing here would be a dead end over a file the
-    // person cannot edit, so the login stands and the profile stays unbound.
+    // A login that names no account cannot be checked now or later, so it is not kept.
     return {
-      ok: true,
-      why: null,
-      fix: null,
-      warning: `${configFileIn(record.dir)} names no account, so "${record.name}" cannot be tied to one. Its usage row may describe a different plan than its name does.`,
+      ok: false,
+      why: `${configFileIn(record.dir)} names no account after that sign-in, so it cannot be checked to be "${record.name}"'s`,
+      fix: `Run \`zclaude account login ${record.name}\` again.`,
     };
   }
   if (taken) {
@@ -74,18 +73,16 @@ function judgeSignIn({ record, found, taken, rebind }) {
       ok: false,
       why: `${describeBinding(found)} is already "${taken}"`,
       fix: `Two profiles on one account share one quota and report the same usage. Sign in as the other account, or remove "${taken}" first.`,
-      warning: null,
     };
   }
-  if (bound && !rebind && !sameBinding(bound, found)) {
+  if (bound && !sameBinding(bound, found)) {
     return {
       ok: false,
       why: `"${record.name}" is for ${describeBinding(bound)}, and that sign-in landed on ${describeBinding(found)}`,
-      fix: `One address can hold two accounts. Pick the other organisation on the consent screen, or run \`zclaude account login ${record.name} --rebind\` to move "${record.name}" to this account.`,
-      warning: null,
+      fix: `One address can hold two accounts: pick the other organisation on the consent screen. For ${describeBinding(found)}, add a profile of its own: \`zclaude account add <name>\`.`,
     };
   }
-  return { ok: true, why: null, fix: null, warning: null };
+  return { ok: true, why: null, fix: null };
 }
 
 /**
@@ -108,7 +105,7 @@ export async function signIn(record, { options, env, zaiLogin, interactive }) {
   const inherited = overridingAuthVars(childEnv);
   if (inherited.length > 0)
     warn(`${inherited.join(", ")} is set in this shell and overrides an account login. Unset it before signing in.`);
-  if (record.account && !options.rebind) info(`"${record.name}" is for ${describeBinding(record.account)}.`);
+  if (record.account) info(`"${record.name}" is for ${describeBinding(record.account)}.`);
   info(`Signing in to "${record.name}". Claude Code will open your browser.`);
   log.info("profile", "anthropic sign-in", { name: record.name, dir: record.dir });
 
@@ -122,15 +119,10 @@ export async function signIn(record, { options, env, zaiLogin, interactive }) {
   const probe = await probeProfile(record);
   const found = bindingFrom(probe.identity);
   const taken = boundElsewhere(await otherAccounts(record.name, env), found);
-  const verdict = judgeSignIn({ record, found, taken, rebind: Boolean(options.rebind) });
+  const verdict = judgeSignIn({ record, found, taken });
   if (!verdict.ok) return await refuseSignIn(record, { snapshot, env, ...verdict });
-
-  if (verdict.warning) {
-    warn(verdict.warning);
-    success(`"${record.name}" is signed in${probe.identity?.email ? ` as ${probe.identity.email}` : ""}.`);
-    return EXIT.OK;
-  }
   if (!sameBinding(record.account ?? null, found)) await bindAccount(record, found, env);
+  await keepShadow({ ...record, account: record.account ?? found }, { env }).catch(() => "skipped");
   success(`"${record.name}" is signed in as ${describeBinding(found)}.`);
   return EXIT.OK;
 }
@@ -153,8 +145,10 @@ async function refuseSignIn(record, { snapshot, env, why, fix = null }) {
         : `  Nothing was changed; "${record.name}" is signed out, as it was.`,
     );
   } else {
+    // Never left holding the wrong account: signed out instead, which a sign-in fixes.
+    await forgetCredential(record.dir, { env }).catch(() => false);
     warn(
-      `  The previous login could not be put back, so "${record.name}" now holds that account. Run \`zclaude account login ${record.name}\` again, or \`zclaude account rebind ${record.name}\` to accept it.`,
+      `  The previous login could not be put back, so "${record.name}" is signed out rather than left on the wrong account. Run \`zclaude account login ${record.name}\` to sign it in again.`,
     );
   }
   log.warn("profile", "sign-in refused", { name: record.name, why, restored });
@@ -182,45 +176,6 @@ export async function signInProfile(name, { env, zaiLogin, interactive }) {
   return signIn(record, { options: {}, env, zaiLogin, interactive });
 }
 
-/**
- * Accept the account a profile is holding now as the one it is for.
- *
- * The escape hatch the refusal points at. Deliberate by design: it is the one place
- * that changes what a profile means, so it is a command you type rather than
- * something that happens to you.
- */
-export async function cmdRebind({ args, env }) {
-  const record = await requireProfile(args[0], env, "be bound to an account");
-  if (record.provider !== "anthropic") {
-    throw usageError(
-      `"${record.name}" is a Z.ai profile. Its login is an endpoint and a key, which name no account to bind to.`,
-    );
-  }
-  const identity = await readIdentity(record.dir);
-  const found = bindingFrom(identity);
-  if (!found) {
-    throw usageError(
-      `"${record.name}" is not signed in to an account that names itself, so there is nothing to bind to.`,
-      `Run \`zclaude account login ${record.name}\` first.`,
-    );
-  }
-  if (sameBinding(record.account ?? null, found)) {
-    info(`"${record.name}" is already for ${describeBinding(found)}.`);
-    return EXIT.OK;
-  }
-  const taken = boundElsewhere(await otherAccounts(record.name, env), found);
-  if (taken) {
-    throw usageError(
-      `${describeBinding(found)} is already "${taken}".`,
-      `Two profiles on one account share one quota and report the same usage. Rebind or remove "${taken}" first.`,
-    );
-  }
-  const was = record.account ? describeBinding(record.account) : null;
-  await bindAccount(record, found, env);
-  success(`"${record.name}" is now for ${describeBinding(found)}${was ? `, and no longer for ${was}` : ""}.`);
-  return EXIT.OK;
-}
-
 export async function cmdLogoutProfile({ args, env }) {
   const record = await requireProfile(args[0], env, "be signed out; it has no login");
   if (record.provider === "zai") {
@@ -232,6 +187,8 @@ export async function cmdLogoutProfile({ args, env }) {
   }
   const bin = requireClaude({ env });
   const code = await runClaude(bin, ["auth", "logout"], buildProfileEnv({ baseEnv: env, configDir: record.dir }));
+  // Signed out on purpose: nothing is to be put back.
+  if (code === 0) await forgetShadow(record, { env });
   if (code === 0) success(`"${record.name}" is signed out. Your other profiles and your default login are untouched.`);
   return code;
 }

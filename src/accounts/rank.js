@@ -31,6 +31,7 @@ const CEILING = 95;
  * @property {string} state the usage lookup's verdict
  * @property {boolean} [refreshExpired]
  * @property {boolean} [quarantined]
+ * @property {boolean} [drifted] holding another account's login than the one it is for
  * @property {{fiveHour?: object | null, weekly?: object | null, scoped?: object[]} | null} [windows]
  * @property {number} [sessions]
  */
@@ -87,6 +88,7 @@ function usable(account) {
   if (account.provider !== "anthropic") return no("it is a Z.ai key, not an Anthropic account");
   if (account.refreshExpired) return no("its refresh token has expired; sign it in again");
   if (account.quarantined) return no("its login was rejected; sign it in again");
+  if (account.drifted) return no("it holds another account's login than the one it is for; sign it in again");
   if (SIGNED_OUT.has(account.state)) return no(account.state === "dead" ? "its login expired" : "it is signed out");
   return { ok: true, reason: null };
 }

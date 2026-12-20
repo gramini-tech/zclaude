@@ -27,11 +27,12 @@ import { password } from "@inquirer/prompts";
 import { openUrl } from "./browser.js";
 import { printView, style } from "./ui/panel.js";
 import { promptForCallback } from "./callback/paste.js";
+import { inSsh } from "./credentials/keychain.js";
 import { acquire } from "./credentials/locks.js";
 import { EXIT, InterruptedError, usageError } from "./errors.js";
 import { log, logsDir } from "./logger.js";
 import { listRegistered } from "./profiles/registry.js";
-import { checkOwner, loginName, mintLogin, sealLogin, sendLogin } from "./sync/remote-login.js";
+import { checkOwner, loginName, mintLogins, sealLogin, sendLogin } from "./sync/remote-login.js";
 import { freePort, sshJoin } from "./sync/remote-join.js";
 import { BadPassphrase, MIN_PASSPHRASE, decodeKey, encodeKey, unlockKeyring } from "./sync/crypto.js";
 import { connect } from "./sync/connect.js";
@@ -552,7 +553,7 @@ async function cmdAdd({ env, options, args }, deps) {
     { env, options, args: [joined.machine ?? host], editor: null },
     {
       connectImpl: deps.connect,
-      mint: deps.mint ?? mintLogin,
+      mint: deps.mint ?? mintLogins,
       waitMs: deps.waitMs ?? PICKUP_WAIT_MS,
       sleep: deps.sleep ?? delay,
     },
@@ -597,7 +598,7 @@ const PICKUP_POLL_MS = 5000;
  */
 async function cmdLogin(
   { env, options, args },
-  { connect: connectImpl, editor: givenEditor = null, mint = mintLogin, waitMs = PICKUP_WAIT_MS, sleep = delay },
+  { connect: connectImpl, editor: givenEditor = null, mint = mintLogins, waitMs = PICKUP_WAIT_MS, sleep = delay },
 ) {
   const editor = options.editor ? (givenEditor ?? editorChannel()) : null;
   try {
@@ -613,12 +614,16 @@ const delay = (ms) =>
   });
 
 /** The machine a name means: its label, its id, or the start of either. */
-function machineNamed(devices, wanted) {
+export function machineNamed(devices, wanted) {
   const lower = String(wanted).toLowerCase();
+  // The name you reach it by over SSH (`mini`, `mini.gramini.lan`) is often not the name it syncs
+  // under (`vrmacmini.local`): a part of the label that only one machine has is enough.
+  const [part] = lower.split(".", 1);
+  const containing = part ? devices.filter((one) => one.label.toLowerCase().includes(part)) : [];
   return (
     devices.find((one) => one.machine === wanted || one.label.toLowerCase() === lower) ??
     devices.find((one) => one.machine.startsWith(wanted) || one.label.toLowerCase().startsWith(lower)) ??
-    null
+    (containing.length === 1 ? containing[0] : null)
   );
 }
 
@@ -640,23 +645,85 @@ async function accountsToSign(env, names) {
 async function signInMachine({ env, options, args, editor }, { connectImpl, mint, waitMs, sleep }) {
   const [wanted, ...names] = args;
   const { state, drive, target } = await machineToSign(env, wanted, connectImpl);
-  const accounts = await accountsToSign(env, names);
+  const named = await accountsToSign(env, names);
+  // Only a profile bound to an account can be signed in elsewhere: there is nothing to check any other against.
+  const accounts = named.filter((record) => record.account?.accountUuid && record.account.organizationUuid);
+  const unbound = named
+    .filter((record) => !accounts.includes(record))
+    .map((record) => ({
+      name: record.name,
+      why: `not bound to an account yet; \`zclaude account login ${record.name}\` here first`,
+    }));
   const sent = [];
-  const failed = [];
-  for (const [index, record] of accounts.entries()) {
-    const step = { index, total: accounts.length, record, target, from: state.machine };
-    const outcome = await signOne(drive, step, { env, options, editor, mint });
-    if (outcome.why) failed.push({ name: record.name, why: outcome.why });
-    else sent.push(record.name);
-  }
+  // Over SSH the browsers are on another machine: the page is served on the network too, and nothing opens here.
+  const remote = inSsh(env);
+  const results = await mint({
+    lan: Boolean(options.lan) || remote,
+    accounts: accounts.map((record) => ({
+      name: record.name,
+      email: record.account?.email ?? null,
+      organization: record.account?.organization ?? null,
+      check: (owner) => checkOwner(owner, record),
+    })),
+    machine: target.label,
+    openUrl: editor || remote ? () => {} : (url) => openUrl(url, { env }),
+    onPage: (page, links, lanPages) => announcePage({ page, links, lanPages, accounts, target, editor }),
+    onSettled: async (name, minted) => {
+      const sealed = sealLogin({
+        blob: minted.blob,
+        owner: minted.owner,
+        machine: target.machine,
+        publicKey: target.publicKey,
+        profile: name,
+        from: state.machine,
+        replace: Boolean(options.replace),
+      });
+      await sendLogin(drive, sealed);
+      sent.push(name);
+      if (editor) {
+        editor.say({ event: "sent", name });
+        editor.say({ event: "account", name, who: "", index: sent.length - 1, total: accounts.length });
+      } else success(`  ${name}: signed in, sent to ${target.label}`);
+    },
+    onWrong: (name, why) =>
+      editor ? editor.say({ event: "wrong", name, why }) : warn(`  ${name}: ${why}; its link still works`),
+  });
+  const failed = [
+    ...unbound,
+    ...[...results]
+      .filter(([, result]) => "why" in result)
+      .map(([name, result]) => ({ name, why: /** @type {{why: string}} */ (result).why })),
+  ];
   const waiting = await awaitPickup(drive, target, sent, { waitMs, sleep, editor });
   const installed = sent.filter((name) => !waiting.includes(name));
   if (editor) {
     editor.say({ event: "done", machine: target.label, installed, waiting, failed });
     return EXIT.OK;
   }
-  reportLogins({ target, total: accounts.length, installed, waiting, failed });
+  reportLogins({ target, total: named.length, installed, waiting, failed });
   return failed.length > 0 ? EXIT.USAGE : EXIT.OK;
+}
+
+/**
+ * Where the batch's page is, and each account's own link, for someone who
+ * keeps each account in its own browser profile and pastes the links there.
+ */
+function announcePage({ page, links, lanPages = [], accounts, target, editor }) {
+  if (editor) {
+    editor.say({ event: "open", url: page });
+    return;
+  }
+  info(`Sign in ${accounts.length} account${accounts.length === 1 ? "" : "s"} for ${target.label}: ${cyan(page)}`);
+  if (lanPages.length > 0) {
+    info("  From another machine on your network, open one of these (Claude then shows a code to paste in):");
+    for (const one of lanPages) info(`    ${cyan(one)}`);
+  }
+  info("  Open each link in the browser profile where that account is signed in to claude.ai:");
+  const width = Math.max(...accounts.map((one) => one.name.length));
+  for (const record of accounts) {
+    const who = [record.account?.email, record.account?.organization].filter(Boolean).join(" · ");
+    info(`  ${record.name.padEnd(width)}  ${cyan(links.get(record.name) ?? "")}  ${style(who, "grey")}`);
+  }
 }
 
 /** This machine's sync record, its Drive, and the machine a name means, or a usage error naming the choices. */
@@ -674,43 +741,6 @@ async function machineToSign(env, wanted, connectImpl) {
   const target = machineNamed(devices, wanted);
   if (!target) throw usageError(`No machine called "${wanted}" syncs.`, offer);
   return { state, drive: connected.drive, target };
-}
-
-/**
- * One account: its sign-in in this browser, the owner check, the seal and the
- * send. Never throws: a failure is reported and the batch goes on.
- * @returns {Promise<{why?: string}>}
- */
-async function signOne(drive, { index, total, record, target, from }, { env, options, editor, mint }) {
-  const email = record.account?.email ?? null;
-  const who = [email, record.account?.organization].filter(Boolean).join(" · ");
-  if (editor) editor.say({ event: "account", name: record.name, who, index, total });
-  else info(`${index + 1}/${total}  ${record.name}${who ? ` (${who})` : ""}: allow it in your browser`);
-  try {
-    const minted = await mint({
-      hint: email,
-      openUrl: editor ? () => {} : (url) => openUrl(url, { env }),
-      onUrl: (url) => (editor ? editor.say({ event: "open", url }) : info(`  If no browser opened: ${cyan(url)}`)),
-      done: `${record.name} is signed in for ${target.label}. Go back to ${editor ? "VS Code" : "the terminal"} for the next one.`,
-    });
-    checkOwner(minted.owner, record);
-    const sealed = sealLogin({
-      blob: minted.blob,
-      machine: target.machine,
-      publicKey: target.publicKey,
-      profile: record.name,
-      from,
-      replace: Boolean(options.replace),
-    });
-    await sendLogin(drive, sealed);
-    if (editor) editor.say({ event: "sent", name: record.name });
-    else success(`  ${record.name}: sent to ${target.label}`);
-    return {};
-  } catch (error) {
-    if (editor) editor.say({ event: "failed", name: record.name, why: error.message });
-    else warn(`  ${record.name}: ${error.message}`);
-    return { why: error.message };
-  }
 }
 
 /** The batch's outcome: done, waiting for the machine, and failed with the command that retries each. */

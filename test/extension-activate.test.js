@@ -1141,14 +1141,12 @@ describe("setting up sync from the editor", () => {
 });
 
 describe("signing another machine in from the editor", () => {
-  it("runs `api sync-login <machine>`, opens each account's sign-in here, and says what the machine took", async () => {
+  it("runs `api sync-login <machine>`, opens its one page here, follows each account, and says what the machine took", async () => {
     const converse = async (onEvent) => {
-      onEvent({ event: "account", name: "work", who: "me@x.y · Acme", index: 0, total: 2 });
-      onEvent({ event: "open", url: "https://claude.example/authorize?work" });
+      onEvent({ event: "open", url: "http://localhost:5/k/" });
       onEvent({ event: "sent", name: "work" });
-      onEvent({ event: "account", name: "home", who: "me@x.y · personal", index: 1, total: 2 });
-      onEvent({ event: "open", url: "https://claude.example/authorize?home" });
-      onEvent({ event: "failed", name: "home", why: "this login is me@x.y · Acme, not home's" });
+      onEvent({ event: "account", name: "work", who: "", index: 0, total: 2 });
+      onEvent({ event: "wrong", name: "home", why: "that was me@x.y · Acme" });
       onEvent({ event: "waiting", machine: "mini" });
       onEvent({
         event: "done",
@@ -1166,13 +1164,10 @@ describe("signing another machine in from the editor", () => {
     await settled();
     await loaded.recorded.commands.get("zclaude.syncLogin")();
     assert.ok(loaded.ran.some((args) => args.join(" ") === "api sync-login mini"));
-    assert.deepEqual(loaded.recorded.opened, [
-      "https://claude.example/authorize?work",
-      "https://claude.example/authorize?home",
-    ]);
-    assert.ok(
-      loaded.recorded.progress.some((text) => /1\/2 work: allow it in your browser as me@x\.y · Acme/u.test(text)),
-    );
+    assert.deepEqual(loaded.recorded.opened, ["http://localhost:5/k/"], "one page for every account");
+    assert.ok(loaded.recorded.progress.some((text) => /copy each account's link into the browser profile/u.test(text)));
+    assert.ok(loaded.recorded.progress.some((text) => /^1\/2 signed in \(work\)$/u.test(text)));
+    assert.ok(loaded.recorded.progress.some((text) => /home: that was me@x\.y · Acme; open its link/u.test(text)));
     assert.ok(
       loaded.recorded.messages.some((text) =>
         /^mini: signed in: work · not signed in: home \(wrong account\)\.$/u.test(text),

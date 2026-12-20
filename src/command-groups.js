@@ -22,7 +22,6 @@ const ACCOUNT_SUBCOMMANDS = Object.freeze([
   "logout",
   "rename",
   "remove",
-  "rebind",
   "check",
   "shell",
   "env",

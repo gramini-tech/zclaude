@@ -14,7 +14,9 @@ import { refreshDaemon, uninstallDaemon } from "./router/daemon.js";
 import { refreshRenewal } from "./renew-commands.js";
 import { SYNC_SERVICE } from "./sync/service.js";
 import { KEYS_SERVICE } from "./sync/keys-agent.js";
-import { uninstallShims } from "./global.js";
+import { installShims, shimStatus, uninstallShims } from "./global.js";
+import { isOff } from "./kill-switch.js";
+import { readState } from "./store.js";
 import { debug, info, success, warn } from "./ui/log.js";
 import {
   compareVersions,
@@ -68,6 +70,8 @@ export async function cmdSelfInstall({ env }) {
       hint: verified.note,
     });
   success(verified.note);
+  // The new global command writes its own services and shims, as `self update` has it do.
+  await refreshFromNpm(env);
   return EXIT.OK;
 }
 
@@ -181,11 +185,12 @@ async function verifyGlobalInstall(env) {
 }
 
 /**
- * `zclaude self services`, which install.sh and `self update` run with the
- * code they just put down: every service and schedule already on the machine
- * is rewritten to run this installation, so one written by an older zclaude
- * (another Node path, an entry that leans on PATH, a checkout) cannot keep
- * running stale or failing. Nothing absent is added, nothing current touched.
+ * `zclaude self services`, which install.sh, `self install` and `self update`
+ * run with the code they just put down: every service and schedule already on
+ * the machine is rewritten to run this installation, so one written by an
+ * older zclaude (another Node path, an entry that leans on PATH, a checkout)
+ * cannot keep running stale or failing; no absent service is added, no current
+ * one touched. The claude shims are put in by default (ensureShims).
  * Not listed in the help: people never need to type it.
  * @param {{env: NodeJS.ProcessEnv, options?: {json?: boolean}, platform?: NodeJS.Platform}} context
  */
@@ -196,16 +201,37 @@ export async function cmdSelfServices({ env, options = {}, platform = process.pl
     sync: await SYNC_SERVICE.refresh({ env, platform, logDir }),
     keys: await KEYS_SERVICE.refresh({ env, platform, logDir }),
     renewal: await refreshRenewal({ env, platform }),
+    shims: await ensureShims({ env, platform }),
   };
   if (options.json) process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
   else
     for (const [name, result] of Object.entries(results)) {
-      if (result.state === "rewritten") success(`${name}: rewritten for this installation`);
+      if (result.state === "rewritten")
+        success(
+          name === "shims"
+            ? "shims: installed, so every claude follows zclaude"
+            : `${name}: rewritten for this installation`,
+        );
       else if (result.state === "failed")
         warn(`${name}: could not be rewritten${result.detail ? ` (${result.detail.trim()})` : ""}`);
     }
   log.info("cli", "services refreshed", Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.state])));
   return Object.values(results).some((result) => result.state === "failed") ? EXIT.INTERNAL : EXIT.OK;
+}
+
+/**
+ * The claude shims, which every install puts in by default so plain `claude`
+ * and the editors' Claude Code go through zclaude and its router. Written
+ * again when present, since they name this installation's Node and entry. Left
+ * out while the kill switch is off (it took them away and `zclaude on` puts
+ * them back) and on a machine where they were removed by hand.
+ */
+async function ensureShims({ env, platform }) {
+  if (isOff(env)) return { state: "off" };
+  if ((await readState(env)).shimsDeclined === true) return { state: "declined" };
+  const before = shimStatus({ env, platform }).installed;
+  const done = await installShims({ env, platform });
+  return { state: before ? "current" : "rewritten", detail: done.rc.length === 0 ? "no shell rc file found" : null };
 }
 
 /** Run the freshly installed npm zclaude's `self services`, so the new code writes the services. */

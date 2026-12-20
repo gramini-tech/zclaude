@@ -58,7 +58,7 @@ directory:
 
 | You want                                       | Do this                                                                                   |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| every terminal and editor on another account   | `zclaude use work` (once: `zclaude setup shims`)                                          |
+| every terminal and editor on another account   | `zclaude use work` (the install puts the shims in)                                        |
 | one folder on its own account                  | `zclaude pin work` in it, or "Pin this folder" in the VS Code item                        |
 | each new session on the account with most room | `zclaude use auto`                                                                        |
 | carry a conversation on after a window fills   | `zclaude use <other>`; an editor session moves by itself, a terminal one with `claude -c` |
@@ -124,8 +124,11 @@ The installer uses the Node.js already on your machine when it is 20.17 or newer
 downloads an official build into `~/.zclaude/node` for zclaude alone (checksum-verified; a system
 Node is never replaced). It puts zclaude in `~/.zclaude/app`, links `~/.local/bin/zclaude`, adds
 `~/.local/bin` to your shell PATH, and runs Anthropic's Claude Code installer if `claude` is missing.
-When it finds VS Code it offers the status bar item, and with an Anthropic profile already there it
-offers the token renewal; both install silently when there is no terminal to ask on. Re-running it
+It puts the `claude` shims in (see [Switching every claude at once](#switching-every-claude-at-once))
+unless the kill switch is off or you removed them yourself. When it finds VS Code it offers the status
+bar item, and with an Anthropic profile already there it offers the token renewal; both install
+silently when there is no terminal to ask on. Last, it rewrites every background service already on
+the machine (router, sync, keys agent, renewal) to run the copy it just installed. Re-running it
 updates zclaude in place, and
 `curl -fsSL https://gramini-tech.github.io/zclaude/install | bash -s -- --uninstall` removes
 everything (the app, the private Node, the command, the PATH line, `~/.zclaude`, the stored Z.ai
@@ -149,8 +152,12 @@ zclaude self uninstall [--keep-config]          # remove zclaude, its profiles a
 ```
 
 `zclaude self update` re-runs the curl installer for installer-based setups, `npm install -g` for
-npm-based ones, and tells you to `git pull` in a checkout, then reports the version it reads back
-from what it installed.
+npm-based ones (on Windows too), and tells you to `git pull` in a checkout, then reports the version
+it reads back from what it installed. Either way the new copy then rewrites the shims and any service
+file an older version wrote, so nothing keeps running the old code by a path that no longer exists. A
+running router keeps the code it started with until it restarts, which an update leaves to you
+(`launchctl kickstart -k gui/$(id -u)/com.zclaude.router` on macOS,
+`systemctl --user restart zclaude-router` on Linux), since a restart cuts the replies it is streaming.
 
 ### The kill switch
 
@@ -240,9 +247,17 @@ profile already means is refused the same way, because two profiles on one accou
 The account can still change from outside zclaude (`/logout`
 inside a session, or a plain `claude` run with that config directory); that is caught rather than
 prevented. `zclaude account list`, `zclaude account show`, `zclaude account check` and the editor's
-hover all say which account the profile is for and which one it is holding. Two escape hatches, both
-deliberate: `zclaude account login <name> --rebind` accepts the account a sign-in lands on, and
-`zclaude account rebind <name>` accepts the one a profile is already holding.
+hover all say which account the profile is for and which one it is holding.
+
+A `/login` inside a session cannot be stopped, so it is undone instead: zclaude keeps a shadow copy of
+each profile's last login of its own account (a `zclaude-shadow-*` Keychain item on macOS, a 0600 file
+in `~/.zclaude/shadow` elsewhere), written only while the login matches and again whenever a refresh
+rotates it. The other account lasts only in that session; the next time the profile starts, its own
+login is put back, with a line on the console and in the run log. Until then the router skips the
+profile, and `sync login` never signs a profile in for another machine unless it is bound, nor does
+the receiving machine install a login that is not its profile's account. A profile is one account for its whole life. When an account
+is deleted or changed, add a new profile for the new one (`zclaude account add`) and remove the old;
+nothing moves a profile from one account to another.
 
 ### Using and managing them
 
@@ -255,7 +270,7 @@ zclaude account shell work                 # a subshell where plain `claude` is 
 eval "$(zclaude account env work)"         # the same variables for the shell you are in
 zclaude account list [--usage]             # your default login first, then each profile
 zclaude account show work                  # directory, credential item, identity, shares
-zclaude account login work                 # sign in again (--rebind accepts another account)
+zclaude account login work                 # sign in again, as the account it is for
 zclaude account logout work                # sign out of that profile only
 zclaude account rename work acme           # change the name; directory and login stay
 zclaude account remove work                # delete the profile, its login and its directory
@@ -283,7 +298,7 @@ stored key, which still exists on your Z.ai account until you revoke it there.
 ## Switching every claude at once
 
 ```sh
-zclaude setup shims        # once: the claude shims, on PATH and in the editor
+zclaude setup shims        # the claude shims, on PATH and in the editor (every install does this)
 zclaude use work             # every new session, anywhere on this machine, starts on work
 zclaude use auto             # ... or on whichever Anthropic profile has the most room
 zclaude use claude           # back to your default login
@@ -292,12 +307,15 @@ zclaude pin --clear [--dir d]   # and follows the machine again
 zclaude use                  # what is active, what is pinned, whether the shims are in place
 ```
 
-`zclaude setup shims` writes two shims into `~/.zclaude/bin`. `claude` goes first on PATH through a
+Every install and update puts the shims in by default (`zclaude setup shims` does it by hand): two
+shims in `~/.zclaude/bin`. `claude` goes first on PATH through a
 marked line in `~/.zshrc` and `~/.bashrc`, so a plain `claude` typed anywhere starts through zclaude.
 `claude-vscode-wrapper` becomes Claude Code's `claudeCode.claudeProcessWrapper` user setting, which
 the same command writes into every installed editor's user settings, so every panel and tab does
-too. `zclaude setup shims --remove` takes both out again. The shims name the Node and the zclaude
-that wrote them; after moving zclaude, run `zclaude setup shims` again.
+too. The kill switch bypasses them: `zclaude off` takes them out with everything else and
+`zclaude on` puts them back. `zclaude setup shims --remove` takes both out and records that choice,
+so updates leave them out until `zclaude setup shims` is run again. The shims name the Node and the
+zclaude that wrote them, and every install or update rewrites them for the new copy.
 
 ### How a launch picks its account
 
@@ -404,9 +422,15 @@ only hook for a launcher is an administrator policy, which zclaude does not writ
 **Sticky** (the default) keeps each session on its own account while that account has room. Requests
 for Anthropic carry the session's own login exactly as Claude Code sent it; zclaude does not read,
 store or refresh it, and only where sonnet- and haiku-class work goes changes. When the session's
-own account fills up (95% of its tightest window, or a 429 saying its quota is spent), that account
-sits out until its window resets and the session's requests go to the account with the most room,
-with that account's login, as balanced sends them; the session goes back once its account has room.
+own account fills up for the model it is using (95% of its tightest window, or a 429 saying its quota
+is spent), the session's requests go to the account with the most room for that model, with that
+account's login, as balanced sends them; the session goes back once its own account has room.
+
+Room is always counted for the model class a request asks for. The 5-hour and weekly windows bind
+every model; a model with a window of its own (Fable has a weekly one) is also bound by that. So a
+Fable session moves between the accounts whose Fable window has room, skipping one whose Fable limit
+is spent even when its other windows are nearly empty, while Opus, Sonnet and Haiku work keeps using
+that account.
 
 **Balanced** spreads the main agent across all your Anthropic accounts by the room each has left,
 measured in work rather than percent (a few percent of a Max 20x seat is more than half of a 5x
@@ -472,7 +496,10 @@ answers never reaches Anthropic.
 ### Spent accounts, the log, and the local page
 
 Two kinds of 429 arrive from Anthropic and they mean opposite things. A _quota_ 429 means the window
-is used up, so the request moves to the next target and the account sits out until its reset. A
+is used up, so the request moves to the next target and the account sits out until its reset. When
+the response's headers show the 5-hour and weekly windows still open, what ran out is the model's own
+limit, and the account sits out for that model class only, until that window resets; it keeps
+answering every other class. A
 _burst_ 429 means too many requests in a minute while the window is mostly free; moving would throw
 away a warm cache, so the router waits out the `retry-after` and asks the same account again. When
 nothing in a class's chain can take a request, it holds for up to 240 seconds, polling every five,
@@ -536,7 +563,8 @@ zclaude sync deny <machine>      # refuse a request
 zclaude sync status [--json]
 zclaude sync now                 # one round now
 zclaude sync add mini            # join a machine you reach over SSH, and sign its accounts in, from here
-zclaude sync login mini          # sign the mini's Claude accounts in from this browser
+zclaude sync login mini          # one page of links to sign the mini's Claude accounts in here (any part of
+                                 # its name only it has: `mini` finds vrmacmini.local)
 zclaude sync off                 # stop on this machine; --forget also removes its journal, --erase the whole vault
 ```
 
@@ -569,7 +597,8 @@ vault: its latest change to each item, stamped with a hybrid logical clock. Ever
 item, the change with the newest stamp, so all of them arrive at the same state in any order, and a
 deletion spreads the same way. A background service (`com.zclaude.sync` on macOS,
 `zclaude-sync.service` on Linux) checks Drive's change feed every 30 seconds, and a change you make
-here goes out on the next check.
+here goes out on the next check. `sync on` installs it even when its first round fails, since that
+service is what retries, and `sync now` puts it back if it is missing or stopped.
 
 **A machine you reach over SSH.** `zclaude sync add mini` does all of it from here: it runs
 `zclaude sync on` on the mini over SSH with a tunnel for the sign-in's callback, so Google's page
@@ -588,12 +617,18 @@ Linux the secrets are in a 0600 file and SSH needs nothing.
 **Claude accounts.** A normal Claude login's refresh token is single-use and rotates, so a login
 copied to a second machine signs both out; logins themselves never sync. Instead, sign a machine's
 accounts in from this one: `zclaude sync login mini` (or **Sign in another machine…** in the VS Code
-menu) walks every Claude profile in turn, opening its sign-in in the browser here, where your
-accounts are signed in. Each consent mints a new login for the mini alone, checked with Anthropic to
-be the profile's own account and organisation before it goes, sealed to the mini's device key and
-left in the vault; the mini's sync service installs it as that profile's login within 30 seconds, and
-from then on only the mini refreshes it. A working login the mini already has is kept unless you pass
-`--replace`, and one the mini has not picked up in 24 hours is deleted.
+menu) opens one page here listing every Claude profile with its address, organisation and its own
+link, with a Copy button (the terminal prints the same links). Claude keeps one account per browser
+profile and signs in whoever is signed in to claude.ai there, so paste each link into the browser
+profile where that account lives and allow it. Each consent mints a new login for the mini alone,
+checked with Anthropic to be the profile's own account and organisation before anything is kept: a
+consent made as another account answers with who it was, who it should be and the same link to try
+again, and the rest of the batch goes on. The page shows each account's status as you go and says
+Done when all are in; **Finish now** ends a batch early, and the terminal lists what is left with
+the command that retries each. A login that passes is sealed to the mini's device key and left in
+the vault at once; the mini's sync service installs it as that profile's login within 30 seconds,
+and from then on only the mini refreshes it. A working login the mini already has is kept unless you
+pass `--replace`, and one the mini has not picked up in 24 hours is deleted.
 
 A Claude login itself never syncs, and zclaude never sets `CLAUDE_CODE_OAUTH_TOKEN` for a profile
 (anthropics/claude-code#37512). Z.ai keys sync as they are.
@@ -819,9 +854,9 @@ These matter only when they come **before** a profile name or without one:
 
 The rest belong to a command, and `zclaude help <topic>` lists them beside it: adding and signing in
 (`--provider`, `--share`, `--url`, `--sso`, `--console`, `--email`, `--api-key`, `--no-browser`,
-`--paste`, `--no-login`, `--rebind`); `--force`, `--fix`, `--yes`, `--keep-config`; `--remove` for
+`--paste`, `--no-login`); `--force`, `--fix`, `--yes`, `--keep-config`; `--remove` for
 `setup`; `--balanced`, `--summary`, `-n <count>`, `--init`, `--print` for the router; `--forget` and
-`--erase` for sync; `--dir` for `pin`; `--path` for `self log`; `--wrapper`, which marks a session an
+`--erase`, `--replace` and `--lan` for sync; `--dir` for `pin`; `--path` for `self log`; `--wrapper`, which marks a session an
 editor started, on `zclaude exec`; and `--log-level`, `--log-file`, `--no-log` for every command.
 `--settings` is claude's alone: a profile that shares config already passes one, pointing at the
 filtered copy, and claude reads the last `--settings` on the command line, so a file of your own
