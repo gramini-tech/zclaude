@@ -13,16 +13,17 @@
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::model::cli;
+use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::route_table::RouteTable;
 use crate::model::router_state::{self, RouterState};
 use serde_json::Value;
 
 use crate::launch::conflicts;
-use crate::launch::envs::Vars;
+use crate::launch::envs::{Vars, env_of};
 use crate::model::pairs::Pairs;
 
 /// The header a session carries the router's admission token in.
@@ -30,7 +31,6 @@ const TOKEN_HEADER: &str = "x-zclaude-token";
 const HOST: &str = "127.0.0.1";
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const START_WAIT: Duration = Duration::from_secs(5);
-const START_POLL: Duration = Duration::from_millis(250);
 
 /// What a routed session is given.
 #[derive(Debug, Clone)]
@@ -147,22 +147,20 @@ pub fn probe(port: u16) -> bool {
 /// any of this, rather than starting a private one whose affinity and log no
 /// other session would share.
 #[must_use]
-pub fn ensure_router(home: &Home, wait: Duration) -> Option<(String, String)> {
+pub fn ensure_router(home: &Home, env: &Env, wait: Duration) -> Option<(String, String)> {
     let answering = || {
         let state = RouterState::read(home)?;
         probe(state.port).then(|| (router_url(&state), state.token))
     };
-    let deadline = Instant::now() + wait;
-    loop {
-        if let Some(found) = answering() {
-            return Some(found);
-        }
-        if Instant::now() >= deadline {
-            tracing::warn!("the router is not answering; this session is not routed");
-            return None;
-        }
-        std::thread::sleep(START_POLL);
+    if let Some(found) = answering() {
+        return Some(found);
     }
+    // Node's launcher puts the service back when routing is on and the router is down.
+    if !crate::service::system::ensure_daemon(home, env, wait) {
+        tracing::warn!("the router is not answering; this session is not routed");
+        return None;
+    }
+    answering()
 }
 
 /// The router's token: the one on disk, which every session carries for its whole life.
@@ -188,7 +186,7 @@ pub fn maybe_route(
             cli::warn(warning);
         }
     }
-    let Some((url, state_token)) = ensure_router(home, START_WAIT) else {
+    let Some((url, state_token)) = ensure_router(home, &env_of(vars), START_WAIT) else {
         cli::warn(
             "The router is not answering, so this session goes straight to Anthropic. `zclaude router status` says why.",
         );
@@ -298,6 +296,6 @@ mod tests {
         let home = Home::at(dir.path());
         assert!(!routing_on(&home));
         assert!(maybe_route(&home, &Vars::new(), dir.path(), false, "work").is_none());
-        assert!(ensure_router(&home, Duration::from_millis(10)).is_none());
+        assert!(ensure_router(&home, &Env::from_pairs([]), Duration::from_millis(10)).is_none());
     }
 }
