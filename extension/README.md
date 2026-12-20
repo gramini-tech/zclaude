@@ -6,18 +6,26 @@ account Claude Code sessions start on, for the whole machine or for one folder.
 ## What it does
 
 The item names the account a new session here starts on: `zc work` for the profile `work`, `zc <you>`
-(the local part of the address) for your default login, `zc auto` for whichever profile has the most
-room. A pin mark means this folder has an account of its own; a warning mark means the claude shims
-are not installed, so the editor's sessions do not follow zclaude yet. Hovering opens a table with one
-row per account: your default login first, then every profile `zclaude` knows. Each row has the
-rolling 5-hour window, the week and the separately metered weekly window for each model, with a bar
-and the time the window resets, plus how many Claude Code sessions are open on that account.
+(the local part of the address) for your default login, `zc auto` for whichever account the router
+ranks first. A pin mark means this folder has an account of its own; a warning mark means the claude
+shims are not installed, so the editor's sessions do not follow zclaude yet. A second item shows the
+permission mode new sessions start in (`claude`, `auto`, `edits` or `bypass`); clicking it moves to
+the next mode. Hovering the first opens a table with one row per account: your default login first,
+then every profile `zclaude` knows. Each row has the rolling 5-hour window, the week and the separately
+metered weekly window for each model, with a bar and the time the window resets, plus how many Claude
+Code sessions are open on that account.
 
 The hover leads with the account new sessions start on and a **Switch** link, then one line each for
-the router and sync with their next action. In the table each row has a **Use** link, which makes it
-the machine's account (`zclaude use`); a row whose login has expired has a **Sign in** link that opens
-a terminal running `zclaude account login <name>`. For the default login Claude Code asks for its own
-sign-in, so there is no link.
+the router and sync with their next action, then the live order. The order says, for each class of
+work (fable, opus, sonnet, haiku), which account it goes to next, in bold, then the accounts after it.
+An account with a deadline says when its remaining room must start being spent: `spend by 14:20`, or
+`Sat 14:20` beyond a day. An account with nothing running waits as a reserve and says no time. Classes
+that share an order share a line. [How zclaude chooses an
+account](https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md) explains the order.
+In the table each row has a **Use** link, which makes it the machine's account (`zclaude use`); a row
+whose login has expired has a **Sign in** link that opens a terminal running
+`zclaude account login <name>`. For the default login Claude Code asks for its own sign-in, so there
+is no link.
 
 Clicking the item opens a menu in sections:
 
@@ -40,9 +48,9 @@ label and six-digit code and **Allow** / **Deny**: allow it only if the other sc
 code. Commands also turn the router on and off and start, run and stop sync.
 
 The status bar, its hover and the mode item refresh whenever the zclaude daemon announces a change
-(the account in use, a pin, the mode, the router, sync, a profile), and again when the window is
-focused. Nothing is polled. When the daemon is not running the item says so, with the command that
-starts it, and comes back by itself once it does.
+on its event stream (the account in use, a pin, the mode, the router, sync, a profile, a new order),
+and again when the window is focused. Nothing is polled. When the daemon is not running the item says
+so, with the command that starts it, and comes back by itself once it does.
 
 **zclaude: Turn zclaude off** (also the last row of the item's menu) is the kill switch: every new
 Claude Code session, here and in every terminal, starts on your default login as if zclaude were not
@@ -80,14 +88,16 @@ The Rust [zclaude](https://github.com/gramini-tech/zclaude) on the machine, with
 curl -fsSL https://gramini-tech.github.io/zclaude/install | bash
 ```
 
-When the daemon running has no API (the Node version's router) the item says so and offers
-`zclaude self update`. The extension speaks to zclaude only through the daemon's API over HTTP
+When the daemon running has no API (a zclaude older than the Rust one) the item says so and offers
+`zclaude self update`. The extension speaks to zclaude only through the Rust daemon's API over HTTP
 (`/__zclaude/api/...`), finding it as the command line does: `ZCLAUDE_HOME`, else `~/.zclaude`, then
 `router/router.json` for the port and the token. It spawns no `zclaude` command to read or change
-anything. The binary itself runs only where a terminal-style channel is needed: `sync on --editor`
-and `sync login --editor` (one JSON line per step on stdout, the recovery passphrase on stdin), and
-a terminal for signing in, adding an account or updating. It holds no credential logic of its own:
-every Keychain read happens in the daemon, which is also where the tests for that live.
+anything, and it follows the daemon's change feed (`api/events`, server-sent events) so that every
+change is shown as the daemon announces it. The binary itself runs only where a terminal-style channel
+is needed: `sync on --editor` and `sync login --editor` (one JSON line per step on stdout, the
+recovery passphrase on stdin), and a terminal for signing in, adding an account or updating. It holds
+no credential logic of its own: every Keychain read happens in the daemon, which is also where the
+tests for that live.
 
 If VS Code was started from the dock on macOS its `PATH` is not your shell's, so the extension also
 looks in `~/.local/bin`, `~/bin`, `~/.zclaude/app`, the npm global bin and Homebrew. When it still
@@ -99,7 +109,7 @@ set `zclaude.path`. Reading the status bar needs no binary, only the daemon.
 | Setting             | Default | What it does                                                                               |
 | ------------------- | ------- | ------------------------------------------------------------------------------------------ |
 | `zclaude.path`      | `""`    | Where the `zclaude` command is. Empty means search `PATH` and the usual install locations. |
-| `zclaude.showUsage` | `true`  | Fetch each account's usage for the hover. Off makes it instant and offline.                |
+| `zclaude.showUsage` | `true`  | Show each account's usage reading in the hover. The daemon caches each reading.            |
 
 ## Notes
 
@@ -108,9 +118,9 @@ set `zclaude.path`. Reading the status bar needs no binary, only the daemon.
   as an account to use or pin.
 - Two profiles signed in to one account report one quota, so their rows show the same numbers. The hover
   says so above the table.
-- How the router chooses an account for each request is described under
-  [routing](https://github.com/gramini-tech/zclaude#routing-one-router-your-accounts-and-your-own-models)
-  in the main README; the item's commands only turn it on and off.
+- The order the hover shows is the daemon's live ranking, the same one `zclaude router status` prints
+  and the router routes by; the item's commands only turn the router on and off. How the ranking is
+  made, and when the daemon recomputes it, is [docs/ranking.md](https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md).
 - Installing or updating the extension needs a window reload; VS Code offers it.
 
 ## Licence

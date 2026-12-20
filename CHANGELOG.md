@@ -1,5 +1,22 @@
 # Changelog
 
+## VS Code extension 0.17.0
+
+- The extension talks to the Rust daemon's HTTP API (`/__zclaude/api`) and follows its change feed
+  (`api/events`). It spawns no `zclaude` command to read or change anything: the bar, its hover and
+  the mode item refresh when the daemon announces a change, and again when the window is focused. A
+  daemon without the API (a zclaude older than the Rust one) is shown as needing an update. Only the
+  terminal flows (`sync on`, `sync login`, signing in, adding an account, updating) run the binary.
+- The hover shows the live order: for each class of work (fable, opus, sonnet, haiku) the account it
+  goes to next, then the accounts after it, each with the time its remaining room must start being
+  spent (`spend by 14:20`, or `Sat 14:20` beyond a day). It is the daemon's ranking
+  ([docs/ranking.md](docs/ranking.md)), read from `api/state` and re-read whenever the daemon
+  announces a new one. Against a scratch daemon a new order is on screen about 230 ms after the
+  announcement.
+- `extension/src` is split into 18 files of at most 375 lines (extension.js was 1064 and items.js
+  942), with no change in behaviour. `test/extension-activate.test.js` activates the real extension
+  in a hand-written `vscode` against a scratch Rust daemon under `tmp/`.
+
 ## 0.6.3
 
 - A watch on moves across organizations (0.6.2 drops foreign thinking on them): the first request a session sends to an account in another organization is

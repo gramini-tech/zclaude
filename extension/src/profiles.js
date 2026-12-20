@@ -1,0 +1,97 @@
+// The commands that change which account sessions start on, or which profiles there
+// are: a folder's pin, the shims that make the editor follow, and signing in, adding and
+// removing a profile.
+
+"use strict";
+
+const vscode = require("vscode");
+const { DEFAULT_LOGIN, profilesOf } = require("./accounts.js");
+const { change, readEntries } = require("./calls.js");
+const { refreshAll } = require("./bar.js");
+const { zclaudeTerminal } = require("./terminal.js");
+const { folder, tell } = require("./host.js");
+
+/** Pin the open folder to an account, asked for when not given. */
+async function pinHere(name) {
+  const here = folder();
+  if (!here) {
+    tell("Open a folder first: a pin belongs to a folder.");
+    return;
+  }
+  let chosen = name;
+  if (!chosen) {
+    const { entries } = await readEntries();
+    chosen = await vscode.window.showQuickPick(
+      entries.map((entry) => (entry.name === DEFAULT_LOGIN ? DEFAULT_LOGIN : entry.name)),
+      { placeHolder: `Pin ${here} to which account?` },
+    );
+    if (!chosen) return;
+  }
+  if (!(await change("POST", "pin", { name: chosen, dir: here }, `pin this folder to ${chosen}`))) return;
+  await refreshAll();
+  await offerRestart(`Claude Code sessions in this folder start on ${chosen}.`);
+}
+
+async function unpin() {
+  const here = folder();
+  if (!here || !(await change("DELETE", `pin?dir=${encodeURIComponent(here)}`, null, "unpin this folder"))) return;
+  await refreshAll();
+  await offerRestart("This folder follows the machine's account again.");
+}
+
+/**
+ * Sessions already open keep the account they started on until their process
+ * restarts. Restarting the extension host restarts them, and Claude Code's
+ * `continueAfterReload` carries each one on from where it was, now on the new
+ * account, with its transcript shared between profiles that share history.
+ */
+async function offerRestart(message) {
+  const choice = await vscode.window.showInformationMessage(
+    `${message} Open sessions keep their account until they restart.`,
+    "Restart sessions now",
+  );
+  if (choice === "Restart sessions now") await vscode.commands.executeCommand("workbench.action.restartExtensionHost");
+}
+
+async function installShims() {
+  if (!(await change("POST", "setup/shims", null, "install the claude shims"))) return;
+  await refreshAll();
+  await offerRestart("Claude Code sessions in this editor now follow `zclaude use`.");
+}
+
+/**
+ * Sign one profile in, for a row whose login has expired.
+ *
+ * The flow opens a browser and waits on a code coming back, which an extension
+ * has nowhere to host, so the editor opens a terminal with the command typed.
+ * @param {string} name
+ */
+function signInNamed(name) {
+  zclaudeTerminal(`zclaude: sign in ${name}`, ["account", "login", name]);
+}
+
+/** Signing in needs a browser and a terminal, so this opens one. */
+function addProfile() {
+  zclaudeTerminal("zclaude: add account", ["account", "add"]);
+}
+
+async function removeProfile(entries) {
+  const names = profilesOf(entries).map((profile) => profile.name);
+  if (names.length === 0) {
+    tell("There are no profiles to remove.");
+    return;
+  }
+  const name = await vscode.window.showQuickPick(names, { placeHolder: "Remove which profile?" });
+  if (!name) return;
+  const confirm = await vscode.window.showWarningMessage(
+    `Remove "${name}"? Its login, transcripts and settings are deleted. Shared items are left alone.`,
+    { modal: true },
+    "Remove",
+  );
+  const gone =
+    confirm === "Remove" && (await change("DELETE", `profiles/${encodeURIComponent(name)}`, null, `remove "${name}"`));
+  if (!gone) return;
+  await refreshAll();
+}
+
+module.exports = { addProfile, installShims, offerRestart, pinHere, removeProfile, signInNamed, unpin };
