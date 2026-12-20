@@ -1,7 +1,7 @@
 // Writes the goldens the Rust crates are tested against, through the Node
 // version's own writers (never assembled by hand), into a scratch home.
 // Run from the repository root: node rust/goldens/node-writers.mjs
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -47,6 +47,23 @@ try {
   await putRegistered({ name: "2", provider: "anthropic", dir: "/srv/two/./home/" }, environment);
   await copyFile(path.join(home, "profiles.json"), path.join(out, "profiles.json"));
   console.log(`wrote ${path.join(out, "profiles.json")}`);
+
+  // router.json: each input read by loadRouterConfig and written back by
+  // writeRouterConfig; the warnings beside it, with the scratch path as <path>.
+  const { loadRouterConfig, writeRouterConfig } = await import("../../src/router/config.js");
+  const tables = path.join(out, "router");
+  const table = path.join(home, "router.json");
+  for (const name of ["custom", "old", "broken", "array", "missing"]) {
+    await rm(table, { force: true });
+    if (name !== "missing") await copyFile(path.join(tables, `${name}.in.json`), table);
+    const loaded = await loadRouterConfig({ env: environment });
+    await writeRouterConfig(loaded.config, { env: environment });
+    await copyFile(table, path.join(tables, `${name}.out.json`));
+    const warnings = loaded.warnings.map((line) => line.replaceAll(table, "<path>"));
+    const summary = { exists: loaded.exists, ok: loaded.ok, warnings };
+    await writeFile(path.join(tables, `${name}.result.json`), `${JSON.stringify(summary, undefined, 2)}\n`);
+  }
+  console.log(`wrote ${tables}`);
 } finally {
   await rm(home, { recursive: true, force: true });
 }

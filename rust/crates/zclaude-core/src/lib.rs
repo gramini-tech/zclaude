@@ -2,7 +2,12 @@
 //! read and written exactly as the Node version does while both run.
 
 pub mod env;
+pub mod js;
+pub mod kill_switch;
+pub mod launch;
 pub mod lock;
 pub mod paths;
 pub mod registry;
+pub mod route_table;
+pub mod router_state;
 pub mod store;

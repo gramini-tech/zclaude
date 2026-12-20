@@ -1,0 +1,7 @@
+{
+  "exists": true,
+  "ok": false,
+  "warnings": [
+    "<path> is not valid JSON, so the built-in defaults are in use: Expected double-quoted property name in JSON at position 16 (line 1 column 17)"
+  ]
+}

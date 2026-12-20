@@ -1,0 +1,16 @@
+{
+  "exists": true,
+  "ok": false,
+  "warnings": [
+    "target \"broken\" has no usable kind, so it was dropped.",
+    "route \"sonnet\" names target \"nowhere\", which does not exist.",
+    "route \"sonnet\" has no usable target left, so the default is used.",
+    "route \"haiku\" names target \"nowhere\", which does not exist.",
+    "\"giant\" is not a class of model zclaude routes, so it was ignored.",
+    "extra is not a setting the router knows, so it was ignored.",
+    "port was 80; using 1024.",
+    "affinity.ttlMs was -5; using 0.",
+    "hold.ceilingMs was 999999; using 240000.",
+    "limits.bodyBytes was 0; using 1048576."
+  ]
+}

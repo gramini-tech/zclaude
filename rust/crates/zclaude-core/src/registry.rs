@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use crate::js;
 use crate::paths::canonical_config_dir;
 use crate::store::{self, Read};
 
@@ -238,7 +239,7 @@ fn local(entry: &Map<String, Value>) -> Option<Kind> {
         .filter(|id| !id.is_empty())?;
     let window = model
         .get("contextWindow")
-        .and_then(js_number)
+        .and_then(js::number)
         .filter(|n| is_safe_positive_integer(*n));
     let url = entry
         .get("url")
@@ -267,18 +268,6 @@ fn local(entry: &Map<String, Value>) -> Option<Kind> {
         },
         equivalent: pick("equivalent", &CLASS_ORDER, DEFAULT_EQUIVALENT),
     })
-}
-
-/// JavaScript's `Number(value)` for the shapes a JSON file can hold.
-fn js_number(value: &Value) -> Option<f64> {
-    match value {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) if s.trim().is_empty() => Some(0.0),
-        Value::String(s) => s.trim().parse().ok(),
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
-        Value::Null => Some(0.0),
-        _ => None,
-    }
 }
 
 fn is_safe_positive_integer(n: f64) -> bool {
@@ -339,7 +328,7 @@ impl Registry {
         let mut ordered: Vec<&Profile> = self.profiles.iter().collect();
         // A JavaScript object lists integer-like keys first, ascending, then the
         // rest in insertion order; a profile may be named "2".
-        ordered.sort_by_key(|p| array_index(&p.name).map_or((1, 0), |n| (0, n)));
+        ordered.sort_by_key(|p| js::array_index(&p.name).map_or((1, 0), |n| (0, n)));
         let profiles: Map<String, Value> = ordered
             .iter()
             .map(|p| (p.name.clone(), p.to_value()))
@@ -350,12 +339,6 @@ impl Registry {
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
         store::write_json_atomic(path, &self.to_value(), 0o600)
     }
-}
-
-/// A key JavaScript treats as an array index: canonical decimal below 2^32 - 1.
-fn array_index(key: &str) -> Option<u64> {
-    let n: u64 = key.parse().ok()?;
-    (n.to_string() == key && n < u64::from(u32::MAX)).then_some(n)
 }
 
 #[cfg(test)]

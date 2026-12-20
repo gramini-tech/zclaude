@@ -1,0 +1,7 @@
+{
+  "exists": true,
+  "ok": false,
+  "warnings": [
+    "<path> is version 1, not 2, so the built-in defaults are in use. `zclaude router config --init` writes a current one."
+  ]
+}

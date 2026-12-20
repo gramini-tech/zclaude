@@ -1,0 +1,25 @@
+{
+  "_readme": ["mine, never read back"],
+  "version": 2.0,
+  "enabled": true,
+  "anthropic": "balanced",
+  "port": 80,
+  "extra": 1,
+  "targets": {
+    "_note": { "kind": "session" },
+    "glm": { "kind": "zai", "zaiProfile": " chinese ", "model": "" },
+    "pinned": { "kind": "anthropic", "profile": "max", "model": "claude-opus-5" },
+    "any": { "kind": "anthropic" },
+    "broken": { "kind": "teleport" }
+  },
+  "routes": {
+    "haiku": { "to": ["glm", "nowhere", 3] },
+    "sonnet": { "to": ["nowhere"] },
+    "giant": { "to": ["session"] },
+    "_c": {}
+  },
+  "affinity": { "enabled": false, "ttlMs": -5 },
+  "hold": { "ceilingMs": 999999, "pollMs": "1e3" },
+  "limits": { "bodyBytes": null, "upstreamTimeoutMs": 12345.5 },
+  "burst": { "maxAttempts": true, "maxWaitMs": "abc" }
+}

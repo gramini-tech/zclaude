@@ -1,0 +1,7 @@
+{
+  "exists": true,
+  "ok": false,
+  "warnings": [
+    "<path> is not an object, so the built-in defaults are in use."
+  ]
+}
