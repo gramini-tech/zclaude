@@ -11,7 +11,7 @@ import { after, beforeEach, describe, it } from "node:test";
 
 import { agentPath, installDaemon, unitPath } from "../src/router/daemon.js";
 import { putRegistered } from "../src/profiles/registry.js";
-import { cmdSelfUninstall } from "../src/self-commands.js";
+import { cmdSelfUninstall, globalPackageDir } from "../src/self-commands.js";
 import { loadCredential, saveCredential } from "../src/store.js";
 
 const home = await mkdtemp(join(tmpdir(), "zclaude-self-uninstall-"));
@@ -88,5 +88,15 @@ describe("self-uninstall and the router service", () => {
     assert.ok(await stat(env.ZCLAUDE_HOME));
     assert.ok(await stat(service()), "kept settings keep the service too");
     assert.ok(await loadCredential({ env, profile: "glm" }), "a kept profile keeps its login");
+  });
+});
+
+describe("where npm put the global package", () => {
+  it("is <prefix>/lib/node_modules on POSIX and <prefix>\\node_modules on Windows, where bin is the prefix", () => {
+    assert.equal(globalPackageDir("/usr/local/bin", "darwin"), join("/usr/local", "lib", "node_modules", "zclaude"));
+    assert.equal(
+      globalPackageDir("C:/Users/v/AppData/Roaming/npm", "win32"),
+      join("C:/Users/v/AppData/Roaming/npm", "node_modules", "zclaude"),
+    );
   });
 });

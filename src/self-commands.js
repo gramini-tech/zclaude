@@ -226,7 +226,9 @@ export async function cmdSelfUpdate({ options, env }) {
     success(`zclaude ${VERSION} is already the newest version.`);
     info("If you know a newer one was just pushed, `zclaude self update --force` installs it anyway.");
     return EXIT.OK;
-  } else if (latest) info(`Updating zclaude ${VERSION} -> ${latest}${options.force ? " (forced)" : ""}`);
+  } else if (latest && compareVersions(latest, VERSION) <= 0)
+    info(`Reinstalling zclaude from main (forced; GitHub's version lookup still says ${latest})`);
+  else if (latest) info(`Updating zclaude ${VERSION} -> ${latest}${options.force ? " (forced)" : ""}`);
   const kind = detectInstallKind({ env });
   const code = await selfUpdate({ env, kind, npmSpec: await npmSpec(env) });
   if (code === null) {
@@ -274,12 +276,19 @@ async function mentionStaleExtension(env) {
  * installed. Reporting what actually landed beats telling someone to go and
  * check for themselves.
  */
+/** Where `npm install -g` put zclaude, given npm's global bin directory. */
+export function globalPackageDir(binDir, platform = process.platform) {
+  return platform === "win32"
+    ? join(binDir, "node_modules", "zclaude")
+    : join(dirname(binDir), "lib", "node_modules", "zclaude");
+}
+
 async function installedVersion({ env, kind }) {
   const binDir = kind === "npm" ? await npmBinDir(execFile, env) : null;
   const roots = [
     kind === "installer" ? env.ZCLAUDE_INSTALL_DIR || join(zclaudeHome(env), "app") : null,
-    binDir ? join(dirname(binDir), "lib", "node_modules", "zclaude") : null,
-    binDir ? join(binDir, "..", "lib", "node_modules", "zclaude") : null,
+    // npm's global packages: <prefix>/lib/node_modules on POSIX (binDir is <prefix>/bin), <prefix>\node_modules on Windows (binDir is the prefix).
+    binDir ? globalPackageDir(binDir) : null,
   ].filter(Boolean);
   for (const root of roots) {
     try {

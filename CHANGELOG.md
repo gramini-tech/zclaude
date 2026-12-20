@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.14
+
+- After an npm update on Windows, `self update` reads the installed version from `<prefix>\node_modules`
+  (it looked under `lib`, which only POSIX has). A forced update while GitHub's version lookup still
+  lags says it reinstalls from main instead of announcing a downgrade.
+
 ## 0.5.13
 
 - Windows: `zclaude self update` failed with `spawn EINVAL`, since npm is a batch file (`npm.cmd`) and
