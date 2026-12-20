@@ -31,7 +31,6 @@ use crate::launch::profiles::{
 use crate::launch::prompt;
 use crate::launch::route::{Routing, maybe_route};
 use crate::launch::run::{RunOptions, SessionSeed, run_claude};
-use crate::launch::zai_key::{KeyError, load_zai_key};
 use crate::launch::{auto, relay::Wanted};
 
 /// Everything a launch reads about the world it starts in.
@@ -509,23 +508,33 @@ fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl Fn
     let (Some(record), Some(prepared)) = (request.profile.login(), prepared) else {
         return Err(CliError::internal("a Z.ai profile without a directory"));
     };
-    let key = load_zai_key(record, ctx.env).map_err(|error| match error {
-        KeyError::Missing => CliError::new(
-            exit::AUTH,
-            format!("Profile \"{}\" has no Z.ai key stored.", record.name),
-        )
-        .with_hint(format!(
-            "Run `zclaude account login {}` first.",
-            record.name
-        )),
-        KeyError::Unreadable(why) => CliError::new(
-            exit::AUTH,
-            format!(
-                "The Z.ai key for \"{}\" could not be read: {why}",
+    let key = match crate::accounts::store::load_key(
+        ctx.home,
+        &record.name,
+        ctx.env,
+        &crate::model::keychain::SystemKeychain,
+    ) {
+        Ok(Some(key)) => key.api_key,
+        Ok(None) => {
+            return Err(CliError::new(
+                exit::AUTH,
+                format!("Profile \"{}\" has no Z.ai key stored.", record.name),
+            )
+            .with_hint(format!(
+                "Run `zclaude account login {}` first.",
                 record.name
-            ),
-        ),
-    })?;
+            )));
+        }
+        Err(why) => {
+            return Err(CliError::new(
+                exit::AUTH,
+                format!(
+                    "The Z.ai key for \"{}\" could not be read: {why}",
+                    record.name
+                ),
+            ));
+        }
+    };
     let models = layered::resolve_models(&request.models, ctx.env, request.layered);
     let extra = layered::extra_env(request.layered);
     let base = zai_anthropic_base(ctx.env);

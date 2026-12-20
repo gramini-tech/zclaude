@@ -89,9 +89,16 @@ fn file_credential(file: &Path, meta: &(String, String, String)) -> Option<ZaiKe
     })
 }
 
-/// A profile's stored key, or `None`. The Keychain is the only place macOS keeps
-/// it: a file it was never written to is not looked in.
-pub fn load_key(home: &Home, name: &str, env: &Env, kc: &impl Keychain) -> Option<ZaiKey> {
+/// A profile's stored key, `None` when none is stored, an error when the Keychain
+/// cannot be read (an SSH session): that is said as such, never taken for "not
+/// signed in". The Keychain is the only place macOS keeps it: a file it was never
+/// written to is not looked in.
+pub fn load_key(
+    home: &Home,
+    name: &str,
+    env: &Env,
+    kc: &impl Keychain,
+) -> Result<Option<ZaiKey>, String> {
     let registry = crate::accounts::support::registry(home);
     let (account, credentials_file, profile_file) = key_home(home, &registry, name);
     let profile = json(store::read_json(&profile_file)).unwrap_or(Value::Null);
@@ -104,18 +111,19 @@ pub fn load_key(home: &Home, name: &str, env: &Env, kc: &impl Keychain) -> Optio
     };
     let meta = (field("email"), field("userId"), field("keyName"));
     if !keychain::available(env) {
-        return file_credential(&credentials_file, &meta);
+        return Ok(file_credential(&credentials_file, &meta));
     }
     let secret = crate::model::credentials::read_keychain(kc, "zclaude", &account)
-        .ok()
-        .flatten()?;
-    Some(ZaiKey {
-        api_key: secret,
+        .map_err(|e| e.to_string())?
+        .map(|k| k.trim().to_owned())
+        .filter(|k| !k.is_empty());
+    Ok(secret.map(|api_key| ZaiKey {
+        api_key,
         source: "keychain".into(),
         email: meta.0,
         user_id: meta.1,
         key_name: meta.2,
-    })
+    }))
 }
 
 /// Persist a key. Answers `keychain` or `file`.

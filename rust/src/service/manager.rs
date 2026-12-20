@@ -325,20 +325,23 @@ impl Manager<'_> {
     }
 
     /// Stop and start the service if it is running, so it runs the code on disk now.
-    pub fn restart(&self, def: &Def) {
+    /// Whether a running service was restarted.
+    pub fn restart(&self, def: &Def) -> bool {
         match self.platform {
             Platform::Darwin => {
                 let label = self.place.label(def.label);
                 let status = self.print(&label);
-                if status.ok && status.stdout.contains("state = running") {
-                    let _ =
-                        self.launchctl(&["kickstart", "-k", &format!("{}/{label}", self.domain())]);
-                }
+                status.ok
+                    && status.stdout.contains("state = running")
+                    && self
+                        .launchctl(&["kickstart", "-k", &format!("{}/{label}", self.domain())])
+                        .ok
             }
             Platform::Linux => {
-                let _ = self.systemctl(&["try-restart", &self.place.unit(def.unit)]);
+                self.systemctl(&["try-restart", &self.place.unit(def.unit)])
+                    .ok
             }
-            Platform::Other => {}
+            Platform::Other => false,
         }
     }
 

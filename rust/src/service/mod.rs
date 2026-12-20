@@ -22,7 +22,7 @@ mod routing;
 mod schedule;
 mod setup;
 mod setup_cmd;
-mod system;
+pub mod system;
 mod text;
 mod view;
 

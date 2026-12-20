@@ -4,7 +4,6 @@
 
 mod claude;
 mod commands;
-mod daemon;
 mod doctor;
 mod editor;
 mod help;

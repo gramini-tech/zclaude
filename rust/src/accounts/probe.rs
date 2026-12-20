@@ -154,7 +154,9 @@ pub fn probe(
             provider: Provider::Zai,
             ..
         } => {
-            let key = crate::accounts::store::load_key(home, &profile.name, env, keychain);
+            let key = crate::accounts::store::load_key(home, &profile.name, env, keychain)
+                .ok()
+                .flatten();
             let credential = key
                 .as_ref()
                 .map_or(Where::None, |k| match k.source.as_str() {

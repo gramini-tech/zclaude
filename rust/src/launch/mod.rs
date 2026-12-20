@@ -33,7 +33,6 @@ mod table;
 mod table_build;
 #[cfg(test)]
 mod test_support;
-mod zai_key;
 
 pub use envs::{Vars, build_plain_env, build_profile_env, env_of, process_vars};
 pub use pairs::Pairs;

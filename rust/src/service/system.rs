@@ -104,6 +104,34 @@ pub fn ensure_daemon(home: &Home, env: &Env, wait: Duration) -> bool {
     false
 }
 
+/// What became of a request to restart the daemon onto the binary now on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restart {
+    /// No daemon runs: the next start uses the new binary.
+    NotRunning,
+    /// The daemon's service was restarted (launchd kickstart, systemd try-restart).
+    Restarted,
+    /// A daemon runs but not under its service (`zclaude router serve` by hand): restart it there.
+    NotAService,
+}
+
+/// Restart the daemon so it runs the binary now on disk (after `self update`). The
+/// daemon may be the caller: launchd or systemd brings it back either way.
+#[must_use]
+pub fn restart_daemon(home: &Home, env: &Env) -> Restart {
+    if Client::connect(home).is_err() {
+        return Restart::NotRunning;
+    }
+    if Parts::new(home, env)
+        .manager(&SystemRun)
+        .restart(&defs::ROUTER)
+    {
+        Restart::Restarted
+    } else {
+        Restart::NotAService
+    }
+}
+
 /// After an install or update (`self services`): rewrite every service and the
 /// renewal schedule that is on the machine but no longer what this
 /// installation would write. Nothing not already installed is installed.

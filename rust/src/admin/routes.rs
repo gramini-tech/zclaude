@@ -4,7 +4,7 @@ use crate::model::api::{ApiError, Call, Ctx, Reply};
 use serde_json::json;
 
 use crate::admin::update::Outcome;
-use crate::admin::{daemon, doctor, editor, ops};
+use crate::admin::{doctor, editor, ops};
 
 const PATHS: [&str; 4] = ["self", "self/update", "self/doctor", "setup/editor"];
 /// Long enough for the reply to leave before the daemon restarts under it.
@@ -45,10 +45,10 @@ fn update(ctx: &Ctx<'_>, call: &Call) -> Reply {
     let updated = report.outcome == Outcome::Updated;
     if updated {
         (ctx.emit)(json!({ "kind": "self", "version": report.to }));
-        let home = ctx.home.clone();
+        let (home, env) = (ctx.home.clone(), ctx.env.clone());
         std::thread::spawn(move || {
             std::thread::sleep(RESTART_DELAY);
-            let _ = daemon::restart_daemon(&home);
+            let _ = crate::service::system::restart_daemon(&home, &env);
         });
     }
     Ok(json!({

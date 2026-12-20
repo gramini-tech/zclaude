@@ -16,7 +16,8 @@ use crate::model::paths::Home;
 use serde_json::{Value, json};
 
 use crate::admin::update::Outcome as Updated;
-use crate::admin::{daemon, doctor, editor, help, install, layout, logger_view, ops};
+use crate::admin::{doctor, editor, help, install, layout, logger_view, ops};
+use crate::service::system::Restart;
 
 const SELF_SUBCOMMANDS: [&str; 8] = [
     "info",
@@ -290,10 +291,11 @@ fn self_update(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
                 report.to,
                 report.path.display()
             ));
-            match daemon::restart_daemon(home) {
-                daemon::Restart::NotRunning => {}
-                daemon::Restart::Pending => info(
-                    "The daemon still runs the old version; `zclaude router off` then `zclaude router on` restarts it.",
+            match crate::service::system::restart_daemon(home, env) {
+                Restart::NotRunning => {}
+                Restart::Restarted => info("The daemon restarted on the new version."),
+                Restart::NotAService => info(
+                    "The daemon was started by hand and still runs the old version: stop it and run `zclaude router serve` again, or `zclaude setup services`.",
                 ),
             }
             mention_stale_extension(env);
