@@ -4,10 +4,9 @@
 //! load anything; nothing here is ever run against a real `com.zclaude` job
 //! outside an explicit `setup services`.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use crate::service::defs::Def;
 use crate::service::names::Place;
@@ -56,59 +55,23 @@ pub struct SystemRun;
 
 impl Run for SystemRun {
     fn run(&self, program: &str, args: &[&str], input: Option<&str>) -> Ran {
-        let failed = |why: String| Ran {
-            stderr: why,
-            ..Ran::default()
-        };
-        let Ok(mut child) = Command::new(program)
-            .args(args)
-            .stdin(if input.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        else {
-            return failed(format!("{program} could not be started"));
-        };
-        if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        let out = drain(child.stdout.take());
-        let err = drain(child.stderr.take());
-        let started = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() < COMMAND_TIMEOUT => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return failed(format!("{program} timed out"));
-                }
-            }
-        };
-        Ran {
-            ok: status.success(),
-            code: status.code(),
-            stdout: out.join().unwrap_or_default(),
-            stderr: err.join().unwrap_or_default(),
+        match crate::model::proc::run(Command::new(program).args(args), input, COMMAND_TIMEOUT) {
+            Err(_) => Ran {
+                stderr: format!("{program} could not be started"),
+                ..Ran::default()
+            },
+            Ok(ran) if ran.timed_out => Ran {
+                stderr: format!("{program} timed out"),
+                ..Ran::default()
+            },
+            Ok(ran) => Ran {
+                ok: ran.ok,
+                code: ran.code,
+                stdout: ran.stdout,
+                stderr: ran.stderr,
+            },
         }
     }
-}
-
-fn drain(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_string(&mut text);
-        }
-        text
-    })
 }
 
 /// How an install ended.

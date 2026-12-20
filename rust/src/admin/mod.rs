@@ -11,7 +11,6 @@ mod install;
 mod layout;
 mod logger_view;
 mod ops;
-mod proc;
 mod release;
 mod routes;
 mod update;

@@ -15,6 +15,7 @@ pub mod lock;
 pub mod logger;
 pub mod pairs;
 pub mod paths;
+pub mod proc;
 pub mod registry;
 pub mod renew_state;
 pub mod route_table;

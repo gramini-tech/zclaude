@@ -12,18 +12,13 @@
 //! exits 0 when its inner command failed, so its stderr counts; every write is
 //! read back before it is reported done.
 
-use std::io::{Read as _, Write as _};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
-
-use crate::model::credentials::{Ran, ReadError, SECURITY_BIN, Security, read_keychain};
+use crate::model::credentials::{Ran, ReadError, Security, read_keychain};
 use crate::model::env::Env;
 
 /// `security -i` reads stdin with a 4096-byte buffer; leave headroom.
 const STDIN_LINE_LIMIT: usize = 4096 - 64;
 const NOT_FOUND: i32 = 44;
 const SHUT_OUT: i32 = 36;
-const TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeychainError {
@@ -55,54 +50,7 @@ impl Security for SystemKeychain {
 
 impl Keychain for SystemKeychain {
     fn feed(&self, args: &[&str], stdin: Option<&str>) -> Ran {
-        let failed = |stderr: String| Ran {
-            code: -1,
-            stdout: String::new(),
-            stderr,
-        };
-        let Ok(mut child) = Command::new(SECURITY_BIN)
-            .args(args)
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        else {
-            return failed(format!("{SECURITY_BIN} could not be started"));
-        };
-        if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            let _ = pipe.write_all(text.as_bytes());
-        }
-        let started = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() < TIMEOUT => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return failed("security timed out".into());
-                }
-            }
-        };
-        let mut stdout = String::new();
-        let mut stderr = String::new();
-        if let Some(mut out) = child.stdout.take() {
-            let _ = out.read_to_string(&mut stdout);
-        }
-        if let Some(mut err) = child.stderr.take() {
-            let _ = err.read_to_string(&mut stderr);
-        }
-        Ran {
-            code: status.code().unwrap_or(-1),
-            stdout,
-            stderr,
-        }
+        crate::model::credentials::security(args, stdin)
     }
 }
 

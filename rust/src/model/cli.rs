@@ -22,12 +22,6 @@ pub mod exit {
     pub const INTERRUPTED: i32 = 130;
 }
 
-/// zclaude's own commands (profiles/paths.js `OWN_COMMANDS`); a profile cannot take one of these names.
-pub const OWN_COMMANDS: [&str; 16] = [
-    "use", "pin", "account", "usage", "sessions", "router", "sync", "setup", "self", "help",
-    "exec", "api", "off", "on", "mode", "open",
-];
-
 /// Commands that collect their subcommands and names as `args` (cli.js `COMMAND_GROUPS`).
 const COMMAND_GROUPS: [&str; 11] = [
     "account", "router", "sync", "setup", "self", "use", "pin", "help", "api", "mode", "open",
@@ -157,7 +151,10 @@ pub fn parse(argv: &[String]) -> Result<Parsed, CliError> {
             "version".clone_into(&mut parsed.command);
             return Ok(parsed);
         }
-        if command.is_none() && !arg.starts_with('-') && OWN_COMMANDS.contains(&arg.as_str()) {
+        if command.is_none()
+            && !arg.starts_with('-')
+            && crate::model::paths::OWN_COMMANDS.contains(&arg.as_str())
+        {
             command = Some(arg.clone());
             i += 1;
             continue;

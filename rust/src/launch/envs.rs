@@ -52,8 +52,9 @@ const AUTO_COMPACT_WINDOWS: [(&str, u64); 1] = [("glm-5.4", 512_000)];
 /// The running process's environment as a map (variables that are not UTF-8 are left out).
 #[must_use]
 pub fn process_vars() -> Vars {
-    std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+    Env::process()
+        .vars()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect()
 }
 

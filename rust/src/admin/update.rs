@@ -94,8 +94,9 @@ fn make_executable(_path: &Path) -> std::io::Result<()> {
 
 /// `<binary> --version`, which must answer `zclaude <version>` within ten seconds.
 fn smoke_test(binary: &Path) -> Result<String, String> {
-    let ran = crate::admin::proc::run(
+    let ran = crate::model::proc::run(
         Command::new(binary).arg("--version"),
+        None,
         Duration::from_secs(10),
     )
     .map_err(|e| e.to_string())?;

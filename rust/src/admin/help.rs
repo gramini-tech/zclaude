@@ -302,8 +302,8 @@ mod tests {
             OVERVIEW, START, SWITCH, ACCOUNT, USAGE, ROUTER, SYNC, SETUP, SELF,
         ]
         .join("\n");
-        for word in crate::model::cli::OWN_COMMANDS {
-            if !["exec", "api", "help"].contains(&word) {
+        for word in crate::model::paths::OWN_COMMANDS {
+            if !["exec", "api", "help"].contains(word) {
                 assert!(
                     all.contains(&format!("zclaude {word}")),
                     "{word} is not in the help"

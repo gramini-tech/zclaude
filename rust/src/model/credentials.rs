@@ -8,10 +8,9 @@
 //! write or refresh it. That is a type here, not a convention: [`Login::Default`]
 //! exists only on the reading side, and nothing in this crate writes logins.
 
-use std::io::Read as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -83,47 +82,27 @@ pub struct SystemSecurity;
 
 impl Security for SystemSecurity {
     fn run(&self, args: &[&str]) -> Ran {
-        let failed = |stderr: String| Ran {
-            code: -1,
-            stdout: String::new(),
-            stderr,
-        };
-        let Ok(mut child) = Command::new(SECURITY_BIN)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        else {
-            return failed(format!("{SECURITY_BIN} could not be started"));
-        };
-        let started = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() < TIMEOUT => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return failed("security timed out".into());
-                }
-            }
-        };
-        let mut stdout = String::new();
-        let mut stderr = String::new();
-        if let Some(mut out) = child.stdout.take() {
-            let _ = out.read_to_string(&mut stdout);
-        }
-        if let Some(mut err) = child.stderr.take() {
-            let _ = err.read_to_string(&mut stderr);
-        }
-        Ran {
-            code: status.code().unwrap_or(-1),
-            stdout,
-            stderr,
-        }
+        security(args, None)
+    }
+}
+
+/// `/usr/bin/security` with `args` (and `stdin` for `security -i`), under its 5 s limit.
+/// A program that would not start or ran past the limit answers code -1 with the reason.
+#[must_use]
+pub fn security(args: &[&str], stdin: Option<&str>) -> Ran {
+    let failed = |stderr: String| Ran {
+        code: -1,
+        stdout: String::new(),
+        stderr,
+    };
+    match crate::model::proc::run(Command::new(SECURITY_BIN).args(args), stdin, TIMEOUT) {
+        Err(_) => failed(format!("{SECURITY_BIN} could not be started")),
+        Ok(ran) if ran.timed_out => failed("security timed out".into()),
+        Ok(ran) => Ran {
+            code: ran.code.unwrap_or(-1),
+            stdout: ran.stdout,
+            stderr: ran.stderr,
+        },
     }
 }
 

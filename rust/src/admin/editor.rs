@@ -13,7 +13,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use serde_json::{Value, json};
 
-use crate::admin::proc::Ran;
+use crate::model::proc::Ran;
 
 /// `publisher.name` from extension/package.json: what `code` calls it.
 pub const EXTENSION_ID: &str = "gramini-labs.zclaude";
@@ -169,12 +169,11 @@ pub fn find_editors(env: &Env, os: &str) -> Vec<Found> {
 }
 
 fn run(bin: &Path, args: &[&str]) -> Ran {
-    crate::admin::proc::run(Command::new(bin).args(args), Duration::from_secs(120)).unwrap_or_else(
-        |e| Ran {
+    crate::model::proc::run(Command::new(bin).args(args), None, Duration::from_secs(120))
+        .unwrap_or_else(|e| Ran {
             stderr: format!("could not start {}: {e}", bin.display()),
             ..Ran::default()
-        },
-    )
+        })
 }
 
 /// Is it installed there, and at which version?

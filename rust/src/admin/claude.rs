@@ -11,8 +11,12 @@ use crate::model::paths::Home;
 /// The first line of `<claude> --version` (`2.1.273 (Claude Code)`), or `None` when it will not say.
 #[must_use]
 fn version(bin: &std::path::Path) -> Option<String> {
-    let ran =
-        crate::admin::proc::run(Command::new(bin).arg("--version"), Duration::from_secs(5)).ok()?;
+    let ran = crate::model::proc::run(
+        Command::new(bin).arg("--version"),
+        None,
+        Duration::from_secs(5),
+    )
+    .ok()?;
     ran.ok
         .then(|| ran.stdout.lines().next().map(|l| l.trim().to_owned()))
         .flatten()

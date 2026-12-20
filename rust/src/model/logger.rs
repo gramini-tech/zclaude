@@ -535,8 +535,9 @@ fn header_fields(env: &Env, options: &Options, layer: &RunLog) -> Map<String, Va
         "x86_64" => "x64",
         other => other,
     };
-    let mut env_set: Vec<String> = std::env::vars_os()
-        .filter_map(|(k, _)| k.into_string().ok())
+    let mut env_set: Vec<String> = env
+        .vars()
+        .map(|(k, _)| k.to_owned())
         .filter(|k| {
             [
                 "ZCLAUDE_",

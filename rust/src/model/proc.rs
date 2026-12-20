@@ -1,6 +1,9 @@
-//! Running a program with a time limit and its output captured.
+//! Running a program with a time limit and its output captured: the one runner for
+//! every child zclaude starts and waits on (`security`, `launchctl`, `systemctl`,
+//! `claude --version`, editors). Both pipes are drained on their own threads while
+//! the child runs, so a child that writes more than a pipe buffer never blocks.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -8,6 +11,8 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Default)]
 pub struct Ran {
     pub ok: bool,
+    /// The exit code; `None` when the program was killed (by a signal, or for running past its limit).
+    pub code: Option<i32>,
     pub timed_out: bool,
     pub stdout: String,
     pub stderr: String,
@@ -34,23 +39,30 @@ fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<String
     })
 }
 
-/// Run `command` with no stdin; kill it when it outlives `limit`.
-pub fn run(command: &mut Command, limit: Duration) -> std::io::Result<Ran> {
+/// Run `command`, `input` on its stdin (none: no stdin); kill it when it outlives `limit`.
+pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::io::Result<Ran> {
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
+        let _ = pipe.write_all(text.as_bytes());
+    }
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
     let started = Instant::now();
-    let (ok, timed_out) = loop {
+    let (ok, code, timed_out) = loop {
         match child.try_wait()? {
-            Some(status) => break (status.success(), false),
+            Some(status) => break (status.success(), status.code(), false),
             None if started.elapsed() >= limit => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break (false, true);
+                break (false, None, true);
             }
             None => std::thread::sleep(Duration::from_millis(20)),
         }
@@ -60,6 +72,7 @@ pub fn run(command: &mut Command, limit: Duration) -> std::io::Result<Ran> {
     };
     Ok(Ran {
         ok,
+        code,
         timed_out,
         stdout: collect(out),
         stderr: collect(err),
@@ -74,19 +87,46 @@ mod tests {
     fn output_is_captured_and_a_slow_program_is_killed() {
         let ran = run(
             Command::new("sh").args(["-c", "echo out; echo err >&2; exit 3"]),
+            None,
             Duration::from_secs(5),
         )
         .unwrap();
         assert!(!ran.ok && !ran.timed_out);
+        assert_eq!(ran.code, Some(3));
         assert_eq!((ran.stdout.trim(), ran.stderr.trim()), ("out", "err"));
-        let slow = run(Command::new("sleep").arg("5"), Duration::from_millis(100)).unwrap();
-        assert!(slow.timed_out && !slow.ok);
+        let slow = run(
+            Command::new("sleep").arg("5"),
+            None,
+            Duration::from_millis(100),
+        )
+        .unwrap();
+        assert!(slow.timed_out && !slow.ok && slow.code.is_none());
         assert!(
             run(
                 &mut Command::new("/nonexistent/program"),
+                None,
                 Duration::from_secs(1)
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn stdin_is_fed_and_output_past_a_pipe_buffer_does_not_block() {
+        let echoed = run(
+            &mut Command::new("cat"),
+            Some("hello"),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(echoed.stdout, "hello");
+        let big = run(
+            Command::new("sh").args(["-c", "head -c 200000 /dev/zero | tr '\\0' x"]),
+            None,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(big.ok && !big.timed_out);
+        assert_eq!(big.stdout.len(), 200_000);
     }
 }
