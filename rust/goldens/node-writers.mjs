@@ -5,6 +5,19 @@ import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+// A fixed clock, so a rerun writes the same bytes (the registry stamps createdAt).
+const FIXED_NOW = Date.parse("2026-12-20T09:00:00.000Z");
+const RealDate = Date;
+// eslint-disable-next-line unicorn/no-global-object-property-assignment -- the goldens need Node's writers on a fixed clock
+globalThis.Date = class extends RealDate {
+  static now() {
+    return FIXED_NOW;
+  }
+  constructor(...parts) {
+    super(...(parts.length > 0 ? parts : [FIXED_NOW]));
+  }
+};
+
 const out = new URL("../crates/zclaude-core/tests/goldens/", import.meta.url).pathname;
 const home = await mkdtemp(path.join(tmpdir(), "zclaude-goldens-"));
 const environment = { ...process.env, ZCLAUDE_HOME: home };
@@ -64,6 +77,33 @@ try {
     await writeFile(path.join(tables, `${name}.result.json`), `${JSON.stringify(summary, undefined, 2)}\n`);
   }
   console.log(`wrote ${tables}`);
+
+  // usage.json: a reading folded in by observeUsage (a Z.ai record, so no
+  // identity file is read), a reading older than the cached one, and a cache
+  // of another version.
+  const { observeUsage } = await import("../../src/usage/index.js");
+  const usageDirectory = path.join(out, "usage");
+  const usage = path.join(home, "usage.json");
+  const record = { provider: "zai", name: "chinese" };
+  const reading = (fetchedAt) => ({
+    fiveHour: { pct: 42, resetsAt: "2026-12-20T14:00:00.000Z" },
+    weekly: { pct: 15, resetsAt: undefined },
+    status: "allowed",
+    fetchedAt,
+  });
+  const usageCases = [
+    ["observed", path.join(usageDirectory, "seed.json"), 1_797_760_000_000],
+    ["skipped", path.join(usageDirectory, "seed.json"), 1],
+    ["from-v1", undefined, 1_797_760_000_000],
+  ];
+  for (const [name, seed, fetchedAt] of usageCases) {
+    await rm(usage, { force: true });
+    if (seed) await copyFile(seed, usage);
+    else await writeFile(usage, '{"version": 1, "accounts": {"x": {}}}\n');
+    await observeUsage(record, reading(fetchedAt), { env: environment, now: fetchedAt });
+    await copyFile(usage, path.join(usageDirectory, `${name}.out.json`));
+  }
+  console.log(`wrote ${usageDirectory}`);
 } finally {
   await rm(home, { recursive: true, force: true });
 }

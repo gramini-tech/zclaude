@@ -11,3 +11,4 @@ pub mod registry;
 pub mod route_table;
 pub mod router_state;
 pub mod store;
+pub mod usage;

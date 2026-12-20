@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "accounts": {
+    "zai:chinese": {
+      "state": "ok",
+      "fiveHour": {
+        "pct": 42,
+        "resetsAt": "2026-12-20T14:00:00.000Z"
+      },
+      "weekly": {
+        "pct": 15,
+        "resetsAt": null
+      },
+      "scoped": [],
+      "credits": null,
+      "fetchedAt": 1797760000000,
+      "detail": null,
+      "source": "headers"
+    }
+  },
+  "backoffUntil": 0,
+  "buckets": {},
+  "claims": {}
+}

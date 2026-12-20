@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "accounts": {
+    "zai:chinese": {
+      "state": "ok",
+      "extra": "kept where it is",
+      "fiveHour": {
+        "pct": 42,
+        "resetsAt": "2026-12-20T14:00:00.000Z"
+      },
+      "weekly": {
+        "pct": 15,
+        "resetsAt": 1798099982982
+      },
+      "scoped": [
+        {
+          "name": "Fable",
+          "pct": 1,
+          "resetsAt": null,
+          "severity": "normal"
+        }
+      ],
+      "fetchedAt": 1797760000000,
+      "detail": null,
+      "credits": null,
+      "source": "headers"
+    },
+    "a-1/o-1": {
+      "state": "ok",
+      "fiveHour": null,
+      "weekly": null,
+      "scoped": [],
+      "credits": null,
+      "fetchedAt": 0,
+      "detail": null
+    }
+  },
+  "backoffUntil": 0,
+  "buckets": {
+    "anthropic": {
+      "tokens": 7.5,
+      "at": 1797750000000
+    }
+  },
+  "claims": {}
+}
