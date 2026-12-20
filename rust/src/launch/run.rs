@@ -13,7 +13,7 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use crate::model::cli::{CliError, exit};
 use crate::model::paths::Home;
@@ -101,13 +101,22 @@ fn track(home: &Home, seed: &SessionSeed, pid: u32) -> Option<String> {
 }
 
 /// Signal handling for as long as the child runs; dropping it restores the defaults.
+/// It is set up before the child is spawned, so no signal falls between the spawn and
+/// the handlers: one that would have killed zclaude there would leave claude running on
+/// a terminal the shell has taken back.
 struct SignalGuard {
     ids: Vec<signal_hook::SigId>,
     forwarder: Option<(signal_hook::iterator::Handle, std::thread::JoinHandle<()>)>,
+    /// The child's pid once spawned (0 before), for the forwarder.
+    child: Arc<AtomicU32>,
+    /// A signal the forwarder took before there was a child to pass it to (0: none).
+    early: Arc<AtomicI32>,
 }
 
 impl SignalGuard {
-    fn new(pid: u32, forward: bool, exited: &Arc<AtomicBool>) -> Self {
+    fn new(forward: bool, exited: &Arc<AtomicBool>) -> Self {
+        let child = Arc::new(AtomicU32::new(0));
+        let early = Arc::new(AtomicI32::new(0));
         if !forward {
             let ignored = Arc::new(AtomicBool::new(false));
             let ids = [SIGINT, SIGTERM]
@@ -117,30 +126,51 @@ impl SignalGuard {
             return Self {
                 ids,
                 forwarder: None,
+                child,
+                early,
             };
         }
         let Ok(mut signals) = Signals::new([SIGINT, SIGTERM, SIGHUP]) else {
             return Self {
                 ids: Vec::new(),
                 forwarder: None,
+                child,
+                early,
             };
         };
         let handle = signals.handle();
         let exited = Arc::clone(exited);
+        let (to, held) = (Arc::clone(&child), Arc::clone(&early));
         let thread = std::thread::spawn(move || {
             for signal in signals.forever() {
-                let (Ok(number), Ok(pid)) = (Signal::try_from(signal), i32::try_from(pid)) else {
-                    continue;
-                };
-                if !exited.load(Ordering::Relaxed) {
-                    let _ = kill(Pid::from_raw(pid), number);
+                match to.load(Ordering::SeqCst) {
+                    0 => held.store(signal, Ordering::SeqCst),
+                    pid if !exited.load(Ordering::Relaxed) => pass(pid, signal),
+                    _ => {}
                 }
             }
         });
         Self {
             ids: Vec::new(),
             forwarder: Some((handle, thread)),
+            child,
+            early,
         }
+    }
+
+    /// The child is running: the forwarder may reach it, and a signal held for it goes now.
+    fn spawned(&self, pid: u32) {
+        self.child.store(pid, Ordering::SeqCst);
+        match self.early.swap(0, Ordering::SeqCst) {
+            0 => {}
+            signal => pass(pid, signal),
+        }
+    }
+}
+
+fn pass(pid: u32, signal: i32) {
+    if let (Ok(number), Ok(pid)) = (Signal::try_from(signal), i32::try_from(pid)) {
+        let _ = kill(Pid::from_raw(pid), number);
     }
 }
 
@@ -200,10 +230,11 @@ pub fn run_claude(
 ) -> Result<i32, CliError> {
     tracing::info!(bin = %bin.display(), ?args, "spawning claude");
     let relayed = options.relay.is_some();
-    let mut child = spawn(bin, args, env, relayed)?;
     let exited = Arc::new(AtomicBool::new(false));
+    let guard = SignalGuard::new(options.forward_signals, &exited);
+    let mut child = spawn(bin, args, env, relayed)?;
+    guard.spawned(child.id());
     on_spawn();
-    let guard = SignalGuard::new(child.id(), options.forward_signals, &exited);
     if let Some(wanted) = options.relay {
         relay::start(&mut child, wanted, &exited);
     }
@@ -343,6 +374,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(std::fs::read_to_string(out).unwrap().trim(), "yes||a b --c");
+    }
+
+    #[test]
+    fn handlers_set_before_the_spawn_leave_the_child_its_own_signals() {
+        // zclaude's handlers are in place before claude starts; exec resets handlers, so
+        // claude still dies of an interrupt it does not catch (130), in either mode.
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("home"));
+        let bin = script(dir.path(), "kill -INT $$; sleep 1; exit 0");
+        for forward_signals in [false, true] {
+            let options = RunOptions {
+                forward_signals,
+                ..RunOptions::default()
+            };
+            assert_eq!(
+                run_claude(&home, &bin, &[], &Vars::new(), options, || {}).unwrap(),
+                130,
+                "forward_signals: {forward_signals}"
+            );
+        }
     }
 
     #[test]
