@@ -12,9 +12,12 @@ const MENU_KEYS: [&[u8]; 4] = [b"\x1d", b"\x1bz", b"\x1b[122;3u", "Ω".as_bytes(
 #[must_use]
 pub fn find_menu_key(input: &[u8]) -> Option<(usize, usize)> {
     (0..input.len()).find_map(|at| {
-        MENU_KEYS
-            .iter()
-            .find_map(|key| input[at..].starts_with(key).then_some((at, key.len())))
+        MENU_KEYS.iter().find_map(|key| {
+            input
+                .get(at..)
+                .is_some_and(|rest| rest.starts_with(key))
+                .then_some((at, key.len()))
+        })
     })
 }
 

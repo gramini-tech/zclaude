@@ -99,14 +99,17 @@ pub fn run(command: &[String]) -> Result<i32> {
             pixel_height: 0,
         })
         .context("opening a pseudo-terminal")?;
-    let mut builder = CommandBuilder::new(&command[0]);
-    builder.args(&command[1..]);
+    let Some((program, args)) = command.split_first() else {
+        anyhow::bail!("no program to run");
+    };
+    let mut builder = CommandBuilder::new(program);
+    builder.args(args);
     builder.cwd(std::env::current_dir()?);
     builder.env("ZCLAUDE_HOST", "1");
     let mut child = pty
         .slave
         .spawn_command(builder)
-        .with_context(|| format!("starting {}", command[0]))?;
+        .with_context(|| format!("starting {program}"))?;
     drop(pty.slave);
     let mut reader = pty.master.try_clone_reader()?;
     let mut writer = pty.master.take_writer()?;
@@ -117,7 +120,13 @@ pub fn run(command: &[String]) -> Result<i32> {
         thread::spawn(move || {
             let mut buffer = [0u8; 16 * 1024];
             while let Ok(read) = reader.read(&mut buffer) {
-                if read == 0 || tx.send(Event::Output(buffer[..read].to_vec())).is_err() {
+                if read == 0
+                    || tx
+                        .send(Event::Output(
+                            buffer.get(..read).unwrap_or_default().to_vec(),
+                        ))
+                        .is_err()
+                {
                     break;
                 }
             }
@@ -281,11 +290,13 @@ impl Host {
             return self.menu_input(bytes, out);
         }
         if let Some((at, len)) = find_menu_key(bytes) {
-            writer.write_all(&bytes[..at])?;
+            let (before, rest) = bytes.split_at(at.min(bytes.len()));
+            writer.write_all(before)?;
             writer.flush()?;
             self.open_menu(out)?;
-            if at + len < bytes.len() {
-                self.menu_input(&bytes[at + len..], out)?;
+            let after = rest.get(len..).unwrap_or_default();
+            if !after.is_empty() {
+                self.menu_input(after, out)?;
             }
         } else {
             writer.write_all(bytes)?;
@@ -371,7 +382,10 @@ impl Host {
 
     fn menu_input(&mut self, bytes: &[u8], out: &mut impl Write) -> Result<()> {
         for &byte in bytes {
-            if let Some((_, label)) = MENU_ITEMS.iter().find(|(key, _)| key.as_bytes()[0] == byte) {
+            if let Some((_, label)) = MENU_ITEMS
+                .iter()
+                .find(|(key, _)| key.as_bytes().first() == Some(&byte))
+            {
                 self.last_pick = Some(label);
                 return self.close_menu(out);
             }
@@ -409,7 +423,13 @@ fn spawn_input(tx: Sender<Event>) {
         let mut stdin = std::io::stdin().lock();
         let mut buffer = [0u8; 4096];
         while let Ok(read) = stdin.read(&mut buffer) {
-            if read == 0 || tx.send(Event::Input(buffer[..read].to_vec())).is_err() {
+            if read == 0
+                || tx
+                    .send(Event::Input(
+                        buffer.get(..read).unwrap_or_default().to_vec(),
+                    ))
+                    .is_err()
+            {
                 break;
             }
         }

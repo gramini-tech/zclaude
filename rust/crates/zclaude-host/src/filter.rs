@@ -159,8 +159,13 @@ impl Filter {
 
     /// One whole CSI sequence (`ESC [ ... final`): passed on, rewritten, or followed by the region.
     fn finish(&mut self, sequence: &[u8], out: &mut Vec<u8>) -> bool {
-        let body = &sequence[2..sequence.len() - 1];
-        let last = sequence[sequence.len() - 1];
+        let (Some(&last), Some(body)) = (
+            sequence.last(),
+            sequence.get(2..sequence.len().saturating_sub(1)),
+        ) else {
+            out.extend_from_slice(sequence);
+            return false;
+        };
         let private = body.first() == Some(&b'?');
         match (last, private) {
             (b'r', false) if body.iter().all(|c| c.is_ascii_digit() || *c == b';') => {
@@ -169,7 +174,11 @@ impl Filter {
             }
             (b'h' | b'l', true) => {
                 out.extend_from_slice(sequence);
-                let modes: Vec<&[u8]> = body[1..].split(|c| *c == b';').collect();
+                let modes: Vec<&[u8]> = body
+                    .get(1..)
+                    .unwrap_or_default()
+                    .split(|c| *c == b';')
+                    .collect();
                 if modes.contains(&&b"2026"[..]) {
                     self.in_frame = last == b'h';
                 }

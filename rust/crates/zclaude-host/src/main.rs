@@ -15,7 +15,7 @@ use std::process::{Command, ExitCode};
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = match args.iter().position(|arg| arg == "--") {
-        Some(at) => args[at + 1..].to_vec(),
+        Some(at) => args.get(at + 1..).unwrap_or_default().to_vec(),
         None if args.is_empty() => vec!["claude".to_string()],
         None => args,
     };
@@ -24,7 +24,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
-        let status = Command::new(&command[0]).args(&command[1..]).status();
+        let Some((program, rest)) = command.split_first() else {
+            return ExitCode::from(2);
+        };
+        let status = Command::new(program).args(rest).status();
         return status
             .ok()
             .and_then(|status| status.code())
