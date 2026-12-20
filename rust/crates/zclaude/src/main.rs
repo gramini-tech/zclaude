@@ -179,6 +179,11 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             std::time::Duration::from_millis(table.upstream_timeout_ms as u64);
     }
     router.home = Some(home.root().to_owned());
+    // The local page's files, from the installed Node app until the page moves into this binary.
+    let ui = home.root().join("app/src/router/ui");
+    router.control = Arc::new(zclaude_router::control::Control::with_ui(
+        ui.is_dir().then_some(ui),
+    ));
     let machine = Arc::new(Machine::new(
         home.clone(),
         Env::process(),

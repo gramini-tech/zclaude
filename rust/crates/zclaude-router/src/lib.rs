@@ -4,6 +4,7 @@ pub mod affinity;
 pub mod attempt;
 pub mod check;
 pub mod classify;
+pub mod control;
 pub mod headers;
 pub mod helpers;
 pub mod ledger;

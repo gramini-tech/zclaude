@@ -50,6 +50,8 @@ pub struct Router {
     pub routing: std::sync::Mutex<Routing>,
     /// The logins account targets are sent with (read only).
     pub logins: Box<dyn Logins>,
+    /// The control plane: tickets, page sessions, the ring of recent rows.
+    pub control: Arc<crate::control::Control>,
     /// Auto mode's command check for helper replies, run on Claude.
     pub checker: Arc<crate::check::Checker>,
     client: reqwest::Client,
@@ -75,6 +77,7 @@ impl Router {
             home: None,
             routing: std::sync::Mutex::new(Routing::default()),
             logins: Box::new(NoLogins),
+            control: Arc::new(crate::control::Control::default()),
             checker: Arc::new(crate::check::Checker::new(client.clone(), anthropic_base)),
             client,
             started: Instant::now(),
@@ -157,15 +160,25 @@ async fn handle(router: &Router, request: Request<Incoming>) -> Response<Body> {
             "this router answers on 127.0.0.1 only",
         );
     }
+    // The control plane is not counted as served (Node counts the data plane only).
+    if path.starts_with("/__zclaude/") {
+        let state = || state_of(router);
+        let asked = crate::control::Asked {
+            method: request.method(),
+            path: &path,
+            query: request.uri().query(),
+            headers: request.headers(),
+        };
+        let context = crate::control::Context {
+            token: &router.token,
+            port: router.port(),
+            now_ms: now_ms(),
+            state: &state,
+        };
+        return router.control.handle(&asked, &context);
+    }
     router.served.fetch_add(1, Ordering::Relaxed);
     router.last_served_at.store(now_ms(), Ordering::Relaxed);
-    if path.starts_with("/__zclaude/") {
-        return fail(
-            StatusCode::NOT_FOUND,
-            "not_found_error",
-            "no such control endpoint",
-        );
-    }
     // A missing or wrong token is not refused: the request goes on the
     // session's own login only (Node's passthroughOnly). Every request goes
     // that way in this first cut, so admission changes nothing yet.
@@ -303,6 +316,64 @@ impl Selector for Choosing<'_> {
             .penalise(key, for_ms, why, now_ms(), klass, None);
         routing.affinity.release(&self.conversation);
     }
+}
+
+/// `/__zclaude/api/state` (Node's control.js `state`): the router, the table, the
+/// accounts as the snapshot sees them, who sits out, and a summary of recent rows.
+fn state_of(router: &Router) -> serde_json::Value {
+    let routing = router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let table = routing.table.to_value();
+    let accounts: Vec<serde_json::Value> = routing
+        .snapshot
+        .accounts
+        .iter()
+        .map(|a| json!({ "name": a.name, "label": a.name, "state": if a.eligible.is_empty() { "full" } else { "ok" }, "usage": serde_json::Value::Null }))
+        .collect();
+    let sitting_out: Vec<serde_json::Value> = routing
+        .penalties
+        .sitting_out(now_ms())
+        .into_iter()
+        .map(|(name, klass, until, why)| json!({ "name": name, "klass": klass, "until": until, "why": why }))
+        .collect();
+    let recent = router
+        .control
+        .recent
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut by_target = serde_json::Map::new();
+    let mut by_class = serde_json::Map::new();
+    let mut tokens = 0u64;
+    for row in recent.iter() {
+        let target = row["via"]
+            .as_str()
+            .or_else(|| row["target"].as_str())
+            .unwrap_or("(none)")
+            .to_owned();
+        let klass = row["klass"].as_str().unwrap_or("unknown").to_owned();
+        for (map, key) in [(&mut by_target, target), (&mut by_class, klass)] {
+            let count = map
+                .get(&key)
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0)
+                + 1;
+            map.insert(key, count.into());
+        }
+        tokens += row["usage"]["input"].as_u64().unwrap_or(0)
+            + row["usage"]["output"].as_u64().unwrap_or(0);
+    }
+    json!({
+        "router": { "port": router.port(), "mode": table["anthropic"], "enabled": table["enabled"], "pid": std::process::id() },
+        "config": { "path": "router.json", "exists": true, "warnings": [] },
+        "classes": zclaude_core::route_table::ROUTE_CLASSES,
+        "targets": table["targets"],
+        "routes": table["routes"],
+        "accounts": accounts,
+        "sittingOut": sitting_out,
+        "summary": { "requests": recent.len(), "tokens": tokens, "byTarget": by_target, "byClass": by_class },
+    })
 }
 
 /// Who answered, as the ledger and `x-zclaude-target` name it (Node's `whoAnswered`).
@@ -545,6 +616,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
                     .home
                     .clone()
                     .map(|home| (home, row, clock, request.normalized.clone())),
+                control: Arc::clone(&router.control),
             };
             *response.body_mut() =
                 BodyExt::boxed_unsync(StreamBody::new(tapped.map(|chunk| chunk.map(Frame::data))));
@@ -584,6 +656,7 @@ fn elapsed_ms(clock: Instant) -> u64 {
 
 impl Router {
     fn record(&self, row: &Row) {
+        self.control.remember(row.to_value());
         if let Some(home) = &self.home {
             ledger::append(home, row);
         }
@@ -611,6 +684,8 @@ struct Tapped {
     tap: Option<Tap>,
     /// Where the row goes, the row so far, the request's clock and its normalised model.
     ledger: Option<(std::path::PathBuf, Row, Instant, String)>,
+    /// The page's ring of recent rows, which a finished stream's row joins too.
+    control: Arc<crate::control::Control>,
 }
 
 impl Stream for Tapped {
@@ -659,6 +734,7 @@ impl Tapped {
         row.error = seen
             .error
             .map(|(kind, message)| if message.is_empty() { kind } else { message });
+        self.control.remember(row.to_value());
         ledger::append(&home, &row);
     }
 }

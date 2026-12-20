@@ -2190,8 +2190,10 @@ dependencies = [
 name = "zclaude-router"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bytes",
  "futures-util",
+ "getrandom 0.4.4",
  "http",
  "http-body-util",
  "httpdate",

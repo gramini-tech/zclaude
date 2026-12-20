@@ -162,6 +162,21 @@ impl Penalties {
         live(name) || klass.is_some_and(|k| live(&scoped(name, k)))
     }
 
+    /// Who sits out now: (name, class or none, until, why), for the page.
+    #[must_use]
+    pub fn sitting_out(&self, now_ms: u64) -> Vec<(String, Option<String>, u64, String)> {
+        self.held
+            .iter()
+            .filter(|(_, p)| p.until_ms > now_ms)
+            .map(|(key, p)| {
+                let (name, klass) = key.split_once('\0').map_or((key.clone(), None), |(n, k)| {
+                    (n.to_owned(), Some(k.to_owned()))
+                });
+                (name, klass, p.until_ms, p.why.clone())
+            })
+            .collect()
+    }
+
     /// Why a target sits out, for the router's status.
     #[must_use]
     pub fn why(&self, name: &str) -> Option<&str> {
