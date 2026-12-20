@@ -14,7 +14,6 @@ use crate::model::router_state::hostname;
 use crate::model::sessions::{read_sessions, running};
 use crate::model::settings::permission_mode;
 
-use crate::launch::account_check::check_account;
 use crate::launch::claude_bin::require_claude;
 use crate::launch::conflicts::{self, Found};
 use crate::launch::envs::{
@@ -325,7 +324,7 @@ pub fn launch_profile(
     };
     let prepared = match profile.login() {
         Some(record) => {
-            check_account(record)?;
+            settle_account(ctx.home, ctx.vars, &record.name)?;
             let prepared = prepare_launch(
                 record,
                 ctx.vars,
@@ -371,6 +370,40 @@ struct Plan {
 }
 
 /// Tell the user what a launch had to work around.
+/// Make sure a profile runs as the account it is for (the accounts area's
+/// `report_account`, as Node's launcher does): an unbound profile is bound to the
+/// login it holds, a drifted one gets its own login back from its shadow or the
+/// launch is refused, a matching one has its shadow refreshed.
+fn settle_account(home: &Home, vars: &Vars, name: &str) -> Result<(), CliError> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| Path::new("/").to_owned());
+    let (mut registry, _) = crate::model::registry::Registry::read(&home.registry(), &cwd);
+    let Some(profile) = registry.get(name).cloned() else {
+        return Err(CliError::usage(format!(
+            "There is no account called \"{name}\"."
+        )));
+    };
+    let report = crate::accounts::settle::report_account(
+        &mut registry,
+        home,
+        &profile,
+        &crate::launch::envs::env_of(vars),
+        &crate::model::credentials::SystemSecurity,
+        &crate::model::keychain::SystemKeychain,
+        crate::accounts::clock::Now::real(),
+    )?;
+    for (level, text) in &report.lines {
+        if *level == "warn" {
+            cli::warn(text);
+        } else {
+            cli::info(text);
+        }
+    }
+    match report.refused {
+        Some((message, hint)) => Err(CliError::usage(message).with_hint(hint)),
+        None => Ok(()),
+    }
+}
+
 fn report_preparation(prepared: &Prepared, name: &str) {
     if prepared.recreated {
         cli::warn(&format!(

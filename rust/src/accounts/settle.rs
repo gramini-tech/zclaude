@@ -71,9 +71,8 @@ pub fn report_account(
     let (state, bound, found) = account_state(profile, identity.as_ref());
     match state {
         AccountState::Matches => {
-            let snapshot = crate::accounts::binding::snapshot_login(dir, env, security)?;
+            // The login is the profile's own: refresh the shadow it is put back from after a drift.
             let _ = shadow::keep(home, profile, env, security, kc);
-            let _ = snapshot;
         }
         AccountState::Drifted => {
             // A /login inside a session lasts only in that session: the profile's own login comes back here.

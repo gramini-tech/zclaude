@@ -11,7 +11,6 @@ use crate::model::api::{Call, Ctx, Reply};
 use crate::model::cli::{CliError, Outcome, Parsed};
 use crate::model::env::Env;
 
-mod account_check;
 mod auto;
 mod claude_bin;
 mod conflicts;
