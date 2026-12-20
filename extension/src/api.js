@@ -40,7 +40,7 @@ const AGENT = new http.Agent({ keepAlive: false });
  * Why a call failed. `kind` is what a view switches on; `message` and `hint`
  * are for a person (the daemon's own words when it refused).
  * - `notRunning`: no daemon answers. The hint says what starts it.
- * - `noApi`: the daemon answers but has no API (the Node router): update zclaude.
+ * - `noApi`: the daemon answers but has no API (a zclaude older than the Rust one): update it.
  * - `refused`: the daemon refused this call.
  * - `unreachable`: the daemon did not answer in time.
  */
@@ -200,7 +200,7 @@ class Daemon {
 
   /**
    * Whether this daemon has the API at all. `GET self` is the call every
-   * daemon with the API answers; the Node router answers 404 to all of them.
+   * daemon with the API answers; one without it answers 404 to all of them.
    * Asked once per daemon (its pid and start time), so the answer is cached.
    */
   async noApi(daemon) {
@@ -372,4 +372,4 @@ function follow({ onEvent, onDown, onUp }, options = {}) {
   };
 }
 
-module.exports = { ApiError, Daemon, follow, readDaemon, zclaudeHome };
+module.exports = { ApiError, Daemon, follow, zclaudeHome };

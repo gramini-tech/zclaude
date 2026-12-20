@@ -100,9 +100,10 @@ no credential logic of its own: every Keychain read happens in the daemon, which
 tests for that live.
 
 If VS Code was started from the dock on macOS its `PATH` is not your shell's, so the extension also
-looks in `~/.local/bin`, `~/bin`, `~/.zclaude/app`, the npm global bin and Homebrew. When it still
-cannot find zclaude, a command that needs the binary (setting up sync, signing in, updating) says so;
-set `zclaude.path`. Reading the status bar needs no binary, only the daemon.
+looks where the Rust installer puts zclaude: `~/.zclaude/bin` (or `$ZCLAUDE_HOME/bin`), a link in
+`~/.local/bin` or `~/bin`, and Homebrew. When it still cannot find zclaude, a command that needs the
+binary (setting up sync, signing in, updating) says so; set `zclaude.path`. Reading the status bar
+needs no binary, only the daemon.
 
 ## Settings
 

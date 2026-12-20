@@ -123,6 +123,62 @@ describe("the live order as the hover words it", () => {
   });
 });
 
+describe("where the extension finds zclaude", () => {
+  const { findBinary } = require("../extension/src/cli.js");
+  const env = { HOME: "/Users/u", ZCLAUDE_HOME: "/Users/u/.zclaude", PATH: "/usr/bin:/bin" };
+  /** A binary check that records every path asked about and finds the one named. */
+  const looking = (found) => {
+    const tried = [];
+    const access = (path, mode) => {
+      tried.push(path);
+      if (path !== found) throw new Error("not here");
+      return mode;
+    };
+    return { tried, access };
+  };
+
+  it("asks the setting, then PATH, then the managed install, a link in the user's bin, Homebrew; nowhere Node did", () => {
+    const { tried, access } = looking("/opt/homebrew/bin/zclaude");
+    assert.equal(findBinary({ env, platform: "darwin", setting: "", access }), "/opt/homebrew/bin/zclaude");
+    assert.deepEqual(tried, [
+      "/usr/bin/zclaude",
+      "/bin/zclaude",
+      "/Users/u/.zclaude/bin/zclaude",
+      "/Users/u/.local/bin/zclaude",
+      "/Users/u/bin/zclaude",
+      "/opt/homebrew/bin/zclaude",
+    ]);
+    // The search stops at the first one that runs, so `/usr/local/bin` is never asked.
+    assert.equal(
+      findBinary({ env, platform: "darwin", access: looking("/usr/local/bin/zclaude").access }),
+      "/usr/local/bin/zclaude",
+    );
+  });
+
+  it("takes the setting over everything, and finds the managed install wherever ZCLAUDE_HOME is", () => {
+    const first = looking("/set/zclaude");
+    assert.equal(
+      findBinary({ env, platform: "darwin", setting: " /set/zclaude ", access: first.access }),
+      "/set/zclaude",
+    );
+    assert.deepEqual(first.tried, ["/set/zclaude"]);
+    const elsewhere = looking("/elsewhere/zclaude/bin/zclaude");
+    const found = findBinary({
+      env: { ...env, ZCLAUDE_HOME: "/elsewhere/zclaude" },
+      platform: "darwin",
+      access: elsewhere.access,
+    });
+    assert.equal(found, "/elsewhere/zclaude/bin/zclaude");
+    assert.ok(
+      elsewhere.tried.every((path) => !path.includes("app") && !path.includes("node") && !path.includes("npm")),
+    );
+  });
+
+  it("finds nothing when nothing is there", () => {
+    assert.equal(findBinary({ env: { PATH: "" }, platform: "linux", access: looking(null).access }), null);
+  });
+});
+
 describe("the extension activated against a scratch Rust daemon", { skip: skipReason() }, () => {
   const world = { log: [] };
 

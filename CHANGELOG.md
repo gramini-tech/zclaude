@@ -13,6 +13,10 @@
   ([docs/ranking.md](docs/ranking.md)), read from `api/state` and re-read whenever the daemon
   announces a new one. Against a scratch daemon a new order is on screen about 230 ms after the
   announcement.
+- The binary is looked for where the Rust installer and `zclaude self install` put it (`~/.zclaude/bin`),
+  after the setting and `PATH` and before `~/.local/bin`, `~/bin` and Homebrew. The Node locations
+  (`~/.zclaude/app`, `~/.zclaude/node`, the npm global bin) and the PATH the extension added for a Node
+  one are gone.
 - `extension/src` is split into 18 files of at most 375 lines (extension.js was 1064 and items.js
   942), with no change in behaviour. `test/extension-activate.test.js` activates the real extension
   in a hand-written `vscode` against a scratch Rust daemon under `tmp/`.

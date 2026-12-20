@@ -13,7 +13,9 @@
 const { spawn } = require("node:child_process");
 const { accessSync, constants } = require("node:fs");
 const { homedir } = require("node:os");
-const { dirname, join } = require("node:path");
+const { join } = require("node:path");
+
+const { zclaudeHome } = require("./api.js");
 
 function isExecutable(path, access = accessSync) {
   try {
@@ -25,26 +27,28 @@ function isExecutable(path, access = accessSync) {
 }
 
 /**
- * Where zclaude might be. A setting wins; then PATH; then the places the
- * installer and npm put it. VS Code's PATH on macOS is whatever launched it,
- * which for a dock launch is not the shell's, so the fallbacks matter.
+ * Where zclaude might be, in the order the Rust installer leaves it findable
+ * (rust/src/admin/install.rs and layout.rs): the setting; PATH; the managed
+ * install at `<ZCLAUDE_HOME>/bin/zclaude`; a link in `~/.local/bin` or `~/bin`,
+ * which `install_self` makes when one of them is on PATH; Homebrew. VS Code's
+ * PATH on macOS is whatever launched it, which for a dock launch is not the
+ * shell's, so the fallbacks matter.
  */
 function candidatePaths({ env = process.env, platform = process.platform, setting = "" } = {}) {
-  const home = env.HOME || homedir();
-  const exe = platform === "win32" ? "zclaude.cmd" : "zclaude";
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const exe = platform === "win32" ? "zclaude.exe" : "zclaude";
   const fromPath = String(env.PATH || "")
     .split(platform === "win32" ? ";" : ":")
     .filter(Boolean)
     .map((dir) => join(dir, exe));
+  const homebrew = platform === "win32" ? [] : ["/opt/homebrew/bin/zclaude", "/usr/local/bin/zclaude"];
   return [
     setting.trim(),
     ...fromPath,
+    join(zclaudeHome(env), "bin", exe),
     join(home, ".local", "bin", exe),
     join(home, "bin", exe),
-    join(home, ".zclaude", "app", "zclaude"),
-    join(home, ".npm-global", "bin", exe),
-    "/opt/homebrew/bin/zclaude",
-    "/usr/local/bin/zclaude",
+    ...homebrew,
   ].filter(Boolean);
 }
 
@@ -58,45 +62,19 @@ function findBinary(options = {}) {
 }
 
 /**
- * The PATH to run zclaude with.
- *
- * The Rust binary needs nothing from PATH, but a Node one (which this
- * extension still meets while both are installed) is a script starting
- * `#!/usr/bin/env node`, and an editor launched from the dock on macOS has
- * `/usr/bin:/bin:/usr/sbin:/sbin`, which has no node on any machine using
- * Homebrew, nvm, volta or fnm. Every call then fails with "env: node: No such
- * file or directory". The binary's own directory goes first: a tool installed
- * by npm sits beside the node that installed it. Then the usual places.
- */
-function pathFor(binary, env, platform) {
-  if (platform === "win32") return env.PATH;
-  const home = env.HOME || homedir();
-  const extra = [
-    binary ? dirname(binary) : null,
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-    join(home, ".local", "bin"),
-    join(home, ".volta", "bin"),
-    join(home, ".zclaude", "node", "bin"),
-  ].filter(Boolean);
-  const current = String(env.PATH || "")
-    .split(":")
-    .filter(Boolean);
-  return [...new Set([...current, ...extra])].join(":");
-}
-
-/**
  * Start a zclaude command that talks back as it goes (`sync on --editor`,
  * `sync login <machine> --editor`): each line it writes on stdout is one JSON
  * event, handed to `onEvent`; `send` writes a line to its stdin (the recovery
  * passphrase). Resolves with the exit code and stderr when it ends.
  * @param {string} binary
  * @param {string[]} args
- * @param {{onEvent: (event: object) => void, env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, spawnImpl?: typeof spawn}} options
+ *
+ * The Rust binary finds what it runs in the editor's own PATH, as the daemon does.
+ * @param {{onEvent: (event: object) => void, env?: NodeJS.ProcessEnv, spawnImpl?: typeof spawn}} options
  */
-function converse(binary, args, { onEvent, env = process.env, platform = process.platform, spawnImpl = spawn }) {
+function converse(binary, args, { onEvent, env = process.env, spawnImpl = spawn }) {
   const child = spawnImpl(binary, args, {
-    env: { ...env, PATH: pathFor(binary, env, platform) },
+    env: { ...env },
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -133,4 +111,4 @@ function converse(binary, args, { onEvent, env = process.env, platform = process
   };
 }
 
-module.exports = { candidatePaths, converse, findBinary, pathFor };
+module.exports = { converse, findBinary };
