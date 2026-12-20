@@ -1,0 +1,80 @@
+# Performance, and the gates every change passes
+
+zclaude sits in the path of every Claude Code request on a machine, so it has to cost nothing you can notice. This
+page lists what was measured, what produces those numbers, and the checks that keep them.
+
+## Measured
+
+`rust/bench/gate10.py` starts a fake Anthropic API that streams a reply in chunks, starts the release daemon on a
+scratch home pointed at it, and compares requests through the daemon with requests made directly. Measured on an
+Apple-silicon MacBook Pro, 20 Dec 2026:
+
+| Measure                                          | Budget     | Result           |
+| ------------------------------------------------ | ---------- | ---------------- |
+| Added latency to the first byte, median          | 1 ms       | 0.055 ms         |
+| Added latency to the first byte, 99th percentile | 5 ms       | 0.364 ms         |
+| Resident memory, idle                            | 15 MB      | 8.6 MB           |
+| Resident memory, 20 replies streaming at once    | 40 MB      | 11.8 MB          |
+| CPU while idle (20 s window)                     | about zero | 0.00 s           |
+| Start to listening                               | 50 ms      | 8.7 ms           |
+| Release binary                                   | 8 MB       | 6.5 MB, one file |
+
+For comparison, the Node router zclaude replaced held about 155 MB resident.
+
+## What produces those numbers
+
+- **Async Rust end to end.** One tokio runtime, hyper for the server, reqwest on rustls for upstream. A streamed
+  reply is forwarded frame by frame as it arrives; nothing re-buffers it. The tap that reads usage from the stream
+  keeps a few counters and at most the one event that straddles two chunks, never the reply.
+- **Nothing on the request path touches disk or spawns a process.** Each account's access token is held in memory
+  and refilled when its login changes, so a routed turn never reads a file or runs `security`. The account order is
+  a snapshot swapped in whole; a request reads it under a short lock and never waits on a re-rank.
+- **No polling.** The daemon re-ranks only when something changes: a file event (FSEvents on macOS, inotify on
+  Linux), a timer set for the next window reset, a penalty, or a wake from sleep. The full list is in
+  [ranking.md](ranking.md). Idle, it does no work at all.
+- **Clients are told, not asked.** The CLI, the VS Code extension and the web console read one HTTP API.
+  `/__zclaude/api/events` is a server-sent event stream: each open client holds one idle connection and one parked
+  task, the daemon writes an 11-byte keepalive every 15 seconds, and a change costs one small JSON message per
+  client. Nothing re-reads state on a timer.
+- **Quota readings are throttled.** Every response's quota headers are read, but `usage.json` is rewritten only when
+  a window moves by a point or 30 seconds have passed, and the write happens off the request path.
+- **Shared settings cost microseconds.** Profiles share one global settings file and history through links; the
+  check that a profile is in step is a few `stat` calls (about 75 µs at launch). The daemon's watcher folds a change
+  made inside one profile back into the global file and pushes it to the rest within about 150 ms of the last write.
+- **A small binary.** The release profile uses fat link-time optimisation, one codegen unit, stripped symbols and
+  size optimisation for cold dependencies, while the request path (hyper, h2, http, bytes, tokio, rustls,
+  serde_json) stays at full optimisation. That took the binary from 9.5 MB to 6.5 MB without touching the latency
+  figures above.
+
+## The gates
+
+### At every commit
+
+A pre-commit hook judges only the staged paths, in about 30 seconds, and runs no tests:
+
+- rustfmt on staged Rust files, and clippy with warnings as errors on the crate. The crate denies `unsafe` code and
+  warns (as errors) on `unwrap`, `expect`, `panic`, unchecked indexing, stray printing, `dbg!`, `todo!`,
+  `unimplemented!` and reference-counted clones that hide their cost, on top of clippy's pedantic set. Tests may
+  unwrap and index.
+- `scripts/one-test-binary.sh`: the whole application has exactly one test binary (the library's), no doctests and
+  no separate integration-test targets, so a test run links once.
+- eslint and prettier on staged JavaScript; the shell lint on staged shell scripts.
+
+### Before a release
+
+1. **Tests chosen by impact.** A test runs when one of its inputs changed. Every new test is proven to bite: the
+   change it guards is reverted on purpose and the test must fail.
+2. **Compatibility goldens.** Files written by the previous (Node) zclaude, recorded from its own writers, are read
+   and rewritten by the Rust code and compared byte for byte, so a machine can move either way and keep its
+   profiles, settings, sync vault and logs.
+3. **Gate 10**, the performance table above, re-measured when anything on the request path or the build profile
+   changes.
+4. **Gate 11**, a written review of every module: what it does, dead or duplicated code removed, every error path
+   tested, every buffer bounded.
+5. **A shadow run**: the new daemon beside the old one on real logins, comparing every routing decision. Account
+   choice differs from the Node version on purpose (see [ranking.md](ranking.md)); everything else must match.
+6. **A cut-over rehearsal.** `scripts/cutover-rehearse.sh` runs the cut-over and its rollback on a scratch home
+   shaped like a real installation, with `launchctl`, `crontab` and the editor commands replaced by recorders, and
+   checks that the new daemon starts from its own service file and answers its health check, and that the rollback
+   restores the old one. Its first run found two defects that would have broken a real cut-over (a sync job left
+   pointing at deleted code, and a log directory launchd needed that nothing created); both are fixed.
