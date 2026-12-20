@@ -5,6 +5,7 @@ import {
   accountsTable,
   chainEditor,
   cleanChain,
+  contextText,
   modelSource,
   modelsTables,
   requestRow,
@@ -15,6 +16,7 @@ import {
   targetsTable,
   totalsLine,
 } from "../rust/assets/app/pages/router-tables.js";
+import { parseTokens, tokensText } from "../rust/assets/app/format.js";
 import { buttonNamed, fakeDocument, read } from "./console-dom.js";
 
 Object.defineProperty(globalThis, "document", { value: fakeDocument(), configurable: true });
@@ -24,8 +26,24 @@ const MINUTE = 60_000;
 const ZAI = {
   provider: "zai",
   models: [
-    { id: "glm-5", label: "GLM 5", contextWindow: 200_000, maxOutput: 32_768, releasedAt: "2026-11-01", fast: false },
-    { id: "glm-5-air", label: "GLM 5 Air", contextWindow: 128_000, maxOutput: 8192, releasedAt: null, fast: true },
+    {
+      id: "glm-5",
+      label: "GLM 5",
+      contextWindow: 200_000,
+      maxOutput: 32_768,
+      releasedAt: "2026-11-01",
+      fast: false,
+      contextFrom: "published",
+    },
+    {
+      id: "glm-5-air",
+      label: "GLM 5 Air",
+      contextWindow: 128_000,
+      maxOutput: 8192,
+      releasedAt: null,
+      fast: true,
+      contextFrom: "override",
+    },
   ],
   source: "cached",
   fetchedAt: 1,
@@ -122,7 +140,7 @@ test("targets, models and accounts as tables", () => {
   const models = read(modelsTables({ zai: ZAI, anthropic: { ...ZAI, provider: "anthropic", models: [] } }));
   assert.match(
     models,
-    /^zai Model Label Context Max output Released Fast glm-5 GLM 5 200,000 32,768 2026-11-01 glm-5-air GLM 5 Air 128,000 8,192 yes anthropic/u,
+    /^zai Model Label Context window Max output Released Fast glm-5 GLM 5 200K, published by Z\.ai Set 32,768 2026-11-01 glm-5-air GLM 5 Air 128K, set by hand Set Clear 8,192 yes anthropic/u,
   );
   assert.equal(modelSource(null), "");
   assert.equal(modelSource({ unavailable: "x" }), "");
@@ -224,4 +242,57 @@ test("the routes block saves only a changed chain and shows a refusal beside the
     "the draft, not what was saved, is in the slots",
   );
   assert.equal(dirty.byClass("error")[0].textContent, "not changed");
+});
+
+test("a token count as typed, and as written back", () => {
+  assert.equal(parseTokens("1M"), 1_000_000);
+  assert.equal(parseTokens("200k"), 200_000);
+  assert.equal(parseTokens(" 1.5m "), 1_500_000);
+  assert.equal(parseTokens("128000"), 128_000);
+  assert.equal(parseTokens("1,000,000"), 1_000_000);
+  assert.equal(parseTokens("500 K"), 500_000);
+  for (const bad of ["", "soon", "M", "-5K", "0", "1.234567K", null, undefined]) {
+    assert.equal(parseTokens(bad), null, String(bad));
+  }
+  assert.equal(tokensText(1_000_000), "1M");
+  assert.equal(tokensText(1_500_000), "1.5M");
+  assert.equal(tokensText(200_000), "200K");
+  assert.equal(tokensText(131_072), "131.1K");
+  assert.equal(tokensText(999), "999");
+  assert.equal(tokensText(null), "unknown");
+  assert.equal(contextText({ contextWindow: 1_000_000, contextFrom: "provider" }), "1M, from the provider");
+  assert.equal(contextText({ contextWindow: 500_000, contextFrom: "override" }), "500K, set by hand");
+  assert.equal(contextText({ contextWindow: null, contextFrom: null }), "unknown");
+  assert.equal(contextText({ contextWindow: 2000, contextFrom: null }), "2K, source not recorded");
+});
+
+test("the context editor: typed text is kept, Set and Clear reach the handlers with the model's id", () => {
+  const sent = [];
+  const view = { drafts: {}, error: null };
+  const handlers = {
+    set: (id, typed) => {
+      sent.push(["set", id, typed]);
+    },
+    clear: (id) => {
+      sent.push(["clear", id]);
+    },
+  };
+  const models = { zai: ZAI };
+  const draw = () => modelsTables(models, view, handlers);
+  const row = (root) => root.byTag("tr").find((tr) => read(tr).startsWith("glm-5 "));
+  const field = row(draw()).byTag("input")[0];
+  field.value = " 1M ";
+  field.dispatch("input");
+  buttonNamed(row(draw()), "Set").click();
+  assert.deepEqual(sent, [["set", "glm-5", " 1M "]]);
+  assert.equal(row(draw()).byTag("input")[0].value, " 1M ", "what was typed survives a redraw");
+
+  const air = (root) => root.byTag("tr").find((tr) => read(tr).startsWith("glm-5-air"));
+  buttonNamed(air(draw()), "Clear").click();
+  assert.deepEqual(sent.at(-1), ["clear", "glm-5-air"], "Clear is offered for a window set by hand");
+
+  view.error = { id: "glm-5", text: "refused by the daemon" };
+  assert.equal(row(draw()).byClass("refused")[0].textContent, "refused by the daemon");
+  assert.equal(row(draw()).byTag("input")[0].getAttribute("aria-label"), "Context window of glm-5");
+  assert.equal(modelsTables({ unavailable: "down" }, view, handlers).className, "notice error");
 });

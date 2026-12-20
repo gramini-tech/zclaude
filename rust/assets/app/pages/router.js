@@ -4,9 +4,9 @@
 // and the kill switch. The tables are drawn by router-tables.js.
 
 import { button, el, labelled, select, table } from "../dom.js";
-import { clock } from "../format.js";
+import { clock, parseTokens } from "../format.js";
 import { buttonRow, head, notice, pill, section } from "../ui.js";
-import { accountsBlock, modelsBlock, requestsBlock, routesBlock, targetsBlock } from "./router-tables.js";
+import { accountsBlock, modelsBlock, requestsBlock, routesBlock, targetsBlock, TYPE_IT } from "./router-tables.js";
 
 const MODES = [
   [
@@ -104,7 +104,15 @@ export function killSwitch(overview, actions) {
 }
 
 export function createRouterPage(actions) {
-  const view = { mode: "sticky", accepted: false, draft: {}, error: null, refreshing: false };
+  const view = {
+    mode: "sticky",
+    accepted: false,
+    draft: {},
+    error: null,
+    refreshing: false,
+    /** What was typed in a model's context field, by model id. */
+    drafts: {},
+  };
 
   function modeChoice() {
     const choice = select(
@@ -196,6 +204,7 @@ export function createRouterPage(actions) {
     return section("Routes", routesBlock(data.table, view, handlers), warning);
   }
 
+  /** The models with each context window's editor. */
   function models(data) {
     const refresh = async () => {
       view.refreshing = true;
@@ -204,7 +213,31 @@ export function createRouterPage(actions) {
       view.refreshing = false;
       actions.changed();
     };
-    return section("Models", modelsBlock(data.models, view, refresh));
+    /** Type it as here, or say why not; nothing is sent for what is not a count. */
+    const set = async (id, typed) => {
+      const tokens = parseTokens(typed);
+      if (tokens === null) {
+        view.error = { id, text: TYPE_IT };
+        actions.changed();
+        return;
+      }
+      view.error = null;
+      const saved = await actions.setContext(id, tokens);
+      if (saved.ok) {
+        delete view.drafts[id];
+      } else {
+        view.error = { id, text: saved.error ?? "The daemon did not take it." };
+      }
+      actions.changed();
+    };
+    const clear = async (id) => {
+      view.error = null;
+      const cleared = await actions.setContext(id, null);
+      if (!cleared.ok) view.error = { id, text: cleared.error ?? "The daemon did not take it." };
+      actions.changed();
+    };
+    const handlers = { refresh, set, clear };
+    return section("Models", modelsBlock(data.models, view, handlers));
   }
 
   return {

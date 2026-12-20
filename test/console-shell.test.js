@@ -41,7 +41,15 @@ function daemon() {
       },
       "log?n=100": { entries: [] },
       "router/models": {
-        zai: { provider: "zai", models: [{ id: "glm-5", fast: false }], source: "cached", detail: "an hour old" },
+        zai: {
+          provider: "zai",
+          models: [
+            { id: "glm-5", fast: false, contextWindow: 200_000, contextFrom: "published" },
+            { id: "glm-5-air", fast: true, contextWindow: 128_000, contextFrom: "override" },
+          ],
+          source: "cached",
+          detail: "an hour old",
+        },
       },
       profiles: [WORK],
       "profiles/work": { ...WORK, binding: { state: "unbound" } },
@@ -303,7 +311,7 @@ test("the model list is read apart from the page, and refreshed on request", asy
   await settled();
   const text = read(main);
   assert.match(text, /session session whatever was requested alternates alternates whatever was requested/u);
-  assert.match(text, /Models zai .* glm-5 zai: cached \(an hour old\)/u);
+  assert.match(text, /Models zai .* glm-5 200K, published by Z\.ai Set .* zai: cached \(an hour old\)/u);
   assert.match(text, /Accounts No Claude account yet\. Nobody is sitting out\./u);
   assert.match(text, /Recent requests 2 requests, 12 tokens\./u);
   const before = world.reads().filter((path) => path === "/router/models").length;
@@ -311,4 +319,63 @@ test("the model list is read apart from the page, and refreshed on request", asy
   await settled();
   assert.equal(world.reads().filter((path) => path === "/router/models").length, before + 1);
   assert.equal(buttonNamed(main, "Refresh the model list").disabled, false);
+});
+
+test("a model's context window is set by hand, refused with the daemon's words, and cleared", async () => {
+  const world = daemon();
+  world.refuse["PUT router/models/context"] = [
+    400,
+    { error: "contextWindow is a token count, from 1000 to 100000000, or null" },
+  ];
+  const { app, main } = boot(world, { hash: "#router" });
+  await app.start();
+  await settled();
+  const row = main.byTag("tr").find((tr) => read(tr).startsWith("glm-5 "));
+  assert.match(read(row), /^glm-5 200K, published by Z\.ai/u);
+  const field = row.byTag("input")[0];
+  assert.equal(buttonNamed(row, "Clear"), null, "nothing to clear while it is the published value");
+
+  field.value = "1M";
+  field.dispatch("input");
+  buttonNamed(row, "Set").click();
+  await settled();
+  const put = world.writes().find((call) => call.path === "router/models/context");
+  assert.equal(put.method, "PUT");
+  assert.deepEqual(put.body, { id: "glm-5", contextWindow: 1_000_000 });
+  assert.deepEqual(put.headers, { "content-type": "application/json", "x-zclaude-csrf": "csrf-value" });
+  const refused = main.byTag("tr").find((tr) => read(tr).startsWith("glm-5 "));
+  assert.equal(
+    refused.byClass("refused")[0].textContent,
+    "contextWindow is a token count, from 1000 to 100000000, or null",
+  );
+  assert.equal(refused.byTag("input")[0].value, "1M", "what was typed stays for a correction");
+
+  main
+    .byTag("tr")
+    .find((tr) => read(tr).startsWith("glm-5 "))
+    .byTag("input")[0].value = "soon";
+  buttonNamed(
+    main.byTag("tr").find((tr) => read(tr).startsWith("glm-5 ")),
+    "Set",
+  ).click();
+  await settled();
+  assert.equal(
+    world.writes().filter((call) => call.path === "router/models/context").length,
+    1,
+    "what is not a count is not sent",
+  );
+  assert.match(read(main.byClass("refused")[0]), /Write a token count, like 1M, 200K or 128000\./u);
+
+  delete world.refuse["PUT router/models/context"];
+  const air = main.byTag("tr").find((tr) => read(tr).startsWith("glm-5-air"));
+  buttonNamed(air, "Clear").click();
+  await settled();
+  const clear = world.writes().findLast((call) => call.path === "router/models/context");
+  assert.deepEqual(clear.body, { id: "glm-5-air", contextWindow: null });
+  assert.equal(main.byClass("refused").length, 0, "a taken write clears the refusal");
+  assert.equal(
+    world.reads().filter((path) => path === "/router/models").length,
+    2,
+    "the list is read again after a taken write",
+  );
 });

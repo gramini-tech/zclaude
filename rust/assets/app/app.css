@@ -585,3 +585,31 @@ h2 {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+
+.context {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 230px;
+}
+
+.context input {
+  width: 84px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.chain .btn {
+  padding: 4px 9px;
+}
+
+.refused {
+  margin: 0;
+  color: var(--hot);
+  font-size: 12.5px;
+}

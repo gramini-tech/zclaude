@@ -1,8 +1,8 @@
 // The router page's tables: the class routes as they are edited, the targets,
 // the model list, the accounts as the router sees them, and the recent requests.
 
-import { button, el, select, table } from "../dom.js";
-import { clock, count, inText, stamp } from "../format.js";
+import { button, el, input, select, table } from "../dom.js";
+import { clock, count, inText, stamp, tokensText } from "../format.js";
 import { notice, section } from "../ui.js";
 import { classesOf } from "../state.js";
 
@@ -90,29 +90,63 @@ export function modelSource(models) {
     .join("; ");
 }
 
-function modelRows(catalogue) {
+/** How a context window reads: the count and where it came from. */
+export function contextText(model) {
+  if (!model?.contextWindow) return "unknown";
+  const words = { provider: "from the provider", published: "published by Z.ai", override: "set by hand" };
+  return `${tokensText(model.contextWindow)}, ${words[model.contextFrom] ?? "source not recorded"}`;
+}
+
+export const TYPE_IT = "Write a token count, like 1M, 200K or 128000.";
+
+/**
+ * One model's context window with its editor: the value and its source, a
+ * field for a new one, Set, and Clear once it was set by hand. `view.drafts`
+ * keeps what was typed across a redraw; `view.error` is the daemon's refusal.
+ */
+function contextCell(model, view, handlers) {
+  const { id } = model;
+  view.drafts ??= {};
+  const draft = view.drafts[id] ?? "";
+  const field = input(draft, { placeholder: "1M", "aria-label": `Context window of ${id}` });
+  field.addEventListener("input", () => {
+    view.drafts[id] = field.value;
+  });
+  const set = button("Set", () => handlers.set(id, field.value));
+  const byHand = model.contextFrom === "override";
+  const error = view.error?.id === id ? el("p", { class: "refused", role: "status", text: view.error.text }) : null;
+  return el(
+    "div",
+    { class: "context" },
+    el("span", { text: contextText(model) }),
+    el("div", { class: "chain" }, field, set, byHand ? button("Clear", () => handlers.clear(id)) : null),
+    error,
+  );
+}
+
+function modelRows(catalogue, view, handlers) {
   return (catalogue.models ?? []).map((model) => [
     model.id,
     model.label ?? "",
-    count(model.contextWindow),
+    contextCell(model, view, handlers),
     count(model.maxOutput),
     model.releasedAt ?? "",
     model.fast ? "yes" : "",
   ]);
 }
 
-/** One table per provider; why the list is missing when it is. */
-export function modelsTables(models) {
+/** One table per provider with each model's context editor; why the list is missing when it is. */
+export function modelsTables(models, view = {}, handlers = {}) {
   if (!models) return el("p", { class: "empty", text: "Reading the model list..." });
   if (models.unavailable) return notice(`The model list could not be read: ${models.unavailable}`, "error");
   const providers = Object.keys(models);
   if (providers.length === 0) return el("p", { class: "empty", text: "No provider lists a model." });
-  const head = ["Model", "Label", "Context", "Max output", "Released", "Fast"];
+  const head = ["Model", "Label", "Context window", "Max output", "Released", "Fast"];
   return el(
     "div",
     { class: "stack" },
     ...providers.map((provider) =>
-      el("div", {}, el("h3", { text: provider }), table(head, modelRows(models[provider]))),
+      el("div", {}, el("h3", { text: provider }), table(head, modelRows(models[provider], view, handlers))),
     ),
   );
 }
@@ -200,15 +234,19 @@ export function targetsBlock(state, models) {
   return el("div", { class: "stack" }, el("p", { class: "muted", text: note }), targetsTable(state?.targets, models));
 }
 
-export function modelsBlock(models, view, refresh) {
+export function modelsBlock(models, view, handlers) {
   const label = view.refreshing ? "Reading the providers..." : "Refresh the model list";
-  const refresh_ = button(label, refresh);
+  const refresh_ = button(label, handlers.refresh);
   refresh_.disabled = view.refreshing;
   const source = modelSource(models);
   return el(
     "div",
     { class: "stack" },
-    modelsTables(models),
+    modelsTables(models, view, handlers),
+    el("p", {
+      class: "muted",
+      text: "A context window comes from the provider or from what Z.ai publishes. One set by hand stands over both; clearing it goes back.",
+    }),
     source ? el("p", { class: "muted", text: source }) : null,
     el("div", { class: "actions" }, refresh_),
   );

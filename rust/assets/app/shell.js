@@ -40,7 +40,7 @@ function createActions(api, store, confirm, open) {
   /** The reason of the last write the daemon refused, for a page that shows it beside its own form. */
   let refusal = null;
 
-  async function write(run, reads, line) {
+  async function write(run, reads, line, quiet = false) {
     let reply;
     try {
       reply = await run();
@@ -49,7 +49,8 @@ function createActions(api, store, confirm, open) {
     } catch (error) {
       reply = undefined;
       refusal = error.hint ? `${error.message} ${error.hint}` : error.message;
-      store.report(refusal, "error");
+      // A page that shows the refusal beside its own form asks not to repeat it at the top.
+      if (!quiet) store.report(refusal, "error");
     }
     return reply;
   }
@@ -110,7 +111,7 @@ function createActions(api, store, confirm, open) {
       refusal = null;
       const left = { ...draft };
       for (const [klass, to] of Object.entries(draft)) {
-        const reply = await write(() => api.put("/router/routes", { class: klass, to }), []);
+        const reply = await write(() => api.put("/router/routes", { class: klass, to }), [], undefined, true);
         if (!reply) break;
         delete left[klass];
       }
@@ -119,6 +120,13 @@ function createActions(api, store, confirm, open) {
         store.report("Routes saved.");
       }
       return { left, error: refusal };
+    },
+    /** One model's context window by hand (`null` goes back to the published one); the refusal is returned for the row. */
+    setContext: async (id, contextWindow) => {
+      refusal = null;
+      const put = () => api.put("/router/models/context", { id, contextWindow });
+      const reply = await write(put, ["models"], undefined, true);
+      return { ok: Boolean(reply), error: refusal };
     },
     /** The model list again, straight from the providers. */
     refreshModels: () => store.reload(["models"]),

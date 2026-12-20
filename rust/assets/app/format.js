@@ -19,6 +19,35 @@ export function stamp(ms) {
   return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
 }
 
+/**
+ * A token count as a person types it: `1M`, `200K`, `1.5m`, `128000`, `1,000,000`.
+ * The number of tokens, or null when it is not one (decimal units, as Z.ai's
+ * guide counts them: 1M is 1,000,000).
+ */
+export function parseTokens(text) {
+  const clean = String(text ?? "")
+    .trim()
+    .toUpperCase()
+    .replaceAll(/[\s,]/gu, "");
+  const unit = clean.endsWith("M") ? 1_000_000 : clean.endsWith("K") ? 1000 : 1;
+  const number = Number(unit === 1 ? clean : clean.slice(0, -1));
+  if (!Number.isFinite(number) || number <= 0) return null;
+  const tokens = number * unit;
+  return Number.isSafeInteger(tokens) ? tokens : null;
+}
+
+/** A token count as a short label: `1M`, `500K`, `128K`, or the number below a thousand. */
+export function tokensText(tokens) {
+  if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) return "unknown";
+  const short = (value, unit) => {
+    const rounded = Math.round(value * 10) / 10;
+    return `${Number.isSafeInteger(rounded) ? rounded.toFixed(0) : rounded}${unit}`;
+  };
+  if (tokens >= 1_000_000) return short(tokens / 1_000_000, "M");
+  if (tokens >= 1000) return short(tokens / 1000, "K");
+  return String(tokens);
+}
+
 /** A count as a person reads it: 1,234. */
 export function count(value) {
   return typeof value === "number" ? value.toLocaleString() : "";
