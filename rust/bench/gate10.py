@@ -101,8 +101,9 @@ def cpu_seconds(pid: int) -> float:
 def start_daemon(binary: str, home: Path, upstream: int) -> tuple[subprocess.Popen, int, float]:
     env = {
         **os.environ,
+        # Both homes scratch: nothing of this machine's logins, settings or ~/.claude is read.
+        "HOME": str(home),
         "ZCLAUDE_HOME": str(home),
-        "ZCLAUDE_LOG": "warn",
         "ZCLAUDE_UPSTREAM_ANTHROPIC": f"http://127.0.0.1:{upstream}",
     }
     state = home / "router" / "router.json"

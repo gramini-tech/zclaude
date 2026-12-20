@@ -52,6 +52,7 @@ x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
 
 [target."cfg(unix)".dependencies]
 nix = { version = "0.32.0", features = ["fs", "poll", "signal", "term", "user"] }
+notify = "8.2.0"
 
 [dev-dependencies]
 tempfile = { version = "3.27.0" }
@@ -79,6 +80,40 @@ todo = "warn"
 unimplemented = "warn"
 
 [profile.release]
-lto = "thin"
+# Size (gate 10, binary <= 8 MB): fat LTO and opt-level "s" bring 9.5 MB to 6.5 MB; the request path
+# (hyper, h2, tokio, rustls, serde_json, http) stays at full speed below. Measured 20 Dec with rust/bench/gate10.py:
+# added first byte p50 0.055 ms, p99 0.364 ms; start 8.7 ms; RSS 8.6 MB idle, 11.8 MB with 20 streams.
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 strip = true
+
+[profile.release.package."*"]
+opt-level = "s"
+
+[profile.release.package.hyper]
+opt-level = 3
+
+[profile.release.package.hyper-util]
+opt-level = 3
+
+[profile.release.package.h2]
+opt-level = 3
+
+[profile.release.package.http]
+opt-level = 3
+
+[profile.release.package.http-body-util]
+opt-level = 3
+
+[profile.release.package.bytes]
+opt-level = 3
+
+[profile.release.package.tokio]
+opt-level = 3
+
+[profile.release.package.rustls]
+opt-level = 3
+
+[profile.release.package.serde_json]
+opt-level = 3
