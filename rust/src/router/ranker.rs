@@ -149,13 +149,22 @@ async fn keep(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
             machine.refresh_zai_models(&client).await;
         }
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-        router
+        // Serialized under the routing lock every request takes; written outside it, off the runtime.
+        let bindings = router
             .routing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .affinity
-            .save(&home.router_dir().join("affinity.json"));
-        machine.save_pace();
+            .changed();
+        let file = home.router_dir().join("affinity.json");
+        let saver = Arc::clone(&machine);
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(text) = bindings {
+                crate::router::affinity::write(&file, &text);
+            }
+            saver.save_pace();
+        })
+        .await;
         tick += 1;
     }
 }

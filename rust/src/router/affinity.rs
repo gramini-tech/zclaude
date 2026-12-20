@@ -139,10 +139,11 @@ impl Affinity {
         self.held.len()
     }
 
-    /// Write the bindings when they changed (compact JSON, tmp + rename, 0600), as Node's `save`.
-    pub fn save(&mut self, file: &Path) {
+    /// The bindings as the file holds them (Node's compact array), when they changed since the
+    /// last call: taken under the routing lock, written outside it.
+    pub fn changed(&mut self) -> Option<String> {
         if !self.dirty {
-            return;
+            return None;
         }
         self.dirty = false;
         let array: Vec<Value> = self
@@ -150,11 +151,21 @@ impl Affinity {
             .iter()
             .map(|(k, e)| json!([k, { "target": e.target, "at": e.at_ms, "ttlMs": e.ttl_ms, "since": e.since_ms }]))
             .collect();
-        if let Err(error) =
-            crate::model::store::write_text_atomic(file, &Value::Array(array).to_string(), 0o600)
-        {
-            tracing::debug!(%error, "affinity not saved");
+        Some(Value::Array(array).to_string())
+    }
+
+    /// Write the bindings when they changed (tmp + rename, 0600), as Node's `save`.
+    pub fn save(&mut self, file: &Path) {
+        if let Some(text) = self.changed() {
+            write(file, &text);
         }
+    }
+}
+
+/// Write bindings `changed` returned.
+pub fn write(file: &Path, text: &str) {
+    if let Err(error) = crate::model::store::write_text_atomic(file, text, 0o600) {
+        tracing::debug!(%error, "affinity not saved");
     }
 }
 

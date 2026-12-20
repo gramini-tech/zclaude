@@ -44,25 +44,10 @@ pub struct AccountState {
 impl crate::router::control::App for Machine {
     /// The management page's overview: every account with its usage windows and
     /// flags, the permission mode, the kill switch, the daemon's version.
+    /// The page's overview apart from the accounts, which the daemon takes from its live
+    /// snapshot (re-reading every login here would run `security` per profile on each load).
     fn overview(&self) -> Value {
         let off = crate::model::kill_switch::off_record(&self.home);
-        let accounts: Vec<Value> = self
-            .accounts()
-            .into_iter()
-            .map(|a| {
-                serde_json::json!({
-                    "name": a.name,
-                    "signedOut": a.signed_out,
-                    "refreshExpired": a.refresh_expired,
-                    "quarantined": a.quarantined,
-                    "drifted": a.drifted,
-                    "sessions": a.sessions,
-                    "weight": a.weight,
-                    "plan": plan_of(a.weight),
-                    "windows": a.windows,
-                })
-            })
-            .collect();
         let others: Vec<Value> = self
             .registry()
             .profiles
@@ -84,7 +69,6 @@ impl crate::router::control::App for Machine {
             "permissionModes": crate::model::settings::PERMISSION_MODES,
             "off": off.is_some(),
             "offSince": off.map(|o| o.at),
-            "accounts": accounts,
             "profiles": others,
         })
     }
@@ -209,6 +193,8 @@ fn standing(
                 "signedOut": a.signed_out,
                 "refreshExpired": a.refresh_expired,
                 "quarantined": a.quarantined,
+                "drifted": a.drifted,
+                "weight": a.weight,
                 "sessions": a.sessions,
                 "windows": a.windows,
                 "windowsPerWeek": a.windows_per_week,

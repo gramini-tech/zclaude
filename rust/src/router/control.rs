@@ -32,7 +32,8 @@ pub enum Principal {
 /// daemon implements it over its machine layer; the page and the CLI go
 /// through the same core code, so they cannot disagree.
 pub trait App: Send + Sync {
-    /// Accounts with their usage windows, the permission mode, the kill switch.
+    /// The permission mode, the kill switch, the non-Anthropic profiles and the version (the
+    /// daemon adds the accounts from its live snapshot).
     fn overview(&self) -> Value;
 
     /// One call of the API under `/__zclaude/api/`, answered by the area that
@@ -375,8 +376,20 @@ impl Control {
                     .as_ref()
                     .map_or_else(|| json!({}), |app| app.overview());
                 if let Some(fields) = overview.as_object_mut() {
-                    let router = (context.state)().get("router").cloned();
-                    fields.insert("router".to_owned(), router.unwrap_or_default());
+                    let state = (context.state)();
+                    fields.insert(
+                        "router".to_owned(),
+                        state.get("router").cloned().unwrap_or_default(),
+                    );
+                    // The accounts as the ranker last saw them: the one live copy every client reads.
+                    fields.insert(
+                        "accounts".to_owned(),
+                        state
+                            .pointer("/ranking/accounts")
+                            .filter(|a| a.is_array())
+                            .cloned()
+                            .unwrap_or_else(|| json!([])),
+                    );
                 }
                 send(StatusCode::OK, &overview)
             }
