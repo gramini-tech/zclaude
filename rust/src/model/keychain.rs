@@ -362,4 +362,42 @@ mod tests {
             Some(long.as_str())
         );
     }
+
+    /// The one writer: no other source file may hand `security` a write verb, so every
+    /// Keychain change goes through [`OwnItem`], which cannot name the default login's item.
+    #[test]
+    fn no_other_source_writes_the_keychain() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&src, &mut files);
+        let verbs = [
+            "add-generic-password",
+            "delete-generic-password",
+            "add-internet-password",
+        ];
+        let offenders: Vec<String> = files
+            .iter()
+            .filter(|f| !f.ends_with("model/keychain.rs"))
+            .filter(|f| {
+                let text = std::fs::read_to_string(f).unwrap();
+                verbs.iter().any(|v| text.contains(v))
+            })
+            .map(|f| f.display().to_string())
+            .collect();
+        assert!(
+            offenders.is_empty(),
+            "Keychain written outside model/keychain.rs: {offenders:?}"
+        );
+        assert!(files.len() > 100, "the walk found the sources");
+    }
 }
