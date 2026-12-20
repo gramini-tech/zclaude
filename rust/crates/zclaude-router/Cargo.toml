@@ -16,6 +16,7 @@ httpdate = "1.0.4"
 hyper = { version = "1.13.1", features = ["server", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "http2", "json"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11.3"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "macros", "time", "sync", "signal"] }

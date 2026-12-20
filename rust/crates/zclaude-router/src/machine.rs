@@ -41,9 +41,81 @@ pub struct AccountState {
     pub refresh_expired: bool,
     pub quarantined: bool,
     pub drifted: bool,
-    /// (window name, pct, severity critical, resetsAt known): fiveHour, weekly, then scoped ones by name.
-    pub windows: Vec<(String, f64, bool, bool)>,
+    /// fiveHour, weekly, then the scoped ones (a model's own window) by name.
+    pub windows: Vec<AccountWindow>,
     pub sessions: u64,
+}
+
+impl crate::control::App for Machine {
+    /// The management page's overview: every account with its usage windows and
+    /// flags, the permission mode, the kill switch, the daemon's version.
+    fn overview(&self) -> Value {
+        let off = zclaude_core::kill_switch::off_record(&self.home);
+        let accounts: Vec<Value> = self
+            .accounts()
+            .into_iter()
+            .map(|a| {
+                serde_json::json!({
+                    "name": a.name,
+                    "signedOut": a.signed_out,
+                    "refreshExpired": a.refresh_expired,
+                    "quarantined": a.quarantined,
+                    "drifted": a.drifted,
+                    "sessions": a.sessions,
+                    "weight": a.weight,
+                    "plan": plan_of(a.weight),
+                    "windows": a.windows,
+                })
+            })
+            .collect();
+        let others: Vec<Value> = self
+            .registry()
+            .profiles
+            .iter()
+            .filter_map(|p| match &p.kind {
+                Kind::Login {
+                    provider: Provider::Anthropic,
+                    ..
+                } => None,
+                Kind::Login { .. } => Some(serde_json::json!({ "name": p.name, "kind": "zai" })),
+                Kind::Local { url, .. } => {
+                    Some(serde_json::json!({ "name": p.name, "kind": "local", "url": url }))
+                }
+            })
+            .collect();
+        serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "permissionMode": zclaude_core::settings::permission_mode(&self.home),
+            "permissionModes": zclaude_core::settings::PERMISSION_MODES,
+            "off": off.is_some(),
+            "offSince": off.map(|o| o.at),
+            "accounts": accounts,
+            "profiles": others,
+        })
+    }
+}
+
+/// One usage window of an account, as usage.json holds it.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountWindow {
+    pub name: String,
+    pub pct: f64,
+    /// Anthropic marked the window critical (it binds as if at 99%).
+    pub critical: bool,
+    pub resets_at_ms: Option<f64>,
+}
+
+impl AccountWindow {
+    #[must_use]
+    pub fn new(name: &str, pct: f64, critical: bool, resets_at_ms: Option<f64>) -> Self {
+        Self {
+            name: name.to_owned(),
+            pct,
+            critical,
+            resets_at_ms,
+        }
+    }
 }
 
 impl AccountState {
@@ -55,10 +127,10 @@ impl AccountState {
     fn binding(&self, klass: &str) -> f64 {
         self.windows
             .iter()
-            .filter(|(name, ..)| {
-                name == "fiveHour" || name == "weekly" || name.to_lowercase() == klass
+            .filter(|w| {
+                w.name == "fiveHour" || w.name == "weekly" || w.name.to_lowercase() == klass
             })
-            .map(|(_, pct, critical, _)| if *critical { pct.max(99.0) } else { *pct })
+            .map(|w| if w.critical { w.pct.max(99.0) } else { w.pct })
             .fold(0.0, f64::max)
     }
 
@@ -78,16 +150,16 @@ impl AccountState {
     fn window_pct(&self, name: &str) -> f64 {
         self.windows
             .iter()
-            .find(|(n, ..)| n == name)
-            .map_or(0.0, |(_, pct, ..)| *pct)
+            .find(|w| w.name == name)
+            .map_or(0.0, |w| w.pct)
     }
 
     /// Node's `windowClosed`: no five-hour window yet (none, or 0% with no reset).
     fn window_closed(&self) -> bool {
         self.windows
             .iter()
-            .find(|(n, ..)| n == "fiveHour")
-            .is_none_or(|(_, pct, _, reset)| *pct == 0.0 && !reset)
+            .find(|w| w.name == "fiveHour")
+            .is_none_or(|w| w.pct == 0.0 && w.resets_at_ms.is_none())
     }
 
     /// FNV-1a over the account uuid (or name), Node's tiebreak.
@@ -128,6 +200,17 @@ fn weight_of(tier: Option<&str>, subscription: Option<&str>) -> f64 {
             Some("team" | "enterprise") => 1.25,
             _ => 1.0,
         },
+    }
+}
+
+/// The plan a weight stands for, for the page (`weight_of`'s inverse).
+fn plan_of(weight: f64) -> &'static str {
+    match weight {
+        w if (w - 20.0).abs() < f64::EPSILON => "Max 20x",
+        w if (w - 5.0).abs() < f64::EPSILON => "Max 5x",
+        w if (w - 6.25).abs() < f64::EPSILON => "Team Premium",
+        w if (w - 1.25).abs() < f64::EPSILON => "Team",
+        _ => "Pro",
     }
 }
 
@@ -329,11 +412,11 @@ impl Machine {
                         .and_then(|e| e.pointer(&format!("/{which}/severity")))
                         .and_then(Value::as_str)
                         == Some("critical");
-                    windows.push((
-                        which.to_owned(),
+                    windows.push(AccountWindow::new(
+                        which,
                         window.pct,
                         critical,
-                        window.resets_at_ms.is_some(),
+                        window.resets_at_ms,
                     ));
                 }
             }
@@ -349,11 +432,14 @@ impl Machine {
                 ) {
                     let critical =
                         scoped.get("severity").and_then(Value::as_str) == Some("critical");
-                    windows.push((
-                        name.to_owned(),
+                    windows.push(AccountWindow::new(
+                        name,
                         pct,
                         critical,
-                        scoped.get("resetsAt").is_some_and(|r| !r.is_null()),
+                        scoped
+                            .get("resetsAt")
+                            .and_then(Value::as_str)
+                            .and_then(zclaude_core::usage::iso_ms),
                     ));
                 }
             }
@@ -625,8 +711,8 @@ mod tests {
             name: name.into(),
             weight,
             windows: vec![
-                ("fiveHour".into(), five, false, true),
-                ("weekly".into(), weekly, false, true),
+                AccountWindow::new("fiveHour", five, false, Some(1.0)),
+                AccountWindow::new("weekly", weekly, false, Some(1.0)),
             ],
             ..AccountState::default()
         }
@@ -653,7 +739,7 @@ mod tests {
             "20 x 45% beats 1 x 95%; full, signed out and drifted drop out"
         );
         let fable_spent = AccountState {
-            windows: vec![("Fable".into(), 99.0, false, true)],
+            windows: vec![AccountWindow::new("Fable", 99.0, false, Some(1.0))],
             ..account("roomy", 5.0, 0.0, 0.0)
         };
         assert!(
@@ -661,7 +747,7 @@ mod tests {
             "a model's own window binds that class only"
         );
         let critical = AccountState {
-            windows: vec![("weekly".into(), 10.0, true, true)],
+            windows: vec![AccountWindow::new("weekly", 10.0, true, Some(1.0))],
             ..account("c", 5.0, 0.0, 0.0)
         };
         assert!(

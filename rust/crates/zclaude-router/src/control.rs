@@ -28,21 +28,47 @@ pub enum Principal {
     Ui { csrf: String },
 }
 
+/// What the management page reads from, and later asks of, the machine. The
+/// daemon implements it over its machine layer; the page and the CLI go
+/// through the same core code, so they cannot disagree.
+pub trait App: Send + Sync {
+    /// Accounts with their usage windows, the permission mode, the kill switch.
+    fn overview(&self) -> Value;
+}
+
 /// The control plane's own state.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Control {
     tickets: Mutex<HashMap<String, u64>>,
     /// Session id to (expiry, CSRF value).
     sessions: Mutex<HashMap<String, (u64, String)>>,
     /// The ledger rows this router recorded, newest last (Node's in-memory ring).
     pub recent: Mutex<VecDeque<Value>>,
+    /// The machine, for the management page (none in tests of the plane itself).
+    app: Option<std::sync::Arc<dyn App>>,
 }
 
-/// The local page, compiled into the binary: no Node and no files at run time.
-/// Embedded from the repository's one copy (src/router/ui) until the Node
-/// version is retired and the files move into this crate; the favicon is drawn
-/// once by Node's logo code (rust/goldens/node-writers.mjs).
-const PAGE: [(&str, &str, &[u8]); 4] = [
+/// The pages, compiled into the binary: no Node and no files at run time.
+/// `/app` is the management app (this crate's own, in assets/app). `/ui` is
+/// Node's router page, embedded from the repository's one copy (src/router/ui)
+/// until the app's router section replaces it. The favicon is drawn once by
+/// Node's logo code (rust/goldens/node-writers.mjs).
+const PAGE: [(&str, &str, &[u8]); 7] = [
+    (
+        "/app",
+        "text/html; charset=utf-8",
+        include_bytes!("../assets/app/index.html"),
+    ),
+    (
+        "/app/app.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/app/app.js"),
+    ),
+    (
+        "/app/app.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../assets/app/app.css"),
+    ),
     (
         "/ui",
         "text/html; charset=utf-8",
@@ -148,6 +174,15 @@ pub struct Context<'a> {
 }
 
 impl Control {
+    /// A control plane whose page reads `app`.
+    #[must_use]
+    pub fn with_app(app: std::sync::Arc<dyn App>) -> Self {
+        Self {
+            app: Some(app),
+            ..Self::default()
+        }
+    }
+
     /// Record a ledger row in the ring the page reads.
     pub fn remember(&self, row: Value) {
         let mut recent = self
@@ -184,12 +219,12 @@ impl Control {
             asked.method.as_str(),
             asked.path.trim_start_matches("/__zclaude"),
         );
-        if route == ("GET", "/ui")
+        if let ("GET", landing @ ("/ui" | "/app")) = route
             && let Some(ticket) = asked
                 .query
                 .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("ticket=")))
         {
-            return self.open_page(ticket, now);
+            return self.open_page(ticket, now, landing);
         }
         let Some(principal) = self.principal(asked.headers, context.token, now) else {
             return error(
@@ -211,7 +246,7 @@ impl Control {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .insert(ticket.clone(), now + TICKET_MS);
                 let url = format!(
-                    "http://127.0.0.1:{}/__zclaude/ui?ticket={ticket}",
+                    "http://127.0.0.1:{}/__zclaude/app?ticket={ticket}",
                     context.port
                 );
                 send(
@@ -228,6 +263,14 @@ impl Control {
                 reply(StatusCode::OK, kind, Bytes::from_static(bytes))
             }
             ("GET", "/api/state") => send(StatusCode::OK, &(context.state)()),
+            ("GET", "/api/overview") => {
+                let mut overview = self
+                    .app
+                    .as_ref()
+                    .map_or_else(|| json!({}), |app| app.overview());
+                overview["router"] = (context.state)()["router"].take();
+                send(StatusCode::OK, &overview)
+            }
             ("GET", "/api/log") => {
                 let asked_n = asked
                     .query
@@ -252,7 +295,7 @@ impl Control {
     }
 
     /// A ticket from the CLI becomes a page session: 303 to the page with the two cookies.
-    fn open_page(&self, ticket: &str, now: u64) -> Response<Body> {
+    fn open_page(&self, ticket: &str, now: u64, landing: &str) -> Response<Body> {
         let valid = self
             .tickets
             .lock()
@@ -277,7 +320,12 @@ impl Control {
         );
         let age = SESSION_MS / 1000;
         let headers = response.headers_mut();
-        headers.insert("location", HeaderValue::from_static("/__zclaude/ui"));
+        let to = if landing == "/ui" {
+            "/__zclaude/ui"
+        } else {
+            "/__zclaude/app"
+        };
+        headers.insert("location", HeaderValue::from_static(to));
         for cookie in [
             format!(
                 "zclaude_router_ui={id}; Path=/__zclaude/; HttpOnly; SameSite=Strict; Max-Age={age}"
@@ -351,7 +399,7 @@ mod tests {
             minted["url"]
                 .as_str()
                 .unwrap()
-                .starts_with("http://127.0.0.1:34317/__zclaude/ui?ticket=")
+                .starts_with("http://127.0.0.1:34317/__zclaude/app?ticket=")
         );
         let query = format!("ticket={ticket}");
         let opened = control.handle(&ask(&get, "/__zclaude/ui", Some(&query), &none), &context);

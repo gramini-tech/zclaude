@@ -2150,6 +2150,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "reqwest",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -2200,6 +2201,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "reqwest",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

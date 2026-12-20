@@ -94,8 +94,63 @@ fn main() -> Result<()> {
     {
         ["router", "serve", rest @ ..] => serve(rest),
         ["router", "snapshot"] => snapshot(),
-        _ => bail!("usage: zclaude router serve [--port N] | zclaude router snapshot"),
+        ["open"] => open_app(false),
+        ["open", "--print"] => open_app(true),
+        _ => bail!(
+            "usage: zclaude open [--print] | zclaude router serve [--port N] | zclaude router snapshot"
+        ),
     }
+}
+
+/// The management app: ask the running daemon for a one-time link (the router
+/// token proves this is the command line), print it, and open it in the browser
+/// unless `print_only`. The page itself lives in the daemon, never in this process.
+fn open_app(print_only: bool) -> Result<()> {
+    let env = Env::process();
+    let home = Home::from_env(&env)?;
+    let Some(state) = zclaude_core::router_state::RouterState::read(&home)
+        .filter(|s| zclaude_core::router_state::pid_alive(s.pid))
+    else {
+        bail!("the zclaude daemon is not running (start it with `zclaude router on`)");
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let reply: serde_json::Value = runtime.block_on(async {
+        let response = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{}/__zclaude/ticket", state.port))
+            .bearer_auth(&state.token)
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await?;
+        let status = response.status();
+        let body: serde_json::Value = response.json().await?;
+        if !status.is_success() {
+            bail!(
+                "the daemon refused a link: {}",
+                body["error"].as_str().unwrap_or("unknown")
+            );
+        }
+        Ok::<_, anyhow::Error>(body)
+    })?;
+    let Some(url) = reply["url"].as_str() else {
+        bail!("the daemon's reply had no link");
+    };
+    println!("{url}");
+    println!("(one use, valid for 60 seconds)");
+    if !print_only {
+        let opener = if cfg!(target_os = "macos") {
+            vec!["open", url]
+        } else if cfg!(windows) {
+            vec!["cmd", "/C", "start", "", url]
+        } else {
+            vec!["xdg-open", url]
+        };
+        let _ = std::process::Command::new(opener[0])
+            .args(&opener[1..])
+            .status();
+    }
+    Ok(())
 }
 
 /// What the router's machine layer sees, read only: accounts with the classes each can take,
@@ -185,6 +240,9 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         std::env::current_dir().unwrap_or_default(),
     ));
     router.logins = Box::new(Shared(Arc::clone(&machine)));
+    router.control = Arc::new(zclaude_router::control::Control::with_app(
+        Arc::clone(&machine) as Arc<dyn zclaude_router::control::App>,
+    ));
     let state = RouterState {
         pid: std::process::id(),
         port: bound,
