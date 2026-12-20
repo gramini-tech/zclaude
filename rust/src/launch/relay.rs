@@ -151,9 +151,11 @@ fn pump_input(state: &State, stdin: &SharedStdin) {
             }
         });
         let mut guard = stdin.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(pipe) = guard.as_mut()
-            && pipe.write_all(chunk).and_then(|()| pipe.flush()).is_err()
-        {
+        let Some(pipe) = guard.as_mut() else {
+            tracing::warn!("input arrived as the hand-over began; the panel resends it");
+            continue;
+        };
+        if pipe.write_all(chunk).and_then(|()| pipe.flush()).is_err() {
             tracing::debug!("claude's stdin closed");
             break;
         }
@@ -206,15 +208,24 @@ fn monitor(
         if exited.load(Ordering::Relaxed) || state.busy.load(Ordering::Relaxed) || !state.quiet() {
             continue;
         }
-        if !wanted() || state.busy.load(Ordering::Relaxed) {
+        if !wanted() {
             continue;
         }
-        state.handing.store(true, Ordering::Relaxed);
+        {
+            // Under the lock the input pump writes with: it marks a turn busy before it takes
+            // the lock, so a message written before this point is seen here, and one read
+            // after it finds `handing` set and is never half delivered.
+            let mut pipe = stdin.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.busy.load(Ordering::SeqCst) {
+                continue;
+            }
+            state.handing.store(true, Ordering::SeqCst);
+            *pipe = None;
+        }
         tracing::info!(
             pid,
-            "session idle on the wrong account; ending it at the turn boundary"
+            "session idle on the wrong account; ended it at the turn boundary"
         );
-        *stdin.lock().unwrap_or_else(PoisonError::into_inner) = None;
         sleep_unless_exited(GRACE, exited);
         if !exited.load(Ordering::Relaxed)
             && let Ok(pid) = i32::try_from(pid)
