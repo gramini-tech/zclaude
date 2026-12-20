@@ -203,6 +203,48 @@ fn weight_of(tier: Option<&str>, subscription: Option<&str>) -> f64 {
     }
 }
 
+/// An account's usage windows from usage.json: fiveHour, weekly, then the scoped ones.
+fn windows_of(usage: &UsageCache, key: Option<&str>, entry: Option<&Value>) -> Vec<AccountWindow> {
+    let mut windows = Vec::new();
+    for which in ["fiveHour", "weekly"] {
+        if let Some(window) = key.and_then(|k| usage.window(k, which)) {
+            let critical = entry
+                .and_then(|e| e.pointer(&format!("/{which}/severity")))
+                .and_then(Value::as_str)
+                == Some("critical");
+            windows.push(AccountWindow::new(
+                which,
+                window.pct,
+                critical,
+                window.resets_at_ms,
+            ));
+        }
+    }
+    for scoped in entry
+        .and_then(|e| e.get("scoped"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let (Some(name), Some(pct)) = (
+            scoped.get("name").and_then(Value::as_str),
+            scoped.get("pct").and_then(Value::as_f64),
+        ) {
+            let critical = scoped.get("severity").and_then(Value::as_str) == Some("critical");
+            windows.push(AccountWindow::new(
+                name,
+                pct,
+                critical,
+                scoped
+                    .get("resetsAt")
+                    .and_then(Value::as_str)
+                    .and_then(zclaude_core::usage::iso_ms),
+            ));
+        }
+    }
+    windows
+}
+
 /// The plan a weight stands for, for the page (`weight_of`'s inverse).
 fn plan_of(weight: f64) -> &'static str {
     match weight {
@@ -304,6 +346,31 @@ pub struct Machine {
     zai_models: Mutex<Vec<ZaiModel>>,
     /// The last reading written per account key: (when, five-hour %, weekly %).
     observed: Mutex<HashMap<String, (u64, f64, f64)>>,
+    /// Each Anthropic profile's access token and its expiry, refilled whole by
+    /// every `accounts()` pass (the 30 s snapshot), so a routed turn reads
+    /// memory instead of the registry file and a `security` subprocess.
+    tokens: Mutex<HashMap<String, (String, Option<f64>)>>,
+}
+
+/// A token this close to its expiry is read afresh (the renewal may have replaced it).
+const TOKEN_MARGIN_MS: f64 = 60_000.0;
+
+#[allow(clippy::cast_precision_loss)]
+fn now_ms_f64() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_millis() as f64)
+}
+
+/// Run blocking work (a file, a subprocess) from async code without stalling a
+/// runtime worker: `block_in_place` on the daemon's multi-thread runtime.
+fn blocking<T>(work: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(work)
+        }
+        _ => work(),
+    }
 }
 
 /// A reading is written when a window moved by this many points (Node's `OBSERVE_STEP`)...
@@ -320,7 +387,36 @@ impl Machine {
             cwd,
             zai_models: Mutex::new(Vec::new()),
             observed: Mutex::new(HashMap::new()),
+            tokens: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// A profile's access token and expiry, read from its login now (registry, then Keychain or file).
+    fn read_token(&self, profile: &str) -> Result<(String, Option<f64>), String> {
+        let record = self
+            .registry()
+            .profiles
+            .into_iter()
+            .find(|p| p.name == profile)
+            .ok_or_else(|| format!("{profile} is not registered"))?;
+        let Kind::Login {
+            provider: Provider::Anthropic,
+            dir,
+            ..
+        } = record.kind
+        else {
+            return Err(format!("{profile} is not an Anthropic account"));
+        };
+        let text = credentials::read_login(
+            &SystemSecurity,
+            &Login::Profile { canonical_dir: dir },
+            &self.env,
+        )
+        .map_err(|e| format!("{profile}: {e}"))?
+        .ok_or_else(|| format!("{profile} is signed out"))?;
+        let login = credentials::parse_login(&text)
+            .ok_or_else(|| format!("{profile} has no usable login"))?;
+        Ok((login.access_token, login.expires_at_ms))
     }
 
     /// The usage key of the account a profile (or, with `None` or `claude`, the
@@ -381,6 +477,7 @@ impl Machine {
         let usage = UsageCache::read(&self.home.usage());
         let sessions = zclaude_core::sessions::read_sessions(&self.home);
         let mut out = Vec::new();
+        let mut tokens = HashMap::new();
         for profile in self.registry().profiles {
             let Kind::Login {
                 provider: Provider::Anthropic,
@@ -401,48 +498,17 @@ impl Machine {
             .ok()
             .flatten()
             .and_then(|text| credentials::parse_login(&text));
+            if let Some(login) = &login {
+                tokens.insert(
+                    profile.name.clone(),
+                    (login.access_token.clone(), login.expires_at_ms),
+                );
+            }
             let key = account
                 .as_ref()
                 .map(zclaude_core::registry::Binding::account_key);
             let entry = key.as_ref().and_then(|k| usage.accounts.get(k));
-            let mut windows = Vec::new();
-            for which in ["fiveHour", "weekly"] {
-                if let Some(window) = key.as_ref().and_then(|k| usage.window(k, which)) {
-                    let critical = entry
-                        .and_then(|e| e.pointer(&format!("/{which}/severity")))
-                        .and_then(Value::as_str)
-                        == Some("critical");
-                    windows.push(AccountWindow::new(
-                        which,
-                        window.pct,
-                        critical,
-                        window.resets_at_ms,
-                    ));
-                }
-            }
-            for scoped in entry
-                .and_then(|e| e.get("scoped"))
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                if let (Some(name), Some(pct)) = (
-                    scoped.get("name").and_then(Value::as_str),
-                    scoped.get("pct").and_then(Value::as_f64),
-                ) {
-                    let critical =
-                        scoped.get("severity").and_then(Value::as_str) == Some("critical");
-                    windows.push(AccountWindow::new(
-                        name,
-                        pct,
-                        critical,
-                        scoped
-                            .get("resetsAt")
-                            .and_then(Value::as_str)
-                            .and_then(zclaude_core::usage::iso_ms),
-                    ));
-                }
-            }
+            let windows = windows_of(&usage, key.as_deref(), entry);
             let state = key.as_ref().and_then(|k| usage.state(k));
             let drifted = match (account, signed_in_as(dir)) {
                 (Some(bound), Some((uuid, org))) => {
@@ -472,6 +538,11 @@ impl Machine {
                     .count() as u64,
             });
         }
+        // Whole, so a removed or signed-out profile leaves the cache too.
+        *self
+            .tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = tokens;
         out
     }
 
@@ -577,41 +648,39 @@ impl Machine {
 }
 
 impl Logins for Machine {
-    /// A profile's access token from its login; an expired one is refused (the renewal job keeps them fresh).
+    /// A profile's access token: from the cache the snapshot fills, else read
+    /// now (off the runtime's workers). An expired one is refused (the renewal
+    /// job keeps them fresh).
     fn token(&self, profile: &str) -> Result<String, String> {
-        let record = self
-            .registry()
-            .profiles
-            .into_iter()
-            .find(|p| p.name == profile)
-            .ok_or_else(|| format!("{profile} is not registered"))?;
-        let Kind::Login {
-            provider: Provider::Anthropic,
-            dir,
-            ..
-        } = record.kind
-        else {
-            return Err(format!("{profile} is not an Anthropic account"));
-        };
-        let text = credentials::read_login(
-            &SystemSecurity,
-            &Login::Profile { canonical_dir: dir },
-            &self.env,
-        )
-        .map_err(|e| format!("{profile}: {e}"))?
-        .ok_or_else(|| format!("{profile} is signed out"))?;
-        let login = credentials::parse_login(&text)
-            .ok_or_else(|| format!("{profile} has no usable login"))?;
-        #[allow(clippy::cast_precision_loss)]
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_millis() as f64);
-        if login.expires_at_ms.is_some_and(|at| at <= now) {
+        let now = now_ms_f64();
+        let cached = self
+            .tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(profile)
+            .filter(|(_, expires)| expires.is_none_or(|at| at - TOKEN_MARGIN_MS > now))
+            .map(|(token, _)| token.clone());
+        if let Some(token) = cached {
+            return Ok(token);
+        }
+        let (token, expires) = blocking(|| self.read_token(profile))?;
+        if expires.is_some_and(|at| at <= now) {
             return Err(format!(
                 "{profile}'s token has expired; its renewal will refresh it"
             ));
         }
-        Ok(login.access_token)
+        self.tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(profile.to_owned(), (token.clone(), expires));
+        Ok(token)
+    }
+
+    fn forget(&self, profile: &str) {
+        self.tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(profile);
     }
 
     /// Node's `loadCredential` for Z.ai: the Keychain item `zclaude` / `zai:<directory name>` on macOS, else the file.

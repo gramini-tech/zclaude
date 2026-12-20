@@ -46,6 +46,10 @@ pub trait Logins: Send + Sync {
         "https://api.z.ai/api/anthropic".into()
     }
 
+    /// The login a profile's token came from was refused (a 401): read it
+    /// afresh next time rather than from what was cached.
+    fn forget(&self, _profile: &str) {}
+
     /// File the quota a reply reported under the account that answered (a
     /// profile, or `None` for the default login). Never blocks the request.
     fn observe(&self, _owner: Option<&str>, _headers: &HeaderMap) {}
@@ -297,6 +301,11 @@ impl Attempts<'_> {
         };
         self.logins.observe(owner, upstream.headers());
         let status = upstream.status();
+        if status == http::StatusCode::UNAUTHORIZED
+            && let Resolved::Anthropic { profile, .. } = target
+        {
+            self.logins.forget(profile);
+        }
         let upstream = read_if_json(upstream).await;
         let text = match &upstream {
             Upstream::Whole { body, .. } => String::from_utf8_lossy(body).into_owned(),
