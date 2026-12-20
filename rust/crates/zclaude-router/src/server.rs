@@ -23,10 +23,14 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::json;
 use tokio::net::TcpListener;
 
+use crate::attempt::{Answer, Attempts, Logins, Selector, Upstream};
 use crate::classify::Request as Classified;
-use crate::headers::{self, Answered, Credential};
+use crate::headers::{self, Answered};
 use crate::ledger::{self, Row, Usage};
+use crate::retry::Burst;
+use crate::select::{Ask, Penalties, Picker, Resolved, Snapshot};
 use crate::sse::Tap;
+use zclaude_core::route_table::RouteTable;
 
 pub const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
 const DEFAULT_BODY_CAP: usize = 67_108_864;
@@ -42,6 +46,10 @@ pub struct Router {
     pub upstream_timeout: Duration,
     /// zclaude's home, for the ledger; `None` keeps no ledger (tests that do not look at it).
     pub home: Option<std::path::PathBuf>,
+    /// The route table, what the selector knows of the machine, and who sits out.
+    pub routing: std::sync::Mutex<Routing>,
+    /// The logins account targets are sent with (read only).
+    pub logins: Box<dyn Logins>,
     client: reqwest::Client,
     started: Instant,
     port: AtomicU64,
@@ -63,6 +71,8 @@ impl Router {
             anthropic_base: anthropic_base.trim_end_matches('/').to_owned(),
             upstream_timeout: Duration::from_secs(600),
             home: None,
+            routing: std::sync::Mutex::new(Routing::default()),
+            logins: Box::new(NoLogins),
             client,
             started: Instant::now(),
             port: AtomicU64::new(0),
@@ -218,6 +228,92 @@ fn admitted(router: &Router, headers: &http::HeaderMap) -> bool {
             == 0
 }
 
+/// The selector's state: the table, the machine as last seen, the penalties.
+#[derive(Default)]
+pub struct Routing {
+    pub table: RouteTable,
+    pub snapshot: Snapshot,
+    pub penalties: Penalties,
+}
+
+/// No logins: account targets are skipped (a router run without a home).
+struct NoLogins;
+
+impl Logins for NoLogins {
+    fn token(&self, profile: &str) -> Result<String, String> {
+        Err(format!(
+            "{profile}: no logins are configured for this router"
+        ))
+    }
+}
+
+/// The selector for one request: the whole table when admitted, the session's
+/// own login only when not (Node's passthroughOnly), and always for a command check.
+struct Choosing<'a> {
+    routing: &'a std::sync::Mutex<Routing>,
+    own_login_only: bool,
+}
+
+impl Selector for Choosing<'_> {
+    fn choose(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
+        let mut routing = self
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.own_login_only {
+            let session = Resolved::Session {
+                name: "session".into(),
+            };
+            return if excluded.iter().any(|e| e == "session") {
+                Vec::new()
+            } else {
+                vec![session]
+            };
+        }
+        let Routing {
+            table,
+            snapshot,
+            penalties,
+        } = &mut *routing;
+        let mut picker = Picker {
+            table,
+            snapshot,
+            penalties,
+            now_ms: now_ms(),
+        };
+        picker.choose(ask, excluded, None)
+    }
+
+    fn penalise(&mut self, key: &str, for_ms: Option<u64>, why: &str, klass: Option<&str>) {
+        let mut routing = self
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        routing
+            .penalties
+            .penalise(key, for_ms, why, now_ms(), klass, None);
+    }
+}
+
+/// Who answered, as the ledger and `x-zclaude-target` name it (Node's `whoAnswered`).
+fn via_of(target: &Resolved) -> String {
+    match target {
+        Resolved::Session { .. } => "own login".into(),
+        Resolved::Anthropic { profile, .. } => profile.clone(),
+        Resolved::Zai { profile, .. } => profile.clone().unwrap_or_else(|| "zai".into()),
+        Resolved::Endpoint { name, .. } => name.clone(),
+    }
+}
+
+fn table_name(target: &Resolved) -> &str {
+    match target {
+        Resolved::Session { name }
+        | Resolved::Anthropic { name, .. }
+        | Resolved::Zai { name, .. }
+        | Resolved::Endpoint { name, .. } => name,
+    }
+}
+
 async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
     let started_at = now_ms();
     let clock = Instant::now();
@@ -234,28 +330,49 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
     // A body that is not JSON is forwarded as it came and classified as nothing.
     let parsed: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
     let request = Classified::read(parsed.as_ref(), &parts.headers);
-    let outgoing = headers::upstream(
-        &parts.headers,
-        Credential::Session,
-        &request.betas,
-        body.len(),
-    );
-    // The query string goes on too (Node drops it, port spec 9.1; Claude Code sends `?beta=true`).
-    let path_and_query = parts.uri.path_and_query().map_or("/", |pq| pq.as_str());
-    let url = format!("{}{path_and_query}", router.anthropic_base);
-    let sent = router
-        .client
-        .request(parts.method.clone(), &url)
-        .headers(outgoing)
-        .body(body)
-        .timeout(router.upstream_timeout)
-        .send()
-        .await;
-    let upstream = match sent {
-        Ok(upstream) => upstream,
-        Err(error) => {
-            tracing::warn!(%error, "upstream unreachable");
-            let why = format!("own login: {error}");
+    let ask = Ask {
+        klass: request.klass,
+        session_profile: request.session_profile.as_deref(),
+        needs_tools: request.needs_tools,
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        prompt_tokens: (body.len() as f64 / 3.7).ceil() as u64,
+        max_tokens: request.max_tokens,
+    };
+    let mut selector = Choosing {
+        routing: &router.routing,
+        own_login_only: !admitted(router, &parts.headers) || request.command_check,
+    };
+    let burst = burst_of(router);
+    let attempts = Attempts {
+        client: &router.client,
+        anthropic_base: &router.anthropic_base,
+        timeout: router.upstream_timeout,
+        logins: router.logins.as_ref(),
+        burst,
+        method: parts.method.clone(),
+        // The query string goes on too (Node drops it, port spec 9.1; Claude Code sends `?beta=true`).
+        path_and_query: parts.uri.path_and_query().map_or("/", |pq| pq.as_str()),
+        incoming: &parts.headers,
+        body: &body,
+        parsed: parsed.as_ref(),
+        request: &request,
+    };
+    let (upstream, target, attempt) = match attempts.run(&mut selector, &ask).await {
+        Answer::Commit {
+            upstream,
+            target,
+            attempt,
+        } => (*upstream, target, attempt),
+        Answer::Exhausted { refusals } => {
+            let why = if refusals.is_empty() {
+                "no target in this class's chain could be reached".to_owned()
+            } else {
+                refusals.join("; ")
+            };
             let message = format!(
                 "every target for {} refused this request ({why})",
                 request.klass
@@ -273,62 +390,99 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
             return fail(StatusCode::SERVICE_UNAVAILABLE, "api_error", &message);
         }
     };
+    commit(
+        router, upstream, &target, attempt, &request, started_at, clock,
+    )
+}
+
+/// The router's burst settings, from the table.
+fn burst_of(router: &Router) -> Burst {
+    let routing = router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Burst {
+        max_attempts: routing.table.burst_max_attempts as u64,
+        max_wait_ms: routing.table.burst_max_wait_ms,
+        quota_threshold_ms: routing.table.burst_quota_threshold_ms,
+    }
+}
+
+/// The one place a response is committed (Node's `commit`): headers, then the body, whole or streamed.
+fn commit(
+    router: &Router,
+    upstream: Upstream,
+    target: &Resolved,
+    attempt: usize,
+    request: &Classified,
+    started_at: u64,
+    clock: Instant,
+) -> Response<Body> {
     let status = upstream.status();
+    let via = via_of(target);
+    let name = table_name(target).to_owned();
+    let shown = if via == name {
+        name.clone()
+    } else {
+        format!("{name}/{via}")
+    };
     let answered = Answered {
-        target: "session/own login".into(),
+        target: shown,
         klass: request.klass,
         model: &request.normalized,
-        attempt: 1,
+        attempt,
     };
     let mut response = Response::new(Empty.boxed_unsync());
     *response.status_mut() = status;
     *response.headers_mut() = headers::downstream(upstream.headers(), &answered);
-    // The ledger row as far as it is known before the body: a session turn on its own login.
     let row = Row {
         at: started_at,
         klass: request.klass.into(),
-        target: Some("session".into()),
-        via: Some("own login".into()),
-        kind: Some("session".into()),
+        target: Some(name),
+        via: Some(via),
+        kind: Some(target.kind().into()),
         session: request.session_profile.clone(),
-        account: request.session_profile.clone(),
-        attempts: 1,
+        account: match target {
+            Resolved::Session { .. } => request.session_profile.clone(),
+            Resolved::Anthropic { profile, .. } => Some(profile.clone()),
+            _ => None,
+        },
+        attempts: attempt as u64,
         status: status.as_u16(),
         command_check: request.command_check,
         ..Row::default()
     };
-    let json = upstream
-        .headers()
-        .get(http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.contains("json"));
-    if json {
-        return commit_whole(router, upstream, row, clock, &request.normalized, response).await;
+    match upstream {
+        Upstream::Whole { body, .. } => {
+            commit_whole(router, &body, row, clock, &request.normalized, response)
+        }
+        Upstream::Stream(upstream) => {
+            let tapped = Tapped {
+                inner: Box::pin(upstream.bytes_stream()),
+                tap: Some(Tap::new()),
+                ledger: router
+                    .home
+                    .clone()
+                    .map(|home| (home, row, clock, request.normalized.clone())),
+            };
+            *response.body_mut() =
+                BodyExt::boxed_unsync(StreamBody::new(tapped.map(|chunk| chunk.map(Frame::data))));
+            response
+        }
     }
-    let tapped = Tapped {
-        inner: Box::pin(upstream.bytes_stream()),
-        tap: Some(Tap::new()),
-        ledger: router
-            .home
-            .clone()
-            .map(|home| (home, row, clock, request.normalized.clone())),
-    };
-    *response.body_mut() =
-        BodyExt::boxed_unsync(StreamBody::new(tapped.map(|chunk| chunk.map(Frame::data))));
-    response
 }
 
-/// A JSON reply is small and whole (Node's `commitWhole`): read it, record it, send it.
-async fn commit_whole(
+/// A JSON reply is small and whole (Node's `commitWhole`): record it, send it.
+fn commit_whole(
     router: &Router,
-    upstream: reqwest::Response,
+    text: &Bytes,
     mut row: Row,
     clock: Instant,
     normalized: &str,
     mut response: Response<Body>,
 ) -> Response<Body> {
-    let text = upstream.bytes().await.unwrap_or_default();
-    let read = crate::sse::whole_usage(&text);
+    let read = crate::sse::whole_usage(text);
     row.ms = elapsed_ms(clock);
     row.model = read
         .as_ref()
@@ -337,10 +491,10 @@ async fn commit_whole(
     row.usage = read.as_ref().map(|r| r.usage.clone());
     row.dropped = read.as_ref().map_or(0, |r| r.dropped);
     if row.status >= 400 {
-        row.error = ledger::error_summary(&String::from_utf8_lossy(&text));
+        row.error = ledger::error_summary(&String::from_utf8_lossy(text));
     }
     router.record(&row);
-    *response.body_mut() = full(text);
+    *response.body_mut() = full(text.clone());
     response
 }
 
