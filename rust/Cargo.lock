@@ -2165,8 +2165,23 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zclaude-accounts",
  "zclaude-core",
+ "zclaude-launch",
+ "zclaude-ops",
  "zclaude-router",
+ "zclaude-service",
+ "zclaude-sync",
+]
+
+[[package]]
+name = "zclaude-accounts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "zclaude-core",
 ]
 
 [[package]]
@@ -2199,6 +2214,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "zclaude-launch"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "zclaude-core",
+]
+
+[[package]]
+name = "zclaude-ops"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "zclaude-core",
+]
+
+[[package]]
 name = "zclaude-router"
 version = "0.1.0"
 dependencies = [
@@ -2219,6 +2254,26 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "zclaude-core",
+]
+
+[[package]]
+name = "zclaude-service"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "zclaude-core",
+]
+
+[[package]]
+name = "zclaude-sync"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tracing",
  "zclaude-core",
 ]
 

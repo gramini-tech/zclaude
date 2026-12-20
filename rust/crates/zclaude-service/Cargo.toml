@@ -1,0 +1,17 @@
+[package]
+name = "zclaude-service"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+tracing = "0.1.45"
+zclaude-core = { version = "0.1.0", path = "../zclaude-core" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

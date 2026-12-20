@@ -34,7 +34,21 @@ pub enum Principal {
 pub trait App: Send + Sync {
     /// Accounts with their usage windows, the permission mode, the kill switch.
     fn overview(&self) -> Value;
+
+    /// One call of the API under `/__zclaude/api/`, answered by the area that
+    /// owns its path (`None`: no area does). Runs off the async runtime.
+    fn call(
+        &self,
+        call: &zclaude_core::api::Call,
+        emit: &(dyn Fn(Value) + Send + Sync),
+    ) -> Option<zclaude_core::api::Reply> {
+        let _ = (call, emit);
+        None
+    }
 }
+
+/// The read endpoints the control plane answers itself; every other `api/` path goes to the [`App`].
+pub const OWN_API: [&str; 3] = ["/api/state", "/api/overview", "/api/log"];
 
 /// The control plane's own state.
 #[derive(Default)]
@@ -46,6 +60,30 @@ pub struct Control {
     pub recent: Mutex<VecDeque<Value>>,
     /// The machine, for the management page (none in tests of the plane itself).
     app: Option<std::sync::Arc<dyn App>>,
+    /// Changes announced to `api/events` followers (the console, the extension, a CLI waiting on a flow).
+    pub events: Events,
+}
+
+/// The change feed behind `api/events`: every write's announcement, fanned out
+/// to whoever follows. A follower too slow to keep up skips to the newest.
+pub struct Events(tokio::sync::broadcast::Sender<Value>);
+
+impl Default for Events {
+    fn default() -> Self {
+        Self(tokio::sync::broadcast::channel(256).0)
+    }
+}
+
+impl Events {
+    /// Announce a change; nobody following is not an error.
+    pub fn emit(&self, event: Value) {
+        let _ = self.0.send(event);
+    }
+
+    #[must_use]
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Value> {
+        self.0.subscribe()
+    }
 }
 
 /// The pages, compiled into the binary: no Node and no files at run time.
@@ -106,7 +144,8 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 /// A control reply with Node's headers: JSON (2-space) or plain text, never cached, never framed.
-fn send(status: StatusCode, body: &Value) -> Response<Body> {
+#[must_use]
+pub fn send(status: StatusCode, body: &Value) -> Response<Body> {
     let text = match body {
         Value::String(s) => s.clone(),
         other => serde_json::to_string_pretty(other).unwrap_or_default(),
@@ -212,6 +251,62 @@ impl Control {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (until, csrf) = sessions.get(id)?;
         (*until > now).then(|| Principal::Ui { csrf: csrf.clone() })
+    }
+
+    /// The app the API calls go to.
+    #[must_use]
+    pub fn app(&self) -> Option<&std::sync::Arc<dyn App>> {
+        self.app.as_ref()
+    }
+
+    /// Whether an API call may proceed: a known principal, and for a page's
+    /// write an Origin that is the Host the page was opened on, a JSON content
+    /// type and the session's CSRF header (Node's `writeAllowed`; each check
+    /// stops a different attack). The refusal is the response to send.
+    pub fn admit(
+        &self,
+        asked: &Asked<'_>,
+        context: &Context<'_>,
+    ) -> Result<Principal, Response<Body>> {
+        let Some(principal) = self.principal(asked.headers, context.token, context.now_ms) else {
+            return Err(error(
+                StatusCode::UNAUTHORIZED,
+                "open this page with `zclaude open`",
+            ));
+        };
+        let Principal::Ui { csrf } = &principal else {
+            return Ok(principal);
+        };
+        if asked.method == Method::GET {
+            return Ok(principal);
+        }
+        let header = |name: &str| {
+            asked
+                .headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+        };
+        let origin = header("origin");
+        if !origin.is_empty() && origin != format!("http://{}", context.host) {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "that origin is not this daemon",
+            ));
+        }
+        if !header("content-type").contains("application/json") {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "a JSON content type is required",
+            ));
+        }
+        if !same(header("x-zclaude-csrf"), csrf) {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "the CSRF header did not match this session",
+            ));
+        }
+        Ok(principal)
     }
 
     /// One control request. `None` for paths that are not the control plane's.

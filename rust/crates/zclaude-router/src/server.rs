@@ -175,6 +175,125 @@ fn fail(status: StatusCode, kind: &str, message: &str) -> Response<Body> {
     response
 }
 
+/// Largest API body the daemon reads (Node's control.js `readJson` cap).
+const API_BODY_CAP: usize = 1_048_576;
+
+/// One admitted call of the API: `events` is the change feed as server-sent
+/// events; anything else goes to the app's areas, off the async runtime.
+async fn api(router: &Router, request: Request<Incoming>, path: &str) -> Response<Body> {
+    let rest = path.trim_start_matches("/__zclaude/api/").to_owned();
+    if rest == "events" && request.method() == http::Method::GET {
+        return events(router);
+    }
+    let Some(app) = router.control.app().cloned() else {
+        return crate::control::send(
+            StatusCode::NOT_FOUND,
+            &json!({ "error": "no such endpoint" }),
+        );
+    };
+    let method = request.method().as_str().to_owned();
+    let query = request
+        .uri()
+        .query()
+        .map(|q| {
+            url::form_urlencoded::parse(q.as_bytes())
+                .into_owned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let bytes = match Limited::new(request.into_body(), API_BODY_CAP)
+        .collect()
+        .await
+    {
+        Ok(collected) => collected.to_bytes(),
+        Err(_) => {
+            return crate::control::send(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &json!({ "error": "that is more than the daemon accepts in one call" }),
+            );
+        }
+    };
+    let body = if bytes.is_empty() {
+        serde_json::Value::Null
+    } else {
+        match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(error) => {
+                return crate::control::send(
+                    StatusCode::BAD_REQUEST,
+                    &json!({ "error": format!("the body is not JSON: {error}") }),
+                );
+            }
+        }
+    };
+    let mut call = zclaude_core::api::Call::new(&method, &rest, body);
+    call.query = query;
+    let control = Arc::clone(&router.control);
+    let answered = tokio::task::spawn_blocking(move || {
+        let emit = |event: serde_json::Value| control.events.emit(event);
+        app.call(&call, &emit)
+    })
+    .await;
+    match answered {
+        Ok(Some(Ok(value))) => crate::control::send(StatusCode::OK, &value),
+        Ok(Some(Err(error))) => crate::control::send(
+            StatusCode::from_u16(error.kind.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            &error.to_value(),
+        ),
+        Ok(None) => crate::control::send(
+            StatusCode::NOT_FOUND,
+            &json!({ "error": "no such endpoint" }),
+        ),
+        Err(_) => crate::control::send(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &json!({ "error": "the call failed inside the daemon" }),
+        ),
+    }
+}
+
+/// `api/events`: every announced change as one `data:` line, a comment every
+/// 15 s so proxies and the client see the stream is alive.
+fn events(router: &Router) -> Response<Body> {
+    let changes = tokio_stream_of(router.control.events.subscribe());
+    let beats = futures_util::stream::unfold((), |()| async {
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        Some((Bytes::from_static(b": alive\n\n"), ()))
+    });
+    let lines = futures_util::stream::select(changes, beats)
+        .map(|chunk| Ok::<_, std::io::Error>(Frame::data(chunk)));
+    let mut response = Response::new(BodyExt::boxed_unsync(StreamBody::new(
+        Box::pin(futures_util::stream::once(async {
+            Ok::<_, std::io::Error>(Frame::data(Bytes::from_static(b": ready\n\n")))
+        }))
+        .chain(lines),
+    )));
+    let headers = response.headers_mut();
+    headers.insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("text/event-stream"),
+    );
+    headers.insert(
+        http::header::CACHE_CONTROL,
+        http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+/// The feed's events as SSE chunks; a lagging follower skips ahead, a closed feed ends the stream.
+fn tokio_stream_of(
+    receiver: tokio::sync::broadcast::Receiver<serde_json::Value>,
+) -> impl Stream<Item = Bytes> + Send {
+    futures_util::stream::unfold(receiver, |mut receiver| async move {
+        loop {
+            match receiver.recv().await {
+                Ok(event) => return Some((Bytes::from(format!("data: {event}\n\n")), receiver)),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    })
+}
+
 /// One request. A loopback peer is this machine and is treated as before; a peer
 /// from the network (LAN, VPN) must name this machine by an IP address or one of
 /// its own names (so a rebinding page cannot reach it), and its data-plane
@@ -200,21 +319,36 @@ async fn handle(router: &Router, request: Request<Incoming>, peer: SocketAddr) -
     }
     // The control plane is not counted as served (Node counts the data plane only).
     if path.starts_with("/__zclaude/") {
-        let state = || state_of(router);
-        let asked = crate::control::Asked {
-            method: request.method(),
-            path: &path,
-            query: request.uri().query(),
-            headers: request.headers(),
+        let own = crate::control::OWN_API
+            .iter()
+            .any(|p| path.strip_prefix("/__zclaude") == Some(p));
+        let to_app = path.starts_with("/__zclaude/api/") && !own;
+        // Answered here, or admitted to the app; nothing borrowed from the request outlives this block.
+        let refused = {
+            let state = || state_of(router);
+            let asked = crate::control::Asked {
+                method: request.method(),
+                path: &path,
+                query: request.uri().query(),
+                headers: request.headers(),
+            };
+            let context = crate::control::Context {
+                token: &router.token,
+                port: router.port(),
+                host: host.and_then(|h| h.to_str().ok()).unwrap_or("127.0.0.1"),
+                now_ms: now_ms(),
+                state: &state,
+            };
+            if to_app {
+                router.control.admit(&asked, &context).err()
+            } else {
+                Some(router.control.handle(&asked, &context))
+            }
         };
-        let context = crate::control::Context {
-            token: &router.token,
-            port: router.port(),
-            host: host.and_then(|h| h.to_str().ok()).unwrap_or("127.0.0.1"),
-            now_ms: now_ms(),
-            state: &state,
-        };
-        return router.control.handle(&asked, &context);
+        if let Some(response) = refused {
+            return response;
+        }
+        return api(router, request, &path).await;
     }
     router.served.fetch_add(1, Ordering::Relaxed);
     router.last_served_at.store(now_ms(), Ordering::Relaxed);

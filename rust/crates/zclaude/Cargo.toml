@@ -18,3 +18,8 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 zclaude-core = { version = "0.1.0", path = "../zclaude-core" }
 zclaude-router = { version = "0.1.0", path = "../zclaude-router" }
+zclaude-accounts = { version = "0.1.0", path = "../zclaude-accounts" }
+zclaude-launch = { version = "0.1.0", path = "../zclaude-launch" }
+zclaude-ops = { version = "0.1.0", path = "../zclaude-ops" }
+zclaude-service = { version = "0.1.0", path = "../zclaude-service" }
+zclaude-sync = { version = "0.1.0", path = "../zclaude-sync" }

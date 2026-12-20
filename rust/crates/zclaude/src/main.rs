@@ -1,10 +1,13 @@
-//! zclaude in Rust. For now one command, the router: `zclaude router serve
-//! [--port N]`, a drop-in for Node's `zclaude router serve` (same home, route
-//! table, token, state file and ledger), so Node's launchers and CLI find it.
+//! zclaude in Rust: one binary for the daemon (`zclaude router serve`, which
+//! routes and serves the console and the API) and the command line, whose
+//! commands each belong to one area crate and reach the machine's state
+//! through the daemon's API.
 
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
+use zclaude_core::api::{Call, Client, Ctx, Reply};
+use zclaude_core::cli::{self, CliError, Outcome, Parsed};
 use zclaude_core::env::Env;
 use zclaude_core::paths::Home;
 use zclaude_core::route_table::RouteTable;
@@ -77,30 +80,143 @@ async fn refresh(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
     }
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let daemon = matches!(argv.first().map(String::as_str), Some("router"))
+        && matches!(argv.get(1).map(String::as_str), Some("serve" | "snapshot"));
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("ZCLAUDE_LOG")
-                .unwrap_or_else(|_| "info".into()),
+                .unwrap_or_else(|_| if daemon { "info" } else { "warn" }.into()),
         )
         .with_writer(std::io::stderr)
         .init();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["router", "serve", rest @ ..] => serve(rest),
-        ["router", "snapshot"] => snapshot(),
-        ["open"] => open_app(false, false),
-        ["open", "--print"] => open_app(true, false),
-        ["open", "--lan"] => open_app(true, true),
-        _ => bail!(
-            "usage: zclaude open [--print | --lan] | zclaude router serve [--port N] | zclaude router snapshot"
-        ),
+    if daemon {
+        let rest: Vec<&str> = argv.iter().skip(2).map(String::as_str).collect();
+        let ran = if argv.get(1).map(String::as_str) == Some("serve") {
+            serve(&rest)
+        } else {
+            snapshot()
+        };
+        return match ran {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                cli::error(&format!("{error:#}"));
+                std::process::ExitCode::FAILURE
+            }
+        };
     }
+    let code = match cli::parse(&argv).and_then(|parsed| run_command(&parsed)) {
+        Ok(code) => code,
+        Err(error) => {
+            cli::error(&error.message);
+            if let Some(hint) = &error.hint {
+                cli::info(hint);
+            }
+            error.code
+        }
+    };
+    std::process::ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+/// One command, sent to the area that owns it.
+fn run_command(parsed: &Parsed) -> Outcome {
+    cli::set_levels(parsed.flag("quiet"), parsed.flag("verbose"));
+    let env = Env::process();
+    match parsed.command.as_str() {
+        "launch" | "exec" => zclaude_launch::command(parsed, &env),
+        "account" => zclaude_accounts::command(parsed, &env),
+        "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" | "router" => {
+            zclaude_ops::command(parsed, &env)
+        }
+        "sync" => zclaude_sync::command(parsed, &env),
+        "setup" if parsed.arg(0) == Some("shims") => zclaude_launch::command(parsed, &env),
+        "setup" | "self" | "help" | "version" => zclaude_service::command(parsed, &env),
+        "open" => open_app(parsed.flag("print"), parsed.flag("lan"))
+            .map(|()| cli::exit::OK)
+            .map_err(|e| CliError::internal(format!("{e:#}"))),
+        "api" => legacy_api(parsed, &env),
+        other => Err(CliError::usage(format!(
+            "`zclaude {other}` is not a command."
+        ))),
+    }
+}
+
+/// The daemon's side of the one API: overview from the machine layer, every
+/// other call to the area that owns its path.
+struct Daemon {
+    machine: Arc<Machine>,
+    home: Home,
+    env: Env,
+}
+
+impl zclaude_router::control::App for Daemon {
+    fn overview(&self) -> serde_json::Value {
+        self.machine.overview()
+    }
+
+    fn call(&self, call: &Call, emit: &(dyn Fn(serde_json::Value) + Send + Sync)) -> Option<Reply> {
+        let ctx = Ctx {
+            home: &self.home,
+            env: &self.env,
+            emit,
+        };
+        zclaude_ops::api(&ctx, call)
+            .or_else(|| zclaude_accounts::api(&ctx, call))
+            .or_else(|| zclaude_launch::api(&ctx, call))
+            .or_else(|| zclaude_service::api(&ctx, call))
+            .or_else(|| zclaude_sync::api(&ctx, call))
+    }
+}
+
+/// `zclaude api <verb>`: the verbs the editor extension spoke to Node, each now
+/// one call of the daemon's API, printed as JSON. Kept until the extension
+/// calls the API itself (sync's editor channel stays a local command).
+fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
+    let verb = parsed.arg(0).unwrap_or_default();
+    let name = parsed.arg(1).unwrap_or_default();
+    let named = serde_json::json!({ "name": name });
+    let (method, path, body): (&str, String, Option<serde_json::Value>) = match verb {
+        "accounts" => ("GET", "profiles".into(), None),
+        "best" => ("GET", "best".into(), None),
+        "sessions" => ("GET", "sessions".into(), None),
+        "state" => ("GET", "use".into(), None),
+        "router" => ("GET", "router".into(), None),
+        "use" => ("POST", "use".into(), Some(named)),
+        "pin" => ("POST", "pin".into(), Some(named)),
+        "unpin" => ("DELETE", "pin".into(), None),
+        "shims" => ("POST", "setup/shims".into(), None),
+        "router-on" => (
+            "POST",
+            "router/on".into(),
+            Some(serde_json::json!({ "balanced": parsed.flag("balanced") })),
+        ),
+        "router-off" => ("POST", "router/off".into(), None),
+        "sync" => ("GET", "sync".into(), None),
+        "sync-now" => ("POST", "sync/now".into(), None),
+        "sync-off" => ("POST", "sync/off".into(), None),
+        "sync-approve" => ("POST", "sync/approve".into(), Some(named)),
+        "sync-deny" => ("POST", "sync/deny".into(), Some(named)),
+        "sync-on" | "sync-login" => return zclaude_sync::command(parsed, env),
+        "remove" => ("DELETE", format!("profiles/{name}"), None),
+        "off" => ("POST", "off".into(), None),
+        "on" => ("POST", "on".into(), None),
+        "mode" => ("GET", "mode".into(), None),
+        "mode-set" => (
+            "PUT",
+            "mode".into(),
+            Some(serde_json::json!({ "mode": name })),
+        ),
+        _ => {
+            return Err(CliError::usage(format!(
+                "`zclaude api {verb}` is not a verb."
+            )));
+        }
+    };
+    let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
+    let value = Client::connect(&home)?.call(method, &path, body.as_ref())?;
+    cli::print_json(&value);
+    Ok(cli::exit::OK)
 }
 
 /// The management app: ask the running daemon for a one-time link (the router
@@ -298,9 +414,13 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         std::env::current_dir().unwrap_or_default(),
     ));
     router.logins = Box::new(Shared(Arc::clone(&machine)));
-    router.control = Arc::new(zclaude_router::control::Control::with_app(
-        Arc::clone(&machine) as Arc<dyn zclaude_router::control::App>,
-    ));
+    router.control = Arc::new(zclaude_router::control::Control::with_app(Arc::new(
+        Daemon {
+            machine: Arc::clone(&machine),
+            home: home.clone(),
+            env: Env::process(),
+        },
+    )));
     let state = RouterState {
         pid: std::process::id(),
         port: bound,
