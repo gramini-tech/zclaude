@@ -925,14 +925,19 @@ Z.ai profile when it names none.
 `https://api.z.ai/api/anthropic`; `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_OPUS_MODEL` the primary
 model, `ANTHROPIC_DEFAULT_SONNET_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL` the subagent model, and
 `ANTHROPIC_DEFAULT_HAIKU_MODEL` the fast model; `CLAUDE_CODE_AUTO_COMPACT_WINDOW` the primary
-model's context window; `API_TIMEOUT_MS` is `3000000` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
-`1`.
+model's context window, when one is known; `API_TIMEOUT_MS` is `3000000` and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` `1`.
+
+Z.ai's model list carries no context windows, so zclaude reads them from the table Z.ai publishes
+in its models overview (docs.z.ai), with the list, every six hours. A window you set on the
+console's Router page wins over it (`PUT /__zclaude/api/router/models/context`), and a model in
+neither has no window: no `[1m]` and no compact window, so Claude Code keeps its own.
 
 The profile's `CLAUDE_CONFIG_DIR` is set last so nothing in your config files can redirect it, and
 `ANTHROPIC_API_KEY`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR` and
 `ANTHROPIC_PROFILE` are removed from the child environment, because each would repoint a profile's
-credentials or raise Claude Code's auth-conflict prompt. Models with a 1M context get the `[1m]`
-suffix Claude Code expects. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
+credentials or raise Claude Code's auth-conflict prompt. Models with a context of 1M or more get
+the `[1m]` suffix Claude Code expects. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
 `CLAUDE_CODE_OAUTH_TOKEN` inherited from your shell override an account login: zclaude reports them
 and carries on, but never sets `CLAUDE_CODE_OAUTH_TOKEN` itself, for the reason under
 [Sync](#sync-the-same-profiles-on-every-machine).
