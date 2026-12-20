@@ -33,3 +33,37 @@ fn an_unknown_subcommand_lists_the_known_ones() {
     assert_eq!(error.code, cli::exit::USAGE);
     assert!(error.hint.unwrap().contains("status, on, off"));
 }
+
+#[test]
+fn the_live_order_groups_classes_and_names_each_deadline() {
+    let now = 1_000_000_000_000;
+    let soon = now + 3_600_000;
+    let ranking = json!({
+        "classes": {
+            "fable": [{ "name": "pro", "deadline": soon }, { "name": "ultra", "deadline": null }],
+            "opus": [{ "name": "pro", "deadline": soon }, { "name": "ultra", "deadline": null }],
+            "sonnet": [{ "name": "ultra", "deadline": null }],
+            "haiku": [],
+        },
+        "sittingOut": [{ "name": "pro", "klass": "fable", "until": soon, "why": "quota" }],
+        "nextEvent": soon,
+    });
+    let lines = ranking_lines(&ranking, now);
+    let at = clock(soon, now);
+    assert_eq!(
+        lines,
+        vec![
+            format!("fable, opus → pro (spend by {at}) then ultra"),
+            "sonnet → ultra".to_owned(),
+            "haiku → no account has room".to_owned(),
+            format!("pro sits out until {at} (quota)"),
+            format!("re-ranks at {at} (a reset, an expiry or a penalty's end)"),
+        ]
+    );
+    assert_eq!(at.len(), 5, "within a day: the time alone");
+    assert_eq!(
+        clock(now + 3 * 86_400_000, now).len(),
+        9,
+        "further out: the day too"
+    );
+}

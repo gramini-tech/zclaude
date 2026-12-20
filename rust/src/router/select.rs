@@ -88,6 +88,11 @@ pub struct Snapshot {
     /// Z.ai profiles in registry order.
     pub zai: Vec<String>,
     pub local: Vec<LocalServer>,
+    /// The next moment time alone changes the ranking (a window's reset, a refresh token's expiry).
+    pub next_event_ms: Option<u64>,
+    /// The live view the CLI, the console and the extension show: per class the ranked
+    /// accounts with their deadlines, and every account's windows (`api/state`, `api/events`).
+    pub standing: serde_json::Value,
 }
 
 /// What selection needs to know about the request.
@@ -175,6 +180,16 @@ impl Penalties {
                 (name, klass, p.until_ms, p.why.clone())
             })
             .collect()
+    }
+
+    /// When the next penalty ends (a moment the choice changes at).
+    #[must_use]
+    pub fn next_end(&self, now_ms: u64) -> Option<u64> {
+        self.held
+            .values()
+            .map(|p| p.until_ms)
+            .filter(|until| *until > now_ms)
+            .min()
     }
 
     /// Why a target sits out, for the router's status.
@@ -460,6 +475,7 @@ mod tests {
                     equivalent: "haiku".into(),
                 },
             ],
+            ..Snapshot::default()
         }
     }
 

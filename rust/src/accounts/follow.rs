@@ -9,6 +9,11 @@
 //! credentials lock with a compare-and-swap (accounts' `settings_sync`, `share`).
 //! The vault is never touched here: the sync job carries the global files to
 //! other machines.
+//!
+//! The same watcher wakes the router's ranker (owner, 20 Dec 2026: re-rank on
+//! events, never on a poll) when a file the ranking reads changes: the registry,
+//! router.json, usage.json, renew.json, the off marker, sessions/, and any login
+//! profile's `.credentials.json` or `.claude.json`.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -22,6 +27,10 @@ use crate::model::registry::{Kind, Provider, Registry};
 
 /// Events closer together than this are one change (an editor's save is several).
 const SETTLE: Duration = Duration::from_millis(150);
+/// A new watch (`FSEvents` restarts its stream on every watch call) misses what happens in
+/// its first moments (measured under 100 ms); the pass after a watch waits this long, so
+/// it reads whatever changed inside the gap.
+pub const RESTART: Duration = Duration::from_millis(200);
 /// A fold-back changes the global file, which the next pass pushes; three passes settle any burst.
 const PASSES: usize = 3;
 
@@ -110,17 +119,117 @@ fn settle(home: &Home, global_dir: &str) {
     }
 }
 
-/// What the watcher follows: the global directory, every sharing profile's config
-/// directory (not recursively: the items are links), and zclaude's home for the registry.
-fn watch_all(watcher: &mut RecommendedWatcher, home: &Home, global_dir: &str) -> Vec<PathBuf> {
-    let mut dirs = vec![PathBuf::from(global_dir), home.root().to_owned()];
-    dirs.extend(
-        members(home, global_dir)
-            .into_iter()
-            .map(|m| PathBuf::from(m.config_dir)),
-    );
+/// Files in zclaude's home whose change moves the ranking.
+const RANKING_FILES: [&str; 5] = [
+    "profiles.json",
+    "router.json",
+    "usage.json",
+    "renew.json",
+    "off",
+];
+/// A login's files whose change moves the ranking (signed in, out, or to another account).
+const LOGIN_FILES: [&str; 2] = [".credentials.json", ".claude.json"];
+
+/// The directories the watcher follows, as the platform reports event paths (resolved links).
+struct Followed {
+    root: PathBuf,
+    global: PathBuf,
+    sessions: PathBuf,
+    /// Every login profile's config directory (a private profile's login moves the ranking too).
+    logins: Vec<PathBuf>,
+    /// The config directories of the profiles that share settings or links.
+    sharing: Vec<PathBuf>,
+}
+
+/// What one file event touches.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Touched {
+    registry: bool,
+    settings: bool,
+    ranking: bool,
+}
+
+impl std::ops::BitOrAssign for Touched {
+    fn bitor_assign(&mut self, other: Self) {
+        self.registry |= other.registry;
+        self.settings |= other.settings;
+        self.ranking |= other.ranking;
+    }
+}
+
+fn resolved(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned())
+}
+
+impl Followed {
+    fn read(home: &Home, global_dir: &str) -> Self {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+        let (registry, _) = Registry::read(&home.registry(), &cwd);
+        let logins = registry
+            .profiles
+            .iter()
+            .filter_map(|p| match &p.kind {
+                Kind::Login { dir, .. } => Some(resolved(Path::new(dir))),
+                Kind::Local { .. } => None,
+            })
+            .collect();
+        Self {
+            root: resolved(home.root()),
+            global: resolved(Path::new(global_dir)),
+            sessions: resolved(&home.sessions()),
+            logins,
+            sharing: members(home, global_dir)
+                .into_iter()
+                .map(|m| resolved(Path::new(&m.config_dir)))
+                .collect(),
+        }
+    }
+
+    fn dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = vec![
+            self.global.clone(),
+            self.root.clone(),
+            self.sessions.clone(),
+        ];
+        dirs.extend(self.logins.iter().cloned());
+        dirs.extend(self.sharing.iter().cloned());
+        dirs.sort();
+        dirs.dedup();
+        dirs
+    }
+
+    /// What a changed path means: the registry, a shared setting or link, the ranking's inputs.
+    fn touched(&self, path: &Path) -> Touched {
+        let parent = path.parent().unwrap_or(path);
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let registry = parent == self.root && name == "profiles.json";
+        Touched {
+            registry,
+            settings: registry || parent == self.global || self.sharing.iter().any(|d| d == parent),
+            ranking: (parent == self.root && RANKING_FILES.contains(&name))
+                || parent == self.sessions
+                || path == self.sessions
+                || (LOGIN_FILES.contains(&name) && self.logins.iter().any(|d| d == parent)),
+        }
+    }
+}
+
+/// Watch every followed directory (not recursively: shared items are links, and
+/// transcripts under a profile never wake anything); the ones that could be watched.
+fn watch_all(watcher: &mut RecommendedWatcher, followed: &Followed) -> Vec<PathBuf> {
+    let mut dirs = followed.dirs();
     dirs.retain(|dir| watcher.watch(dir, RecursiveMode::NonRecursive).is_ok());
     dirs
+}
+
+fn touched_by(followed: &Followed, event: &notify::Result<notify::Event>) -> Touched {
+    let mut touched = Touched::default();
+    if let Ok(event) = event {
+        for path in &event.paths {
+            touched |= followed.touched(path);
+        }
+    }
+    touched
 }
 
 /// Follow file events until the channel closes: settle, then wait for the next burst.
@@ -129,38 +238,51 @@ fn run(
     global_dir: &str,
     events: &Receiver<notify::Result<notify::Event>>,
     watcher: &mut RecommendedWatcher,
+    on_ranking: &(dyn Fn() + Send),
 ) {
-    let mut following = watch_all(watcher, home, global_dir);
+    let _ = std::fs::create_dir_all(home.sessions());
+    let mut followed = Followed::read(home, global_dir);
+    let mut watching = watch_all(watcher, &followed);
+    std::thread::sleep(RESTART);
     settle(home, global_dir);
+    on_ranking();
     loop {
         let Ok(first) = events.recv() else {
             return;
         };
-        let mut registry_changed =
-            first.is_ok_and(|e| e.paths.iter().any(|p| *p == home.registry()));
+        let mut touched = touched_by(&followed, &first);
         loop {
             match events.recv_timeout(SETTLE) {
-                Ok(next) => {
-                    registry_changed |=
-                        next.is_ok_and(|e| e.paths.iter().any(|p| *p == home.registry()));
-                }
+                Ok(next) => touched |= touched_by(&followed, &next),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
-        if registry_changed {
-            for dir in &following {
+        if touched.registry {
+            for dir in &watching {
                 let _ = watcher.unwatch(dir);
             }
-            following = watch_all(watcher, home, global_dir);
+            followed = Followed::read(home, global_dir);
+            watching = watch_all(watcher, &followed);
+            std::thread::sleep(RESTART);
         }
-        settle(home, global_dir);
+        if touched.settings {
+            settle(home, global_dir);
+        }
+        if touched.ranking {
+            on_ranking();
+        }
     }
 }
 
-/// Start following on a thread of its own; `None` (logged) when the platform will not watch.
+/// Start following on a thread of its own; `on_ranking` is called after every burst
+/// that changed a file the ranking reads. `None` (logged) when the platform will not watch.
 #[must_use]
-pub fn start(home: Home, env: &Env) -> Option<std::thread::JoinHandle<()>> {
+pub fn start(
+    home: Home,
+    env: &Env,
+    on_ranking: Box<dyn Fn() + Send>,
+) -> Option<std::thread::JoinHandle<()>> {
     let global_dir = crate::accounts::paths::default_config_dir(&home, env);
     let (tx, events) = channel();
     let mut watcher = match notify::recommended_watcher(tx) {
@@ -171,7 +293,7 @@ pub fn start(home: Home, env: &Env) -> Option<std::thread::JoinHandle<()>> {
         }
     };
     Some(std::thread::spawn(move || {
-        run(&home, &global_dir, &events, &mut watcher);
+        run(&home, &global_dir, &events, &mut watcher, &*on_ranking);
     }))
 }
 
@@ -267,6 +389,33 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
+    }
+
+    #[test]
+    fn the_ranking_wakes_on_its_inputs_and_nothing_else() {
+        let (_dir, home, global) = scratch();
+        register(&home, &["a"]);
+        std::fs::create_dir_all(home.sessions()).unwrap();
+        let followed = Followed::read(&home, &global);
+        let root = resolved(home.root());
+        let profile = resolved(&home.root().join("profiles/a/home"));
+        let wakes = |path: PathBuf| followed.touched(&path).ranking;
+        for file in RANKING_FILES {
+            assert!(wakes(root.join(file)), "{file}");
+        }
+        assert!(wakes(resolved(&home.sessions()).join("4242.json")));
+        assert!(wakes(profile.join(".claude.json")));
+        assert!(wakes(profile.join(".credentials.json")));
+        // Locks, the ledger, settings, transcripts and the global directory do not move it.
+        assert!(!wakes(root.join("usage.json.lock")));
+        assert!(!wakes(root.join("router/ledger.jsonl")));
+        assert!(!wakes(profile.join("settings.json")));
+        assert!(!wakes(profile.join("projects/x/1.jsonl")));
+        assert!(!wakes(resolved(Path::new(&global)).join(".claude.json")));
+        let registry = followed.touched(&root.join("profiles.json"));
+        assert!(registry.registry && registry.settings && registry.ranking);
+        assert!(followed.touched(&profile.join("settings.json")).settings);
+        assert!(!followed.touched(&root.join("usage.json")).settings);
     }
 
     #[test]

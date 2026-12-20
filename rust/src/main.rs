@@ -42,49 +42,6 @@ impl Logins for Shared {
     }
 }
 
-/// Every 2 s the route table when its file changed (Node's watchConfig), every 30 s the
-/// accounts snapshot, every 6 h the Z.ai model list; a request reads only what these found.
-async fn refresh(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
-    let client = reqwest::Client::new();
-    let mut table_mtime = None;
-    let mut tick: u64 = 0;
-    loop {
-        let mtime = std::fs::metadata(home.route_table())
-            .and_then(|m| m.modified())
-            .ok();
-        if mtime != table_mtime {
-            table_mtime = mtime;
-            let loaded = RouteTable::load(&home.route_table());
-            router
-                .routing
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .table = loaded.table;
-        }
-        if tick.is_multiple_of(15) {
-            router
-                .routing
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .affinity
-                .save(&home.router_dir().join("affinity.json"));
-            let machine = Arc::clone(&machine);
-            if let Ok(snapshot) = tokio::task::spawn_blocking(move || machine.snapshot()).await {
-                router
-                    .routing
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .snapshot = snapshot;
-            }
-        }
-        if tick.is_multiple_of(10_800) {
-            machine.refresh_zai_models(&client).await;
-        }
-        tick += 1;
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-    }
-}
-
 fn main() -> std::process::ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let daemon = matches!(argv.first().map(String::as_str), Some("router"))
@@ -499,11 +456,9 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             &home.router_dir().join("affinity.json"),
             state.started_at_ms,
         );
-    // Every sharing profile follows the global settings and links from file events.
-    let _following = zclaude::accounts::follow::start(home.clone(), &Env::process());
     let router = Arc::new(router);
-    let keep = Arc::clone(&router);
-    tokio::spawn(refresh(Arc::clone(&router), machine, home.clone()));
+    let keep_router = Arc::clone(&router);
+    let _following = zclaude::router::ranker::start(&router, machine, &home);
     let served = tokio::spawn(server::serve(listener, router));
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
@@ -511,7 +466,8 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         _ = terminate.recv() => {}
         result = served => { result??; }
     }
-    keep.routing
+    keep_router
+        .routing
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .affinity

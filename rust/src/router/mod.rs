@@ -10,6 +10,7 @@ pub mod helpers;
 pub mod ledger;
 pub mod machine;
 pub mod rank;
+pub mod ranker;
 pub mod retry;
 pub mod safeguard;
 pub mod select;

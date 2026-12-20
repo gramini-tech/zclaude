@@ -56,6 +56,8 @@ pub struct Router {
     pub checker: Arc<crate::router::check::Checker>,
     /// The names a peer from the network may call this machine (its host name, `<host>.local`, configured ones).
     pub names: Vec<String>,
+    /// Wakes the daemon's ranker: a penalty started (the files it watches wake it too).
+    pub rerank: Arc<tokio::sync::Notify>,
     client: reqwest::Client,
     started: Instant,
     port: AtomicU64,
@@ -85,6 +87,7 @@ impl Router {
                 anthropic_base,
             )),
             names: Vec::new(),
+            rerank: Arc::new(tokio::sync::Notify::new()),
             client,
             started: Instant::now(),
             port: AtomicU64::new(0),
@@ -468,6 +471,7 @@ impl Logins for NoLogins {
 /// own login only when not (Node's passthroughOnly), and always for a command check.
 struct Choosing<'a> {
     routing: &'a std::sync::Mutex<Routing>,
+    rerank: &'a tokio::sync::Notify,
     own_login_only: bool,
     /// The conversation, and where its cache was (looked up once, before the first pick, as Node does).
     conversation: String,
@@ -519,7 +523,36 @@ impl Selector for Choosing<'_> {
             None,
         );
         routing.affinity.release(&self.conversation);
+        drop(routing);
+        self.rerank.notify_one();
     }
+}
+
+/// The live ranking as `api/events` carries it (`kind: ranking`) and `api/state` shows it:
+/// per class the accounts best first with their deadlines, every account's windows, who
+/// sits out until when, and the next moment the choice changes by time alone.
+#[must_use]
+pub fn ranking(routing: &Routing, now_ms: u64) -> serde_json::Value {
+    let sitting_out: Vec<serde_json::Value> = routing
+        .penalties
+        .sitting_out(now_ms)
+        .into_iter()
+        .map(|(name, klass, until, why)| json!({ "name": name, "klass": klass, "until": until, "why": why }))
+        .collect();
+    let next = [
+        routing.snapshot.next_event_ms,
+        routing.penalties.next_end(now_ms),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    json!({
+        "at": now_ms,
+        "classes": routing.snapshot.standing.get("classes"),
+        "accounts": routing.snapshot.standing.get("accounts"),
+        "sittingOut": sitting_out,
+        "nextEvent": next,
+    })
 }
 
 /// `/__zclaude/api/state` (Node's control.js `state`): the router, the table, the
@@ -529,6 +562,7 @@ fn state_of(router: &Router) -> serde_json::Value {
         .routing
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let live = ranking(&routing, crate::model::time::now_ms().unsigned_abs());
     let table = routing.table.to_value();
     let accounts: Vec<serde_json::Value> = routing
         .snapshot
@@ -587,6 +621,7 @@ fn state_of(router: &Router) -> serde_json::Value {
         "routes": table.get("routes"),
         "accounts": accounts,
         "sittingOut": sitting_out,
+        "ranking": live,
         "summary": { "requests": recent.len(), "tokens": tokens, "byTarget": by_target, "byClass": by_class },
     })
 }
@@ -646,6 +681,7 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
         .affinity
         .get(&conversation, crate::model::time::now_ms().unsigned_abs());
     let mut selector = Choosing {
+        rerank: &router.rerank,
         routing: &router.routing,
         own_login_only: !admitted(router, &parts.headers) || request.command_check,
         conversation: conversation.clone(),

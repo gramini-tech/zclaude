@@ -170,6 +170,57 @@ fn windows_of(usage: &UsageCache, key: Option<&str>, entry: Option<&Value>) -> V
 }
 
 /// The plan a weight stands for, for the page (`weight_of`'s inverse).
+/// A JS millisecond time as whole milliseconds (non-negative, finite).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to [0, 2^53]
+fn js_ms(at: f64) -> u64 {
+    at.clamp(0.0, 9_007_199_254_740_992.0) as u64
+}
+
+/// The ranking as the CLI and the pages show it: per class, the accounts best first with
+/// the moment their perishable room must start being spent; every account's windows.
+fn standing(
+    states: &[AccountState],
+    classes: &[&str],
+    ranked: &HashMap<String, Vec<String>>,
+    now: f64,
+) -> Value {
+    let by_name: HashMap<&str, &AccountState> =
+        states.iter().map(|a| (a.name.as_str(), a)).collect();
+    let order: serde_json::Map<String, Value> = classes
+        .iter()
+        .map(|klass| {
+            let rows: Vec<Value> = ranked
+                .get(*klass)
+                .into_iter()
+                .flatten()
+                .filter_map(|name| by_name.get(name.as_str()))
+                .map(|a| {
+                    serde_json::json!({
+                        "name": a.name,
+                        "deadline": crate::router::rank::deadline(a, klass, now).map(js_ms),
+                    })
+                })
+                .collect();
+            ((*klass).to_owned(), Value::Array(rows))
+        })
+        .collect();
+    let accounts: Vec<Value> = states
+        .iter()
+        .map(|a| {
+            serde_json::json!({
+                "name": a.name,
+                "plan": plan_of(a.weight),
+                "signedOut": a.signed_out,
+                "refreshExpired": a.refresh_expired,
+                "quarantined": a.quarantined,
+                "sessions": a.sessions,
+                "windows": a.windows,
+            })
+        })
+        .collect();
+    serde_json::json!({ "classes": order, "accounts": accounts })
+}
+
 fn plan_of(weight: f64) -> &'static str {
     match weight {
         w if (w - 20.0).abs() < f64::EPSILON => "Max 20x",
@@ -530,11 +581,15 @@ impl Machine {
                 Kind::Login { .. } => None,
             })
             .collect();
+        let standing = standing(&states, &classes, &ranked, now);
         Snapshot {
             accounts,
             ranked,
             zai,
             local,
+            next_event_ms: crate::router::rank::next_event_ms(&states, now)
+                .map(|at| js_ms(at.max(0.0))),
+            standing,
         }
     }
 

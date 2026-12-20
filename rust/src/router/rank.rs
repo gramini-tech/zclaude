@@ -101,7 +101,10 @@ fn room(account: &AccountState, pct: f64, klass: &str) -> f64 {
 
 /// The latest moment this account can start being spent and still spend all of
 /// its perishable room for this class; `None` when nothing of it is running.
-fn deadline(account: &AccountState, klass: &str, now_ms: f64) -> Option<f64> {
+/// The latest moment the account's perishable room for `klass` can start being spent
+/// (`None`: nothing running, a reserve).
+#[must_use]
+pub fn deadline(account: &AccountState, klass: &str, now_ms: f64) -> Option<f64> {
     let windows: Vec<(&str, f64, Option<f64>)> = account
         .windows
         .iter()

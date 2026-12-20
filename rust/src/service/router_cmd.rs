@@ -187,6 +187,91 @@ fn helper_rows(status: &Value) -> Vec<Row> {
         .collect()
 }
 
+/// The order the daemon routes by now (`api/state`'s `ranking`); `None` when it is not running.
+fn live_ranking(home: &Home) -> Option<Value> {
+    let state = Client::connect(home)
+        .ok()?
+        .call("GET", "state", None)
+        .ok()?;
+    state.get("ranking").filter(|r| !r.is_null()).cloned()
+}
+
+/// A local clock time: `14:20` today or tomorrow, `Tue 14:20` further out.
+fn clock(at_ms: u64, now_ms: u64) -> String {
+    let Some(at) = i64::try_from(at_ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+    else {
+        return String::new();
+    };
+    let format = if at_ms.saturating_sub(now_ms) < 86_400_000 {
+        "%H:%M"
+    } else {
+        "%a %H:%M"
+    };
+    at.with_timezone(&chrono::Local).format(format).to_string()
+}
+
+/// The ranking as lines: classes in the same order share one, each account with the time
+/// its perishable room must start being spent; then who sits out, and the next re-rank.
+#[must_use]
+pub fn ranking_lines(ranking: &Value, now_ms: u64) -> Vec<String> {
+    let mut lines: Vec<(String, Vec<String>)> = Vec::new();
+    for class in ["fable", "opus", "sonnet", "haiku"] {
+        let accounts: Vec<String> = ranking
+            .pointer(&format!("/classes/{class}"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let name = row.get("name").and_then(Value::as_str)?;
+                Some(match row.get("deadline").and_then(Value::as_u64) {
+                    Some(at) => format!(
+                        "{name} {}",
+                        grey(&format!("(spend by {})", clock(at, now_ms)))
+                    ),
+                    None => name.to_owned(),
+                })
+            })
+            .collect();
+        let order = if accounts.is_empty() {
+            grey("no account has room")
+        } else {
+            accounts.join(&format!(" {} ", grey("then")))
+        };
+        match lines.iter_mut().find(|(o, _)| *o == order) {
+            Some((_, classes)) => classes.push(class.to_owned()),
+            None => lines.push((order, vec![class.to_owned()])),
+        }
+    }
+    let mut out: Vec<String> = lines
+        .into_iter()
+        .map(|(order, classes)| format!("{} {} {order}", classes.join(", "), grey("→")))
+        .collect();
+    for sitting in ranking
+        .get("sittingOut")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = sitting.get("name").and_then(Value::as_str).unwrap_or("?");
+        let until = sitting.get("until").and_then(Value::as_u64).unwrap_or(0);
+        let why = sitting.get("why").and_then(Value::as_str).unwrap_or("");
+        out.push(format!(
+            "{name} sits out until {} {}",
+            clock(until, now_ms),
+            grey(&format!("({why})"))
+        ));
+    }
+    if let Some(at) = ranking.get("nextEvent").and_then(Value::as_u64) {
+        out.push(grey(&format!(
+            "re-ranks at {} (a reset, an expiry or a penalty's end)",
+            clock(at, now_ms)
+        )));
+    }
+    out
+}
+
 fn moves_rows(status: &Value) -> Vec<Row> {
     let Some(last) = status.pointer("/moves/last").filter(|l| !l.is_null()) else {
         return Vec::new();
@@ -272,7 +357,11 @@ fn process_row(status: &Value) -> Row {
 }
 
 fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
-    let status = ask(home, env, "GET", "router", &[], &Value::Null)?;
+    let mut status = ask(home, env, "GET", "router", &[], &Value::Null)?;
+    let ranking = live_ranking(home);
+    if let (Some(fields), Some(ranking)) = (status.as_object_mut(), &ranking) {
+        fields.insert("ranking".into(), ranking.clone());
+    }
     if parsed.flag("json") {
         cli::print_json(&status);
         return Ok(cli::exit::OK);
@@ -283,7 +372,7 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         .and_then(Value::as_str)
         .unwrap_or("sticky");
     let mode = if anthropic == "balanced" {
-        "every request on the account with the most room"
+        "every request on the account whose room runs out first"
     } else {
         "each session keeps its own login until its account is full"
     };
@@ -305,6 +394,12 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         rows.push(Row::new(if i == 0 { "lately" } else { "" }, line, None));
     }
     rows.extend(moves_rows(&status));
+    if let Some(ranking) = &ranking {
+        let now = crate::model::time::now_ms().unsigned_abs();
+        for (i, line) in ranking_lines(ranking, now).into_iter().enumerate() {
+            rows.push(Row::new(if i == 0 { "order" } else { "" }, line, None));
+        }
+    }
     let routes = status.get("routes").cloned().unwrap_or(Value::Null);
     for (i, (chain, classes)) in routing::chains(&routes).into_iter().enumerate() {
         rows.push(Row::new(
