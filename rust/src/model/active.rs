@@ -60,7 +60,8 @@ pub fn pins_value(pins: &[(String, String)]) -> Value {
 }
 
 /// `<home>/accounts.json`.
-fn file(home: &Home) -> std::path::PathBuf {
+#[must_use]
+pub fn file(home: &Home) -> std::path::PathBuf {
     home.root().join("accounts.json")
 }
 

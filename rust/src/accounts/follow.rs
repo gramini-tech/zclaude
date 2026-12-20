@@ -119,13 +119,16 @@ fn settle(home: &Home, global_dir: &str) {
     }
 }
 
-/// Files in zclaude's home whose change moves the ranking.
-const RANKING_FILES: [&str; 5] = [
+/// Files in zclaude's home whose change wakes the ranker: its inputs, and the state files the
+/// pages show (announced on `api/events` when written outside the API).
+const RANKING_FILES: [&str; 6] = [
     "profiles.json",
     "router.json",
     "usage.json",
     "renew.json",
     "off",
+    // Not a ranking input: the account choice, announced as a state change (`kind: files`).
+    "accounts.json",
 ];
 /// A login's files whose change moves the ranking (signed in, out, or to another account).
 const LOGIN_FILES: [&str; 2] = [".credentials.json", ".claude.json"];

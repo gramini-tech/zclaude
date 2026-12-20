@@ -27,11 +27,20 @@ const PAST: u64 = 50;
 /// the route table when its file changed, and announces a changed standing on `api/events`.
 pub async fn run(router: Arc<Router>, machine: Arc<Machine>, home: Home, watching: bool) {
     let mut table_mtime = None;
+    let mut files = None;
     let mut announced = serde_json::Value::Null;
     loop {
-        let mtime = std::fs::metadata(home.route_table())
-            .and_then(|m| m.modified())
-            .ok();
+        let mtime = modified(&home.route_table());
+        // A state file written outside the API (the sync job, another zclaude) changes what the
+        // pages show without moving the ranking: announce it, so no client has to poll for it.
+        let now_files = state_files(&home);
+        if files.as_ref().is_some_and(|before| *before != now_files) {
+            router
+                .control
+                .events
+                .emit(serde_json::json!({ "kind": "files" }));
+        }
+        files = Some(now_files);
         if mtime != table_mtime {
             table_mtime = mtime;
             let loaded = crate::model::route_table::RouteTable::load(&home.route_table());
@@ -66,6 +75,21 @@ pub async fn run(router: Arc<Router>, machine: Arc<Machine>, home: Home, watchin
         }
         wait(&router, due, watching).await;
     }
+}
+
+fn modified(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// When each state file the pages show last changed: the route table, the registry, the off
+/// marker, the account choice (`None`: absent).
+fn state_files(home: &Home) -> [Option<std::time::SystemTime>; 4] {
+    [
+        modified(&home.route_table()),
+        modified(&home.registry()),
+        modified(&home.off_marker()),
+        modified(&crate::model::active::file(home)),
+    ]
 }
 
 /// Until the next reason to re-rank: a wake, the timed event `due` (wall-clock ms), or a

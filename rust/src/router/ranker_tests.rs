@@ -121,6 +121,13 @@ async fn a_reading_and_a_reset_each_re_rank_without_a_poll() {
         "re-ranked once the reset passed"
     );
     assert_eq!(reset["nextEvent"], Value::Null);
+    // The kill switch written behind the API's back moves no ranking, and is still announced.
+    std::fs::write(home.off_marker(), "{}").unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while events.recv().await.unwrap()["kind"] != "files" {}
+    })
+    .await
+    .expect("a state file written outside the API is announced");
     let state_ranking = router.routing.lock().unwrap().snapshot.standing.clone();
     assert_eq!(
         state_ranking["accounts"][0]["name"], "work",
