@@ -7,10 +7,11 @@ import { delimiter, dirname, join } from "node:path";
 
 import { CONSOLE_KEYS_URL, VERSION, zclaudeHome } from "./config.js";
 import { EXIT, usageError, ZclaudeError } from "./errors.js";
-import { configureLogger, log } from "./logger.js";
+import { configureLogger, log, logsDir } from "./logger.js";
 import { forgetAllProfiles } from "./profile-commands.js";
 import { uninstall as unschedule } from "./renew/schedule.js";
-import { uninstallDaemon } from "./router/daemon.js";
+import { refreshDaemon, uninstallDaemon } from "./router/daemon.js";
+import { refreshRenewal } from "./renew-commands.js";
 import { SYNC_SERVICE } from "./sync/service.js";
 import { KEYS_SERVICE } from "./sync/keys-agent.js";
 import { uninstallShims } from "./global.js";
@@ -203,6 +204,49 @@ async function verifyGlobalInstall(env) {
   return { ok: true, note: `${version} installed. Run \`zclaude\` from any directory.` };
 }
 
+/**
+ * `zclaude self services`, which install.sh and `self update` run with the
+ * code they just put down: every service and schedule already on the machine
+ * is rewritten to run this installation, so one written by an older zclaude
+ * (another Node path, an entry that leans on PATH, a checkout) cannot keep
+ * running stale or failing. Nothing absent is added, nothing current touched.
+ * Not listed in the help: people never need to type it.
+ * @param {{env: NodeJS.ProcessEnv, options?: {json?: boolean}, platform?: NodeJS.Platform}} context
+ */
+export async function cmdSelfServices({ env, options = {}, platform = process.platform }) {
+  const logDir = logsDir(env);
+  const results = {
+    router: await refreshDaemon({ env, platform, logDir }),
+    sync: await SYNC_SERVICE.refresh({ env, platform, logDir }),
+    keys: await KEYS_SERVICE.refresh({ env, platform, logDir }),
+    renewal: await refreshRenewal({ env, platform }),
+  };
+  if (options.json) process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
+  else
+    for (const [name, result] of Object.entries(results)) {
+      if (result.state === "rewritten") success(`${name}: rewritten for this installation`);
+      else if (result.state === "failed")
+        warn(`${name}: could not be rewritten${result.detail ? ` (${result.detail.trim()})` : ""}`);
+    }
+  log.info("cli", "services refreshed", Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.state])));
+  return Object.values(results).some((result) => result.state === "failed") ? EXIT.INTERNAL : EXIT.OK;
+}
+
+/** Run the freshly installed npm zclaude's `self services`, so the new code writes the services. */
+async function refreshFromNpm(env) {
+  const binDir = await npmBinDir(execFile, env);
+  if (!binDir) return;
+  const zclaude = join(binDir, process.platform === "win32" ? "zclaude.cmd" : "zclaude");
+  await new Promise((resolve) => {
+    const child = spawn(zclaude, ["self", "services"], { stdio: "inherit", env, shell: process.platform === "win32" });
+    child.on("error", (error) => {
+      warn(`Services not refreshed (${error.message}). Run \`zclaude self services\`.`);
+      resolve();
+    });
+    child.on("exit", resolve);
+  });
+}
+
 /** Update in place, using whichever install path put zclaude here. */
 export async function cmdSelfUpdate({ options, env }) {
   const latest = await fetchLatestVersion();
@@ -230,6 +274,8 @@ export async function cmdSelfUpdate({ options, env }) {
     );
     return EXIT.OK;
   }
+  // install.sh refreshes the services itself; npm runs no script of ours, so the new binary is asked here.
+  if (kind === "npm") await refreshFromNpm(env);
   success(`Updated to ${installed}. Open a new terminal to use it.`);
   await mentionStaleExtension(env);
   return EXIT.OK;

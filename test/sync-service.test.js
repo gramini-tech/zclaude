@@ -79,3 +79,42 @@ describe("installing the sync service", () => {
     assert.ok((await calls()).some((call) => /systemctl --user (re)?start|enable --now/u.test(call)));
   });
 });
+
+describe("refreshing the sync service after an install or update", () => {
+  it("adds nothing where it is not installed", async () => {
+    const result = await SYNC_SERVICE.refresh({
+      env: { ...baseEnv, STUB_PRINT: "" },
+      platform: "darwin",
+      logDir: home,
+    });
+    assert.equal(result.state, "absent");
+    assert.deepEqual(await calls(), []);
+  });
+
+  it("leaves a current file alone, even when the service is down: a refresh never starts what was stopped", async () => {
+    await SYNC_SERVICE.install({ env: { ...baseEnv, STUB_PRINT: "" }, platform: "darwin", logDir: home });
+    await rm(callLog, { force: true });
+    const env = { ...baseEnv, STUB_PRINT: "state = not running" };
+    assert.equal((await SYNC_SERVICE.refresh({ env, platform: "darwin", logDir: home })).state, "current");
+    assert.deepEqual(await calls(), []);
+  });
+
+  it("rewrites and reloads a file an older zclaude wrote", async () => {
+    const env = { ...baseEnv, STUB_PRINT: "state = running" };
+    await mkdir(join(home, "Library", "LaunchAgents"), { recursive: true });
+    await writeFile(SYNC_SERVICE.agentPath(env), "<plist>/opt/homebrew/Cellar/node/26.9.0/bin/node</plist>\n");
+    const result = await SYNC_SERVICE.refresh({ env, platform: "darwin", logDir: home });
+    assert.equal(result.state, "rewritten");
+    const text = await readFile(SYNC_SERVICE.agentPath(env), "utf8");
+    assert.ok(text.includes(SYNC_SERVICE.command({ env }).at(-1)), "the current command is written");
+    assert.ok((await calls()).some((call) => call.startsWith("launchctl bootstrap")));
+  });
+
+  it("on Linux, rewrites a stale unit the same way", async () => {
+    const env = { ...baseEnv, STUB_ACTIVE: "yes" };
+    await mkdir(join(home, "config", "systemd", "user"), { recursive: true });
+    await writeFile(SYNC_SERVICE.unitPath(env), "[Service]\nExecStart=/old/node /old/zclaude.js sync watch\n");
+    assert.equal((await SYNC_SERVICE.refresh({ env, platform: "linux", logDir: home })).state, "rewritten");
+    assert.match(await readFile(SYNC_SERVICE.unitPath(env), "utf8"), /ExecStart=.*bin\/zclaude\.js sync watch/u);
+  });
+});

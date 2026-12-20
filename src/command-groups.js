@@ -85,16 +85,18 @@ export function cmdSetupGroup(context) {
 const SELF_SUBCOMMANDS = Object.freeze(["info", "log", "update", "uninstall", "install"]);
 
 /**
- * `self <info|log|update|uninstall|install>`, and `self renew`, which is what
- * the renewal schedule runs and is not listed.
+ * `self <info|log|update|uninstall|install>`, and two that are not listed:
+ * `self renew`, which the renewal schedule runs, and `self services`, which
+ * install.sh and `self update` run.
  * @param {{options: object, env: NodeJS.ProcessEnv}} context
- * @param {{info: Function, log: Function, update: Function, uninstall: Function, install: Function}} handlers
+ * @param {{info: Function, log: Function, update: Function, uninstall: Function, install: Function, services: Function}} handlers
  */
 export function cmdSelfGroup(context, handlers) {
   const [sub, ...rest] = context.options.args ?? [];
   if (!sub) throw usageError("`zclaude self` needs a subcommand.", `One of: ${SELF_SUBCOMMANDS.join(", ")}.`);
   const next = { ...context, options: { ...context.options, args: rest } };
   if (sub === "renew") return renewNow(next);
+  if (sub === "services") return handlers.services(next);
   if (!SELF_SUBCOMMANDS.includes(sub))
     throw usageError(`\`zclaude self ${sub}\` is not a command.`, `One of: ${SELF_SUBCOMMANDS.join(", ")}.`);
   return handlers[sub](next);

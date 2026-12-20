@@ -1081,6 +1081,7 @@ const COMMAND_HANDLERS = {
       update: self.cmdSelfUpdate,
       uninstall: self.cmdSelfUninstall,
       install: self.cmdSelfInstall,
+      services: self.cmdSelfServices,
     });
   },
   exec: cmdExec,

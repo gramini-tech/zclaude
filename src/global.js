@@ -196,6 +196,15 @@ export function installedEntry() {
   return { entry, runner: join(dirname(dirname(entry)), "zclaude") };
 }
 
+/** Where Homebrew and the usual installers keep a `node` link that outlives a version directory. */
+const STABLE_NODE_DIRS = Object.freeze([
+  "/opt/homebrew/bin",
+  "/opt/homebrew/opt/node/bin",
+  "/usr/local/bin",
+  "/usr/local/opt/node/bin",
+  "/usr/bin",
+]);
+
 /**
  * A path to this Node that survives an upgrade. process.execPath is the real
  * file, which a package manager keeps under a versioned directory (Homebrew's
@@ -211,7 +220,10 @@ export function stableNode(execPath, env = process.env) {
     }
   };
   const target = real(execPath);
-  for (const dir of pathWithoutShims(env.PATH, env).split(delimiter)) {
+  // PATH first, then the places package managers keep a stable link: a process
+  // started by launchd, systemd or the editor often has none of them on PATH.
+  const dirs = [...pathWithoutShims(env.PATH, env).split(delimiter), ...STABLE_NODE_DIRS];
+  for (const dir of dirs) {
     const candidate = join(dir, "node");
     if (candidate !== execPath && target && real(candidate) === target) return candidate;
   }

@@ -13,7 +13,7 @@ import { buildPlainEnv, buildProfileEnv, buildZaiEnv } from "../src/claude.js";
 import { COMMAND_NAMES } from "../src/cli.js";
 import { ALL_HELP as HELP } from "../src/help.js";
 import { cmdAccountGroup, cmdSelfGroup, cmdSetupGroup } from "../src/command-groups.js";
-import { selfBinary } from "../src/renew-commands.js";
+import { renewCommand } from "../src/renew-commands.js";
 import { ROUTER_SUBCOMMANDS } from "../src/router-commands.js";
 import { EDITORS, EXTENSION_ID, packagedVersion, vsixPath } from "../src/vscode/index.js";
 import { vsixContents } from "../scripts/build-extension.js";
@@ -355,16 +355,13 @@ describe("documentation contract", () => {
       for (const text of [HELP, readme]) assert.ok(!text.includes(gone), `${gone} is still documented`);
   });
 
-  it("schedules this installation rather than whatever is on PATH", () => {
-    // A scheduled job outlives the shell that created it, so "zclaude" alone
-    // would break the moment PATH differs — which is exactly what happens
-    // inside launchd.
-    assert.equal(selfBinary({ ZCLAUDE_BIN: "/opt/zclaude" }, []), "/opt/zclaude");
-    assert.equal(
-      selfBinary({}, ["node", "/home/x/.zclaude/app/bin/zclaude.js"]),
-      "/home/x/.zclaude/app/bin/zclaude.js",
-    );
-    assert.equal(selfBinary({}, []), "zclaude");
+  it("schedules this installation, by Node named in full, never through PATH", () => {
+    // launchd starts a job with a bare PATH, so an entry that leans on its
+    // `#!/usr/bin/env node` line failed every run from 21 Sep to 20 Dec 2026.
+    const [node, entry, ...args] = renewCommand({ PATH: "/usr/bin:/bin" });
+    assert.ok(node.startsWith("/") && /node(\.exe)?$/u.test(node), `Node by path: ${node}`);
+    assert.match(entry, /bin[/\\]zclaude\.js$/u, "this installation's entry");
+    assert.deepEqual(args, ["self", "renew"]);
   });
 
   // The vsix is a build artefact that is committed, so it can silently fall

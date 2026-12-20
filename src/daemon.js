@@ -23,6 +23,19 @@ import {
   unloadAgent,
 } from "./os-service.js";
 
+/**
+ * What a service or a schedule runs: this installation's zclaude, started by a
+ * Node that survives upgrades, named in full. A scheduler starts its job with
+ * a bare PATH (launchd's has no /opt/homebrew/bin, cron's is /usr/bin:/bin), so
+ * leaning on the entry's `#!/usr/bin/env node` line fails every run: the
+ * renewal did exactly that from 21 Sep to 20 Dec 2026 without anyone seeing.
+ * @param {{args: readonly string[], env?: NodeJS.ProcessEnv, node?: string, nodeFlags?: readonly string[]}} spec
+ */
+export function serviceCommand({ args, env = process.env, node = process.execPath, nodeFlags = [] }) {
+  const { entry } = installedEntry();
+  return [stableNode(node, env), ...nodeFlags, entry, ...args];
+}
+
 const xml = (text) => String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const home = (env) => env.HOME || homedir();
 
@@ -41,10 +54,8 @@ export function defineService({ label: labelBase, unit: unitBase, description, a
     join(env.XDG_CONFIG_HOME || join(home(env), ".config"), "systemd", "user", unitOf(env));
 
   /** What the service runs: this installation's zclaude, by the Node that survives upgrades. */
-  const command = ({ env = process.env, node = process.execPath } = {}) => {
-    const { entry } = installedEntry();
-    return [stableNode(node, env), ...nodeFlags, entry, ...args];
-  };
+  const command = ({ env = process.env, node = process.execPath } = {}) =>
+    serviceCommand({ args, env, node, nodeFlags });
 
   /** KeepAlive on an unsuccessful exit only: a crash comes back, a clean exit stays down. */
   const plistFor = (parts, { logFile, env = process.env }) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -151,5 +162,29 @@ WantedBy=default.target
     return { removed: present, path };
   }
 
-  return { label, agentPath, unitPath, command, plistFor, unitFor, install, start, uninstall };
+  /**
+   * After an install or update: rewrite this service's file if it is on the
+   * machine and no longer what this installation would write (an older Node
+   * path, a different entry), and reload it. A service that is not installed
+   * stays uninstalled, and one whose file is current is left as it is,
+   * running or stopped: a refresh never starts what was down.
+   */
+  async function refresh({ env = process.env, platform = process.platform, logDir }) {
+    if (!(await installed({ env, platform }))) return { state: "absent" };
+    const parts = command({ env });
+    const path = platform === "darwin" ? agentPath(env) : unitPath(env);
+    const want = platform === "darwin" ? plistFor(parts, { logFile: join(logDir, logName), env }) : unitFor(parts);
+    if ((await readFile(path, "utf8").catch(() => null)) === want) return { state: "current" };
+    const result = await install({ env, platform, logDir });
+    return { state: result.installed ? "rewritten" : "failed", detail: result.detail ?? null };
+  }
+
+  /** Whether this service's file is on the machine, loaded or not: what `self services` re-asserts. */
+  async function installed({ env = process.env, platform = process.platform } = {}) {
+    if (platform === "win32") return false;
+    const path = platform === "darwin" ? agentPath(env) : unitPath(env);
+    return (await readFile(path, "utf8").catch(() => null)) !== null;
+  }
+
+  return { label, agentPath, unitPath, command, plistFor, unitFor, install, installed, refresh, start, uninstall };
 }

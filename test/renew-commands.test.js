@@ -2,13 +2,21 @@
 // faked, so nothing here installs a real timer or reads a real credential.
 
 import assert from "node:assert/strict";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { claudeCredentialService } from "../src/profiles/keychain-name.js";
 import { putRegistered } from "../src/profiles/registry.js";
-import { installRenewal, removeRenewal, renewalStatus, renewNow } from "../src/renew-commands.js";
+import {
+  installRenewal,
+  removeRenewal,
+  renewalStatus,
+  renewCommand,
+  refreshRenewal,
+  renewNow,
+  scheduleProblems,
+} from "../src/renew-commands.js";
 import { agentPath } from "../src/renew/schedule.js";
 import { captureOutput, tempHome } from "./helpers.js";
 
@@ -46,7 +54,6 @@ async function setup({ profiles = {} } = {}) {
     USER: "tester",
     NO_COLOR: "1",
     PATH: `${tools.bin}:/usr/bin:/bin`,
-    ZCLAUDE_BIN: "/z/zclaude",
   };
   const items = new Map();
   for (const [name, expiresAt] of Object.entries(profiles)) {
@@ -120,6 +127,23 @@ describe("zclaude setup renewal and self renew", () => {
     }
   });
 
+  it("an install or update rewrites a schedule an older zclaude wrote, and leaves a current one", async () => {
+    const { home, env, security } = await setup({ profiles: { work: SOON } });
+    try {
+      assert.equal((await refreshRenewal({ env, platform: "darwin" })).state, "absent", "nothing is added");
+      await renew("install", { env, security });
+      assert.equal((await refreshRenewal({ env, platform: "darwin" })).state, "current");
+      // What 0.5.9 and earlier wrote: the entry alone, so launchd's bare PATH could not find node.
+      const old = (await readFile(agentPath(env), "utf8")).replace(/<string>[^<]*node<\/string>\s*/u, "");
+      await writeFile(agentPath(env), old);
+      assert.match((await renew("status", { env, security })).err, /not this installation's command/u);
+      assert.equal((await refreshRenewal({ env, platform: "darwin" })).state, "rewritten");
+      assert.ok((await readFile(agentPath(env), "utf8")).includes(`<string>${renewCommand(env)[0]}</string>`));
+    } finally {
+      await home.cleanup();
+    }
+  });
+
   it("runs, and prints a line for every profile", async () => {
     const { home, env, security } = await setup({ profiles: { soon: SOON, later: Date.now() + 8 * 3_600_000 } });
     try {
@@ -145,5 +169,35 @@ describe("zclaude setup renewal and self renew", () => {
     } finally {
       await home.cleanup();
     }
+  });
+});
+
+describe("what is wrong with a schedule", () => {
+  const HOUR = 3_600_000;
+  const now = Date.parse("2026-12-20T09:00:00Z");
+  const env = { HOME: "/h", ZCLAUDE_HOME: "/h/.zclaude", PATH: "/usr/bin:/bin" };
+
+  it("nothing, for this installation's command that ran recently", () => {
+    const schedule = { installed: true, command: renewCommand(env) };
+    assert.deepEqual(scheduleProblems(schedule, { lastRun: new Date(now - 5 * HOUR).toISOString() }, { env, now }), []);
+  });
+
+  it("names a command an older zclaude wrote: the entry alone, leaning on PATH for Node", () => {
+    const schedule = { installed: true, command: ["/h/.zclaude/app/bin/zclaude.js", "self", "renew"] };
+    const [problem] = scheduleProblems(schedule, { lastRun: new Date(now - HOUR).toISOString() }, { env, now });
+    assert.match(problem, /not this installation's command.*zclaude setup renewal/u);
+  });
+
+  it("says so when the job has not run for two intervals, and where its log is", () => {
+    const schedule = { installed: true, command: renewCommand(env) };
+    const [problem] = scheduleProblems(schedule, { lastRun: "2026-09-21T14:33:50.025Z" }, { env, now });
+    assert.match(problem, /has not run since 2026-09-21.*\/h\/\.zclaude\/logs\/renew\.log/u);
+    const scheduled = (hoursAgo) => ({ ...schedule, since: new Date(now - hoursAgo * HOUR).toISOString() });
+    assert.equal(scheduleProblems(scheduled(13), { lastRun: null }, { env, now }).length, 1, "never run in 13 h");
+    assert.deepEqual(scheduleProblems(scheduled(1), { lastRun: null }, { env, now }), [], "scheduled an hour ago");
+  });
+
+  it("nothing when nothing is scheduled", () => {
+    assert.deepEqual(scheduleProblems({ installed: false }, { lastRun: null }, { env, now }), []);
   });
 });

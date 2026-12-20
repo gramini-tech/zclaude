@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.10
+
+- The renewal schedule had not run since 21 Sep: its LaunchAgent started `zclaude.js` through the
+  file's `#!/usr/bin/env node` line, and launchd's PATH has no `/opt/homebrew/bin`, so every run died
+  with `env: node: No such file or directory`. The schedule now names Node and the entry in full,
+  built by the same `serviceCommand` the router, sync and keys services use; systemd and cron get the
+  same command, quoted for each. `ZCLAUDE_BIN`, the override that let the schedule lean on PATH, is
+  gone.
+- `zclaude setup` warns when the schedule runs a command this installation would not write, or has
+  not run for two intervals (a never-run schedule is timed from when it was written), and names the
+  log.
+- Every install and `zclaude self update` runs `zclaude self services`, which rewrites any service or
+  schedule already on the machine (router, sync, keys agent, renewal) whose file an older zclaude
+  wrote, and leaves a current one untouched, running or stopped. Before, a unit kept whatever command
+  first wrote it: here the sync unit pinned a Homebrew Cellar path and the keys unit pointed at a git
+  checkout.
+- The Node a service runs is found by its stable link even when the installing process has no
+  Homebrew on PATH (`/opt/homebrew/bin`, `/usr/local/bin` and the `opt/node` links are tried after
+  PATH), so a unit never names a version directory the next `brew upgrade node` deletes.
+
 ## 0.5.9
 
 - `zclaude sync token` is gone. `zclaude sync login <machine>` (or "Sign in another machine…" in the

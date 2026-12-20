@@ -346,6 +346,10 @@ elif "$BIN_DIR/zclaude" account list --json 2>/dev/null | grep -q '"provider": *
   fi
 fi
 
+# Services and schedules already on this machine (router, sync, keys agent,
+# renewal) are rewritten to run this installation; nothing absent is added.
+"$BIN_DIR/zclaude" self services || warn "A background service could not be rewritten. Run: zclaude self services"
+
 # ------------------------------------------------------------------- verify
 if ! "$BIN_DIR/zclaude" --version >/dev/null 2>&1; then
   die "zclaude was installed but '$BIN_DIR/zclaude --version' failed. Run it with --verbose to see why."

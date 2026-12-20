@@ -692,8 +692,10 @@ refreshes **only** what is inside two hours of expiring; `zclaude setup` shows w
 scheduled, the last run and anything quarantined; `zclaude setup renewal --remove` removes it. It
 lives as a LaunchAgent at `~/Library/LaunchAgents/com.zclaude.renew.plist` on macOS, a systemd user
 timer under `~/.config/systemd/user/` on Linux, and a marked `crontab` line where systemd is not in
-charge; on Windows it prints the `schtasks` command rather than running it. `ZCLAUDE_BIN` names the
-command a scheduler runs, when it should not be the copy on your PATH.
+charge; on Windows it prints the `schtasks` command rather than running it. The schedule names Node and
+this installation's entry in full, since a scheduler starts its job with a bare PATH; `zclaude setup`
+warns when the schedule runs some other command or has not run for twelve hours, and every install or
+`zclaude self update` rewrites it, along with the router, sync and keys services, for the new copy.
 
 ### One refresher per login
 
@@ -910,7 +912,6 @@ and the shims `~/.zclaude/bin`.
 | `ZCLAUDE_CLAUDE_BIN`                                                                                                                                 | path to `claude`                                                                                                           |
 | `ZCLAUDE_EXEC_DEPTH`                                                                                                                                 | set on a claude zclaude starts; a chain deeper than eight is refused as a shim calling itself                              |
 | `ZCLAUDE_KEYS_AGENT`                                                                                                                                 | set by zclaude in the keys agent's own process, so it reads the Keychain itself and never asks itself                      |
-| `ZCLAUDE_BIN`                                                                                                                                        | the command a renewal scheduler runs, when it should not be this installation                                              |
 | `ZCLAUDE_INSTALL_KIND`                                                                                                                               | force how `self update` and `self uninstall` work: `installer`, `npm` or `checkout`                                        |
 | `ZCLAUDE_NO_KEYCHAIN=1`                                                                                                                              | use the file store even on macOS                                                                                           |
 | `ZCLAUDE_NO_NATIVE_CALLBACK=1`                                                                                                                       | always paste the redirect URL                                                                                              |

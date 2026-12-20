@@ -22,6 +22,9 @@ import {
 } from "../src/renew/schedule.js";
 import { tempHome } from "./helpers.js";
 
+/** What renew-commands.js hands the schedule: Node by full path, the entry, `self renew`. */
+const cmd = (entry, node = "/opt/homebrew/bin/node") => [node, entry, "self", "renew"];
+
 /** A directory of fake tools that log their arguments and can be made to fail. */
 async function fakeTools(home, { present = ["launchctl", "systemctl", "crontab"], crontab = "" } = {}) {
   const bin = join(home.dir, "fake-bin");
@@ -53,11 +56,12 @@ async function fakeTools(home, { present = ["launchctl", "systemctl", "crontab"]
 
 describe("what gets written", () => {
   it("writes a plist launchd will accept, pointing at this installation", () => {
-    const plist = plistFor("/home/x/.zclaude/app/zclaude", { logDir: "/home/x/.zclaude/logs" });
+    const plist = plistFor(cmd("/home/x/.zclaude/app/bin/zclaude.js"), { logDir: "/home/x/.zclaude/logs" });
     assert.match(plist, /<key>Label<\/key><string>com\.zclaude\.renew<\/string>/u);
     assert.match(
       plist,
-      /<string>\/home\/x\/\.zclaude\/app\/zclaude<\/string>\s*<string>self<\/string>\s*<string>renew<\/string>/u,
+      /<string>\/opt\/homebrew\/bin\/node<\/string>\s*<string>\/home\/x\/\.zclaude\/app\/bin\/zclaude\.js<\/string>\s*<string>self<\/string>\s*<string>renew<\/string>/u,
+      "Node is named, so launchd's bare PATH cannot break it",
     );
     assert.match(plist, new RegExp(`<key>StartInterval</key><integer>${INTERVAL_SECONDS}</integer>`, "u"));
     // Not at load: an install should not trigger a token refresh on the spot.
@@ -66,19 +70,20 @@ describe("what gets written", () => {
   });
 
   it("writes a systemd timer that catches up after a machine was asleep", () => {
-    const units = unitsFor("/home/x/.local/bin/zclaude");
-    assert.match(units.service, /ExecStart=\/home\/x\/\.local\/bin\/zclaude self renew/u);
+    const units = unitsFor(cmd("/home/x/my apps/zclaude.js", "/usr/bin/node"));
+    assert.match(units.service, /ExecStart=\/usr\/bin\/node "\/home\/x\/my apps\/zclaude\.js" self renew/u);
     assert.match(units.timer, new RegExp(`OnUnitActiveSec=${INTERVAL_SECONDS}s`, "u"));
     assert.match(units.timer, /Persistent=true/u);
   });
 
   it("writes a crontab line that can be found again by name", () => {
     const own = { HOME: homedir(), ZCLAUDE_HOME: join(userInfo().homedir, ".zclaude") };
-    const line = cronLine("/usr/local/bin/zclaude", { env: own });
-    assert.match(line, /^0 \*\/6 \* \* \* \/usr\/local\/bin\/zclaude self renew/u);
+    const line = cronLine(cmd("/usr/local/lib/zclaude.js", "/usr/local/bin/node"), { env: own });
+    assert.match(line, /^0 \*\/6 \* \* \* \/usr\/local\/bin\/node \/usr\/local\/lib\/zclaude\.js self renew/u);
+    assert.match(cronLine(cmd("/it's here.js"), { env: own }), / '\/it'\\''s here\.js' self renew/u, "quoted for sh");
     assert.match(line, /# zclaude renew$/u, "the marker is how uninstall removes exactly this line");
     assert.match(
-      cronLine("/z", { env: { HOME: "/scratch" } }),
+      cronLine(cmd("/z"), { env: { HOME: "/scratch" } }),
       /# zclaude renew [0-9a-f]{8}$/u,
       "a scratch home's own marker",
     );
@@ -90,7 +95,7 @@ describe("installing and removing the schedule", () => {
     const home = await tempHome();
     try {
       const tools = await fakeTools(home);
-      const result = await install({ binary: "/z/zclaude", env: tools.env, platform: "darwin" });
+      const result = await install({ command: cmd("/z/zclaude"), env: tools.env, platform: "darwin" });
       assert.equal(result.installed, true);
       assert.equal(result.mechanism, "launchd");
       assert.equal(result.path, agentPath(tools.env));
@@ -105,7 +110,7 @@ describe("installing and removing the schedule", () => {
 
       const reported = await status({ env: tools.env, platform: "darwin" });
       assert.equal(reported.installed, true);
-      assert.equal(reported.binary, "/z/zclaude");
+      assert.deepEqual(reported.command, cmd("/z/zclaude"), "read back whole, so a stale one can be spotted");
 
       const removed = await uninstall({ env: tools.env, platform: "darwin" });
       assert.deepEqual(removed.removed, [agentPath(tools.env)]);
@@ -120,8 +125,8 @@ describe("installing and removing the schedule", () => {
     const home = await tempHome();
     try {
       const tools = await fakeTools(home);
-      await install({ binary: "/z/zclaude", env: tools.env, platform: "darwin" });
-      await install({ binary: "/z/zclaude", env: tools.env, platform: "darwin" });
+      await install({ command: cmd("/z/zclaude"), env: tools.env, platform: "darwin" });
+      await install({ command: cmd("/z/zclaude"), env: tools.env, platform: "darwin" });
       const plist = await readFile(agentPath(tools.env), "utf8");
       assert.equal(plist.split(LABEL(tools.env)).length - 1, 1, "one label, one job");
     } finally {
@@ -134,10 +139,13 @@ describe("installing and removing the schedule", () => {
     try {
       const tools = await fakeTools(home);
       const paths = timerPaths(tools.env);
-      const result = await install({ binary: "/z/zclaude", env: tools.env, platform: "linux" });
+      const result = await install({ command: cmd("/z/zclaude"), env: tools.env, platform: "linux" });
       assert.equal(result.mechanism, "systemd");
       assert.match(await tools.read(), /systemctl --user enable --now zclaude-renew-[0-9a-f]{8}\.timer/u);
-      assert.match(await readFile(paths.service, "utf8"), /ExecStart=\/z\/zclaude self renew/u);
+      assert.match(
+        await readFile(paths.service, "utf8"),
+        /ExecStart=\/opt\/homebrew\/bin\/node \/z\/zclaude self renew/u,
+      );
 
       const removed = await uninstall({ env: tools.env, platform: "linux" });
       assert.deepEqual(removed.removed, [paths.timer]);
@@ -151,7 +159,7 @@ describe("installing and removing the schedule", () => {
     const home = await tempHome();
     try {
       const tools = await fakeTools(home, { present: ["crontab"], crontab: "0 9 * * * backup.sh\n" });
-      const result = await install({ binary: "/z/zclaude", env: tools.env, platform: "linux" });
+      const result = await install({ command: cmd("/z/zclaude"), env: tools.env, platform: "linux" });
       assert.equal(result.mechanism, "cron");
       const cron = await tools.cron();
       assert.match(cron, /backup\.sh/u, "someone else's job is not collateral");
@@ -171,7 +179,7 @@ describe("installing and removing the schedule", () => {
     try {
       const live = "0 */6 * * * /Users/x/.zclaude/app/zclaude self renew >/dev/null 2>&1 # zclaude renew\n";
       const tools = await fakeTools(home, { present: ["crontab"], crontab: live });
-      await install({ binary: "/z/zclaude", env: tools.env, platform: "linux" });
+      await install({ command: cmd("/z/zclaude"), env: tools.env, platform: "linux" });
       await uninstall({ env: tools.env, platform: "linux" });
       assert.equal(await tools.cron(), live);
     } finally {
@@ -183,8 +191,8 @@ describe("installing and removing the schedule", () => {
     const home = await tempHome();
     try {
       const tools = await fakeTools(home, { present: ["crontab"] });
-      await install({ binary: "/z/old", env: tools.env, platform: "linux" });
-      await install({ binary: "/z/new", env: tools.env, platform: "linux" });
+      await install({ command: cmd("/z/old"), env: tools.env, platform: "linux" });
+      await install({ command: cmd("/z/new"), env: tools.env, platform: "linux" });
       const cron = await tools.cron();
       assert.equal(cron.split("# zclaude renew").length - 1, 1);
       assert.match(cron, /\/z\/new/u);
@@ -197,7 +205,7 @@ describe("installing and removing the schedule", () => {
     const home = await tempHome();
     try {
       const tools = await fakeTools(home);
-      const result = await install({ binary: "C:/zclaude.cmd", env: tools.env, platform: "win32" });
+      const result = await install({ command: cmd("C:/zclaude.cmd"), env: tools.env, platform: "win32" });
       assert.equal(result.installed, false);
       assert.match(result.command, /schtasks \/create/u);
       assert.equal(await tools.read(), "", "nothing was run");

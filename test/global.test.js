@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmod, lstat, mkdir, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
@@ -193,15 +194,33 @@ describe("claude shims", () => {
       assert.equal(got, join(bin, "node"));
     });
 
-    it("keeps execPath when no PATH entry resolves to it, or only the shim directory does", async () => {
-      assert.equal(stableNode(process.execPath, { ...env, PATH: "" }), process.execPath);
+    it("keeps execPath when nothing resolves to it, or only the shim directory does", async () => {
+      // A Node no well-known link points at (a private build, a version manager's copy).
+      const own = join(home.dir, "private", "node");
+      await mkdir(join(home.dir, "private"), { recursive: true });
+      await writeFile(own, "#!/bin/sh\n", { mode: 0o755 });
+      assert.equal(stableNode(own, { ...env, PATH: "" }), own);
       const other = join(home.dir, "other");
       await mkdir(other, { recursive: true });
       await writeFile(join(other, "node"), "#!/bin/sh\n", { mode: 0o755 });
-      assert.equal(stableNode(process.execPath, { ...env, PATH: other }), process.execPath);
+      assert.equal(stableNode(own, { ...env, PATH: other }), own);
       await mkdir(shimDir(env), { recursive: true });
-      await symlink(process.execPath, join(shimDir(env), "node"));
-      assert.equal(stableNode(process.execPath, { ...env, PATH: shimDir(env) }), process.execPath);
+      await symlink(own, join(shimDir(env), "node"));
+      assert.equal(stableNode(own, { ...env, PATH: shimDir(env) }), own);
+    });
+
+    it("finds a well-known link when PATH has none, as under launchd or systemd", () => {
+      // The sync unit was written by a process whose PATH lacked /opt/homebrew/bin, and
+      // pinned the Cellar path the next `brew upgrade node` deletes.
+      const known = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"].find((path) => {
+        try {
+          return realpathSync(path) === realpathSync(process.execPath);
+        } catch {
+          return false;
+        }
+      });
+      if (!known) return; // this machine's Node is not behind any of them
+      assert.equal(stableNode(realpathSync(process.execPath), { ...env, PATH: "" }), known);
     });
 
     it("keeps execPath when it cannot be resolved", () => {

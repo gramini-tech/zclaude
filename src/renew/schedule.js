@@ -13,7 +13,7 @@
 // both call uninstall().
 
 import { execFile } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -52,16 +52,21 @@ export function timerPaths(env = process.env) {
   return { dir, service: join(dir, timer.replace(/\.timer$/u, ".service")), timer: join(dir, timer) };
 }
 
-/** The command the scheduler runs. */
-function renewCommand(binary) {
-  return [binary, "self", "renew"];
-}
+/** What the schedule runs: `zclaude self renew`, by Node named in full (daemon.js serviceCommand). */
+export const RENEW_ARGS = Object.freeze(["self", "renew"]);
+
+const xml = (text) => String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+/** systemd's ExecStart quoting: a part with a space, a quote or a backslash goes in double quotes. */
+const systemdArg = (part) =>
+  /[\s"\\]/u.test(part) ? `"${part.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : part;
+/** POSIX shell quoting for the crontab line. */
+const shellArg = (part) => (/^[\w./:=@%+-]+$/u.test(part) ? part : `'${part.replaceAll("'", "'\\''")}'`);
 
 /**
- * @param {string} binary
+ * @param {readonly string[]} command
  * @param {{intervalSeconds?: number, logDir?: string, env?: NodeJS.ProcessEnv}} [options]
  */
-export function plistFor(binary, { intervalSeconds = INTERVAL_SECONDS, logDir, env = process.env } = {}) {
+export function plistFor(command, { intervalSeconds = INTERVAL_SECONDS, logDir, env = process.env } = {}) {
   const out = logDir ? join(logDir, "renew.log") : "/dev/null";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "${PLIST_DTD}">
@@ -69,27 +74,25 @@ export function plistFor(binary, { intervalSeconds = INTERVAL_SECONDS, logDir, e
 <dict>
   <key>Label</key><string>${LABEL(env)}</string>
   <key>ProgramArguments</key>
-  <array>${renewCommand(binary)
-    .map((part) => `\n    <string>${part}</string>`)
-    .join("")}
+  <array>${command.map((part) => `\n    <string>${xml(part)}</string>`).join("")}
   </array>
   <key>StartInterval</key><integer>${intervalSeconds}</integer>
   <key>RunAtLoad</key><false/>
-  <key>StandardOutPath</key><string>${out}</string>
-  <key>StandardErrorPath</key><string>${out}</string>
+  <key>StandardOutPath</key><string>${xml(out)}</string>
+  <key>StandardErrorPath</key><string>${xml(out)}</string>
   <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>
 `;
 }
 
-export function unitsFor(binary, { intervalSeconds = INTERVAL_SECONDS } = {}) {
+export function unitsFor(command, { intervalSeconds = INTERVAL_SECONDS } = {}) {
   const service = `[Unit]
 Description=Keep zclaude profile logins alive
 
 [Service]
 Type=oneshot
-ExecStart=${renewCommand(binary).join(" ")}
+ExecStart=${command.map(systemdArg).join(" ")}
 `;
   const timer = `[Unit]
 Description=Keep zclaude profile logins alive
@@ -105,22 +108,22 @@ WantedBy=timers.target
   return { service, timer };
 }
 
-export function cronLine(binary, { intervalSeconds = INTERVAL_SECONDS, env = process.env } = {}) {
+export function cronLine(command, { intervalSeconds = INTERVAL_SECONDS, env = process.env } = {}) {
   const hours = Math.max(1, Math.round(intervalSeconds / 3600));
-  return `0 */${hours} * * * ${renewCommand(binary).join(" ")} >/dev/null 2>&1 ${cronMarker(env)}`;
+  return `0 */${hours} * * * ${command.map(shellArg).join(" ")} >/dev/null 2>&1 ${cronMarker(env)}`;
 }
 
 // ------------------------------------------------------------------ install
 
 /**
  * Ask the system to run the renewal every few hours.
- * @param {{binary: string, env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, logDir?: string}} args
+ * @param {{command: readonly string[], env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, logDir?: string}} args
  */
-export async function install({ binary, env = process.env, platform = process.platform, logDir }) {
+export async function install({ command, env = process.env, platform = process.platform, logDir }) {
   if (platform === "darwin") {
     const path = agentPath(env);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, plistFor(binary, { logDir, env }));
+    await writeFile(path, plistFor(command, { logDir, env }));
     const loaded = await loadAgent(LABEL(env), path, { env });
     if (!loaded.ok) return { installed: false, mechanism: "launchd", path, detail: loaded.detail };
     log.info("renew", "launch agent installed", { path });
@@ -131,13 +134,13 @@ export async function install({ binary, env = process.env, platform = process.pl
     return {
       installed: false,
       mechanism: "schtasks",
-      command: `schtasks /create /tn "zclaude renew" /tr "${renewCommand(binary).join(" ")}" /sc hourly /mo ${Math.round(INTERVAL_SECONDS / 3600)}`,
+      command: `schtasks /create /tn "zclaude renew" /tr "${command.map((part) => (/\s/u.test(part) ? `\\"${part}\\"` : part)).join(" ")}" /sc hourly /mo ${Math.round(INTERVAL_SECONDS / 3600)}`,
     };
   }
 
   if (await hasSystemd(env)) {
     const paths = timerPaths(env);
-    const units = unitsFor(binary);
+    const units = unitsFor(command);
     await mkdir(paths.dir, { recursive: true });
     await writeFile(paths.service, units.service);
     await writeFile(paths.timer, units.timer);
@@ -150,7 +153,7 @@ export async function install({ binary, env = process.env, platform = process.pl
 
   const current = await run("crontab", ["-l"], { env });
   const lines = (current.ok ? current.stdout : "").split("\n").filter((line) => !isOurs(line, env));
-  const next = [...lines.filter(Boolean), cronLine(binary, { env })].join("\n");
+  const next = [...lines.filter(Boolean), cronLine(command, { env })].join("\n");
   const written = await runWithInput("crontab", ["-"], `${next}\n`, env);
   if (!written.ok) return { installed: false, mechanism: "cron", detail: written.stderr };
   log.info("renew", "crontab line installed", {});
@@ -212,14 +215,30 @@ export async function status({ env = process.env, platform = process.platform } 
     const plist = await readFile(path, "utf8").catch(() => null);
     if (plist === null) return { installed: false, mechanism: "launchd" };
     const listed = await run("launchctl", ["list", LABEL(env)], { env });
-    return { installed: true, mechanism: "launchd", path, loaded: listed.ok, binary: binaryFromPlist(plist) };
+    return {
+      installed: true,
+      mechanism: "launchd",
+      path,
+      loaded: listed.ok,
+      command: commandFromPlist(plist),
+      since: await writtenAt(path),
+    };
   }
   if (platform === "win32") return { installed: false, mechanism: "schtasks" };
   const paths = timerPaths(env);
   const unit = await readFile(paths.timer, "utf8").catch(() => null);
   if (unit !== null) {
     const active = await run("systemctl", ["--user", "is-enabled", timerUnit(env)], { env });
-    return { installed: true, mechanism: "systemd", path: paths.timer, loaded: active.ok };
+    const service = await readFile(paths.service, "utf8").catch(() => "");
+    const execStart = service.match(/^ExecStart=(.*)$/mu)?.[1] ?? null;
+    return {
+      installed: true,
+      mechanism: "systemd",
+      path: paths.timer,
+      loaded: active.ok,
+      command: execStart ? execStart.split(" ") : null,
+      since: await writtenAt(paths.timer),
+    };
   }
   const current = await run("crontab", ["-l"], { env });
   if (current.ok && current.stdout.split("\n").some((line) => isOurs(line, env)))
@@ -227,13 +246,19 @@ export async function status({ env = process.env, platform = process.platform } 
   return { installed: false, mechanism: "cron" };
 }
 
+/** When a schedule file was last written, as an ISO time: how long a job that has never run has been waiting. */
+async function writtenAt(path) {
+  const info = await stat(path).catch(() => null);
+  return info ? info.mtime.toISOString() : null;
+}
+
 /**
- * The binary a plist was written for, so a moved install can be spotted.
- * Read from ProgramArguments rather than the first string that mentions
- * zclaude, which is the label.
+ * The command a plist was written for, so a stale or moved one can be
+ * spotted. Read from ProgramArguments rather than the first string that
+ * mentions zclaude, which is the label.
  */
-function binaryFromPlist(plist) {
+function commandFromPlist(plist) {
   const array = plist.match(/<key>ProgramArguments<\/key>\s*<array>([\S\s]*?)<\/array>/u);
-  const first = array?.[1].match(/<string>([^<]*)<\/string>/u);
-  return first ? first[1] : null;
+  if (!array) return null;
+  return [...array[1].matchAll(/<string>([^<]*)<\/string>/gu)].map((match) => match[1]);
 }

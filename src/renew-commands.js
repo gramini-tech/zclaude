@@ -4,19 +4,43 @@
 
 import { EXIT, usageError } from "./errors.js";
 import { zclaudeHome } from "./config.js";
+import { serviceCommand } from "./daemon.js";
 import { listRegistered } from "./profiles/registry.js";
 import { describeResult, runRenewal } from "./renew/job.js";
-import { INTERVAL_SECONDS, install, status, uninstall } from "./renew/schedule.js";
+import { INTERVAL_SECONDS, RENEW_ARGS, install, status, uninstall } from "./renew/schedule.js";
 import { readRenewState } from "./renew/state.js";
 import { info, paint, success, warn } from "./ui/log.js";
 import { join } from "node:path";
 
 const grey = (text) => paint(text, "grey", process.stdout);
 
-/** The command a scheduler should run: this installation, not whatever is on PATH. */
-export function selfBinary(env = process.env, argv = process.argv) {
-  const fromEnv = typeof env.ZCLAUDE_BIN === "string" && env.ZCLAUDE_BIN.trim() ? env.ZCLAUDE_BIN.trim() : null;
-  return fromEnv ?? argv[1] ?? "zclaude";
+/** The command the schedule runs: this installation, by Node named in full. */
+export const renewCommand = (env = process.env) => serviceCommand({ args: RENEW_ARGS, env });
+
+/**
+ * What is wrong with a schedule that is in place: a command this installation
+ * would not write (an older zclaude's, or one that leans on PATH), or a job
+ * that has not run for two of its intervals. Each is a sentence for a warning;
+ * none means it is healthy.
+ * @param {{installed: boolean, command?: string[] | null, since?: string | null}} schedule
+ * @param {{lastRun: string | null}} state
+ */
+export function scheduleProblems(schedule, state, { env = process.env, now = Date.now() } = {}) {
+  if (!schedule.installed) return [];
+  const problems = [];
+  const expected = renewCommand(env);
+  if (schedule.command && schedule.command.join(" ") !== expected.join(" "))
+    problems.push(
+      `The schedule runs \`${schedule.command.join(" ")}\`, not this installation's command. \`zclaude setup renewal\` rewrites it.`,
+    );
+  // A job that has never run is timed from when it was scheduled, so a fresh schedule is not a problem yet.
+  const reference = state.lastRun ?? schedule.since ?? null;
+  const last = reference ? Date.parse(reference) : NaN;
+  if (Number.isFinite(last) && now - last > 2 * INTERVAL_SECONDS * 1000)
+    problems.push(
+      `The renewal has not run since ${state.lastRun ?? `it was scheduled (${reference})`}. Its log: ${join(zclaudeHome(env), "logs", "renew.log")}.`,
+    );
+  return problems;
 }
 
 /**
@@ -45,7 +69,7 @@ export async function installRenewal({ env, options, platform }) {
     info("Run this again after `zclaude account add`, or pass --force to schedule it anyway.");
     return EXIT.OK;
   }
-  const result = await install({ binary: selfBinary(env), env, platform, logDir: join(zclaudeHome(env), "logs") });
+  const result = await install({ command: renewCommand(env), env, platform, logDir: join(zclaudeHome(env), "logs") });
   if (result.installed) {
     success(`Scheduled with ${result.mechanism}${result.path ? ` (${result.path})` : ""}.`);
     info(`It runs every ${INTERVAL_SECONDS / 3600} hours and refreshes only what is about to expire.`);
@@ -59,6 +83,16 @@ export async function installRenewal({ env, options, platform }) {
   throw usageError(`Could not schedule the renewal with ${result.mechanism}.`, result.detail);
 }
 
+/** After an install or update: rewrite a schedule that is in place but runs another command. */
+export async function refreshRenewal({ env = process.env, platform = process.platform } = {}) {
+  const schedule = await status({ env, platform });
+  if (!schedule.installed) return { state: "absent" };
+  const want = renewCommand(env);
+  if (schedule.command && schedule.command.join(" ") === want.join(" ")) return { state: "current" };
+  const result = await install({ command: want, env, platform, logDir: join(zclaudeHome(env), "logs") });
+  return { state: result.installed ? "rewritten" : "failed", detail: result.detail ?? null };
+}
+
 export async function removeRenewal({ env, platform }) {
   const result = await uninstall({ env, platform });
   if (result.removed.length === 0) info("Nothing was scheduled.");
@@ -69,7 +103,8 @@ export async function removeRenewal({ env, platform }) {
 export async function renewalStatus({ env, options, platform }) {
   const [schedule, state] = await Promise.all([status({ env, platform }), readRenewState(env)]);
   if (options.json) {
-    process.stdout.write(`${JSON.stringify({ schedule, ...state }, null, 2)}\n`);
+    const problems = scheduleProblems(schedule, state, { env });
+    process.stdout.write(`${JSON.stringify({ schedule, ...state, problems }, null, 2)}\n`);
     return EXIT.OK;
   }
   const label = (text) => grey(text.padEnd(12));
@@ -92,8 +127,7 @@ export async function renewalStatus({ env, options, platform }) {
     );
   }
   process.stdout.write(`${lines.filter(Boolean).join("\n")}\n`);
-  if (schedule.installed && schedule.binary && !schedule.binary.includes("zclaude")) {
-    warn(`The scheduled command is ${schedule.binary}, which does not look like zclaude any more.`);
-  }
+  const problems = scheduleProblems(schedule, state, { env });
+  for (const problem of problems) warn(problem);
   return EXIT.OK;
 }

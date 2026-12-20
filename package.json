@@ -1,6 +1,6 @@
 {
   "name": "zclaude",
-  "version": "0.5.9",
+  "version": "0.5.10",
   "description": "Run Claude Code on several accounts at once, and route one session across all of them: a profile per terminal, a local router that picks an account or provider per request, and every plan's remaining usage before you choose",
   "author": {
     "name": "Gramini Labs",

@@ -31,6 +31,7 @@ export const {
   plistFor,
   unitFor,
   install: installDaemon,
+  refresh: refreshDaemon,
   start: startDaemon,
   uninstall: uninstallDaemon,
 } = ROUTER;
