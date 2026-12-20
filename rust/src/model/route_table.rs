@@ -365,6 +365,29 @@ impl RouteTable {
         })
     }
 
+    /// Write a table received whole (sync's value, Node's `writeRouterConfig`): `_readme`
+    /// first, the default one when the value has none, then the rest as given.
+    pub fn write_value(
+        home: &crate::model::paths::Home,
+        value: &Map<String, Value>,
+    ) -> std::io::Result<()> {
+        let readme = value
+            .get("_readme")
+            .cloned()
+            .or_else(|| Self::default().to_value().get("_readme").cloned())
+            .unwrap_or(Value::Null);
+        let mut body = Map::new();
+        body.insert("_readme".into(), readme);
+        body.extend(
+            value
+                .iter()
+                .filter(|(k, _)| *k != "_readme")
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+        store::write_json_atomic(&home.route_table(), &Value::Object(body), 0o600)?;
+        crate::model::launch::invalidate_launch_table(home)
+    }
+
     /// Write the table (0600, atomic) and drop the launch table built from it, as Node does.
     pub fn write(&self, home: &crate::model::paths::Home) -> std::io::Result<()> {
         store::write_json_atomic(&home.route_table(), &self.to_value(), 0o600)?;

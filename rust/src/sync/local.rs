@@ -13,10 +13,11 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::model::active::Accounts;
 use crate::model::api::Client;
 use crate::model::credentials::{SystemSecurity, read_keychain};
 use crate::model::env::Env;
-use crate::model::paths::{Home, canonical_config_dir};
+use crate::model::paths::Home;
 use crate::model::registry::{Kind, Profile, Provider, Registry};
 use crate::model::store::{self, Read};
 use serde_json::{Map, Value, json};
@@ -71,44 +72,9 @@ impl<'a> Local<'a> {
         registry
     }
 
-    pub(crate) fn accounts_path(&self) -> PathBuf {
-        self.home.root().join("accounts.json")
-    }
-
-    /// The accounts file as Node reads it: the active account, when it was set, and the pins by real folder.
+    /// The accounts file as Node reads it (the model's reader).
     pub(crate) fn accounts(&self) -> Accounts {
-        let raw = match store::read_json(&self.accounts_path()) {
-            Read::Json(value) => value,
-            _ => json!({}),
-        };
-        let active = raw
-            .get("active")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|a| !a.is_empty())
-            .unwrap_or(DEFAULT_ACCOUNT)
-            .to_owned();
-        let mut pins: Vec<(String, String)> = Vec::new();
-        for (dir, account) in raw
-            .get("pins")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-        {
-            let account = account.as_str().map(str::trim).filter(|a| !a.is_empty());
-            if let (Some(account), false) = (account, dir.trim().is_empty()) {
-                let folder = real_folder(dir);
-                match pins.iter_mut().find(|(d, _)| *d == folder) {
-                    Some(held) => account.clone_into(&mut held.1),
-                    None => pins.push((folder, account.to_owned())),
-                }
-            }
-        }
-        Accounts {
-            active,
-            since: raw.get("since").and_then(Value::as_str).map(str::to_owned),
-            pins,
-        }
+        Accounts::read(self.home, &std::env::current_dir().unwrap_or_default())
     }
 
     /// A folder as synced: from the home directory when it is under it, so it lands on the same place on every machine.
@@ -248,23 +214,6 @@ impl<'a> Local<'a> {
             .map(|root| root.join("zai-profile.json"))
             .collect()
     }
-}
-
-/// The accounts file, read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Accounts {
-    pub active: String,
-    pub since: Option<String>,
-    pub pins: Vec<(String, String)>,
-}
-
-/// A folder as a process started in it sees it: absolute, and through any symlink to the
-/// real path, because that is what the working directory reports. A folder that does not
-/// exist yet keeps its spelling.
-pub(crate) fn real_folder(dir: &str) -> String {
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let canonical = canonical_config_dir(dir, &cwd).unwrap_or_else(|_| dir.to_owned());
-    std::fs::canonicalize(&canonical).map_or(canonical, |real| real.display().to_string())
 }
 
 /// The record's portable fields, in Node's order, those it has.

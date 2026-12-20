@@ -12,10 +12,11 @@ use crate::model::route_table::RouteTable;
 use crate::model::store;
 use serde_json::{Map, Value, json};
 
+use crate::model::active::{Accounts, real_folder};
 use crate::model::keychain::{self, OwnItem, SystemKeychain};
 use crate::model::time::{iso, now_ms};
 use crate::sync::error::{Result, SyncError};
-use crate::sync::local::{DEFAULT_ACCOUNT, Local, real_folder};
+use crate::sync::local::{DEFAULT_ACCOUNT, Local};
 
 impl Local<'_> {
     fn daemon(&mut self) -> Result<&Client> {
@@ -217,29 +218,9 @@ impl Local<'_> {
         let Some(object) = value.as_object() else {
             return Ok("router table left alone".to_owned());
         };
-        let readme = object
-            .get("_readme")
-            .cloned()
-            .or_else(|| RouteTable::default().to_value().get("_readme").cloned())
-            .unwrap_or(Value::Null);
-        let mut body = Map::new();
-        body.insert("_readme".into(), readme);
-        body.extend(
-            object
-                .iter()
-                .filter(|(k, _)| *k != "_readme")
-                .map(|(k, v)| (k.clone(), v.clone())),
-        );
-        store::write_json_atomic(&self.home.route_table(), &Value::Object(body), 0o600)
+        RouteTable::write_value(self.home, object)
             .map_err(|e| SyncError::local(format!("could not write the route table: {e}")))?;
-        self.invalidate_launch_table();
         Ok("router table updated".to_owned())
-    }
-
-    fn invalidate_launch_table(&self) {
-        for name in ["launch.env", "launch.cmd"] {
-            let _ = std::fs::remove_file(self.home.root().join(name));
-        }
     }
 
     fn write_accounts(
@@ -248,21 +229,13 @@ impl Local<'_> {
         since: Option<&str>,
         pins: &[(String, String)],
     ) -> Result<()> {
-        let mut body = Map::new();
-        body.insert("active".into(), active.into());
-        body.insert("since".into(), since.map_or(Value::Null, Into::into));
-        body.insert(
-            "pins".into(),
-            Value::Object(
-                pins.iter()
-                    .map(|(d, a)| (d.clone(), Value::String(a.clone())))
-                    .collect(),
-            ),
-        );
-        store::write_json_atomic(&self.accounts_path(), &Value::Object(body), 0o600)
-            .map_err(|e| SyncError::local(format!("could not write accounts.json: {e}")))?;
-        self.invalidate_launch_table();
-        Ok(())
+        Accounts {
+            active: active.to_owned(),
+            since: since.map(str::to_owned),
+            pins: pins.to_vec(),
+        }
+        .save(self.home)
+        .map_err(|e| SyncError::local(format!("could not write accounts.json: {e}")))
     }
 
     fn set_active(&self, account: &str) -> Result<()> {
@@ -277,7 +250,10 @@ impl Local<'_> {
                 "{folder} is not on this machine; its pin waits for it"
             ));
         }
-        let key = real_folder(&dir.display().to_string());
+        let key = real_folder(
+            &dir.display().to_string(),
+            &std::env::current_dir().unwrap_or_default(),
+        );
         let current = self.accounts();
         let mut pins: Vec<(String, String)> = current
             .pins

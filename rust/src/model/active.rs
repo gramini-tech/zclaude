@@ -115,7 +115,8 @@ impl Accounts {
         })
     }
 
-    fn write(&self, home: &Home) -> io::Result<()> {
+    /// Write the file (atomic, 0600) and drop the launch table built from it.
+    pub fn save(&self, home: &Home) -> io::Result<()> {
         store::write_json_atomic(&file(home), &self.to_value(), 0o600)?;
         // The active account and the pins are what the shim's table answers from.
         crate::model::launch::invalidate_launch_table(home)
@@ -145,7 +146,7 @@ pub fn set_active(home: &Home, account: &str, now_iso: &str, cwd: &Path) -> io::
     let mut accounts = Accounts::read(home, cwd);
     account.clone_into(&mut accounts.active);
     accounts.since = Some(now_iso.to_owned());
-    accounts.write(home)?;
+    accounts.save(home)?;
     Ok(accounts)
 }
 
@@ -160,7 +161,7 @@ pub fn set_pin(home: &Home, dir: &str, account: Option<&str>, cwd: &Path) -> io:
         },
         None => accounts.pins.retain(|(k, _)| *k != key),
     }
-    accounts.write(home)?;
+    accounts.save(home)?;
     Ok(PinDone {
         dir: key,
         account: account.map(str::to_owned),
