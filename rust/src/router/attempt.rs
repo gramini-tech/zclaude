@@ -274,7 +274,7 @@ impl Attempts<'_> {
             call = call.body(body);
         }
         let sent = call.send().await;
-        let now = now_ms();
+        let now = crate::model::time::now_js();
         let upstream = match sent {
             Ok(upstream) => upstream,
             Err(error) => {
@@ -368,7 +368,7 @@ impl Attempts<'_> {
             .timeout(self.timeout)
             .send()
             .await;
-        let now = now_ms();
+        let now = crate::model::time::now_js();
         let upstream = match sent {
             Ok(upstream) => upstream,
             Err(error) => {
@@ -470,13 +470,6 @@ fn next_unpenalised(why: String) -> Decision {
         scope: None,
         why,
     }
-}
-
-fn now_ms() -> f64 {
-    #[allow(clippy::cast_precision_loss)]
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64)
 }
 
 /// `Math.random()` for the transient-retry jitter: the clock's nanoseconds are plenty.

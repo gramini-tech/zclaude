@@ -7,8 +7,8 @@ use std::cmp::Ordering;
 
 use serde_json::{Map, Value, json};
 
+use crate::model::time::iso;
 use crate::sync::crypto::{CryptoError, Key, Sealed, open, seal};
-use crate::sync::time::iso;
 
 /// How long a deletion is kept.
 pub const TOMBSTONE_DAYS: i64 = 90;

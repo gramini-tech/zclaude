@@ -1,5 +1,7 @@
-//! Wall-clock time as sync's files hold it: epoch milliseconds, and ISO-8601
-//! with milliseconds and a `Z` (JavaScript's `toISOString`).
+//! The one clock: epoch milliseconds, and ISO-8601 with milliseconds and a `Z`
+//! (JavaScript's `Date.now()` and `toISOString()`). Code that follows JavaScript's
+//! number semantics (usage windows, the router's pacing) reads the same instant as
+//! an `f64` through [`now_js`] and [`iso_js`].
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -9,6 +11,26 @@ pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The same instant as a JavaScript number.
+#[must_use]
+pub fn now_js() -> f64 {
+    js(now_ms())
+}
+
+/// Epoch milliseconds as a JavaScript number: exact for every date before the year 287,396.
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn js(ms: i64) -> f64 {
+    ms as f64
+}
+
+/// `new Date(ms).toISOString()` for a JavaScript number, the fraction of a millisecond dropped.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)]
+pub fn iso_js(ms: f64) -> String {
+    iso(ms.trunc() as i64)
 }
 
 /// `new Date(ms).toISOString()` for years 0000 to 9999.

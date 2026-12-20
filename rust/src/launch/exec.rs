@@ -70,9 +70,7 @@ struct Refresh(Arc<Mutex<Option<JoinHandle<()>>>>);
 impl Refresh {
     fn start(&self, home: Home, vars: Vars, cwd: PathBuf) {
         let job = std::thread::spawn(move || {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+            let now = crate::model::time::now_ms().unsigned_abs();
             if let Err(error) = refresh_launch_table(&home, &vars, &cwd, now) {
                 tracing::warn!(%error, "launch table not written");
             }

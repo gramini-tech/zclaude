@@ -609,12 +609,6 @@ pub fn health(port: u16) -> Option<Value> {
     (body.get("ok") == Some(&Value::Bool(true))).then_some(body)
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
-}
-
 /// `router status --json`, which is also the extension's `api router`: on or
 /// off and the mode, the consent text, the alternates, who answered lately, the
 /// table and the daemon.
@@ -641,7 +635,7 @@ pub fn status(home: &Home) -> Value {
             )
         })
         .collect();
-    let now = now_ms();
+    let now = crate::model::time::now_ms().unsigned_abs();
     let all = ledger::read_recent(home.root(), usize::MAX);
     let recent = recent_entries(home, now.saturating_sub(SERVING_WINDOW_MS));
     let chronological: Vec<Value> = all.into_iter().rev().collect();

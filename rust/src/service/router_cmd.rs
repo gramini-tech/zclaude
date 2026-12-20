@@ -156,12 +156,6 @@ fn serving_lines(serving: &Value, now: u64) -> Vec<String> {
     lines
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
-}
-
 fn helper_rows(status: &Value) -> Vec<Row> {
     let helpers = status
         .get("alternates")
@@ -294,7 +288,7 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         Row::new("mode", grey("sessions go straight to Anthropic")).action("zclaude router on")
     }];
     rows.extend(helper_rows(&status));
-    let now = now_ms();
+    let now = crate::model::time::now_ms().unsigned_abs();
     for (i, line) in serving_lines(status.get("serving").unwrap_or(&Value::Null), now)
         .into_iter()
         .enumerate()

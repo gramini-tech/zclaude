@@ -20,7 +20,7 @@ use crate::model::cli::{Outcome, Parsed};
 use crate::model::env::Env;
 use serde_json::Value;
 
-use choice::{base_dir, now_ms};
+use choice::base_dir;
 
 /// The API calls this area answers; `None` when the path is not this area's.
 #[must_use]
@@ -43,7 +43,11 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
 
 /// `GET sessions`: everything running, and the counts by profile and by account.
 fn sessions(ctx: &Ctx<'_>) -> Value {
-    live::overview(&live::all_sessions(ctx.home, &base_dir(), now_ms()))
+    live::overview(&live::all_sessions(
+        ctx.home,
+        &base_dir(),
+        crate::model::time::now_js(),
+    ))
 }
 
 /// The `zclaude` commands this area owns.

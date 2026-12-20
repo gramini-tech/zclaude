@@ -70,13 +70,6 @@ fn names_in(row: &Value, field: &str) -> Vec<String> {
         .collect()
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64)
-}
-
 pub fn usage(parsed: &Parsed, env: &Env) -> Outcome {
     let client = connect(env)?;
     let rows_reply = client.get("profiles")?;
@@ -232,7 +225,7 @@ fn print_table(rows: &[Value], readings: &Value, active: &str, by_profile: &Valu
         active,
         by_profile,
         columns: terminal_columns(),
-        now: now_ms(),
+        now: crate::model::time::now_js(),
     };
     cli::out(&render_table(&inputs));
 }

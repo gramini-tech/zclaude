@@ -9,6 +9,7 @@ use crate::model::paths::Home;
 use serde_json::{Value, json};
 
 use crate::model::lock::{Lock, Policy};
+use crate::model::time::now_ms;
 use crate::sync::crypto::{Key, decode_key};
 use crate::sync::devices::{
     Approval, Pending, approve, deny, device_key, leave_vault, list_devices, pending_requests,
@@ -21,7 +22,6 @@ use crate::sync::local::Local;
 use crate::sync::secrets::{Secret, Secrets};
 use crate::sync::services::{self, Job};
 use crate::sync::state::{self, Fsm, FsmState, own_journal_path};
-use crate::sync::time::now_ms;
 use crate::sync::watch::SIGNED_OUT_MESSAGE;
 
 fn label() -> String {

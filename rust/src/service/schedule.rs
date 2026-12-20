@@ -44,7 +44,7 @@ fn written_at(path: &std::path::Path) -> Option<String> {
         .ok()?
         .as_millis();
     #[allow(clippy::cast_precision_loss)]
-    Some(crate::model::usage::iso_from_ms(ms as f64))
+    Some(crate::model::time::iso_js(ms as f64))
 }
 
 impl Manager<'_> {

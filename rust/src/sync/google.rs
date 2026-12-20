@@ -22,11 +22,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::model::time::now_ms;
 use crate::sync::crypto::random_bytes;
 use crate::sync::drive::{Changes, Drive, DriveFile};
 use crate::sync::error::{Result, SyncError};
 use crate::sync::state::sync_dir;
-use crate::sync::time::now_ms;
 
 pub const CLIENT_CONFIG_URL: &str = "https://gramini.com/zclaude/google-oauth.json";
 const SCOPES: [&str; 3] = [

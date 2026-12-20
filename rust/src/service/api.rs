@@ -18,14 +18,6 @@ use crate::service::models::{ANTHROPIC_MODELS_URL, Lister, Sources};
 use crate::service::system::Parts;
 use crate::service::{renew, routing, setup};
 
-fn now_ms() -> f64 {
-    #[allow(clippy::cast_precision_loss)]
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64);
-    ms
-}
-
 fn wrong_method(call: &Call) -> Reply {
     Err(ApiError::new(
         crate::model::api::ErrorKind::Invalid,
@@ -49,7 +41,7 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
         ["router", "models"] if call.method == "GET" => Ok(models(ctx, call)),
         ["router", "config"] => router_config(ctx, call),
         ["setup"] if call.method == "GET" => Ok(with_manager(ctx.home, ctx, |m| {
-            setup::status_value(m, ctx.home, now_ms())
+            setup::status_value(m, ctx.home, crate::model::time::now_js())
         })),
         ["setup", "services"] => services(ctx, call, None),
         ["setup", "services", name] => services(ctx, call, Some(name)),
@@ -173,7 +165,7 @@ pub fn catalogue(home: &Home, env: &crate::model::env::Env, force: bool) -> Valu
             zai_url: format!("{base}/api/coding/paas/v4/models"),
             zai_key,
         },
-        now_ms: now_ms(),
+        now_ms: crate::model::time::now_js(),
     };
     let mut out = serde_json::Map::new();
     for catalogue in lister.list_all(force) {
@@ -205,7 +197,7 @@ fn services(ctx: &Ctx<'_>, call: &Call, name: Option<&&str>) -> Reply {
             let all = setup::status_value(
                 &Parts::new(ctx.home, ctx.env).manager(&SystemRun),
                 ctx.home,
-                now_ms(),
+                crate::model::time::now_js(),
             );
             Ok(all.get("services").cloned().unwrap_or(Value::Null))
         }
@@ -254,7 +246,7 @@ fn services(ctx: &Ctx<'_>, call: &Call, name: Option<&&str>) -> Reply {
 fn renewal(ctx: &Ctx<'_>, call: &Call) -> Reply {
     match call.method.as_str() {
         "GET" => Ok(with_manager(ctx.home, ctx, |m| {
-            setup::renewal_value(m, ctx.home, now_ms())
+            setup::renewal_value(m, ctx.home, crate::model::time::now_js())
         })),
         "POST" => {
             let registry = crate::model::registry::Registry::read(

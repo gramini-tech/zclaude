@@ -28,11 +28,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::model::time::now_ms;
 use crate::sync::crypto::random_bytes;
 use crate::sync::error::{Result, SyncError};
 use crate::sync::mint_pages::{PageRow, batch_page, escape, notice, result_page, state_json};
 use crate::sync::remote_login::{Owner, OwnerError, check_owner, login_blob};
-use crate::sync::time::now_ms;
 
 const AUTHORIZE_URL: &str = "https://claude.com/cai/oauth/authorize";
 /// Where Claude's consent sends a browser that cannot reach this machine's localhost: a page showing the code to paste.

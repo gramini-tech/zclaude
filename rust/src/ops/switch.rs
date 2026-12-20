@@ -13,10 +13,8 @@ use crate::model::api::{ApiError, Call, Ctx, Reply};
 use crate::model::kill_switch::{self, OffRecord};
 use crate::model::launch::invalidate_launch_table;
 use crate::model::route_table::{AnthropicMode, RouteTable};
-use crate::model::usage::iso_from_ms;
 use serde_json::{Value, json};
 
-use crate::ops::choice::now_ms;
 use crate::ops::shims;
 
 fn io_error(what: &str, error: &std::io::Error) -> ApiError {
@@ -49,7 +47,7 @@ pub(crate) fn off(ctx: &Ctx<'_>, call: &Call) -> Reply {
     // A hand-made marker has nothing to restore and is left as it is.
     if !marked {
         let fresh = OffRecord {
-            at: iso_from_ms(now_ms()),
+            at: crate::model::time::iso_js(crate::model::time::now_js()),
             routing: loaded.enabled,
             anthropic: match loaded.anthropic {
                 AnthropicMode::Sticky => "sticky",

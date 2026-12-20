@@ -75,19 +75,13 @@ fn session_id() -> String {
     )
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
-}
-
 /// Record the running child; `None` when it could not be (a session that cannot
 /// be recorded still runs, it just does not show up in the list).
 fn track(home: &Home, seed: &SessionSeed, pid: u32) -> Option<String> {
     let record = SessionRecord {
         id: session_id(),
         host: hostname(),
-        started_at_ms: now_ms(),
+        started_at_ms: crate::model::time::now_ms().unsigned_abs(),
         profile: seed.profile.clone(),
         account: seed.account.clone(),
         account_key: seed.account_key.clone(),

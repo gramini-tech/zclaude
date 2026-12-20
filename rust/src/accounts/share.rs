@@ -440,7 +440,7 @@ pub fn plan_change(
 /// A UTC timestamp a directory can be named by (`20261220T093000Z`).
 #[must_use]
 pub fn stamp(now_ms: i64) -> String {
-    let iso = crate::model::usage::iso_from_ms(now_ms as f64);
+    let iso = crate::model::time::iso_js(now_ms as f64);
     let digits: String = iso
         .chars()
         .filter(|c| c.is_ascii_digit() || *c == 'T')

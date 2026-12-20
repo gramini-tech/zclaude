@@ -19,7 +19,6 @@ use crate::model::cli::{self, CliError, Outcome, Parsed};
 use crate::model::env::Env;
 use crate::model::lock::{Lock, Policy};
 use crate::model::paths::Home;
-use crate::model::usage::iso_from_ms;
 use serde_json::{Value, json};
 
 use crate::service::busy::system_ps;
@@ -219,7 +218,7 @@ fn finish(
             let mut next = state.clone();
             next.quarantined.insert(
                 name.to_owned(),
-                json!({ "fingerprint": print, "at": iso_from_ms(options.now_ms), "detail": detail }),
+                json!({ "fingerprint": print, "at": crate::model::time::iso_js(options.now_ms), "detail": detail }),
             );
             tracing::warn!(profile = name, %detail, "refresh lineage is dead");
             let reason = format!("\"{name}\" needs signing in again ({detail})");
@@ -279,7 +278,7 @@ pub fn run(machine: &Machine<'_>, options: &Options<'_>) -> Result<Report, Strin
             break;
         }
     }
-    let at = iso_from_ms(options.now_ms);
+    let at = crate::model::time::iso_js(options.now_ms);
     state.last_run = Some(at.clone());
     state.results = entries
         .iter()
@@ -310,13 +309,6 @@ pub fn run(machine: &Machine<'_>, options: &Options<'_>) -> Result<Report, Strin
     })
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64)
-}
-
 /// A run against the real machine: the Keychain, `ps`, Anthropic's token endpoint.
 pub fn run_now(
     home: &Home,
@@ -338,7 +330,7 @@ pub fn run_now(
         &Options {
             force,
             horizon_ms: HORIZON_MS,
-            now_ms: now_ms(),
+            now_ms: crate::model::time::now_js(),
             after_renew,
         },
     )

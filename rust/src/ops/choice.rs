@@ -8,7 +8,6 @@ use crate::model::active::{self, AUTO_ACCOUNT, Accounts, DEFAULT_ACCOUNT};
 use crate::model::api::{ApiError, Call, Ctx, Reply};
 use crate::model::paths::{Home, folds_case};
 use crate::model::registry::{CLASS_ORDER, Kind, Registry};
-use crate::model::usage::iso_from_ms;
 use serde_json::{Value, json};
 
 use crate::model::collate::locale_compare;
@@ -17,13 +16,6 @@ use crate::ops::shims;
 /// The folder the daemon was started in: only a base for a relative path, which clients never send.
 pub(crate) fn base_dir() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"))
-}
-
-#[allow(clippy::cast_precision_loss)]
-pub(crate) fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64)
 }
 
 /// `accounts.json` with the shims' state, as `zclaude api state` prints it.
@@ -114,8 +106,13 @@ pub(crate) fn set_active(ctx: &Ctx<'_>, call: &Call) -> Reply {
         return Err(ApiError::invalid("An account is needed."));
     }
     let account = require_account(ctx.home, name, "be the account sessions start on")?;
-    active::set_active(ctx.home, &account, &iso_from_ms(now_ms()), &base_dir())
-        .map_err(|e| io_error(&e))?;
+    active::set_active(
+        ctx.home,
+        &account,
+        &crate::model::time::iso_js(crate::model::time::now_js()),
+        &base_dir(),
+    )
+    .map_err(|e| io_error(&e))?;
     tracing::info!(account = %account, "active account set");
     (ctx.emit)(json!({ "kind": "use", "account": account }));
     Ok(overview(ctx))

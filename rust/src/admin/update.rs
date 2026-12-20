@@ -156,12 +156,6 @@ fn cache_path(home: &Home) -> PathBuf {
 
 const CHECK_EVERY_MS: u64 = 24 * 60 * 60 * 1000;
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
-}
-
 /// The latest version the last check found and when it ran (ms since the epoch).
 #[must_use]
 pub fn cached_latest(home: &Home) -> Option<(String, u64)> {
@@ -179,9 +173,12 @@ pub fn cached_latest(home: &Home) -> Option<(String, u64)> {
 #[must_use]
 pub fn latest_version(home: &Home, env: &Env, refresh: bool) -> Option<String> {
     let cached = cached_latest(home);
-    let fresh = cached
-        .as_ref()
-        .is_some_and(|(_, at)| now_ms().saturating_sub(*at) < CHECK_EVERY_MS);
+    let fresh = cached.as_ref().is_some_and(|(_, at)| {
+        crate::model::time::now_ms()
+            .unsigned_abs()
+            .saturating_sub(*at)
+            < CHECK_EVERY_MS
+    });
     if fresh && !refresh {
         return cached.map(|(v, _)| v);
     }
@@ -193,7 +190,7 @@ pub fn latest_version(home: &Home, env: &Env, refresh: bool) -> Option<String> {
             let version = release.version().to_owned();
             let _ = write_json_atomic(
                 &cache_path(home),
-                &json!({ "latest": version, "checkedAt": now_ms() }),
+                &json!({ "latest": version, "checkedAt": crate::model::time::now_ms().unsigned_abs() }),
                 0o600,
             );
             Some(version)

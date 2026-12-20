@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
@@ -151,12 +151,6 @@ pub async fn bind(port: u16, listen: Listen) -> std::io::Result<TcpListener> {
         Listen::Local => [127, 0, 0, 1],
     };
     TcpListener::bind(SocketAddr::from((ip, port))).await
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
 }
 
 fn full(body: impl Into<Bytes>) -> Body {
@@ -339,7 +333,7 @@ async fn handle(router: &Router, request: Request<Incoming>, peer: SocketAddr) -
                 token: &router.token,
                 port: router.port(),
                 host: host.and_then(|h| h.to_str().ok()).unwrap_or("127.0.0.1"),
-                now_ms: now_ms(),
+                now_ms: crate::model::time::now_ms().unsigned_abs(),
                 state: &state,
             };
             if to_app {
@@ -354,7 +348,10 @@ async fn handle(router: &Router, request: Request<Incoming>, peer: SocketAddr) -
         return api(router, request, &path).await;
     }
     router.served.fetch_add(1, Ordering::Relaxed);
-    router.last_served_at.store(now_ms(), Ordering::Relaxed);
+    router.last_served_at.store(
+        crate::model::time::now_ms().unsigned_abs(),
+        Ordering::Relaxed,
+    );
     // On this machine a missing or wrong token is not refused: the request goes
     // on the session's own login only (Node's passthroughOnly). From the network
     // it is refused, so the daemon is never an open relay.
@@ -503,7 +500,7 @@ impl Selector for Choosing<'_> {
             table,
             snapshot,
             penalties,
-            now_ms: now_ms(),
+            now_ms: crate::model::time::now_ms().unsigned_abs(),
         };
         picker.choose(ask, excluded, self.prefer.as_deref())
     }
@@ -513,9 +510,14 @@ impl Selector for Choosing<'_> {
             .routing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        routing
-            .penalties
-            .penalise(key, for_ms, why, now_ms(), klass, None);
+        routing.penalties.penalise(
+            key,
+            for_ms,
+            why,
+            crate::model::time::now_ms().unsigned_abs(),
+            klass,
+            None,
+        );
         routing.affinity.release(&self.conversation);
     }
 }
@@ -536,7 +538,7 @@ fn state_of(router: &Router) -> serde_json::Value {
         .collect();
     let sitting_out: Vec<serde_json::Value> = routing
         .penalties
-        .sitting_out(now_ms())
+        .sitting_out(crate::model::time::now_ms().unsigned_abs())
         .into_iter()
         .map(|(name, klass, until, why)| json!({ "name": name, "klass": klass, "until": until, "why": why }))
         .collect();
@@ -609,7 +611,7 @@ fn table_name(target: &Resolved) -> &str {
 }
 
 async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
-    let started_at = now_ms();
+    let started_at = crate::model::time::now_ms().unsigned_abs();
     let clock = Instant::now();
     let (parts, body) = request.into_parts();
     let Ok(collected) = Limited::new(body, router.body_cap).collect().await else {
@@ -642,7 +644,7 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .affinity
-        .get(&conversation, now_ms());
+        .get(&conversation, crate::model::time::now_ms().unsigned_abs());
     let mut selector = Choosing {
         routing: &router.routing,
         own_login_only: !admitted(router, &parts.headers) || request.command_check,
@@ -760,7 +762,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
         routing.affinity.bind(
             &request.conversation_key(),
             target.key(),
-            now_ms(),
+            crate::model::time::now_ms().unsigned_abs(),
             Some(request.cache_ttl_ms),
         );
     }

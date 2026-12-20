@@ -12,6 +12,7 @@ use crate::model::lock::{Lock, LockError, Policy};
 use crate::model::paths::Home;
 use serde_json::Value;
 
+use crate::model::time::iso;
 use crate::sync::collate::hash_of;
 use crate::sync::crypto::{DeviceKey, Key, decode_key, keyring_opens};
 use crate::sync::devices::{
@@ -26,7 +27,6 @@ use crate::sync::local::Local;
 use crate::sync::remote_login::receive_logins;
 use crate::sync::secrets::{Secret, Secrets};
 use crate::sync::state::{Agreed, SyncState, lock_path, own_journal_path, sync_dir, update};
-use crate::sync::time::iso;
 use crate::sync::vault::KEYRING_NAME;
 
 /// The order keys are applied in: a profile exists before its credential, and pins and the active account come last.

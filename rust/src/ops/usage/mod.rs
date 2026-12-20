@@ -18,7 +18,7 @@ use crate::router::machine::Machine;
 use serde_json::{Map, Value};
 
 use crate::model::collate::locale_compare;
-use crate::ops::choice::{base_dir, now_ms};
+use crate::ops::choice::base_dir;
 use lookup::{Record, Source, Sources};
 
 pub use fetch::Endpoints;
@@ -88,7 +88,7 @@ pub(crate) fn readings(
     sources: &Sources<'_>,
     force: bool,
 ) -> Value {
-    let found = for_all(home, records, sources, now_ms(), force);
+    let found = for_all(home, records, sources, crate::model::time::now_js(), force);
     Value::Object(found.into_iter().collect::<Map<String, Value>>())
 }
 

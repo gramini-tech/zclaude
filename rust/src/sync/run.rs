@@ -22,7 +22,7 @@ pub fn run_watch(home: &Home, env: &Env) -> Result<()> {
         Ok(connect(home, env)?.map(|c| Box::new(c.drive) as Box<dyn Drive>))
     };
     let round = |drive: &dyn Drive| round_on(drive, home, env);
-    let now = crate::sync::time::now_ms;
+    let now = crate::model::time::now_ms;
     // A person is asked in two places: a system notification, and every open console and the editor, told now.
     let announce = |label: &str, code: &str| {
         notify_join(label, code);

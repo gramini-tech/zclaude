@@ -484,9 +484,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         port: bound,
         token,
         host: router_state::hostname(),
-        started_at_ms: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0)),
+        started_at_ms: zclaude::model::time::now_ms().unsigned_abs(),
     };
     state
         .write(&home)

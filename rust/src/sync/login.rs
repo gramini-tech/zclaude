@@ -10,6 +10,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Kind, Provider};
 
+use crate::model::time::now_ms;
 use crate::sync::devices::Device;
 use crate::sync::drive::Drive;
 use crate::sync::error::{Result, SyncError};
@@ -18,7 +19,6 @@ use crate::sync::mint::{CONSENT_TIMEOUT, Endpoints, MintAccount, MintUx, Minted,
 use crate::sync::ops::vault_devices;
 use crate::sync::remote_login::{Route, login_name, seal_login, send_login};
 use crate::sync::state;
-use crate::sync::time::now_ms;
 
 /// How long `sync login` waits for the other machine to pick its logins up (it wakes every 30 s).
 pub const PICKUP_WAIT: Duration = Duration::from_secs(90);

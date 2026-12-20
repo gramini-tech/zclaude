@@ -6,7 +6,7 @@
 //! its warm prompt cache is not thrown away).
 
 use crate::model::js;
-use crate::model::usage::{Observed, ObservedWindow, iso_from_ms};
+use crate::model::usage::{Observed, ObservedWindow};
 use http::HeaderMap;
 
 pub const FIVE_HOUR: &str = "anthropic-ratelimit-unified-5h-utilization";
@@ -331,7 +331,8 @@ pub fn read_quota_headers(headers: &HeaderMap, now_ms: f64) -> Option<Observed> 
     if five.is_none() && week.is_none() {
         return None;
     }
-    let at = |name: &str| reset_seconds(headers, name).map(|s| iso_from_ms(s * 1000.0));
+    let at =
+        |name: &str| reset_seconds(headers, name).map(|s| crate::model::time::iso_js(s * 1000.0));
     Some(Observed {
         five_hour: five.map(|pct| ObservedWindow {
             pct,

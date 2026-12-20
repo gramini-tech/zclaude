@@ -75,13 +75,6 @@ fn line(session: &Value, width: usize, now: f64) -> String {
     )
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64)
-}
-
 pub fn sessions(parsed: &Parsed, env: &Env) -> Outcome {
     let overview = connect(env)?.get("sessions")?;
     if parsed.flag("json") {
@@ -111,7 +104,7 @@ pub fn sessions(parsed: &Parsed, env: &Env) -> Outcome {
         .max()
         .unwrap_or(0)
         .max(7);
-    let now = now_ms();
+    let now = crate::model::time::now_js();
     cli::out(
         &list
             .iter()

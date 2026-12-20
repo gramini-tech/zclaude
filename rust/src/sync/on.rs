@@ -15,6 +15,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use serde_json::{Value, json};
 
+use crate::model::time::now_ms;
 use crate::sync::ask::{EditorAsk, TerminalAsk, say};
 use crate::sync::crypto::encode_key;
 use crate::sync::devices::{Me, REQUEST_TTL_MS, device_key, publish_device};
@@ -23,7 +24,6 @@ use crate::sync::google::{Auth, HttpDrive, SignInUx, load_client, sign_in};
 use crate::sync::secrets::{Secret, Secrets};
 use crate::sync::state;
 use crate::sync::terminal::Input;
-use crate::sync::time::now_ms;
 use crate::sync::vault::{Ask, How, Joining, Why, obtain_vault_key};
 
 const PRIVACY: &str = "Gramini runs no server for sync. Your profiles are encrypted here and kept in a private zclaude folder in your own Google Drive: https://gramini.com/privacy/zclaude";

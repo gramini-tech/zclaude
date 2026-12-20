@@ -226,31 +226,6 @@ pub fn iso_ms(iso: &str) -> Option<f64> {
     Some((((days * 24 + h) * 60 + min) * 60 + sec) as f64 * 1000.0 + millis as f64)
 }
 
-/// `new Date(ms).toISOString()`: `YYYY-MM-DDTHH:MM:SS.sssZ` in UTC, the fraction of a millisecond dropped.
-#[must_use]
-pub fn iso_from_ms(ms: f64) -> String {
-    #[allow(clippy::cast_possible_truncation)]
-    let ms = ms.trunc() as i64;
-    let (days, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
-    // Civil date from days (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    let (h, m, s, milli) = (
-        rest / 3_600_000,
-        rest / 60_000 % 60,
-        rest / 1000 % 60,
-        rest % 1000,
-    );
-    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}.{milli:03}Z")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,16 +265,26 @@ mod tests {
 
     #[test]
     fn writes_iso_times_as_javascript_does() {
-        assert_eq!(iso_from_ms(0.0), "1970-01-01T00:00:00.000Z");
-        assert_eq!(iso_from_ms(1_797_775_200_000.0), "2026-12-20T14:00:00.000Z");
-        assert_eq!(iso_from_ms(951_868_799_500.9), "2000-02-29T23:59:59.500Z");
+        assert_eq!(crate::model::time::iso_js(0.0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(
+            crate::model::time::iso_js(1_797_775_200_000.0),
+            "2026-12-20T14:00:00.000Z"
+        );
+        assert_eq!(
+            crate::model::time::iso_js(951_868_799_500.9),
+            "2000-02-29T23:59:59.500Z"
+        );
         for ms in [
             0.0,
             951_868_799_500.0,
             1_797_775_200_123.0,
             4_102_444_800_000.0,
         ] {
-            assert_eq!(iso_ms(&iso_from_ms(ms)), Some(ms), "round trip {ms}");
+            assert_eq!(
+                iso_ms(&crate::model::time::iso_js(ms)),
+                Some(ms),
+                "round trip {ms}"
+            );
         }
     }
 

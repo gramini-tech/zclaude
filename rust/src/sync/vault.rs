@@ -14,13 +14,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::Value;
 
 use crate::model::collate::locale_compare;
+use crate::model::time::iso;
 use crate::sync::crypto::{DeviceKey, Key, create_keyring, decode_key, keyring_opens};
 use crate::sync::devices::{
     JoinRequest, Me, Pace, WaitEnd, request_join, wait_for_grant, withdraw,
 };
 use crate::sync::drive::{Drive, DriveFile};
 use crate::sync::error::{Result, SyncError};
-use crate::sync::time::iso;
 
 pub const KEYRING_NAME: &str = "keyring.json";
 

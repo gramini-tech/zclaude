@@ -51,7 +51,6 @@ pub mod state;
 pub mod terminal;
 #[cfg(test)]
 mod testkit;
-pub mod time;
 pub mod vault;
 pub mod watch;
 

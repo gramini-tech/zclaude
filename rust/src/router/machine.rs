@@ -355,13 +355,6 @@ pub struct Machine {
 /// A token this close to its expiry is read afresh (the renewal may have replaced it).
 const TOKEN_MARGIN_MS: f64 = 60_000.0;
 
-#[allow(clippy::cast_precision_loss)]
-fn now_ms_f64() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64)
-}
-
 /// Run blocking work (a file, a subprocess) from async code without stalling a
 /// runtime worker: `block_in_place` on the daemon's multi-thread runtime.
 fn blocking<T>(work: impl FnOnce() -> T) -> T {
@@ -652,7 +645,7 @@ impl Logins for Machine {
     /// now (off the runtime's workers). An expired one is refused (the renewal
     /// job keeps them fresh).
     fn token(&self, profile: &str) -> Result<String, String> {
-        let now = now_ms_f64();
+        let now = crate::model::time::now_js();
         let cached = self
             .tokens
             .lock()
@@ -731,11 +724,11 @@ impl Logins for Machine {
     /// Node's throttled `observeUsage`: filed under the account the slot is
     /// signed in to now (its `.claude.json`), written off the request path.
     fn observe(&self, owner: Option<&str>, headers: &http::HeaderMap) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
-        #[allow(clippy::cast_precision_loss)]
-        let Some(reading) = crate::router::retry::read_quota_headers(headers, now as f64) else {
+        let clock = crate::model::time::now_ms();
+        let now = clock.unsigned_abs();
+        let Some(reading) =
+            crate::router::retry::read_quota_headers(headers, crate::model::time::js(clock))
+        else {
             return;
         };
         let Some(key) = self.live_key(owner) else {
