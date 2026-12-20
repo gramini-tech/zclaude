@@ -1,0 +1,996 @@
+//! The router's HTTP side (Node's router/server.js and the session path of
+//! handler.js): 127.0.0.1 only, `/__zclaude/healthz`, the Host check,
+//! admission by token, and every other request relayed. This first cut relays
+//! on the session's own login only (Node's `passthroughOnly` table); account
+//! selection, retries and the ledger build on it.
+
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use bytes::Bytes;
+use futures_util::{Stream, StreamExt};
+use http::{Request, Response, StatusCode};
+use http_body_util::{BodyExt, Full, Limited, StreamBody, combinators::UnsyncBoxBody};
+use hyper::body::{Frame, Incoming};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use serde_json::json;
+use tokio::net::TcpListener;
+
+use crate::model::route_table::RouteTable;
+use crate::router::attempt::{Answer, Attempts, Logins, Selector, Upstream};
+use crate::router::classify::Request as Classified;
+use crate::router::headers::{self, Answered};
+use crate::router::ledger::{self, Row, Usage};
+use crate::router::retry::Burst;
+use crate::router::select::{Ask, Penalties, Picker, Resolved, Snapshot};
+use crate::router::sse::Tap;
+
+pub const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
+const DEFAULT_BODY_CAP: usize = 67_108_864;
+
+type Body = UnsyncBoxBody<Bytes, std::io::Error>;
+
+/// The router's settings and counters, shared by every connection.
+pub struct Router {
+    pub token: String,
+    pub body_cap: usize,
+    /// Where `session` and `anthropic` targets go: the API, or a test's fake.
+    pub anthropic_base: String,
+    pub upstream_timeout: Duration,
+    /// zclaude's home, for the ledger; `None` keeps no ledger (tests that do not look at it).
+    pub home: Option<std::path::PathBuf>,
+    /// The route table, what the selector knows of the machine, and who sits out.
+    pub routing: std::sync::Mutex<Routing>,
+    /// The logins account targets are sent with (read only).
+    pub logins: Box<dyn Logins>,
+    /// The control plane: tickets, page sessions, the ring of recent rows.
+    pub control: Arc<crate::router::control::Control>,
+    /// Auto mode's command check for helper replies, run on Claude.
+    pub checker: Arc<crate::router::check::Checker>,
+    /// The names a peer from the network may call this machine (its host name, `<host>.local`, configured ones).
+    pub names: Vec<String>,
+    client: reqwest::Client,
+    started: Instant,
+    port: AtomicU64,
+    served: AtomicU64,
+    last_served_at: AtomicU64,
+}
+
+impl Router {
+    #[must_use]
+    pub fn new(token: String, anthropic_base: &str) -> Self {
+        let client = reqwest::Client::builder()
+            .pool_idle_timeout(Duration::from_secs(120))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default();
+        Self {
+            token,
+            body_cap: DEFAULT_BODY_CAP,
+            anthropic_base: anthropic_base.trim_end_matches('/').to_owned(),
+            upstream_timeout: Duration::from_secs(600),
+            home: None,
+            routing: std::sync::Mutex::new(Routing::default()),
+            logins: Box::new(NoLogins),
+            control: Arc::new(crate::router::control::Control::default()),
+            checker: Arc::new(crate::router::check::Checker::new(
+                client.clone(),
+                anthropic_base,
+            )),
+            names: Vec::new(),
+            client,
+            started: Instant::now(),
+            port: AtomicU64::new(0),
+            served: AtomicU64::new(0),
+            last_served_at: AtomicU64::new(0),
+        }
+    }
+
+    fn port(&self) -> u16 {
+        u16::try_from(self.port.load(Ordering::Relaxed)).unwrap_or(0)
+    }
+}
+
+/// Serve on a bound listener until the task is dropped.
+pub async fn serve(listener: TcpListener, router: Arc<Router>) -> std::io::Result<()> {
+    router
+        .port
+        .store(u64::from(listener.local_addr()?.port()), Ordering::Relaxed);
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let _ = stream.set_nodelay(true);
+        let router = Arc::clone(&router);
+        tokio::spawn(async move {
+            let service = service_fn(move |request| {
+                let router = Arc::clone(&router);
+                async move { Ok::<_, Infallible>(handle(&router, request, peer).await) }
+            });
+            let connection = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(70))
+                .keep_alive(true)
+                .serve_connection(TokioIo::new(stream), service);
+            if let Err(error) = connection.await {
+                tracing::debug!(%error, "connection ended");
+            }
+        });
+    }
+}
+
+/// Where the daemon listens (`ZCLAUDE_LISTEN` in ~/.zclaude/settings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listen {
+    /// Every IPv4 interface, so the LAN and a VPN (Tailscale) reach it: the default.
+    All,
+    /// 127.0.0.1 only.
+    Local,
+}
+
+impl Listen {
+    /// `local` (or `loopback`) keeps the daemon on this machine; anything else is every interface.
+    #[must_use]
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some("local" | "loopback") => Self::Local,
+            _ => Self::All,
+        }
+    }
+}
+
+/// Bind as `listen` says (port 0 for an ephemeral one).
+pub async fn bind(port: u16, listen: Listen) -> std::io::Result<TcpListener> {
+    let ip = match listen {
+        Listen::All => [0, 0, 0, 0],
+        Listen::Local => [127, 0, 0, 1],
+    };
+    TcpListener::bind(SocketAddr::from((ip, port))).await
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+fn full(body: impl Into<Bytes>) -> Body {
+    Full::new(body.into())
+        .map_err(|never| match never {})
+        .boxed_unsync()
+}
+
+/// The router's own error envelope (hold.js): compact JSON, `content-type` only.
+fn fail(status: StatusCode, kind: &str, message: &str) -> Response<Body> {
+    let body =
+        json!({ "type": "error", "error": { "type": kind, "message": message } }).to_string();
+    let mut response = Response::new(full(body));
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("application/json"),
+    );
+    response
+}
+
+/// Largest API body the daemon reads (Node's control.js `readJson` cap).
+const API_BODY_CAP: usize = 1_048_576;
+
+/// One admitted call of the API: `events` is the change feed as server-sent
+/// events; anything else goes to the app's areas, off the async runtime.
+async fn api(router: &Router, request: Request<Incoming>, path: &str) -> Response<Body> {
+    let rest = path.trim_start_matches("/__zclaude/api/").to_owned();
+    if rest == "events" && request.method() == http::Method::GET {
+        return events(router);
+    }
+    let Some(app) = router.control.app().cloned() else {
+        return crate::router::control::send(
+            StatusCode::NOT_FOUND,
+            &json!({ "error": "no such endpoint" }),
+        );
+    };
+    let method = request.method().as_str().to_owned();
+    let query = request
+        .uri()
+        .query()
+        .map(|q| {
+            url::form_urlencoded::parse(q.as_bytes())
+                .into_owned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let bytes = match Limited::new(request.into_body(), API_BODY_CAP)
+        .collect()
+        .await
+    {
+        Ok(collected) => collected.to_bytes(),
+        Err(_) => {
+            return crate::router::control::send(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &json!({ "error": "that is more than the daemon accepts in one call" }),
+            );
+        }
+    };
+    let body = if bytes.is_empty() {
+        serde_json::Value::Null
+    } else {
+        match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(error) => {
+                return crate::router::control::send(
+                    StatusCode::BAD_REQUEST,
+                    &json!({ "error": format!("the body is not JSON: {error}") }),
+                );
+            }
+        }
+    };
+    let mut call = crate::model::api::Call::new(&method, &rest, body);
+    call.query = query;
+    let control = Arc::clone(&router.control);
+    let answered = tokio::task::spawn_blocking(move || {
+        let emit = |event: serde_json::Value| control.events.emit(event);
+        app.call(&call, &emit)
+    })
+    .await;
+    match answered {
+        Ok(Some(Ok(value))) => crate::router::control::send(StatusCode::OK, &value),
+        Ok(Some(Err(error))) => crate::router::control::send(
+            StatusCode::from_u16(error.kind.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            &error.to_value(),
+        ),
+        Ok(None) => crate::router::control::send(
+            StatusCode::NOT_FOUND,
+            &json!({ "error": "no such endpoint" }),
+        ),
+        Err(_) => crate::router::control::send(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &json!({ "error": "the call failed inside the daemon" }),
+        ),
+    }
+}
+
+/// `api/events`: every announced change as one `data:` line, a comment every
+/// 15 s so proxies and the client see the stream is alive.
+fn events(router: &Router) -> Response<Body> {
+    let changes = tokio_stream_of(router.control.events.subscribe());
+    let beats = futures_util::stream::unfold((), |()| async {
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        Some((Bytes::from_static(b": alive\n\n"), ()))
+    });
+    let lines = futures_util::stream::select(changes, beats)
+        .map(|chunk| Ok::<_, std::io::Error>(Frame::data(chunk)));
+    let mut response = Response::new(BodyExt::boxed_unsync(StreamBody::new(
+        Box::pin(futures_util::stream::once(async {
+            Ok::<_, std::io::Error>(Frame::data(Bytes::from_static(b": ready\n\n")))
+        }))
+        .chain(lines),
+    )));
+    let headers = response.headers_mut();
+    headers.insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("text/event-stream"),
+    );
+    headers.insert(
+        http::header::CACHE_CONTROL,
+        http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+/// The feed's events as SSE chunks; a lagging follower skips ahead, a closed feed ends the stream.
+fn tokio_stream_of(
+    receiver: tokio::sync::broadcast::Receiver<serde_json::Value>,
+) -> impl Stream<Item = Bytes> + Send {
+    futures_util::stream::unfold(receiver, |mut receiver| async move {
+        loop {
+            match receiver.recv().await {
+                Ok(event) => return Some((Bytes::from(format!("data: {event}\n\n")), receiver)),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    })
+}
+
+/// One request. A loopback peer is this machine and is treated as before; a peer
+/// from the network (LAN, VPN) must name this machine by an IP address or one of
+/// its own names (so a rebinding page cannot reach it), and its data-plane
+/// requests must carry the router token (never relayed on its own login).
+async fn handle(router: &Router, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
+    let path = request.uri().path().to_owned();
+    if path == "/__zclaude/healthz" {
+        return healthz(router);
+    }
+    let local = peer.ip().is_loopback();
+    let host = request.headers().get(http::header::HOST);
+    let named = if local {
+        loopback_host(host, router.port())
+    } else {
+        network_host(host, router.port(), &router.names)
+    };
+    if !named {
+        return fail(
+            StatusCode::FORBIDDEN,
+            "permission_error",
+            "this router answers to its loopback address, an IP address or this machine's own name",
+        );
+    }
+    // The control plane is not counted as served (Node counts the data plane only).
+    if path.starts_with("/__zclaude/") {
+        let own = crate::router::control::OWN_API
+            .iter()
+            .any(|p| path.strip_prefix("/__zclaude") == Some(p));
+        let to_app = path.starts_with("/__zclaude/api/") && !own;
+        // Answered here, or admitted to the app; nothing borrowed from the request outlives this block.
+        let refused = {
+            let state = || state_of(router);
+            let asked = crate::router::control::Asked {
+                method: request.method(),
+                path: &path,
+                query: request.uri().query(),
+                headers: request.headers(),
+            };
+            let context = crate::router::control::Context {
+                token: &router.token,
+                port: router.port(),
+                host: host.and_then(|h| h.to_str().ok()).unwrap_or("127.0.0.1"),
+                now_ms: now_ms(),
+                state: &state,
+            };
+            if to_app {
+                router.control.admit(&asked, &context).err()
+            } else {
+                Some(router.control.handle(&asked, &context))
+            }
+        };
+        if let Some(response) = refused {
+            return response;
+        }
+        return api(router, request, &path).await;
+    }
+    router.served.fetch_add(1, Ordering::Relaxed);
+    router.last_served_at.store(now_ms(), Ordering::Relaxed);
+    // On this machine a missing or wrong token is not refused: the request goes
+    // on the session's own login only (Node's passthroughOnly). From the network
+    // it is refused, so the daemon is never an open relay.
+    let admitted = admitted(router, request.headers());
+    if !local && !admitted {
+        return fail(
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            "a request from another machine needs this router's token in x-zclaude-token",
+        );
+    }
+    relay(router, request).await
+}
+
+fn healthz(router: &Router) -> Response<Body> {
+    let last = router.last_served_at.load(Ordering::Relaxed);
+    let body = json!({
+        "ok": true,
+        "port": router.port(),
+        "pid": std::process::id(),
+        "uptimeMs": u64::try_from(router.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "served": router.served.load(Ordering::Relaxed),
+        "lastServedAt": if last == 0 { serde_json::Value::Null } else { last.into() },
+    });
+    let mut response = Response::new(full(body.to_string()));
+    let headers = response.headers_mut();
+    headers.insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("application/json"),
+    );
+    headers.insert(
+        http::header::CACHE_CONTROL,
+        http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+/// Node's Host check: a loopback name, and no port or the router's own.
+/// A `Host` header's name and port (the port empty when not given).
+fn split_host(host: &str) -> (&str, &str) {
+    let (name, given) = if host.ends_with(']') {
+        (host, "")
+    } else {
+        host.rsplit_once(':').map_or((host, ""), |(n, p)| (n, p))
+    };
+    let name = if name == "::1" && !given.is_empty() && !host.starts_with('[') {
+        host
+    } else {
+        name
+    };
+    (name, given)
+}
+
+fn loopback_host(host: Option<&http::HeaderValue>, port: u16) -> bool {
+    let Some(host) = host.and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    let (name, given) = split_host(host);
+    ["127.0.0.1", "localhost", "[::1]", "::1"].contains(&name)
+        && (given.is_empty() || given == port.to_string())
+}
+
+/// From the network: an IP literal (a rebinding page can only use a domain
+/// name), or one of this machine's own names.
+fn network_host(host: Option<&http::HeaderValue>, port: u16, names: &[String]) -> bool {
+    let Some(host) = host.and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    let (name, given) = split_host(host);
+    let bare = name.trim_start_matches('[').trim_end_matches(']');
+    let ours = bare.parse::<std::net::IpAddr>().is_ok()
+        || names.iter().any(|n| n.eq_ignore_ascii_case(bare));
+    ours && (given.is_empty() || given == port.to_string())
+}
+
+/// The token compared in constant time (its length is not secret).
+fn admitted(router: &Router, headers: &http::HeaderMap) -> bool {
+    let given = headers
+        .get("x-zclaude-token")
+        .and_then(|v| v.to_str().ok())
+        .map_or("", str::trim);
+    let want = router.token.as_bytes();
+    let given = given.as_bytes();
+    given.len() == want.len()
+        && given
+            .iter()
+            .zip(want)
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
+/// The selector's state: the table, the machine as last seen, the penalties.
+#[derive(Default)]
+pub struct Routing {
+    pub table: RouteTable,
+    pub snapshot: Snapshot,
+    pub penalties: Penalties,
+    /// Where each conversation's prompt cache lives.
+    pub affinity: crate::router::affinity::Affinity,
+}
+
+/// No logins: account targets are skipped (a router run without a home).
+struct NoLogins;
+
+impl Logins for NoLogins {
+    fn token(&self, profile: &str) -> Result<String, String> {
+        Err(format!(
+            "{profile}: no logins are configured for this router"
+        ))
+    }
+}
+
+/// The selector for one request: the whole table when admitted, the session's
+/// own login only when not (Node's passthroughOnly), and always for a command check.
+struct Choosing<'a> {
+    routing: &'a std::sync::Mutex<Routing>,
+    own_login_only: bool,
+    /// The conversation, and where its cache was (looked up once, before the first pick, as Node does).
+    conversation: String,
+    prefer: Option<String>,
+}
+
+impl Selector for Choosing<'_> {
+    fn choose(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
+        let mut routing = self
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.own_login_only {
+            let session = Resolved::Session {
+                name: "session".into(),
+            };
+            return if excluded.iter().any(|e| e == "session") {
+                Vec::new()
+            } else {
+                vec![session]
+            };
+        }
+        let Routing {
+            table,
+            snapshot,
+            penalties,
+            ..
+        } = &mut *routing;
+        let mut picker = Picker {
+            table,
+            snapshot,
+            penalties,
+            now_ms: now_ms(),
+        };
+        picker.choose(ask, excluded, self.prefer.as_deref())
+    }
+
+    fn penalise(&mut self, key: &str, for_ms: Option<u64>, why: &str, klass: Option<&str>) {
+        let mut routing = self
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        routing
+            .penalties
+            .penalise(key, for_ms, why, now_ms(), klass, None);
+        routing.affinity.release(&self.conversation);
+    }
+}
+
+/// `/__zclaude/api/state` (Node's control.js `state`): the router, the table, the
+/// accounts as the snapshot sees them, who sits out, and a summary of recent rows.
+fn state_of(router: &Router) -> serde_json::Value {
+    let routing = router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let table = routing.table.to_value();
+    let accounts: Vec<serde_json::Value> = routing
+        .snapshot
+        .accounts
+        .iter()
+        .map(|a| json!({ "name": a.name, "label": a.name, "state": if a.eligible.is_empty() { "full" } else { "ok" }, "usage": serde_json::Value::Null }))
+        .collect();
+    let sitting_out: Vec<serde_json::Value> = routing
+        .penalties
+        .sitting_out(now_ms())
+        .into_iter()
+        .map(|(name, klass, until, why)| json!({ "name": name, "klass": klass, "until": until, "why": why }))
+        .collect();
+    let recent = router
+        .control
+        .recent
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut by_target = serde_json::Map::new();
+    let mut by_class = serde_json::Map::new();
+    let mut tokens = 0u64;
+    for row in recent.iter() {
+        let target = row
+            .get("via")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| row.get("target").and_then(serde_json::Value::as_str))
+            .unwrap_or("(none)")
+            .to_owned();
+        let klass = row
+            .get("klass")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned();
+        for (map, key) in [(&mut by_target, target), (&mut by_class, klass)] {
+            let count = map
+                .get(&key)
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0)
+                + 1;
+            map.insert(key, count.into());
+        }
+        tokens += row
+            .pointer("/usage/input")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+            + row
+                .pointer("/usage/output")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+    }
+    json!({
+        "router": { "port": router.port(), "mode": table.get("anthropic"), "enabled": table.get("enabled"), "pid": std::process::id() },
+        "config": { "path": "router.json", "exists": true, "warnings": [] },
+        "classes": crate::model::route_table::ROUTE_CLASSES,
+        "targets": table.get("targets"),
+        "routes": table.get("routes"),
+        "accounts": accounts,
+        "sittingOut": sitting_out,
+        "summary": { "requests": recent.len(), "tokens": tokens, "byTarget": by_target, "byClass": by_class },
+    })
+}
+
+/// Who answered, as the ledger and `x-zclaude-target` name it (Node's `whoAnswered`).
+fn via_of(target: &Resolved) -> String {
+    match target {
+        Resolved::Session { .. } => "own login".into(),
+        Resolved::Anthropic { profile, .. } => profile.clone(),
+        Resolved::Zai { profile, .. } => profile.clone().unwrap_or_else(|| "zai".into()),
+        Resolved::Endpoint { name, .. } => name.clone(),
+    }
+}
+
+fn table_name(target: &Resolved) -> &str {
+    match target {
+        Resolved::Session { name }
+        | Resolved::Anthropic { name, .. }
+        | Resolved::Zai { name, .. }
+        | Resolved::Endpoint { name, .. } => name,
+    }
+}
+
+async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
+    let started_at = now_ms();
+    let clock = Instant::now();
+    let (parts, body) = request.into_parts();
+    let Ok(collected) = Limited::new(body, router.body_cap).collect().await else {
+        let message = format!("the request body is larger than {} bytes", router.body_cap);
+        return fail(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "invalid_request_error",
+            &message,
+        );
+    };
+    let body = collected.to_bytes();
+    // A body that is not JSON is forwarded as it came and classified as nothing.
+    let parsed: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
+    let request = Classified::read(parsed.as_ref(), &parts.headers);
+    let ask = Ask {
+        klass: request.klass,
+        session_profile: request.session_profile.as_deref(),
+        needs_tools: request.needs_tools,
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        prompt_tokens: (body.len() as f64 / 3.7).ceil() as u64,
+        max_tokens: request.max_tokens,
+    };
+    let conversation = request.conversation_key();
+    let prefer = router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .affinity
+        .get(&conversation, now_ms());
+    let mut selector = Choosing {
+        routing: &router.routing,
+        own_login_only: !admitted(router, &parts.headers) || request.command_check,
+        conversation: conversation.clone(),
+        prefer,
+    };
+    let burst = burst_of(router);
+    let attempts = Attempts {
+        client: &router.client,
+        anthropic_base: &router.anthropic_base,
+        timeout: router.upstream_timeout,
+        logins: router.logins.as_ref(),
+        burst,
+        method: parts.method.clone(),
+        // The query string goes on too (Node drops it, port spec 9.1; Claude Code sends `?beta=true`).
+        path_and_query: parts.uri.path_and_query().map_or("/", |pq| pq.as_str()),
+        incoming: &parts.headers,
+        body: &body,
+        parsed: parsed.as_ref(),
+        request: &request,
+    };
+    let (upstream, target, attempt) = match attempts.run(&mut selector, &ask).await {
+        Answer::Commit {
+            upstream,
+            target,
+            attempt,
+        } => (*upstream, target, attempt),
+        Answer::Exhausted { refusals } => {
+            let why = if refusals.is_empty() {
+                "no target in this class's chain could be reached".to_owned()
+            } else {
+                refusals.join("; ")
+            };
+            let message = format!(
+                "every target for {} refused this request ({why})",
+                request.klass
+            );
+            let row = Row {
+                at: started_at,
+                klass: request.klass.into(),
+                status: 503,
+                ms: elapsed_ms(clock),
+                error: Some(why),
+                attempts: 1,
+                ..Row::default()
+            };
+            router.record(&row);
+            return fail(StatusCode::SERVICE_UNAVAILABLE, "api_error", &message);
+        }
+    };
+    commit(
+        router,
+        upstream,
+        Committing {
+            target: &target,
+            attempt,
+            request: &request,
+            login: &parts.headers,
+            parsed: parsed.as_ref(),
+            started_at,
+            clock,
+        },
+    )
+    .await
+}
+
+/// The router's burst settings, from the table.
+fn burst_of(router: &Router) -> Burst {
+    let routing = router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Burst {
+        max_attempts: routing.table.burst_max_attempts as u64,
+        max_wait_ms: routing.table.burst_max_wait_ms,
+        quota_threshold_ms: routing.table.burst_quota_threshold_ms,
+    }
+}
+
+/// What a committed reply needs beyond the upstream's answer.
+struct Committing<'a> {
+    target: &'a Resolved,
+    attempt: usize,
+    request: &'a Classified,
+    /// The session's login and the parsed request, for the command check on a helper's reply.
+    login: &'a http::HeaderMap,
+    parsed: Option<&'a serde_json::Value>,
+    started_at: u64,
+    clock: Instant,
+}
+
+/// The one place a response is committed (Node's `commit`): headers, then the
+/// body, whole or streamed; a helper's reply to a turn that carries auto mode's
+/// check gets the router's own verdicts folded in first.
+async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Response<Body> {
+    let Committing {
+        target,
+        attempt,
+        request,
+        login,
+        parsed,
+        started_at,
+        clock,
+    } = how;
+    let checked = request.auto_mode_check
+        && matches!(target, Resolved::Zai { .. } | Resolved::Endpoint { .. });
+    let status = upstream.status();
+    // An answer binds the conversation where it was served, for its cache's lifetime (Node's bindConversation).
+    if status.is_success() {
+        let mut routing = router
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        routing.affinity.bind(
+            &request.conversation_key(),
+            target.key(),
+            now_ms(),
+            Some(request.cache_ttl_ms),
+        );
+    }
+    let via = via_of(target);
+    let name = table_name(target).to_owned();
+    let shown = if via == name {
+        name.clone()
+    } else {
+        format!("{name}/{via}")
+    };
+    let answered = Answered {
+        target: shown,
+        klass: request.klass,
+        model: &request.normalized,
+        attempt,
+    };
+    let mut response = Response::new(Empty.boxed_unsync());
+    *response.status_mut() = status;
+    *response.headers_mut() = headers::downstream(upstream.headers(), &answered);
+    let row = Row {
+        at: started_at,
+        klass: request.klass.into(),
+        target: Some(name),
+        via: Some(via),
+        kind: Some(target.kind().into()),
+        session: request.session_profile.clone(),
+        account: match target {
+            Resolved::Session { .. } => request.session_profile.clone(),
+            Resolved::Anthropic { profile, .. } => Some(profile.clone()),
+            _ => None,
+        },
+        attempts: attempt as u64,
+        status: status.as_u16(),
+        command_check: request.command_check,
+        ..Row::default()
+    };
+    match upstream {
+        Upstream::Whole { body, .. } => {
+            let body = match parsed.filter(|_| checked) {
+                Some(asked) => {
+                    crate::router::check::checked_whole(&body, &router.checker, login, asked)
+                        .await
+                        .map_or(body, Bytes::from)
+                }
+                None => body,
+            };
+            commit_whole(router, &body, row, clock, &request.normalized, response)
+        }
+        Upstream::Stream(upstream) => {
+            let inner: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>> =
+                match parsed.filter(|_| checked) {
+                    Some(asked) => Box::pin(crate::router::check::checked_stream(
+                        upstream.bytes_stream(),
+                        Arc::clone(&router.checker),
+                        login.clone(),
+                        asked.clone(),
+                    )),
+                    None => Box::pin(
+                        upstream
+                            .bytes_stream()
+                            .map(|chunk| chunk.map_err(std::io::Error::other)),
+                    ),
+                };
+            let tapped = Tapped {
+                inner,
+                tap: Some(Tap::new()),
+                ledger: router
+                    .home
+                    .clone()
+                    .map(|home| (home, row, clock, request.normalized.clone())),
+                control: Arc::clone(&router.control),
+            };
+            *response.body_mut() =
+                BodyExt::boxed_unsync(StreamBody::new(tapped.map(|chunk| chunk.map(Frame::data))));
+            response
+        }
+    }
+}
+
+/// A JSON reply is small and whole (Node's `commitWhole`): record it, send it.
+fn commit_whole(
+    router: &Router,
+    text: &Bytes,
+    mut row: Row,
+    clock: Instant,
+    normalized: &str,
+    mut response: Response<Body>,
+) -> Response<Body> {
+    let read = crate::router::sse::whole_usage(text);
+    row.ms = elapsed_ms(clock);
+    row.model = read
+        .as_ref()
+        .and_then(|r| r.model.clone())
+        .or_else(|| Some(normalized.to_owned()));
+    row.usage = read.as_ref().map(|r| r.usage.clone());
+    row.dropped = read.as_ref().map_or(0, |r| r.dropped);
+    if row.status >= 400 {
+        row.error = ledger::error_summary(&String::from_utf8_lossy(text));
+    }
+    router.record(&row);
+    *response.body_mut() = full(text.clone());
+    response
+}
+
+fn elapsed_ms(clock: Instant) -> u64 {
+    u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+impl Router {
+    fn record(&self, row: &Row) {
+        self.control.remember(row.to_value());
+        if let Some(home) = &self.home {
+            ledger::append(home, row);
+        }
+    }
+}
+
+/// An empty body, before the stream replaces it.
+struct Empty;
+
+impl hyper::body::Body for Empty {
+    type Data = Bytes;
+    type Error = std::io::Error;
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        Poll::Ready(None)
+    }
+}
+
+/// The upstream's bytes, unchanged, read by the tap on the way past. When the
+/// stream ends or the client goes away (dropped), the tap's reading is final.
+struct Tapped {
+    inner: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>>,
+    tap: Option<Tap>,
+    /// Where the row goes, the row so far, the request's clock and its normalised model.
+    ledger: Option<(std::path::PathBuf, Row, Instant, String)>,
+    /// The page's ring of recent rows, which a finished stream's row joins too.
+    control: Arc<crate::router::control::Control>,
+}
+
+impl Stream for Tapped {
+    type Item = std::io::Result<Bytes>;
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match self.inner.as_mut().poll_next(cx) {
+            Poll::Ready(Some(Ok(chunk))) => {
+                if let Some(tap) = self.tap.as_mut() {
+                    tap.read(&chunk);
+                }
+                Poll::Ready(Some(Ok(chunk)))
+            }
+            Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(error))),
+            Poll::Ready(None) => {
+                self.finish();
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl Tapped {
+    /// The stream ended or the client went away: the row with what the tap saw (Node's commit `finally`).
+    fn finish(&mut self) {
+        let Some(tap) = self.tap.take() else { return };
+        let seen = tap.finish();
+        let Some((home, mut row, clock, normalized)) = self.ledger.take() else {
+            return;
+        };
+        row.ms = elapsed_ms(clock);
+        row.model = seen.model.clone().or(Some(normalized));
+        // A stream that answered and never said what it cost is unknown, never zero.
+        if seen.usage_seen || row.status >= 300 {
+            row.usage = Some(Usage {
+                input: seen.usage.input_tokens,
+                output: seen.usage.output_tokens,
+                cache_read: seen.usage.cache_read_input_tokens,
+                cache_creation: seen.usage.cache_creation_input_tokens,
+            });
+        } else {
+            tracing::warn!("a stream carried no usage event");
+        }
+        row.dropped = seen.dropped_thinking;
+        // Node's errorDetail: the error event's message, else its type.
+        row.error = seen
+            .error
+            .map(|(kind, message)| if message.is_empty() { kind } else { message });
+        self.control.remember(row.to_value());
+        ledger::append(&home, &row);
+    }
+}
+
+impl Drop for Tapped {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answers_only_on_loopback_names() {
+        let host = |h: &str| http::HeaderValue::from_str(h).unwrap();
+        assert!(loopback_host(Some(&host("127.0.0.1:34317")), 34317));
+        assert!(loopback_host(Some(&host("localhost")), 34317));
+        assert!(loopback_host(Some(&host("[::1]:34317")), 34317));
+        assert!(
+            !loopback_host(Some(&host("127.0.0.1:9999")), 34317),
+            "another port"
+        );
+        assert!(
+            !loopback_host(Some(&host("evil.example:34317")), 34317),
+            "a rebinding name"
+        );
+        assert!(!loopback_host(None, 34317));
+    }
+
+    #[test]
+    fn answers_the_network_by_ip_or_its_own_names_only() {
+        let host = |h: &str| http::HeaderValue::from_str(h).unwrap();
+        let names = vec!["studio".to_owned(), "studio.local".to_owned()];
+        let ok = |h: &str| network_host(Some(&host(h)), 34317, &names);
+        assert!(ok("192.168.1.20:34317") && ok("100.101.102.103:34317") && ok("[fd7a::1]:34317"));
+        assert!(ok("studio.local:34317") && ok("STUDIO:34317"));
+        assert!(!ok("evil.example:34317"), "a rebinding name");
+        assert!(!ok("192.168.1.20:9999"), "another port");
+        assert_eq!(Listen::from_setting(None), Listen::All);
+        assert_eq!(Listen::from_setting(Some("local")), Listen::Local);
+    }
+}

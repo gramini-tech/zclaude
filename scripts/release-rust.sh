@@ -45,9 +45,9 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$VERSION" ]; then
-  VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$RUST_DIR/crates/zclaude/Cargo.toml" | head -n 1)"
+  VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$RUST_DIR/Cargo.toml" | head -n 1)"
 fi
-[ -n "$VERSION" ] || die "could not read the version from rust/crates/zclaude/Cargo.toml"
+[ -n "$VERSION" ] || die "could not read the version from rust/Cargo.toml"
 TAG="v$VERSION"
 OUT="${OUT:-$ROOT/tmp/release-rust/$TAG}"
 mkdir -p "$OUT"

@@ -1,0 +1,318 @@
+//! `zclaude usage`: one table, a row per account, each window a coloured gauge
+//! with its number and when it resets; the account new sessions start on is
+//! ticked (Node's `account list --usage`, profiles/commands/list.js).
+//!
+//! A profile on the same account as an earlier row says so instead of
+//! repeating its numbers. Model servers are listed under it, and what needs
+//! doing (an expired login, a profile on the wrong account) comes last, each
+//! with its command.
+
+use crate::model::cli::{self, Outcome, Parsed, Style, exit};
+use crate::model::env::Env;
+use serde_json::Value;
+
+use super::{connect, text};
+use crate::ops::table::{self, Counts, Options, Row};
+use crate::ops::text::sign_in_hint;
+use crate::ops::view::{self, severity, style};
+
+/// A terminal narrower than this is not assumed; a pipe gets this width.
+const DEFAULT_COLUMNS: usize = 100;
+
+fn terminal_columns() -> usize {
+    if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        return DEFAULT_COLUMNS;
+    }
+    terminal_size::terminal_size().map_or(DEFAULT_COLUMNS, |(width, _)| usize::from(width.0))
+}
+
+/// The account list rows with their reading merged in (`account list --usage --json`).
+fn with_readings(rows: &[Value], readings: &Value) -> Value {
+    Value::Array(
+        rows.iter()
+            .map(|row| {
+                let mut merged = row.clone();
+                let usage = readings
+                    .get(text(row, "name"))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                if let Some(fields) = merged.as_object_mut() {
+                    fields.insert("usage".into(), usage);
+                }
+                merged
+            })
+            .collect(),
+    )
+}
+
+fn counts_of(by_profile: &Value, name: &str) -> Option<Counts> {
+    by_profile.as_array()?.iter().find_map(|pair| {
+        if pair.get(0)?.as_str()? != name {
+            return None;
+        }
+        let counts = pair.get(1)?;
+        let n = |f: &str| counts.get(f).and_then(Value::as_u64).unwrap_or(0);
+        Some(Counts {
+            working: n("working"),
+            idle: n("idle"),
+            unknown: n("unknown"),
+            total: n("total"),
+        })
+    })
+}
+
+fn names_in(row: &Value, field: &str) -> Vec<String> {
+    row.get(field)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_millis() as f64)
+}
+
+pub fn usage(parsed: &Parsed, env: &Env) -> Outcome {
+    let client = connect(env)?;
+    let rows_reply = client.get("profiles")?;
+    let rows: Vec<Value> = rows_reply.as_array().cloned().unwrap_or_default();
+    let readings = client.get(if parsed.flag("force") {
+        "usage?force=1"
+    } else {
+        "usage"
+    })?;
+    if parsed.flag("json") {
+        cli::print_json(&with_readings(&rows, &readings));
+        return Ok(exit::OK);
+    }
+    let active = text(&client.get("use")?, "active").to_owned();
+    let sessions = client.get("sessions").unwrap_or(Value::Null);
+    print_table(
+        &rows,
+        &readings,
+        &active,
+        sessions.get("byProfile").unwrap_or(&Value::Null),
+    );
+    Ok(exit::OK)
+}
+
+/// Two names for one account would repeat the same numbers. The account new
+/// sessions start on keeps them; otherwise the first name does, and every
+/// other name says whose they are.
+fn owner_of(row: &Value, plans: &[&Value], active: &str) -> String {
+    let name = text(row, "name");
+    let mut group = names_in(row, "sameAccountAs");
+    group.push(name.to_owned());
+    if group.iter().any(|n| n == active) {
+        return active.to_owned();
+    }
+    plans
+        .iter()
+        .map(|p| text(p, "name"))
+        .find(|n| group.iter().any(|g| g == n))
+        .unwrap_or(name)
+        .to_owned()
+}
+
+/// What needs doing, each with its command: a login to renew, a profile on the wrong account.
+fn notes_for(rows: &[Value], plans: &[&Value], readings: &Value) -> Vec<String> {
+    let mut notes = Vec::new();
+    for row in plans {
+        let name = text(row, "name");
+        let state = readings.get(name).map_or("", |u| text(u, "state"));
+        if let Some(hint) = sign_in_hint(state, name, name == "claude") {
+            notes.push(format!(
+                "{name}: {}   {}",
+                hint.why,
+                style(&format!("→ {}", hint.how), Style::Grey)
+            ));
+        }
+        if row.pointer("/binding/state").and_then(Value::as_str) == Some("drifted") {
+            let bound = row
+                .pointer("/binding/boundTo")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            notes.push(format!(
+                "{name} is signed in to the wrong account (it is for {bound})"
+            ));
+        }
+    }
+    let previous = rows
+        .iter()
+        .find(|r| text(r, "name") == "claude")
+        .map(|r| text(r, "previous"))
+        .filter(|p| !p.is_empty());
+    if let Some(previous) = previous {
+        notes.push(format!(
+            "your default login was signed in outside zclaude; it was {previous}"
+        ));
+    }
+    notes
+}
+
+/// Everything the table is drawn from.
+struct Inputs<'a> {
+    rows: &'a [Value],
+    readings: &'a Value,
+    active: &'a str,
+    by_profile: &'a Value,
+    columns: usize,
+    now: f64,
+}
+
+/// The table, the notes and the hint as printed.
+fn render_table(inputs: &Inputs<'_>) -> String {
+    let Inputs {
+        rows,
+        readings,
+        active,
+        by_profile,
+        columns,
+        now,
+    } = *inputs;
+    let (helpers, plans): (Vec<&Value>, Vec<&Value>) = rows
+        .iter()
+        .partition(|r| r.get("primary") == Some(&Value::Bool(false)));
+    let table_rows: Vec<Row<'_>> = plans
+        .iter()
+        .map(|r| Row {
+            name: text(r, "name"),
+            usage: readings.get(text(r, "name")),
+            busy: counts_of(by_profile, text(r, "name")),
+        })
+        .collect();
+    let paint = |gauge: &str, pct: f64| style(gauge, severity(pct));
+    let laid = table::layout(
+        &table_rows,
+        &Options {
+            columns,
+            now,
+            heading: "account",
+            colour: &paint,
+        },
+    );
+    let lines = plans.iter().zip(&laid.rows).map(|(row, laid_row)| {
+        let name = text(row, "name");
+        let mark = if name == active {
+            style("✓ ", Style::Green)
+        } else {
+            "  ".to_owned()
+        };
+        let owner = owner_of(row, &plans, active);
+        if owner == name {
+            format!("{mark}{laid_row}")
+        } else {
+            let said = style(&format!("same account as {owner}"), Style::Grey);
+            format!("{mark}{name:<w$}  {said}", w = laid.width)
+        }
+    });
+    let helper_lines = helpers.iter().map(|row| {
+        let said = style("your own model server: a helper, no limits", Style::Grey);
+        format!("  {:<w$}  {said}", text(row, "name"), w = laid.width)
+    });
+    let body: Vec<String> = lines.chain(helper_lines).collect();
+    let hint = "Switch: `zclaude use <account>` · accounts: `zclaude account list` · refresh: `zclaude usage --force`";
+    let footer = view::render(None, &[], &notes_for(rows, &plans, readings), Some(hint));
+    format!(
+        "  {}\n{}\n{footer}",
+        style(&laid.header, Style::Grey),
+        body.join("\n")
+    )
+}
+
+fn print_table(rows: &[Value], readings: &Value, active: &str, by_profile: &Value) {
+    let inputs = Inputs {
+        rows,
+        readings,
+        active,
+        by_profile,
+        columns: terminal_columns(),
+        now: now_ms(),
+    };
+    cli::out(&render_table(&inputs));
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn the_table_is_what_nodes_usage_prints_for_the_same_home() {
+        let rows: Vec<Value> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/goldens/ops/usage.rows.json"
+        )))
+        .unwrap();
+        let readings: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/goldens/ops/usage.readings.json"
+        )))
+        .unwrap();
+        let now: f64 = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/goldens/ops/usage.now"
+        ))
+        .trim()
+        .parse()
+        .unwrap();
+        let inputs = Inputs {
+            rows: &rows,
+            readings: &readings,
+            active: "work",
+            by_profile: &Value::Null,
+            columns: 100,
+            now,
+        };
+        let drawn = render_table(&inputs);
+        assert_eq!(
+            format!("{drawn}\n"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/goldens/ops/usage.table.txt"
+            ))
+        );
+    }
+
+    #[test]
+    fn json_is_the_account_list_with_each_reading_appended() {
+        let rows = vec![
+            json!({"name": "claude", "provider": "anthropic"}),
+            json!({"name": "ml", "primary": false}),
+        ];
+        let readings = json!({"claude": {"state": "ok"}});
+        let merged = with_readings(&rows, &readings);
+        assert_eq!(merged.pointer("/0/usage/state"), Some(&json!("ok")));
+        assert_eq!(merged.pointer("/1/usage"), Some(&Value::Null));
+        let keys: Vec<&str> = merged
+            .pointer("/0")
+            .and_then(Value::as_object)
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["name", "provider", "usage"]);
+    }
+
+    #[test]
+    fn busy_counts_are_read_from_the_by_profile_pairs() {
+        let by =
+            json!([["work", {"working": 1, "idle": 1, "unknown": 0, "total": 2, "newest": 5}]]);
+        assert_eq!(
+            counts_of(&by, "work"),
+            Some(Counts {
+                working: 1,
+                idle: 1,
+                unknown: 0,
+                total: 2
+            })
+        );
+        assert_eq!(counts_of(&by, "home"), None);
+    }
+}

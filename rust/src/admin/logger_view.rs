@@ -1,0 +1,11 @@
+//! Reading a run log for `self log`.
+
+use std::path::Path;
+
+use crate::model::cli::CliError;
+use serde_json::Value;
+
+pub fn read(path: &Path) -> Result<Vec<Value>, CliError> {
+    crate::model::logger::read_log(path)
+        .map_err(|e| CliError::internal(format!("cannot read {}: {e}", path.display())))
+}

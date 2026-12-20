@@ -1,0 +1,598 @@
+//! The control plane under `/__zclaude/` (Node's router/control.js, port spec
+//! 6.2): who is asking (the router token as a bearer is the CLI; a page
+//! cookie is the browser), one-time tickets that open the local page, its
+//! fixed asset map, and the read endpoints the page polls. No CORS, ever.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+
+use base64::Engine as _;
+use bytes::Bytes;
+use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
+use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
+use serde_json::{Value, json};
+
+type Body = UnsyncBoxBody<Bytes, std::io::Error>;
+
+const TICKET_MS: u64 = 60_000;
+const SESSION_MS: u64 = 12 * 60 * 60 * 1000;
+const RECENT_CAP: usize = 500;
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+/// Who is asking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Principal {
+    /// The command line, holding the router token.
+    Cli,
+    /// The browser, holding a page session (and its CSRF value for writes).
+    Ui { csrf: String },
+}
+
+/// What the management page reads from, and later asks of, the machine. The
+/// daemon implements it over its machine layer; the page and the CLI go
+/// through the same core code, so they cannot disagree.
+pub trait App: Send + Sync {
+    /// Accounts with their usage windows, the permission mode, the kill switch.
+    fn overview(&self) -> Value;
+
+    /// One call of the API under `/__zclaude/api/`, answered by the area that
+    /// owns its path (`None`: no area does). Runs off the async runtime.
+    fn call(
+        &self,
+        call: &crate::model::api::Call,
+        emit: &(dyn Fn(Value) + Send + Sync),
+    ) -> Option<crate::model::api::Reply> {
+        let _ = (call, emit);
+        None
+    }
+}
+
+/// The read endpoints the control plane answers itself; every other `api/` path goes to the [`App`].
+pub const OWN_API: [&str; 3] = ["/api/state", "/api/overview", "/api/log"];
+
+/// The control plane's own state.
+#[derive(Default)]
+pub struct Control {
+    tickets: Mutex<HashMap<String, u64>>,
+    /// Session id to (expiry, CSRF value).
+    sessions: Mutex<HashMap<String, (u64, String)>>,
+    /// The ledger rows this router recorded, newest last (Node's in-memory ring).
+    pub recent: Mutex<VecDeque<Value>>,
+    /// The machine, for the management page (none in tests of the plane itself).
+    app: Option<std::sync::Arc<dyn App>>,
+    /// Changes announced to `api/events` followers (the console, the extension, a CLI waiting on a flow).
+    pub events: Events,
+}
+
+/// The change feed behind `api/events`: every write's announcement, fanned out
+/// to whoever follows. A follower too slow to keep up skips to the newest.
+pub struct Events(tokio::sync::broadcast::Sender<Value>);
+
+impl Default for Events {
+    fn default() -> Self {
+        Self(tokio::sync::broadcast::channel(256).0)
+    }
+}
+
+impl Events {
+    /// Announce a change; nobody following is not an error.
+    pub fn emit(&self, event: Value) {
+        let _ = self.0.send(event);
+    }
+
+    #[must_use]
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Value> {
+        self.0.subscribe()
+    }
+}
+
+/// The pages, compiled into the binary: no Node and no files at run time.
+/// `/app` is the management app (this crate's own, in assets/app). `/ui` is
+/// Node's router page, embedded from the repository's one copy (src/router/ui)
+/// until the app's router section replaces it. The favicon is drawn once by
+/// Node's logo code (rust/goldens/node-writers.mjs).
+const PAGE: [(&str, &str, &[u8]); 7] = [
+    (
+        "/app",
+        "text/html; charset=utf-8",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/app/index.html"
+        )),
+    ),
+    (
+        "/app/app.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/app/app.js")),
+    ),
+    (
+        "/app/app.css",
+        "text/css; charset=utf-8",
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/app/app.css")),
+    ),
+    (
+        "/ui",
+        "text/html; charset=utf-8",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../src/router/ui/app.html"
+        )),
+    ),
+    (
+        "/ui/app.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../src/router/ui/app.js"
+        )),
+    ),
+    (
+        "/ui/app.css",
+        "text/css; charset=utf-8",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../src/router/ui/app.css"
+        )),
+    ),
+    (
+        "/ui/favicon.svg",
+        "image/svg+xml",
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/favicon.svg")),
+    ),
+];
+
+fn random_id() -> String {
+    let mut bytes = [0u8; 24];
+    let _ = getrandom::fill(&mut bytes);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// A control reply with Node's headers: JSON (2-space) or plain text, never cached, never framed.
+#[must_use]
+pub fn send(status: StatusCode, body: &Value) -> Response<Body> {
+    let text = match body {
+        Value::String(s) => s.clone(),
+        other => serde_json::to_string_pretty(other).unwrap_or_default(),
+    };
+    let kind = if body.is_string() {
+        "text/plain; charset=utf-8"
+    } else {
+        "application/json"
+    };
+    reply(status, kind, Bytes::from(text))
+}
+
+fn reply(status: StatusCode, kind: &str, body: Bytes) -> Response<Body> {
+    let mut response = Response::new(
+        Full::new(body)
+            .map_err(|never| match never {})
+            .boxed_unsync(),
+    );
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    let mut set = |k: &'static str, v: &str| {
+        if let Ok(v) = HeaderValue::from_str(v) {
+            headers.insert(k, v);
+        }
+    };
+    set("content-type", kind);
+    set("cache-control", "no-store");
+    set("content-security-policy", CSP);
+    set("x-content-type-options", "nosniff");
+    set("referrer-policy", "no-referrer");
+    response
+}
+
+fn error(status: StatusCode, message: &str) -> Response<Body> {
+    send(status, &json!({ "error": message }))
+}
+
+/// A cookie's value from the `cookie` header.
+fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all("cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v)
+}
+
+/// What the request asks the control plane for.
+pub struct Asked<'a> {
+    pub method: &'a Method,
+    pub path: &'a str,
+    pub query: Option<&'a str>,
+    pub headers: &'a HeaderMap,
+}
+
+/// What the handler needs from the router.
+pub struct Context<'a> {
+    pub token: &'a str,
+    pub port: u16,
+    /// The `Host` the caller named (already checked), so a link minted over the LAN opens over the LAN.
+    pub host: &'a str,
+    pub now_ms: u64,
+    /// `/api/state`'s body, built by the router (table, accounts, sitting out).
+    pub state: &'a dyn Fn() -> Value,
+}
+
+impl Control {
+    /// A control plane whose page reads `app`.
+    #[must_use]
+    pub fn with_app(app: std::sync::Arc<dyn App>) -> Self {
+        Self {
+            app: Some(app),
+            ..Self::default()
+        }
+    }
+
+    /// Record a ledger row in the ring the page reads.
+    pub fn remember(&self, row: Value) {
+        let mut recent = self
+            .recent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        recent.push_back(row);
+        while recent.len() > RECENT_CAP {
+            recent.pop_front();
+        }
+    }
+
+    fn principal(&self, headers: &HeaderMap, token: &str, now: u64) -> Option<Principal> {
+        let bearer = headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "));
+        if bearer.is_some_and(|b| same(b.trim(), token)) {
+            return Some(Principal::Cli);
+        }
+        let id = cookie(headers, "zclaude_router_ui")?;
+        let sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (until, csrf) = sessions.get(id)?;
+        (*until > now).then(|| Principal::Ui { csrf: csrf.clone() })
+    }
+
+    /// The app the API calls go to.
+    #[must_use]
+    pub fn app(&self) -> Option<&std::sync::Arc<dyn App>> {
+        self.app.as_ref()
+    }
+
+    /// Whether an API call may proceed: a known principal, and for a page's
+    /// write an Origin that is the Host the page was opened on, a JSON content
+    /// type and the session's CSRF header (Node's `writeAllowed`; each check
+    /// stops a different attack). The refusal is the response to send.
+    pub fn admit(
+        &self,
+        asked: &Asked<'_>,
+        context: &Context<'_>,
+    ) -> Result<Principal, Response<Body>> {
+        let Some(principal) = self.principal(asked.headers, context.token, context.now_ms) else {
+            return Err(error(
+                StatusCode::UNAUTHORIZED,
+                "open this page with `zclaude open`",
+            ));
+        };
+        let Principal::Ui { csrf } = &principal else {
+            return Ok(principal);
+        };
+        if asked.method == Method::GET {
+            return Ok(principal);
+        }
+        let header = |name: &str| {
+            asked
+                .headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+        };
+        let origin = header("origin");
+        if !origin.is_empty() && origin != format!("http://{}", context.host) {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "that origin is not this daemon",
+            ));
+        }
+        if !header("content-type").contains("application/json") {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "a JSON content type is required",
+            ));
+        }
+        if !same(header("x-zclaude-csrf"), csrf) {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "the CSRF header did not match this session",
+            ));
+        }
+        Ok(principal)
+    }
+
+    /// One control request. `None` for paths that are not the control plane's.
+    pub fn handle(&self, asked: &Asked<'_>, context: &Context<'_>) -> Response<Body> {
+        let now = context.now_ms;
+        let route = (
+            asked.method.as_str(),
+            asked.path.trim_start_matches("/__zclaude"),
+        );
+        if let ("GET", landing @ ("/ui" | "/app")) = route
+            && let Some(ticket) = asked
+                .query
+                .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("ticket=")))
+        {
+            return self.open_page(ticket, now, landing);
+        }
+        let Some(principal) = self.principal(asked.headers, context.token, now) else {
+            return error(
+                StatusCode::UNAUTHORIZED,
+                "open this page with `zclaude router open`",
+            );
+        };
+        match route {
+            ("POST", "/ticket") => {
+                if principal != Principal::Cli {
+                    return error(
+                        StatusCode::FORBIDDEN,
+                        "only the command line can mint a link",
+                    );
+                }
+                let ticket = random_id();
+                self.tickets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(ticket.clone(), now + TICKET_MS);
+                let url = format!("http://{}/__zclaude/app?ticket={ticket}", context.host);
+                send(
+                    StatusCode::OK,
+                    &json!({ "ticket": ticket, "url": url, "expiresInMs": TICKET_MS }),
+                )
+            }
+            ("GET", page) if PAGE.iter().any(|(path, ..)| *path == page) => {
+                let (_, kind, bytes) = PAGE
+                    .iter()
+                    .find(|(path, ..)| *path == page)
+                    .copied()
+                    .unwrap_or(PAGE[0]);
+                reply(StatusCode::OK, kind, Bytes::from_static(bytes))
+            }
+            ("GET", "/api/state") => send(StatusCode::OK, &(context.state)()),
+            ("GET", "/api/overview") => {
+                let mut overview = self
+                    .app
+                    .as_ref()
+                    .map_or_else(|| json!({}), |app| app.overview());
+                if let Some(fields) = overview.as_object_mut() {
+                    let router = (context.state)().get("router").cloned();
+                    fields.insert("router".to_owned(), router.unwrap_or_default());
+                }
+                send(StatusCode::OK, &overview)
+            }
+            ("GET", "/api/log") => {
+                let asked_n = asked
+                    .query
+                    .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("n=")))
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|n| *n > 0)
+                    .unwrap_or(50);
+                let recent = self
+                    .recent
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let entries: Vec<Value> = recent
+                    .iter()
+                    .rev()
+                    .take(asked_n.min(RECENT_CAP))
+                    .cloned()
+                    .collect();
+                send(StatusCode::OK, &json!({ "entries": entries }))
+            }
+            _ => error(StatusCode::NOT_FOUND, "no such endpoint"),
+        }
+    }
+
+    /// A ticket from the CLI becomes a page session: 303 to the page with the two cookies.
+    fn open_page(&self, ticket: &str, now: u64, landing: &str) -> Response<Body> {
+        let valid = self
+            .tickets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(ticket)
+            .is_some_and(|until| until > now);
+        if !valid {
+            return error(
+                StatusCode::FORBIDDEN,
+                "that link has been used or has expired",
+            );
+        }
+        let (id, csrf) = (random_id(), random_id());
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.clone(), (now + SESSION_MS, csrf.clone()));
+        let mut response = reply(
+            StatusCode::SEE_OTHER,
+            "text/plain; charset=utf-8",
+            Bytes::new(),
+        );
+        let age = SESSION_MS / 1000;
+        let headers = response.headers_mut();
+        let to = if landing == "/ui" {
+            "/__zclaude/ui"
+        } else {
+            "/__zclaude/app"
+        };
+        headers.insert("location", HeaderValue::from_static(to));
+        for cookie in [
+            format!(
+                "zclaude_router_ui={id}; Path=/__zclaude/; HttpOnly; SameSite=Strict; Max-Age={age}"
+            ),
+            format!("zclaude_router_csrf={csrf}; Path=/__zclaude/; SameSite=Strict; Max-Age={age}"),
+        ] {
+            if let Ok(value) = HeaderValue::from_str(&cookie) {
+                headers.append("set-cookie", value);
+            }
+        }
+        response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: &str = "zcr_test-token-0123456789abcdef";
+
+    fn ask<'a>(
+        method: &'a Method,
+        path: &'a str,
+        query: Option<&'a str>,
+        headers: &'a HeaderMap,
+    ) -> Asked<'a> {
+        Asked {
+            method,
+            path,
+            query,
+            headers,
+        }
+    }
+
+    fn body(response: Response<Body>) -> Value {
+        let bytes = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(response.into_body().collect())
+            .unwrap()
+            .to_bytes();
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn opens_the_page_from_a_one_time_ticket_only_the_cli_can_mint() {
+        let control = Control::default();
+        let state = || json!({ "router": { "port": 1 } });
+        let context = Context {
+            token: TOKEN,
+            port: 34_317,
+            host: "127.0.0.1:34317",
+            now_ms: 1_000,
+            state: &state,
+        };
+        let (post, get) = (Method::POST, Method::GET);
+        let mut cli = HeaderMap::new();
+        cli.insert(
+            "authorization",
+            HeaderValue::from_str(&format!("Bearer {TOKEN}")).unwrap(),
+        );
+        let none = HeaderMap::new();
+        assert_eq!(
+            control
+                .handle(&ask(&post, "/__zclaude/ticket", None, &none), &context)
+                .status(),
+            401
+        );
+        let minted = body(control.handle(&ask(&post, "/__zclaude/ticket", None, &cli), &context));
+        let ticket = minted["ticket"].as_str().unwrap().to_owned();
+        assert!(
+            minted["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("http://127.0.0.1:34317/__zclaude/app?ticket=")
+        );
+        let query = format!("ticket={ticket}");
+        let opened = control.handle(&ask(&get, "/__zclaude/ui", Some(&query), &none), &context);
+        assert_eq!(opened.status(), 303);
+        let cookies: Vec<String> = opened
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .map(|v| v.to_str().unwrap().to_owned())
+            .collect();
+        assert!(
+            cookies[0].starts_with("zclaude_router_ui=")
+                && cookies[0].contains("HttpOnly; SameSite=Strict")
+        );
+        assert_eq!(opened.headers()["content-security-policy"], CSP);
+        assert_eq!(
+            control
+                .handle(&ask(&get, "/__zclaude/ui", Some(&query), &none), &context)
+                .status(),
+            403,
+            "one use only"
+        );
+        let id = cookies[0]
+            .trim_start_matches("zclaude_router_ui=")
+            .split(';')
+            .next()
+            .unwrap();
+        let mut page = HeaderMap::new();
+        page.insert(
+            "cookie",
+            HeaderValue::from_str(&format!("other=1; zclaude_router_ui={id}")).unwrap(),
+        );
+        assert_eq!(
+            control
+                .handle(&ask(&post, "/__zclaude/ticket", None, &page), &context)
+                .status(),
+            403,
+            "the page cannot mint"
+        );
+        assert_eq!(
+            body(control.handle(&ask(&get, "/__zclaude/api/state", None, &page), &context))["router"]
+                ["port"],
+            1
+        );
+        assert_eq!(
+            control
+                .handle(&ask(&get, "/__zclaude/nope", None, &page), &context)
+                .status(),
+            404
+        );
+    }
+
+    #[test]
+    fn keeps_a_ring_of_recent_rows_newest_first() {
+        let control = Control::default();
+        for i in 0..510 {
+            control.remember(json!({ "at": i }));
+        }
+        let state = || json!({});
+        let context = Context {
+            token: TOKEN,
+            port: 1,
+            host: "127.0.0.1:1",
+            now_ms: 1,
+            state: &state,
+        };
+        let mut cli = HeaderMap::new();
+        cli.insert(
+            "authorization",
+            HeaderValue::from_str(&format!("Bearer {TOKEN}")).unwrap(),
+        );
+        let get = Method::GET;
+        let log = body(control.handle(
+            &ask(&get, "/__zclaude/api/log", Some("n=3"), &cli),
+            &context,
+        ));
+        let ats: Vec<u64> = log["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["at"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ats, [509, 508, 507]);
+        assert_eq!(control.recent.lock().unwrap().len(), 500);
+    }
+}

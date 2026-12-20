@@ -25,9 +25,8 @@ fi
 if printf '%s\n' "$staged" | grep -qE '\.sh$|^\.githooks/|^install$'; then
   npm run --silent lint:sh
 fi
-# The Rust workspace (rust/): format the staged Rust files, and clippy (warnings as errors) on the crates
-# they belong to; a workspace-level file (manifest, lock, clippy.toml) staged means every crate. Crates
-# nobody staged are not judged, so work in progress elsewhere in the tree does not block a commit.
+# Rust (rust/, one crate since the fold): rustfmt on the staged .rs files, clippy (warnings as errors) on the
+# crate, and the one-test-binary guard (owner, 20 Dec 2026: "there can be only 1 binary for testing the whole app").
 staged_rust=$(git diff --cached --name-only --diff-filter=ACMR | grep '^rust/' || true)
 if [ -n "$staged_rust" ]; then
   rs_files=$(printf '%s\n' "$staged_rust" | grep '\.rs$' || true)
@@ -35,11 +34,6 @@ if [ -n "$staged_rust" ]; then
     # shellcheck disable=SC2086
     rustfmt --edition 2024 --check $rs_files
   fi
-  if printf '%s\n' "$staged_rust" | grep -qv '^rust/crates/'; then
-    cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets --quiet -- -D warnings
-  else
-    packages=$(printf '%s\n' "$staged_rust" | sed -n 's|^rust/crates/\([^/]*\)/.*|-p \1|p' | sort -u | tr '\n' ' ')
-    # shellcheck disable=SC2086
-    cargo clippy --manifest-path rust/Cargo.toml $packages --no-deps --all-targets --quiet -- -D warnings
-  fi
+  cargo clippy --manifest-path rust/Cargo.toml --all-targets --quiet -- -D warnings
+  sh scripts/one-test-binary.sh
 fi

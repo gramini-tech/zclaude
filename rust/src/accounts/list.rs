@@ -1,0 +1,497 @@
+//! `account list`: every profile with what one read of each says about its login,
+//! and the default login as the first row. A Z.ai profile is a key, not an
+//! account: an Anthropic login its directory happens to hold is never reported as
+//! its identity.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use crate::model::cli::{self, Stream, Style};
+use crate::model::credentials::Security;
+use crate::model::env::Env;
+use crate::model::paths::Home;
+use crate::model::registry::{Profile, Provider, Registry};
+use serde_json::{Value, json};
+
+use crate::accounts::binding::{account_state, describe_binding};
+use crate::accounts::clock::Now;
+use crate::accounts::create::local_fields;
+use crate::accounts::identity::{Identity, binding_of, describe_identity};
+use crate::accounts::keychain::Keychain;
+use crate::accounts::local::{describe_model, describe_network};
+use crate::accounts::paths::{config_file_path, default_login_dir};
+use crate::accounts::probe::{Probe, SignedIn, Where, account_label, probe, read_login};
+use crate::accounts::seed::canonical;
+use crate::accounts::support;
+
+/// One registered profile with one read of its login.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub profile: Profile,
+    pub probe: Probe,
+}
+
+/// Every registered profile, in `listRegistered` order, each read once.
+pub fn rows(
+    registry: &Registry,
+    home: &Home,
+    env: &Env,
+    security: &impl Security,
+    kc: &impl Keychain,
+) -> Vec<Row> {
+    registry
+        .sorted()
+        .into_iter()
+        .map(|profile| Row {
+            probe: probe(profile, home, env, security, kc),
+            profile: profile.clone(),
+        })
+        .collect()
+}
+
+/// The default login's Keychain item: the bare `Claude Code-credentials`, never one derived from `~/.claude`.
+#[must_use]
+pub fn default_login(env: &Env) -> crate::model::credentials::Login {
+    crate::model::credentials::Login::Default {
+        home_dir: std::path::PathBuf::from(env.pick("HOME").unwrap_or_default()),
+    }
+}
+
+/// The identity block of the default login's own config file (`~/.claude.json`).
+#[must_use]
+pub fn default_identity(env: &Env) -> Option<Identity> {
+    let text = std::fs::read_to_string(config_file_path(env)).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    describe_identity(value.get("oauthAccount"))
+}
+
+/// Which names are one account: the groups with more than one name in them. The
+/// same account under two names is not two accounts: its two rows report one
+/// pool, so identical numbers on both are the truth and look like a bug.
+#[must_use]
+pub fn same_account_groups(
+    accounts: &[(String, Option<String>, Option<String>)],
+) -> Vec<Vec<String>> {
+    let mut seen: HashMap<(String, String), Vec<String>> = HashMap::new();
+    for (name, account_uuid, organization_uuid) in accounts {
+        if let (Some(account_uuid), Some(organization_uuid)) = (account_uuid, organization_uuid) {
+            seen.entry((account_uuid.clone(), organization_uuid.clone()))
+                .or_default()
+                .push(name.clone());
+        }
+    }
+    let mut groups: Vec<Vec<String>> = seen.into_values().filter(|names| names.len() > 1).collect();
+    for names in &mut groups {
+        names.sort();
+    }
+    groups.sort();
+    groups
+}
+
+fn pairs<'a>(
+    accounts: impl IntoIterator<Item = (&'a str, Option<&'a Identity>)>,
+) -> Vec<(String, Option<String>, Option<String>)> {
+    accounts
+        .into_iter()
+        .map(|(name, identity)| {
+            (
+                name.to_owned(),
+                identity.and_then(|i| i.account_uuid.clone()),
+                identity.and_then(|i| i.organization_uuid.clone()),
+            )
+        })
+        .collect()
+}
+
+/// For every name that shares an account, the other names it shares it with.
+#[must_use]
+pub fn shared_accounts(rows: &[Row], fallback: Option<&Identity>) -> Shared {
+    let accounts = pairs(
+        std::iter::once(("claude", fallback)).chain(
+            rows.iter()
+                .map(|row| (row.profile.name.as_str(), row.probe.identity.as_ref())),
+        ),
+    );
+    let mut by_name = Shared::new();
+    for names in same_account_groups(&accounts) {
+        for name in &names {
+            by_name.insert(
+                name.clone(),
+                names
+                    .iter()
+                    .filter(|other| *other != name)
+                    .cloned()
+                    .collect(),
+            );
+        }
+    }
+    by_name
+}
+
+/// Names to the other names on the same account.
+pub type Shared = std::collections::BTreeMap<String, Vec<String>>;
+
+/// Where a profile's numbers are filed: the account it is signed in to now. A
+/// Z.ai key is its own pool, named by profile; a server of your own has no
+/// account; a slot with no account is filed under its own name, so it shares nothing.
+#[must_use]
+pub fn usage_key(profile: &Profile, identity: Option<&Identity>) -> String {
+    match profile.provider() {
+        Some(Provider::Zai) => format!("zai:{}", profile.name),
+        None => format!("local:{}", profile.name),
+        Some(Provider::Anthropic) => binding_of(identity)
+            .map_or_else(|| format!("slot:{}", profile.name), |b| b.account_key()),
+    }
+}
+
+/// How a profile's signed-in state reads at the end of a row.
+#[must_use]
+pub fn signed_in_text(probe: &Probe, profile: &Profile) -> String {
+    if let Some(fields) = local_fields(profile) {
+        let network = fields
+            .get("network")
+            .and_then(Value::as_str)
+            .unwrap_or("internet");
+        return format!("{} model server", describe_network(network));
+    }
+    if profile.provider() == Some(Provider::Zai) {
+        return if probe.signed_in == Some(SignedIn::Yes(true)) {
+            "z.ai coding plan".to_owned()
+        } else {
+            "z.ai coding plan, no key stored".to_owned()
+        };
+    }
+    match probe.signed_in {
+        Some(SignedIn::Unknown(_)) => "unknown (keychain locked?)".to_owned(),
+        Some(SignedIn::Yes(false)) | None => "signed out".to_owned(),
+        Some(SignedIn::Yes(true)) => account_label(probe.identity.as_ref())
+            .unwrap_or_else(|| format!("signed in ({})", probe.credential.as_str())),
+    }
+}
+
+/// Which account this profile is for, and whether it is holding it. On every
+/// row, because the answer is invisible otherwise: a drifted profile is signed
+/// in, reports numbers and looks entirely healthy, and the numbers belong to
+/// somebody else's plan.
+#[must_use]
+pub fn binding_summary(profile: &Profile, identity: Option<&Identity>) -> Value {
+    let (state, bound, found) = account_state(profile, identity);
+    json!({
+        "state": state.as_str(),
+        "boundTo": bound.map(|b| describe_binding(Some(b))),
+        "signedInAs": found.as_ref().map(|f| describe_binding(Some(f))),
+    })
+}
+
+/// `config + history`, `config`, `history` or `nothing`.
+#[must_use]
+pub fn describe_share(share: (bool, bool)) -> String {
+    let parts: Vec<&str> = [share.0.then_some("config"), share.1.then_some("history")]
+        .into_iter()
+        .flatten()
+        .collect();
+    if parts.is_empty() {
+        "nothing".to_owned()
+    } else {
+        parts.join(" + ")
+    }
+}
+
+/// A profile's summary: one object per row, for `account list --json` and the API.
+#[must_use]
+pub fn summary(row: &Row, shared: &Shared) -> Value {
+    let profile = &row.profile;
+    let probe = &row.probe;
+    let mut out = json!({
+        "name": profile.name,
+        "provider": profile.provider().map_or("vllm", |p| match p { Provider::Anthropic => "anthropic", Provider::Zai => "zai" }),
+        "dir": profile.dir(),
+        "share": profile.share().map(|(config, history)| json!({ "config": config, "history": history })),
+        "signedIn": probe.signed_in,
+        "identity": probe.identity,
+        "accountKey": usage_key(profile, probe.identity.as_ref()),
+        "credential": probe.credential.as_str(),
+        "account": signed_in_text(probe, profile),
+        "sameAccountAs": shared.get(&profile.name).cloned().unwrap_or_default(),
+        "binding": binding_summary(profile, probe.identity.as_ref()),
+    });
+    if let Some(fields) = local_fields(profile)
+        && let (Some(out), Some(fields)) = (out.as_object_mut(), fields.as_object())
+    {
+        for (key, value) in fields {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    out
+}
+
+/// Everything `account list` shows.
+#[derive(Debug, Clone)]
+pub struct Listing {
+    /// The default login's row: the login plain `claude` and the editor use, which zclaude reads and never changes.
+    pub builtin: Value,
+    pub rows: Vec<Row>,
+    pub shared: Shared,
+}
+
+impl Listing {
+    /// `account list --json`: the default login first, then every profile.
+    #[must_use]
+    pub fn json(&self) -> Vec<Value> {
+        let mut first = self.builtin.clone();
+        if let Some(out) = first.as_object_mut() {
+            out.insert(
+                "sameAccountAs".into(),
+                json!(self.shared.get("claude").cloned().unwrap_or_default()),
+            );
+        }
+        let mut all = vec![first];
+        all.extend(self.rows.iter().map(|row| summary(row, &self.shared)));
+        all
+    }
+
+    /// `zclaude account list`: every account with its provider, its login and what it shares.
+    pub fn print(&self) {
+        print_json(&self.json());
+    }
+}
+
+/// The listing's text form, from the rows `account list --json` prints.
+#[must_use]
+pub fn print_json_string(rows: &[Value]) -> String {
+    // Columns are sized from the content: an account is an email plus its
+    // organization, which is how two profiles on one login stay distinguishable.
+    let width = column_width(rows, "name", 4);
+    let account_width = column_width(rows, "account", 12);
+    let indent = " ".repeat(width + 2);
+    let mut out = String::new();
+    for row in rows {
+        let _ = writeln!(
+            out,
+            "{}  {:<9} {:<account_width$}  {}",
+            pad(&field(row, "name"), width),
+            provider_word(row),
+            field(row, "account"),
+            grey(&row_tail(row))
+        );
+        for note in notes(row) {
+            let _ = writeln!(out, "{indent}{}", grey(&note));
+        }
+    }
+    out
+}
+
+fn grey(text: &str) -> String {
+    cli::paint(text, Style::Grey, Stream::Stdout)
+}
+
+fn field(row: &Value, key: &str) -> String {
+    row.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn column_width(rows: &[Value], key: &str, least: usize) -> usize {
+    rows.iter()
+        .map(|row| field(row, key).chars().count())
+        .chain([least])
+        .max()
+        .unwrap_or(least)
+}
+
+fn provider_word(row: &Value) -> String {
+    if row.get("builtin") == Some(&Value::Bool(true)) {
+        "default".to_owned()
+    } else {
+        field(row, "provider")
+    }
+}
+
+/// What a listing row says after the account: sharing, the default login, or a local server's model.
+fn row_tail(row: &Value) -> String {
+    if row.get("builtin") == Some(&Value::Bool(true)) {
+        return "your default login, never changed by zclaude".to_owned();
+    }
+    if row.get("provider").and_then(Value::as_str) == Some("vllm") {
+        return format!(
+            "load balancing only · {}",
+            describe_model(
+                row.get("model").unwrap_or(&Value::Null),
+                row.get("equivalent")
+                    .and_then(Value::as_str)
+                    .unwrap_or("sonnet")
+            )
+        );
+    }
+    let share = row.get("share");
+    format!(
+        "shares {}",
+        describe_share((
+            share.and_then(|s| s.get("config")) != Some(&Value::Bool(false)),
+            share.and_then(|s| s.get("history")) != Some(&Value::Bool(false))
+        ))
+    )
+}
+
+/// The grey lines under a row: the default login changed outside zclaude, two
+/// names for one account (so both rows report one quota), a profile on the wrong account.
+fn notes(row: &Value) -> Vec<String> {
+    let mut notes = Vec::new();
+    if row.get("builtin") == Some(&Value::Bool(true))
+        && let Some(previous) = row.get("previous").and_then(Value::as_str)
+    {
+        let at = row
+            .get("since")
+            .and_then(Value::as_str)
+            .map(|since| format!("at {since}"))
+            .unwrap_or_default();
+        notes.push(format!("signed in outside zclaude {at}; was {previous}"));
+    }
+    // Two profiles on one account report one quota, so their rows carry the
+    // same numbers. Said here, that is a fact; left unsaid it reads as a bug.
+    let twin: Vec<&str> = row
+        .get("sameAccountAs")
+        .and_then(Value::as_array)
+        .map(|names| names.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !twin.is_empty() {
+        notes.push(format!(
+            "the same account as {}, so both rows report one quota",
+            twin.join(", ")
+        ));
+    }
+    let binding = row.get("binding");
+    if binding.and_then(|b| b.get("state")).and_then(Value::as_str) == Some("drifted")
+        && let Some(bound) = binding
+            .and_then(|b| b.get("boundTo"))
+            .and_then(Value::as_str)
+    {
+        notes.push(format!(
+            "signed in to the wrong account: this profile is for {bound}"
+        ));
+    }
+    notes
+}
+
+/// `zclaude account list`, from the rows the daemon answered.
+pub fn print_json(rows: &[Value]) {
+    let text = print_json_string(rows);
+    if !text.is_empty() {
+        cli::out(text.trim_end_matches('\n'));
+    }
+    let profiles = rows
+        .iter()
+        .filter(|row| row.get("builtin") != Some(&Value::Bool(true)))
+        .count();
+    if profiles == 0 {
+        cli::info("No profiles yet. `zclaude account add` makes one.");
+    }
+}
+
+fn pad(text: &str, width: usize) -> String {
+    let len = text.chars().count();
+    if len >= width {
+        text.to_owned()
+    } else {
+        format!("{text}{}", " ".repeat(width - len))
+    }
+}
+
+/// The default login as a row of its own. One read of its credential says whether
+/// it is signed in, where the login lives.
+#[must_use]
+pub fn default_login_row(home: &Home, env: &Env, security: &impl Security, now: Now) -> Value {
+    let identity = default_identity(env);
+    let dir = default_login_dir(env);
+    let login = read_login(security, &default_login(env), env);
+    let signed_in = match login.where_ {
+        Where::Unknown => SignedIn::Unknown("unknown"),
+        Where::None => SignedIn::Yes(false),
+        _ => SignedIn::Yes(true),
+    };
+    let label = account_label(identity.as_ref());
+    let key = binding_of(identity.as_ref()).map(|b| b.account_key());
+    let (since, previous) = notice_default_login(home, key.as_deref(), label.as_deref(), now);
+    let account = label.unwrap_or_else(|| match signed_in {
+        SignedIn::Yes(true) => "signed in".to_owned(),
+        _ => "not signed in".to_owned(),
+    });
+    json!({
+        "name": "claude",
+        "builtin": true,
+        "provider": "anthropic",
+        "dir": canonical(&dir),
+        "signedIn": signed_in,
+        "identity": identity,
+        "accountKey": key.clone().unwrap_or_else(|| "slot:claude".to_owned()),
+        "account": account,
+        "since": since,
+        "previous": previous,
+    })
+}
+
+/// The default login is the one slot zclaude does not own: `claude /login`, the
+/// editor's sign-in, anything can put another account in it. So the account it
+/// held is remembered, and a change is noticed and said, with when. Answers
+/// `(since, previous)`.
+fn notice_default_login(
+    home: &Home,
+    key: Option<&str>,
+    label: Option<&str>,
+    now: Now,
+) -> (Option<String>, Option<String>) {
+    let state = crate::accounts::store::read_state(home);
+    let seen = state.get("defaultLogin").filter(|v| v.is_object());
+    let text = |at: Option<&Value>, name: &str| {
+        at.and_then(|s| s.get(name))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    if let Some(seen) = seen.filter(|s| s.get("key").and_then(Value::as_str) == key) {
+        return (text(Some(seen), "since"), text(Some(seen), "previous"));
+    }
+    let was_seen = seen.is_some();
+    let since = text(seen, "since");
+    let previous = seen.map(|s| {
+        s.get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("signed out")
+            .to_owned()
+    });
+    let next = json!({
+        "key": key,
+        "label": label,
+        "since": if was_seen { Some(now.iso()) } else { None },
+        "previous": previous,
+    });
+    if crate::accounts::store::patch_state(home, &json!({ "defaultLogin": next })).is_err() {
+        tracing::debug!(target: "profile", "state not saved");
+    }
+    if was_seen {
+        tracing::warn!(target: "profile", "the default login changed outside zclaude; from = {:?}, to = {:?}", text(seen, "label"), label);
+    }
+    (since, previous)
+}
+
+/// Read every profile once and lay the listing out.
+pub fn listing(
+    home: &Home,
+    env: &Env,
+    security: &impl Security,
+    kc: &impl Keychain,
+    now: Now,
+) -> Listing {
+    let registry = support::registry(home);
+    let rows = rows(&registry, home, env, security, kc);
+    let builtin = default_login_row(home, env, security, now);
+    let fallback = builtin
+        .get("identity")
+        .and_then(|i| serde_json::from_value::<Identity>(i.clone()).ok());
+    let shared = shared_accounts(&rows, fallback.as_ref());
+    Listing {
+        builtin,
+        rows,
+        shared,
+    }
+}

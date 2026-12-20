@@ -173,7 +173,7 @@ export default [
     // Browser code: the marketing site, the router's local page and the Rust
     // daemon's management app. None runs in Node, so the Node feature floor
     // does not apply to them.
-    files: ["site/**/*.js", "src/router/ui/**/*.js", "rust/crates/*/assets/**/*.js"],
+    files: ["site/**/*.js", "src/router/ui/**/*.js", "rust/assets/**/*.js"],
     languageOptions: { globals: { ...globals.browser } },
     rules: {
       "n/no-unsupported-features/node-builtins": "off",

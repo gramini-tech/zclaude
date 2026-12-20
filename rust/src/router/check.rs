@@ -1,0 +1,260 @@
+//! Running auto mode's command check for a helper's reply (see safeguard.rs):
+//! the call to Claude, and the stream adapter that holds a helper's final
+//! `message_delta` until the verdicts are in.
+
+use std::time::Duration;
+
+use bytes::{Bytes, BytesMut};
+use futures_util::{Stream, StreamExt};
+use http::{HeaderMap, HeaderValue};
+use serde_json::{Value, json};
+use tokio::sync::{Mutex, mpsc};
+
+use crate::router::safeguard::{self, StreamCalls, ToolCall, Unavailable};
+
+/// The classes tried for the check, cheapest first.
+const CHECK_CLASSES: [&str; 2] = ["haiku", "sonnet"];
+
+/// Makes the check calls; one per router, the model found once and kept.
+pub struct Checker {
+    client: reqwest::Client,
+    base: String,
+    model: Mutex<Option<String>>,
+}
+
+impl Checker {
+    #[must_use]
+    pub fn new(client: reqwest::Client, anthropic_base: &str) -> Self {
+        Self {
+            client,
+            base: anthropic_base.trim_end_matches('/').to_owned(),
+            model: Mutex::new(None),
+        }
+    }
+
+    /// The headers a check goes with: the session's own login, as Claude Code's checks go today.
+    fn headers(login: &HeaderMap) -> HeaderMap {
+        let mut out = HeaderMap::new();
+        for name in ["authorization", "x-api-key"] {
+            if let Some(value) = login.get(name) {
+                out.insert(http::HeaderName::from_static(name), value.clone());
+            }
+        }
+        out.insert(
+            "anthropic-version",
+            HeaderValue::from_static(crate::router::headers::ANTHROPIC_VERSION),
+        );
+        out.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        // A subscription token is refused without the OAuth beta.
+        if login
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("Bearer "))
+        {
+            out.insert(
+                "anthropic-beta",
+                HeaderValue::from_static("oauth-2025-04-20"),
+            );
+        }
+        out
+    }
+
+    /// The newest haiku-class model this login can use (sonnet-class if none), found once.
+    async fn model(&self, login: &HeaderMap) -> Option<String> {
+        let mut held = self.model.lock().await;
+        if held.is_none() {
+            let listing: Value = self
+                .client
+                .get(format!("{}/v1/models?limit=100", self.base))
+                .headers(Self::headers(login))
+                .timeout(Duration::from_secs(10))
+                .send()
+                .await
+                .ok()?
+                .json()
+                .await
+                .ok()?;
+            *held = CHECK_CLASSES
+                .iter()
+                .find_map(|class| safeguard::newest_of_class(&listing, class));
+        }
+        held.clone()
+    }
+
+    /// Judge a reply's tool calls; the `safeguard_results` to give back.
+    pub async fn check(&self, login: &HeaderMap, calls: &[ToolCall], request: &Value) -> Value {
+        // No calls: an empty verdict set, which still counts as server review.
+        if calls.iter().all(|c| c.truncated) {
+            return safeguard::results(calls, Ok(&std::collections::BTreeMap::new()));
+        }
+        let outcome = self.judge(login, calls, request).await;
+        if let Err(why) = &outcome {
+            tracing::warn!(
+                ?why,
+                calls = calls.len(),
+                "the command check could not judge a helper's tool calls"
+            );
+        }
+        safeguard::results(calls, outcome.as_ref().map_err(|e| *e))
+    }
+
+    async fn judge(
+        &self,
+        login: &HeaderMap,
+        calls: &[ToolCall],
+        request: &Value,
+    ) -> Result<std::collections::BTreeMap<String, safeguard::Verdict>, Unavailable> {
+        let model = self.model(login).await.ok_or(Unavailable::Error)?;
+        let messages = request
+            .get("messages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let context = request.pointer("/safeguards/0/classifier_context");
+        let body =
+            safeguard::check_request(&model, calls, &safeguard::transcript(&messages), context);
+        let sent = self
+            .client
+            .post(format!("{}/v1/messages", self.base))
+            .headers(Self::headers(login))
+            .json(&body)
+            .timeout(Duration::from_secs(safeguard::TIMEOUT_SECS))
+            .send()
+            .await;
+        let reply = match sent {
+            Ok(reply) => reply,
+            Err(error) if error.is_timeout() => return Err(Unavailable::Timeout),
+            Err(_) => return Err(Unavailable::Error),
+        };
+        match reply.status().as_u16() {
+            200..=299 => {}
+            413 => return Err(Unavailable::InputTooLong),
+            _ => return Err(Unavailable::Error),
+        }
+        let reply: Value = reply.json().await.map_err(|_| Unavailable::Error)?;
+        if reply.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
+            return Err(Unavailable::Refused);
+        }
+        safeguard::verdicts_in(&reply).ok_or(Unavailable::Error)
+    }
+}
+
+/// The end of one server-sent event (a blank line), `\n\n` or `\r\n\r\n`.
+fn event_end(buffer: &[u8]) -> Option<usize> {
+    let lf = buffer.windows(2).position(|w| w == b"\n\n").map(|i| i + 2);
+    let crlf = buffer
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i + 4);
+    match (lf, crlf) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// An event's `data:` as JSON, if it has one.
+fn data_of(event: &[u8]) -> Option<Value> {
+    let text = std::str::from_utf8(event).ok()?;
+    let data: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.trim_end_matches('\r').strip_prefix("data:"))
+        .map(|d| d.strip_prefix(' ').unwrap_or(d))
+        .collect();
+    serde_json::from_str(&data.join("\n")).ok()
+}
+
+/// A helper's stream with the command check folded in: every event passes on
+/// as it came, except the final `message_delta`, which is held until the
+/// verdicts are in and then carries them. Bytes after it pass as they came.
+pub fn checked_stream<S, E>(
+    upstream: S,
+    checker: std::sync::Arc<Checker>,
+    login: HeaderMap,
+    request: Value,
+) -> impl Stream<Item = std::io::Result<Bytes>>
+where
+    S: Stream<Item = Result<Bytes, E>> + Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    let (tx, rx) = mpsc::channel::<std::io::Result<Bytes>>(32);
+    tokio::spawn(async move {
+        let mut upstream = Box::pin(upstream);
+        let mut buffer = BytesMut::new();
+        let mut calls = StreamCalls::default();
+        let mut released = false;
+        while let Some(chunk) = upstream.next().await {
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    let _ = tx.send(Err(std::io::Error::other(error.to_string()))).await;
+                    return;
+                }
+            };
+            if released {
+                // The verdict is out: the rest passes as it came.
+                if tx.send(Ok(chunk)).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            buffer.extend_from_slice(&chunk);
+            while let Some(end) = event_end(&buffer) {
+                let event = buffer.split_to(end).freeze();
+                let data = data_of(&event);
+                let out = match data {
+                    Some(mut delta)
+                        if delta.get("type").and_then(Value::as_str) == Some("message_delta") =>
+                    {
+                        let results = checker.check(&login, &calls.calls(), &request).await;
+                        safeguard::inject(&mut delta, results);
+                        released = true;
+                        Bytes::from(format!("event: message_delta\ndata: {delta}\n\n"))
+                    }
+                    Some(other) => {
+                        calls.read(&other);
+                        event
+                    }
+                    None => event,
+                };
+                if tx.send(Ok(out)).await.is_err() {
+                    return;
+                }
+                if released {
+                    break;
+                }
+            }
+            if released && !buffer.is_empty() {
+                let rest = buffer.split().freeze();
+                if tx.send(Ok(rest)).await.is_err() {
+                    return;
+                }
+            }
+        }
+        if !buffer.is_empty() {
+            let _ = tx.send(Ok(buffer.freeze())).await;
+        }
+    });
+    futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    })
+}
+
+/// For a whole reply from a helper: the reply with its verdicts at the top level.
+pub async fn checked_whole(
+    reply: &[u8],
+    checker: &Checker,
+    login: &HeaderMap,
+    request: &Value,
+) -> Option<Vec<u8>> {
+    let mut message: Value = serde_json::from_slice(reply).ok()?;
+    if message.get("type").and_then(Value::as_str) != Some("message") {
+        return None;
+    }
+    let calls = safeguard::calls_in_message(&message);
+    let results = checker.check(login, &calls, request).await;
+    safeguard::inject(&mut message, results);
+    Some(json!(message).to_string().into_bytes())
+}

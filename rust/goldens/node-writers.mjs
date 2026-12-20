@@ -19,7 +19,7 @@ globalThis.Date = class extends RealDate {
   }
 };
 
-const out = new URL("../crates/zclaude-core/tests/goldens/", import.meta.url).pathname;
+const out = new URL("model/", import.meta.url).pathname;
 const home = await mkdtemp(path.join(tmpdir(), "zclaude-goldens-"));
 const environment = { ...process.env, ZCLAUDE_HOME: home };
 const { putRegistered } = await import("../../src/profiles/registry.js");
@@ -127,7 +127,7 @@ try {
   // The router's classifier and conversation key, on bodies chosen for their
   // edges: a [1m] model, a non-Claude id, a surrogate pair split at the
   // 8192-unit cut, a one-hour cache marker nested in a tool result, repeated betas.
-  const routerGoldens = new URL("../crates/zclaude-router/tests/goldens/", import.meta.url).pathname;
+  const routerGoldens = new URL("router/", import.meta.url).pathname;
   const { classifyRequest } = await import("../../src/router/classify.js");
   const { cacheTtlOf, conversationKey } = await import("../../src/router/affinity.js");
   const longSystem = `${"x".repeat(8191)}\u{1F600}tail`;
@@ -271,7 +271,7 @@ try {
   // The local page's favicon, drawn by Node's logo code (its one writer), for the
   // Rust router to embed (it has no Node at run time).
   const { faviconSvg } = await import("../../src/ui/logo.js");
-  await writeFile(new URL("../crates/zclaude-router/assets/favicon.svg", import.meta.url).pathname, faviconSvg());
+  await writeFile(new URL("../assets/favicon.svg", import.meta.url).pathname, faviconSvg());
   const retryGolden = { now, decided, observed };
   await writeFile(path.join(routerGoldens, "retry.json"), `${JSON.stringify(retryGolden, undefined, 2)}\n`);
   console.log(`wrote ${routerGoldens}`);

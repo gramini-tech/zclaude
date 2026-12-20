@@ -2543,174 +2543,41 @@ dependencies = [
 name = "zclaude"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "anyhow",
- "if-addrs",
- "reqwest",
- "serde_json",
- "tokio",
- "tracing",
- "zclaude-accounts",
- "zclaude-core",
- "zclaude-launch",
- "zclaude-ops",
- "zclaude-router",
- "zclaude-self",
- "zclaude-service",
- "zclaude-sync",
-]
-
-[[package]]
-name = "zclaude-accounts"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.4.4",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "url",
- "zclaude-core",
- "zclaude-router",
-]
-
-[[package]]
-name = "zclaude-core"
-version = "0.1.0"
-dependencies = [
- "base64",
- "chrono",
- "gethostname",
- "getrandom 0.4.4",
- "nix 0.32.0",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
- "unicode-normalization",
- "url",
-]
-
-[[package]]
-name = "zclaude-host"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "crossterm",
- "portable-pty",
- "signal-hook 0.4.6",
- "vt100",
-]
-
-[[package]]
-name = "zclaude-launch"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.4.4",
- "nix 0.32.0",
- "serde_json",
- "sha2 0.11.3",
- "signal-hook 0.3.18",
- "tempfile",
- "tracing",
- "zclaude-core",
-]
-
-[[package]]
-name = "zclaude-ops"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "reqwest",
- "serde_json",
- "tempfile",
- "terminal_size",
- "tracing",
- "zclaude-core",
- "zclaude-launch",
- "zclaude-router",
- "zclaude-service",
-]
-
-[[package]]
-name = "zclaude-router"
-version = "0.1.0"
-dependencies = [
  "base64",
  "bytes",
+ "chrono",
+ "crossterm",
+ "ctrlc",
  "futures-util",
+ "gethostname",
  "getrandom 0.4.4",
+ "hkdf",
  "http",
  "http-body-util",
  "httpdate",
  "hyper",
  "hyper-util",
+ "if-addrs",
+ "nix 0.32.0",
+ "portable-pty",
  "reqwest",
+ "scrypt",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "signal-hook 0.4.6",
  "tempfile",
+ "terminal_size",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
- "url",
- "zclaude-core",
-]
-
-[[package]]
-name = "zclaude-self"
-version = "0.1.0"
-dependencies = [
- "reqwest",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "zclaude-core",
-]
-
-[[package]]
-name = "zclaude-service"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "nix 0.32.0",
- "reqwest",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "tracing",
- "zclaude-core",
- "zclaude-router",
-]
-
-[[package]]
-name = "zclaude-sync"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "base64",
- "ctrlc",
- "getrandom 0.4.4",
- "hkdf",
- "if-addrs",
- "nix 0.32.0",
- "reqwest",
- "scrypt",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
+ "tracing-subscriber",
  "unicode-normalization",
  "url",
+ "vt100",
  "x25519-dalek",
- "zclaude-core",
 ]
 
 [[package]]

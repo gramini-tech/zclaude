@@ -1,0 +1,523 @@
+//! Finding and fetching a release: which asset this platform runs, the latest
+//! release on GitHub (through `gh`, a token, or the public API), a download
+//! checked against the release's `SHA256SUMS`.
+//!
+//! A release is a tag with one binary per platform named `zclaude-<target>`
+//! (`.exe` on Windows) and a `SHA256SUMS` file in `sha256sum` format.
+
+use std::cmp::Ordering;
+use std::fs::File;
+use std::io::{self, Read as _, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use crate::model::env::Env;
+use crate::model::paths::hex;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+/// The repository releases are published to.
+pub const REPO: &str = "gramini-tech/zclaude";
+/// The checksum file every release carries.
+pub const SUMS_ASSET: &str = "SHA256SUMS";
+const DEFAULT_API: &str = "https://api.github.com";
+/// A binary larger than this is refused (the release binary is about 6 MB).
+const MAX_BINARY_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_SUMS_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ReleaseError {
+    #[error("no zclaude binary is published for {os} on {arch}")]
+    UnsupportedPlatform { os: String, arch: String },
+    #[error("no release has been published yet")]
+    NoRelease,
+    #[error("{0}")]
+    Network(String),
+    #[error("release {tag} has no asset named {name}")]
+    NoAsset { tag: String, name: String },
+    #[error("{SUMS_ASSET} of release {tag} does not list {name}, so it cannot be verified")]
+    NoSum { tag: String, name: String },
+    #[error(
+        "the download of {name} does not match its checksum (expected {expected}, got {actual})"
+    )]
+    ChecksumMismatch {
+        name: String,
+        expected: String,
+        actual: String,
+    },
+    #[error("{name} is larger than {limit} bytes; refusing it")]
+    TooLarge { name: String, limit: u64 },
+    #[error("{0}")]
+    Io(#[from] io::Error),
+}
+
+/// The asset name for an operating system and CPU as Rust names them
+/// (`macos`, `linux`, `windows`; `aarch64`, `x86_64`), or `None` where none is published.
+/// Every Linux, whatever its libc, takes the static musl build.
+#[must_use]
+pub fn asset_name(os: &str, arch: &str) -> Option<String> {
+    let target = match (os, arch) {
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        ("macos", "x86_64") => "x86_64-apple-darwin",
+        ("linux", "x86_64") => "x86_64-unknown-linux-musl",
+        ("linux", "aarch64") => "aarch64-unknown-linux-musl",
+        ("windows", "x86_64") => "x86_64-pc-windows-msvc",
+        _ => return None,
+    };
+    let suffix = if os == "windows" { ".exe" } else { "" };
+    Some(format!("zclaude-{target}{suffix}"))
+}
+
+/// The asset this binary's platform runs.
+pub fn this_asset() -> Result<String, ReleaseError> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    asset_name(os, arch).ok_or_else(|| ReleaseError::UnsupportedPlatform {
+        os: os.to_owned(),
+        arch: arch.to_owned(),
+    })
+}
+
+/// The numeric parts of a version (`v1.2.3-rc1` is `[1, 2, 3]`).
+fn parts(version: &str) -> Vec<u64> {
+    version
+        .trim()
+        .trim_start_matches('v')
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default()
+        .split('.')
+        .map(|p| p.parse().unwrap_or(0))
+        .collect()
+}
+
+/// `Greater` when `a` is the newer version.
+#[must_use]
+pub fn compare_versions(a: &str, b: &str) -> Ordering {
+    let (x, y) = (parts(a), parts(b));
+    (0..x.len().max(y.len()))
+        .map(|i| x.get(i).unwrap_or(&0).cmp(y.get(i).unwrap_or(&0)))
+        .find(|o| o.is_ne())
+        .unwrap_or(Ordering::Equal)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asset {
+    pub name: String,
+    /// The API's address for the asset (needs `Accept: application/octet-stream`).
+    pub api_url: Option<String>,
+    /// The public download address.
+    pub download_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub tag: String,
+    pub assets: Vec<Asset>,
+}
+
+impl Release {
+    /// The tag without its `v`.
+    #[must_use]
+    pub fn version(&self) -> &str {
+        self.tag.trim_start_matches('v')
+    }
+
+    fn asset(&self, name: &str) -> Result<&Asset, ReleaseError> {
+        self.assets
+            .iter()
+            .find(|a| a.name == name)
+            .ok_or_else(|| ReleaseError::NoAsset {
+                tag: self.tag.clone(),
+                name: name.to_owned(),
+            })
+    }
+
+    fn from_json(value: &Value) -> Option<Self> {
+        let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
+        let assets = value
+            .get("assets")?
+            .as_array()?
+            .iter()
+            .filter_map(|a| {
+                Some(Asset {
+                    name: text(a, "name")?,
+                    api_url: text(a, "url"),
+                    download_url: text(a, "browser_download_url"),
+                })
+            })
+            .collect();
+        Some(Self {
+            tag: text(value, "tag_name")?,
+            assets,
+        })
+    }
+}
+
+/// Where releases come from.
+#[derive(Debug, Clone)]
+pub enum Source {
+    /// The GitHub CLI, signed in: works for a private repository.
+    Gh(PathBuf),
+    /// The REST API at `base`, with a token when one is set.
+    Http { base: String, token: Option<String> },
+}
+
+impl Source {
+    /// `ZCLAUDE_RELEASES_URL` (a mirror or a test server) wins; then `gh` when it is
+    /// installed and signed in; then `GH_TOKEN` or `GITHUB_TOKEN`; then the public API.
+    #[must_use]
+    pub fn pick(env: &Env) -> Self {
+        if let Some(base) = env.pick("ZCLAUDE_RELEASES_URL") {
+            return Self::Http {
+                base: base.trim_end_matches('/').to_owned(),
+                token: token(env),
+            };
+        }
+        if let Some(gh) = find_on_path("gh", env.get("PATH").unwrap_or_default())
+            && gh_signed_in(&gh)
+        {
+            return Self::Gh(gh);
+        }
+        Self::Http {
+            base: DEFAULT_API.to_owned(),
+            token: token(env),
+        }
+    }
+
+    /// The newest published release.
+    pub fn latest(&self) -> Result<Release, ReleaseError> {
+        let path = format!("repos/{REPO}/releases/latest");
+        let body = match self {
+            Self::Gh(gh) => {
+                let out = run_gh(gh, &["api", &path])?;
+                if !out.status.success() {
+                    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+                    return Err(if text.contains("404") {
+                        ReleaseError::NoRelease
+                    } else {
+                        ReleaseError::Network(format!("gh api failed: {}", text.trim()))
+                    });
+                }
+                out.stdout
+            }
+            Self::Http { base, token } => {
+                let response = http_client(Duration::from_secs(10))?
+                    .get(format!("{base}/{path}"))
+                    .header("Accept", "application/vnd.github+json")
+                    .headers(auth(token.as_deref()))
+                    .send()
+                    .map_err(|e| network(&e))?;
+                if response.status() == reqwest::StatusCode::NOT_FOUND {
+                    return Err(ReleaseError::NoRelease);
+                }
+                response
+                    .error_for_status()
+                    .map_err(|e| network(&e))?
+                    .bytes()
+                    .map_err(|e| network(&e))?
+                    .to_vec()
+            }
+        };
+        serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| Release::from_json(&v))
+            .ok_or_else(|| {
+                ReleaseError::Network("the release lookup did not answer with a release".into())
+            })
+    }
+
+    /// `asset` of `release` written to `dest`, at most `limit` bytes; the SHA-256 of what was written.
+    fn download(
+        &self,
+        release: &Release,
+        name: &str,
+        dest: &Path,
+        limit: u64,
+    ) -> Result<String, ReleaseError> {
+        let asset = release.asset(name)?;
+        match self {
+            Self::Gh(gh) => {
+                let dir = dest.parent().unwrap_or(Path::new("."));
+                let scratch = dir.join(format!(".gh-{}-{}", std::process::id(), name));
+                std::fs::create_dir_all(&scratch)?;
+                let out = run_gh(
+                    gh,
+                    &[
+                        "release",
+                        "download",
+                        &release.tag,
+                        "-R",
+                        REPO,
+                        "-p",
+                        name,
+                        "-D",
+                        &scratch.to_string_lossy(),
+                        "--clobber",
+                    ],
+                );
+                let moved = out.and_then(|o| {
+                    if o.status.success() {
+                        std::fs::rename(scratch.join(name), dest).map_err(ReleaseError::from)
+                    } else {
+                        Err(ReleaseError::Network(format!(
+                            "gh release download failed: {}",
+                            String::from_utf8_lossy(&o.stderr).trim()
+                        )))
+                    }
+                });
+                let _ = std::fs::remove_dir_all(&scratch);
+                moved?;
+                let size = std::fs::metadata(dest)?.len();
+                if size > limit {
+                    let _ = std::fs::remove_file(dest);
+                    return Err(ReleaseError::TooLarge {
+                        name: name.to_owned(),
+                        limit,
+                    });
+                }
+                sha256_file(dest).map_err(ReleaseError::from)
+            }
+            Self::Http { token, .. } => {
+                let (first, second) = if token.is_some() {
+                    (&asset.api_url, &asset.download_url)
+                } else {
+                    (&asset.download_url, &asset.api_url)
+                };
+                let url =
+                    first
+                        .as_ref()
+                        .or(second.as_ref())
+                        .ok_or_else(|| ReleaseError::NoAsset {
+                            tag: release.tag.clone(),
+                            name: name.to_owned(),
+                        })?;
+                let response = http_client(Duration::from_secs(600))?
+                    .get(url)
+                    .header("Accept", "application/octet-stream")
+                    .headers(auth(token.as_deref()))
+                    .send()
+                    .map_err(|e| network(&e))?
+                    .error_for_status()
+                    .map_err(|e| network(&e))?;
+                save_hashed(response, dest, limit, name)
+            }
+        }
+    }
+}
+
+fn token(env: &Env) -> Option<String> {
+    env.pick("GH_TOKEN")
+        .or_else(|| env.pick("GITHUB_TOKEN"))
+        .map(str::to_owned)
+}
+
+fn network(error: &reqwest::Error) -> ReleaseError {
+    ReleaseError::Network(format!("could not reach GitHub: {error}"))
+}
+
+fn http_client(timeout: Duration) -> Result<reqwest::blocking::Client, ReleaseError> {
+    reqwest::blocking::Client::builder()
+        .user_agent(concat!("zclaude/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(timeout)
+        .build()
+        .map_err(|e| network(&e))
+}
+
+fn auth(token: Option<&str>) -> reqwest::header::HeaderMap {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Some(value) =
+        token.and_then(|t| reqwest::header::HeaderValue::from_str(&format!("Bearer {t}")).ok())
+    {
+        headers.insert(reqwest::header::AUTHORIZATION, value);
+    }
+    headers
+}
+
+/// A file named `name` in one of the `PATH` directories (`.exe` too on Windows).
+#[must_use]
+pub fn find_on_path(name: &str, path: &str) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .flat_map(|dir| [dir.join(name), dir.join(format!("{name}.exe"))])
+        .find(|candidate| candidate.is_file())
+}
+
+fn run_gh(gh: &Path, args: &[&str]) -> Result<std::process::Output, ReleaseError> {
+    Command::new(gh)
+        .args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .output()
+        .map_err(|e| ReleaseError::Network(format!("could not run gh: {e}")))
+}
+
+fn gh_signed_in(gh: &Path) -> bool {
+    run_gh(gh, &["auth", "status"]).is_ok_and(|o| o.status.success())
+}
+
+/// Writes through to a file while hashing and counting.
+struct Hashing<W: Write> {
+    inner: W,
+    hasher: Sha256,
+    written: u64,
+}
+
+impl<W: Write> Write for Hashing<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.hasher.update(buf.get(..n).unwrap_or_default());
+        self.written += n as u64;
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn save_hashed(
+    mut body: impl io::Read,
+    dest: &Path,
+    limit: u64,
+    name: &str,
+) -> Result<String, ReleaseError> {
+    let mut sink = Hashing {
+        inner: File::create(dest)?,
+        hasher: Sha256::new(),
+        written: 0,
+    };
+    let copied = io::copy(&mut (&mut body).take(limit + 1), &mut sink);
+    let result =
+        copied.map_err(|e| ReleaseError::Network(format!("the download of {name} broke off: {e}")));
+    if result.is_err() || sink.written > limit {
+        let _ = std::fs::remove_file(dest);
+        result?;
+        return Err(ReleaseError::TooLarge {
+            name: name.to_owned(),
+            limit,
+        });
+    }
+    sink.inner.sync_all()?;
+    Ok(hex(&sink.hasher.finalize()))
+}
+
+/// The SHA-256 of a file, as lowercase hex.
+pub fn sha256_file(path: &Path) -> io::Result<String> {
+    let mut sink = Hashing {
+        inner: io::sink(),
+        hasher: Sha256::new(),
+        written: 0,
+    };
+    io::copy(&mut File::open(path)?, &mut sink)?;
+    Ok(hex(&sink.hasher.finalize()))
+}
+
+/// The checksum a `sha256sum`-format listing gives for `name` (`<hex>  <name>` or `<hex> *<name>`).
+#[must_use]
+pub fn checksum_for(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (sum, file) = line.trim().split_once(char::is_whitespace)?;
+        let file = file.trim_start().trim_start_matches('*');
+        (file == name && sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| sum.to_ascii_lowercase())
+    })
+}
+
+/// Download `name` from `release` into `dest` and keep it only when it matches the
+/// release's `SHA256SUMS`. A mismatch, a missing entry or a missing sums file deletes `dest`.
+pub fn fetch_verified(
+    source: &Source,
+    release: &Release,
+    name: &str,
+    dest: &Path,
+) -> Result<(), ReleaseError> {
+    let sums_path = dest.with_extension("sums.tmp");
+    source.download(release, SUMS_ASSET, &sums_path, MAX_SUMS_BYTES)?;
+    let sums = std::fs::read_to_string(&sums_path);
+    let _ = std::fs::remove_file(&sums_path);
+    let expected = checksum_for(&sums?, name).ok_or_else(|| ReleaseError::NoSum {
+        tag: release.tag.clone(),
+        name: name.to_owned(),
+    })?;
+    let actual = source.download(release, name, dest, MAX_BINARY_BYTES)?;
+    if actual != expected {
+        let _ = std::fs::remove_file(dest);
+        return Err(ReleaseError::ChecksumMismatch {
+            name: name.to_owned(),
+            expected,
+            actual,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_platform_gets_its_own_asset() {
+        let cases = [
+            ("macos", "aarch64", "zclaude-aarch64-apple-darwin"),
+            ("macos", "x86_64", "zclaude-x86_64-apple-darwin"),
+            ("linux", "x86_64", "zclaude-x86_64-unknown-linux-musl"),
+            ("linux", "aarch64", "zclaude-aarch64-unknown-linux-musl"),
+            ("windows", "x86_64", "zclaude-x86_64-pc-windows-msvc.exe"),
+        ];
+        for (os, arch, want) in cases {
+            assert_eq!(asset_name(os, arch).as_deref(), Some(want), "{os} {arch}");
+        }
+        assert_eq!(asset_name("windows", "aarch64"), None);
+        assert_eq!(asset_name("freebsd", "x86_64"), None);
+    }
+
+    #[test]
+    fn versions_compare_by_their_numbers() {
+        assert_eq!(compare_versions("0.7.0", "0.6.9"), Ordering::Greater);
+        assert_eq!(compare_versions("v1.0", "1.0.0"), Ordering::Equal);
+        assert_eq!(compare_versions("0.10.0", "0.9.0"), Ordering::Greater);
+        assert_eq!(compare_versions("1.0.0-rc1", "1.0.0"), Ordering::Equal);
+        assert_eq!(compare_versions("0.1.0", "0.2.0"), Ordering::Less);
+    }
+
+    #[test]
+    fn a_checksum_is_found_in_sha256sum_output() {
+        let a = "a".repeat(64);
+        let b = "B".repeat(64);
+        let sums = format!("{a}  zclaude-x\n{b} *zclaude-y.exe\nshort  zclaude-z\n");
+        assert_eq!(checksum_for(&sums, "zclaude-x"), Some(a));
+        assert_eq!(checksum_for(&sums, "zclaude-y.exe"), Some("b".repeat(64)));
+        assert_eq!(checksum_for(&sums, "zclaude-z"), None);
+        assert_eq!(checksum_for(&sums, "missing"), None);
+    }
+
+    #[test]
+    fn a_release_is_read_from_the_apis_json() {
+        let json: Value = serde_json::from_str(
+            r#"{"tag_name":"v0.7.0","assets":[{"name":"SHA256SUMS","url":"u1","browser_download_url":"b1"},{"name":"zclaude-x"}]}"#,
+        )
+        .unwrap();
+        let release = Release::from_json(&json).unwrap();
+        assert_eq!(release.version(), "0.7.0");
+        assert_eq!(release.assets.len(), 2);
+        assert_eq!(release.asset("zclaude-x").unwrap().api_url, None);
+        assert!(matches!(
+            release.asset("nope"),
+            Err(ReleaseError::NoAsset { .. })
+        ));
+        assert!(Release::from_json(&serde_json::json!({"assets": []})).is_none());
+    }
+
+    #[test]
+    fn the_source_follows_the_environment() {
+        let mirror = Env::from_pairs([("ZCLAUDE_RELEASES_URL", "http://h:1/"), ("GH_TOKEN", "t")]);
+        assert!(matches!(
+            Source::pick(&mirror),
+            Source::Http { ref base, token: Some(_) } if base == "http://h:1"
+        ));
+        let none = Env::from_pairs([("PATH", "/nonexistent")]);
+        assert!(matches!(
+            Source::pick(&none),
+            Source::Http { token: None, .. }
+        ));
+    }
+}

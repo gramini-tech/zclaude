@@ -1,0 +1,53 @@
+//! Day-to-day state: use, pin, mode, off and on, usage and sessions (Node's
+//! account-commands, mode-commands, kill-switch, session-commands and usage/).
+//! The daemon answers the calls ([`api`]); the commands parse, call and print
+//! ([`command`]).
+
+mod choice;
+mod commands;
+mod live;
+mod mode;
+mod order;
+mod shims;
+mod switch;
+mod table;
+mod text;
+mod usage;
+mod view;
+mod when;
+
+use crate::model::api::{Call, Ctx, Reply};
+use crate::model::cli::{Outcome, Parsed};
+use crate::model::env::Env;
+use serde_json::Value;
+
+use choice::{base_dir, now_ms};
+
+/// The API calls this area answers; `None` when the path is not this area's.
+#[must_use]
+pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
+    let reply = match (call.method.as_str(), call.segments().as_slice()) {
+        ("GET", ["use"]) => Ok(choice::state(ctx)),
+        ("POST", ["use"]) => choice::set_active(ctx, call),
+        ("POST", ["pin"]) => choice::pin(ctx, call),
+        ("DELETE", ["pin"]) => choice::unpin(ctx, call),
+        ("GET", ["mode"]) => Ok(mode::get(ctx.home)),
+        ("PUT", ["mode"]) => mode::put(ctx, call),
+        ("POST", ["off"]) => switch::off(ctx, call),
+        ("POST", ["on"]) => switch::on(ctx),
+        ("GET", ["usage"]) => Ok(usage::get(ctx, call)),
+        ("GET", ["sessions"]) => Ok(sessions(ctx)),
+        _ => return None,
+    };
+    Some(reply)
+}
+
+/// `GET sessions`: everything running, and the counts by profile and by account.
+fn sessions(ctx: &Ctx<'_>) -> Value {
+    live::overview(&live::all_sessions(ctx.home, &base_dir(), now_ms()))
+}
+
+/// The `zclaude` commands this area owns.
+pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
+    commands::run(parsed, env)
+}
