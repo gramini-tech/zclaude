@@ -1205,27 +1205,37 @@ describe("auto mode's permission check is never handed to an alternate", () => {
     }
   });
 
-  it("keeps a request carrying the server-side check (safeguards or its beta) on Claude, untouched", async () => {
+  it("sends a checked turn where the table says, without the check, and the command check to Claude", async () => {
     const w = await world({ servers: { vllm: server(VLLM, { tools: true }) }, zai: ["glm-account"] });
-    const checked = JSON.stringify({
-      ...JSON.parse(small("You are a helpful summariser.")),
-      safeguards: { mode: "x" },
-    });
+    const turn = { ...JSON.parse(small("You are a helpful summariser.")), safeguards: { mode: "x" } };
     try {
-      await send(w, { text: checked });
-      await send(w, {
-        text: small("You are a helpful summariser."),
-        headers: {
-          authorization: CLIENT_AUTH,
-          "x-zclaude-token": "router-secret",
-          "anthropic-beta": "dangerous-tool-use-2026-09-03",
-        },
-      });
-      assert.equal(callsTo(w, VLLM).length, 0, "no local server");
-      assert.equal(messagesTo(w, ZAI).length, 0, "no GLM");
-      const [first] = messagesTo(w, ANTHROPIC);
-      assert.deepEqual(first.json.safeguards, { mode: "x" }, "the field goes on as it came");
-      assert.equal(messagesTo(w, ANTHROPIC).length, 2);
+      await send(w, { text: JSON.stringify(turn) });
+      const [helper] = messagesTo(w, VLLM);
+      assert.ok(helper, "the turn went to the helper the table names");
+      assert.equal(Object.hasOwn(helper.json, "safeguards"), false, "the helper never sees the field");
+      assert.equal(w.recorded.at(-1).unchecked, true);
+
+      await send(w, { text: small(MONITOR) });
+      assert.equal(messagesTo(w, ANTHROPIC).length, 1, "Claude Code's own command check goes to Claude");
+      assert.equal(w.recorded.at(-1).commandCheck, true);
+      assert.equal(Object.hasOwn(w.recorded.at(-1), "unchecked"), false);
+    } finally {
+      await w.home.cleanup();
+    }
+  });
+
+  it("keeps the check on a turn that goes to Claude, untouched", async () => {
+    const w = await world({});
+    const turn = {
+      ...JSON.parse(small("You are a helpful summariser.")),
+      model: "claude-opus-5",
+      safeguards: { mode: "x" },
+    };
+    try {
+      await send(w, { text: JSON.stringify(turn) });
+      const [call] = messagesTo(w, ANTHROPIC);
+      assert.deepEqual(call.json.safeguards, { mode: "x" });
+      assert.equal(Object.hasOwn(w.recorded.at(-1), "unchecked"), false);
     } finally {
       await w.home.cleanup();
     }
