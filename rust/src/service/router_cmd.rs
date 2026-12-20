@@ -14,10 +14,10 @@ use crate::model::paths::Home;
 use crate::model::router_state::RouterState;
 use serde_json::{Value, json};
 
+use crate::model::view::{self, Row};
 use crate::service::api::{DAEMON_WAIT, api};
 use crate::service::models::{Catalogue, Model, Source, resolve_model};
 use crate::service::routing::{self, TERMS_URL};
-use crate::service::view::{self, Row};
 
 const SUBCOMMANDS: [&str; 8] = [
     "status", "on", "off", "route", "models", "log", "open", "config",
@@ -163,10 +163,11 @@ fn helper_rows(status: &Value) -> Vec<Row> {
         .cloned()
         .unwrap_or_default();
     if helpers.is_empty() {
-        return vec![
-            Row::new("helper", grey("none yet"))
-                .action("zclaude account add <name> --provider vllm --url <url>"),
-        ];
+        return vec![Row::new(
+            "helper",
+            grey("none yet"),
+            Some("zclaude account add <name> --provider vllm --url <url>"),
+        )];
     }
     helpers
         .iter()
@@ -181,7 +182,7 @@ fn helper_rows(status: &Value) -> Vec<Row> {
                 .get("detail")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            Row::new("helper", format!("{name}  {}{down}", grey(detail)))
+            Row::new("helper", format!("{name}  {}{down}", grey(detail)), None)
         })
         .collect()
 }
@@ -231,6 +232,7 @@ fn moves_rows(status: &Value) -> Vec<Row> {
             "{tally} {} {result}",
             grey(&format!("· last {when}: {session} → {account}"))
         ),
+        None,
     )]
 }
 
@@ -239,6 +241,7 @@ fn process_row(status: &Value) -> Row {
         return Row::new(
             "process",
             grey("not running; `zclaude setup services` installs and starts it"),
+            None,
         );
     };
     let port = running.get("port").and_then(Value::as_u64).unwrap_or(0);
@@ -254,6 +257,7 @@ fn process_row(status: &Value) -> Row {
                 "http://127.0.0.1:{port} {}",
                 grey(&format!("· pid {pid} · {served} served"))
             ),
+            None,
         );
     }
     Row::new(
@@ -263,6 +267,7 @@ fn process_row(status: &Value) -> Row {
             Style::Red,
             Stream::Stdout,
         ),
+        None,
     )
 }
 
@@ -283,9 +288,13 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         "each session keeps its own login until its account is full"
     };
     let mut rows = vec![if on {
-        Row::new("mode", mode).action("zclaude router off")
+        Row::new("mode", mode, Some("zclaude router off"))
     } else {
-        Row::new("mode", grey("sessions go straight to Anthropic")).action("zclaude router on")
+        Row::new(
+            "mode",
+            grey("sessions go straight to Anthropic"),
+            Some("zclaude router on"),
+        )
     }];
     rows.extend(helper_rows(&status));
     let now = crate::model::time::now_ms().unsigned_abs();
@@ -293,7 +302,7 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         .into_iter()
         .enumerate()
     {
-        rows.push(Row::new(if i == 0 { "lately" } else { "" }, line));
+        rows.push(Row::new(if i == 0 { "lately" } else { "" }, line, None));
     }
     rows.extend(moves_rows(&status));
     let routes = status.get("routes").cloned().unwrap_or(Value::Null);
@@ -301,6 +310,7 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         rows.push(Row::new(
             if i == 0 { "routes" } else { "" },
             format!("{} {} {chain}", classes.join(", "), grey("→")),
+            None,
         ));
     }
     rows.push(process_row(&status));
@@ -313,7 +323,11 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     } else {
         grey(" (defaults)")
     };
-    rows.push(Row::new("table", format!("{path}{defaults}")).action("zclaude router config"));
+    rows.push(Row::new(
+        "table",
+        format!("{path}{defaults}"),
+        Some("zclaude router config"),
+    ));
     let mut notes: Vec<String> = status
         .pointer("/config/warnings")
         .and_then(Value::as_array)

@@ -10,7 +10,7 @@ use crate::model::env::Env;
 use serde_json::Value;
 
 use super::connect;
-use crate::ops::view::{self, style};
+use crate::model::view::{self, style};
 use crate::ops::when::elapsed;
 
 fn state_text(state: &str) -> &str {

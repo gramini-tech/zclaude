@@ -9,7 +9,7 @@ use crate::model::paths::canonical_config_dir;
 use serde_json::{Value, json};
 
 use super::{connect, encode, home, text};
-use crate::ops::view::{self, Row};
+use crate::model::view::{self, Row};
 
 /// How a name is said in a sentence.
 fn describe(account: &str) -> String {

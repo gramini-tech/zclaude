@@ -12,9 +12,9 @@ use crate::model::env::Env;
 use serde_json::Value;
 
 use super::{connect, text};
+use crate::model::view::{self, severity, style};
 use crate::ops::table::{self, Counts, Options, Row};
 use crate::ops::text::sign_in_hint;
-use crate::ops::view::{self, severity, style};
 
 /// A terminal narrower than this is not assumed; a pipe gets this width.
 const DEFAULT_COLUMNS: usize = 100;

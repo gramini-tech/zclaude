@@ -12,7 +12,6 @@ mod switch;
 mod table;
 mod text;
 mod usage;
-mod view;
 mod when;
 
 use crate::model::api::{Call, Ctx, Reply};
