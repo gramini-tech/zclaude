@@ -164,3 +164,23 @@ fn a_command_line_decides_whether_its_run_logs() {
     let named = Env::from_pairs([("ZCLAUDE_LOG", "/x.log")]);
     assert!(!Options::for_command(&parse("api state"), &named, &[], "1").disabled);
 }
+
+#[test]
+fn a_run_with_logging_off_returns_at_once() {
+    // A guard made and dropped with no writer thread waited forever on its flush: every
+    // `zclaude api <verb>` the editor sent (its log is off) hung until killed.
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let options = Options {
+            disabled: true,
+            ..Options::default()
+        };
+        let _ = done.send(init(&Env::from_pairs([]), &options).is_none());
+    });
+    let returned = finished.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(
+        returned,
+        Ok(true),
+        "init with logging off must return None at once"
+    );
+}

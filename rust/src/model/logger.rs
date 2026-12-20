@@ -502,7 +502,8 @@ pub fn init(env: &Env, options: &Options) -> Option<Guard> {
         layer.send(header);
     }
     let _ = tracing::subscriber::set_global_default(Registry::default().with(layer));
-    logging.then_some(Guard { inbox })
+    // Lazily: a guard made and dropped with no writer thread would wait forever on its flush.
+    logging.then(|| Guard { inbox })
 }
 
 fn warn_unknown(include: &[String], exclude: &[String]) {
