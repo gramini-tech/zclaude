@@ -72,7 +72,7 @@
               <pre><code id="cmd-curl">curl -fsSL https://gramini-tech.github.io/zclaude/install | bash</code></pre>
               <button class="copy" type="button" data-copy="cmd-curl">Copy</button>
               <p class="hint">
-                macOS or Linux, arm64 or x86_64. Downloads one binary of about 6.5 MB, checks its SHA-256 against the
+                macOS or Linux, arm64 or x86_64. Downloads one binary of about 6.7 MB, checks its SHA-256 against the
                 release, and installs Claude Code if you do not have it.
               </p>
             </div>
@@ -292,13 +292,13 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
         </p>
         <ul class="grid stats">
           <li>
-            <strong>0.055 ms</strong>
-            <span>added to the first byte of a reply, median; 0.364 ms at the 99th percentile</span>
+            <strong>0.038 ms</strong>
+            <span>added to the first byte of a reply, median; 0.446 ms at the 99th percentile</span>
           </li>
           <li>
-            <strong>8.6 MB</strong>
+            <strong>8.8 MB</strong>
             <span>
-              resident memory idle, 11.8 MB with 20 replies streaming at once. The router this one replaced held about
+              resident memory idle, 12.4 MB with 20 replies streaming at once. The router this one replaced held about
               155 MB
             </span>
           </li>
@@ -309,12 +309,12 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
             >
           </li>
           <li>
-            <strong>8.7 ms</strong>
+            <strong>6.6 ms</strong>
             <span>from start to listening</span>
           </li>
           <li>
-            <strong>6.5 MB</strong>
-            <span>the release binary, one file; fat link-time optimisation took it down from 9.5 MB</span>
+            <strong>6.7 MB</strong>
+            <span>the release binary, one file; link-time and size optimisation keep it small</span>
           </li>
           <li>
             <strong>15 s</strong>

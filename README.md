@@ -12,7 +12,7 @@ going across them.
 Every command, with the options each takes, is in `zclaude help` and `zclaude help <topic>` (start,
 switch, account, usage, router, sync, setup, self). This page explains how it all works.
 
-zclaude was rewritten from Node.js into Rust in December 2026 and is now one binary of about 6.5 MB.
+zclaude was rewritten from Node.js into Rust in December 2026 and is now one binary of about 6.7 MB.
 A daemon of its own routes the requests and serves one API to the command line, the VS Code item
 and the web console. It reads the files the Node version wrote, so a machine moves to it and back
 without losing a profile or a setting.
@@ -1227,11 +1227,11 @@ Apple-silicon MacBook Pro, 20 Dec 2026:
 
 | Measure                         | Result                                                 |
 | ------------------------------- | ------------------------------------------------------ |
-| Added latency to the first byte | 0.055 ms median, 0.364 ms at the 99th percentile       |
-| Resident memory                 | 8.6 MB idle, 11.8 MB with 20 replies streaming at once |
-| CPU while idle                  | 0.00 s in a 20 s window                                |
-| Start to listening              | 8.7 ms                                                 |
-| Release binary                  | 6.5 MB, one file                                       |
+| Added latency to the first byte | 0.038 ms median, 0.446 ms at the 99th percentile       |
+| Resident memory                 | 8.8 MB idle, 12.4 MB with 20 replies streaming at once |
+| CPU while idle                  | 0.00 s in a 30 s window                                |
+| Start to listening              | 6.6 ms                                                 |
+| Release binary                  | 6.7 MB, one file                                       |
 
 For comparison, the router this one replaced held about 155 MB resident.
 

@@ -107,6 +107,9 @@ def start_daemon(binary: str, home: Path, upstream: int) -> tuple[subprocess.Pop
         "ZCLAUDE_UPSTREAM_ANTHROPIC": f"http://127.0.0.1:{upstream}",
     }
     state = home / "router" / "router.json"
+    # macOS assesses a freshly linked binary on its first launch (seconds); a daemon is started
+    # long after install, so one untimed run keeps that out of the measured start.
+    subprocess.run([binary, "--version"], env=env, capture_output=True, check=False, timeout=60)
     began = time.perf_counter()
     log = open(home / "daemon.log", "w")  # noqa: SIM115 (kept open for the daemon's life)
     proc = subprocess.Popen([binary, "router", "serve", "--port", "0"], env=env, stderr=log)

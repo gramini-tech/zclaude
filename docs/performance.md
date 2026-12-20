@@ -11,13 +11,13 @@ Apple-silicon MacBook Pro, 20 Dec 2026:
 
 | Measure                                          | Budget     | Result           |
 | ------------------------------------------------ | ---------- | ---------------- |
-| Added latency to the first byte, median          | 1 ms       | 0.055 ms         |
-| Added latency to the first byte, 99th percentile | 5 ms       | 0.364 ms         |
-| Resident memory, idle                            | 15 MB      | 8.6 MB           |
-| Resident memory, 20 replies streaming at once    | 40 MB      | 11.8 MB          |
-| CPU while idle (20 s window)                     | about zero | 0.00 s           |
-| Start to listening                               | 50 ms      | 8.7 ms           |
-| Release binary                                   | 8 MB       | 6.5 MB, one file |
+| Added latency to the first byte, median          | 1 ms       | 0.038 ms         |
+| Added latency to the first byte, 99th percentile | 5 ms       | 0.446 ms         |
+| Resident memory, idle                            | 15 MB      | 8.8 MB           |
+| Resident memory, 20 replies streaming at once    | 40 MB      | 12.4 MB          |
+| CPU while idle (30 s window)                     | about zero | 0.00 s           |
+| Start to listening                               | 50 ms      | 6.6 ms           |
+| Release binary                                   | 8 MB       | 6.7 MB, one file |
 
 For comparison, the Node router zclaude replaced held about 155 MB resident.
 

@@ -82,8 +82,8 @@ unimplemented = "warn"
 
 [profile.release]
 # Size (gate 10, binary <= 8 MB): fat LTO and opt-level "s" bring 9.5 MB to 6.5 MB; the request path
-# (hyper, h2, tokio, rustls, serde_json, http) stays at full speed below. Measured 20 Dec with rust/bench/gate10.py:
-# added first byte p50 0.055 ms, p99 0.364 ms; start 8.7 ms; RSS 8.6 MB idle, 11.8 MB with 20 streams.
+# (hyper, h2, tokio, rustls, serde_json, http) stays at full speed below. Measured 20 Dec with rust/bench/gate10.py (re-run after the ranking work, 6.7 MB):
+# added first byte p50 0.038 ms, p99 0.446 ms; start 6.6 ms; RSS 8.8 MB idle, 12.4 MB with 20 streams.
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
