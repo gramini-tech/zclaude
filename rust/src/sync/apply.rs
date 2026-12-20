@@ -12,8 +12,8 @@ use crate::model::route_table::RouteTable;
 use crate::model::store;
 use serde_json::{Map, Value, json};
 
+use crate::model::keychain::{self, OwnItem, SystemKeychain};
 use crate::sync::error::{Result, SyncError};
-use crate::sync::keychain::{self, OwnItem};
 use crate::sync::local::{DEFAULT_ACCOUNT, Local, real_folder};
 use crate::sync::time::{iso, now_ms};
 
@@ -181,8 +181,8 @@ impl Local<'_> {
         if location == "keychain" {
             let item = OwnItem::new("zclaude")?;
             let account = Local::zai_account(root);
-            keychain::remove(&item, &account)?;
-            keychain::write(&item, &account, key)?;
+            keychain::remove(&SystemKeychain, &item, &account)?;
+            keychain::write(&SystemKeychain, &item, &account, key)?;
         } else {
             let credentials = json!({
                 "version": 1, "apiKey": key, "email": email, "userId": "", "keyName": "", "createdAt": now,
@@ -200,7 +200,11 @@ impl Local<'_> {
 
     fn delete_zai(&self, root: &Path) -> Result<()> {
         if self.keychain_in_use() {
-            keychain::remove(&OwnItem::new("zclaude")?, &Local::zai_account(root))?;
+            keychain::remove(
+                &SystemKeychain,
+                &OwnItem::new("zclaude")?,
+                &Local::zai_account(root),
+            )?;
         }
         let _ = std::fs::remove_file(root.join("zai-credentials.json"));
         let _ = std::fs::remove_file(root.join("zai-profile.json"));

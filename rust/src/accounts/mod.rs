@@ -21,7 +21,6 @@ pub mod doctor;
 pub mod fsx;
 pub mod http;
 pub mod identity;
-pub mod keychain;
 pub mod list;
 pub mod local;
 pub mod paths;
@@ -89,10 +88,6 @@ mod best_tests;
 #[cfg(test)]
 #[path = "goldens_tests.rs"]
 mod goldens_tests;
-#[cfg(test)]
-#[cfg(test)]
-#[path = "keychain_tests.rs"]
-mod keychain_tests;
 #[cfg(test)]
 #[path = "local_tests.rs"]
 mod local_tests;

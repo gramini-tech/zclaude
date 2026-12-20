@@ -11,11 +11,11 @@ use crate::accounts::binding::{AccountState, account_state, describe_binding};
 use crate::accounts::clock::Now;
 use crate::accounts::create::prepare_launch;
 use crate::accounts::fsx::exists;
-use crate::accounts::keychain::Keychain;
 use crate::accounts::list::{Row, rows, same_account_groups};
 use crate::accounts::probe::Where;
 use crate::accounts::server::{list_models, timeouts};
 use crate::accounts::share::detached_shares;
+use crate::model::keychain::Keychain;
 
 /// One thing wrong, and how to fix it.
 #[derive(Debug, Clone, PartialEq, Eq)]

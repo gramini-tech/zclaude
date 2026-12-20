@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::accounts::clock::Now;
 use crate::accounts::fsx::mkdir_private;
-use crate::accounts::keychain::{self, Keychain};
+use crate::model::keychain::{self, Keychain};
 
 /// A profile's stored Z.ai key. `source` is `keychain` or `file`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,8 +139,12 @@ pub fn save_key(
         "file"
     };
     if location == "keychain" {
-        let _ = keychain::remove_item(kc, "zclaude", &account);
-        keychain::write_item(kc, "zclaude", &account, &given.api_key)?;
+        let _ = keychain::OwnItem::new("zclaude")
+            .and_then(|item| keychain::remove(kc, &item, &account))
+            .map_err(|e| e.to_string());
+        keychain::OwnItem::new("zclaude")
+            .and_then(|item| keychain::write(kc, &item, &account, &given.api_key))
+            .map_err(|e| e.to_string())?;
     } else {
         store::write_json_atomic(
             &credentials_file,
@@ -198,7 +202,12 @@ pub fn delete_key(
 ) -> Vec<String> {
     let (account, credentials_file, profile_file) = key_home(home, registry, name);
     let mut removed = Vec::new();
-    if keychain::available(env) && keychain::remove_item(kc, "zclaude", &account).unwrap_or(false) {
+    if keychain::available(env)
+        && keychain::OwnItem::new("zclaude")
+            .and_then(|item| keychain::remove(kc, &item, &account))
+            .map_err(|e| e.to_string())
+            .unwrap_or(false)
+    {
         removed.push("keychain".to_owned());
     }
     match fs::remove_file(&credentials_file) {

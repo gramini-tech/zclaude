@@ -34,7 +34,6 @@ pub mod google;
 #[cfg(test)]
 mod interop_tests;
 pub mod journal;
-pub mod keychain;
 pub mod keys_agent;
 pub mod local;
 pub mod login;

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
 
-use crate::accounts::keychain::SystemKeychain;
+use crate::model::keychain::SystemKeychain;
 
 /// The working directory relative paths resolve against.
 #[must_use]

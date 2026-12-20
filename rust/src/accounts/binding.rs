@@ -19,9 +19,9 @@ use crate::model::registry::{Binding, Profile};
 use serde_json::Value;
 
 use crate::accounts::identity::{Identity, read_identity_block};
-use crate::accounts::keychain::{self, Keychain};
 use crate::accounts::paths::credential_file_path;
 use crate::accounts::probe::{Where, account_label, read_login};
+use crate::model::keychain::{self, Keychain};
 
 /// How a profile's stored login stands against its binding. "Unknown" is never
 /// read as "drifted": a signed-out profile has nothing to compare.
@@ -173,8 +173,13 @@ pub fn restore_login(
     let mut ok = true;
     if snapshot.has_keychain {
         let written = match &snapshot.credential {
-            Some(secret) => keychain::write_item(kc, &snapshot.service, &account, secret),
-            None => keychain::remove_item(kc, &snapshot.service, &account).map(|_| ()),
+            Some(secret) => keychain::OwnItem::new(&snapshot.service)
+                .and_then(|item| keychain::write(kc, &item, &account, secret))
+                .map_err(|e| e.to_string()),
+            None => keychain::OwnItem::new(&snapshot.service)
+                .and_then(|item| keychain::remove(kc, &item, &account))
+                .map_err(|e| e.to_string())
+                .map(|_| ()),
         };
         if let Err(error) = written {
             tracing::error!(target: "profile", "the previous credential could not be put back: {error}");

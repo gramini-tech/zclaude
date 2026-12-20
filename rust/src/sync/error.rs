@@ -1,7 +1,7 @@
 //! What can stop a sync operation. Each variant carries the sentence a person reads.
 
+use crate::model::keychain::KeychainError;
 use crate::sync::crypto::CryptoError;
-use crate::sync::keychain::KeychainError;
 use crate::sync::secrets::SecretError;
 use crate::sync::state::StateError;
 

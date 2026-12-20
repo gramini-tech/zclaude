@@ -13,8 +13,8 @@ use crate::model::paths::{Home, claude_credential_service};
 use crate::model::registry::{Kind, Profile, Provider};
 
 use crate::accounts::identity::{Identity, describe_identity, read_identity_block};
-use crate::accounts::keychain;
 use crate::accounts::store::ZaiKey;
+use crate::model::keychain;
 
 /// Where a login lives. `Unknown` is the only answer that means a rollback cannot be promised.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -207,7 +207,10 @@ pub fn forget_credential(
     let account = crate::model::credentials::credential_account(env);
     let mut removed = false;
     for _ in 0..10 {
-        match keychain::remove_item(keychain, &service, &account) {
+        match keychain::OwnItem::new(&service)
+            .and_then(|item| keychain::remove(keychain, &item, &account))
+            .map_err(|e| e.to_string())
+        {
             Ok(true) => removed = true,
             _ => break,
         }

@@ -5,11 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::model::api::{Call, Ctx, Reply};
-use crate::model::credentials::Ran;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-
-use crate::accounts::keychain::Keychain;
 
 /// A scratch tree: `<root>/home` is `HOME`, `<root>/zclaude` is `ZCLAUDE_HOME`.
 pub struct Scratch {
@@ -92,40 +89,6 @@ pub fn add(
     made.get("profile")
         .cloned()
         .expect("the daemon answers with the record")
-}
-
-/// A Keychain answering from a list of scripted replies, recording what it was asked.
-#[derive(Default)]
-pub struct Scripted {
-    pub answers: Mutex<Vec<Ran>>,
-    pub asked: Mutex<Vec<(Vec<String>, Option<String>)>>,
-}
-
-impl Keychain for Scripted {
-    fn feed(&self, args: &[&str], stdin: Option<&str>) -> Ran {
-        self.asked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push((
-                args.iter().map(|a| (*a).to_owned()).collect(),
-                stdin.map(str::to_owned),
-            ));
-        self.answers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pop()
-            .unwrap_or(Ran {
-                code: 44,
-                stdout: String::new(),
-                stderr: String::new(),
-            })
-    }
-}
-
-impl crate::model::credentials::Security for Scripted {
-    fn run(&self, args: &[&str]) -> Ran {
-        self.feed(args, None)
-    }
 }
 
 /// A file with some lines in it, and its parent directories.

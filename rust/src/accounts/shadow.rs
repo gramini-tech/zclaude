@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 
 use crate::accounts::binding::Snapshot;
 use crate::accounts::identity::{binding_of, describe_identity};
-use crate::accounts::keychain::{self, Keychain};
+use crate::model::keychain::{self, Keychain};
 
 /// Eight hex characters of the profile's directory: a rename keeps its shadow.
 #[must_use]
@@ -79,13 +79,17 @@ fn write_shadow(
     kc: &impl Keychain,
 ) -> Result<(), io::Error> {
     if keychain::available(env) {
-        keychain::write_item(
-            kc,
-            &service(canonical_dir),
-            &crate::model::credentials::credential_account(env),
-            text,
-        )
-        .map_err(io::Error::other)
+        keychain::OwnItem::new(&service(canonical_dir))
+            .and_then(|item| {
+                keychain::write(
+                    kc,
+                    &item,
+                    &crate::model::credentials::credential_account(env),
+                    text,
+                )
+            })
+            .map_err(|e| e.to_string())
+            .map_err(io::Error::other)
     } else {
         crate::model::store::write_text_atomic(&file(home, canonical_dir), text, 0o600)
     }
@@ -178,11 +182,15 @@ pub fn restore(
 /// Delete a profile's shadow, when the profile or its login goes.
 pub fn forget(home: &Home, canonical_dir: &str, env: &Env, kc: &impl Keychain) {
     if keychain::available(env) {
-        let _ = keychain::remove_item(
-            kc,
-            &service(canonical_dir),
-            &crate::model::credentials::credential_account(env),
-        );
+        let _ = keychain::OwnItem::new(&service(canonical_dir))
+            .and_then(|item| {
+                keychain::remove(
+                    kc,
+                    &item,
+                    &crate::model::credentials::credential_account(env),
+                )
+            })
+            .map_err(|e| e.to_string());
     }
     let _ = std::fs::remove_file(file(home, canonical_dir));
 }

@@ -103,7 +103,7 @@ fn post(
     ctx: &Ctx<'_>,
     call: &Call,
     name: &str,
-    kc: &impl crate::accounts::keychain::Keychain,
+    kc: &impl crate::model::keychain::Keychain,
 ) -> Reply {
     let registry = support::registry(ctx.home);
     let profile = require(&registry, name, Some("be signed in to; it has no login"))?;
@@ -182,7 +182,7 @@ fn finish(
     profile: &crate::model::registry::Profile,
     snapshot: &Snapshot,
     security: &impl crate::model::credentials::Security,
-    kc: &impl crate::accounts::keychain::Keychain,
+    kc: &impl crate::model::keychain::Keychain,
     now: Now,
 ) -> Reply {
     let registry = support::registry(ctx.home);

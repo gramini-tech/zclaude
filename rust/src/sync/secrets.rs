@@ -10,7 +10,7 @@ use crate::model::paths::Home;
 use crate::model::store::{self, Read};
 use serde_json::{Map, Value};
 
-use crate::sync::keychain::{self, KeychainError, OwnItem};
+use crate::model::keychain::{self, KeychainError, OwnItem, SystemKeychain};
 use crate::sync::keys_agent;
 use crate::sync::state::sync_dir;
 
@@ -89,7 +89,7 @@ impl Secrets<'_> {
         }
         let item = OwnItem::new(which.service())?;
         let account = credential_account(self.env);
-        match keychain::read(&item, &account) {
+        match keychain::read(&SystemKeychain, &item, &account) {
             Err(KeychainError::ShutOut(_)) if keys_agent::usable(self.env) => {
                 let reply =
                     keys_agent::ask(self.home, self.env, "read", which.service(), &account, None)
@@ -108,7 +108,7 @@ impl Secrets<'_> {
         }
         let item = OwnItem::new(which.service())?;
         let account = credential_account(self.env);
-        match keychain::write(&item, &account, value) {
+        match keychain::write(&SystemKeychain, &item, &account, value) {
             Err(KeychainError::ShutOut(_)) if keys_agent::usable(self.env) => keys_agent::ask(
                 self.home,
                 self.env,
@@ -134,7 +134,7 @@ impl Secrets<'_> {
         }
         let item = OwnItem::new(which.service())?;
         let account = credential_account(self.env);
-        match keychain::remove(&item, &account) {
+        match keychain::remove(&SystemKeychain, &item, &account) {
             Err(KeychainError::ShutOut(_)) if keys_agent::usable(self.env) => keys_agent::ask(
                 self.home,
                 self.env,

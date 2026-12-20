@@ -17,12 +17,12 @@ use crate::accounts::binding::{account_state, describe_binding};
 use crate::accounts::clock::Now;
 use crate::accounts::create::local_fields;
 use crate::accounts::identity::{Identity, binding_of, describe_identity};
-use crate::accounts::keychain::Keychain;
 use crate::accounts::local::{describe_model, describe_network};
 use crate::accounts::paths::{config_file_path, default_login_dir};
 use crate::accounts::probe::{Probe, SignedIn, Where, account_label, probe, read_login};
 use crate::accounts::seed::canonical;
 use crate::accounts::support;
+use crate::model::keychain::Keychain;
 
 /// One registered profile with one read of its login.
 #[derive(Debug, Clone)]

@@ -9,11 +9,11 @@ use crate::model::paths::Home;
 use crate::model::registry::Profile;
 
 use crate::accounts::create::local_fields;
-use crate::accounts::keychain::Keychain;
 use crate::accounts::list::{binding_summary, describe_share, usage_key};
 use crate::accounts::local::{describe_model, describe_network};
 use crate::accounts::probe::probe;
 use crate::accounts::share::detached_shares;
+use crate::model::keychain::Keychain;
 
 /// The whole profile as `account show --json` prints it.
 #[must_use]

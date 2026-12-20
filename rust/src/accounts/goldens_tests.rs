@@ -13,8 +13,8 @@ use serde_json::{Map, Value};
 
 use crate::accounts::clock::Now;
 use crate::accounts::create::NewProfile;
-use crate::accounts::keychain::SystemKeychain;
 use crate::accounts::settings_sync::Paths;
+use crate::model::keychain::SystemKeychain;
 
 /// Written by Node's own writers, by rust/goldens/accounts-writers.mjs.
 const BUNDLE: &str = include_str!(concat!(

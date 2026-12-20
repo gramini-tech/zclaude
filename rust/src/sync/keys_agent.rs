@@ -14,7 +14,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use serde_json::{Value, json};
 
-use crate::sync::keychain::{self, OwnItem};
+use crate::model::keychain::{self, OwnItem, SystemKeychain};
 use crate::sync::services::{self, Job};
 use crate::sync::state::sync_dir;
 
@@ -38,16 +38,16 @@ fn answer(line: &str, default_account: &str) -> Value {
         let item = OwnItem::new(service).map_err(|e| e.to_string())?;
         let account = text("account").unwrap_or(default_account);
         match text("op") {
-            Some("read") => keychain::read(&item, account)
+            Some("read") => keychain::read(&SystemKeychain, &item, account)
                 .map(|v| json!({ "ok": true, "value": v }))
                 .map_err(|e| e.to_string()),
             Some("write") => {
                 let value = text("value").ok_or("a write needs a value")?;
-                keychain::write(&item, account, value)
+                keychain::write(&SystemKeychain, &item, account, value)
                     .map(|()| json!({ "ok": true }))
                     .map_err(|e| e.to_string())
             }
-            Some("remove") => keychain::remove(&item, account)
+            Some("remove") => keychain::remove(&SystemKeychain, &item, account)
                 .map(|had| json!({ "ok": true, "value": had }))
                 .map_err(|e| e.to_string()),
             other => Err(format!("no operation {}", other.unwrap_or("null"))),

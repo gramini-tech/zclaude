@@ -15,12 +15,12 @@ use crate::model::paths::claude_credential_service;
 use crate::model::registry::{Binding, Kind};
 use serde_json::{Map, Value, json};
 
+use crate::model::keychain::{self, OwnItem, SystemKeychain};
 use crate::sync::crypto::{
     DeviceKey, Grant, Sealed, open, open_from_device, random_bytes, seal, seal_to_device,
 };
 use crate::sync::drive::{Drive, DriveFile, put};
 use crate::sync::error::{Result, SyncError};
-use crate::sync::keychain::{self, OwnItem};
 use crate::sync::local::Local;
 
 /// A login minted and not installed is deleted after this.
@@ -310,10 +310,10 @@ impl Local<'_> {
         if cfg!(target_os = "macos") && !self.env.flag("ZCLAUDE_NO_KEYCHAIN") {
             let item = OwnItem::new(&claude_credential_service(Some(dir)))?;
             let account = credential_account(self.env);
-            if keep(keychain::read(&item, &account)?) {
+            if keep(keychain::read(&SystemKeychain, &item, &account)?) {
                 return Ok(Installed::OwnLogin);
             }
-            keychain::write(&item, &account, &text)?;
+            keychain::write(&SystemKeychain, &item, &account, &text)?;
             return Ok(Installed::Installed);
         }
         let path = std::path::Path::new(dir).join(".credentials.json");

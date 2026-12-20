@@ -17,8 +17,8 @@ use crate::model::registry::{Profile, Provider, Registry};
 use serde_json::Value;
 
 use crate::accounts::binding::{AccountState, account_state, bound_elsewhere, describe_binding};
-use crate::accounts::keychain::Keychain;
 use crate::accounts::shadow;
+use crate::model::keychain::Keychain;
 
 /// What the launcher must say, or why it may not start.
 #[derive(Debug, Default, PartialEq, Eq)]
