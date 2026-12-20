@@ -55,6 +55,7 @@ export function createLedger({ cap = DEFAULT_CAP } = {}) {
           ms: Math.round(entry.ms ?? 0),
           usage: entry.usage ?? null,
           error: entry.error ?? null,
+          ...moveMarks(entry),
         };
         entries.push(kept);
         while (entries.length > cap) entries.shift();
@@ -109,5 +110,17 @@ export function createLedger({ cap = DEFAULT_CAP } = {}) {
     size() {
       return entries.length;
     },
+  };
+}
+
+/**
+ * The move watch's marks (moves.js), kept only where set: `router status`
+ * counts cross-org moves from them and VS Code announces them.
+ */
+function moveMarks(entry) {
+  return {
+    ...(entry.moved && { moved: true }),
+    ...(entry.crossOrg && { crossOrg: true }),
+    ...(entry.dropped > 0 && { dropped: entry.dropped }),
   };
 }
