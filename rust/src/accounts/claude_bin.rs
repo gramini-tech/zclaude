@@ -10,108 +10,22 @@ use crate::model::cli::{CliError, exit};
 use crate::model::env::Env;
 use serde_json::Value;
 
-const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set ZCLAUDE_CLAUDE_BIN=/path/to/claude.";
+use crate::launch::envs::HIJACK_KEYS;
 
-/// Variables that would quietly repoint or override a profile's login; removed from every child.
-pub const HIJACK_KEYS: [&str; 3] = [
-    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-    "ANTHROPIC_CONFIG_DIR",
-    "ANTHROPIC_PROFILE",
-];
-
-/// Variables the user may have set deliberately. They override a subscription
-/// login, so they are reported, never dropped in silence.
-pub const OVERRIDING_AUTH_KEYS: [&str; 3] = [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-];
-
-/// Which overriding variables are present in an environment.
-#[must_use]
-pub fn overriding_auth_vars(env: &Env) -> Vec<&'static str> {
-    OVERRIDING_AUTH_KEYS
-        .iter()
-        .copied()
-        .filter(|key| env.pick(key).is_some())
-        .collect()
-}
-
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    true
-}
-
-/// zclaude's shim directory, which is never searched: a shim found here would start zclaude again.
-fn shim_dir(env: &Env) -> PathBuf {
-    let home = match env.pick("ZCLAUDE_HOME") {
-        Some(home) => PathBuf::from(home),
-        None => PathBuf::from(env.pick("HOME").unwrap_or_default()).join(".zclaude"),
-    };
-    crate::accounts::paths::canon(&home.join("shims").to_string_lossy()).into()
+/// The real claude for this environment (the launcher's finder: shims excluded).
+fn home_of(env: &Env) -> Result<crate::model::paths::Home, CliError> {
+    crate::model::paths::Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))
 }
 
 /// Absolute path to the real claude, or `None`.
 #[must_use]
 pub fn find(env: &Env) -> Option<PathBuf> {
-    if let Some(override_path) = env.pick("ZCLAUDE_CLAUDE_BIN") {
-        let path = PathBuf::from(override_path);
-        return is_executable_file(&path).then_some(path);
-    }
-    let name = if cfg!(windows) {
-        "claude.exe"
-    } else {
-        "claude"
-    };
-    let shims = shim_dir(env);
-    let path_entries: Vec<PathBuf> = env
-        .get("PATH")
-        .or_else(|| env.get("Path"))
-        .unwrap_or_default()
-        .split(':')
-        .filter(|entry| !entry.is_empty())
-        .map(PathBuf::from)
-        .filter(|entry| crate::accounts::paths::canon(&entry.to_string_lossy()) != shims)
-        .collect();
-    let home = PathBuf::from(env.pick("HOME").unwrap_or_default());
-    let fallbacks = [
-        home.join(".local").join("bin"),
-        home.join(".claude").join("local"),
-        home.join(".claude")
-            .join("local")
-            .join("node_modules")
-            .join(".bin"),
-        home.join(".npm-global").join("bin"),
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ];
-    path_entries
-        .into_iter()
-        .chain(fallbacks)
-        .map(|dir| dir.join(name))
-        .find(|path| is_executable_file(path))
+    crate::launch::claude_bin::find_claude(env, &home_of(env).ok()?)
 }
 
 /// The binary, or Node's "claude was not found" failure (exit 3).
 pub fn require(env: &Env) -> Result<PathBuf, CliError> {
-    find(env).ok_or_else(|| {
-        CliError::new(
-            exit::NO_CLAUDE,
-            "The `claude` command was not found on this machine.",
-        )
-        .with_hint(INSTALL_HINT)
-    })
+    crate::launch::claude_bin::require_claude(env, &home_of(env)?)
 }
 
 /// A command for a profile: the same environment plus its config directory,

@@ -14,7 +14,7 @@ use crate::launch::pairs::Pairs;
 pub type Vars = BTreeMap<String, String>;
 
 /// Variables that would quietly repoint or override a profile's login; removed from every child.
-const HIJACK_KEYS: [&str; 3] = [
+pub const HIJACK_KEYS: [&str; 3] = [
     "CLAUDE_SECURESTORAGE_CONFIG_DIR",
     "ANTHROPIC_CONFIG_DIR",
     "ANTHROPIC_PROFILE",
@@ -23,7 +23,7 @@ const HIJACK_KEYS: [&str; 3] = [
 /// Variables that override a subscription login. Reported, never dropped:
 /// someone may have set them on purpose. `CLAUDE_CODE_OAUTH_TOKEN` is listed
 /// because Claude Code deletes the default Keychain entry when it is set.
-const OVERRIDING_AUTH_KEYS: [&str; 3] = [
+pub const OVERRIDING_AUTH_KEYS: [&str; 3] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
@@ -65,10 +65,10 @@ pub fn env_of(vars: &Vars) -> Env {
 
 /// Which overriding variables are set (non-blank) in an environment.
 #[must_use]
-pub fn overriding_auth_vars(vars: &Vars) -> Vec<&'static str> {
+pub fn overriding_auth_vars(env: &Env) -> Vec<&'static str> {
     OVERRIDING_AUTH_KEYS
         .into_iter()
-        .filter(|key| vars.get(*key).is_some_and(|v| !v.trim().is_empty()))
+        .filter(|key| env.pick(key).is_some())
         .collect()
 }
 
@@ -288,10 +288,10 @@ mod tests {
     fn unknown_models_fall_back_to_a_200k_window_and_blank_keys_are_not_overrides() {
         assert_eq!(context_window_for("nope[1M]"), FALLBACK_CONTEXT_WINDOW);
         assert_eq!(normalize_model_id(" GLM-5.4[1m] "), "glm-5.4");
-        let found = overriding_auth_vars(&vars(&[
+        let found = overriding_auth_vars(&env_of(&vars(&[
             ("ANTHROPIC_API_KEY", "  "),
             ("ANTHROPIC_AUTH_TOKEN", "t"),
-        ]));
+        ])));
         assert_eq!(found, ["ANTHROPIC_AUTH_TOKEN"]);
     }
 

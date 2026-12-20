@@ -5,10 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::model::cli::{CliError, exit};
+use crate::model::env::Env;
 use crate::model::paths::{Home, canonical_config_dir};
 use nix::unistd::{AccessFlags, access};
-
-use crate::launch::envs::Vars;
 
 const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set ZCLAUDE_CLAUDE_BIN=/path/to/claude.";
 
@@ -48,17 +47,14 @@ pub fn is_executable_file(path: &Path) -> bool {
 /// The real claude: `ZCLAUDE_CLAUDE_BIN` when set, else the first executable
 /// `claude` on PATH (shims excluded), else the places installers use.
 #[must_use]
-pub fn find_claude(vars: &Vars, home: &Home) -> Option<PathBuf> {
-    let override_bin = vars
-        .get("ZCLAUDE_CLAUDE_BIN")
-        .map(|v| v.trim())
-        .filter(|v| !v.is_empty());
+pub fn find_claude(env: &Env, home: &Home) -> Option<PathBuf> {
+    let override_bin = env.pick("ZCLAUDE_CLAUDE_BIN");
     if let Some(bin) = override_bin {
         let path = canonical(Path::new(bin));
         return is_executable_file(&path).then_some(path);
     }
-    let on_path = path_without_shims(vars.get("PATH").map_or("", String::as_str), home);
-    let user = crate::accounts::paths::config_file_path(&crate::launch::envs::env_of(vars));
+    let on_path = path_without_shims(env.get("PATH").unwrap_or_default(), home);
+    let user = crate::accounts::paths::config_file_path(env);
     let user_home = user.parent().map(Path::to_owned).unwrap_or_default();
     let fallbacks = [
         user_home.join(".local/bin"),
@@ -78,8 +74,8 @@ pub fn find_claude(vars: &Vars, home: &Home) -> Option<PathBuf> {
 }
 
 /// [`find_claude`], or the error that says how to install it.
-pub fn require_claude(vars: &Vars, home: &Home) -> Result<PathBuf, CliError> {
-    find_claude(vars, home).ok_or_else(|| {
+pub fn require_claude(env: &Env, home: &Home) -> Result<PathBuf, CliError> {
+    find_claude(env, home).ok_or_else(|| {
         CliError::new(
             exit::NO_CLAUDE,
             "The `claude` command was not found on this machine.",
@@ -93,6 +89,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     use super::*;
+    use crate::launch::envs::{Vars, env_of};
 
     fn script(dir: &Path, name: &str, mode: u32) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
@@ -122,7 +119,10 @@ mod tests {
             dir.path().join("real").display(),
             dir.path().join("later").display()
         );
-        assert_eq!(find_claude(&vars(&path, dir.path()), &home), Some(real));
+        assert_eq!(
+            find_claude(&env_of(&vars(&path, dir.path())), &home),
+            Some(real)
+        );
         assert!(is_shim(&shim, &home));
     }
 
@@ -132,8 +132,8 @@ mod tests {
         let home = Home::at(dir.path().join(".zclaude"));
         script(&dir.path().join("a"), "claude", 0o644);
         let only = vars(&dir.path().join("a").to_string_lossy(), dir.path());
-        if find_claude(&only, &home).is_none() {
-            let error = require_claude(&only, &home).unwrap_err();
+        if find_claude(&env_of(&only), &home).is_none() {
+            let error = require_claude(&env_of(&only), &home).unwrap_err();
             assert_eq!(error.code, exit::NO_CLAUDE);
             assert!(error.hint.unwrap().contains("ZCLAUDE_CLAUDE_BIN"));
         }
@@ -149,10 +149,10 @@ mod tests {
             "ZCLAUDE_CLAUDE_BIN".into(),
             fake.to_string_lossy().into_owned(),
         );
-        assert_eq!(find_claude(&env, &home), Some(fake));
+        assert_eq!(find_claude(&env_of(&env), &home), Some(fake));
         env.insert("ZCLAUDE_CLAUDE_BIN".into(), "/no/such/claude".into());
         assert_eq!(
-            find_claude(&env, &home),
+            find_claude(&env_of(&env), &home),
             None,
             "an override that is not there does not fall back"
         );

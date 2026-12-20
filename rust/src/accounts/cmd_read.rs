@@ -73,7 +73,7 @@ pub fn environment_problems(env: &Env) -> Vec<Value> {
             "fix": "Your default Claude Code login is unreachable from here. Unset it, or use `zclaude account shell` instead of a pinned shell.",
         }));
     }
-    let inherited = crate::accounts::claude_bin::overriding_auth_vars(env);
+    let inherited = crate::launch::envs::overriding_auth_vars(env);
     if !inherited.is_empty() {
         problems.push(json!({
             "what": format!("{} is set in this shell", inherited.join(", ")),

@@ -101,7 +101,7 @@ pub fn cmd_exec(parsed: &Parsed, env: &Env) -> Outcome {
             args.remove(0);
             bin
         }
-        None => require_claude(&vars, &home)?,
+        None => require_claude(&crate::launch::envs::env_of(&vars), &home)?,
     };
     let depth = vars
         .get("ZCLAUDE_EXEC_DEPTH")

@@ -12,10 +12,10 @@ use crate::model::cli::{CliError, Outcome, Parsed};
 use crate::model::env::Env;
 
 mod auto;
-mod claude_bin;
+pub mod claude_bin;
 mod conflicts;
 mod editors;
-mod envs;
+pub mod envs;
 mod exec;
 mod layered;
 mod modes;

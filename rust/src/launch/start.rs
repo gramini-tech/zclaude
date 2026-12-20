@@ -87,7 +87,7 @@ pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
     let home = Home::from_env(env).map_err(ctx_error)?;
     let cwd = std::env::current_dir()?;
     let interactive = cli::interactive();
-    let bin = require_claude(&vars, &home)?;
+    let bin = require_claude(&crate::launch::envs::env_of(&vars), &home)?;
     let layered = layered::load(&cwd, &home);
     for file in [&layered.project, &layered.user] {
         for warning in &file.warnings {
@@ -649,7 +649,7 @@ fn report_inherited_auth(child: &Vars, profile: &str, routing: Option<&Routing>)
     let ours: Vec<&str> = routing
         .map(|r| r.inject.iter().map(|(k, _)| k).collect())
         .unwrap_or_default();
-    let inherited: Vec<&str> = overriding_auth_vars(child)
+    let inherited: Vec<&str> = overriding_auth_vars(&crate::launch::envs::env_of(child))
         .into_iter()
         .filter(|k| !ours.contains(k))
         .collect();

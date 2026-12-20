@@ -19,7 +19,7 @@ pub fn sign_in(record: &Value, parsed: &Parsed, env: &Env, client: &Client) -> O
     }
     let bin = crate::accounts::claude_bin::require(env)?;
     let dir = client::text(record, "dir");
-    let inherited = crate::accounts::claude_bin::overriding_auth_vars(env);
+    let inherited = crate::launch::envs::overriding_auth_vars(env);
     if !inherited.is_empty() {
         cli::warn(&format!(
             "{} is set in this shell and overrides an account login. Unset it before signing in.",

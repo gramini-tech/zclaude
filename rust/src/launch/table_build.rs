@@ -98,7 +98,7 @@ pub fn refresh_launch_table(
 /// lands while this runs would make the table stale the moment it is written,
 /// so the inputs are compared before and after and the table is dropped when one moved.
 fn rebuild(home: &Home, vars: &Vars, cwd: &Path, now_ms: u64) -> std::io::Result<bool> {
-    let Some(claude) = find_claude(vars, home) else {
+    let Some(claude) = find_claude(&crate::launch::envs::env_of(vars), home) else {
         return Ok(false);
     };
     let before = input_stamps(home);
@@ -226,7 +226,7 @@ mod tests {
         let (dir, home, mut vars) = world();
         vars.insert("PATH".into(), "/nonexistent".into());
         vars.insert("HOME".into(), "/nonexistent".into());
-        if find_claude(&vars, &home).is_none() {
+        if find_claude(&crate::launch::envs::env_of(&vars), &home).is_none() {
             assert!(!refresh_launch_table(&home, &vars, dir.path(), 1).unwrap());
             assert!(!home.root().join("launch.env").exists());
         }
