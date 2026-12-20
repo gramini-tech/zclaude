@@ -159,8 +159,6 @@ const CHECK_EVERY_MS: u64 = 24 * 60 * 60 * 1000;
 /// How long a lookup that found nothing (offline, no release yet) is remembered.
 const RETRY_FAILED_MS: u64 = 60 * 60 * 1000;
 
-/// The latest version the last check found and when it ran (ms since the epoch).
-#[must_use]
 /// The last check, as `update-check.json` keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checked {
