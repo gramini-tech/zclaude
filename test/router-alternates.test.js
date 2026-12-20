@@ -1224,6 +1224,22 @@ describe("auto mode's permission check is never handed to an alternate", () => {
     }
   });
 
+  it("knows a command check by Claude Code's fallback_check marker too, and sends it to Claude", async () => {
+    const w = await world({ servers: { vllm: server(VLLM, { tools: true }) }, zai: ["glm-account"] });
+    const marked = {
+      ...JSON.parse(small("Decide whether this action may run.")),
+      metadata: { user_id: JSON.stringify({ device_id: "d", session_id: "s", fallback_check: 1 }) },
+    };
+    try {
+      await send(w, { text: JSON.stringify(marked) });
+      assert.equal(callsTo(w, VLLM).length, 0, "never the helper");
+      assert.equal(messagesTo(w, ANTHROPIC).length, 1);
+      assert.equal(w.recorded.at(-1).commandCheck, true);
+    } finally {
+      await w.home.cleanup();
+    }
+  });
+
   it("keeps the check on a turn that goes to Claude, untouched", async () => {
     const w = await world({});
     const turn = {

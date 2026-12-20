@@ -315,6 +315,24 @@ async function runAttempts({ first, request, parsed, buffer, req, path, deps, pi
  * for it. It goes to Anthropic, on the session's own login in sticky mode.
  */
 const PERMISSION_CHECK = /\bsecurity monitor for autonomous\b/iu;
+
+/**
+ * The other sign of a command check: Claude Code adds `"fallback_check":1` to
+ * the JSON in `metadata.user_id` on its own classifier requests when auto
+ * mode's server check does not reach the session (gateway protocol,
+ * "fallback_check in metadata.user_id"). The phrase above misses some of them
+ * (34 of 45 in a quarter hour on 20 Dec, held on Claude only by affinity).
+ */
+function fallbackCheck(parsed) {
+  const id = parsed?.metadata?.user_id;
+  if (typeof id !== "string" || !id.includes("fallback_check")) return false;
+  try {
+    const value = JSON.parse(id)?.fallback_check;
+    return value === 1 || value === true;
+  } catch {
+    return false;
+  }
+}
 /** Where a permission check goes, whatever the table says. */
 const PERMISSION_ROUTE = Object.freeze([Object.freeze({ name: "session", kind: "session" })]);
 
@@ -369,7 +387,7 @@ function describeRequest(parsed, buffer, req) {
   };
   return {
     ...base,
-    permissionCheck: PERMISSION_CHECK.test(base.systemText ?? ""),
+    permissionCheck: PERMISSION_CHECK.test(base.systemText ?? "") || fallbackCheck(parsed),
     autoModeCheck: Object.hasOwn(parsed ?? {}, "safeguards") || base.betas.some((beta) => AUTO_MODE_BETA.test(beta)),
     needsTools: Array.isArray(parsed?.tools) && parsed.tools.length > 0,
     sessionProfile: sessionProfile(req),
