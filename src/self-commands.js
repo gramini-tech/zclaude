@@ -184,6 +184,23 @@ async function verifyGlobalInstall(env) {
   return { ok: true, note: `${version} installed. Run \`zclaude\` from any directory.` };
 }
 
+/** What `self services` says for each outcome; nothing for a service left as it was. */
+const REFRESHED = Object.freeze({
+  restarted: (name) => debug(`${name}: restarted onto this installation`),
+  rewritten: (name) =>
+    success(
+      name === "shims"
+        ? "shims: installed, so every claude follows zclaude"
+        : `${name}: rewritten for this installation`,
+    ),
+  failed: (name, result) => warn(`${name}: could not be rewritten${result.detail ? ` (${result.detail.trim()})` : ""}`),
+});
+
+/** One line for what `self services` did to one service. */
+function sayRefreshed(name, result) {
+  REFRESHED[result.state]?.(name, result);
+}
+
 /**
  * `zclaude self services`, which install.sh, `self install` and `self update`
  * run with the code they just put down: every service and schedule already on
@@ -204,17 +221,7 @@ export async function cmdSelfServices({ env, options = {}, platform = process.pl
     shims: await ensureShims({ env, platform }),
   };
   if (options.json) process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
-  else
-    for (const [name, result] of Object.entries(results)) {
-      if (result.state === "rewritten")
-        success(
-          name === "shims"
-            ? "shims: installed, so every claude follows zclaude"
-            : `${name}: rewritten for this installation`,
-        );
-      else if (result.state === "failed")
-        warn(`${name}: could not be rewritten${result.detail ? ` (${result.detail.trim()})` : ""}`);
-    }
+  else for (const [name, result] of Object.entries(results)) sayRefreshed(name, result);
   log.info("cli", "services refreshed", Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.state])));
   return Object.values(results).some((result) => result.state === "failed") ? EXIT.INTERNAL : EXIT.OK;
 }

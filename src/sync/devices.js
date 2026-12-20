@@ -281,6 +281,31 @@ export async function listDevices(drive, files = null) {
     .toSorted((a, b) => b.at - a.at);
 }
 
+/**
+ * This machine's own record in the vault, put right: written under the id it
+ * answers to when missing or holding another key, and the ids it once had
+ * under the same device key returned, so their logins are taken as its own and
+ * their records removed (forgetDevices).
+ * @param {object} drive
+ * @param {Array<{id: string, name: string}>} files
+ * @param {{machine: string, label: string, publicKey: string}} me
+ * @returns {Promise<string[]>} the former ids
+ */
+export async function reconcileDevice(drive, files, { machine, label, publicKey }) {
+  const records = await listDevices(drive, files);
+  const current = records.find((one) => one.machine === machine && one.publicKey === publicKey);
+  if (!current) await publishDevice(drive, { machine, label, publicKey });
+  return records.filter((one) => one.publicKey === publicKey && one.machine !== machine).map((one) => one.machine);
+}
+
+/** Remove these machines' records from the vault. */
+export async function forgetDevices(drive, files, machines) {
+  for (const machine of machines) {
+    const file = files.find((one) => one.name === deviceName(machine));
+    if (file) await drive.remove(file.id).catch(() => {});
+  }
+}
+
 /** Record this machine in the vault: its label and public key, so `sync status` can name every machine. */
 export async function publishDevice(drive, { machine, label, publicKey, now = Date.now() }) {
   const files = await drive.list();

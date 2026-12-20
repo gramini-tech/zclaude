@@ -6,7 +6,8 @@
     "name": "Gramini Labs",
     "url": "https://gramini.com"
   },
-  "version": "0.15.0",
+  "version": "0.15.1",
+  "icon": "icon.png",
   "publisher": "gramini-labs",
   "license": "MIT",
   "repository": {

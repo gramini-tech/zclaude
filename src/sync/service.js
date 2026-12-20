@@ -12,4 +12,6 @@ export const SYNC_SERVICE = defineService({
   description: "zclaude sync: keeps this machine's profiles in step with your other machines",
   args: ["sync", "watch"],
   logName: "sync.log",
+  // It holds no connection anyone is waiting on, so an update restarts it onto the new code.
+  restartOnUpdate: true,
 });

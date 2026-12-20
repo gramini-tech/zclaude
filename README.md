@@ -617,10 +617,15 @@ Linux the secrets are in a 0600 file and SSH needs nothing.
 **Claude accounts.** A normal Claude login's refresh token is single-use and rotates, so a login
 copied to a second machine signs both out; logins themselves never sync. Instead, sign a machine's
 accounts in from this one: `zclaude sync login mini` (or **Sign in another machine…** in the VS Code
-menu) opens one page here listing every Claude profile with its address, organisation and its own
-link, with a Copy button (the terminal prints the same links). Claude keeps one account per browser
-profile and signs in whoever is signed in to claude.ai there, so paste each link into the browser
-profile where that account lives and allow it. Each consent mints a new login for the mini alone,
+menu) opens one page listing every Claude profile with its address, organisation and its own link,
+with a Copy button. The page is served on your network too, its VPN name first
+(`http://mbp.gramini.lan:<port>/…`), so a phone or another computer can open it; the terminal
+prints every address. Claude keeps one account per browser profile and signs in whoever is signed in
+to claude.ai there, so open each link in the browser profile where that account lives and allow it.
+Opened on another device, Claude shows a code instead, which you paste into that account's row.
+Claude also signs in whichever organisation claude.ai is set to in that profile, with no choice on
+its page, so a row whose address has more than one organisation says which to switch claude.ai to
+first. Each consent mints a new login for the mini alone,
 checked with Anthropic to be the profile's own account and organisation before anything is kept: a
 consent made as another account answers with who it was, who it should be and the same link to try
 again, and the rest of the batch goes on. The page shows each account's status as you go and says
@@ -856,7 +861,7 @@ The rest belong to a command, and `zclaude help <topic>` lists them beside it: a
 (`--provider`, `--share`, `--url`, `--sso`, `--console`, `--email`, `--api-key`, `--no-browser`,
 `--paste`, `--no-login`); `--force`, `--fix`, `--yes`, `--keep-config`; `--remove` for
 `setup`; `--balanced`, `--summary`, `-n <count>`, `--init`, `--print` for the router; `--forget` and
-`--erase`, `--replace` and `--lan` for sync; `--dir` for `pin`; `--path` for `self log`; `--wrapper`, which marks a session an
+`--erase` and `--replace` for sync; `--dir` for `pin`; `--path` for `self log`; `--wrapper`, which marks a session an
 editor started, on `zclaude exec`; and `--log-level`, `--log-file`, `--no-log` for every command.
 `--settings` is claude's alone: a profile that shares config already passes one, pointing at the
 filtered copy, and claude reads the last `--settings` on the command line, so a file of your own

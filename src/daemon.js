@@ -41,12 +41,21 @@ const home = (env) => env.HOME || homedir();
 
 /**
  * One service.
- * @param {{label: string, unit: string, description: string, args: readonly string[], logName: string, nodeFlags?: readonly string[]}} spec
+ * @param {{label: string, unit: string, description: string, args: readonly string[], logName: string, nodeFlags?: readonly string[], restartOnUpdate?: boolean}} spec
  *   label: the launchd label; unit: the systemd unit file name (each scoped to the zclaude home,
  *   os-service.js serviceScope, so a scratch home never reaches the live service); args: what zclaude is run with;
- *   nodeFlags: what Node is started with, before the entry
+ *   nodeFlags: what Node is started with, before the entry; restartOnUpdate: `self services` restarts a
+ *   running one whose file is current, for a service with nothing in flight to cut
  */
-export function defineService({ label: labelBase, unit: unitBase, description, args, logName, nodeFlags = [] }) {
+export function defineService({
+  label: labelBase,
+  unit: unitBase,
+  description,
+  args,
+  logName,
+  nodeFlags = [],
+  restartOnUpdate = false,
+}) {
   const label = (env = process.env) => scopedLabel(labelBase, env);
   const unitOf = (env = process.env) => scopedUnit(unitBase, env);
   const agentPath = (env = process.env) => join(home(env), "Library", "LaunchAgents", `${label(env)}.plist`);
@@ -134,6 +143,17 @@ WantedBy=default.target
     };
   }
 
+  /** Stop and start the service if it is running, so it runs the code on disk now. */
+  async function restart({ env = process.env, platform = process.platform } = {}) {
+    if (platform === "darwin") {
+      const status = await run("launchctl", ["print", `${launchdDomain()}/${label(env)}`], { env });
+      if (status.ok && /state = running/u.test(status.stdout))
+        await run("launchctl", ["kickstart", "-k", `${launchdDomain()}/${label(env)}`], { env });
+      return;
+    }
+    if (platform !== "win32") await run("systemctl", ["--user", "try-restart", unitOf(env)], { env });
+  }
+
   /** Start the installed service again after it exited cleanly. */
   async function start({ env = process.env, platform = process.platform } = {}) {
     if (platform === "darwin")
@@ -174,7 +194,12 @@ WantedBy=default.target
     const parts = command({ env });
     const path = platform === "darwin" ? agentPath(env) : unitPath(env);
     const want = platform === "darwin" ? plistFor(parts, { logFile: join(logDir, logName), env }) : unitFor(parts);
-    if ((await readFile(path, "utf8").catch(() => null)) === want) return { state: "current" };
+    if ((await readFile(path, "utf8").catch(() => null)) === want) {
+      // A running process keeps the code it started with: one with nothing to cut is restarted onto
+      // the new copy (the mini's sync watch ran 0.5.12 code after an update to 0.6.0, 20 Dec 2026).
+      if (restartOnUpdate) await restart({ env, platform });
+      return { state: restartOnUpdate ? "restarted" : "current" };
+    }
     const result = await install({ env, platform, logDir });
     return { state: result.installed ? "rewritten" : "failed", detail: result.detail ?? null };
   }

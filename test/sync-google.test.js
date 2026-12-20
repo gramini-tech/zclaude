@@ -537,6 +537,10 @@ describe("the page the browser lands on", () => {
     assert.doesNotMatch(editor, /<h1>[^<]*signed in/iu, "the heading is not the sign-in, which is not the end");
     assert.match(landingPage(true, "the terminal"), /Go back to <b>the terminal<\/b>/u);
     assert.match(landingPage(false, "VS Code"), /Sign-in was not completed/u);
-    assert.match(editor, /<link rel="icon" href="data:,">/u, "no favicon request to a listener that has closed");
+    assert.match(
+      editor,
+      /<link rel="icon" href="data:image\/svg\+xml,/u,
+      "an inline icon: no request to a listener that has closed",
+    );
   });
 });

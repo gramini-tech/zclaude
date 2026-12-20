@@ -19,6 +19,7 @@
 // the cookie, which is three independent reasons a cross-site form post fails.
 
 import { randomBytes } from "node:crypto";
+import { faviconSvg } from "../ui/logo.js";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,6 +45,7 @@ const ASSETS = Object.freeze({
   "/__zclaude/ui": { file: "app.html", type: "text/html; charset=utf-8" },
   "/__zclaude/ui/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
   "/__zclaude/ui/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
+  "/__zclaude/ui/favicon.svg": { render: faviconSvg, type: "image/svg+xml" },
 });
 
 // No inline script, no remote anything. The page is hand-written and already
@@ -153,7 +155,7 @@ export function createControl({
       return;
     }
     try {
-      const body = await readFile(join(here, "ui", asset.file), "utf8");
+      const body = asset.render ? asset.render() : await readFile(join(here, "ui", asset.file), "utf8");
       res.writeHead(200, {
         "content-type": asset.type,
         "cache-control": "no-store",

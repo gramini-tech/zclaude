@@ -21,7 +21,7 @@ import { compact, createClock, emptyJournal, journalName, merge, openJournal, re
 import { syncDir, syncStatePath } from "./paths.js";
 import { readSecret } from "./secrets.js";
 import { apply, moveAside, snapshot } from "./state.js";
-import { deviceKey, listDevices, pendingRequests } from "./devices.js";
+import { deviceKey, forgetDevices, listDevices, pendingRequests, reconcileDevice } from "./devices.js";
 import { receiveLogins, writeProfileLogin } from "./remote-login.js";
 import { getRegistered } from "../profiles/registry.js";
 import { KEYRING_NAME } from "./vault.js";
@@ -85,8 +85,15 @@ function fsmOf(stored) {
  */
 export async function readSyncState(env = process.env) {
   const stored = (await readJson(syncStatePath(env))) ?? {};
+  if (typeof stored.machine !== "string") {
+    // Made once and kept at once. Made on every read instead, `sync on` published its device record
+    // under one id and saved another, and every other machine then addressed it by an id it did not
+    // answer to (the mini and this machine, 19 Dec 2026).
+    stored.machine = randomUUID();
+    await writeSyncState(stored, env);
+  }
   return {
-    machine: typeof stored.machine === "string" ? stored.machine : randomUUID(),
+    machine: stored.machine,
     label: typeof stored.label === "string" ? stored.label : hostname(),
     email: stored.email ?? null,
     session: stored.session ?? null,
@@ -350,16 +357,26 @@ export async function syncRound({
     );
     // Logins another machine signed in for this one (remote-login.js): installed
     // as the profile's own, each removed from the vault once handled.
+    const device = await deviceKey({ env, platform, security });
+    // This machine's record in the vault under the id it answers to, and the ids it once had under the
+    // same device key, whose logins are still its own; those records go once their logins are taken.
+    const former = await reconcileDevice(drive, files, {
+      machine: state.machine,
+      label: state.label,
+      publicKey: device.publicKey,
+    });
     const received = await receiveLogins(drive, {
       files,
       machine: state.machine,
-      device: await deviceKey({ env, platform, security }),
+      former,
+      device,
       now: now(),
       getRecord: (name) => getRegistered(name, env),
       install: (profile, blob, { replace }) => writeProfileLogin(profile, blob, { env, platform, security, replace }),
     });
     for (const name of received.installed) outcome.applied.push(`${name}: signed in from another machine`);
     for (const one of received.failed) log.warn("sync", "a login for this machine was not installed", one);
+    if (former.length > 0) await forgetDevices(drive, files, former);
     // The machines in the vault, for `sync login` and the editor to offer by name.
     const devices = (await listDevices(drive, files)).map(({ machine, label, at }) => ({ machine, label, at }));
     if (outcome.conflicts.length > 0) {

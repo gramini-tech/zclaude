@@ -12,7 +12,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { cmdSyncGroup, machineNamed } from "../src/sync-commands.js";
 import { createDeviceKey } from "../src/sync/crypto.js";
-import { updateSyncState } from "../src/sync/engine.js";
+import { readSyncState, updateSyncState } from "../src/sync/engine.js";
+import { forgetDevices, listDevices, publishDevice, reconcileDevice } from "../src/sync/devices.js";
 import { putRegistered } from "../src/profiles/registry.js";
 import {
   checkOwner,
@@ -228,7 +229,7 @@ describe("signing a batch of accounts in from one page", () => {
     let lanPages = [];
     const minted = await mintLogins({
       accounts: twoAccounts().slice(0, 1),
-      lan: true,
+      here: () => false,
       timeoutMs: 5000,
       fetchImpl: fake.fetchImpl,
       onPage: (page, links, served) => {
@@ -240,10 +241,13 @@ describe("signing a batch of accounts in from one page", () => {
             const remote = (path, init = {}) => askAs("mini.lan", url.port, path, init);
             const list = await remote(url.pathname);
             assert.match(list.body, /Paste the code Claude shows/u);
-            assert.match(list.body, new RegExp(`http://mini\\.lan:${url.port}${url.pathname}a/1\\?paste=1`, "u"));
+            assert.ok(
+              list.body.includes(`http://mini.lan:${url.port}${url.pathname}a/1`),
+              "links in the address it was opened at",
+            );
             const early = await remote(`${url.pathname}code/1`, { method: "POST", body: "x" });
             assert.equal(early.status, 409, "a code before its link has nothing to answer");
-            const opened = await remote(`${url.pathname}a/1?paste=1`);
+            const opened = await remote(`${url.pathname}a/1`);
             const asked = new URL(opened.headers.location);
             assert.equal(asked.searchParams.get("redirect_uri"), PASTE_REDIRECT);
             const done = await remote(`${url.pathname}code/1`, {
@@ -415,6 +419,20 @@ describe("receiving logins in a sync round", () => {
     assert.deepEqual(names(), [], "and it does not wait in the vault");
   });
 
+  it("takes a login sent to an id this machine once had, sealed to its key", async () => {
+    await send("m-old", "work");
+    const got = await receiveLogins(drive, {
+      files: [...drive.files.values()].map(({ id, name }) => ({ id, name })),
+      machine: "m-me",
+      former: ["m-old"],
+      device,
+      now: 1000,
+      getRecord: async (name) => record(name),
+      install: (one, login, { replace }) => writeProfileLogin(one, login, { env, platform: LINUX, replace, now: 1000 }),
+    });
+    assert.deepEqual(got.installed, ["work"]);
+  });
+
   it("drops one sealed to another device key and says why", async () => {
     await send("m-me", "work", { key: createDeviceKey().publicKey });
     const got = await receive(["work"]);
@@ -462,7 +480,11 @@ describe("zclaude sync login", () => {
   const mintAs =
     (owner) =>
     async ({ accounts, onPage, onSettled, onWrong }) => {
-      onPage("http://localhost:1/k/", new Map(accounts.map((one) => [one.name, `http://localhost:1/k/a/${one.name}`])));
+      onPage(
+        "http://localhost:1/k/",
+        new Map(accounts.map((one) => [one.name, `http://localhost:1/k/a/${one.name}`])),
+        ["http://192.168.0.9:1/k/"],
+      );
       const results = new Map();
       for (const one of accounts) {
         try {
@@ -494,7 +516,11 @@ describe("zclaude sync login", () => {
   it("signs every Claude account in for the machine named, refusing one minted as the wrong account", async () => {
     const { out, err, value } = await login(["mini"], { mint: mintAs(ACCOUNT) });
     assert.equal(value, 2, "a failure is a non-zero exit");
-    assert.match(err, /Sign in 2 accounts for mini: http:\/\/localhost:1\/k\//u);
+    assert.match(
+      err,
+      /Sign in 2 accounts for mini:\n.*from any device on your network: http:\/\/192\.168\.0\.9:1\/k\//u,
+    );
+    assert.match(err, /on this machine: http:\/\/localhost:1\/k\//u);
     assert.match(err, /work +http:\/\/localhost:1\/k\/a\/work +me@x\.y · Acme/u, "each account's own link");
     assert.match(err, /work: signed in, sent to mini/u);
     assert.match(err, /home: that was me@x\.y · Acme; its link still works/u);
@@ -535,5 +561,43 @@ describe("which machine a name means", () => {
   it("refuses a part more than one machine's label holds", () => {
     assert.equal(named("local"), null);
     assert.equal(named("srv1"), null);
+  });
+});
+
+describe("this machine's identity in the vault", () => {
+  let home;
+  let env;
+  beforeEach(async () => {
+    home = await tempHome();
+    env = isolatedEnv(home.dir);
+  });
+  afterEach(() => home.cleanup());
+
+  it("is one id, made once and kept: every read answers the same", async () => {
+    // Made on every read, `sync on` published its device under one id and saved another (19 Dec 2026).
+    const first = (await readSyncState(env)).machine;
+    assert.equal((await readSyncState(env)).machine, first);
+    assert.equal((await updateSyncState(() => ({}), env)).machine, first);
+  });
+
+  it("writes its own record when missing, and names the ids it once had under the same key", async () => {
+    const drive = fakeDrive();
+    const me = createDeviceKey();
+    await publishDevice(drive, { machine: "m-old", label: "mini", publicKey: me.publicKey, now: 1 });
+    await publishDevice(drive, { machine: "m-air", label: "air", publicKey: createDeviceKey().publicKey, now: 2 });
+    const files = await drive.list();
+    const former = await reconcileDevice(drive, files, { machine: "m-new", label: "mini", publicKey: me.publicKey });
+    assert.deepEqual(former, ["m-old"], "another machine's record is not its own");
+    assert.ok((await listDevices(drive)).some((one) => one.machine === "m-new"));
+    await forgetDevices(drive, await drive.list(), former);
+    assert.deepEqual(
+      (await listDevices(drive)).map((one) => one.machine).toSorted((a, b) => a.localeCompare(b)),
+      ["m-air", "m-new"],
+    );
+    assert.deepEqual(
+      await reconcileDevice(drive, await drive.list(), { machine: "m-new", label: "mini", publicKey: me.publicKey }),
+      [],
+      "nothing to put right the second time",
+    );
   });
 });

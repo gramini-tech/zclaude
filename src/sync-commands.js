@@ -655,10 +655,9 @@ async function signInMachine({ env, options, args, editor }, { connectImpl, mint
       why: `not bound to an account yet; \`zclaude account login ${record.name}\` here first`,
     }));
   const sent = [];
-  // Over SSH the browsers are on another machine: the page is served on the network too, and nothing opens here.
+  // Over SSH the browsers are on another machine: nothing opens here, and the page's network address is what to open.
   const remote = inSsh(env);
   const results = await mint({
-    lan: Boolean(options.lan) || remote,
     accounts: accounts.map((record) => ({
       name: record.name,
       email: record.account?.email ?? null,
@@ -713,11 +712,11 @@ function announcePage({ page, links, lanPages = [], accounts, target, editor }) 
     editor.say({ event: "open", url: page });
     return;
   }
-  info(`Sign in ${accounts.length} account${accounts.length === 1 ? "" : "s"} for ${target.label}: ${cyan(page)}`);
-  if (lanPages.length > 0) {
-    info("  From another machine on your network, open one of these (Claude then shows a code to paste in):");
-    for (const one of lanPages) info(`    ${cyan(one)}`);
-  }
+  const [network, ...others] = lanPages;
+  info(`Sign in ${accounts.length} account${accounts.length === 1 ? "" : "s"} for ${target.label}:`);
+  if (network) info(`  from any device on your network: ${cyan(network)}`);
+  for (const one of others) info(`  or ${cyan(one)}`);
+  info(`  on this machine: ${cyan(page)}`);
   info("  Open each link in the browser profile where that account is signed in to claude.ai:");
   const width = Math.max(...accounts.map((one) => one.name.length));
   for (const record of accounts) {

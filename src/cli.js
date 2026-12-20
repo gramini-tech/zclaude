@@ -104,7 +104,6 @@ const BOOL_FLAGS = Object.freeze({
   "--summary": "summary",
   "--forget": "forget",
   "--erase": "erase",
-  "--lan": "lan",
 });
 
 /** Parse `--flag value` or `--flag=value`; returns { key, value, consumed }. */

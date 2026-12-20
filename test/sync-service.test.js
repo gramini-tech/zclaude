@@ -91,12 +91,19 @@ describe("refreshing the sync service after an install or update", () => {
     assert.deepEqual(await calls(), []);
   });
 
-  it("leaves a current file alone, even when the service is down: a refresh never starts what was stopped", async () => {
+  it("restarts a current one that is running, onto the new code, and never starts one that was stopped", async () => {
     await SYNC_SERVICE.install({ env: { ...baseEnv, STUB_PRINT: "" }, platform: "darwin", logDir: home });
     await rm(callLog, { force: true });
-    const env = { ...baseEnv, STUB_PRINT: "state = not running" };
-    assert.equal((await SYNC_SERVICE.refresh({ env, platform: "darwin", logDir: home })).state, "current");
-    assert.deepEqual(await calls(), []);
+    const down = { ...baseEnv, STUB_PRINT: "state = not running" };
+    assert.equal((await SYNC_SERVICE.refresh({ env: down, platform: "darwin", logDir: home })).state, "restarted");
+    assert.ok(!(await calls()).some((call) => call.startsWith("launchctl kickstart")), "stopped stays stopped");
+    await rm(callLog, { force: true });
+    const up = { ...baseEnv, STUB_PRINT: "state = running" };
+    await SYNC_SERVICE.refresh({ env: up, platform: "darwin", logDir: home });
+    assert.ok(
+      (await calls()).some((call) => /launchctl kickstart -k /u.test(call)),
+      "running: restarted",
+    );
   });
 
   it("rewrites and reloads a file an older zclaude wrote", async () => {

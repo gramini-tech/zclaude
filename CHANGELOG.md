@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.1
+
+- **Sync gave a machine two ids.** The sync record invented a new machine id on every read until one
+  was saved, so `sync on` published its device under one id and saved another; every other machine
+  then addressed it by an id it did not answer to (this machine and the mini both had it, and the
+  mini's five `sync login` logins went to its old id). The id is now made once and kept. Every round
+  puts this machine's own device record right, takes logins sent to an id it once had under the same
+  device key, and removes those old records.
+- An update restarts the sync watch and the keys agent onto the new code (the mini's watch ran 0.5.12
+  code after an update to 0.6.0); the router, which would cut open replies, is still left to you.
+- The sign-in page is always served on the network, its VPN name first (`mbp.gramini.lan`), and the
+  terminal prints it first. Whether Claude returns to this machine or shows a code to paste is decided
+  by where the browser is, so the VPN address works on this machine too; every row takes a pasted code.
+  `--lan` is gone. Every link opens a new tab, and a row whose address has more than one organisation
+  says which organisation to set claude.ai to first (Claude's consent offers no choice).
+- zclaude's "Z" is the icon of every page it serves (sign-in, Google sign-in, the router page), each
+  titled "zclaude · …", and of the VS Code extension (0.15.1); src/ui/logo.js draws it, PNG included.
+
 ## 0.6.0
 
 - **Routing follows the model's own limits.** A quota 429 whose headers show the 5-hour and weekly

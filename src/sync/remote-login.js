@@ -13,8 +13,11 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { hostname, networkInterfaces } from "node:os";
+
+import { faviconDataUrl } from "../ui/logo.js";
 import { join } from "node:path";
 
 import { parseCredential, readCredential, writeCredential } from "../credentials/keychain.js";
@@ -89,13 +92,13 @@ p{margin:.45rem 0}.muted{color:var(--muted)}.ok{color:var(--ok)}.bad{color:var(-
 .line code{user-select:all}
 button,.btn{font:inherit;font-size:.85rem;text-align:center;padding:.45rem .95rem;border:1px solid var(--line);border-radius:8px;background:Canvas;color:inherit;cursor:pointer;text-decoration:none;white-space:nowrap}
 button:hover,.btn:hover{background:var(--soft)}.primary{background:var(--accent);border-color:var(--accent);color:#fff}.primary:hover{background:color-mix(in srgb,var(--accent) 86%,black)}
-.notice{padding:1.4rem 1.25rem}.notice h2{margin:0 0 .35rem;font-size:1.15rem}
+.note{margin:0;font-size:.85rem}.notice{padding:1.4rem 1.25rem}.notice h2{margin:0 0 .35rem;font-size:1.15rem}
 footer{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.75rem;margin-top:1rem;font-size:.85rem;color:var(--muted)}
 @media (max-width:520px){body{font-size:14px}h1{font-size:1.25rem}.row,.notice{padding:.9rem}.line .btn,.line button{flex:1}}`;
 
 /** One zclaude page. */
-function page(body, { script = "", title = "zclaude" } = {}) {
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>${escape(title)}</title><style>${STYLE}</style><main>${body}</main>${script ? `<script>${script}</script>` : ""}</html>`;
+function page(body, { script = "", title = "zclaude · sign-in" } = {}) {
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="${faviconDataUrl()}"><title>${escape(title)}</title><style>${STYLE}</style><main>${body}</main>${script ? `<script>${script}</script>` : ""}</html>`;
 }
 
 /** A page with one message in its card. */
@@ -163,29 +166,31 @@ tick();`;
  * Every account of the batch: who it is, its own link (opened in the browser
  * profile where that account is signed in to claude.ai, since Claude keeps one
  * account per browser profile and signs in whoever is signed in there), a Copy
- * button, and its status, which the page keeps current. Seen from another
- * machine (`paste`), each row also takes the code Claude shows there.
+ * button, and its status, which the page keeps current. Each row also takes
+ * the code Claude shows when the link was opened on another device, where its
+ * answer cannot come back to this machine on its own.
  */
-function batchPage({ accounts, machine, base, paste }) {
+function batchPage({ accounts, machine, base }) {
+  const addresses = accounts.map((one) => String(one.email ?? "").toLowerCase());
   const rows = accounts
     .map((one) => {
-      const link = `${base}a/${one.id}${paste ? "?paste=1" : ""}`;
-      const form = paste
-        ? `<form class="line" id="p-${one.id}" data-id="${one.id}"><input name="code" autocomplete="off" placeholder="Paste the code Claude shows"><button class="primary">Sign in</button></form>`
+      const link = `${base}a/${one.id}`;
+      // Claude signs in whichever organisation claude.ai is set to in that browser profile, and offers no choice.
+      const shared = one.email && addresses.filter((each) => each === one.email.toLowerCase()).length > 1;
+      const org = shared
+        ? `<p class="muted note">This address has more than one organisation: set claude.ai to <b>${escape(one.organization ?? "this one")}</b> in that browser profile before opening the link.</p>`
         : "";
-      return `<div class="row"><div class="head"><span><span class="name">${escape(one.name)}</span> <span class="who">${escape(named(one))}</span></span><span class="pill" id="s-${one.id}">waiting</span></div>
+      return `<div class="row"><div class="head"><span><span class="name">${escape(one.name)}</span> <span class="who">${escape(named(one))}</span></span><span class="pill" id="s-${one.id}">waiting</span></div>${org}
 <p class="bad" id="w-${one.id}" hidden></p>
-<div class="line" id="l-${one.id}"><code>${escape(link)}</code><button data-copy="${escape(link)}">Copy</button><a class="btn" href="${escape(link)}" target="_blank" rel="noopener">Open here</a></div>${form}</div>`;
+<div class="line" id="l-${one.id}"><code>${escape(link)}</code><button data-copy="${escape(link)}">Copy</button><a class="btn" href="${escape(link)}" target="_blank" rel="noopener">Open here</a></div>
+<form class="line" id="p-${one.id}" data-id="${one.id}"><input name="code" autocomplete="off" placeholder="Opened on another device? Paste the code Claude shows"><button>Sign in</button></form></div>`;
     })
     .join("");
-  const how = paste
-    ? "Open each link in the browser profile where that account is signed in to claude.ai, allow it, and paste the code Claude shows into its row."
-    : "Open each link in the browser profile where that account is signed in to claude.ai, and allow it there.";
   return page(
     `<div class="brand">zclaude · sync login</div><h1>Sign in ${accounts.length} Claude account${accounts.length === 1 ? "" : "s"} for ${escape(machine)}</h1>
-<p class="muted">${how}</p><div class="card">${rows}</div>
+<p class="muted">Open each link in the browser profile where that account is signed in to claude.ai, and allow it there. On another device, Claude then shows a code: paste it into the account's row.</p><div class="card">${rows}</div>
 <footer><span>A link can be used again if a try goes wrong.</span><button id="finish">Finish now</button></footer>`,
-    { script: BATCH_SCRIPT, title: `Sign in for ${machine}` },
+    { script: BATCH_SCRIPT, title: `zclaude · sign in for ${machine}` },
   );
 }
 
@@ -203,11 +208,11 @@ function resultPage(kind, { one, got, link, why }) {
         tone: "ok",
       },
     );
-  const again = `<div class="line" style="margin-top:.9rem"><code>${escape(link)}</code><button data-copy="${escape(link)}">Copy</button><a class="btn primary" href="${escape(link)}">Try again here</a></div>`;
+  const again = `<div class="line" style="margin-top:.9rem"><code>${escape(link)}</code><button data-copy="${escape(link)}">Copy</button><a class="btn primary" href="${escape(link)}" target="_blank" rel="noopener">Try again</a></div>`;
   if (kind === "wrong") {
     const sameAddress = got?.email && one.email && got.email.toLowerCase() === one.email.toLowerCase();
     const advice = sameAddress
-      ? `Same address, another organisation: on Claude's page choose <b>${escape(one.organization ?? "the other one")}</b>.`
+      ? `Same address, another organisation. Claude signs in the organisation claude.ai is set to in this browser profile: switch claude.ai to <b>${escape(one.organization ?? "the other one")}</b>, then try again.`
       : `Open the link in the browser profile where <b>${escape(one.email ?? "that account")}</b> is signed in to claude.ai.`;
     return notice(
       "That was another account",
@@ -218,17 +223,50 @@ function resultPage(kind, { one, got, link, why }) {
   return notice("Not signed in", `<p>${escape(why)}</p>${again}`, { tone: "bad", script: COPY_SCRIPT });
 }
 
-/** This machine's addresses on the network: its name, then each IPv4 address. */
-function lanHosts() {
-  const addresses = Object.values(networkInterfaces())
+/** This machine's own IPv4 addresses on the network. */
+const ownAddresses = () =>
+  Object.values(networkInterfaces())
     .flat()
     .filter((one) => one && one.family === "IPv4" && !one.internal)
     .map((one) => one.address);
-  return [hostname(), ...addresses];
+
+/** Where tailscale's command may be, beyond PATH (a launchd job's PATH has no Homebrew). */
+const TAILSCALE = [
+  "tailscale",
+  "/opt/homebrew/bin/tailscale",
+  "/usr/local/bin/tailscale",
+  "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+];
+
+/** This machine's name on the VPN (tailscale's MagicDNS, `mbp.gramini.lan`), or null. */
+async function vpnName() {
+  for (const command of TAILSCALE) {
+    const out = await new Promise((resolve) => {
+      execFile(command, ["status", "--json"], { timeout: 3000, windowsHide: true }, (error, stdout) =>
+        resolve(error ? null : stdout),
+      );
+    });
+    if (!out) continue;
+    try {
+      const name = JSON.parse(out)?.Self?.DNSName;
+      return typeof name === "string" && name ? name.replace(/\.$/u, "") : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
-/** The names a browser on this machine reaches it by. */
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** Every name another device may reach this machine by: its VPN name first, then its host name and addresses. */
+async function lanHosts() {
+  return [...new Set([await vpnName(), hostname(), ...ownAddresses()].filter(Boolean))];
+}
+
+/** Whether a request comes from a browser on this machine: only then can Claude's answer reach its localhost. */
+function fromHere(req) {
+  const address = String(req.socket?.remoteAddress ?? "").replace(/^::ffff:/u, "");
+  return address === "127.0.0.1" || address === "::1" || ownAddresses().includes(address);
+}
 
 /** At most this much of a pasted code is read. */
 const PASTE_LIMIT = 4096;
@@ -255,14 +293,14 @@ function readBody(req) {
  * PKCE verifier and state) and sends the browser to Claude's authorize page,
  * and `/state` is what the list polls. Claude hands the answer back to
  * `http://localhost:<port>/callback` (Claude Code's client takes any port);
- * a browser on another machine cannot reach that, so with `lan` the server
- * also listens on the network and, for a page opened from elsewhere, each
- * attempt asks Claude to show the code, which is pasted into the row and
- * posted to `/code/<id>`. Either way the code is exchanged and checked here
+ * a browser on another device cannot reach that, so the server listens on the
+ * network as well, and an attempt opened from another device asks Claude to
+ * show the code instead, which is pasted into the row and posted to
+ * `/code/<id>`. Either way the code is exchanged and checked here
  * before anything is kept, and a consent made as another account is answered
  * with the way to try again while the rest of the batch goes on.
  */
-async function serveBatch({ accounts, machine, timeoutMs, authorize, settle, onSettled, onWrong, lan = false }) {
+async function serveBatch({ accounts, machine, timeoutMs, authorize, settle, onSettled, onWrong, here = fromHere }) {
   /** @type {{resolve: (value?: unknown) => void}} */
   let finish = { resolve: () => {} };
   const finished = new Promise((resolve) => {
@@ -278,8 +316,8 @@ async function serveBatch({ accounts, machine, timeoutMs, authorize, settle, onS
   let timer = null;
   let over = false;
   const local = () => `http://localhost:${port}/${key}/`;
-  const loopback = (host) => LOOPBACK.has(String(host ?? "").replace(/:\d+$/u, ""));
-  const baseFor = (req) => (loopback(req.headers.host) ? local() : `http://${req.headers.host}/${key}/`);
+  // Links in the address the page was opened at, so a copied one works on the device it is pasted into.
+  const baseFor = (req) => (req.headers.host ? `http://${req.headers.host}/${key}/` : local());
   const end = () => {
     if (over) return;
     over = true;
@@ -406,7 +444,7 @@ async function serveBatch({ accounts, machine, timeoutMs, authorize, settle, onS
     const one = id ? byId.get(id) : null;
     if (rest === "" && req.method === "GET") {
       arm();
-      html(res, 200, batchPage({ accounts, machine, base: baseFor(req), paste: !loopback(req.headers.host) }));
+      html(res, 200, batchPage({ accounts, machine, base: baseFor(req) }));
     } else if (rest === "state") {
       json(res, 200, {
         machine,
@@ -418,7 +456,8 @@ async function serveBatch({ accounts, machine, timeoutMs, authorize, settle, onS
       res.writeHead(204).end();
     } else if (what === "a" && one) {
       arm();
-      begin(res, one, url.searchParams.has("paste"));
+      // A browser on another device cannot be handed Claude's answer at this machine's localhost.
+      begin(res, one, !here(req));
     } else if (what === "code" && one && req.method === "POST") {
       arm();
       await pasted(req, res, one);
@@ -430,7 +469,8 @@ async function serveBatch({ accounts, machine, timeoutMs, authorize, settle, onS
   const servers = [createServer(serveRequest)];
   port = await new Promise((resolve, reject) => {
     servers[0].once("error", reject);
-    servers[0].listen(0, lan ? "0.0.0.0" : "127.0.0.1", () =>
+    // On the network as well as this machine, so a phone or another computer on the VPN can open it.
+    servers[0].listen(0, "0.0.0.0", () =>
       resolve(/** @type {import("node:net").AddressInfo} */ (servers[0].address()).port),
     );
   });
@@ -450,7 +490,7 @@ async function serveBatch({ accounts, machine, timeoutMs, authorize, settle, onS
   };
   return {
     page: local(),
-    lanPages: lan ? lanHosts().map((host) => `http://${host}:${port}/${key}/`) : [],
+    lanPages: (await lanHosts()).map((host) => `http://${host}:${port}/${key}/`),
     link: (one) => `${local()}a/${one.id}`,
     finished,
     close,
@@ -504,9 +544,10 @@ async function tokenOwner(accessToken, { fetchImpl } = {}) {
  * the batch goes on. `onSettled` hears each login as it arrives (to seal and
  * send it at once). The batch ends when every account is signed in, when
  * "Finish now" is pressed, or after `timeoutMs` with nobody on its pages.
- * With `lan` the page is also served on this machine's network addresses
- * (`onPage` hears them), for a browser on another machine.
- * @param {{accounts: Array<{name: string, email?: string | null, organization?: string | null, check?: (owner: object) => void}>, machine?: string, lan?: boolean, openUrl?: (url: string) => unknown, onPage?: (page: string, links: Map<string, string>, lanPages: string[]) => void, onSettled?: (name: string, minted: {blob: object, owner: object}) => unknown, onWrong?: (name: string, why: string) => void, fetchImpl?: typeof fetch, timeoutMs?: number, now?: () => number}} options
+ * The page is served on this machine's network addresses too (`onPage` hears
+ * them, its VPN name first), for a browser on another device; `here` says
+ * whether a request comes from a browser on this machine.
+ * @param {{accounts: Array<{name: string, email?: string | null, organization?: string | null, check?: (owner: object) => void}>, machine?: string, openUrl?: (url: string) => unknown, onPage?: (page: string, links: Map<string, string>, lanPages: string[]) => void, onSettled?: (name: string, minted: {blob: object, owner: object}) => unknown, onWrong?: (name: string, why: string) => void, here?: (req: import("node:http").IncomingMessage) => boolean, fetchImpl?: typeof fetch, timeoutMs?: number, now?: () => number}} options
  * @returns {Promise<Map<string, {blob: object, owner: object} | {why: string}>>}
  */
 export async function mintLogins({
@@ -516,7 +557,7 @@ export async function mintLogins({
   onPage = () => {},
   onSettled = () => {},
   onWrong = () => {},
-  lan = false,
+  here = fromHere,
   fetchImpl,
   timeoutMs = CONSENT_TIMEOUT_MS,
   now = Date.now,
@@ -609,7 +650,7 @@ export async function mintLogins({
       one.minted = minted;
     },
     onWrong: (one, why) => onWrong(one.name, why),
-    lan,
+    here,
   });
   try {
     onPage(server.page, new Map(rows.map((one) => [one.name, server.link(one)])), server.lanPages);
@@ -698,10 +739,11 @@ export async function sendLogin(drive, sealed, files = null) {
  * machine, and remove what is installed, refused or expired. A login for a
  * profile that has not arrived here yet waits for the round that brings it.
  * @param {object} drive
- * @param {{files: Array<{id: string, name: string}>, machine: string, device: {publicKey: string, privateKey: string}, now: number, getRecord: (name: string) => Promise<object | null>, install: (record: object, blob: object, options: {replace: boolean}) => Promise<string>}} options
+ * @param {{files: Array<{id: string, name: string}>, machine: string, former?: string[], device: {publicKey: string, privateKey: string}, now: number, getRecord: (name: string) => Promise<object | null>, install: (record: object, blob: object, options: {replace: boolean}) => Promise<string>}} options
  * @returns {Promise<{installed: string[], kept: string[], failed: Array<{profile: string, why: string}>}>}
  */
-export async function receiveLogins(drive, { files, machine, device, now, getRecord, install }) {
+export async function receiveLogins(drive, { files, machine, former = [], device, now, getRecord, install }) {
+  const mine = new Set([machine, ...former]);
   const out = { installed: [], kept: [], failed: [] };
   const logins = files.filter((one) => one.name.startsWith(LOGIN_PREFIX));
   for (const file of logins) {
@@ -714,7 +756,7 @@ export async function receiveLogins(drive, { files, machine, device, now, getRec
       await drive.remove(file.id).catch(() => {});
       continue;
     }
-    if (body.machine !== machine) continue;
+    if (!mine.has(body.machine)) continue;
     let opened;
     try {
       opened = openLogin(file.name, body, device);

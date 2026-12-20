@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
-import { faviconSvg, logoSvg } from "../scripts/render-logo.js";
+import { faviconSvg, iconPng, logoSvg } from "../src/ui/logo.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFile(join(root, path), "utf8");
@@ -16,6 +16,7 @@ describe("site", () => {
   it("committed logo and favicon match the pixel font (npm run render:logo)", async () => {
     assert.equal(await read("site/logo.svg"), logoSvg());
     assert.equal(await read("site/favicon.svg"), faviconSvg());
+    assert.ok((await readFile(join(root, "extension/icon.png"))).equals(iconPng()), "the extension's icon too");
   });
 
   it("offers the same install commands as the README", async () => {

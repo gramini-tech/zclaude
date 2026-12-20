@@ -174,14 +174,14 @@ const TOPICS = Object.freeze({
                                   in, all from here: its Google sign-in opens in this browser
                                   through an SSH tunnel, its join is approved when its code matches,
                                   then its accounts are signed in here as with \`sync login\`
-  zclaude sync login <machine> [account...] [--replace] [--lan]
+  zclaude sync login <machine> [account...] [--replace]
                                   sign another machine's Claude accounts in from here: one page
                                   lists each account with its own link to paste into the browser
                                   profile where that account is signed in to claude.ai; each login
                                   reaches that machine sealed to it; <machine> may be any part of
-                                  its name only it has; --replace replaces a login it already has;
-                                  --lan (on by itself over SSH) also serves the page on your network,
-                                  where Claude shows a code to paste into the row
+                                  its name only it has; --replace replaces a login it already has.
+                                  The page is on your network too (its VPN name first): opened on
+                                  another device, Claude shows a code to paste into the row
   zclaude sync off                stop syncing on this machine; profiles stay as they are
   zclaude sync off --forget       also delete this machine's journal from the vault
   zclaude sync off --erase [--yes] delete the whole vault from Drive, for every machine

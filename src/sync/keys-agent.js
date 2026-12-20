@@ -26,6 +26,7 @@ export const KEYS_SERVICE = defineService({
   description: "zclaude keys: sync's Keychain secrets for commands in an SSH session",
   args: ["sync", "keys"],
   logName: "keys.log",
+  restartOnUpdate: true,
 });
 
 /** How long the agent waits for a next request before it exits. */
