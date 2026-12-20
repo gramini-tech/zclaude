@@ -27,7 +27,7 @@ const README: &[&str] = &[
     "",
     "targets: somewhere a request can go, named once and referenced by the routes below. Kinds: session",
     "(your session's own login), anthropic (a profile's login, read by zclaude; `profile: auto` is the",
-    "account with most room), zai (a Z.ai profile, with a model selector) and alternates (every local",
+    "account whose room runs out first), zai (a Z.ai profile, with a model selector) and alternates (every local",
     "model server that maps the class, then every Z.ai profile).",
     "",
     "routes: one ordered list of targets per class; the first that can take a request wins.",

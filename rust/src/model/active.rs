@@ -14,7 +14,7 @@ use crate::model::store::{self, Read};
 
 /// The default login: plain claude, with no config directory set.
 pub const DEFAULT_ACCOUNT: &str = "claude";
-/// Whichever Anthropic profile has the most room when the session starts.
+/// The Anthropic profile the router ranks first when the session starts.
 pub const AUTO_ACCOUNT: &str = "auto";
 
 /// `accounts.json`, as Node reads it: the machine-wide choice and the per-folder pins.

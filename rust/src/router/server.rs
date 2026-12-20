@@ -475,7 +475,7 @@ struct Choosing<'a> {
     own_login_only: bool,
     /// The conversation, and where its cache was (looked up once, before the first pick, as Node does).
     conversation: String,
-    prefer: Option<String>,
+    prefer: Option<crate::router::affinity::Bound>,
 }
 
 impl Selector for Choosing<'_> {
@@ -506,7 +506,7 @@ impl Selector for Choosing<'_> {
             penalties,
             now_ms: crate::model::time::now_ms().unsigned_abs(),
         };
-        picker.choose(ask, excluded, self.prefer.as_deref())
+        picker.choose(ask, excluded, self.prefer.as_ref())
     }
 
     fn penalise(&mut self, key: &str, for_ms: Option<u64>, why: &str, klass: Option<&str>) {

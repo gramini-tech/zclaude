@@ -1,7 +1,7 @@
 //! What can be launched (Node's profiles.js): two built-ins and the profiles
 //! you added.
 //!
-//! `auto` stands for "whichever account has the most room" and resolves to a
+//! `auto` stands for "the account the router ranks first" and resolves to a
 //! real profile at launch. `claude` is the default Claude Code login, launched
 //! with nothing changed (zclaude never sets `CLAUDE_CONFIG_DIR` for it and never
 //! writes its login). Every other entry is a registered profile: its own config
@@ -69,7 +69,7 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
     let mut choices = vec![
         Choice {
             id: "auto".to_owned(),
-            description: "the Anthropic profile with the most room left".to_owned(),
+            description: "the Anthropic profile the router ranks first".to_owned(),
             kind: ChoiceKind::Auto,
         },
         Choice {

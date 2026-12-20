@@ -70,3 +70,21 @@ fn a_signed_out_or_drifted_account_is_never_picked_and_nothing_is_refused() {
     assert_eq!(target, None);
     assert_eq!(reason, "no account can take this work");
 }
+
+#[test]
+fn a_lapsing_window_is_named_as_the_reason() {
+    let mut lapsing = ranked("pro", 1.0, 50.0, 10.0);
+    lapsing.rank.windows[0] = AccountWindow::new("fiveHour", 50.0, false, Some(3_600_000.0));
+    let accounts = [ranked("ultra", 20.0, 0.0, 0.0), lapsing];
+    let (target, reason) = pick(&accounts, "opus", Now { ms: 0 });
+    assert_eq!(
+        target.as_deref(),
+        Some("pro"),
+        "its window's room lapses in an hour"
+    );
+    assert!(
+        reason.starts_with("its room runs out first if unused (spend by ")
+            && reason.ends_with("; 50% of its tightest window used)"),
+        "{reason}"
+    );
+}

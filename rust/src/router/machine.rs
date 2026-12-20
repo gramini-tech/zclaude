@@ -170,19 +170,13 @@ fn windows_of(usage: &UsageCache, key: Option<&str>, entry: Option<&Value>) -> V
 }
 
 /// The plan a weight stands for, for the page (`weight_of`'s inverse).
-/// A JS millisecond time as whole milliseconds (non-negative, finite).
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to [0, 2^53]
-fn js_ms(at: f64) -> u64 {
-    at.clamp(0.0, 9_007_199_254_740_992.0) as u64
-}
-
 /// The ranking as the CLI and the pages show it: per class, the accounts best first with
 /// the moment their perishable room must start being spent; every account's windows.
 fn standing(
     states: &[AccountState],
     classes: &[&str],
     ranked: &HashMap<String, Vec<String>>,
-    now: f64,
+    deadlines: &HashMap<String, HashMap<String, u64>>,
 ) -> Value {
     let by_name: HashMap<&str, &AccountState> =
         states.iter().map(|a| (a.name.as_str(), a)).collect();
@@ -197,7 +191,7 @@ fn standing(
                 .map(|a| {
                     serde_json::json!({
                         "name": a.name,
-                        "deadline": crate::router::rank::deadline(a, klass, now).map(js_ms),
+                        "deadline": deadlines.get(*klass).and_then(|d| d.get(&a.name)),
                     })
                 })
                 .collect();
@@ -581,15 +575,29 @@ impl Machine {
                 Kind::Login { .. } => None,
             })
             .collect();
-        let standing = standing(&states, &classes, &ranked, now);
+        let deadlines: HashMap<String, HashMap<String, u64>> = classes
+            .iter()
+            .map(|c| {
+                let of_class = states
+                    .iter()
+                    .filter_map(|a| {
+                        crate::router::rank::deadline(a, c, now)
+                            .map(|at| (a.name.clone(), crate::model::time::whole_ms(at)))
+                    })
+                    .collect();
+                ((*c).to_owned(), of_class)
+            })
+            .collect();
+        let standing = standing(&states, &classes, &ranked, &deadlines);
         Snapshot {
             accounts,
             ranked,
             zai,
             local,
             next_event_ms: crate::router::rank::next_event_ms(&states, now)
-                .map(|at| js_ms(at.max(0.0))),
+                .map(|at| crate::model::time::whole_ms(at.max(0.0))),
             standing,
+            deadlines,
         }
     }
 

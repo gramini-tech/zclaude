@@ -1,6 +1,7 @@
-//! Which Anthropic account has the most room for a class of work (`zclaude account
-//! best`, the extension's `api best`): every account with what ranking needs to
-//! know about it, then the router's own ranking over that snapshot.
+//! Which Anthropic account should take a class of work next (`zclaude account best`, the
+//! extension's `api best`): every account with what ranking needs to know about it, then the
+//! router's own ranking over that snapshot (the one whose room runs out first, else the one
+//! with the most room).
 
 use crate::model::credentials::Security;
 use crate::model::env::Env;
@@ -268,7 +269,19 @@ pub fn pick(accounts: &[Account], klass: &str, now: Now) -> (Option<String>, Str
             ),
             None => "usage unknown".to_owned(),
         };
-        return (Some(best.clone()), format!("the most room left ({used})"));
+        let now_js = crate::model::time::js(now.ms);
+        let why = match account.and_then(|a| crate::router::rank::deadline(a, klass, now_js)) {
+            // Ranked first by when its room lapses: say when it must start being spent.
+            Some(at) => format!(
+                "its room runs out first if unused (spend by {}; {used})",
+                crate::model::time::local_clock(
+                    crate::model::time::whole_ms(at),
+                    now.ms.max(0).unsigned_abs()
+                )
+            ),
+            None => format!("the most room left ({used})"),
+        };
+        return (Some(best.clone()), why);
     }
     if let Some(back) = soonest_back(&states, klass, now) {
         return (

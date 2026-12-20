@@ -1,7 +1,7 @@
 //! Profiles and the accounts behind them (Node's profile-commands, profiles/,
 //! account-commands, accounts/, oauth, zai-login): adding, listing, showing,
-//! signing in and out, renaming, removing, checking, and which account has the
-//! most room. The daemon answers the API calls; the command line parses, asks
+//! signing in and out, renaming, removing, checking, and which account the
+//! router ranks first. The daemon answers the API calls; the command line parses, asks
 //! its questions and prints.
 
 pub mod api;

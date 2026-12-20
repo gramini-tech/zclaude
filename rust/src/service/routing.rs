@@ -25,7 +25,7 @@ pub fn passthrough_risk() -> Vec<String> {
         "Routing sends your sessions' requests through a small proxy in zclaude's process on this machine. Requests for Anthropic carry your session's own login unchanged; zclaude does not read, store or refresh it.".into(),
         format!("Anthropic's terms say third parties \"may not collect, store, or intermediate Claude.ai credentials or session tokens\": {TERMS_URL}. Whether a proxy of your own Claude Code on your own machine counts is not something zclaude can tell you."),
         "Sonnet- and haiku-class requests that one of your alternates (your own model servers, Z.ai) answers never reach Anthropic at all.".into(),
-        "When a session's own account is full (95% of a window, or its quota spent), its requests move to your account with the most room: zclaude then reads that account's login and sends them with it, as balancing does, until the session's own account has room again.".into(),
+        "When a session's own account is full (95% of a window, or its quota spent), or another account's room would lapse unused much sooner, its requests move to the account whose room runs out first: zclaude then reads that account's login and sends them with it, as balancing does, until the session's own account ranks first again.".into(),
     ]
 }
 

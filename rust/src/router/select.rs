@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use crate::model::registry::CLASS_ORDER;
 use crate::model::route_table::{AnthropicMode, RouteTable, Target};
+use crate::router::affinity::Bound;
 
 /// Where a request can go, resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +71,7 @@ pub struct LocalServer {
     pub equivalent: String,
 }
 
-/// One Anthropic account from the inventory, already ranked (most room first).
+/// One Anthropic account from the inventory, in the snapshot's account order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub name: String,
@@ -88,6 +89,9 @@ pub struct Snapshot {
     /// Z.ai profiles in registry order.
     pub zai: Vec<String>,
     pub local: Vec<LocalServer>,
+    /// Per class, each ranked account's deadline (wall-clock ms): the latest moment its
+    /// perishable room can start being spent. An account without one is a reserve.
+    pub deadlines: HashMap<String, HashMap<String, u64>>,
     /// The next moment time alone changes the ranking (a window's reset, a refresh token's expiry).
     pub next_event_ms: Option<u64>,
     /// The live view the CLI, the console and the extension show: per class the ranked
@@ -224,6 +228,13 @@ fn endpoint_refusal(server: &LocalServer, ask: &Ask<'_>) -> Option<String> {
 }
 
 /// The selector's per-pick state.
+/// A conversation moves off its account only for one whose room must start being spent in
+/// under `1/MOVE_MARGIN` of the time its own must (owner, 20 Dec 2026: urgency decides at every
+/// turn, even while the current account has room).
+pub const MOVE_MARGIN: f64 = 1.5;
+/// ... and only after it has sat this long where its cache lives: a move re-pays the cached context.
+pub const MIN_DWELL_MS: u64 = 600_000;
+
 pub struct Picker<'a> {
     pub table: &'a RouteTable,
     pub snapshot: &'a Snapshot,
@@ -259,6 +270,36 @@ impl Picker<'_> {
             .iter()
             .find(|a| a.name == own)
             .is_none_or(|a| a.eligible.iter().any(|c| c == ask.klass))
+    }
+
+    /// Whether a conversation on account `from` should move to `to`, the class's first:
+    /// `to`'s room lapses sooner by the margin, and a conversation whose cache lives on
+    /// `from` (`dwell_ms`) has been there long enough.
+    #[allow(clippy::cast_precision_loss)] // ms spans far below 2^52
+    fn urgent_elsewhere(&self, klass: &str, from: &str, to: &str, dwell_ms: Option<u64>) -> bool {
+        if from == to || dwell_ms.is_some_and(|d| d < MIN_DWELL_MS) {
+            return false;
+        }
+        let deadlines = self.snapshot.deadlines.get(klass);
+        let slack = |name: &str| {
+            deadlines
+                .and_then(|d| d.get(name))
+                .map(|at| at.saturating_sub(self.now_ms) as f64)
+        };
+        match (slack(to), slack(from)) {
+            (Some(_), None) => true,
+            (Some(to), Some(from)) => to * MOVE_MARGIN < from,
+            (None, _) => false,
+        }
+    }
+
+    /// The account a resolved target spends: a profile, or the session's own login.
+    fn account_of<'r>(target: &'r Resolved, ask: &Ask<'r>) -> Option<&'r str> {
+        match target {
+            Resolved::Anthropic { profile, .. } => Some(profile),
+            Resolved::Session { .. } => ask.session_profile,
+            Resolved::Zai { .. } | Resolved::Endpoint { .. } => None,
+        }
     }
 
     /// The accounts with room for the class, best first, not sitting out or tried.
@@ -304,6 +345,7 @@ impl Picker<'_> {
         ask: &Ask<'_>,
         excluded: &[String],
         mode: AnthropicMode,
+        dwell_ms: Option<u64>,
     ) -> Vec<Resolved> {
         let sits_out = |this: &mut Self, key: &str| {
             this.penalties.penalised(key, this.now_ms, None) || excluded.iter().any(|e| e == key)
@@ -312,6 +354,15 @@ impl Picker<'_> {
             Target::Session => {
                 if mode == AnthropicMode::Balanced || !self.own_has_room(ask) {
                     return self.ranked(ask, excluded, None);
+                }
+                // Its own login only while no other account's room lapses much sooner.
+                if let Some(own) = ask.session_profile {
+                    let ranked = self.ranked(ask, excluded, None);
+                    if ranked.first().is_some_and(|first| {
+                        self.urgent_elsewhere(ask.klass, own, first.key(), dwell_ms)
+                    }) {
+                        return ranked;
+                    }
                 }
                 if sits_out(self, name) {
                     Vec::new()
@@ -408,21 +459,30 @@ impl Picker<'_> {
         &mut self,
         ask: &Ask<'_>,
         excluded: &[String],
-        prefer: Option<&str>,
+        prefer: Option<&Bound>,
     ) -> Vec<Resolved> {
         let mode = self.table.anthropic;
+        let dwell_ms = prefer.map(|b| self.now_ms.saturating_sub(b.since_ms));
         let mut out = Vec::new();
         for (name, target) in self.candidates(ask.klass) {
-            out.extend(self.expand(&name, &target, ask, excluded, mode));
+            out.extend(self.expand(&name, &target, ask, excluded, mode, dwell_ms));
         }
         if let Some(prefer) = prefer
             && let Some(at) = out
                 .iter()
-                .position(|t| t.key() == prefer)
+                .position(|t| t.key() == prefer.target)
                 .filter(|at| *at > 0)
         {
-            let chosen = out.remove(at);
-            out.insert(0, chosen);
+            // The cache's home goes first unless another account's room is lapsing much sooner.
+            let leave = out.first().zip(out.get(at)).is_some_and(|(first, held)| {
+                Self::account_of(first, ask)
+                    .zip(Self::account_of(held, ask))
+                    .is_some_and(|(to, from)| self.urgent_elsewhere(ask.klass, from, to, dwell_ms))
+            });
+            if !leave {
+                let chosen = out.remove(at);
+                out.insert(0, chosen);
+            }
         }
         out
     }
@@ -489,6 +549,13 @@ mod tests {
         }
     }
 
+    fn bound(target: &str) -> Bound {
+        Bound {
+            target: target.into(),
+            since_ms: 0,
+        }
+    }
+
     fn keys(targets: &[Resolved]) -> Vec<String> {
         targets
             .iter()
@@ -546,6 +613,123 @@ mod tests {
             keys(&picker.choose(&ask("opus"), &[], None)),
             ["anthropic:roomy"],
             "gramini has no opus room: rotated"
+        );
+    }
+
+    /// A Pro account whose window lapses in an hour, ranked before an Ultra whose deadline is `ultra_in`.
+    fn lapsing(now: u64, ultra_in: Option<u64>) -> Snapshot {
+        let opus = || vec!["opus".to_owned()];
+        let mut of_class = HashMap::from([("pro".to_owned(), now + 3_600_000)]);
+        if let Some(later) = ultra_in {
+            of_class.insert("ultra".into(), now + later);
+        }
+        Snapshot {
+            accounts: vec![
+                Account {
+                    name: "pro".into(),
+                    eligible: opus(),
+                },
+                Account {
+                    name: "ultra".into(),
+                    eligible: opus(),
+                },
+            ],
+            ranked: HashMap::from([(
+                "opus".to_owned(),
+                vec!["pro".to_owned(), "ultra".to_owned()],
+            )]),
+            deadlines: HashMap::from([("opus".to_owned(), of_class)]),
+            ..Snapshot::default()
+        }
+    }
+
+    #[test]
+    fn a_conversation_leaves_its_account_for_lapsing_room_after_it_has_settled() {
+        let now = 10_000_000_000;
+        let mut p = Penalties::default();
+        let balanced = table(AnthropicMode::Balanced);
+        let on_ultra = |since_ms| Bound {
+            target: "ultra".into(),
+            since_ms,
+        };
+        let first = |snapshot: &Snapshot, p: &mut Penalties, bound: &Bound| {
+            let mut picker = Picker {
+                table: &balanced,
+                snapshot,
+                penalties: p,
+                now_ms: now,
+            };
+            keys(&picker.choose(&ask("opus"), &[], Some(bound)))[0].clone()
+        };
+        let reserve = lapsing(now, None);
+        assert_eq!(
+            first(&reserve, &mut p, &on_ultra(now - 300_000)),
+            "anthropic:ultra",
+            "five minutes in: the cache stays where it is"
+        );
+        assert_eq!(
+            first(&reserve, &mut p, &on_ultra(now - MIN_DWELL_MS)),
+            "anthropic:pro",
+            "settled, and Pro's room lapses within the hour while Ultra's waits: it moves"
+        );
+        let close = lapsing(now, Some(5_000_000));
+        assert_eq!(
+            first(&close, &mut p, &on_ultra(0)),
+            "anthropic:ultra",
+            "an hour against 83 minutes is inside the margin: no move"
+        );
+        let far = lapsing(now, Some(5_500_000));
+        assert_eq!(
+            first(&far, &mut p, &on_ultra(0)),
+            "anthropic:pro",
+            "an hour against 92 minutes is past it"
+        );
+    }
+
+    #[test]
+    fn sticky_mode_keeps_its_own_login_only_while_no_room_lapses_much_sooner() {
+        let now = 10_000_000_000;
+        let mut p = Penalties::default();
+        let sticky = table(AnthropicMode::Sticky);
+        let own = Ask {
+            session_profile: Some("ultra"),
+            ..ask("opus")
+        };
+        let reserve = lapsing(now, None);
+        let mut picker = Picker {
+            table: &sticky,
+            snapshot: &reserve,
+            penalties: &mut p,
+            now_ms: now,
+        };
+        assert_eq!(
+            keys(&picker.choose(&own, &[], None))[0],
+            "anthropic:pro",
+            "a new conversation spends the lapsing Pro window, not its own Ultra"
+        );
+        let settled_here = Bound {
+            target: "session".into(),
+            since_ms: now - 60_000,
+        };
+        assert_eq!(
+            keys(&picker.choose(&own, &[], Some(&settled_here))),
+            ["session:session"],
+            "a conversation a minute into its cache stays"
+        );
+        let mut ultra_first = lapsing(now, Some(600_000));
+        ultra_first
+            .ranked
+            .insert("opus".into(), vec!["ultra".into(), "pro".into()]);
+        let mut picker = Picker {
+            table: &sticky,
+            snapshot: &ultra_first,
+            penalties: &mut p,
+            now_ms: now,
+        };
+        assert_eq!(
+            keys(&picker.choose(&own, &[], None)),
+            ["session:session"],
+            "its own account ranks first: its own login"
         );
     }
 
@@ -671,11 +855,11 @@ mod tests {
             now_ms: 1,
         };
         assert_eq!(
-            keys(&picker.choose(&ask("haiku"), &[], Some("glm.chinese")))[0],
+            keys(&picker.choose(&ask("haiku"), &[], Some(&bound("glm.chinese"))))[0],
             "zai:glm.chinese"
         );
         assert_eq!(
-            keys(&picker.choose(&ask("haiku"), &[], Some("gone")))[0],
+            keys(&picker.choose(&ask("haiku"), &[], Some(&bound("gone"))))[0],
             "endpoint:small",
             "absent: no change"
         );

@@ -45,7 +45,7 @@ const START: &str = r"Start Claude Code
 
   zclaude                         a menu of your accounts with what each has left; pick one
   zclaude <account> [args...]     start claude on that account; the rest goes to claude
-  zclaude auto [args...]          the Anthropic account with the most room right now
+  zclaude auto [args...]          the Anthropic account the router ranks first right now
   zclaude claude [args...]        your default login, exactly as plain `claude` would
   zclaude --account <name> ...    the same as naming it first, for scripts and aliases
   zclaude -- [args...]            everything after -- is claude's, even words zclaude knows
@@ -80,7 +80,7 @@ const SWITCH: &str = r"Switch accounts for every session
                                   Claude Code panel in your editors. Open editor sessions move at
                                   their next turn boundary, with no reload; a terminal session
                                   continues with `claude -c`
-  zclaude use auto                each new session on whichever Anthropic account has the most room
+  zclaude use auto                each new session on the Anthropic account the router ranks first
   zclaude use claude              back to your default login
 
   zclaude pin <account> [--dir d] sessions started in this folder (or --dir) use this account
@@ -134,11 +134,12 @@ const ROUTER: &str = r#"Route requests across accounts and models
 
   zclaude router on               one router for every session on this machine, kept running by
                                   the system. Sticky: each session stays on its own account until
-                                  that account is full, then moves to the one with most room, and
-                                  sonnet- and haiku-class work (subagents, helpers) goes to your
-                                  alternates first. Asks you to accept the risk first (--yes)
-  zclaude router on --balanced    the main agent is spread across all your Anthropic accounts by
-                                  the room each has, steering off any account near a limit
+                                  it is full or another account's room would lapse unused much
+                                  sooner, and sonnet- and haiku-class work (subagents, helpers)
+                                  goes to your alternates first. Asks you to accept the risk
+                                  first (--yes)
+  zclaude router on --balanced    the main agent goes to the account whose room runs out first,
+                                  so no window's room lapses unused while another is spent
   zclaude router off              sessions go straight to Anthropic from their next turn, on the
                                   account in use (`auto` is settled to the account it last ran
                                   on); the router exits by itself once nothing has used it for ten

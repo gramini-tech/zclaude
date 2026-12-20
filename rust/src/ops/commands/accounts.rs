@@ -16,7 +16,7 @@ fn describe(account: &str) -> String {
     match account {
         DEFAULT_ACCOUNT => "your default login".to_owned(),
         AUTO_ACCOUNT => {
-            "whichever Anthropic profile has the most room when a session starts".to_owned()
+            "the Anthropic profile the router ranks first when a session starts".to_owned()
         }
         other => format!("\"{other}\""),
     }
@@ -26,7 +26,7 @@ fn describe(account: &str) -> String {
 fn title_of(account: &str) -> String {
     match account {
         DEFAULT_ACCOUNT => "your default login".to_owned(),
-        AUTO_ACCOUNT => "auto (the account with the most room)".to_owned(),
+        AUTO_ACCOUNT => "auto (the account the router ranks first)".to_owned(),
         other => other.to_owned(),
     }
 }
@@ -249,7 +249,10 @@ mod tests {
     fn accounts_are_named_as_node_names_them() {
         assert_eq!(describe("claude"), "your default login");
         assert_eq!(describe("work"), "\"work\"");
-        assert_eq!(title_of("auto"), "auto (the account with the most room)");
+        assert_eq!(
+            title_of("auto"),
+            "auto (the account the router ranks first)"
+        );
         assert_eq!(title_of("work"), "work");
     }
 

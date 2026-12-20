@@ -49,7 +49,7 @@ fn the_live_order_groups_classes_and_names_each_deadline() {
         "nextEvent": soon,
     });
     let lines = ranking_lines(&ranking, now);
-    let at = clock(soon, now);
+    let at = crate::model::time::local_clock(soon, now);
     assert_eq!(
         lines,
         vec![
@@ -62,7 +62,7 @@ fn the_live_order_groups_classes_and_names_each_deadline() {
     );
     assert_eq!(at.len(), 5, "within a day: the time alone");
     assert_eq!(
-        clock(now + 3 * 86_400_000, now).len(),
+        crate::model::time::local_clock(now + 3 * 86_400_000, now).len(),
         9,
         "further out: the day too"
     );

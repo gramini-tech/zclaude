@@ -196,22 +196,6 @@ fn live_ranking(home: &Home) -> Option<Value> {
     state.get("ranking").filter(|r| !r.is_null()).cloned()
 }
 
-/// A local clock time: `14:20` today or tomorrow, `Tue 14:20` further out.
-fn clock(at_ms: u64, now_ms: u64) -> String {
-    let Some(at) = i64::try_from(at_ms)
-        .ok()
-        .and_then(chrono::DateTime::from_timestamp_millis)
-    else {
-        return String::new();
-    };
-    let format = if at_ms.saturating_sub(now_ms) < 86_400_000 {
-        "%H:%M"
-    } else {
-        "%a %H:%M"
-    };
-    at.with_timezone(&chrono::Local).format(format).to_string()
-}
-
 /// The ranking as lines: classes in the same order share one, each account with the time
 /// its perishable room must start being spent; then who sits out, and the next re-rank.
 #[must_use]
@@ -228,7 +212,10 @@ pub fn ranking_lines(ranking: &Value, now_ms: u64) -> Vec<String> {
                 Some(match row.get("deadline").and_then(Value::as_u64) {
                     Some(at) => format!(
                         "{name} {}",
-                        grey(&format!("(spend by {})", clock(at, now_ms)))
+                        grey(&format!(
+                            "(spend by {})",
+                            crate::model::time::local_clock(at, now_ms)
+                        ))
                     ),
                     None => name.to_owned(),
                 })
@@ -259,14 +246,14 @@ pub fn ranking_lines(ranking: &Value, now_ms: u64) -> Vec<String> {
         let why = sitting.get("why").and_then(Value::as_str).unwrap_or("");
         out.push(format!(
             "{name} sits out until {} {}",
-            clock(until, now_ms),
+            crate::model::time::local_clock(until, now_ms),
             grey(&format!("({why})"))
         ));
     }
     if let Some(at) = ranking.get("nextEvent").and_then(Value::as_u64) {
         out.push(grey(&format!(
             "re-ranks at {} (a reset, an expiry or a penalty's end)",
-            clock(at, now_ms)
+            crate::model::time::local_clock(at, now_ms)
         )));
     }
     out
@@ -374,7 +361,7 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     let mode = if anthropic == "balanced" {
         "every request on the account whose room runs out first"
     } else {
-        "each session keeps its own login until its account is full"
+        "each session keeps its own login until it is full or another account's room would lapse much sooner"
     };
     let mut rows = vec![if on {
         Row::new("mode", mode, Some("zclaude router off"))
@@ -507,7 +494,7 @@ fn on(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         &json!({ "balanced": balanced }),
     )?;
     cli::success(if balanced {
-        "Routing is on, balanced: the main agent goes to whichever of your accounts has the most room, and each conversation stays where its cache is."
+        "Routing is on, balanced: the main agent goes to the account whose room runs out first, and each conversation stays where its cache is until another account's room would lapse much sooner."
     } else {
         "Routing is on, sticky: each session stays on its own account, and sonnet- and haiku-class work goes to your alternates first."
     });

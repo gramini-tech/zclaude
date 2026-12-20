@@ -22,7 +22,7 @@ const PROBLEMS = Object.freeze({ down: "down", update: "update", failed: "failed
 /** The name `zclaude account list` gives the login plain `claude` uses. */
 const DEFAULT_LOGIN = "claude";
 
-/** The account that is whichever profile has the most room when a session starts. */
+/** The account that is whichever profile the router ranks first when a session starts. */
 const AUTO = "auto";
 
 /**
@@ -514,7 +514,7 @@ function headline({ entries, chosen }) {
     if (fallback && fallback.signedIn !== false) what = `${escapeHtml(accountOf(fallback))} · ${what}`;
   } else if (account === AUTO) {
     title = "$(sparkle) Auto";
-    what = "each new session starts on the account with the most room";
+    what = "each new session starts on the account the router ranks first";
   }
   if (chosen?.pinned) what = `$(pinned) this folder is pinned here · ${link("Unpin", "zclaude.unpin")}`;
   const unfollowed =
@@ -881,7 +881,7 @@ function quickPickItems({
     { label: "New sessions start on", kind: -1 },
     {
       label: `${mark(current === AUTO)} $(sparkle) Auto`,
-      description: auto?.profile ? `most room now: ${auto.profile}` : "the account with the most room",
+      description: auto?.profile ? `ranked first now: ${auto.profile}` : "the account the router ranks first",
       action: ACTIONS.use,
       name: AUTO,
       here: current === AUTO,
