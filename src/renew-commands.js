@@ -107,7 +107,10 @@ export async function renewalStatus({ env, options, platform }) {
     process.stdout.write(`${JSON.stringify({ schedule, ...state, problems }, null, 2)}\n`);
     return EXIT.OK;
   }
-  const label = (text) => grey(text.padEnd(12));
+  // Wide enough for the longest profile name, so `hoomanely-alt` never runs into its state.
+  const names = [...Object.keys(state.results ?? {}), ...Object.keys(state.quarantined ?? {})];
+  const width = Math.max(12, ...names.map((name) => name.length + 2));
+  const label = (text) => grey(text.padEnd(width));
   const lines = [
     `${label("schedule")}${schedule.installed ? `${schedule.mechanism}${schedule.loaded === false ? " (written, not loaded)" : ""}` : "not scheduled"}`,
     schedule.path ? `${label("")}${schedule.path}` : null,

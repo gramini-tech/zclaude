@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.11
+
+- `zclaude setup` sizes the renewal's name column to the longest profile name; `hoomanely-alt` ran into
+  its state.
+
 ## 0.5.10
 
 - The renewal schedule had not run since 21 Sep: its LaunchAgent started `zclaude.js` through the

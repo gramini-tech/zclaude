@@ -144,6 +144,16 @@ describe("zclaude setup renewal and self renew", () => {
     }
   });
 
+  it("keeps a long profile name a column apart from its state", async () => {
+    const { home, env, security } = await setup({ profiles: { "hoomanely-alt": Date.now() + 8 * 3_600_000 } });
+    try {
+      await renew("run", { env, security });
+      assert.match((await renew("status", { env, security })).out, /^hoomanely-alt {2,}fresh/mu);
+    } finally {
+      await home.cleanup();
+    }
+  });
+
   it("runs, and prints a line for every profile", async () => {
     const { home, env, security } = await setup({ profiles: { soon: SOON, later: Date.now() + 8 * 3_600_000 } });
     try {
