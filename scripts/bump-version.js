@@ -31,6 +31,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const lockPath = join(root, "package-lock.json");
   const current = JSON.parse(readFileSync(packagePath, "utf8")).version;
   const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: root, encoding: "utf8" });
+  // The Rust workspace is not in the npm package: a commit that touches only rust/ ships nothing new.
+  const paths = staged.split("\n").filter(Boolean);
+  if (paths.length > 0 && paths.every((path) => path.startsWith("rust/"))) process.exit(0);
   if (staged.split("\n").includes("package.json")) {
     const stagedVersion = JSON.parse(
       execFileSync("git", ["show", ":package.json"], { cwd: root, encoding: "utf8" }),

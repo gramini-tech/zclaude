@@ -1,0 +1,264 @@
+//! A tap on a streamed Messages response.
+//!
+//! The bytes go to the client exactly as they came: the tap only reads. It
+//! follows the server-sent events across chunk boundaries and keeps what the
+//! ledger and the router need: the model, the token usage, the stop reason,
+//! an `error` event, how many thinking blocks the API dropped, and whether the
+//! final `message_delta` carried `safeguard_results` (auto mode's server check,
+//! which must reach Claude Code untouched).
+
+use serde_json::Value;
+
+/// Token counts as the API reports them. `message_start` carries the input
+/// side; `message_delta` carries cumulative output (and, on some models, the
+/// final input counts too), so later values replace earlier ones.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_creation_input_tokens: u64,
+    pub cache_read_input_tokens: u64,
+}
+
+impl Usage {
+    fn merge(&mut self, usage: &Value) {
+        let take = |field: &str, into: &mut u64| {
+            if let Some(n) = usage.get(field).and_then(Value::as_u64) {
+                *into = n;
+            }
+        };
+        take("input_tokens", &mut self.input_tokens);
+        take("output_tokens", &mut self.output_tokens);
+        take(
+            "cache_creation_input_tokens",
+            &mut self.cache_creation_input_tokens,
+        );
+        take("cache_read_input_tokens", &mut self.cache_read_input_tokens);
+    }
+}
+
+/// What the tap saw by the end of the stream.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Seen {
+    pub model: Option<String>,
+    pub usage: Usage,
+    /// Whether any event carried a `usage` object. A stream without one is
+    /// unknown cost, never zero.
+    pub usage_seen: bool,
+    pub stop_reason: Option<String>,
+    /// The `error` event's `error.type` and `error.message`, if one came.
+    pub error: Option<(String, String)>,
+    /// Thinking blocks the API reports it dropped (`thinking_dropped`).
+    pub dropped_thinking: u64,
+    /// Whether the final `message_delta` carried `safeguard_results`.
+    pub safeguard_results: bool,
+    /// Events whose data was not JSON: a new upstream format shows here.
+    pub unreadable: u64,
+}
+
+/// Longest line kept while waiting for its end; a longer one is skipped, not buffered without bound.
+const LINE_CAP: usize = 4 << 20;
+
+#[derive(Debug, Default)]
+pub struct Tap {
+    line: Vec<u8>,
+    overlong: bool,
+    event: Option<String>,
+    data: String,
+    seen: Seen,
+}
+
+impl Tap {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Read one chunk of the stream. The caller forwards the same chunk unchanged.
+    pub fn read(&mut self, chunk: &[u8]) {
+        for &byte in chunk {
+            if byte == b'\n' {
+                if !self.overlong {
+                    let line = std::mem::take(&mut self.line);
+                    self.line_done(&line);
+                }
+                self.line.clear();
+                self.overlong = false;
+            } else if !self.overlong {
+                self.line.push(byte);
+                if self.line.len() > LINE_CAP {
+                    self.overlong = true;
+                    self.line = Vec::new();
+                    self.seen.unreadable += 1;
+                }
+            }
+        }
+    }
+
+    /// The end of the stream: an event still open (no blank line after it) is read too.
+    #[must_use]
+    pub fn finish(mut self) -> Seen {
+        if !self.line.is_empty() && !self.overlong {
+            let line = std::mem::take(&mut self.line);
+            self.line_done(&line);
+        }
+        self.dispatch();
+        self.seen
+    }
+
+    fn line_done(&mut self, line: &[u8]) {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.is_empty() {
+            self.dispatch();
+            return;
+        }
+        let Ok(text) = std::str::from_utf8(line) else {
+            self.seen.unreadable += 1;
+            return;
+        };
+        let (field, value) = text
+            .split_once(':')
+            .map_or((text, ""), |(f, v)| (f, v.strip_prefix(' ').unwrap_or(v)));
+        match field {
+            "event" => self.event = Some(value.to_owned()),
+            "data" => {
+                if !self.data.is_empty() {
+                    self.data.push('\n');
+                }
+                self.data.push_str(value);
+            }
+            _ => {}
+        }
+    }
+
+    fn dispatch(&mut self) {
+        let data = std::mem::take(&mut self.data);
+        let named = self.event.take();
+        if data.is_empty() {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(&data) else {
+            self.seen.unreadable += 1;
+            return;
+        };
+        let kind = value
+            .get("type")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or(named)
+            .unwrap_or_default();
+        match kind.as_str() {
+            "message_start" => {
+                if let Some(message) = value.get("message") {
+                    if let Some(model) = message.get("model").and_then(Value::as_str) {
+                        self.seen.model = Some(model.to_owned());
+                    }
+                    self.usage(message.get("usage"));
+                }
+            }
+            "message_delta" => {
+                if let Some(reason) = value.pointer("/delta/stop_reason").and_then(Value::as_str) {
+                    self.seen.stop_reason = Some(reason.to_owned());
+                }
+                self.usage(value.get("usage"));
+                if value.get("safeguard_results").is_some()
+                    || value.pointer("/delta/safeguard_results").is_some()
+                {
+                    self.seen.safeguard_results = true;
+                }
+            }
+            "content_block_start" => {
+                if value.pointer("/content_block/type").and_then(Value::as_str)
+                    == Some("thinking_dropped")
+                {
+                    self.seen.dropped_thinking += 1;
+                }
+            }
+            "error" => {
+                let text = |field: &str| {
+                    value
+                        .pointer(field)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                self.seen.error = Some((text("/error/type"), text("/error/message")));
+            }
+            _ => {}
+        }
+    }
+
+    fn usage(&mut self, usage: Option<&Value>) {
+        if let Some(usage) = usage.filter(|u| u.is_object()) {
+            self.seen.usage_seen = true;
+            self.seen.usage.merge(usage);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STREAM: &str = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"model\":\"m-1\",\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":3000,\"output_tokens\":1}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking_dropped\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"h\u{e9}llo \u{2500}\"}}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":42},\"safeguard_results\":[{\"tool_use_id\":\"toolu_1\"}]}\n\n",
+        "event: message_stop\n",
+        "data: {\"type\":\"message_stop\"}\n\n",
+    );
+
+    fn seen_in_chunks(size: usize) -> Seen {
+        let mut tap = Tap::new();
+        for chunk in STREAM.as_bytes().chunks(size) {
+            tap.read(chunk);
+        }
+        tap.finish()
+    }
+
+    #[test]
+    fn reads_usage_stop_reason_drops_and_the_safeguard_results_whatever_the_chunking() {
+        let whole = seen_in_chunks(usize::MAX);
+        assert_eq!(whole.model.as_deref(), Some("m-1"));
+        assert_eq!(whole.usage.input_tokens, 12);
+        assert_eq!(whole.usage.cache_read_input_tokens, 3000);
+        assert_eq!(
+            whole.usage.output_tokens, 42,
+            "the delta's cumulative count replaces the start's"
+        );
+        assert!(whole.usage_seen);
+        assert_eq!(whole.stop_reason.as_deref(), Some("tool_use"));
+        assert_eq!(whole.dropped_thinking, 1);
+        assert!(whole.safeguard_results);
+        assert_eq!(whole.unreadable, 0);
+        for size in [1, 2, 3, 7, 64] {
+            assert_eq!(seen_in_chunks(size), whole, "chunks of {size} bytes");
+        }
+    }
+
+    #[test]
+    fn keeps_an_error_event_and_a_crlf_stream() {
+        let mut tap = Tap::new();
+        tap.read(b"event: error\r\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\r\n\r\n");
+        let seen = tap.finish();
+        assert_eq!(
+            seen.error,
+            Some(("overloaded_error".into(), "Overloaded".into()))
+        );
+        assert!(!seen.usage_seen, "no usage: unknown, not zero");
+    }
+
+    #[test]
+    fn counts_what_it_cannot_read_and_reads_an_unterminated_last_event() {
+        let mut tap = Tap::new();
+        tap.read(b"data: not json\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}");
+        let seen = tap.finish();
+        assert_eq!(seen.unreadable, 1);
+        assert_eq!(seen.stop_reason.as_deref(), Some("end_turn"));
+    }
+}
