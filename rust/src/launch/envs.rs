@@ -87,12 +87,17 @@ pub fn build_profile_env(base: &Vars, config_dir: &str, extra: &Pairs) -> Vars {
     env
 }
 
-/// The default login's environment. It never sets `CLAUDE_CONFIG_DIR`: setting
-/// that variable at all moves Claude Code off the default login, even to `~/.claude`.
+/// The default login's environment, for a launch that named it. It has no
+/// `CLAUDE_CONFIG_DIR`: setting that variable at all moves Claude Code off the default
+/// login, even to `~/.claude`, and one inherited from a profile's session (a terminal
+/// inside it) would start this one on that profile's account. Everything else is left as
+/// the person set it. (A plain `claude` through the shim keeps an inherited directory on purpose: a session
+/// tree stays on its root's account. It never comes here.)
 #[must_use]
 pub fn build_plain_env(base: &Vars, extra: &Pairs) -> Vars {
     let mut env = base.clone();
     apply(&mut env, extra);
+    env.remove("CLAUDE_CONFIG_DIR");
     env
 }
 
@@ -243,6 +248,10 @@ mod tests {
             (env.get("A"), env.get("B")),
             (Some(&"1".to_owned()), Some(&"2".to_owned()))
         );
+        // Started from a terminal inside a profile's session: its directory is not inherited.
+        let inside = vars(&[("CLAUDE_CONFIG_DIR", "/z/profiles/work/home")]);
+        let child = build_plain_env(&inside, &Pairs::default());
+        assert!(!child.contains_key("CLAUDE_CONFIG_DIR"));
     }
 
     #[test]
