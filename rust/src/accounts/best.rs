@@ -77,6 +77,7 @@ pub fn inventory(
     let usage = UsageCache::read(&home.usage());
     let renew = crate::model::renew_state::RenewState::read(home);
     let sessions = crate::model::sessions::read_sessions(home);
+    let pace = crate::router::pace::Pace::load(&crate::router::pace::file(home));
     let alive = crate::model::sessions::running(&sessions);
     let live: Vec<&crate::model::sessions::SessionRecord> = sessions
         .iter()
@@ -98,6 +99,7 @@ pub fn inventory(
                         usage: &usage,
                         renew: &renew,
                         live: &live,
+                        pace: &pace,
                     },
                     now,
                 ))
@@ -112,6 +114,7 @@ struct Reads<'a> {
     usage: &'a UsageCache,
     renew: &'a crate::model::renew_state::RenewState,
     live: &'a [&'a crate::model::sessions::SessionRecord],
+    pace: &'a crate::router::pace::Pace,
 }
 
 /// One read of a profile's identity block and login.
@@ -210,6 +213,7 @@ fn account_of(
                 .and_then(Value::as_f64),
             quarantined,
             drifted,
+            windows_per_week: reads.pace.windows_per_week(&key),
             windows: ranked_windows(reads.usage, &key, entry),
             sessions: count,
         },

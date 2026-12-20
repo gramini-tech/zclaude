@@ -9,6 +9,7 @@ pub mod headers;
 pub mod helpers;
 pub mod ledger;
 pub mod machine;
+pub mod pace;
 pub mod rank;
 pub mod ranker;
 pub mod retry;

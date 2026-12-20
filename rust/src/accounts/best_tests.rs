@@ -15,6 +15,7 @@ fn state(name: &str, weight: f64, five: f64, weekly: f64) -> AccountState {
         refresh_expires_at_ms: None,
         quarantined: false,
         drifted: false,
+        windows_per_week: None,
         windows: vec![
             AccountWindow::new("fiveHour", five, false, None),
             AccountWindow::new("weekly", weekly, false, None),

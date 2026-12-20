@@ -34,6 +34,8 @@ pub struct AccountState {
     pub refresh_expires_at_ms: Option<f64>,
     pub quarantined: bool,
     pub drifted: bool,
+    /// Five-hour windows per weekly budget, learned from its readings (`None`: the prior).
+    pub windows_per_week: Option<f64>,
     /// fiveHour, weekly, then the scoped ones (a model's own window) by name.
     pub windows: Vec<AccountWindow>,
     pub sessions: u64,
@@ -209,6 +211,7 @@ fn standing(
                 "quarantined": a.quarantined,
                 "sessions": a.sessions,
                 "windows": a.windows,
+                "windowsPerWeek": a.windows_per_week,
             })
         })
         .collect();
@@ -319,6 +322,8 @@ pub struct Machine {
     /// every `accounts()` pass (the 30 s snapshot), so a routed turn reads
     /// memory instead of the registry file and a `security` subprocess.
     tokens: Mutex<HashMap<String, (String, Option<f64>)>>,
+    /// Each account's learned five-hour windows per week (`router/pace.json`).
+    pace: Mutex<crate::router::pace::Pace>,
 }
 
 /// A token this close to its expiry is read afresh (the renewal may have replaced it).
@@ -344,12 +349,15 @@ impl Machine {
     #[must_use]
     pub fn new(home: Home, env: Env, cwd: PathBuf) -> Self {
         Self {
-            home,
             env,
             cwd,
             zai_models: Mutex::new(Vec::new()),
             observed: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
+            pace: Mutex::new(crate::router::pace::Pace::load(&crate::router::pace::file(
+                &home,
+            ))),
+            home,
         }
     }
 
@@ -501,6 +509,12 @@ impl Machine {
                         .as_deref(),
                 ),
                 drifted,
+                windows_per_week: key.as_deref().and_then(|k| {
+                    self.pace
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .windows_per_week(k)
+                }),
                 windows,
                 sessions: sessions
                     .iter()
@@ -599,6 +613,14 @@ impl Machine {
             standing,
             deadlines,
         }
+    }
+
+    /// Save the learned pace when it changed (the keeper calls it every 30 s).
+    pub fn save_pace(&self) {
+        self.pace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .save(&crate::router::pace::file(&self.home));
     }
 
     /// Fetch Z.ai's model list (at most every refresh; the router calls it every 6 h).
@@ -733,6 +755,10 @@ impl Logins for Machine {
         let Some(key) = self.live_key(owner) else {
             return;
         };
+        self.pace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .learn(&key, &reading);
         let five = reading.five_hour.as_ref().map_or(0.0, |w| w.pct);
         let weekly = reading.weekly.as_ref().map_or(0.0, |w| w.pct);
         {

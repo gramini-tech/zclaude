@@ -122,7 +122,14 @@ pub fn deadline(account: &AccountState, klass: &str, now_ms: f64) -> Option<f64>
     let long = windows
         .iter()
         .filter(|(name, _, resets)| *name != "fiveHour" && resets.is_some())
-        .filter_map(|(_, room, resets)| resets.map(|at| (room * WINDOWS_PER_WEEK, at)))
+        .filter_map(|(_, room, resets)| {
+            resets.map(|at| {
+                (
+                    room * account.windows_per_week.unwrap_or(WINDOWS_PER_WEEK),
+                    at,
+                )
+            })
+        })
         .filter(|(room, _)| *room > 0.0)
         .map(|(room, at)| match short {
             Some(_) => at - room * WINDOW_MS,

@@ -131,6 +131,7 @@ async fn keep(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .affinity
             .save(&home.router_dir().join("affinity.json"));
+        machine.save_pace();
         tick += 1;
     }
 }

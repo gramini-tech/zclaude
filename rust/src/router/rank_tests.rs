@@ -340,3 +340,25 @@ fn pro_weekly_budgets_are_spent_beside_a_plan_without_five_hour_limits() {
         "reset-aware {ours} must lapse less than Node's {node}"
     );
 }
+
+#[test]
+fn a_learned_pace_moves_the_weekly_deadline() {
+    // 45 weekly points of room (95% ceiling), resetting in three days, no five-hour window open.
+    let windows = vec![
+        window("fiveHour", 0.0, None),
+        window("weekly", 50.0, Some(72.0)),
+    ];
+    let prior = account("prior", 1.0, windows.clone());
+    let learned = AccountState {
+        windows_per_week: Some(4.0),
+        ..account("learned", 1.0, windows)
+    };
+    let at = |a: &AccountState| deadline(a, "opus", NOW).unwrap();
+    assert!((at(&prior) - (NOW + 72.0 * HOUR - 0.45 * 8.0 * 5.0 * HOUR)).abs() < 1.0);
+    assert!((at(&learned) - (NOW + 72.0 * HOUR - 0.45 * 4.0 * 5.0 * HOUR)).abs() < 1.0);
+    assert_eq!(
+        rank(&[learned.clone(), prior.clone()], "opus", NOW),
+        ["prior", "learned"],
+        "eight windows to deliver it must start sooner than four"
+    );
+}
