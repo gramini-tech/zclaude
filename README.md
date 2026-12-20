@@ -741,6 +741,9 @@ same encrypted vault. A change here reaches the vault about two seconds after yo
 in the other machines' global files, and their daemons push it to every sharing profile. `MEMORY.md`
 merges three ways by line; any other text file changed on two machines keeps the newer and puts the
 other beside it as `<name>.conflict-<machine>-<UTC>.md`, which `zclaude sync status` lists.
+A deletion travels like an edit: delete a skill or a project's memory here and it goes from every
+machine whose copy has not changed since, while a machine that edited it in the meantime keeps its
+version. Nothing is lost for good, since the vault keeps every version it was sent.
 
 **What never syncs:** transcripts, your default login (it belongs to Claude Code), usage, sessions,
 logs, the Google sign-in and the device keys. A profile's private settings stay on their machine.
