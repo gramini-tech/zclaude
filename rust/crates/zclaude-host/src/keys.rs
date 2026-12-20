@@ -26,7 +26,7 @@ mod tests {
     fn finds_every_shape_of_the_menu_key() {
         assert_eq!(find_menu_key(b"ab\x1dcd"), Some((2, 1)));
         assert_eq!(find_menu_key(b"\x1bz"), Some((0, 2)));
-        assert_eq!(find_menu_key(b"x\x1b[122;3u"), Some((1, 9)));
+        assert_eq!(find_menu_key(b"x\x1b[122;3u"), Some((1, 8)));
         assert_eq!(find_menu_key("Ω".as_bytes()), Some((0, 2)));
     }
 
