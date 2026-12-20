@@ -97,6 +97,27 @@ impl Row {
     }
 }
 
+/// Node's `errorSummary`: `<type>: <message, first 280>` from an error body,
+/// else the text's first 300 characters (UTF-16 units in Node; characters here).
+#[must_use]
+pub fn error_summary(text: &str) -> Option<String> {
+    if let Ok(body) = serde_json::from_str::<Value>(text)
+        && let Some(message) = body
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .filter(|m| !m.is_empty())
+    {
+        let kind = body
+            .pointer("/error/type")
+            .and_then(Value::as_str)
+            .unwrap_or("error");
+        let cut: String = message.chars().take(280).collect();
+        return Some(format!("{kind}: {cut}"));
+    }
+    let cut: String = text.chars().take(300).collect();
+    (!cut.is_empty()).then_some(cut)
+}
+
 #[must_use]
 pub fn ledger_path(home: &Path) -> PathBuf {
     home.join("router").join("ledger.jsonl")

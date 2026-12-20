@@ -23,7 +23,9 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::json;
 use tokio::net::TcpListener;
 
+use crate::classify::Request as Classified;
 use crate::headers::{self, Answered, Credential};
+use crate::ledger::{self, Row, Usage};
 use crate::sse::Tap;
 
 pub const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
@@ -38,6 +40,8 @@ pub struct Router {
     /// Where `session` and `anthropic` targets go: the API, or a test's fake.
     pub anthropic_base: String,
     pub upstream_timeout: Duration,
+    /// zclaude's home, for the ledger; `None` keeps no ledger (tests that do not look at it).
+    pub home: Option<std::path::PathBuf>,
     client: reqwest::Client,
     started: Instant,
     port: AtomicU64,
@@ -58,6 +62,7 @@ impl Router {
             body_cap: DEFAULT_BODY_CAP,
             anthropic_base: anthropic_base.trim_end_matches('/').to_owned(),
             upstream_timeout: Duration::from_secs(600),
+            home: None,
             client,
             started: Instant::now(),
             port: AtomicU64::new(0),
@@ -214,6 +219,8 @@ fn admitted(router: &Router, headers: &http::HeaderMap) -> bool {
 }
 
 async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
+    let started_at = now_ms();
+    let clock = Instant::now();
     let (parts, body) = request.into_parts();
     let Ok(collected) = Limited::new(body, router.body_cap).collect().await else {
         let message = format!("the request body is larger than {} bytes", router.body_cap);
@@ -224,8 +231,15 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
         );
     };
     let body = collected.to_bytes();
-    let betas = headers::betas(&parts.headers);
-    let outgoing = headers::upstream(&parts.headers, Credential::Session, &betas, body.len());
+    // A body that is not JSON is forwarded as it came and classified as nothing.
+    let parsed: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
+    let request = Classified::read(parsed.as_ref(), &parts.headers);
+    let outgoing = headers::upstream(
+        &parts.headers,
+        Credential::Session,
+        &request.betas,
+        body.len(),
+    );
     // The query string goes on too (Node drops it, port spec 9.1; Claude Code sends `?beta=true`).
     let path_and_query = parts.uri.path_and_query().map_or("/", |pq| pq.as_str());
     let url = format!("{}{path_and_query}", router.anthropic_base);
@@ -241,26 +255,105 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
         Ok(upstream) => upstream,
         Err(error) => {
             tracing::warn!(%error, "upstream unreachable");
-            let message = format!("every target for unknown refused this request ({error})");
+            let why = format!("own login: {error}");
+            let message = format!(
+                "every target for {} refused this request ({why})",
+                request.klass
+            );
+            let row = Row {
+                at: started_at,
+                klass: request.klass.into(),
+                status: 503,
+                ms: elapsed_ms(clock),
+                error: Some(why),
+                attempts: 1,
+                ..Row::default()
+            };
+            router.record(&row);
             return fail(StatusCode::SERVICE_UNAVAILABLE, "api_error", &message);
         }
     };
+    let status = upstream.status();
     let answered = Answered {
         target: "session/own login".into(),
-        klass: "unknown",
-        model: "",
+        klass: request.klass,
+        model: &request.normalized,
         attempt: 1,
     };
     let mut response = Response::new(Empty.boxed_unsync());
-    *response.status_mut() = upstream.status();
+    *response.status_mut() = status;
     *response.headers_mut() = headers::downstream(upstream.headers(), &answered);
+    // The ledger row as far as it is known before the body: a session turn on its own login.
+    let row = Row {
+        at: started_at,
+        klass: request.klass.into(),
+        target: Some("session".into()),
+        via: Some("own login".into()),
+        kind: Some("session".into()),
+        session: request.session_profile.clone(),
+        account: request.session_profile.clone(),
+        attempts: 1,
+        status: status.as_u16(),
+        command_check: request.command_check,
+        ..Row::default()
+    };
+    let json = upstream
+        .headers()
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("json"));
+    if json {
+        return commit_whole(router, upstream, row, clock, &request.normalized, response).await;
+    }
     let tapped = Tapped {
         inner: Box::pin(upstream.bytes_stream()),
         tap: Some(Tap::new()),
+        ledger: router
+            .home
+            .clone()
+            .map(|home| (home, row, clock, request.normalized.clone())),
     };
     *response.body_mut() =
         BodyExt::boxed_unsync(StreamBody::new(tapped.map(|chunk| chunk.map(Frame::data))));
     response
+}
+
+/// A JSON reply is small and whole (Node's `commitWhole`): read it, record it, send it.
+async fn commit_whole(
+    router: &Router,
+    upstream: reqwest::Response,
+    mut row: Row,
+    clock: Instant,
+    normalized: &str,
+    mut response: Response<Body>,
+) -> Response<Body> {
+    let text = upstream.bytes().await.unwrap_or_default();
+    let read = crate::sse::whole_usage(&text);
+    row.ms = elapsed_ms(clock);
+    row.model = read
+        .as_ref()
+        .and_then(|r| r.model.clone())
+        .or_else(|| Some(normalized.to_owned()));
+    row.usage = read.as_ref().map(|r| r.usage.clone());
+    row.dropped = read.as_ref().map_or(0, |r| r.dropped);
+    if row.status >= 400 {
+        row.error = ledger::error_summary(&String::from_utf8_lossy(&text));
+    }
+    router.record(&row);
+    *response.body_mut() = full(text);
+    response
+}
+
+fn elapsed_ms(clock: Instant) -> u64 {
+    u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+impl Router {
+    fn record(&self, row: &Row) {
+        if let Some(home) = &self.home {
+            ledger::append(home, row);
+        }
+    }
 }
 
 /// An empty body, before the stream replaces it.
@@ -282,6 +375,8 @@ impl hyper::body::Body for Empty {
 struct Tapped {
     inner: Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>>,
     tap: Option<Tap>,
+    /// Where the row goes, the row so far, the request's clock and its normalised model.
+    ledger: Option<(std::path::PathBuf, Row, Instant, String)>,
 }
 
 impl Stream for Tapped {
@@ -305,11 +400,32 @@ impl Stream for Tapped {
 }
 
 impl Tapped {
+    /// The stream ended or the client went away: the row with what the tap saw (Node's commit `finally`).
     fn finish(&mut self) {
-        if let Some(tap) = self.tap.take() {
-            let seen = tap.finish();
-            tracing::debug!(model = ?seen.model, usage = ?seen.usage, safeguards = seen.safeguard_results, "stream done");
+        let Some(tap) = self.tap.take() else { return };
+        let seen = tap.finish();
+        let Some((home, mut row, clock, normalized)) = self.ledger.take() else {
+            return;
+        };
+        row.ms = elapsed_ms(clock);
+        row.model = seen.model.clone().or(Some(normalized));
+        // A stream that answered and never said what it cost is unknown, never zero.
+        if seen.usage_seen || row.status >= 300 {
+            row.usage = Some(Usage {
+                input: seen.usage.input_tokens,
+                output: seen.usage.output_tokens,
+                cache_read: seen.usage.cache_read_input_tokens,
+                cache_creation: seen.usage.cache_creation_input_tokens,
+            });
+        } else {
+            tracing::warn!("a stream carried no usage event");
         }
+        row.dropped = seen.dropped_thinking;
+        // Node's errorDetail: the error event's message, else its type.
+        row.error = seen
+            .error
+            .map(|(kind, message)| if message.is_empty() { kind } else { message });
+        ledger::append(&home, &row);
     }
 }
 

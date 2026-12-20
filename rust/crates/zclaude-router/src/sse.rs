@@ -190,6 +190,35 @@ impl Tap {
     }
 }
 
+/// What a whole (not streamed) reply said: Node's `readWholeUsage`. `None` when
+/// it is not JSON; usage fields absent from a JSON reply read as zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Whole {
+    pub model: Option<String>,
+    pub usage: crate::ledger::Usage,
+    pub dropped: u64,
+}
+
+#[must_use]
+pub fn whole_usage(text: &[u8]) -> Option<Whole> {
+    let body: Value = serde_json::from_slice(text).ok()?;
+    let count = |field: &str| {
+        body.pointer(&format!("/usage/{field}"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    };
+    Some(Whole {
+        model: body.get("model").and_then(Value::as_str).map(str::to_owned),
+        usage: crate::ledger::Usage {
+            input: count("input_tokens"),
+            output: count("output_tokens"),
+            cache_read: count("cache_read_input_tokens"),
+            cache_creation: count("cache_creation_input_tokens"),
+        },
+        dropped: dropped_thinking(&body),
+    })
+}
+
 /// How many thinking blocks a message says the API dropped from the request
 /// (the `drop_block` binding): entries of `input_transformations` whose type
 /// starts with `thinking_dropped`, as Node's sse.js counts them. Shared by the

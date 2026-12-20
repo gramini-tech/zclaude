@@ -62,11 +62,23 @@ async fn fake_anthropic() -> (String, Arc<Mutex<Option<Seen>>>) {
                             .unwrap()
                             .to_bytes()
                             .to_vec();
+                        let slow = target.starts_with("/v1/slow");
                         *record.lock().unwrap() = Some(Seen {
                             target,
                             headers,
                             body,
                         });
+                        if slow {
+                            let error = r#"{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}"#;
+                            let response = Response::builder()
+                                .status(429)
+                                .header("content-type", "application/json")
+                                .body(http_body_util::Either::Right(http_body_util::Full::new(
+                                    Bytes::from_static(error.as_bytes()),
+                                )))
+                                .unwrap();
+                            return Ok::<_, Infallible>(response);
+                        }
                         let chunks = futures_util::stream::unfold(0usize, |i| async move {
                             let chunk = STREAM.get(i)?;
                             tokio::time::sleep(Duration::from_millis(15)).await;
@@ -80,7 +92,7 @@ async fn fake_anthropic() -> (String, Arc<Mutex<Option<Seen>>>) {
                         let response = Response::builder()
                             .header("content-type", "text/event-stream")
                             .header("anthropic-ratelimit-unified-5h-utilization", "0.42")
-                            .body(StreamBody::new(chunks))
+                            .body(http_body_util::Either::Left(StreamBody::new(chunks)))
                             .unwrap();
                         Ok::<_, Infallible>(response)
                     }
@@ -95,7 +107,16 @@ async fn fake_anthropic() -> (String, Arc<Mutex<Option<Seen>>>) {
 }
 
 async fn router_at(base: &str, body_cap: Option<usize>) -> String {
+    router_with_home(base, body_cap, None).await
+}
+
+async fn router_with_home(
+    base: &str,
+    body_cap: Option<usize>,
+    home: Option<std::path::PathBuf>,
+) -> String {
     let mut router = Router::new("zcr_test-token-0123456789abcdef".into(), base);
+    router.home = home;
     if let Some(cap) = body_cap {
         router.body_cap = cap;
     }
@@ -214,5 +235,60 @@ async fn refuses_a_foreign_host_and_an_oversized_body_with_nodes_envelope() {
             .await
             .unwrap()
             .contains("the request body is larger than 1024 bytes")
+    );
+}
+
+#[tokio::test]
+async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
+    let (base, _seen) = fake_anthropic().await;
+    let home = tempfile::tempdir().unwrap();
+    let router = router_with_home(&base, None, Some(home.path().to_owned())).await;
+    let client = reqwest::Client::new();
+    let turn = r#"{"model":"claude-opus-5[1m]","stream":true,"messages":[{"role":"user","content":"ping"}]}"#;
+    let streamed = client
+        .post(format!("{router}/v1/messages"))
+        .header("x-zclaude-profile", " gramini ")
+        .body(turn)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(streamed.headers()["x-zclaude-class"], "opus");
+    assert_eq!(streamed.headers()["x-zclaude-model"], "claude-opus-5");
+    streamed.bytes().await.unwrap();
+    let refused = client
+        .post(format!("{router}/v1/slow"))
+        .body("not json")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), 429);
+    assert!(
+        refused.text().await.unwrap().contains("slow down"),
+        "the upstream's error body, unchanged"
+    );
+    // The stream's row is written when its body ends; give the server a moment.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let rows = zclaude_router::ledger::read_recent(home.path(), 10);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let (error, turn) = (&rows[0], &rows[1]);
+    assert_eq!(turn["klass"], "opus");
+    assert_eq!(turn["model"], "claude-opus-5", "the stream's own model id");
+    assert_eq!(turn["session"], "gramini");
+    assert_eq!(turn["account"], "gramini");
+    assert_eq!(turn["via"], "own login");
+    assert_eq!(
+        turn["usage"],
+        serde_json::json!({"input": 3, "output": 2, "cacheRead": 0, "cacheCreation": 0})
+    );
+    assert_eq!(turn["status"], 200);
+    assert_eq!(error["status"], 429);
+    assert_eq!(
+        error["klass"], "unknown",
+        "a body that is not JSON classifies as nothing"
+    );
+    assert_eq!(error["error"], "rate_limit_error: slow down");
+    assert_eq!(
+        error["usage"],
+        serde_json::json!({"input": 0, "output": 0, "cacheRead": 0, "cacheCreation": 0})
     );
 }

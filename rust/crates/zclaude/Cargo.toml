@@ -7,3 +7,11 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "signal", "net"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+zclaude-core = { version = "0.1.0", path = "../zclaude-core" }
+zclaude-router = { version = "0.1.0", path = "../zclaude-router" }
