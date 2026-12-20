@@ -1,6 +1,7 @@
 //! zclaude's model of the machine: paths, profiles, the route table, usage and logins,
 //! read and written exactly as the Node version does while both run.
 
+pub mod active;
 pub mod api;
 pub mod cli;
 pub mod credentials;
@@ -9,6 +10,7 @@ pub mod js;
 pub mod kill_switch;
 pub mod launch;
 pub mod lock;
+pub mod logger;
 pub mod paths;
 pub mod registry;
 pub mod route_table;

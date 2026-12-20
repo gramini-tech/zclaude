@@ -23,3 +23,4 @@ zclaude-launch = { version = "0.1.0", path = "../zclaude-launch" }
 zclaude-ops = { version = "0.1.0", path = "../zclaude-ops" }
 zclaude-service = { version = "0.1.0", path = "../zclaude-service" }
 zclaude-sync = { version = "0.1.0", path = "../zclaude-sync" }
+zclaude-self = { version = "0.1.0", path = "../zclaude-self" }

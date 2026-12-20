@@ -1,4 +1,4 @@
-//! What zclaude puts on the machine and zclaude itself: the OS services (launchd, systemd), login renewal, the setup group and the self group (Node's os-service, daemon, router/service, renew/, renew-commands, vscode-commands, self-commands, update, logger).
+//! The daemon and what else zclaude runs on the machine: the OS services (launchd, systemd) for the router, sync, renewal and keys, the `router` command group, and login renewal (Node's os-service, daemon, router/service, router-commands, renew/, renew-commands).
 
 use zclaude_core::api::{Call, Ctx, Reply};
 use zclaude_core::cli::{CliError, Outcome, Parsed};

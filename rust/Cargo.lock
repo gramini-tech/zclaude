@@ -2170,6 +2170,7 @@ dependencies = [
  "zclaude-launch",
  "zclaude-ops",
  "zclaude-router",
+ "zclaude-self",
  "zclaude-service",
  "zclaude-sync",
 ]
@@ -2254,6 +2255,16 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "zclaude-core",
+]
+
+[[package]]
+name = "zclaude-self"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tracing",
  "zclaude-core",
 ]
 

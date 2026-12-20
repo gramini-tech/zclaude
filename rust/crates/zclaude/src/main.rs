@@ -126,12 +126,14 @@ fn run_command(parsed: &Parsed) -> Outcome {
     match parsed.command.as_str() {
         "launch" | "exec" => zclaude_launch::command(parsed, &env),
         "account" => zclaude_accounts::command(parsed, &env),
-        "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" | "router" => {
+        "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" => {
             zclaude_ops::command(parsed, &env)
         }
         "sync" => zclaude_sync::command(parsed, &env),
         "setup" if parsed.arg(0) == Some("shims") => zclaude_launch::command(parsed, &env),
-        "setup" | "self" | "help" | "version" => zclaude_service::command(parsed, &env),
+        "setup" if parsed.arg(0) == Some("editor") => zclaude_self::command(parsed, &env),
+        "router" | "setup" => zclaude_service::command(parsed, &env),
+        "self" | "help" | "version" => zclaude_self::command(parsed, &env),
         "open" => open_app(parsed.flag("print"), parsed.flag("lan"))
             .map(|()| cli::exit::OK)
             .map_err(|e| CliError::internal(format!("{e:#}"))),
@@ -165,6 +167,7 @@ impl zclaude_router::control::App for Daemon {
             .or_else(|| zclaude_accounts::api(&ctx, call))
             .or_else(|| zclaude_launch::api(&ctx, call))
             .or_else(|| zclaude_service::api(&ctx, call))
+            .or_else(|| zclaude_self::api(&ctx, call))
             .or_else(|| zclaude_sync::api(&ctx, call))
     }
 }
