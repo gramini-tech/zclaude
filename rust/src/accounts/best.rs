@@ -204,6 +204,9 @@ fn account_of(
             weight,
             signed_out: read.blob.is_none() || SIGNED_OUT.contains(&state.as_str()),
             refresh_expired,
+            refresh_expires_at_ms: oauth
+                .and_then(|o| o.get("refreshTokenExpiresAt"))
+                .and_then(Value::as_f64),
             quarantined,
             drifted,
             windows: ranked_windows(reads.usage, &key, entry),

@@ -30,6 +30,8 @@ pub struct AccountState {
     pub weight: f64,
     pub signed_out: bool,
     pub refresh_expired: bool,
+    /// When the login's refresh token stops working: a moment the ranking changes at.
+    pub refresh_expires_at_ms: Option<f64>,
     pub quarantined: bool,
     pub drifted: bool,
     /// fiveHour, weekly, then the scoped ones (a model's own window) by name.
@@ -445,6 +447,7 @@ impl Machine {
                     .as_ref()
                     .and_then(|l| l.refresh_expires_at_ms)
                     .is_some_and(|at| at <= now),
+                refresh_expires_at_ms: login.as_ref().and_then(|l| l.refresh_expires_at_ms),
                 quarantined: renew.is_quarantined(
                     &profile.name,
                     login

@@ -204,3 +204,139 @@ fn reset_aware_order_stalls_less_than_most_room_first_when_five_hour_windows_bin
         "reset-aware {ours} must not stall more than Node's {node}"
     );
 }
+
+#[test]
+fn a_weekly_budget_its_five_hour_windows_can_only_just_deliver_starts_first() {
+    // 80% of a Pro week left is about six five-hour windows: with 30 hours to the
+    // reset it must start now; with 120 hours it can wait 90.
+    let tight = account(
+        "tight",
+        1.0,
+        vec![
+            window("fiveHour", 0.0, None),
+            window("weekly", 20.0, Some(30.0)),
+        ],
+    );
+    let relaxed = account(
+        "relaxed",
+        1.0,
+        vec![
+            window("fiveHour", 0.0, None),
+            window("weekly", 20.0, Some(120.0)),
+        ],
+    );
+    assert_eq!(rank(&[relaxed, tight], "opus", NOW), ["tight", "relaxed"]);
+}
+
+#[test]
+fn a_plan_without_a_five_hour_limit_is_base_load_while_pro_windows_lapse() {
+    // An Ultra-class account (no five-hour window, big plan) can spend its week at any
+    // pace; a Pro account must start now to spend its week through five-hour windows.
+    let ultra = account("ultra", 20.0, vec![window("weekly", 30.0, Some(100.0))]);
+    let pro = account(
+        "pro",
+        1.0,
+        vec![
+            window("fiveHour", 0.0, None),
+            window("weekly", 20.0, Some(30.0)),
+        ],
+    );
+    assert_eq!(rank(&[ultra, pro], "opus", NOW), ["pro", "ultra"]);
+}
+
+#[test]
+fn the_next_event_is_the_earliest_reset_or_refresh_expiry() {
+    let mut accounts = vec![
+        account(
+            "a",
+            5.0,
+            vec![
+                window("fiveHour", 50.0, Some(3.0)),
+                window("weekly", 10.0, Some(150.0)),
+            ],
+        ),
+        account(
+            "b",
+            5.0,
+            vec![
+                window("fiveHour", 10.0, Some(-1.0)),
+                window("weekly", 10.0, Some(40.0)),
+            ],
+        ),
+    ];
+    assert_eq!(
+        next_event_ms(&accounts, NOW),
+        Some(NOW + 3.0 * HOUR),
+        "a past reset is not next"
+    );
+    accounts[1].refresh_expires_at_ms = Some(NOW + HOUR);
+    assert_eq!(next_event_ms(&accounts, NOW), Some(NOW + HOUR));
+    assert!(next_event_ms(&[], NOW).is_none());
+}
+
+/// Weekly capacity lost at reset across the Pro accounts over a week (percent of a
+/// Pro weekly budget), for the order `ranker` gives.
+fn lapsed_pro_weekly(ranker: fn(&[AccountState], &str, f64) -> Vec<String>) -> f64 {
+    let mut accounts = vec![
+        account("ultra", 20.0, vec![window("weekly", 0.0, None)]),
+        account(
+            "pro1",
+            1.0,
+            vec![
+                window("fiveHour", 0.0, None),
+                window("weekly", 0.0, Some(48.0)),
+            ],
+        ),
+        account(
+            "pro2",
+            1.0,
+            vec![
+                window("fiveHour", 0.0, None),
+                window("weekly", 0.0, Some(96.0)),
+            ],
+        ),
+    ];
+    let mut lapsed = 0.0;
+    for minute in 0..7 * 24 * 60 {
+        let now = NOW + f64::from(minute) * 60_000.0;
+        for account in &mut accounts {
+            for w in &mut account.windows {
+                if w.resets_at_ms.is_some_and(|at| at <= now) {
+                    if account.name.starts_with("pro") && w.name == "weekly" {
+                        lapsed += (CEILING - w.pct).max(0.0);
+                    }
+                    w.pct = 0.0;
+                    w.resets_at_ms = None;
+                }
+            }
+        }
+        if minute % (24 * 60) >= 12 * 60 {
+            continue;
+        }
+        let Some(first) = ranker(&accounts, "opus", now).into_iter().next() else {
+            continue;
+        };
+        let account = accounts.iter_mut().find(|a| a.name == first).unwrap();
+        let cost = 1.0 / account.weight;
+        for (name, spent, hours) in [("fiveHour", cost, 5.0), ("weekly", cost / 8.0, 168.0)] {
+            if let Some(w) = account.windows.iter_mut().find(|w| w.name == name) {
+                w.pct += spent;
+                w.resets_at_ms.get_or_insert(now + hours * HOUR);
+            }
+        }
+    }
+    lapsed
+}
+
+#[test]
+fn pro_weekly_budgets_are_spent_beside_a_plan_without_five_hour_limits() {
+    let node = lapsed_pro_weekly(node_rank);
+    let ours = lapsed_pro_weekly(rank);
+    eprintln!(
+        "Ultra plus two Pro, a week: Pro weekly lapsed at reset, Node's order {node:.0}%, reset-aware {ours:.0}%"
+    );
+    assert!(
+        ours < node,
+        "reset-aware {ours} must lapse less than Node's {node}"
+    );
+}
