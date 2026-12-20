@@ -5,7 +5,13 @@ import { after, before, describe, it } from "node:test";
 
 import { bumpPatch } from "../scripts/bump-version.js";
 import { readState } from "../src/store.js";
-import { checkForUpdate, compareVersions, detectInstallKind, fetchLatestVersion } from "../src/update.js";
+import {
+  checkForUpdate,
+  compareVersions,
+  detectInstallKind,
+  fetchLatestVersion,
+  programOutput,
+} from "../src/update.js";
 import { isolatedEnv, jsonResponse, mockFetch, tempHome } from "./helpers.js";
 
 describe("versions", () => {
@@ -160,5 +166,40 @@ describe("looking up the newest version", () => {
       }),
       null,
     );
+  });
+});
+
+describe("starting npm and an installed zclaude", () => {
+  /** An execFile that records what it was asked to start and answers with `out`. */
+  const recorder = (out) => {
+    const seen = [];
+    const impl = (command, args, options, done) => {
+      seen.push({ command, args, options });
+      done(null, out);
+    };
+    return { seen, impl };
+  };
+
+  it("goes through cmd.exe for a Windows batch file, which Node refuses to spawn bare (spawn EINVAL)", async () => {
+    const { seen, impl } = recorder("C:\\Users\\v\\AppData\\Roaming\\npm\n");
+    const out = await programOutput("npm.cmd", ["prefix", "-g"], {}, { execFileImpl: impl, platform: "win32" });
+    assert.equal(out, "C:\\Users\\v\\AppData\\Roaming\\npm");
+    const [{ command, args, options }] = seen;
+    assert.match(command, /cmd(\.exe)?$/iu);
+    assert.deepEqual(args.slice(0, 3), ["/d", "/s", "/c"]);
+    assert.equal(args[3], '"npm.cmd ^"prefix^" ^"-g^""', "each argument quoted, then caret-escaped for cmd.exe");
+    assert.equal(options.windowsVerbatimArguments, true);
+    assert.equal(options.shell, undefined, "never a bare shell, which joins arguments unquoted");
+  });
+
+  it("starts anything else directly, and answers null when it fails", async () => {
+    const { seen, impl } = recorder("/usr/local\n");
+    assert.equal(
+      await programOutput("npm", ["prefix", "-g"], {}, { execFileImpl: impl, platform: "darwin" }),
+      "/usr/local",
+    );
+    assert.equal(seen[0].command, "npm");
+    const failing = (command, args, options, done) => done(new Error("ENOENT"), "");
+    assert.equal(await programOutput("npm", ["-v"], {}, { execFileImpl: failing, platform: "linux" }), null);
   });
 });

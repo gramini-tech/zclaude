@@ -2,7 +2,7 @@
 // commit, so "newer than mine" is a plain semver comparison against the
 // package.json on GitHub (or the npm registry once published).
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { readFile, readlink, rm } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -12,6 +12,7 @@ import { flag, VERSION, zclaudeHome } from "./config.js";
 import { request } from "./http.js";
 import { log } from "./logger.js";
 import { readState, writeState, writeTextAtomic } from "./store.js";
+import { spawnable } from "./win-spawn.js";
 
 const REPO = "gramini-tech/zclaude";
 // npm installs from a tarball URL rather than the git spec: a git install
@@ -123,44 +124,73 @@ export function detectInstallKind({ scriptPath = process.argv[1], env = process.
   return viaNpm ? "npm" : "checkout";
 }
 
-function runShell(command, args, env) {
+/** npm's command: a batch file on Windows, which only spawnable can start (win-spawn.js). */
+export const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
+
+/**
+ * Run a program with the terminal attached and resolve its exit code. Every
+ * zclaude spawn of npm or of an installed zclaude goes through here or
+ * programOutput: on Windows both are batch files, which Node refuses to start
+ * without a shell (`spawn EINVAL`, which broke `self update` there), and a bare
+ * `shell: true` joins the arguments unquoted.
+ * @param {string} bin
+ * @param {readonly string[]} args
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {Promise<number>}
+ */
+export function runProgram(bin, args, env) {
+  const how = spawnable(bin, args);
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: "inherit", env });
+    const child = spawn(how.command, how.args, {
+      stdio: "inherit",
+      env,
+      windowsVerbatimArguments: how.windowsVerbatimArguments,
+    });
     child.on("error", reject);
     child.on("exit", (code) => resolve(code ?? 1));
   });
 }
 
-/** Where npm puts global commands, or null when npm cannot be asked. */
-export function npmBinDir(execFileImpl, env = process.env) {
+/**
+ * A program's trimmed standard output, or null when it fails or cannot start.
+ * @param {string} bin
+ * @param {readonly string[]} args
+ * @param {NodeJS.ProcessEnv} env
+ * @param {{timeout?: number, execFileImpl?: Function, platform?: NodeJS.Platform}} [options]
+ * @returns {Promise<string | null>}
+ */
+export function programOutput(bin, args, env, { timeout = 15_000, execFileImpl = execFile, platform } = {}) {
+  const how = spawnable(bin, args, platform ? { platform } : {});
   return new Promise((resolve) => {
-    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
     execFileImpl(
-      npm,
-      ["prefix", "-g"],
-      { env, timeout: 15_000, shell: process.platform === "win32" },
-      (error, stdout) => {
-        if (error) {
-          resolve(null);
-          return;
-        }
-        const prefix = String(stdout).trim();
-        resolve(prefix ? join(prefix, process.platform === "win32" ? "" : "bin") : null);
-      },
+      how.command,
+      how.args,
+      { env, timeout, windowsHide: true, windowsVerbatimArguments: how.windowsVerbatimArguments },
+      (error, stdout) => resolve(error ? null : String(stdout).trim()),
     );
   });
+}
+
+/** Where npm puts global commands, or null when npm cannot be asked. */
+/**
+ * @param {Function} [execFileImpl]
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export async function npmBinDir(execFileImpl = execFile, env = process.env) {
+  const prefix = await programOutput(NPM, ["prefix", "-g"], env, { execFileImpl });
+  return prefix ? join(prefix, process.platform === "win32" ? "" : "bin") : null;
 }
 
 /** Re-run the install path that matches this installation. */
 export function selfUpdate({ env = process.env, kind = detectInstallKind({ env }), npmSpec = GITHUB_SPEC } = {}) {
   log.info("cli", "self-update", { kind, npmSpec });
   if (kind === "installer") {
-    return runShell("bash", ["-c", `curl -fsSL "${INSTALLER_URL}" | bash`], { ...env, ZCLAUDE_INSTALL_NO_CLAUDE: "1" });
+    return runProgram("bash", ["-c", `curl -fsSL "${INSTALLER_URL}" | bash`], {
+      ...env,
+      ZCLAUDE_INSTALL_NO_CLAUDE: "1",
+    });
   }
-  if (kind === "npm") {
-    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-    return runShell(npm, ["install", "-g", npmSpec], env);
-  }
+  if (kind === "npm") return runProgram(NPM, ["install", "-g", npmSpec], env);
   return null;
 }
 
@@ -204,9 +234,6 @@ export async function selfUninstall({ env = process.env, kind = detectInstallKin
     await removeInstallerFiles({ env });
     return 0;
   }
-  if (kind === "npm") {
-    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-    return runShell(npm, ["uninstall", "-g", "zclaude"], env);
-  }
+  if (kind === "npm") return runProgram(NPM, ["uninstall", "-g", "zclaude"], env);
   return null;
 }

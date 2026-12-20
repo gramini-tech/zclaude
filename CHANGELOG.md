@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.13
+
+- Windows: `zclaude self update` failed with `spawn EINVAL`, since npm is a batch file (`npm.cmd`) and
+  Node refuses to start one without a shell. Every start of npm or of an installed zclaude now goes
+  through `runProgram`/`programOutput` in update.js, which use win-spawn.js's command line for cmd.exe;
+  the three other copies (`runShell`, `runNpm`, `npmOutput`, some with a bare `shell: true` that joined
+  arguments unquoted) are deleted.
+
 ## 0.5.12
 
 - `sync on` installs the watch service even when its first round fails, and `sync now` puts back a

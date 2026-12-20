@@ -1,7 +1,7 @@
 // `zclaude self install`, `self update` and `self uninstall`: zclaude managing
 // its own installation, whichever way it was installed.
 
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 
@@ -22,7 +22,10 @@ import {
   fetchLatestVersion,
   GITHUB_SPEC,
   INSTALLER_URL,
+  NPM,
   npmBinDir,
+  programOutput,
+  runProgram,
   selfUninstall,
   selfUpdate,
 } from "./update.js";
@@ -32,29 +35,6 @@ import {
   packagedVersion,
   uninstallEverywhere as uninstallExtension,
 } from "./vscode/index.js";
-
-function runNpm(args, env) {
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  return new Promise((resolve, reject) => {
-    const child = spawn(npm, args, { stdio: "inherit", env, shell: process.platform === "win32" });
-    child.on("error", reject);
-    child.on("exit", (code) => resolve(code ?? 1));
-  });
-}
-
-function npmOutput(args, env) {
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  return new Promise((resolve) => {
-    execFile(
-      npm,
-      args,
-      { env, timeout: 15_000, windowsHide: true, shell: process.platform === "win32" },
-      (error, stdout) => {
-        resolve(error ? null : String(stdout).trim());
-      },
-    );
-  });
-}
 
 /**
  * Install zclaude globally with npm, so `npx github:gramini-tech/zclaude self install`
@@ -67,7 +47,7 @@ export async function cmdSelfInstall({ env }) {
   log.info("cli", "self-install", { spec });
   let code;
   try {
-    code = await runNpm(["install", "-g", spec], env);
+    code = await runProgram(NPM, ["install", "-g", spec], env);
   } catch (error) {
     throw usageError(
       `Could not run npm (${error.message}).`,
@@ -157,7 +137,7 @@ export async function cmdSelfUninstall({ options, env }) {
 }
 
 async function npmSpec(env) {
-  const published = await npmOutput(["view", "zclaude", "version"], env);
+  const published = await programOutput(NPM, ["view", "zclaude", "version"], env);
   return published && /^\d+\.\d+\.\d+/u.test(published) ? "zclaude@latest" : GITHUB_SPEC;
 }
 
@@ -184,11 +164,7 @@ async function verifyGlobalInstall(env) {
   const binDir = await npmBinDir(execFile, env);
   if (!binDir) return { ok: true, note: "Run `zclaude` from any directory." };
   const command = join(binDir, process.platform === "win32" ? "zclaude.cmd" : "zclaude");
-  const version = await new Promise((resolve) => {
-    execFile(command, ["--version"], { env, timeout: 20_000, windowsHide: true }, (error, stdout) => {
-      resolve(error ? null : String(stdout).trim().split("\n", 1)[0]);
-    });
-  });
+  const version = (await programOutput(command, ["--version"], env, { timeout: 20_000 }))?.split("\n", 1)[0] ?? null;
   if (!version) {
     return {
       ok: false,
@@ -237,14 +213,9 @@ async function refreshFromNpm(env) {
   const binDir = await npmBinDir(execFile, env);
   if (!binDir) return;
   const zclaude = join(binDir, process.platform === "win32" ? "zclaude.cmd" : "zclaude");
-  await new Promise((resolve) => {
-    const child = spawn(zclaude, ["self", "services"], { stdio: "inherit", env, shell: process.platform === "win32" });
-    child.on("error", (error) => {
-      warn(`Services not refreshed (${error.message}). Run \`zclaude self services\`.`);
-      resolve();
-    });
-    child.on("exit", resolve);
-  });
+  await runProgram(zclaude, ["self", "services"], env).catch((error) =>
+    warn(`Services not refreshed (${error.message}). Run \`zclaude self services\`.`),
+  );
 }
 
 /** Update in place, using whichever install path put zclaude here. */
