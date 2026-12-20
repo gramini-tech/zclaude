@@ -148,10 +148,6 @@ fn apple_script_string(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
-}
-
 /// `AppleScript` source lines for the callback app.
 #[must_use]
 pub fn callback_apple_script(
@@ -169,7 +165,7 @@ pub fn callback_apple_script(
         restore_target(previous_handler).clone(),
     ]
     .iter()
-    .map(|part| shell_quote(part))
+    .map(|part| crate::model::proc::sh_quote(part))
     .collect::<Vec<_>>()
     .join(" ");
     vec![

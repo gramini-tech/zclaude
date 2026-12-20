@@ -26,10 +26,6 @@ const TERMINAL_SHIM: &str = "claude";
 const WRAPPER_SHIM: &str = "claude-vscode-wrapper";
 const HEADER: &str = "# Written by zclaude. Starts claude on the account `zclaude use` chose; `zclaude setup shims --remove` removes it.";
 
-fn quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 /// What a shim is written from.
 pub struct ShimSpec<'a> {
     /// The zclaude binary the shim hands over to.
@@ -43,13 +39,13 @@ pub struct ShimSpec<'a> {
 /// claude first, that claude starts as the editor asked.
 #[must_use]
 pub fn wrapper_script(spec: &ShimSpec<'_>) -> String {
-    let program = quote(&spec.program.to_string_lossy());
+    let program = crate::model::proc::sh_quote(&spec.program.to_string_lossy());
     [
         "#!/bin/sh".to_owned(),
         HEADER.to_owned(),
         format!(
             "if [ -e {} ] && [ -x \"$1\" ]; then exec \"$@\"; fi",
-            quote(&spec.off.to_string_lossy())
+            crate::model::proc::sh_quote(&spec.off.to_string_lossy())
         ),
         format!("exec {program} exec --wrapper -- \"$@\""),
         String::new(),
@@ -64,14 +60,14 @@ pub fn wrapper_script(spec: &ShimSpec<'_>) -> String {
 /// leaves out (Z.ai).
 #[must_use]
 pub fn terminal_script(spec: &ShimSpec<'_>) -> String {
-    let off = quote(&spec.off.to_string_lossy());
+    let off = crate::model::proc::sh_quote(&spec.off.to_string_lossy());
     let version = TABLE_VERSION;
     let lines = [
         "#!/bin/sh".to_owned(),
         HEADER.to_owned(),
-        format!("table={}", quote(&spec.table.to_string_lossy())),
+        format!("table={}", crate::model::proc::sh_quote(&spec.table.to_string_lossy())),
         "slow() {".to_owned(),
-        format!("  exec {} exec -- \"$@\"", quote(&spec.program.to_string_lossy())),
+        format!("  exec {} exec -- \"$@\"", crate::model::proc::sh_quote(&spec.program.to_string_lossy())),
         "}".to_owned(),
         // The kill switch: the next claude on PATH that is not this shim,
         // untouched and without zclaude, so it holds when zclaude is broken.

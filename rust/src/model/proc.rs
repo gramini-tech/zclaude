@@ -79,6 +79,14 @@ pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::
     })
 }
 
+/// A string as one POSIX shell word: single-quoted, a quote inside written `'\''`. The one
+/// shell quoting in the crate (the shims, the launch table, service command lines, scripts
+/// run through `osascript`).
+#[must_use]
+pub fn sh_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
@@ -129,5 +137,25 @@ mod tests {
         .unwrap();
         assert!(big.ok && !big.timed_out);
         assert_eq!(big.stdout.len(), 200_000);
+    }
+
+    #[test]
+    fn a_quoted_word_reaches_sh_unchanged() {
+        for word in [
+            "plain",
+            "",
+            "it's",
+            "a b",
+            "$HOME `x` \\ \"q\"",
+            "'''",
+            "new\nline",
+        ] {
+            let out = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!("printf %s {}", sh_quote(word)))
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), word, "{word:?}");
+        }
     }
 }

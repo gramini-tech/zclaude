@@ -49,10 +49,6 @@ pub struct Table {
     pub extra: Pairs,
 }
 
-fn sh(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 /// A name the shell takes as a variable and nothing else; a line that is not one is left out.
 fn is_variable(name: &str) -> bool {
     let mut chars = name.chars();
@@ -68,15 +64,19 @@ fn is_variable(name: &str) -> bool {
 pub fn shell_table(table: &Table) -> String {
     let mut pins: Vec<&(String, String)> = table.pins.iter().collect();
     pins.sort_by_key(|(dir, _)| std::cmp::Reverse(dir.encode_utf16().count()));
-    let pin_cases = pins
-        .iter()
-        .map(|(dir, account)| format!("    {}*) pin={} ;;", sh(&format!("{dir}/")), sh(account)));
+    let pin_cases = pins.iter().map(|(dir, account)| {
+        format!(
+            "    {}*) pin={} ;;",
+            crate::model::proc::sh_quote(&format!("{dir}/")),
+            crate::model::proc::sh_quote(account)
+        )
+    });
     let profile_cases = table.profiles.iter().map(|p| {
         format!(
             "    {}) dir={}; settings={} ;;",
-            sh(&p.name),
-            sh(&p.dir),
-            sh(p.settings.as_deref().unwrap_or_default())
+            crate::model::proc::sh_quote(&p.name),
+            crate::model::proc::sh_quote(&p.dir),
+            crate::model::proc::sh_quote(p.settings.as_deref().unwrap_or_default())
         )
     });
     let router = table.router.as_ref();
@@ -87,22 +87,22 @@ pub fn shell_table(table: &Table) -> String {
     let mut lines = vec![
         "# Written by zclaude: the account a `claude` started here runs on. Generated, never edited; deleting it is safe.".to_owned(),
         format!("ZC_V={TABLE_VERSION}"),
-        format!("ZC_CLAUDE={}", sh(&table.claude)),
-        format!("ZC_ACTIVE={}", sh(&table.active)),
-        format!("ZC_AUTO={}", sh(pick_name)),
+        format!("ZC_CLAUDE={}", crate::model::proc::sh_quote(&table.claude)),
+        format!("ZC_ACTIVE={}", crate::model::proc::sh_quote(&table.active)),
+        format!("ZC_AUTO={}", crate::model::proc::sh_quote(pick_name)),
         format!("ZC_AUTO_AT={pick_at}"),
         format!("ZC_ROUTED={}", u8::from(router.is_some())),
         format!("ZC_ROUTER_PID={}", router.map_or(0, |r| r.pid)),
-        format!("ZC_BASE_URL={}", sh(router.map_or("", |r| &r.url))),
-        format!("ZC_PORT={}", sh(router.map_or("", |r| &r.port))),
-        format!("ZC_TOKEN={}", sh(router.map_or("", |r| &r.token))),
+        format!("ZC_BASE_URL={}", crate::model::proc::sh_quote(router.map_or("", |r| &r.url))),
+        format!("ZC_PORT={}", crate::model::proc::sh_quote(router.map_or("", |r| &r.port))),
+        format!("ZC_TOKEN={}", crate::model::proc::sh_quote(router.map_or("", |r| &r.token))),
     ];
     lines.extend(
         table
             .extra
             .iter()
             .filter(|(name, _)| is_variable(name))
-            .map(|(name, value)| format!("export {name}={}", sh(value))),
+            .map(|(name, value)| format!("export {name}={}", crate::model::proc::sh_quote(value))),
     );
     lines.push("zc_pin() {".to_owned());
     lines.push("  case \"$1/\" in".to_owned());

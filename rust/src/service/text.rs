@@ -110,7 +110,7 @@ fn shell_arg(part: &str) -> String {
     if plain {
         part.to_owned()
     } else {
-        format!("'{}'", part.replace('\'', "'\\''"))
+        crate::model::proc::sh_quote(part)
     }
 }
 
