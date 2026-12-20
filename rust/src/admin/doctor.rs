@@ -252,7 +252,8 @@ pub fn run(home: &Home, env: &Env, exe: &Path, version: &str) -> Value {
     json!({ "ok": ok, "version": version, "checks": checks })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 

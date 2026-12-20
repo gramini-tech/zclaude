@@ -201,7 +201,8 @@ pub fn remove_traces(home: &Home, env: &Env) -> Vec<PathBuf> {
     removed
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 

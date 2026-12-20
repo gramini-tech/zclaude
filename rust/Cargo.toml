@@ -64,6 +64,18 @@ pedantic = { level = "warn", priority = -1 }
 module_name_repetitions = "allow"
 # Errors are typed enums whose variants carry their own messages.
 missing_errors_doc = "allow"
+# Restriction lints (plan, gate 11): nothing in the product panics on a value it was handed,
+# prints outside the console helpers, or leaves a placeholder. Tests may unwrap and index
+# (clippy.toml).
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+print_stdout = "warn"
+clone_on_ref_ptr = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 
 [profile.release]
 lto = "thin"

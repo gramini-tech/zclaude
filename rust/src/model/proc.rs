@@ -79,7 +79,8 @@ pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::
     })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 

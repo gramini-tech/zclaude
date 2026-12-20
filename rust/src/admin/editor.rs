@@ -280,7 +280,8 @@ pub fn uninstall_all(env: &Env, os: &str) -> Value {
     json!({ "extension": EXTENSION_ID, "editors": results })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
