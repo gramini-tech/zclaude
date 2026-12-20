@@ -2191,6 +2191,7 @@ dependencies = [
  "futures-util",
  "http",
  "http-body-util",
+ "httpdate",
  "hyper",
  "hyper-util",
  "reqwest",
@@ -2200,6 +2201,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "zclaude-core",
 ]
 
 [[package]]

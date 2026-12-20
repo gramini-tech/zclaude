@@ -1,3 +1,4 @@
+/* eslint-disable n/no-unsupported-features/node-builtins -- a developer script run on the current Node, never shipped */
 // Writes the goldens the Rust crates are tested against, through the Node
 // version's own writers (never assembled by hand), into a scratch home.
 // Run from the repository root: node rust/goldens/node-writers.mjs
@@ -202,6 +203,72 @@ try {
   }
   await copyFile(path.join(home, "router", "ledger.jsonl"), path.join(routerGoldens, "ledger.jsonl"));
   await writeFile(path.join(routerGoldens, "ledger-input.json"), `${JSON.stringify(entries, undefined, 2)}\n`);
+  // classifyFailure and readQuotaHeaders over every row of the decision table,
+  // on a fixed clock with Math.random pinned at 0.5.
+  const { classifyFailure, readQuotaHeaders } = await import("../../src/router/retry.js");
+  const realRandom = Math.random;
+  Math.random = () => 0.5;
+  const now = 1_797_760_000_000;
+  const quota = {
+    "anthropic-ratelimit-unified-5h-utilization": "0.5",
+    "anthropic-ratelimit-unified-7d-utilization": "0.3",
+  };
+  const cases = [
+    { status: 0, error: "connect ECONNREFUSED", sameTargetAttempts: 0 },
+    { status: 0, error: "connect ECONNREFUSED", sameTargetAttempts: 1 },
+    { status: 200 },
+    { status: 401, sameTargetAttempts: 0 },
+    { status: 403, sameTargetAttempts: 1 },
+    { status: 429, headers: { ...quota, "anthropic-ratelimit-unified-status": "rejected", "retry-after": "5" } },
+    {
+      status: 429,
+      headers: {
+        ...quota,
+        "anthropic-ratelimit-unified-5h-status": "exhausted",
+        "anthropic-ratelimit-unified-5h-reset": "1797768000",
+      },
+    },
+    {
+      status: 429,
+      headers: {
+        "anthropic-ratelimit-unified-5h-utilization": "1",
+        "anthropic-ratelimit-unified-5h-reset": "1797768000",
+      },
+    },
+    { status: 429, headers: { "retry-after": "120" } },
+    { status: 429, bodyText: '{"error":{"message":"Usage limit reached"}}' },
+    { status: 429, headers: { "retry-after": "3" }, sameTargetAttempts: 0 },
+    { status: 429, headers: { "retry-after": "3" }, sameTargetAttempts: 2 },
+    { status: 429, headers: { "anthropic-ratelimit-unified-5h-utilization": "0.5" } },
+    { status: 429 },
+    { status: 429, headers: { "retry-after": new Date(now + 30_000).toUTCString() } },
+    { status: 529, sameTargetAttempts: 0 },
+    { status: 503, sameTargetAttempts: 1 },
+    { status: 400 },
+    { status: 501 },
+  ];
+  const decided = cases.map((input) => ({
+    input,
+    decision: classifyFailure({
+      status: input.status,
+      headers: new Headers(input.headers ?? {}),
+      bodyText: input.bodyText ?? "",
+      error: input.error ? new Error(input.error) : undefined,
+      sameTargetAttempts: input.sameTargetAttempts ?? 0,
+      now,
+    }),
+  }));
+  const observed = [
+    {
+      "anthropic-ratelimit-unified-5h-utilization": "0.42",
+      "anthropic-ratelimit-unified-5h-reset": "1797768000.5",
+      "anthropic-ratelimit-unified-7d-utilization": "15",
+    },
+    { "retry-after": "3" },
+  ].map((headers) => ({ headers, quota: readQuotaHeaders(new Headers(headers), now) ?? undefined }));
+  Math.random = realRandom;
+  const retryGolden = { now, decided, observed };
+  await writeFile(path.join(routerGoldens, "retry.json"), `${JSON.stringify(retryGolden, undefined, 2)}\n`);
   console.log(`wrote ${routerGoldens}`);
 } finally {
   await rm(home, { recursive: true, force: true });

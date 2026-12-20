@@ -103,3 +103,80 @@ fn writes_ledger_lines_as_node_does() {
         "newest first"
     );
 }
+
+#[test]
+fn decides_every_failure_as_node_does() {
+    use zclaude_router::retry::{self, Action, Burst, Outcome, Scope};
+    let golden: Value = serde_json::from_str(include_str!("goldens/retry.json")).unwrap();
+    #[allow(clippy::cast_precision_loss)]
+    let now = golden["now"].as_u64().unwrap() as f64;
+    let headers_of = |given: &Value| {
+        let mut out = HeaderMap::new();
+        for (name, value) in given.as_object().into_iter().flatten() {
+            out.insert(
+                http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_str(value.as_str().unwrap()).unwrap(),
+            );
+        }
+        out
+    };
+    for case in golden["decided"].as_array().unwrap() {
+        let input = &case["input"];
+        let node = &case["decision"];
+        let headers = headers_of(&input["headers"]);
+        let outcome = Outcome {
+            status: u16::try_from(input["status"].as_u64().unwrap()).unwrap(),
+            headers: &headers,
+            body: input["bodyText"].as_str().unwrap_or(""),
+            error: input["error"].as_str(),
+            same_target_attempts: input["sameTargetAttempts"].as_u64().unwrap_or(0),
+            burst: Burst::default(),
+            now_ms: now,
+        };
+        let ours = retry::classify_failure(&outcome, || 0.5);
+        let action = match ours.action {
+            Action::Serve => "serve",
+            Action::RetrySame => "retry-same",
+            Action::NextTarget => "next-target",
+            Action::Surface => "surface",
+        };
+        let scope = ours.scope.map(|s| {
+            if s == Scope::Model {
+                "model"
+            } else {
+                "account"
+            }
+        });
+        let label = format!("{input}");
+        assert_eq!(action, node["action"], "{label}");
+        assert_eq!(ours.wait_ms, node["waitMs"].as_u64().unwrap(), "{label}");
+        assert_eq!(
+            ours.penalise,
+            node["penalise"].as_bool().unwrap(),
+            "{label}"
+        );
+        assert_eq!(ours.penalty_ms, node["penaltyMs"].as_u64(), "{label}");
+        assert_eq!(scope, node["scope"].as_str(), "{label}");
+        assert_eq!(ours.why, node["why"].as_str().unwrap(), "{label}");
+    }
+    for case in golden["observed"].as_array().unwrap() {
+        let quota = retry::read_quota_headers(&headers_of(&case["headers"]), now);
+        let Some(node) = case.get("quota") else {
+            assert!(quota.is_none());
+            continue;
+        };
+        let quota = quota.unwrap();
+        let five = quota.five_hour.unwrap();
+        assert!((five.pct - node["fiveHour"]["pct"].as_f64().unwrap()).abs() < 1e-9);
+        assert_eq!(
+            five.resets_at.as_deref(),
+            node["fiveHour"]["resetsAt"].as_str()
+        );
+        let week = quota.weekly.unwrap();
+        assert!((week.pct - node["weekly"]["pct"].as_f64().unwrap()).abs() < 1e-9);
+        assert_eq!(
+            week.resets_at.as_deref(),
+            node["weekly"]["resetsAt"].as_str()
+        );
+    }
+}

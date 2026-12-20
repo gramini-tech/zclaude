@@ -1,0 +1,306 @@
+{
+  "now": 1797760000000,
+  "decided": [
+    {
+      "input": {
+        "status": 0,
+        "error": "connect ECONNREFUSED",
+        "sameTargetAttempts": 0
+      },
+      "decision": {
+        "action": "retry-same",
+        "waitMs": 250,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "could not be reached (connect ECONNREFUSED)"
+      }
+    },
+    {
+      "input": {
+        "status": 0,
+        "error": "connect ECONNREFUSED",
+        "sameTargetAttempts": 1
+      },
+      "decision": {
+        "action": "next-target",
+        "waitMs": 0,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "could not be reached (connect ECONNREFUSED)"
+      }
+    },
+    {
+      "input": {
+        "status": 200
+      },
+      "decision": {
+        "action": "serve",
+        "waitMs": 0,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "answered"
+      }
+    },
+    {
+      "input": {
+        "status": 401,
+        "sameTargetAttempts": 0
+      },
+      "decision": {
+        "action": "retry-same",
+        "waitMs": 0,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "the upstream refused the token; re-reading it once"
+      }
+    },
+    {
+      "input": {
+        "status": 403,
+        "sameTargetAttempts": 1
+      },
+      "decision": {
+        "action": "next-target",
+        "waitMs": 0,
+        "penalise": true,
+        "penaltyMs": 600000,
+        "why": "the upstream refused the token twice"
+      }
+    },
+    {
+      "input": {
+        "status": 429,
+        "headers": {
+          "anthropic-ratelimit-unified-5h-utilization": "0.5",
+          "anthropic-ratelimit-unified-7d-utilization": "0.3",
+          "anthropic-ratelimit-unified-status": "rejected",
+          "retry-after": "5"
+        }
+      },
+      "decision": {
+        "action": "next-target",
+        "waitMs": 0,
+        "penalise": true,
+        "penaltyMs": 5000,
+        "why": "this model's own limit is spent (rejected); the account still takes other models",
+        "scope": "model"
+      }
+    },
+    {
+      "input": {
+        "status": 429,
+        "headers": {
+          "anthropic-ratelimit-unified-5h-utilization": "0.5",
+          "anthropic-ratelimit-unified-7d-utilization": "0.3",
+          "anthropic-ratelimit-unified-5h-status": "exhausted",
+          "anthropic-ratelimit-unified-5h-reset": "1797768000"
+        }
+      },
+      "decision": {
+        "action": "next-target",
+        "waitMs": 0,
+        "penalise": true,
+        "penaltyMs": 8000000,
+        "why": "quota exhausted: the five-hour window is finished",
+        "scope": "account"
+      }
+    },
+    {
+      "input": {
+        "status": 429,
+        "headers": {
+          "anthropic-ratelimit-unified-5h-utilization": "1",
+          "anthropic-ratelimit-unified-5h-reset": "1797768000"
+        }
+      },
+      "decision": {
+        "action": "next-target",
+        "waitMs": 0,
+        "penalise": true,
+        "penaltyMs": 8000000,
+        "why": "quota exhausted: the five-hour window is spent",
+        "scope": "account"
+      }
+    },
+    {
+      "input": {
+        "status": 429,
+        "headers": {
+          "retry-after": "120"
+        }
+      },
+      "decision": {
+        "action": "next-target",
+        "waitMs": 0,
+        "penalise": true,
+        "penaltyMs": 120000,
+        "why": "quota exhausted: retry-after is 120s",
+        "scope": "account"
+      }
+    },
+    {
+      "input": {
+        "status": 429,
+        "bodyText": "{\"error\":{\"message\":\"Usage limit reached\"}}"
+      },
+      "decision": {
+        "action": "next-target",
+        "waitMs": 0,
+        "penalise": true,
+        "penaltyMs": 300000,
+        "why": "quota exhausted: the body names a limit",
+        "scope": "account"
+      }
+    },
+    {
+      "input": {
+        "status": 429,
+        "headers": {
+          "retry-after": "3"
+        },
+        "sameTargetAttempts": 0
+      },
+      "decision": {
+        "action": "retry-same",
+        "waitMs": 3000,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "paced: retry-after is 3s"
+      }
+    },
+    {
+      "input": {
+        "status": 429,
+        "headers": {
+          "retry-after": "3"
+        },
+        "sameTargetAttempts": 2
+      },
+      "decision": {
+        "action": "next-target",
+        "waitMs": 0,
+        "penalise": true,
+        "penaltyMs": 60000,
+        "why": "still throttled after pacing"
+      }
+    },
+    {
+      "input": {
+        "status": 429,
+        "headers": {
+          "anthropic-ratelimit-unified-5h-utilization": "0.5"
+        }
+      },
+      "decision": {
+        "action": "retry-same",
+        "waitMs": 1000,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "paced: the window still has room"
+      }
+    },
+    {
+      "input": {
+        "status": 429
+      },
+      "decision": {
+        "action": "retry-same",
+        "waitMs": 1000,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "paced: nothing said which, and pacing is the cheaper guess"
+      }
+    },
+    {
+      "input": {
+        "status": 429,
+        "headers": {
+          "retry-after": "Sun, 20 Dec 2026 09:47:10 GMT"
+        }
+      },
+      "decision": {
+        "action": "retry-same",
+        "waitMs": 10000,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "paced: retry-after is 30s"
+      }
+    },
+    {
+      "input": {
+        "status": 529,
+        "sameTargetAttempts": 0
+      },
+      "decision": {
+        "action": "retry-same",
+        "waitMs": 500,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "upstream returned 529"
+      }
+    },
+    {
+      "input": {
+        "status": 503,
+        "sameTargetAttempts": 1
+      },
+      "decision": {
+        "action": "next-target",
+        "waitMs": 0,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "upstream returned 503"
+      }
+    },
+    {
+      "input": {
+        "status": 400
+      },
+      "decision": {
+        "action": "surface",
+        "waitMs": 0,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "upstream returned 400"
+      }
+    },
+    {
+      "input": {
+        "status": 501
+      },
+      "decision": {
+        "action": "surface",
+        "waitMs": 0,
+        "penalise": false,
+        "penaltyMs": null,
+        "why": "upstream returned 501"
+      }
+    }
+  ],
+  "observed": [
+    {
+      "headers": {
+        "anthropic-ratelimit-unified-5h-utilization": "0.42",
+        "anthropic-ratelimit-unified-5h-reset": "1797768000.5",
+        "anthropic-ratelimit-unified-7d-utilization": "15"
+      },
+      "quota": {
+        "fiveHour": {
+          "pct": 42,
+          "resetsAt": "2026-12-20T12:00:00.500Z"
+        },
+        "weekly": {
+          "pct": 15,
+          "resetsAt": null
+        },
+        "status": null,
+        "fetchedAt": 1797760000000
+      }
+    },
+    {
+      "headers": {
+        "retry-after": "3"
+      }
+    }
+  ]
+}
