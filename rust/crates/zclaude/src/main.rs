@@ -9,7 +9,64 @@ use zclaude_core::env::Env;
 use zclaude_core::paths::Home;
 use zclaude_core::route_table::RouteTable;
 use zclaude_core::router_state::{self, RouterState};
+use zclaude_router::attempt::Logins;
+use zclaude_router::machine::Machine;
 use zclaude_router::server::{self, ANTHROPIC_BASE, Router};
+
+/// The machine's logins shared between the router's requests and its refresher.
+struct Shared(Arc<Machine>);
+
+impl Logins for Shared {
+    fn token(&self, profile: &str) -> Result<String, String> {
+        self.0.token(profile)
+    }
+    fn zai_key(&self, profile: Option<&str>) -> Result<String, String> {
+        self.0.zai_key(profile)
+    }
+    fn zai_model(&self, selector: &str) -> Option<String> {
+        self.0.zai_model(selector)
+    }
+    fn zai_base(&self) -> String {
+        self.0.zai_base()
+    }
+}
+
+/// Every 2 s the route table when its file changed (Node's watchConfig), every 30 s the
+/// accounts snapshot, every 6 h the Z.ai model list; a request reads only what these found.
+async fn refresh(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
+    let client = reqwest::Client::new();
+    let mut table_mtime = None;
+    let mut tick: u64 = 0;
+    loop {
+        let mtime = std::fs::metadata(home.route_table())
+            .and_then(|m| m.modified())
+            .ok();
+        if mtime != table_mtime {
+            table_mtime = mtime;
+            let loaded = RouteTable::load(&home.route_table());
+            router
+                .routing
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .table = loaded.table;
+        }
+        if tick.is_multiple_of(15) {
+            let machine = Arc::clone(&machine);
+            if let Ok(snapshot) = tokio::task::spawn_blocking(move || machine.snapshot()).await {
+                router
+                    .routing
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .snapshot = snapshot;
+            }
+        }
+        if tick.is_multiple_of(10_800) {
+            machine.refresh_zai_models(&client).await;
+        }
+        tick += 1;
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -27,8 +84,45 @@ fn main() -> Result<()> {
         .as_slice()
     {
         ["router", "serve", rest @ ..] => serve(rest),
-        _ => bail!("usage: zclaude router serve [--port N]"),
+        ["router", "snapshot"] => snapshot(),
+        _ => bail!("usage: zclaude router serve [--port N] | zclaude router snapshot"),
     }
+}
+
+/// What the router's machine layer sees, read only: accounts with the classes each can take,
+/// the ranking per class, Z.ai profiles and local servers. Nothing is written.
+fn snapshot() -> Result<()> {
+    let env = Env::process();
+    let home = Home::from_env(&env)?;
+    let machine = Machine::new(home, env, std::env::current_dir().unwrap_or_default());
+    let snap = machine.snapshot();
+    for account in &snap.accounts {
+        println!(
+            "account  {:<14} can take: {}",
+            account.name,
+            if account.eligible.is_empty() {
+                "nothing".into()
+            } else {
+                account.eligible.join(", ")
+            }
+        );
+    }
+    for class in ["fable", "opus", "sonnet", "haiku"] {
+        println!(
+            "rank     {class:<7} {}",
+            snap.ranked
+                .get(class)
+                .map_or_else(String::new, |r| r.join(" > "))
+        );
+    }
+    println!("zai      {}", snap.zai.join(", "));
+    for server in &snap.local {
+        println!(
+            "local    {} {} as {} (tools: {})",
+            server.name, server.model, server.equivalent, server.tools
+        );
+    }
+    Ok(())
 }
 
 fn serve(rest: &[&str]) -> Result<()> {
@@ -76,6 +170,12 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             std::time::Duration::from_millis(table.upstream_timeout_ms as u64);
     }
     router.home = Some(home.root().to_owned());
+    let machine = Arc::new(Machine::new(
+        home.clone(),
+        Env::process(),
+        std::env::current_dir().unwrap_or_default(),
+    ));
+    router.logins = Box::new(Shared(Arc::clone(&machine)));
     let state = RouterState {
         pid: std::process::id(),
         port: bound,
@@ -89,7 +189,9 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         .write(&home)
         .context("could not write the router state")?;
     tracing::info!(port = bound, "Routing on http://127.0.0.1:{bound}.");
-    let served = tokio::spawn(server::serve(listener, Arc::new(router)));
+    let router = Arc::new(router);
+    tokio::spawn(refresh(Arc::clone(&router), machine, home.clone()));
+    let served = tokio::spawn(server::serve(listener, router));
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}

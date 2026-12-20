@@ -1,0 +1,646 @@
+//! The machine as the router sees it: logins read from the Keychain (never
+//! refreshed), Z.ai keys and models, and the snapshot of accounts ranked by
+//! room that selection works from (Node's accounts/inventory.js, rank.js and
+//! router/catalogue.js for Z.ai). Refreshed every 30 s by the router; a
+//! request reads only what the last refresh found.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde_json::Value;
+use zclaude_core::credentials::{self, Login, SystemSecurity};
+use zclaude_core::env::Env;
+use zclaude_core::paths::Home;
+use zclaude_core::registry::{Kind, Profile, Provider, Registry};
+use zclaude_core::usage::UsageCache;
+
+use crate::attempt::Logins;
+use crate::select::{Account, LocalServer, Snapshot};
+
+/// The classes ranked, with how much of a plan's room one request of each takes (Node's `CLASS_WEIGHT`).
+const CLASS_WEIGHTS: [(&str, f64); 4] = [
+    ("fable", 2.0),
+    ("opus", 1.0),
+    ("sonnet", 0.2),
+    ("haiku", 0.04),
+];
+/// A window at or past this is too full to send to.
+const CEILING: f64 = 95.0;
+const SIGNED_OUT: [&str; 2] = ["unauthorized", "dead"];
+
+/// One Anthropic account as ranking needs it (Node's inventory row, the fields rank.js reads).
+#[derive(Debug, Clone, Default, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // independent facts, each a field of Node's inventory row
+pub struct AccountState {
+    pub name: String,
+    pub account_uuid: Option<String>,
+    pub weight: f64,
+    pub signed_out: bool,
+    pub refresh_expired: bool,
+    pub quarantined: bool,
+    pub drifted: bool,
+    /// (window name, pct, severity critical, resetsAt known): fiveHour, weekly, then scoped ones by name.
+    pub windows: Vec<(String, f64, bool, bool)>,
+    pub sessions: u64,
+}
+
+impl AccountState {
+    fn usable(&self) -> bool {
+        !self.signed_out && !self.refresh_expired && !self.quarantined && !self.drifted
+    }
+
+    /// Node's `binding`: the fullest window that binds this class (a critical one floors at 99).
+    fn binding(&self, klass: &str) -> f64 {
+        self.windows
+            .iter()
+            .filter(|(name, ..)| {
+                name == "fiveHour" || name == "weekly" || name.to_lowercase() == klass
+            })
+            .map(|(_, pct, critical, _)| if *critical { pct.max(99.0) } else { *pct })
+            .fold(0.0, f64::max)
+    }
+
+    #[must_use]
+    pub fn eligible(&self, klass: &str) -> bool {
+        self.usable() && self.binding(klass) < CEILING
+    }
+
+    fn capacity(&self, klass: &str) -> f64 {
+        let weight = CLASS_WEIGHTS
+            .iter()
+            .find(|(c, _)| *c == klass)
+            .map_or(1.0, |(_, w)| *w);
+        self.weight * (CEILING - self.binding(klass)).max(0.0) / 100.0 / weight
+    }
+
+    fn window_pct(&self, name: &str) -> f64 {
+        self.windows
+            .iter()
+            .find(|(n, ..)| n == name)
+            .map_or(0.0, |(_, pct, ..)| *pct)
+    }
+
+    /// Node's `windowClosed`: no five-hour window yet (none, or 0% with no reset).
+    fn window_closed(&self) -> bool {
+        self.windows
+            .iter()
+            .find(|(n, ..)| n == "fiveHour")
+            .is_none_or(|(_, pct, _, reset)| *pct == 0.0 && !reset)
+    }
+
+    /// FNV-1a over the account uuid (or name), Node's tiebreak.
+    fn tiebreak(&self) -> u32 {
+        let text = self.account_uuid.as_deref().unwrap_or(&self.name);
+        text.encode_utf16().fold(2_166_136_261_u32, |hash, unit| {
+            (hash ^ u32::from(unit)).wrapping_mul(16_777_619)
+        })
+    }
+}
+
+/// Node's `rank`: eligible accounts, most capacity first, then an unopened
+/// five-hour window, a lower weekly figure, fewer sessions, the tiebreak.
+#[must_use]
+pub fn rank(accounts: &[AccountState], klass: &str) -> Vec<String> {
+    let mut eligible: Vec<&AccountState> = accounts.iter().filter(|a| a.eligible(klass)).collect();
+    eligible.sort_by(|a, b| {
+        b.capacity(klass)
+            .total_cmp(&a.capacity(klass))
+            .then_with(|| b.window_closed().cmp(&a.window_closed()))
+            .then_with(|| a.window_pct("weekly").total_cmp(&b.window_pct("weekly")))
+            .then_with(|| a.sessions.cmp(&b.sessions))
+            .then_with(|| a.tiebreak().cmp(&b.tiebreak()))
+    });
+    eligible.into_iter().map(|a| a.name.clone()).collect()
+}
+
+/// A plan's weight from its rate-limit tier, else a floor from its subscription (Node's `weightOf`).
+fn weight_of(tier: Option<&str>, subscription: Option<&str>) -> f64 {
+    match tier {
+        Some("default_claude_pro") => 1.0,
+        Some("default_claude_max_5x") => 5.0,
+        Some("default_claude_max_20x") => 20.0,
+        Some("default_team") => 1.25,
+        Some("default_team_premium") => 6.25,
+        _ => match subscription {
+            Some("max") => 5.0,
+            Some("team" | "enterprise") => 1.25,
+            _ => 1.0,
+        },
+    }
+}
+
+/// The account a config directory's `.claude.json` says it is signed in to.
+fn signed_in_as(dir: &str) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(Path::new(dir).join(".claude.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let account = value.get("oauthAccount")?;
+    Some((
+        account.get("accountUuid")?.as_str()?.to_owned(),
+        account.get("organizationUuid")?.as_str()?.to_owned(),
+    ))
+}
+
+/// One Z.ai model in the catalogue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZaiModel {
+    pub id: String,
+    pub fast: bool,
+}
+
+/// Node's `isFastTier`.
+fn is_fast(id: &str) -> bool {
+    let id = id.to_lowercase();
+    ["flash", "haiku", "mini", "lite", "turbo", "small"]
+        .iter()
+        .any(|word| {
+            id.match_indices(word).any(|(at, _)| {
+                let before = id[..at]
+                    .chars()
+                    .last()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
+                let after = id[at + word.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
+                before && after
+            })
+        })
+}
+
+/// Node's ordering for Z.ai rows (no release dates there): version numbers in the id
+/// descending, then the shorter id, then alphabetical.
+fn order_models(models: &mut [ZaiModel]) {
+    let numbers = |id: &str| -> Vec<i64> {
+        id.split(|c: char| !c.is_ascii_digit())
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| p.parse().ok())
+            .collect()
+    };
+    models.sort_by(|a, b| {
+        let (na, nb) = (numbers(&a.id), numbers(&b.id));
+        let len = na.len().max(nb.len());
+        for i in 0..len {
+            let (x, y) = (
+                na.get(i).copied().unwrap_or(-1),
+                nb.get(i).copied().unwrap_or(-1),
+            );
+            if x != y {
+                return y.cmp(&x);
+            }
+        }
+        a.id.len().cmp(&b.id.len()).then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+/// Node's `resolveModel` for Z.ai: latest, latest:fast (newest fast, else newest), an exact id, else newest.
+#[must_use]
+pub fn resolve_zai(models: &[ZaiModel], selector: &str) -> Option<String> {
+    let newest = models.first().map(|m| m.id.clone());
+    match selector {
+        "" | "latest" => newest,
+        "latest:fast" => models
+            .iter()
+            .find(|m| m.fast)
+            .map(|m| m.id.clone())
+            .or(newest),
+        exact => models
+            .iter()
+            .find(|m| m.id == exact)
+            .map(|m| m.id.clone())
+            .or(newest),
+    }
+}
+
+/// The machine's logins and Z.ai catalogue, read only.
+pub struct Machine {
+    pub home: Home,
+    pub env: Env,
+    pub cwd: PathBuf,
+    zai_models: Mutex<Vec<ZaiModel>>,
+}
+
+impl Machine {
+    #[must_use]
+    pub fn new(home: Home, env: Env, cwd: PathBuf) -> Self {
+        Self {
+            home,
+            env,
+            cwd,
+            zai_models: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn registry(&self) -> Registry {
+        Registry::read(&self.home.registry(), &self.cwd).0
+    }
+
+    /// Z.ai's API base (`ZCLAUDE_BASE_URL`, else Z.ai's), Node's `zaiConfig`.
+    fn zai_api_base(&self) -> String {
+        self.env
+            .pick("ZCLAUDE_BASE_URL")
+            .unwrap_or("https://api.z.ai")
+            .trim_end_matches('/')
+            .to_owned()
+    }
+
+    /// The Z.ai profile a target names, or the first one.
+    fn zai_profile(&self, name: Option<&str>) -> Option<Profile> {
+        self.registry().profiles.into_iter().find(|p| {
+            matches!(
+                p.kind,
+                Kind::Login {
+                    provider: Provider::Zai,
+                    ..
+                }
+            ) && name.is_none_or(|n| p.name == n)
+        })
+    }
+
+    /// The machine's accounts, logins read, for ranking.
+    #[must_use]
+    pub fn accounts(&self) -> Vec<AccountState> {
+        let usage = UsageCache::read(&self.home.usage());
+        let sessions = zclaude_core::sessions::read_sessions(&self.home);
+        let mut out = Vec::new();
+        for profile in self.registry().profiles {
+            let Kind::Login {
+                provider: Provider::Anthropic,
+                dir,
+                account,
+                ..
+            } = &profile.kind
+            else {
+                continue;
+            };
+            let login = credentials::read_login(
+                &SystemSecurity,
+                &Login::Profile {
+                    canonical_dir: dir.clone(),
+                },
+                &self.env,
+            )
+            .ok()
+            .flatten()
+            .and_then(|text| credentials::parse_login(&text));
+            let key = account
+                .as_ref()
+                .map(zclaude_core::registry::Binding::account_key);
+            let entry = key.as_ref().and_then(|k| usage.accounts.get(k));
+            let mut windows = Vec::new();
+            for which in ["fiveHour", "weekly"] {
+                if let Some(window) = key.as_ref().and_then(|k| usage.window(k, which)) {
+                    let critical = entry
+                        .and_then(|e| e.pointer(&format!("/{which}/severity")))
+                        .and_then(Value::as_str)
+                        == Some("critical");
+                    windows.push((
+                        which.to_owned(),
+                        window.pct,
+                        critical,
+                        window.resets_at_ms.is_some(),
+                    ));
+                }
+            }
+            for scoped in entry
+                .and_then(|e| e.get("scoped"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let (Some(name), Some(pct)) = (
+                    scoped.get("name").and_then(Value::as_str),
+                    scoped.get("pct").and_then(Value::as_f64),
+                ) {
+                    let critical =
+                        scoped.get("severity").and_then(Value::as_str) == Some("critical");
+                    windows.push((
+                        name.to_owned(),
+                        pct,
+                        critical,
+                        scoped.get("resetsAt").is_some_and(|r| !r.is_null()),
+                    ));
+                }
+            }
+            let state = key.as_ref().and_then(|k| usage.state(k));
+            let drifted = match (account, signed_in_as(dir)) {
+                (Some(bound), Some((uuid, org))) => {
+                    bound.account_uuid != uuid || bound.organization_uuid != org
+                }
+                _ => false,
+            };
+            out.push(AccountState {
+                name: profile.name.clone(),
+                account_uuid: account.as_ref().map(|a| a.account_uuid.clone()),
+                weight: weight_of(
+                    login.as_ref().and_then(|l| l.rate_limit_tier.as_deref()),
+                    login.as_ref().and_then(|l| l.subscription_type.as_deref()),
+                ),
+                signed_out: login.is_none() || state.is_some_and(|s| SIGNED_OUT.contains(&s)),
+                // Renewal state (quarantine, expired refresh) comes with the renew port.
+                refresh_expired: false,
+                quarantined: false,
+                drifted,
+                windows,
+                sessions: sessions
+                    .iter()
+                    .filter(|s| {
+                        key.as_ref()
+                            .is_some_and(|k| s.account_key.as_deref() == Some(k))
+                    })
+                    .count() as u64,
+            });
+        }
+        out
+    }
+
+    /// The selector's snapshot: accounts (with the classes each can take), ranked per class, Z.ai profiles, local servers.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        let states = self.accounts();
+        let classes = ["fable", "opus", "sonnet", "haiku"];
+        let accounts = states
+            .iter()
+            .map(|a| Account {
+                name: a.name.clone(),
+                eligible: classes
+                    .iter()
+                    .filter(|c| a.eligible(c))
+                    .map(|c| (*c).to_owned())
+                    .collect(),
+            })
+            .collect();
+        let ranked: HashMap<String, Vec<String>> = classes
+            .iter()
+            .map(|c| ((*c).to_owned(), rank(&states, c)))
+            .collect();
+        let registry = self.registry();
+        let zai = registry
+            .profiles
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p.kind,
+                    Kind::Login {
+                        provider: Provider::Zai,
+                        ..
+                    }
+                )
+            })
+            .map(|p| p.name.clone())
+            .collect();
+        let local = registry
+            .profiles
+            .iter()
+            .filter_map(|p| match &p.kind {
+                Kind::Local {
+                    url,
+                    model,
+                    equivalent,
+                    ..
+                } => Some(LocalServer {
+                    name: p.name.clone(),
+                    url: url.clone(),
+                    model: model.id.clone(),
+                    context_window: model.context_window,
+                    tools: model.tools,
+                    equivalent: equivalent.clone(),
+                }),
+                Kind::Login { .. } => None,
+            })
+            .collect();
+        Snapshot {
+            accounts,
+            ranked,
+            zai,
+            local,
+        }
+    }
+
+    /// Fetch Z.ai's model list (at most every refresh; the router calls it every 6 h).
+    pub async fn refresh_zai_models(&self, client: &reqwest::Client) {
+        let Ok(key) = self.zai_key(None) else { return };
+        let url = format!("{}/api/coding/paas/v4/models", self.zai_api_base());
+        let Ok(reply) = client
+            .get(&url)
+            .bearer_auth(key)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+        else {
+            return;
+        };
+        let Ok(listing) = reply.json::<Value>().await else {
+            return;
+        };
+        let mut models: Vec<ZaiModel> = listing
+            .get("data")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("id").and_then(Value::as_str))
+            .map(|id| ZaiModel {
+                id: id.to_owned(),
+                fast: is_fast(id),
+            })
+            .collect();
+        if models.is_empty() {
+            return;
+        }
+        order_models(&mut models);
+        *self
+            .zai_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = models;
+    }
+}
+
+impl Logins for Machine {
+    /// A profile's access token from its login; an expired one is refused (the renewal job keeps them fresh).
+    fn token(&self, profile: &str) -> Result<String, String> {
+        let record = self
+            .registry()
+            .profiles
+            .into_iter()
+            .find(|p| p.name == profile)
+            .ok_or_else(|| format!("{profile} is not registered"))?;
+        let Kind::Login {
+            provider: Provider::Anthropic,
+            dir,
+            ..
+        } = record.kind
+        else {
+            return Err(format!("{profile} is not an Anthropic account"));
+        };
+        let text = credentials::read_login(
+            &SystemSecurity,
+            &Login::Profile { canonical_dir: dir },
+            &self.env,
+        )
+        .map_err(|e| format!("{profile}: {e}"))?
+        .ok_or_else(|| format!("{profile} is signed out"))?;
+        let login = credentials::parse_login(&text)
+            .ok_or_else(|| format!("{profile} has no usable login"))?;
+        #[allow(clippy::cast_precision_loss)]
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_millis() as f64);
+        if login.expires_at_ms.is_some_and(|at| at <= now) {
+            return Err(format!(
+                "{profile}'s token has expired; its renewal will refresh it"
+            ));
+        }
+        Ok(login.access_token)
+    }
+
+    /// Node's `loadCredential` for Z.ai: the Keychain item `zclaude` / `zai:<directory name>` on macOS, else the file.
+    fn zai_key(&self, profile: Option<&str>) -> Result<String, String> {
+        let record = self
+            .zai_profile(profile)
+            .ok_or_else(|| "no Z.ai profile is registered".to_owned())?;
+        let Kind::Login { dir, .. } = &record.kind else {
+            return Err("not a Z.ai profile".into());
+        };
+        let root = Path::new(dir)
+            .parent()
+            .ok_or("a Z.ai profile without a directory")?;
+        let dirname = root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&record.name);
+        if cfg!(target_os = "macos") && !self.env.flag("ZCLAUDE_NO_KEYCHAIN") {
+            let account = format!("zai:{dirname}");
+            return credentials::read_keychain(&SystemSecurity, "zclaude", &account)
+                .map_err(|e| e.to_string())?
+                .map(|k| k.trim().to_owned())
+                .filter(|k| !k.is_empty())
+                .ok_or_else(|| format!("{} has no Z.ai key", record.name));
+        }
+        let text = std::fs::read_to_string(root.join("zai-credentials.json"))
+            .map_err(|e| e.to_string())?;
+        let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        value
+            .get("apiKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{} has no Z.ai key", record.name))
+    }
+
+    fn zai_model(&self, selector: &str) -> Option<String> {
+        resolve_zai(
+            &self
+                .zai_models
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            selector,
+        )
+    }
+
+    fn zai_base(&self) -> String {
+        self.env.pick("ZCLAUDE_ANTHROPIC_BASE_URL").map_or_else(
+            || format!("{}/api/anthropic", self.zai_api_base()),
+            str::to_owned,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(name: &str, weight: f64, five: f64, weekly: f64) -> AccountState {
+        AccountState {
+            name: name.into(),
+            weight,
+            windows: vec![
+                ("fiveHour".into(), five, false, true),
+                ("weekly".into(), weekly, false, true),
+            ],
+            ..AccountState::default()
+        }
+    }
+
+    #[test]
+    fn ranks_by_room_weighted_by_plan_as_node_does() {
+        let accounts = vec![
+            account("pro-empty", 1.0, 0.0, 0.0),
+            account("max-half", 20.0, 50.0, 10.0),
+            account("full", 20.0, 96.0, 10.0),
+            AccountState {
+                signed_out: true,
+                ..account("out", 20.0, 0.0, 0.0)
+            },
+            AccountState {
+                drifted: true,
+                ..account("drifted", 20.0, 0.0, 0.0)
+            },
+        ];
+        assert_eq!(
+            rank(&accounts, "opus"),
+            ["max-half", "pro-empty"],
+            "20 x 45% beats 1 x 95%; full, signed out and drifted drop out"
+        );
+        let fable_spent = AccountState {
+            windows: vec![("Fable".into(), 99.0, false, true)],
+            ..account("roomy", 5.0, 0.0, 0.0)
+        };
+        assert!(
+            !fable_spent.eligible("fable") && fable_spent.eligible("opus"),
+            "a model's own window binds that class only"
+        );
+        let critical = AccountState {
+            windows: vec![("weekly".into(), 10.0, true, true)],
+            ..account("c", 5.0, 0.0, 0.0)
+        };
+        assert!(
+            !critical.eligible("haiku"),
+            "a critical window floors at 99"
+        );
+    }
+
+    #[test]
+    fn resolves_zai_selectors_without_naming_a_version() {
+        let mut models = vec![
+            ZaiModel {
+                id: "glm-5.3".into(),
+                fast: false,
+            },
+            ZaiModel {
+                id: "glm-5.4".into(),
+                fast: false,
+            },
+            ZaiModel {
+                id: "glm-5.3-flash".into(),
+                fast: true,
+            },
+        ];
+        order_models(&mut models);
+        assert_eq!(models[0].id, "glm-5.4", "newest by the numbers in the id");
+        assert_eq!(resolve_zai(&models, "latest").as_deref(), Some("glm-5.4"));
+        assert_eq!(
+            resolve_zai(&models, "latest:fast").as_deref(),
+            Some("glm-5.3-flash")
+        );
+        assert_eq!(resolve_zai(&models, "glm-5.3").as_deref(), Some("glm-5.3"));
+        assert_eq!(
+            resolve_zai(&models, "gone").as_deref(),
+            Some("glm-5.4"),
+            "an id no longer listed: the newest"
+        );
+        assert!(
+            is_fast("glm-5.3-flash")
+                && is_fast("model mini")
+                && !is_fast("glm-5.4")
+                && !is_fast("flashy")
+        );
+        assert_eq!(weight_of(Some("default_claude_max_20x"), None), 20.0);
+        assert_eq!(
+            weight_of(None, Some("max")),
+            5.0,
+            "subscription is only a floor"
+        );
+    }
+}

@@ -81,8 +81,10 @@ pub struct Account {
 /// What the selector knows of the machine, refreshed every 30 s by its owner.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
-    /// Ranked, eligible-or-not; `rank` keeps the ones eligible for a class, in this order.
+    /// The accounts and the classes each can take now.
     pub accounts: Vec<Account>,
+    /// Per class, the accounts with room, best first (Node's `rank`); absent: `accounts` order.
+    pub ranked: HashMap<String, Vec<String>>,
     /// Z.ai profiles in registry order.
     pub zai: Vec<String>,
     pub local: Vec<LocalServer>,
@@ -236,21 +238,28 @@ impl Picker<'_> {
         excluded: &[String],
         model: Option<&String>,
     ) -> Vec<Resolved> {
+        let order: Vec<String> = match self.snapshot.ranked.get(ask.klass) {
+            Some(ranked) => ranked.clone(),
+            None => self
+                .snapshot
+                .accounts
+                .iter()
+                .filter(|a| a.eligible.iter().any(|c| c == ask.klass))
+                .map(|a| a.name.clone())
+                .collect(),
+        };
         let mut out = Vec::new();
-        for account in &self.snapshot.accounts {
-            if !account.eligible.iter().any(|c| c == ask.klass) || excluded.contains(&account.name)
-            {
-                continue;
-            }
-            if self
-                .penalties
-                .penalised(&account.name, self.now_ms, Some(ask.klass))
+        for name in order {
+            if excluded.contains(&name)
+                || self
+                    .penalties
+                    .penalised(&name, self.now_ms, Some(ask.klass))
             {
                 continue;
             }
             out.push(Resolved::Anthropic {
                 name: "any".into(),
-                profile: account.name.clone(),
+                profile: name,
                 model: model.cloned(),
             });
         }
@@ -416,6 +425,7 @@ mod tests {
                     eligible: vec!["sonnet".into(), "haiku".into()],
                 },
             ],
+            ranked: HashMap::new(),
             zai: vec!["chinese".into()],
             local: vec![
                 LocalServer {
