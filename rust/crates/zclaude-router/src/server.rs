@@ -50,6 +50,8 @@ pub struct Router {
     pub routing: std::sync::Mutex<Routing>,
     /// The logins account targets are sent with (read only).
     pub logins: Box<dyn Logins>,
+    /// Auto mode's command check for helper replies, run on Claude.
+    pub checker: Arc<crate::check::Checker>,
     client: reqwest::Client,
     started: Instant,
     port: AtomicU64,
@@ -73,6 +75,7 @@ impl Router {
             home: None,
             routing: std::sync::Mutex::new(Routing::default()),
             logins: Box::new(NoLogins),
+            checker: Arc::new(crate::check::Checker::new(client.clone(), anthropic_base)),
             client,
             started: Instant::now(),
             port: AtomicU64::new(0),
@@ -391,8 +394,19 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
         }
     };
     commit(
-        router, upstream, &target, attempt, &request, started_at, clock,
+        router,
+        upstream,
+        Committing {
+            target: &target,
+            attempt,
+            request: &request,
+            login: &parts.headers,
+            parsed: parsed.as_ref(),
+            started_at,
+            clock,
+        },
     )
+    .await
 }
 
 /// The router's burst settings, from the table.
@@ -409,16 +423,33 @@ fn burst_of(router: &Router) -> Burst {
     }
 }
 
-/// The one place a response is committed (Node's `commit`): headers, then the body, whole or streamed.
-fn commit(
-    router: &Router,
-    upstream: Upstream,
-    target: &Resolved,
+/// What a committed reply needs beyond the upstream's answer.
+struct Committing<'a> {
+    target: &'a Resolved,
     attempt: usize,
-    request: &Classified,
+    request: &'a Classified,
+    /// The session's login and the parsed request, for the command check on a helper's reply.
+    login: &'a http::HeaderMap,
+    parsed: Option<&'a serde_json::Value>,
     started_at: u64,
     clock: Instant,
-) -> Response<Body> {
+}
+
+/// The one place a response is committed (Node's `commit`): headers, then the
+/// body, whole or streamed; a helper's reply to a turn that carries auto mode's
+/// check gets the router's own verdicts folded in first.
+async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Response<Body> {
+    let Committing {
+        target,
+        attempt,
+        request,
+        login,
+        parsed,
+        started_at,
+        clock,
+    } = how;
+    let checked = request.auto_mode_check
+        && matches!(target, Resolved::Zai { .. } | Resolved::Endpoint { .. });
     let status = upstream.status();
     let via = via_of(target);
     let name = table_name(target).to_owned();
@@ -455,11 +486,31 @@ fn commit(
     };
     match upstream {
         Upstream::Whole { body, .. } => {
+            let body = match parsed.filter(|_| checked) {
+                Some(asked) => crate::check::checked_whole(&body, &router.checker, login, asked)
+                    .await
+                    .map_or(body, Bytes::from),
+                None => body,
+            };
             commit_whole(router, &body, row, clock, &request.normalized, response)
         }
         Upstream::Stream(upstream) => {
+            let inner: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>> =
+                match parsed.filter(|_| checked) {
+                    Some(asked) => Box::pin(crate::check::checked_stream(
+                        upstream.bytes_stream(),
+                        Arc::clone(&router.checker),
+                        login.clone(),
+                        asked.clone(),
+                    )),
+                    None => Box::pin(
+                        upstream
+                            .bytes_stream()
+                            .map(|chunk| chunk.map_err(std::io::Error::other)),
+                    ),
+                };
             let tapped = Tapped {
-                inner: Box::pin(upstream.bytes_stream()),
+                inner,
                 tap: Some(Tap::new()),
                 ledger: router
                     .home
@@ -527,7 +578,7 @@ impl hyper::body::Body for Empty {
 /// The upstream's bytes, unchanged, read by the tap on the way past. When the
 /// stream ends or the client goes away (dropped), the tap's reading is final.
 struct Tapped {
-    inner: Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>>,
+    inner: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>>,
     tap: Option<Tap>,
     /// Where the row goes, the row so far, the request's clock and its normalised model.
     ledger: Option<(std::path::PathBuf, Row, Instant, String)>,
@@ -543,7 +594,7 @@ impl Stream for Tapped {
                 }
                 Poll::Ready(Some(Ok(chunk)))
             }
-            Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(std::io::Error::other(error)))),
+            Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(error))),
             Poll::Ready(None) => {
                 self.finish();
                 Poll::Ready(None)

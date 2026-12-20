@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::classify::Request;
 use crate::headers::{self, Credential};
+use crate::helpers::{Helper, alternate_decision, helper_body};
 use crate::retry::{self, Action, Burst, Decision, Outcome, Scope};
 use crate::select::{Ask, Resolved};
 
@@ -26,6 +27,24 @@ const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 pub trait Logins: Send + Sync {
     /// A profile's access token, or why there is none.
     fn token(&self, profile: &str) -> Result<String, String>;
+
+    /// A Z.ai profile's API key (the first Z.ai profile when none is named).
+    fn zai_key(&self, profile: Option<&str>) -> Result<String, String> {
+        Err(format!(
+            "no Z.ai key for {}",
+            profile.unwrap_or("any profile")
+        ))
+    }
+
+    /// The Z.ai model a selector (`latest`, `latest:fast`) names now, from the catalogue.
+    fn zai_model(&self, _selector: &str) -> Option<String> {
+        None
+    }
+
+    /// Where Z.ai's Anthropic-compatible API is.
+    fn zai_base(&self) -> String {
+        "https://api.z.ai/api/anthropic".into()
+    }
 }
 
 /// The body a target is sent (Node's `rewriteBody` for session and account
@@ -216,10 +235,7 @@ impl Attempts<'_> {
                 Err(why) => return (None, next_unpenalised(why)),
             },
             Resolved::Zai { .. } | Resolved::Endpoint { .. } => {
-                return (
-                    None,
-                    next_unpenalised("helpers are not routed by the Rust router yet".into()),
-                );
+                return self.once_helper(target, same_target_attempts).await;
             }
         };
         let rewritten = self
@@ -301,6 +317,98 @@ impl Attempts<'_> {
         let decision = session_decision(target, &outcome, self.request.session_profile.as_deref())
             .unwrap_or_else(|| retry::classify_failure(&outcome, rand_unit));
         (Some(upstream), decision)
+    }
+}
+
+impl Attempts<'_> {
+    /// One send to a helper: its key and model, the helper body, no betas, and
+    /// Node's `alternateDecision` before the ordinary rules.
+    async fn once_helper(
+        &self,
+        target: &Resolved,
+        same_target_attempts: u64,
+    ) -> (Option<Upstream>, Decision) {
+        let (helper, key, model, base) = match target {
+            Resolved::Zai { profile, model, .. } => {
+                let key = match self.logins.zai_key(profile.as_deref()) {
+                    Ok(key) => key,
+                    Err(why) => return (None, next_unpenalised(why)),
+                };
+                let Some(resolved) = self.logins.zai_model(model) else {
+                    return (
+                        None,
+                        next_unpenalised(format!("no Z.ai model answers {model} now")),
+                    );
+                };
+                (Helper::Zai, Some(key), resolved, self.logins.zai_base())
+            }
+            Resolved::Endpoint { url, model, .. } => {
+                (Helper::Endpoint, None, model.clone(), url.clone())
+            }
+            _ => return (None, next_unpenalised("not a helper".into())),
+        };
+        let body = self
+            .parsed
+            .and_then(|p| helper_body(p, helper, &model))
+            .map_or_else(|| self.body.clone(), |b| Bytes::from(b.to_string()));
+        let credential = key.as_deref().map_or(Credential::None, Credential::Bearer);
+        let outgoing = headers::upstream(self.incoming, credential, &[], body.len());
+        let url = format!("{}{}", base.trim_end_matches('/'), self.path_and_query);
+        let sent = self
+            .client
+            .request(self.method.clone(), &url)
+            .headers(outgoing)
+            .body(body)
+            .timeout(self.timeout)
+            .send()
+            .await;
+        let now = now_ms();
+        let upstream = match sent {
+            Ok(upstream) => upstream,
+            Err(error) => {
+                let why = error.to_string();
+                let decision = alternate_decision(helper, 0, Some(&why), "")
+                    .unwrap_or_else(|| next_unpenalised(why));
+                return (None, decision);
+            }
+        };
+        let upstream = read_if_json(upstream).await;
+        let text = match &upstream {
+            Upstream::Whole { body, .. } => String::from_utf8_lossy(body).into_owned(),
+            Upstream::Stream(_) => String::new(),
+        };
+        let status = upstream.status().as_u16();
+        let decision = alternate_decision(helper, status, None, &text).unwrap_or_else(|| {
+            let outcome = Outcome {
+                status,
+                headers: upstream.headers(),
+                body: &text,
+                error: None,
+                same_target_attempts,
+                burst: self.burst,
+                now_ms: now,
+            };
+            retry::classify_failure(&outcome, rand_unit)
+        });
+        (Some(upstream), decision)
+    }
+}
+
+/// A JSON reply read whole (to classify it and relay it as read); anything else left streaming.
+async fn read_if_json(upstream: reqwest::Response) -> Upstream {
+    let json = upstream
+        .headers()
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("json"));
+    if !json {
+        return Upstream::Stream(upstream);
+    }
+    let (status, headers) = (upstream.status(), upstream.headers().clone());
+    Upstream::Whole {
+        status,
+        headers,
+        body: upstream.bytes().await.unwrap_or_default(),
     }
 }
 

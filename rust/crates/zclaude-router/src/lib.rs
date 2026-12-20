@@ -4,6 +4,7 @@ pub mod attempt;
 pub mod check;
 pub mod classify;
 pub mod headers;
+pub mod helpers;
 pub mod ledger;
 pub mod retry;
 pub mod safeguard;
