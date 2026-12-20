@@ -5,6 +5,7 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
+use crate::check::{Checker, checked_stream};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use http::{HeaderMap, HeaderValue, Request, Response};
@@ -15,7 +16,6 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use zclaude_router::check::{Checker, checked_stream};
 
 const HELPER: &str = concat!(
     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"glm-5.4\",\"usage\":{\"input_tokens\":9}}}\n\n",

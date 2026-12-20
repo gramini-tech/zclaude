@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[[bin]]
+name = "zclaude"
+path = "src/main.rs"
+test = false
+
 [lints]
 workspace = true
 

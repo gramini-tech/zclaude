@@ -24,6 +24,9 @@ tracing = "0.1.45"
 url = "2.5.9"
 zclaude-core = { version = "0.1.0", path = "../zclaude-core" }
 
+[lib]
+doctest = false
+
 [lints]
 workspace = true
 

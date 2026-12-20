@@ -6,9 +6,40 @@ set -euo pipefail
 [ -n "${ZCLAUDE_SKIP_HOOKS:-}" ] && exit 0
 cd "$(git rev-parse --show-toplevel)"
 node scripts/bump-version.js
-npm run --silent lint
-# The Rust workspace (rust/): format and clippy, warnings as errors, when any of its files is staged.
-if git diff --cached --name-only | grep -q '^rust/'; then
-  cargo fmt --manifest-path rust/Cargo.toml --all --check
-  cargo clippy --manifest-path rust/Cargo.toml --all-targets --quiet -- -D warnings
+# The static rules on the staged paths only (owner's rule): eslint on staged scripts, prettier on every staged
+# file it knows, and the tree-wide JS rules (knip, tsc) or the shell lint only when files of their kind are
+# staged. Unstaged work elsewhere in the tree (a parallel lane's draft) never blocks a commit.
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+js_files=$(printf '%s\n' "$staged" | grep -E '\.(js|mjs|cjs)$' || true)
+if [ -n "$js_files" ]; then
+  # shellcheck disable=SC2086
+  npx --no-install eslint $js_files
+  npm run --silent lint:dead
+  npm run --silent typecheck
+fi
+pretty_files=$(printf '%s\n' "$staged" | grep -vE '\.rs$|^$' || true)
+if [ -n "$pretty_files" ]; then
+  # shellcheck disable=SC2086
+  npx --no-install prettier --check --ignore-unknown $pretty_files
+fi
+if printf '%s\n' "$staged" | grep -qE '\.sh$|^\.githooks/|^install$'; then
+  npm run --silent lint:sh
+fi
+# The Rust workspace (rust/): format the staged Rust files, and clippy (warnings as errors) on the crates
+# they belong to; a workspace-level file (manifest, lock, clippy.toml) staged means every crate. Crates
+# nobody staged are not judged, so work in progress elsewhere in the tree does not block a commit.
+staged_rust=$(git diff --cached --name-only --diff-filter=ACMR | grep '^rust/' || true)
+if [ -n "$staged_rust" ]; then
+  rs_files=$(printf '%s\n' "$staged_rust" | grep '\.rs$' || true)
+  if [ -n "$rs_files" ]; then
+    # shellcheck disable=SC2086
+    rustfmt --edition 2024 --check $rs_files
+  fi
+  if printf '%s\n' "$staged_rust" | grep -qv '^rust/crates/'; then
+    cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets --quiet -- -D warnings
+  else
+    packages=$(printf '%s\n' "$staged_rust" | sed -n 's|^rust/crates/\([^/]*\)/.*|-p \1|p' | sort -u | tr '\n' ' ')
+    # shellcheck disable=SC2086
+    cargo clippy --manifest-path rust/Cargo.toml $packages --all-targets --quiet -- -D warnings
+  fi
 fi

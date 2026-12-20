@@ -4,6 +4,9 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
+use crate::attempt::Logins;
+use crate::select::{LocalServer, Snapshot};
+use crate::server::{self, Router};
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
@@ -13,9 +16,6 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use zclaude_router::attempt::Logins;
-use zclaude_router::select::{LocalServer, Snapshot};
-use zclaude_router::server::{self, Router};
 
 type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 type Script = fn(&str, &Value, usize) -> (u16, &'static str, String);

@@ -14,3 +14,6 @@ pub mod safeguard;
 pub mod select;
 pub mod server;
 pub mod sse;
+
+#[cfg(test)]
+mod tests;

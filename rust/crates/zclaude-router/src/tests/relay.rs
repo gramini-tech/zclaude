@@ -6,6 +6,7 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::server::{self, Router};
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::{BodyExt, StreamBody};
@@ -14,7 +15,6 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
-use zclaude_router::server::{self, Router};
 
 const STREAM: [&str; 3] = [
     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5\",\"usage\":{\"input_tokens\":3}}}\n\n",
@@ -268,7 +268,7 @@ async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
     );
     // The stream's row is written when its body ends; give the server a moment.
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let rows = zclaude_router::ledger::read_recent(home.path(), 10);
+    let rows = crate::ledger::read_recent(home.path(), 10);
     assert_eq!(rows.len(), 2, "{rows:?}");
     let (error, turn) = (&rows[0], &rows[1]);
     assert_eq!(turn["klass"], "opus");

@@ -1,14 +1,15 @@
 //! The router's classifier and ledger rows against what Node's own code
 //! produced for the same inputs (rust/goldens/node-writers.mjs).
 
+use crate::classify::Request;
+use crate::ledger::{self, Row, Usage};
 use http::{HeaderMap, HeaderValue};
 use serde_json::Value;
-use zclaude_router::classify::Request;
-use zclaude_router::ledger::{self, Row, Usage};
 
 #[test]
 fn classifies_and_keys_requests_as_node_does() {
-    let cases: Vec<Value> = serde_json::from_str(include_str!("goldens/classify.json")).unwrap();
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../tests/goldens/classify.json")).unwrap();
     let mut headers = HeaderMap::new();
     headers.append(
         "anthropic-beta",
@@ -86,13 +87,13 @@ fn row_from(entry: &Value) -> Row {
 #[test]
 fn writes_ledger_lines_as_node_does() {
     let entries: Vec<Value> =
-        serde_json::from_str(include_str!("goldens/ledger-input.json")).unwrap();
+        serde_json::from_str(include_str!("../../tests/goldens/ledger-input.json")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     for entry in &entries {
         ledger::append(dir.path(), &row_from(entry));
     }
     let ours = std::fs::read_to_string(ledger::ledger_path(dir.path())).unwrap();
-    assert_eq!(ours, include_str!("goldens/ledger.jsonl"));
+    assert_eq!(ours, include_str!("../../tests/goldens/ledger.jsonl"));
     let recent = ledger::read_recent(dir.path(), 2);
     assert_eq!(
         recent
@@ -106,8 +107,9 @@ fn writes_ledger_lines_as_node_does() {
 
 #[test]
 fn decides_every_failure_as_node_does() {
-    use zclaude_router::retry::{self, Action, Burst, Outcome, Scope};
-    let golden: Value = serde_json::from_str(include_str!("goldens/retry.json")).unwrap();
+    use crate::retry::{self, Action, Burst, Outcome, Scope};
+    let golden: Value =
+        serde_json::from_str(include_str!("../../tests/goldens/retry.json")).unwrap();
     #[allow(clippy::cast_precision_loss)]
     let now = golden["now"].as_u64().unwrap() as f64;
     let headers_of = |given: &Value| {

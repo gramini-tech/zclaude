@@ -5,6 +5,9 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
+use crate::attempt::Logins;
+use crate::select::{Account, Snapshot};
+use crate::server::{self, Router};
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::Full;
@@ -13,9 +16,6 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
-use zclaude_router::attempt::Logins;
-use zclaude_router::select::{Account, Snapshot};
-use zclaude_router::server::{self, Router};
 
 const OK_STREAM: &str = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5\",\"usage\":{\"input_tokens\":1}}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
 
@@ -137,7 +137,7 @@ async fn moves_a_spent_session_to_the_account_with_room_on_that_accounts_login()
         "the spent login once, then roomy's own"
     );
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let row = &zclaude_router::ledger::read_recent(home.path(), 1)[0];
+    let row = &crate::ledger::read_recent(home.path(), 1)[0];
     assert_eq!(
         (
             row["via"].as_str(),
