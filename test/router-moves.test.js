@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { crossOrgMoves } from "../src/router-commands.js";
+import { createLedger } from "../src/router/ledger.js";
 import { createMoveWatch } from "../src/router/moves.js";
 import { droppedThinking, readWholeUsage } from "../src/router/sse.js";
 
@@ -71,6 +72,16 @@ describe("what Anthropic dropped, and the tally", () => {
     assert.equal(droppedThinking(message), 1);
     assert.equal(droppedThinking({}), 0);
     assert.equal(readWholeUsage(JSON.stringify({ model: "m", usage: {}, ...message })).dropped, 1);
+  });
+
+  it("survives the ledger: the marks a move sets are kept on its row, and absent where unset", () => {
+    const ledger = createLedger();
+    ledger.record({ at: 1, status: 200, moved: true, crossOrg: true, dropped: 2 });
+    ledger.record({ at: 2, status: 200 });
+    const [plain, move] = ledger.recent(2);
+    assert.deepEqual([move.moved, move.crossOrg, move.dropped], [true, true, 2]);
+    assert.equal(Object.hasOwn(plain, "moved"), false);
+    assert.equal(crossOrgMoves(ledger.recent(2)).worked, 1);
   });
 
   it("counts moves that worked and failed from the ledger, and keeps the last", () => {

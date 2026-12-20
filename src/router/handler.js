@@ -319,6 +319,21 @@ const PERMISSION_CHECK = /\bsecurity monitor for autonomous\b/iu;
 const PERMISSION_ROUTE = Object.freeze([Object.freeze({ name: "session", kind: "session" })]);
 
 /**
+ * Auto mode's server-side check rides on ordinary requests: Claude Code adds
+ * the `safeguards` body field with the `dangerous-tool-use-*` beta, and the
+ * verdict returns in the same response's `safeguard_results`. Only Anthropic
+ * runs it, so such a request may go to any Claude account but never to Z.ai
+ * or a local endpoint, where the check would silently not happen (and from
+ * 16 Feb 2027 Claude Code denies an action that has no verdict).
+ */
+const AUTO_MODE_BETA = /^dangerous-tool-use-/u;
+const NO_SAFEGUARDS = new Set(["alternates", "zai", "endpoint"]);
+function checkedTargets(targets) {
+  const claude = targets.filter((target) => !NO_SAFEGUARDS.has(target.kind));
+  return claude.length > 0 ? claude : PERMISSION_ROUTE;
+}
+
+/**
  * Request bytes per token, for the size estimate only an endpoint's context
  * check reads. The bytes counted are the body the endpoint would be sent:
  * Claude Code's thinking blocks, their signatures and its tool announcements
@@ -355,6 +370,7 @@ function describeRequest(parsed, buffer, req) {
   return {
     ...base,
     permissionCheck: PERMISSION_CHECK.test(base.systemText ?? ""),
+    autoModeCheck: Object.hasOwn(parsed ?? {}, "safeguards") || base.betas.some((beta) => AUTO_MODE_BETA.test(beta)),
     needsTools: Array.isArray(parsed?.tools) && parsed.tools.length > 0,
     sessionProfile: sessionProfile(req),
     promptTokens: endpointPrompt,
@@ -394,7 +410,12 @@ export async function handleMessages({ req, res, path, deps: given }) {
   }
 
   const request = describeRequest(parsed, buffer, req);
-  const candidates = request.permissionCheck ? PERMISSION_ROUTE : candidatesFor(config, request.klass).targets;
+  const tabled = candidatesFor(config, request.klass).targets;
+  const candidates = request.permissionCheck
+    ? PERMISSION_ROUTE
+    : request.autoModeCheck
+      ? checkedTargets(tabled)
+      : tabled;
   const preferred = deps.affinity?.get(request) ?? null;
   const pick = (excluded = new Set()) =>
     selector.choose({

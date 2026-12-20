@@ -1205,6 +1205,32 @@ describe("auto mode's permission check is never handed to an alternate", () => {
     }
   });
 
+  it("keeps a request carrying the server-side check (safeguards or its beta) on Claude, untouched", async () => {
+    const w = await world({ servers: { vllm: server(VLLM, { tools: true }) }, zai: ["glm-account"] });
+    const checked = JSON.stringify({
+      ...JSON.parse(small("You are a helpful summariser.")),
+      safeguards: { mode: "x" },
+    });
+    try {
+      await send(w, { text: checked });
+      await send(w, {
+        text: small("You are a helpful summariser."),
+        headers: {
+          authorization: CLIENT_AUTH,
+          "x-zclaude-token": "router-secret",
+          "anthropic-beta": "dangerous-tool-use-2026-09-03",
+        },
+      });
+      assert.equal(callsTo(w, VLLM).length, 0, "no local server");
+      assert.equal(messagesTo(w, ZAI).length, 0, "no GLM");
+      const [first] = messagesTo(w, ANTHROPIC);
+      assert.deepEqual(first.json.safeguards, { mode: "x" }, "the field goes on as it came");
+      assert.equal(messagesTo(w, ANTHROPIC).length, 2);
+    } finally {
+      await w.home.cleanup();
+    }
+  });
+
   it("goes to an Anthropic account in balanced mode, never an alternate", async () => {
     const accounts = [
       {
