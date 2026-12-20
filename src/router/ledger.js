@@ -122,5 +122,7 @@ function moveMarks(entry) {
     ...(entry.moved && { moved: true }),
     ...(entry.crossOrg && { crossOrg: true }),
     ...(entry.dropped > 0 && { dropped: entry.dropped }),
+    ...(entry.commandCheck && { commandCheck: true }),
+    ...(entry.unchecked && { unchecked: true }),
   };
 }

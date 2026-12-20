@@ -76,10 +76,13 @@ describe("what Anthropic dropped, and the tally", () => {
 
   it("survives the ledger: the marks a move sets are kept on its row, and absent where unset", () => {
     const ledger = createLedger();
-    ledger.record({ at: 1, status: 200, moved: true, crossOrg: true, dropped: 2 });
+    ledger.record({ at: 1, status: 200, moved: true, crossOrg: true, dropped: 2, commandCheck: true, unchecked: true });
     ledger.record({ at: 2, status: 200 });
     const [plain, move] = ledger.recent(2);
-    assert.deepEqual([move.moved, move.crossOrg, move.dropped], [true, true, 2]);
+    assert.deepEqual(
+      [move.moved, move.crossOrg, move.dropped, move.commandCheck, move.unchecked],
+      [true, true, 2, true, true],
+    );
     assert.equal(Object.hasOwn(plain, "moved"), false);
     assert.equal(crossOrgMoves(ledger.recent(2)).worked, 1);
   });

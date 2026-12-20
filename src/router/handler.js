@@ -319,19 +319,19 @@ const PERMISSION_CHECK = /\bsecurity monitor for autonomous\b/iu;
 const PERMISSION_ROUTE = Object.freeze([Object.freeze({ name: "session", kind: "session" })]);
 
 /**
- * Auto mode's server-side check rides on ordinary requests: Claude Code adds
- * the `safeguards` body field with the `dangerous-tool-use-*` beta, and the
- * verdict returns in the same response's `safeguard_results`. Only Anthropic
- * runs it, so such a request may go to any Claude account but never to Z.ai
- * or a local endpoint, where the check would silently not happen (and from
- * 16 Feb 2027 Claude Code denies an action that has no verdict).
+ * Auto mode's server-side check rides on ordinary requests (the `safeguards`
+ * body field with the `dangerous-tool-use-*` beta; the verdict comes back as
+ * the response's `safeguard_results`). It does not decide where a request
+ * goes: a request the table gives a helper still goes there, the helper gets
+ * it without the field (body.js), and with no verdict in the reply Claude
+ * Code asks its own classifier, the PERMISSION_CHECK request above, which
+ * goes to Claude. So the work runs where the table says and only the command
+ * check reaches Claude. Claude Code keeps that fallback until 16 Feb 2027
+ * (gateway protocol, "Feature pass-through"). Rows mark both halves, so the
+ * ledger shows the helper turns sent unchecked and the checks that followed.
  */
 const AUTO_MODE_BETA = /^dangerous-tool-use-/u;
-const NO_SAFEGUARDS = new Set(["alternates", "zai", "endpoint"]);
-function checkedTargets(targets) {
-  const claude = targets.filter((target) => !NO_SAFEGUARDS.has(target.kind));
-  return claude.length > 0 ? claude : PERMISSION_ROUTE;
-}
+const HELPER_KINDS = new Set(["zai", "endpoint"]);
 
 /**
  * Request bytes per token, for the size estimate only an endpoint's context
@@ -410,12 +410,7 @@ export async function handleMessages({ req, res, path, deps: given }) {
   }
 
   const request = describeRequest(parsed, buffer, req);
-  const tabled = candidatesFor(config, request.klass).targets;
-  const candidates = request.permissionCheck
-    ? PERMISSION_ROUTE
-    : request.autoModeCheck
-      ? checkedTargets(tabled)
-      : tabled;
+  const candidates = request.permissionCheck ? PERMISSION_ROUTE : candidatesFor(config, request.klass).targets;
   const preferred = deps.affinity?.get(request) ?? null;
   const pick = (excluded = new Set()) =>
     selector.choose({
@@ -531,6 +526,9 @@ function ledgerRow({ startedAt, request, target, via, attemptIndex }) {
     kind: target.kind ?? null,
     session: request.sessionProfile ?? null,
     account: accountServed(target, request),
+    // Auto mode, as above: a command check sent to Claude, or a helper turn sent without the server's check.
+    ...(request.permissionCheck && { commandCheck: true }),
+    ...(request.autoModeCheck && HELPER_KINDS.has(target.kind) && { unchecked: true }),
   };
 }
 

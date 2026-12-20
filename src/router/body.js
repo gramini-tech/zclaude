@@ -202,6 +202,14 @@ function offPlatformBody(body, target, offPlatform, changes) {
     next = stripMetadata(next);
     changes.push("metadata removed");
   }
+  if (offPlatform && Object.hasOwn(next, "safeguards")) {
+    // Auto mode's server check runs only at Anthropic. Without the field the
+    // reply carries no verdict, so Claude Code sends its own command check,
+    // which the router gives to Claude (handler.js, PERMISSION_CHECK).
+    next = { ...next };
+    delete next.safeguards;
+    changes.push("auto mode's server check left for Claude Code's own command check");
+  }
   if (target?.kind === "endpoint") {
     next = adaptForEndpoint(next);
     changes.push("reduced to the plain Messages subset");
