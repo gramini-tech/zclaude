@@ -245,19 +245,29 @@ fn ensure_source(item: &str, global_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Link `item` in the profile to the shared copy. Two sessions starting together repair the same
+/// profile at once (mbp, 21 Dec 22:28: eleven "File exists" warnings in a minute, every link
+/// already right): a link that is already there and points at the shared copy is the result
+/// wanted, not an error; anything else in its place still is one.
 fn symlink_item(item: &str, global_dir: &Path, profile_dir: &Path) -> io::Result<()> {
+    let (source, target) = (global_dir.join(item), profile_dir.join(item));
     #[cfg(unix)]
-    std::os::unix::fs::symlink(global_dir.join(item), profile_dir.join(item))?;
+    let made = std::os::unix::fs::symlink(&source, &target);
     #[cfg(windows)]
-    {
-        let (source, target) = (global_dir.join(item), profile_dir.join(item));
-        if is_directory_item(item) {
-            std::os::windows::fs::symlink_dir(source, target)?;
-        } else {
-            std::os::windows::fs::symlink_file(source, target)?;
+    let made = if is_directory_item(item) {
+        std::os::windows::fs::symlink_dir(&source, &target)
+    } else {
+        std::os::windows::fs::symlink_file(&source, &target)
+    };
+    match made {
+        Err(e)
+            if e.kind() == io::ErrorKind::AlreadyExists
+                && fs::read_link(&target).is_ok_and(|to| to == source) =>
+        {
+            Ok(())
         }
+        other => other,
     }
-    Ok(())
 }
 
 fn same_bytes(a: &Path, b: &Path) -> bool {
@@ -540,4 +550,24 @@ pub fn detached_shares(config_dir: &str, share: (bool, bool)) -> Vec<String> {
         })
         .map(str::to_owned)
         .collect()
+}
+
+#[cfg(test)]
+mod race_tests {
+    use super::symlink_item;
+
+    /// A second repair racing the first finds the link made: done, not an error. Something else
+    /// in its place is still refused.
+    #[test]
+    #[cfg(unix)]
+    fn a_link_already_made_by_a_racing_repair_is_the_result_wanted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (global, profile) = (dir.path().join("g"), dir.path().join("p"));
+        std::fs::create_dir_all(global.join("agents")).unwrap();
+        std::fs::create_dir_all(&profile).unwrap();
+        symlink_item("agents", &global, &profile).unwrap();
+        symlink_item("agents", &global, &profile).unwrap();
+        std::fs::write(profile.join("CLAUDE.md"), "mine").unwrap();
+        assert!(symlink_item("CLAUDE.md", &global, &profile).is_err());
+    }
 }
