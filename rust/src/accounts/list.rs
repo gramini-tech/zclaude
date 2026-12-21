@@ -13,7 +13,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Provider, Registry};
 use crate::model::renew_state::RenewState;
-use crate::router::locks::{self, Facts, Hold};
+use crate::router::locks::{self, Facts, Hold, sign_in_here};
 use serde_json::{Value, json};
 
 use crate::accounts::binding::{AccountState as BindingState, account_state, describe_binding};
@@ -32,6 +32,8 @@ use crate::model::keychain::Keychain;
 pub struct Row {
     pub profile: Profile,
     pub probe: Probe,
+    /// The home the row was read on: what a signed-out row says to do depends on the machine.
+    pub home: Home,
 }
 
 /// Every registered profile, in `listRegistered` order, each read once.
@@ -48,6 +50,7 @@ pub fn rows(
         .map(|profile| Row {
             probe: probe(profile, home, env, security, kc),
             profile: profile.clone(),
+            home: home.clone(),
         })
         .collect()
 }
@@ -147,9 +150,10 @@ pub fn usage_key(profile: &Profile, identity: Option<&Identity>) -> String {
     }
 }
 
-/// How a profile's signed-in state reads at the end of a row.
+/// How a profile's signed-in state reads at the end of a row. A Claude profile with no login
+/// here says where to sign in, since its login never arrives by sync ([`sign_in_here`]).
 #[must_use]
-pub fn signed_in_text(probe: &Probe, profile: &Profile) -> String {
+pub fn signed_in_text(probe: &Probe, profile: &Profile, home: &Home) -> String {
     if let Some(fields) = local_fields(profile) {
         let network = fields
             .get("network")
@@ -166,7 +170,7 @@ pub fn signed_in_text(probe: &Probe, profile: &Profile) -> String {
     }
     match probe.signed_in {
         Some(SignedIn::Unknown(_)) => "unknown (keychain locked?)".to_owned(),
-        Some(SignedIn::Yes(false)) | None => "signed out".to_owned(),
+        Some(SignedIn::Yes(false)) | None => sign_in_here(home, &profile.name),
         Some(SignedIn::Yes(true)) => account_label(probe.identity.as_ref())
             .unwrap_or_else(|| format!("signed in ({})", probe.credential.as_str())),
     }
@@ -204,7 +208,7 @@ pub fn describe_share(share: (bool, bool)) -> String {
 /// lock, a signed-out or expired login and a renewal quarantine are read here; a refusal's
 /// sit-out lives in the router and shows on `api/state` only.
 #[must_use]
-pub fn lock_view(profile: &Profile, probe: &Probe, renew: &RenewState) -> Value {
+pub fn lock_view(profile: &Profile, probe: &Probe, renew: &RenewState, home: &Home) -> Value {
     let now = crate::model::time::now_js();
     let login = probe
         .secret
@@ -225,6 +229,7 @@ pub fn lock_view(profile: &Profile, probe: &Probe, renew: &RenewState) -> Value 
             &profile.name,
             login.as_ref().and_then(OAuth::lineage).as_deref(),
         ),
+        here: Some((home, profile.name.as_str())),
     };
     locks::view(Hold::of(profile, now).as_ref(), facts, None, now)
 }
@@ -243,11 +248,11 @@ pub fn summary(row: &Row, shared: &Shared, renew: &RenewState) -> Value {
         "identity": probe.identity,
         "accountKey": usage_key(profile, probe.identity.as_ref()),
         "credential": probe.credential.as_str(),
-        "account": signed_in_text(probe, profile),
+        "account": signed_in_text(probe, profile, &row.home),
         "sameAccountAs": shared.get(&profile.name).cloned().unwrap_or_default(),
         "binding": binding_summary(profile, probe.identity.as_ref()),
         "roles": crate::model::roles::to_value(&profile.roles),
-        "locked": lock_view(profile, probe, renew),
+        "locked": lock_view(profile, probe, renew, &row.home),
     });
     if let Some(fields) = local_fields(profile)
         && let (Some(out), Some(fields)) = (out.as_object_mut(), fields.as_object())
@@ -389,6 +394,13 @@ fn row_base(row: &Value) -> String {
     )
 }
 
+/// A lock's reason on its own, for the sentence `describe_lock` builds from an auth lock.
+fn plain_why(lock: &Value) -> &str {
+    lock.get("why")
+        .and_then(Value::as_str)
+        .unwrap_or("login expired")
+}
+
 /// The grey lines under a row: the default login changed outside zclaude, two
 /// names for one account (so both rows report one quota), a profile on the wrong account.
 fn notes(row: &Value) -> Vec<String> {
@@ -457,6 +469,7 @@ pub fn describe_lock(lock: &Value, now_ms: f64) -> String {
         .unwrap_or_default();
     match lock.get("source").and_then(Value::as_str) {
         Some("manual") => format!("locked{when}{why}; `zclaude account unlock` lifts it"),
+        Some("auth") => format!("out of the ranking ({})", plain_why(lock)),
         Some("penalty") => format!("sitting out{when}{why}"),
         _ => format!("out of the ranking{why}; `zclaude account lock` holds it out by hand"),
     }
@@ -597,10 +610,11 @@ mod lock_tests {
             describe_lock(&manual, now),
             "locked until you unlock it (desktop); `zclaude account unlock` lifts it"
         );
-        let auth = json!({ "until": null, "why": "signed out", "source": "auth" });
+        // A login problem carries its own fix and no lock hint.
+        let auth = json!({ "until": null, "why": "sign in on this machine: x", "source": "auth" });
         assert_eq!(
             describe_lock(&auth, now),
-            "out of the ranking (signed out); `zclaude account lock` holds it out by hand"
+            "out of the ranking (sign in on this machine: x)"
         );
         let penalty =
             json!({ "until": 1_766_301_000_000_u64, "why": "rate limited", "source": "penalty" });

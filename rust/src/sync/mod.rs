@@ -36,6 +36,8 @@ pub mod google;
 mod interop_tests;
 pub mod journal;
 pub mod keys_agent;
+#[cfg(test)]
+mod lineage_tests;
 pub mod local;
 pub mod login;
 pub mod login_api;

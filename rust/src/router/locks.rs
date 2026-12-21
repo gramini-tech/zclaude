@@ -8,8 +8,24 @@
 
 use serde_json::{Value, json};
 
+use crate::model::paths::Home;
 use crate::model::registry::Profile;
 use crate::router::machine::AccountState;
+
+/// What a profile with no login of its own on this machine is told to do. A Claude login
+/// never syncs (its refresh token is single-use, so two machines on one lineage sign each
+/// other out): each machine signs in for itself, here or through a machine that already has it.
+#[must_use]
+pub fn sign_in_here(home: &Home, name: &str) -> String {
+    let here = format!("`zclaude account login {name}` or the console's sign-in");
+    match crate::sync::state::peek(home, &crate::model::router_state::hostname()) {
+        Some(record) if record.is_on() => format!(
+            "sign in on this machine: {here}, or `zclaude sync login {}` from a signed-in one",
+            record.label
+        ),
+        _ => format!("sign in on this machine: {here}"),
+    }
+}
 
 /// A hand lock as ranking reads it: when it ends (`None`: never) and what it was for.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -38,44 +54,53 @@ impl Hold {
     }
 }
 
-/// What keeps an Anthropic account from taking work other than a hand lock.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// What keeps an Anthropic account from taking work other than a hand lock. `here` is the
+/// machine's home and the profile's name, for what a signed-out row says to do.
+#[derive(Debug, Clone, Copy, Default)]
 #[allow(clippy::struct_excessive_bools)] // independent facts about one login
-pub struct Facts {
+pub struct Facts<'a> {
     pub signed_out: bool,
     pub refresh_expired: bool,
     /// The access token has run out; the renewal job normally replaces it before that.
     pub access_expired: bool,
     pub drifted: bool,
     pub quarantined: bool,
+    pub here: Option<(&'a Home, &'a str)>,
 }
 
-impl Facts {
-    /// The login's own problem, as a person reads it; `None` when the login is usable.
-    fn auth_why(self) -> Option<&'static str> {
+impl Facts<'_> {
+    /// The login's own problem, as a person reads it, with what fixes it; `None` when the login is usable.
+    fn auth_why(&self) -> Option<String> {
         if self.signed_out {
-            Some("signed out")
-        } else if self.drifted {
-            Some("signed in to the wrong account")
-        } else if self.refresh_expired {
-            Some("the login has expired")
-        } else if self.access_expired {
-            Some("the access token has expired")
-        } else {
-            None
+            return Some(match self.here {
+                Some((home, name)) => sign_in_here(home, name),
+                None => "signed out".to_owned(),
+            });
         }
+        let why = if self.drifted {
+            "signed in to the wrong account"
+        } else if self.refresh_expired {
+            "the login has expired"
+        } else if self.access_expired {
+            "the access token has expired"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
     }
 }
 
 impl AccountState {
+    /// The account's facts as read on `home`, so a signed-out row can say where to sign in.
     #[must_use]
-    pub const fn facts(&self) -> Facts {
+    pub fn facts_on<'a>(&'a self, home: &'a Home) -> Facts<'a> {
         Facts {
             signed_out: self.signed_out,
             refresh_expired: self.refresh_expired,
             access_expired: self.access_expired,
             drifted: self.drifted,
             quarantined: self.quarantined,
+            here: Some((home, &self.name)),
         }
     }
 }
@@ -91,7 +116,12 @@ pub struct SitOut<'a> {
 /// `{until, why, source}` with `source` one of `manual`, `auth`, `quarantine`, `penalty`.
 /// A hand lock names the row when others apply too (it is the one the owner can lift).
 #[must_use]
-pub fn view(hold: Option<&Hold>, facts: Facts, sit_out: Option<SitOut<'_>>, now_ms: f64) -> Value {
+pub fn view(
+    hold: Option<&Hold>,
+    facts: Facts<'_>,
+    sit_out: Option<SitOut<'_>>,
+    now_ms: f64,
+) -> Value {
     if let Some(hold) = hold.filter(|h| h.holds(now_ms)) {
         return json!({ "until": hold.until_ms.map(crate::model::time::whole_ms), "why": hold.why, "source": "manual" });
     }

@@ -298,6 +298,29 @@ pub fn read(home: &Home, default_label: &str) -> Result<SyncState, StateError> {
     Ok(SyncState::from_value(&stored, machine, default_label))
 }
 
+/// The record as it stands, read only: `None` when the machine has none yet, and nothing is written.
+#[must_use]
+pub fn peek(home: &Home, default_label: &str) -> Option<SyncState> {
+    match store::read_json(&state_path(home)) {
+        Read::Json(value) if value.is_object() => {
+            let machine = value.get("machine").and_then(Value::as_str)?;
+            Some(SyncState::from_value(
+                &value,
+                machine.to_owned(),
+                default_label,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// What a machine is called in the vault: its label where it has one, else its host name.
+#[must_use]
+pub fn this_machine(home: &Home) -> String {
+    let host = crate::model::router_state::hostname();
+    peek(home, &host).map_or(host, |s| s.label)
+}
+
 /// Read, change, write: every writer of the record goes through here.
 pub fn update(
     home: &Home,

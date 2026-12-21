@@ -65,7 +65,10 @@ fn the_listing_carries_what_node_prints_and_the_extension_reads() {
         work.get("binding").unwrap().get("state"),
         Some(&json!("unbound"))
     );
-    assert_eq!(work.get("account"), Some(&json!("signed out")));
+    assert_eq!(
+        work["account"],
+        crate::router::locks::sign_in_here(&scratch.home, "work")
+    );
     assert!(
         work.get("accountKey")
             .unwrap()
@@ -104,7 +107,8 @@ fn the_listing_carries_what_node_prints_and_the_extension_reads() {
     );
     let work = text.lines().find(|l| l.starts_with("work")).unwrap();
     assert!(
-        work.starts_with("work    anthropic signed out") && work.ends_with("shares history"),
+        work.starts_with("work    anthropic sign in on this machine: `zclaude account login work`")
+            && work.ends_with("shares history"),
         "{work}"
     );
     let ml_line = text.lines().find(|l| l.starts_with("ml")).unwrap();
@@ -636,7 +640,10 @@ mod lock {
         let scratch = Scratch::new();
         add(&scratch, "work", "anthropic", &json!({}));
         assert_eq!(status(&scratch, "work")["source"], "auth");
-        assert_eq!(status(&scratch, "work")["why"], "signed out");
+        assert_eq!(
+            status(&scratch, "work")["why"],
+            "sign in on this machine: `zclaude account login work` or the console's sign-in"
+        );
         call(
             &scratch,
             "POST",

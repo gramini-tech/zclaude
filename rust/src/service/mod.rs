@@ -9,12 +9,12 @@
 mod api;
 mod busy;
 mod defs;
-mod keychain;
-mod lineage;
+pub(crate) mod keychain;
+pub(crate) mod lineage;
 pub(crate) mod manager;
 pub mod models;
 pub(crate) mod names;
-mod renew;
+pub(crate) mod renew;
 mod router_cmd;
 mod router_log;
 mod routing;
@@ -51,4 +51,4 @@ mod manager_tests;
 #[cfg(test)]
 mod renew_tests;
 #[cfg(test)]
-mod testkit;
+pub(crate) mod testkit;

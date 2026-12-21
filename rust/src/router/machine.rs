@@ -200,6 +200,7 @@ fn deadlines_of(
 /// The ranking as the CLI and the pages show it: per class, the accounts best first with
 /// the moment their perishable room must start being spent; every account's windows.
 fn standing(
+    home: &Home,
     states: &[AccountState],
     classes: &[&str],
     ranked: &HashMap<String, Vec<String>>,
@@ -236,7 +237,7 @@ fn standing(
                 "refreshExpired": a.refresh_expired,
                 "quarantined": a.quarantined,
                 "drifted": a.drifted,
-                "locked": crate::router::locks::view(a.locked.as_ref(), a.facts(), None, now),
+                "locked": crate::router::locks::view(a.locked.as_ref(), a.facts_on(home), None, now),
                 "weight": a.weight,
                 "sessions": a.sessions,
                 "windows": a.windows,
@@ -641,7 +642,7 @@ impl Machine {
             })
             .collect();
         let deadlines = deadlines_of(&states, &classes, demand, now);
-        let standing = standing(&states, &classes, &ranked, &deadlines, now);
+        let standing = standing(&self.home, &states, &classes, &ranked, &deadlines, now);
         let roles = self.role_view(&registry);
         // A lock on a Z.ai or local profile ends at a moment the alternates change at too.
         let lock_ends = held

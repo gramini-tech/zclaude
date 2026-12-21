@@ -120,3 +120,45 @@ fn the_hand_lock_names_the_row_when_others_apply_and_auth_comes_before_a_sit_out
         "quarantine"
     );
 }
+
+#[test]
+fn a_signed_out_row_says_where_to_sign_in_on_this_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("zc/sync")).unwrap();
+    let home = crate::model::paths::Home::at(dir.path().join("zc"));
+    let signed_out = |home: &crate::model::paths::Home| {
+        view(
+            None,
+            Facts {
+                signed_out: true,
+                here: Some((home, "work")),
+                ..Facts::default()
+            },
+            None,
+            NOW,
+        )["why"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    // Sync off: the two ways that need no other machine.
+    assert_eq!(
+        signed_out(&home),
+        "sign in on this machine: `zclaude account login work` or the console's sign-in"
+    );
+    // Sync on: a machine that already has the login can mint one for this one.
+    std::fs::write(
+        dir.path().join("zc/sync/state.json"),
+        json!({ "machine": "m1", "label": "mini", "fsm": { "state": "idle" } }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        signed_out(&home),
+        "sign in on this machine: `zclaude account login work` or the console's sign-in, or `zclaude sync login mini` from a signed-in one"
+    );
+    // The same text wherever a row is built from the place: the listing's row says it too.
+    assert_eq!(
+        crate::router::locks::sign_in_here(&home, "work"),
+        signed_out(&home)
+    );
+}

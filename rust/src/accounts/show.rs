@@ -42,6 +42,7 @@ pub fn payload(
                 profile,
                 &probe(profile, home, env, security, kc),
                 &crate::model::renew_state::RenewState::read(home),
+                home,
             ),
         });
     }
@@ -74,7 +75,9 @@ pub fn payload(
             profile,
             &probed,
             &crate::model::renew_state::RenewState::read(home),
+            home,
         ),
+        "account": crate::accounts::list::signed_in_text(&probed, profile, home),
     })
 }
 
@@ -270,7 +273,8 @@ fn anthropic_login_lines(
             match credential.as_str() {
                 "keychain" | "file" => format!("signed in ({credential})"),
                 "unknown" => "unknown (keychain locked?)".to_owned(),
-                _ => "signed out".to_owned(),
+                // No login here: the row's own text, which says where to sign in.
+                _ => text(payload, "account"),
             }
         ),
     };
