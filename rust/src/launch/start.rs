@@ -95,6 +95,10 @@ pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
             cli::warn(warning);
         }
     }
+    // The wordmark, on an interactive launch only (Node's cmdLaunch): not with --no-banner or ZCLAUDE_NO_BANNER.
+    if interactive {
+        crate::ui::banner::print_banner(env, parsed.flag("noBanner"));
+    }
     let (choices, registry_warnings) = list_profiles(&home, &vars);
     for warning in &registry_warnings {
         cli::warn(warning);
@@ -161,10 +165,16 @@ fn select_profile(
         id = None;
         via = "menu";
     }
-    let id = match id {
-        Some(id) => id,
-        None => ask_which(ctx, choices)?,
+    let mut listed: Option<Vec<Choice>> = None;
+    let id = if let Some(id) = id {
+        id
+    } else {
+        let (id, relisted) = ask_which(ctx, choices)?;
+        listed = relisted;
+        id
     };
+    // A profile added from the picker is not in the list this launch started with.
+    let choices = listed.as_deref().unwrap_or(choices);
     tracing::info!(%id, via, "profile selected");
     let Some(found) = find_profile(choices, &id) else {
         let available: Vec<&str> = choices.iter().map(|c| c.id.as_str()).collect();
@@ -180,8 +190,9 @@ fn select_profile(
     Ok(found.clone())
 }
 
-/// The question for a launch with no profile named and none configured.
-fn ask_which(ctx: &Ctx<'_>, choices: &[Choice]) -> Result<String, CliError> {
+/// The question for a launch with no profile named and none configured. The
+/// profiles are listed again when the picker added one (`a`).
+fn ask_which(ctx: &Ctx<'_>, choices: &[Choice]) -> Result<(String, Option<Vec<Choice>>), CliError> {
     if !ctx.interactive {
         return Err(
             CliError::usage("No profile selected and no terminal to ask.")
@@ -195,12 +206,18 @@ fn ask_which(ctx: &Ctx<'_>, choices: &[Choice]) -> Result<String, CliError> {
     } else {
         busy_by_profile(ctx, &rows)
     };
-    let picked = prompt::choose_profile(&rows, last_profile(ctx.home).as_deref(), &busy)
-        .ok_or_else(|| CliError::new(exit::INTERRUPTED, "No profile chosen."))?;
-    if let Err(error) = write_state(ctx.home, "lastProfile", picked.clone().into()) {
+    let picked = prompt::pick_profile(
+        &rows,
+        last_profile(ctx.home).as_deref(),
+        &busy,
+        ctx.home,
+        ctx.env,
+    )?;
+    if let Err(error) = write_state(ctx.home, "lastProfile", picked.id.clone().into()) {
         cli::debug(&format!("state not saved: {error}"));
     }
-    Ok(picked)
+    let relisted = picked.added.then(|| list_profiles(ctx.home, ctx.vars).0);
+    Ok((picked.id, relisted))
 }
 
 /// Running sessions per row, counted by the account each row holds now

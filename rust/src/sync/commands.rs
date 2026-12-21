@@ -27,7 +27,6 @@ use serde_json::{Value, json};
 
 use crate::sync::crypto::show_code;
 use crate::sync::error::SyncError;
-use crate::sync::terminal::Input;
 use crate::sync::watch::SIGNED_OUT_MESSAGE;
 
 const SUBCOMMANDS: [&str; 10] = [
@@ -277,7 +276,9 @@ fn off(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
             ));
         }
         let question = "Delete the vault from Drive? Every machine stops syncing, and profiles stay as they are on each.";
-        if !Input::new().confirm(question) {
+        let answer =
+            crate::ui::wizard::choose(question, &[("Delete it", "yes"), ("Keep it", "no")], "no")?;
+        if answer != "yes" {
             return Ok(exit::OK);
         }
         yes = true;
@@ -359,9 +360,13 @@ fn approve(home: &Home, env: &Env, wanted: Option<&str>, yes: bool) -> Outcome {
                 "Approving needs a terminal to confirm the code, or --yes.",
             ));
         }
-        if !Input::new().confirm(&format!(
-            "Let \"{label}\" sync your profiles? Its screen must show {code}."
-        )) {
+        let yes = format!("Yes, it shows {code}");
+        let answer = crate::ui::wizard::choose(
+            &format!("Let \"{label}\" sync your profiles? Its screen must show {code}."),
+            &[(yes.as_str(), "yes"), ("No", "no")],
+            "no",
+        )?;
+        if answer != "yes" {
             return Ok(exit::OK);
         }
     }

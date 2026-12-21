@@ -29,7 +29,6 @@ pub mod local;
 mod login_flow;
 pub mod paths;
 pub mod probe;
-pub mod prompt;
 pub mod roles;
 pub mod seed;
 pub mod server;

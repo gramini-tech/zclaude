@@ -211,14 +211,6 @@ impl Input {
         platform::prompt("\n");
         outcome
     }
-
-    /// Whether the person answers yes to `question` (the default is no).
-    pub fn confirm(&mut self, question: &str) -> bool {
-        platform::prompt(&format!("{question} [y/N] "));
-        let never = AtomicBool::new(false);
-        self.line(&never)
-            .is_some_and(|answer| matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
-    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,1089 @@
+{
+  "mode": "colour",
+  "profiles": [
+    {
+      "id": "auto",
+      "label": "Auto",
+      "description": "the Anthropic profile the router ranks first",
+      "meta": true
+    },
+    {
+      "id": "claude",
+      "label": "Claude Code",
+      "description": "me@example.com (your default login)",
+      "builtin": true
+    },
+    {
+      "id": "work",
+      "label": "work",
+      "description": "work@example.com · Acme",
+      "sharing": "shares config and history"
+    },
+    {
+      "id": "gramini",
+      "label": "gramini",
+      "description": "vipin@gramini.com"
+    },
+    {
+      "id": "zai",
+      "label": "Claude Code + Z.ai GLM Coding Plan",
+      "description": "GLM models through api.z.ai"
+    }
+  ],
+  "readings": {
+    "claude": {
+      "state": "ok",
+      "fiveHour": {
+        "pct": 12,
+        "resetsAt": 1797764400000
+      },
+      "weekly": {
+        "pct": 61,
+        "resetsAt": 1798102800000
+      },
+      "scoped": [
+        {
+          "name": "Fable",
+          "pct": 91
+        }
+      ]
+    },
+    "work": {
+      "state": "dead"
+    },
+    "gramini": {
+      "state": "throttled"
+    },
+    "zai": {
+      "state": "ok",
+      "fiveHour": {
+        "pct": 42,
+        "resetsAt": 1797760800000
+      },
+      "weekly": {
+        "pct": 55,
+        "resetsAt": 1798275600000
+      },
+      "scoped": []
+    }
+  },
+  "models": [
+    {
+      "id": "glm-5.4",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "glm-5.3-flash",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "glm-5.3",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "glm-5.2",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "glm-5.1",
+      "contextWindow": 200000
+    },
+    {
+      "id": "glm-5",
+      "contextWindow": 200000
+    },
+    {
+      "id": "glm-5-turbo",
+      "contextWindow": 204800
+    },
+    {
+      "id": "glm-4.7",
+      "contextWindow": 200000
+    },
+    {
+      "id": "glm-4.5-air",
+      "contextWindow": 128000
+    }
+  ],
+  "cases": [
+    {
+      "name": "provider",
+      "columns": 80,
+      "keys": [
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[A",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\n\u001b[36mClaude subscription or Console billing, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n  An Anthropic account\n\u001b[36m❯ A Z.ai GLM Coding Plan\u001b[39m\n  A model server of your own (vLLM)\n\n\u001b[36mGLM models through api.z.ai, signed in through your browser\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n\u001b[36m❯ A model server of your own (vLLM)\u001b[39m\n\n\u001b[36mon your LAN or VPN; takes sonnet- and haiku-class work through the router, never\u001b[39m\n\u001b[36m the main agent\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\n\u001b[36mClaude subscription or Console billing, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[A",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n\u001b[36m❯ A model server of your own (vLLM)\u001b[39m\n\n\u001b[36mon your LAN or VPN; takes sonnet- and haiku-class work through the router, never\u001b[39m\n\u001b[36m the main agent\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhat is this profile?\u001b[22m \u001b[36mA model server of your own (vLLM)\u001b[39m\u001b[58G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "vllm"
+    },
+    {
+      "name": "provider-number",
+      "columns": 80,
+      "keys": [
+        "2",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\n\u001b[36mClaude subscription or Console billing, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "2",
+          "out": "\u001b[24G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n  An Anthropic account\n\u001b[36m❯ A Z.ai GLM Coding Plan\u001b[39m\n  A model server of your own (vLLM)\n\n\u001b[36mGLM models through api.z.ai, signed in through your browser\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[22G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhat is this profile?\u001b[22m \u001b[36mA Z.ai GLM Coding Plan\u001b[39m\u001b[47G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "zai"
+    },
+    {
+      "name": "provider-prefix",
+      "columns": 80,
+      "keys": [
+        "a z",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\n\u001b[36mClaude subscription or Console billing, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "a z",
+          "out": "\u001b[24G\u001b[25G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n  An Anthropic account\n\u001b[36m❯ A Z.ai GLM Coding Plan\u001b[39m\n  A model server of your own (vLLM)\n\n\u001b[36mGLM models through api.z.ai, signed in through your browser\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G\u001b[24G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[21G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhat is this profile?\u001b[22m \u001b[36mA Z.ai GLM Coding Plan\u001b[39m\u001b[47G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "zai"
+    },
+    {
+      "name": "provider-narrow",
+      "columns": 36,
+      "keys": [
+        "\u001b[B",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\n\u001b[36mClaude subscription or Console billi\u001b[39m\n\u001b[36mng, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n  An Anthropic account\n\u001b[36m❯ A Z.ai GLM Coding Plan\u001b[39m\n  A model server of your own (vLLM)\n\n\u001b[36mGLM models through api.z.ai, signed \u001b[39m\n\u001b[36min through your browser\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhat is this profile?\u001b[22m \u001b[36mA Z.ai GLM C\u001b[39m\n\u001b[36moding Plan\u001b[39m\u001b[11G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "zai"
+    },
+    {
+      "name": "sharing",
+      "columns": 80,
+      "keys": [
+        "\u001b[B",
+        "\u001b[B",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat should this profile share with your main Claude Code setup?\u001b[22m\n\u001b[36m❯ Settings and history\u001b[39m\n  Settings only\n  History only\n  Nothing\n\n\u001b[36mReady to use at once: your settings, skills, commands and agents, plus /resume a\u001b[39m\n\u001b[36mnd prompt history\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat should this profile share with your main Claude Code setup?\u001b[22m\n  Settings and history\n\u001b[36m❯ Settings only\u001b[39m\n  History only\n  Nothing\n\n\u001b[36mYour setup, but its own transcripts and prompt history. Sensible when one profil\u001b[39m\n\u001b[36me is work and another personal\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat should this profile share with your main Claude Code setup?\u001b[22m\n  Settings and history\n  Settings only\n\u001b[36m❯ History only\u001b[39m\n  Nothing\n\n\u001b[36mShared transcripts and prompt history, but its own settings\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhat should this profile share with your main Claude Code setup?\u001b[22m \u001b[36mHistory only\u001b[39m\u001b[80G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "config": false,
+        "history": true
+      }
+    },
+    {
+      "name": "copy-mcp",
+      "columns": 80,
+      "keys": [
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mCopy your 2 MCP servers into this profile? slack carry values that are probabl\u001b[22m\n\u001b[1my secrets.\u001b[22m\n\u001b[36m❯ Yes, copy them\u001b[39m\n  No, start without MCP servers\n\n\u001b[36mgithub, slack\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mCopy your 2 MCP servers into this profile? slack carry values that are probabl\u001b[22m\n\u001b[1my secrets.\u001b[22m \u001b[36mYes, copy them\u001b[39m\u001b[26G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": true
+    },
+    {
+      "name": "which-to-remove",
+      "columns": 80,
+      "keys": [
+        "\u001b[B",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhich profile do you want to remove?\u001b[22m\n\u001b[36m❯ work\u001b[39m\n  side\n\n\u001b[36mwork@example.com\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhich profile do you want to remove?\u001b[22m\n  work\n\u001b[36m❯ side\u001b[39m\n\n\u001b[36mside@example.com\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhich profile do you want to remove?\u001b[22m \u001b[36mside\u001b[39m\u001b[44G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "side"
+    },
+    {
+      "name": "served-model",
+      "columns": 80,
+      "keys": [
+        "\u001b[B",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mThe server hosts several models. Which one is this profile for?\u001b[22m\n\u001b[36m❯ qwen3-coder\u001b[39m\n  llama-3.3\n\n\u001b[36m131072 tokens of context\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mThe server hosts several models. Which one is this profile for?\u001b[22m\n  qwen3-coder\n\u001b[36m❯ llama-3.3\u001b[39m\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mThe server hosts several models. Which one is this profile for?\u001b[22m \u001b[36mllama-3.3\u001b[39m\u001b[76G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "llama-3.3",
+        "contextWindow": null
+      }
+    },
+    {
+      "name": "equivalent",
+      "columns": 80,
+      "keys": [
+        "\u001b[B",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhich Claude class can qwen3-coder stand in for? It answers that class and eve\u001b[22m\n\u001b[1mry class below it.\u001b[22m\n  haiku\n\u001b[36m❯ sonnet\u001b[39m\n  opus\n  fable\n\n\u001b[36msubagents and helpers too (what most hosted models suit)\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhich Claude class can qwen3-coder stand in for? It answers that class and eve\u001b[22m\n\u001b[1mry class below it.\u001b[22m\n  haiku\n  sonnet\n\u001b[36m❯ opus\u001b[39m\n  fable\n\n\u001b[36mopus-class work, only where you route opus to the alternates; the main agent sta\u001b[39m\n\u001b[36mys on Claude\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhich Claude class can qwen3-coder stand in for? It answers that class and eve\u001b[22m\n\u001b[1mry class below it.\u001b[22m \u001b[36mopus\u001b[39m\u001b[24G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "opus"
+    },
+    {
+      "name": "confirm",
+      "columns": 80,
+      "keys": [
+        "\u001b[B",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mClaude Code will apply those settings values. What do you want to do?\u001b[22m\n\u001b[36m❯ Quit so I can edit the settings file\u001b[39m\n  Launch anyway with the settings values in effect\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mClaude Code will apply those settings values. What do you want to do?\u001b[22m\n  Quit so I can edit the settings file\n\u001b[36m❯ Launch anyway with the settings values in effect\u001b[39m\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mClaude Code will apply those settings values. What do you want to do?\u001b[22m \u001b[36mLaunch a\u001b[39m\n\u001b[36mnyway with the settings values in effect\u001b[39m\u001b[41G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "continue"
+    },
+    {
+      "name": "save-location",
+      "columns": 80,
+      "keys": [
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mSave these choices?\u001b[22m\n\u001b[36m❯ This project\u001b[39m\n  User default (update)\n  Don't save\n\n\u001b[36m/work/app/.zclaude/env\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mSave these choices?\u001b[22m \u001b[36mThis project\u001b[39m\u001b[35G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "project"
+    },
+    {
+      "name": "launch-menu",
+      "columns": 80,
+      "keys": [
+        "\u001b[A",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat do you want to launch?\u001b[22m\n  Auto\n  Claude Code\n\u001b[36m❯ work\u001b[39m\n\n\u001b[36mwork@example.com\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[A",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat do you want to launch?\u001b[22m\n  Auto\n\u001b[36m❯ Claude Code\u001b[39m\n  work\n\n\u001b[36mme@example.com (your default login)\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhat do you want to launch?\u001b[22m \u001b[36mClaude Code\u001b[39m\u001b[42G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "claude"
+    },
+    {
+      "name": "model-wizard",
+      "columns": 80,
+      "keys": [
+        "\u001b[B",
+        "\u001b[B",
+        "\r",
+        "\r",
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\r",
+        "my-model",
+        "\r",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mPrimary model (what you talk to):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n\u001b[36m❯ glm-5.3  (1M context)\u001b[39m\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[36mcurrent selection\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPrimary model (what you talk to):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n\u001b[36m❯ glm-5.2  (1M context)\u001b[39m\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPrimary model (what you talk to):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n\u001b[36m❯ glm-5.1  (200K context)\u001b[39m\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mPrimary model (what you talk to):\u001b[22m \u001b[36mglm-5.1  (200K context)\u001b[39m\u001b[60G\n\u001b[G\u001b[?25h\u001b[34m?\u001b[39m \u001b[1mSubagent model (background agents, Task tool):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n\u001b[36m❯ glm-5.2  (1M context)\u001b[39m\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[36mcurrent selection\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mSubagent model (background agents, Task tool):\u001b[22m \u001b[36mglm-5.2  (1M context)\u001b[39m\u001b[71G\n\u001b[G\u001b[?25h\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n\u001b[36m❯ glm-5.3-flash  (1M context)\u001b[39m\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[36mcurrent selection\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n\u001b[36m❯ glm-5.3  (1M context)\u001b[39m\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n\u001b[36m❯ glm-5.2  (1M context)\u001b[39m\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n\u001b[36m❯ glm-5.1  (200K context)\u001b[39m\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n\u001b[36m❯ glm-5  (200K context)\u001b[39m\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n\u001b[36m❯ glm-5-turbo  (205K context)\u001b[39m\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n\u001b[36m❯ glm-4.7  (200K context)\u001b[39m\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n\u001b[36m❯ glm-4.5-air  (128K context)\u001b[39m\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n\u001b[36m❯ Enter a custom model id\u001b[39m\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": ""
+        },
+        {
+          "keys": "\u001b[B",
+          "out": ""
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m \u001b[36mEnter a custom model id\u001b[39m\u001b[71G\n\u001b[G\u001b[?25h\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m \u001b[2m(glm-5.3-flash)\u001b[22m\u001b[29G"
+        },
+        {
+          "keys": "my-model",
+          "out": "\u001b[30G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m m\u001b[14G\u001b[15G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my\u001b[15G\u001b[16G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-\u001b[16G\u001b[17G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-m\u001b[17G\u001b[18G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-mo\u001b[18G\u001b[19G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-mod\u001b[19G\u001b[20G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-mode\u001b[20G\u001b[21G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-model\u001b[21G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[13G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-model\u001b[21G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mModel id:\u001b[22m \u001b[36mmy-model\u001b[39m\u001b[21G\n\u001b[G\u001b[?25h"
+        },
+        {
+          "keys": "\r",
+          "out": ""
+        }
+      ],
+      "answer": {
+        "primary": "glm-5.1",
+        "subagent": "glm-5.2",
+        "fast": "my-model"
+      }
+    },
+    {
+      "name": "name",
+      "columns": 80,
+      "keys": [
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[2m(work)\u001b[22m\u001b[71G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[2m(work)\u001b[22m\u001b[71G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m work\u001b[68G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[36mwork\u001b[39m\u001b[68G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "work"
+    },
+    {
+      "name": "name-typed",
+      "columns": 80,
+      "keys": [
+        "ab",
+        "\r",
+        "c",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m\u001b[64G"
+        },
+        {
+          "keys": "ab",
+          "out": "\u001b[65G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m a\u001b[65G\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m ab\u001b[66G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m ab\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m ab\n\u001b[31m> Names need at least three characters.\u001b[39m\u001b[1A\u001b[66G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m ab\n\u001b[31m> Names need at least three characters.\u001b[39m\u001b[1A\u001b[66G"
+        },
+        {
+          "keys": "c",
+          "out": "\u001b[67G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m abc\u001b[67G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m abc\u001b[67G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[36mabc\u001b[39m\u001b[67G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "abc"
+    },
+    {
+      "name": "name-tab",
+      "columns": 80,
+      "keys": [
+        "\t",
+        "x",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[2m(side)\u001b[22m\u001b[71G"
+        },
+        {
+          "keys": "\t",
+          "out": "\u001b[73G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m side\u001b[68G"
+        },
+        {
+          "keys": "x",
+          "out": "\u001b[69G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m sidex\u001b[69G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m sidex\u001b[69G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[36msidex\u001b[39m\u001b[69G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "sidex"
+    },
+    {
+      "name": "name-edit",
+      "columns": 80,
+      "keys": [
+        "abcd",
+        "\u001b[D",
+        "\u001b[D",
+        "",
+        "X",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m\u001b[64G"
+        },
+        {
+          "keys": "abcd",
+          "out": "\u001b[65G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m a\u001b[65G\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m ab\u001b[66G\u001b[67G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m abc\u001b[67G\u001b[68G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m abcd\u001b[68G"
+        },
+        {
+          "keys": "\u001b[D",
+          "out": "\u001b[67G"
+        },
+        {
+          "keys": "\u001b[D",
+          "out": "\u001b[66G"
+        },
+        {
+          "keys": "",
+          "out": "\u001b[65G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m acd\u001b[65G"
+        },
+        {
+          "keys": "X",
+          "out": "\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m aXcd\u001b[66G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m aXcd\u001b[68G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[36maXcd\u001b[39m\u001b[68G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "axcd"
+    },
+    {
+      "name": "server-url",
+      "columns": 80,
+      "keys": [
+        "ml.lan",
+        "\r",
+        "\u0015",
+        "http://ml.lan:8003",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m\u001b[43G"
+        },
+        {
+          "keys": "ml.lan",
+          "out": "\u001b[44G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m m\u001b[44G\u001b[45G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m ml\u001b[45G\u001b[46G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m ml.\u001b[46G\u001b[47G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m ml.l\u001b[47G\u001b[48G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m ml.la\u001b[48G\u001b[49G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m ml.lan\u001b[49G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[43G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m ml.lan\u001b[49G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m ml.lan\n\u001b[31m> An http or https address with host and port, such as ml.lan:8003 over http\u001b[39m\u001b[1A\u001b[49G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m ml.lan\n\u001b[31m> An http or https address with host and port, such as ml.lan:8003 over http\u001b[39m\u001b[1A\u001b[49G"
+        },
+        {
+          "keys": "\u0015",
+          "out": "\u001b[43G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m\u001b[43G"
+        },
+        {
+          "keys": "http://ml.lan:8003",
+          "out": "\u001b[44G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m h\u001b[44G\u001b[45G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m ht\u001b[45G\u001b[46G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m htt\u001b[46G\u001b[47G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http\u001b[47G\u001b[48G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http:\u001b[48G\u001b[49G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http:/\u001b[49G\u001b[50G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://\u001b[50G\u001b[51G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://m\u001b[51G\u001b[52G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml\u001b[52G\u001b[53G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml.\u001b[53G\u001b[54G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml.l\u001b[54G\u001b[55G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml.la\u001b[55G\u001b[56G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml.lan\u001b[56G\u001b[57G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml.lan:\u001b[57G\u001b[58G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml.lan:8\u001b[58G\u001b[59G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml.lan:80\u001b[59G\u001b[60G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml.lan:800\u001b[60G\u001b[61G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml.lan:8003\u001b[61G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[43G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m http://ml.lan:8003\u001b[61G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mIts base URL (where /v1/models answers)\u001b[22m \u001b[36mhttp://ml.lan:8003\u001b[39m\u001b[61G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "http://ml.lan:8003"
+    },
+    {
+      "name": "api-key",
+      "columns": 80,
+      "keys": [
+        "short",
+        "\r",
+        "",
+        "0123456789abcdef0123.ABCD",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[40G"
+        },
+        {
+          "keys": "short",
+          "out": "\u001b[41G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[41G\u001b[42G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m **\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[42G\u001b[43G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ***\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[43G\u001b[44G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ****\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[44G\u001b[45G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *****\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[45G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[40G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *****\u001b[45G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *****\n\u001b[31m> That does not look like a Z.ai key (expected id.secret).\u001b[39m\u001b[1A\u001b[45G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *****\n\u001b[31m> That does not look like a Z.ai key (expected id.secret).\u001b[39m\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[2A\u001b[45G"
+        },
+        {
+          "keys": "",
+          "out": "\u001b[44G\u001b[2B\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ****\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[44G\u001b[43G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ***\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[43G\u001b[42G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m **\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[42G\u001b[41G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[41G\u001b[40G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[40G"
+        },
+        {
+          "keys": "0123456789abcdef0123.ABCD",
+          "out": "\u001b[41G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[41G\u001b[42G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m **\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[42G\u001b[43G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ***\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[43G\u001b[44G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ****\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[44G\u001b[45G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *****\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[45G\u001b[46G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ******\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[46G\u001b[47G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *******\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[47G\u001b[48G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ********\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[48G\u001b[49G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *********\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[49G\u001b[50G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m **********\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[50G\u001b[51G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ***********\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[51G\u001b[52G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[52G\u001b[53G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[53G\u001b[54G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m **************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[54G\u001b[55G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ***************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[55G\u001b[56G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ****************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[56G\u001b[57G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *****************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[57G\u001b[58G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ******************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[58G\u001b[59G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *******************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[59G\u001b[60G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ********************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[60G\u001b[61G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *********************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[61G\u001b[62G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m **********************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[62G\u001b[63G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ***********************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[63G\u001b[64G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ************************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[64G\u001b[65G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *************************\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[65G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[40G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *************************\u001b[65G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m \u001b[36m*************************\u001b[39m\u001b[65G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": "0123456789abcdef0123.ABCD"
+    },
+    {
+      "name": "api-key-reveal",
+      "columns": 80,
+      "keys": [
+        "abc",
+        "\u0014",
+        "\u0014"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[40G"
+        },
+        {
+          "keys": "abc",
+          "out": "\u001b[41G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m *\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[41G\u001b[42G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m **\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[42G\u001b[43G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ***\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[43G"
+        },
+        {
+          "keys": "\u0014",
+          "out": "\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m abc\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[43G"
+        },
+        {
+          "keys": "\u0014",
+          "out": "\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPaste your Z.ai coding-plan API key:\u001b[22m ***\n\u001b[1mctrl+t\u001b[22m \u001b[2mtoggle visibility\u001b[22m\u001b[1A\u001b[43G"
+        }
+      ],
+      "pending": true
+    },
+    {
+      "name": "cancel",
+      "columns": 80,
+      "keys": [
+        "\u001b[B",
+        "\u0003"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\n\u001b[36mClaude subscription or Console billing, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n  An Anthropic account\n\u001b[36m❯ A Z.ai GLM Coding Plan\u001b[39m\n  A model server of your own (vLLM)\n\n\u001b[36mGLM models through api.z.ai, signed in through your browser\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+        },
+        {
+          "keys": "\u0003",
+          "out": "\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "failed": "InterruptedError: Cancelled."
+    },
+    {
+      "name": "menu-launch",
+      "columns": 80,
+      "keys": [
+        "\u001b[B",
+        "\u001b[B",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n  Auto\n\u001b[36m❯ Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\u001b[0m\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  me@example.com (your default login)\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n\u001b[36m❯ work                  login expired\u001b[0m\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  work@example.com · Acme, shares config and history, login expired — press s,…\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh · s sign in\u001b[0m\u001b[65G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mwork\u001b[0m\u001b[35G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "work",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-wrap",
+      "columns": 80,
+      "keys": [
+        "\u001b[A",
+        "\u001b[A",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "\u001b[A",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n\u001b[36m❯ Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\u001b[0m\n\u001b[90m  Claude Code + Z.ai GLM Coding Plan, GLM models through api.z.ai\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "\u001b[A",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n\u001b[36m❯ gramini               usage rate limited, try again shortly\u001b[0m\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  vipin@gramini.com\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mgramini\u001b[0m\u001b[38G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "gramini",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-default",
+      "columns": 80,
+      "keys": [
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n\u001b[36m❯ gramini               usage rate limited, try again shortly\u001b[0m\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  vipin@gramini.com\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mgramini\u001b[0m\u001b[38G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "gramini",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-number",
+      "columns": 80,
+      "keys": [
+        "4",
+        "9",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "4",
+          "out": "\u001b[54G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n\u001b[36m❯ gramini               usage rate limited, try again shortly\u001b[0m\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  vipin@gramini.com\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "9",
+          "out": "\u001b[54G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[52G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mgramini\u001b[0m\u001b[38G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "gramini",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-sign-in",
+      "columns": 80,
+      "keys": [
+        "s"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n\u001b[36m❯ work                  login expired\u001b[0m\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  work@example.com · Acme, shares config and history, login expired — press s,…\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh · s sign in\u001b[0m\u001b[65G"
+        },
+        {
+          "keys": "s",
+          "out": "\u001b[66G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mwork\u001b[0m\u001b[35G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "work",
+        "action": "signIn"
+      }
+    },
+    {
+      "name": "menu-sign-in-not-offered",
+      "columns": 80,
+      "keys": [
+        "s",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n\u001b[36m❯ gramini               usage rate limited, try again shortly\u001b[0m\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  vipin@gramini.com\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "s",
+          "out": "\u001b[54G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[53G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mgramini\u001b[0m\u001b[38G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "gramini",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-add",
+      "columns": 80,
+      "keys": [
+        "a"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "a",
+          "out": "\u001b[54G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36ma new profile\u001b[0m\u001b[44G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": null,
+        "action": "add"
+      }
+    },
+    {
+      "name": "menu-refresh",
+      "columns": 80,
+      "keys": [
+        "r",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "r",
+          "out": "\u001b[54G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[53G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mAuto\u001b[0m\u001b[35G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "auto",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-mode",
+      "columns": 80,
+      "keys": [
+        "m",
+        "m",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh · m mode: claude\u001b[0m\u001b[70G"
+        },
+        {
+          "keys": "m",
+          "out": "\u001b[71G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh · m mode: auto\u001b[0m\u001b[68G"
+        },
+        {
+          "keys": "m",
+          "out": "\u001b[69G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh · m mode: edits\u001b[0m\u001b[69G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[67G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mAuto\u001b[0m\u001b[35G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "auto",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-missing",
+      "columns": 80,
+      "keys": [
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work\n  gramini\n  Claude Code + Z.ai …\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh (some usage missing)\u001b[0m\u001b[74G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mAuto\u001b[0m\u001b[35G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "auto",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-loading",
+      "columns": 80,
+      "keys": [
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto                  checking…\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               checking…\n  Claude Code + Z.ai …  checking…\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh   (usage 2/4)\u001b[0m\u001b[67G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mAuto\u001b[0m\u001b[35G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "auto",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-no-usage",
+      "columns": 80,
+      "keys": [
+        "\u001b[B",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code\n  work\n  gramini\n  Claude Code + Z.ai …\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile\u001b[0m\u001b[41G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n  Auto\n\u001b[36m❯ Claude Code\u001b[0m\n  work\n  gramini\n  Claude Code + Z.ai …\n\u001b[90m  me@example.com (your default login)\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile\u001b[0m\u001b[41G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mClaude Code\u001b[0m\u001b[42G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "claude",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-narrow",
+      "columns": 52,
+      "keys": [
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\u001b[B",
+        "\r"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code            12%      61%\n  work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\n\u001b[1G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours  week\u001b[0m\n  Auto\n\u001b[36m❯ Claude Code            12%      61%\u001b[0m\n  work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n\u001b[90m  me@example.com (your default login)\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\n\u001b[1G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours  week\u001b[0m\n  Auto\n  Claude Code            12%      61%\n\u001b[36m❯ work                  login expired\u001b[0m\n  gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n\u001b[90m  work@example.com · Acme, shares config and histo…\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[39m\n\u001b[90m · s sign in\u001b[0m\u001b[13G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours  week\u001b[0m\n  Auto\n  Claude Code            12%      61%\n  work                  login expired\n\u001b[36m❯ gramini               usage rate limited, try agai\u001b[39m\n\u001b[36mn shortly\u001b[0m\n  Claude Code + Z.ai …   42%      55%\n\u001b[90m  vipin@gramini.com\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\n\u001b[1G"
+        },
+        {
+          "keys": "\u001b[B",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours  week\u001b[0m\n  Auto\n  Claude Code            12%      61%\n  work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n\u001b[36m❯ Claude Code + Z.ai …   42%      55%\u001b[0m\n\u001b[90m  Claude Code + Z.ai GLM Coding Plan, GLM models t…\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\n\u001b[1G"
+        },
+        {
+          "keys": "\r",
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[36m?\u001b[0m What do you want to launch? \u001b[36mClaude Code + Z.ai GLM\u001b[39m\n\u001b[36m Coding Plan\u001b[0m\u001b[13G\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "answer": {
+        "id": "zai",
+        "action": "launch"
+      }
+    },
+    {
+      "name": "menu-cancel",
+      "columns": 80,
+      "keys": [
+        "\u0003"
+      ],
+      "steps": [
+        {
+          "out": "\u001b[36m?\u001b[0m What do you want to launch?\n\u001b[90m  profile               5 hours                  week\u001b[0m\n\u001b[36m❯ Auto\u001b[0m\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n\u001b[90m  the Anthropic profile the router ranks first\u001b[0m\n\u001b[90m↑↓ move · enter launch · a add a profile · r refresh\u001b[0m\u001b[53G"
+        },
+        {
+          "keys": "\u0003",
+          "out": "\n\u001b[G\u001b[?25h"
+        }
+      ],
+      "failed": "InterruptedError: Cancelled."
+    }
+  ]
+}

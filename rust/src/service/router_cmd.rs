@@ -5,8 +5,6 @@
 //! only makes sure the daemon is there to switch. Reads fall back to the same
 //! handlers run in this process when the daemon is down.
 
-use std::io::{BufRead as _, Write as _};
-
 use crate::model::api::{ApiError, Call, Client, Ctx, Reply};
 use crate::model::cli::{self, CliError, Outcome, Parsed, Stream, Style, paint};
 use crate::model::env::Env;
@@ -462,15 +460,6 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
 
 // ----------------------------------------------------------------- on / off
 
-/// A yes from a terminal, defaulting to no.
-fn confirm(question: &str) -> bool {
-    let _ = write!(std::io::stderr(), "{question} [y/N] ");
-    let _ = std::io::stderr().flush();
-    let mut line = String::new();
-    std::io::stdin().lock().read_line(&mut line).is_ok()
-        && matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
-}
-
 /// Say what routing risks and take a yes before turning it on. A terminal is
 /// asked, defaulting to no; a script has to pass `--yes`, which is the record
 /// that somebody read this.
@@ -490,7 +479,15 @@ fn accept_risk(parsed: &Parsed, balanced: bool) -> Result<(), CliError> {
         return Err(CliError::usage("Routing was not turned on.")
             .with_hint("Pass --yes to turn it on having read the above."));
     }
-    if confirm("Turn routing on for your Anthropic accounts anyway?") {
+    let answer = crate::ui::wizard::choose(
+        "Turn routing on for your Anthropic accounts anyway?",
+        &[
+            ("No, leave it off", "no"),
+            ("Yes, I accept the risk to these accounts", "yes"),
+        ],
+        "no",
+    )?;
+    if answer == "yes" {
         Ok(())
     } else {
         Err(CliError::new(

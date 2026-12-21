@@ -4,8 +4,6 @@
 //! `self update`, `self install`, `self uninstall`'s file half, and `setup editor` when the
 //! daemon is not running. Everything that reads or changes the daemon's state goes through its API.
 
-use std::io::Write as _;
-
 use crate::model::api::{Client, ErrorKind};
 use crate::model::cli::{
     CliError, Outcome, Parsed, Stream, Style, error, exit, info, interactive, out, paint,
@@ -363,11 +361,13 @@ fn self_services(parsed: &Parsed, home: &Home) -> Outcome {
     Ok(exit::OK)
 }
 
-fn confirmed(question: &str) -> bool {
-    let _ = write!(std::io::stderr(), "{question} [y/N] ");
-    let _ = std::io::stderr().flush();
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer).is_ok() && answer.trim().to_lowercase().starts_with('y')
+fn confirmed(question: &str) -> Result<bool, CliError> {
+    let answer = crate::ui::wizard::choose(
+        question,
+        &[("No, keep it", "no"), ("Yes, remove it", "yes")],
+        "no",
+    )?;
+    Ok(answer == "yes")
 }
 
 /// The profile names in a `GET profiles` answer.
@@ -387,7 +387,7 @@ fn self_uninstall(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
     let keep = parsed.flag("keepConfig");
     if interactive()
         && !parsed.flag("yes")
-        && !confirmed("Remove zclaude, its profiles and their logins from this machine?")
+        && !confirmed("Remove zclaude, its profiles and their logins from this machine?")?
     {
         return Err(CliError::usage("Nothing was removed."));
     }

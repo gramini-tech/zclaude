@@ -9,6 +9,7 @@ use crate::model::paths::{Home, PathError, folds_case, validate_profile_name};
 use serde_json::{Value, json};
 
 use crate::accounts::client;
+use crate::ui::wizard;
 
 /// How a provider reads in a sentence.
 #[must_use]
@@ -140,7 +141,7 @@ pub(crate) fn parse_share(value: Option<&str>) -> Result<Option<(bool, bool)>, C
 
 /// Create a profile and sign it in.
 pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
-    let interactive = crate::accounts::prompt::interactive();
+    let interactive = cli::interactive();
     let given = parsed.arg(1);
     let provider_flag = parse_provider(parsed.value("provider"))?;
     if !interactive && (given.is_none() || provider_flag.is_none()) {
@@ -157,10 +158,7 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
     };
     let name = match given {
         Some(given) => check(given)?,
-        None => crate::accounts::prompt::ask_valid(
-            "Name for this profile (you will run it as `zclaude <name>`):",
-            check,
-        )?,
+        None => ask_name(&check)?,
     };
     let provider = ask_provider(provider_flag, interactive)?;
     if provider == "vllm" {
@@ -170,7 +168,7 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
     // Trusted folders come along whenever settings are shared; MCP servers are
     // asked about only when there are some, naming the ones that carry secrets.
     let seed = Seed::read(env);
-    let mcp = interactive && ask_mcp(&seed);
+    let mcp = interactive && ask_mcp(&seed)?;
     let trust = share.0 && !seed.trusted.is_empty();
     let body = json!({
         "name": name,
@@ -200,6 +198,13 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
     first_sign_in(&record, &record_name, parsed, env, &client)
 }
 
+/// The name, asked for and checked as it is typed so a bad one is corrected in place.
+fn ask_name(check: &dyn Fn(&str) -> Result<String, CliError>) -> Result<String, CliError> {
+    let validate = |raw: &str| check(raw).map(|_| ()).map_err(|e| e.message);
+    let typed = wizard::ask(&mut wizard::profile_name(&validate, ""))?;
+    check(&typed)
+}
+
 /// The provider, given as a flag or asked for.
 fn ask_provider(flag: Option<&'static str>, interactive: bool) -> Result<&'static str, CliError> {
     if let Some(provider) = flag {
@@ -211,21 +216,7 @@ fn ask_provider(flag: Option<&'static str>, interactive: bool) -> Result<&'stati
         )
         .with_hint("Example: zclaude account add work --provider anthropic --no-login"));
     }
-    let choice = crate::accounts::prompt::choose(
-        "What is this profile for?",
-        &[
-            (
-                "An Anthropic account (Claude Pro or Max, a Claude Code login)",
-                "anthropic",
-            ),
-            ("A Z.ai GLM Coding Plan key", "zai"),
-            (
-                "A model server of your own (vLLM, Ollama, anything that answers Anthropic's API)",
-                "vllm",
-            ),
-        ],
-        "anthropic",
-    )?;
+    let choice = wizard::ask(&mut wizard::provider())?;
     Ok(match choice.as_str() {
         "zai" => "zai",
         "vllm" => "vllm",
@@ -241,25 +232,7 @@ fn ask_share(flag: Option<&str>, interactive: bool) -> Result<(bool, bool), CliE
     if !interactive {
         return Ok((true, true));
     }
-    let choice = crate::accounts::prompt::choose(
-        "What should this profile share with your main Claude Code setup?",
-        &[
-            (
-                "Settings and history: ready to use at once, plus /resume and prompt history",
-                "all",
-            ),
-            (
-                "Settings only: its own transcripts, sensible when one profile is work and another personal",
-                "config",
-            ),
-            (
-                "History only: shared transcripts and prompt history, its own settings",
-                "history",
-            ),
-            ("Nothing: its own settings and its own history", "none"),
-        ],
-        "all",
-    )?;
+    let choice = wizard::ask(&mut wizard::sharing())?;
     Ok(parse_share(Some(choice.as_str()))?.unwrap_or((true, true)))
 }
 
@@ -312,8 +285,7 @@ fn add_local(
     let url = match parsed.value("url") {
         Some(url) => crate::accounts::local::server_url(url)?,
         None if interactive => {
-            let answer =
-                crate::accounts::prompt::ask("URL of the server, such as http://ml.lan:8003:")?;
+            let answer = wizard::ask(&mut wizard::server_url(&wizard::check_server_url))?;
             crate::accounts::local::server_url(&answer)?
         }
         None => {
@@ -323,8 +295,34 @@ fn add_local(
         }
     };
     cli::info(&format!("Asking {url} what it serves…"));
-    let model = parsed.value("model").map(str::to_owned);
-    let class = crate::accounts::local::parse_equivalent(parsed.value("class"))?;
+    let mut model = parsed.value("model").map(str::to_owned);
+    let mut class = crate::accounts::local::parse_equivalent(parsed.value("class"))?;
+    if interactive {
+        // A server hosting several models is asked which, and the class is asked too, sonnet suggested.
+        let served =
+            crate::accounts::server::list_models(&url, &crate::accounts::server::timeouts())
+                .unwrap_or_default();
+        let named = model.clone();
+        let chosen = match (named, served.as_slice()) {
+            (Some(named), _) => Some(named),
+            (None, [only]) => Some(only.id.clone()),
+            (None, many) if many.len() > 1 => {
+                let rows: Vec<(String, Option<u64>)> = many
+                    .iter()
+                    .map(|s| (s.id.clone(), s.context_window))
+                    .collect();
+                let id = wizard::ask(&mut wizard::served_model(&rows))?;
+                model = Some(id.clone());
+                Some(id)
+            }
+            (None, _) => None,
+        };
+        if class.is_none()
+            && let Some(id) = chosen
+        {
+            class = Some(wizard::ask(&mut wizard::equivalent(&id))?);
+        }
+    }
     let body =
         json!({ "name": name, "provider": "vllm", "url": url, "model": model, "class": class });
     // The tool probe of a slow server can take two minutes.
@@ -373,25 +371,11 @@ fn add_local(
 }
 
 /// Whether to copy the main setup's MCP servers; only when there are some.
-fn ask_mcp(seed: &Seed) -> bool {
-    let every = seed.servers();
+fn ask_mcp(seed: &Seed) -> Result<bool, CliError> {
+    let every: Vec<String> = seed.servers().into_iter().map(str::to_owned).collect();
     if every.is_empty() {
-        return false;
+        return Ok(false);
     }
-    let secret_note = if seed.servers_with_secrets.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " {} carry secrets, which are copied too.",
-            seed.servers_with_secrets.join(", ")
-        )
-    };
-    crate::accounts::prompt::confirm(
-        &format!(
-            "Copy {} MCP server(s) from your main setup into this profile?{secret_note}",
-            every.len()
-        ),
-        false,
-    )
-    .unwrap_or(false)
+    let answer = wizard::ask(&mut wizard::copy_mcp(&every, &seed.servers_with_secrets))?;
+    Ok(answer == "yes")
 }

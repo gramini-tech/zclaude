@@ -44,21 +44,3 @@ fn a_passphrase_typed_where_there_is_no_terminal_is_one_line() {
     );
     assert_eq!(input.line(&never).as_deref(), Some("next"));
 }
-
-#[test]
-fn yes_and_y_confirm_and_anything_else_declines() {
-    for (typed, want) in [
-        ("y\n", true),
-        ("YES\n", true),
-        (" yes \n", true),
-        ("n\n", false),
-        ("\n", false),
-        ("sure\n", false),
-    ] {
-        assert_eq!(
-            with_pending(typed.as_bytes()).confirm("Delete?"),
-            want,
-            "{typed:?}"
-        );
-    }
-}

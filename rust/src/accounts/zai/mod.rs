@@ -19,6 +19,7 @@ use crate::model::env::Env;
 use serde_json::json;
 
 use crate::accounts::store::GivenKey;
+use crate::ui::wizard;
 
 /// Where Z.ai's console lists a plan's keys.
 pub const CONSOLE_KEYS_URL: &str = "https://z.ai/manage-apikey/apikey-list";
@@ -144,7 +145,7 @@ fn store_key(
 /// `ZAI_API_KEY` when there is no terminal, and the browser flow otherwise.
 pub fn sign_in(name: &str, parsed: &Parsed, env: &Env, client: &Client) -> Outcome {
     let config = Config::from_env(env);
-    let interactive = crate::accounts::prompt::interactive();
+    let interactive = cli::interactive();
     if let Some(key) = crate::accounts::store::explicit_zai_key(env)
         && (!interactive || !parsed.flag("apiKey"))
     {
@@ -193,13 +194,7 @@ pub fn sign_in(name: &str, parsed: &Parsed, env: &Env, client: &Client) -> Outco
 
 /// A pasted key, checked against the coding-plan API and stored like a given one.
 fn manual_key(client: &Client, name: &str, config: &Config) -> Outcome {
-    let api_key = loop {
-        let typed = crate::accounts::prompt::ask_secret("Paste your Z.ai coding-plan API key:")?;
-        if typed.trim().chars().count() >= 16 {
-            break typed.trim().to_owned();
-        }
-        cli::warn("That does not look like a Z.ai key (expected id.secret).");
-    };
+    let api_key = wizard::ask(&mut wizard::api_key())?.trim().to_owned();
     let given = GivenKey {
         api_key: api_key.clone(),
         email: String::new(),
@@ -256,7 +251,7 @@ fn login_with_retries(
                     return Err(error);
                 }
                 attempt += 1;
-                let next = crate::accounts::prompt::choose(
+                let next = wizard::choose(
                     "Sign-in did not complete. What next?",
                     &[
                         ("Try the browser sign-in again", "retry"),

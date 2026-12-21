@@ -79,7 +79,7 @@ pub fn shell(parsed: &Parsed, env: &Env) -> Outcome {
     let name = parsed.arg(1).unwrap_or_default();
     let client = client::connect(env)?;
     client::profile(&client, name, Some("run a session"))?;
-    if !crate::accounts::prompt::interactive() {
+    if !cli::interactive() {
         return Err(CliError::usage(
             "`zclaude account shell` needs an interactive terminal.",
         ));

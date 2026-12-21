@@ -9,8 +9,8 @@ mod live;
 mod mode;
 mod shims;
 mod switch;
-mod table;
-mod text;
+pub(crate) mod table;
+pub(crate) mod text;
 mod usage;
 mod when;
 

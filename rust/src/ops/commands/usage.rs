@@ -177,6 +177,7 @@ fn render_table(inputs: &Inputs<'_>) -> String {
             name: text(r, "name"),
             usage: readings.get(text(r, "name")),
             busy: counts_of(by_profile, text(r, "name")),
+            loading: false,
         })
         .collect();
     let paint = |gauge: &str, pct: f64| style(gauge, severity(pct));

@@ -38,6 +38,8 @@ pub struct Row<'a> {
     pub name: &'a str,
     pub usage: Option<&'a Value>,
     pub busy: Option<Counts>,
+    /// Whether the reading is still being fetched, so an empty row says so.
+    pub loading: bool,
 }
 
 pub struct Options<'a> {
@@ -323,7 +325,14 @@ fn lay_row(
     let width_at = |index: usize| cell_width(timed_at(index), keep.bars);
     let mut parts = vec![fit(row.name, keep.name)];
     if row.usage.is_none() {
-        parts.extend((0..shown.len()).map(|i| " ".repeat(width_at(i))));
+        parts.extend((0..shown.len()).map(|i| {
+            let width = column_width(i);
+            if i == 0 && row.loading {
+                pad_end("checking…", width)
+            } else {
+                " ".repeat(width)
+            }
+        }));
     } else if let Some(text) = said {
         parts.push(pad_end(text, width_at(0)));
         parts.extend((1..shown.len()).map(|i| " ".repeat(width_at(i))));
@@ -381,6 +390,7 @@ mod tests {
                 total: 2,
                 ..Counts::default()
             }),
+            loading: false,
         }];
         let table = layout(&rows, &options(120));
         assert_eq!(
@@ -400,6 +410,7 @@ mod tests {
             name: "work",
             usage: Some(&usage),
             busy: None,
+            loading: false,
         }];
         let medium = layout(&rows, &options(70));
         assert_eq!(medium.header, "account  5 hours                  week");
@@ -421,16 +432,19 @@ mod tests {
                 name: "a",
                 usage: Some(&dead),
                 busy: None,
+                loading: false,
             },
             Row {
                 name: "b",
                 usage: Some(&unknown),
                 busy: None,
+                loading: false,
             },
             Row {
                 name: "c",
                 usage: None,
                 busy: None,
+                loading: false,
             },
         ];
         let table = layout(&rows, &options(120));

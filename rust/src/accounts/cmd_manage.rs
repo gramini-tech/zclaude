@@ -6,6 +6,7 @@ use crate::model::env::Env;
 use serde_json::{Value, json};
 
 use crate::accounts::client;
+use crate::ui::wizard;
 
 /// `zclaude account remove <name> [--yes] [--force]`.
 pub fn remove(parsed: &Parsed, env: &Env) -> Outcome {
@@ -23,33 +24,24 @@ pub fn remove(parsed: &Parsed, env: &Env) -> Outcome {
             cli::info("There are no profiles to remove.");
             return Ok(exit::OK);
         }
-        if !crate::accounts::prompt::interactive() {
+        if !cli::interactive() {
             return Err(CliError::usage("Which profile?")
                 .with_hint("Example: zclaude account remove work --yes"));
         }
-        let options: Vec<(String, String)> = profiles
+        let rows: Vec<(String, String)> = profiles
             .iter()
             .map(|row| {
                 (
+                    client::text(row, "name"),
                     format!(
-                        "{}  ({} · {})",
-                        client::text(row, "name"),
+                        "{} · {}",
                         client::text(row, "provider"),
                         client::text(row, "account")
                     ),
-                    client::text(row, "name"),
                 )
             })
             .collect();
-        let borrowed: Vec<(&str, &str)> = options
-            .iter()
-            .map(|(l, v)| (l.as_str(), v.as_str()))
-            .collect();
-        name = crate::accounts::prompt::choose(
-            "Remove which profile?",
-            &borrowed,
-            borrowed.first().map_or("", |(_, v)| *v),
-        )?;
+        name = wizard::ask(&mut wizard::which_to_remove(&rows))?;
     }
     let record = client::profile(&client, &name, None)?;
     confirm_removal(parsed, &record, &name)?;
@@ -93,7 +85,7 @@ fn confirm_removal(parsed: &Parsed, record: &Value, name: &str) -> Result<(), Cl
     if parsed.flag("yes") {
         return Ok(());
     }
-    if !crate::accounts::prompt::interactive() {
+    if !cli::interactive() {
         return Err(
             CliError::usage("Removing a profile without a terminal needs --yes.")
                 .with_hint(format!("Example: zclaude account remove {name} --yes")),
@@ -114,7 +106,7 @@ fn confirm_removal(parsed: &Parsed, record: &Value, name: &str) -> Result<(), Cl
         ),
     };
     let take = format!("Yes, remove \"{name}\"");
-    let answer = crate::accounts::prompt::choose(
+    let answer = wizard::choose(
         &question,
         &[("No, keep it", "keep"), (take.as_str(), "remove")],
         "keep",

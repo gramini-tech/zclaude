@@ -83,6 +83,12 @@ fn main() -> std::process::ExitCode {
         run_command(&parsed, &env)
     }) {
         Ok(code) => code,
+        // Ctrl-C at a prompt: a newline and 130, as Node did; the message goes to the log only.
+        Err(error) if error.code == cli::exit::INTERRUPTED => {
+            tracing::info!(message = %error.message, "interrupted");
+            eprintln!();
+            error.code
+        }
         Err(error) => {
             cli::error(&error.message);
             if let Some(hint) = &error.hint {

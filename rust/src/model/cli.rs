@@ -278,7 +278,7 @@ pub enum Style {
 }
 
 impl Style {
-    fn code(self) -> &'static str {
+    pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Bold => "\u{1b}[1m",
             Self::Dim => "\u{1b}[2m",
@@ -299,9 +299,19 @@ pub enum Stream {
     Stderr,
 }
 
-/// Whether colour is on for `stream` (ui/log.js `colorEnabled`).
+/// Whether colour is on for a stream (ui/log.js `colorEnabled`).
 #[must_use]
 pub fn color_enabled(stream: Stream, env: &Env) -> bool {
+    let terminal = match stream {
+        Stream::Stdout => std::io::stdout().is_terminal(),
+        Stream::Stderr => std::io::stderr().is_terminal(),
+    };
+    color_enabled_on(terminal, env)
+}
+
+/// `color_enabled` for a stream known to be (or not to be) a terminal.
+#[must_use]
+pub fn color_enabled_on(is_terminal: bool, env: &Env) -> bool {
     if env.get("NO_COLOR").is_some_and(|v| !v.is_empty()) {
         return false;
     }
@@ -311,10 +321,7 @@ pub fn color_enabled(stream: Stream, env: &Env) -> bool {
     if env.get("TERM") == Some("dumb") {
         return false;
     }
-    match stream {
-        Stream::Stdout => std::io::stdout().is_terminal(),
-        Stream::Stderr => std::io::stderr().is_terminal(),
-    }
+    is_terminal
 }
 
 /// `text` in `style` when `stream` takes colour.
