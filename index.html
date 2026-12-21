@@ -72,7 +72,7 @@
               <pre><code id="cmd-curl">curl -fsSL https://gramini-tech.github.io/zclaude/install | bash</code></pre>
               <button class="copy" type="button" data-copy="cmd-curl">Copy</button>
               <p class="hint">
-                macOS or Linux, arm64 or x86_64. Downloads one binary of about 6.7 MB, checks its SHA-256 against the
+                macOS or Linux, arm64 or x86_64. Downloads one binary of about 6.2 MB, checks its SHA-256 against the
                 release, and installs Claude Code if you do not have it.
               </p>
             </div>
@@ -227,17 +227,17 @@ zclaude router route opus work         # the hard turns stay on Claude</code></p
         <p>
           Every account has a five-hour window and a weekly budget, and both reset whether or not you used them. So the
           router ranks accounts by their reset times instead of by room left. Most-room-first keeps a big plan busy
-          while smaller plans' windows reset unused, and brings every account to its limit at the same moment. Each
-          account gets a deadline per class of work, the latest moment it can start being spent and still use all of its
-          room before the window resets, and the earliest deadline goes first. A plan with no five-hour limit becomes
-          base load; an account with nothing running waits in reserve.
+          while smaller plans' windows reset unused, and brings every account to its limit at the same moment. When some
+          account's room is due within a day, the account whose room lapses first goes first. The rest of the time the
+          least-used five-hour window goes first, so no plan's clock stands still: a five-hour window that never opens
+          is capacity the account cannot deliver later. A plan with no five-hour limit is the filler.
         </p>
         <p>
-          The order is applied at every turn. A conversation moves off its account only when the first account's
-          deadline is far nearer (under two thirds of the time to it) and the conversation has been there ten minutes,
-          because a move makes the new account re-read its cached context once. Replayed against most-room-first on the
-          same demand: with weekly budgets binding, the minutes with no account able to work fell from 1254 to 935, and
-          with one Ultra and two Pro accounts the Pro room left to lapse fell from 190% to 24%.
+          It learns from your own traffic how fast each account's week goes and how much of the week you work, and
+          applies the order at every turn. A conversation moves off its account only when another account's room is
+          urgent, because a move makes the new account re-read its cached context. On 120 simulated weeks it let less
+          room lapse than earliest deadline alone, most room first, round robin and least loaded, as little as a planner
+          that knows the next six hours, and stalled least in two sets of weeks out of three.
           <code>zclaude router status</code> shows the order and when each window resets. The tables are in
           <a href="https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md">docs/ranking.md</a>.
         </p>
@@ -288,17 +288,17 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           the server, rustls for upstream) and one binary, with no runtime beside it.
           <code>rust/bench/gate10.py</code> measures it against a fake Anthropic API that streams replies in chunks,
           comparing requests through the daemon with requests made directly. Measured on an Apple-silicon MacBook Pro,
-          20 Dec 2026:
+          21 Dec 2026:
         </p>
         <ul class="grid stats">
           <li>
-            <strong>0.038 ms</strong>
-            <span>added to the first byte of a reply, median; 0.446 ms at the 99th percentile</span>
+            <strong>0.056 ms</strong>
+            <span>added to the first byte of a reply, median; 0.404 ms at the 99th percentile</span>
           </li>
           <li>
-            <strong>8.8 MB</strong>
+            <strong>9.0 MB</strong>
             <span>
-              resident memory idle, 12.4 MB with 20 replies streaming at once. The router this one replaced held about
+              resident memory idle, 12.3 MB with 20 replies streaming at once. The router this one replaced held about
               155 MB
             </span>
           </li>
@@ -309,12 +309,15 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
             >
           </li>
           <li>
-            <strong>6.6 ms</strong>
+            <strong>7.5 ms</strong>
             <span>from start to listening</span>
           </li>
           <li>
-            <strong>6.7 MB</strong>
-            <span>the release binary, one file; link-time and size optimisation keep it small</span>
+            <strong>6.2 MB</strong>
+            <span
+              >the release binary on macOS, one file (7.7 MB static on Linux); link-time and size optimisation keep it
+              small</span
+            >
           </li>
           <li>
             <strong>15 s</strong>
@@ -335,6 +338,28 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
       <section class="wrap features" aria-labelledby="features-title">
         <h2 id="features-title">Also in the box</h2>
         <ul class="grid">
+          <li>
+            <h3>A status row under Claude Code</h3>
+            <p>
+              <code>zclaude work</code> runs Claude Code above one row with the account, its five-hour and weekly use
+              and their resets, and the account the router would use next, live. Ctrl-] opens a menu for routing, the
+              account new sessions start on, the console and locks.
+            </p>
+          </li>
+          <li>
+            <h3>Hold an account back</h3>
+            <p>
+              <code>zclaude account lock personal --for 2h</code> keeps the router off an account while you use it in
+              Claude Desktop or on claude.ai; the lock holds on every machine and ends by itself.
+            </p>
+          </li>
+          <li>
+            <h3>Roles for subagents</h3>
+            <p>
+              Give profiles roles (researcher, coding, documentation) and each subagent Claude Code starts goes to the
+              most urgent profile holding its role, while the main session stays on the masters.
+            </p>
+          </li>
           <li>
             <h3>A status bar item for VS Code</h3>
             <p>
