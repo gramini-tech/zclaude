@@ -20,12 +20,12 @@ export const VSIX_PATH = join(extensionDir, "zclaude.vsix");
 
 /** vsce, from this repo's node_modules rather than whatever npx resolves. */
 function vscePath() {
-  return join(root, "node_modules", ".bin", "vsce");
+  return join(root, "tools", "node_modules", ".bin", "vsce");
 }
 
 async function pack(target) {
   // --no-dependencies: the extension has none, and the flag stops vsce from
-  // walking the repo's own node_modules looking for them.
+  // walking the repo's tooling node_modules looking for them.
   await run(vscePath(), ["package", "--no-dependencies", "--allow-missing-repository", "--out", target], {
     cwd: extensionDir,
     env: { ...process.env, npm_config_yes: "true" },

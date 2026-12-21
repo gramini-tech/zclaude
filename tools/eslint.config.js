@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 // Strict lint configuration. The core (src/) is held to every recommended
 // rule set plus a long list of extra correctness rules; tests get a few
 // relaxations for readability. Formatting is Prettier's job.
@@ -139,7 +140,10 @@ const strictCore = {
   "promise/no-nesting": "off",
 };
 
-export default [
+const configs = [
+  // The Node version every file targets (eslint-plugin-n reads it from here: the repository root has no
+  // package.json to carry `engines`).
+  { settings: { n: { version: ">=22.0.0" } } },
   {
     ignores: ["node_modules/**", "coverage/**", "tmp/**", "*.tgz", "legacy/**"],
   },
@@ -234,7 +238,11 @@ export default [
     },
   },
   {
-    files: ["eslint.config.js"],
+    files: ["tools/eslint.config.js"],
     rules: { "n/no-unpublished-import": "off", "unicorn/filename-case": "off" },
   },
 ];
+
+// This file lives in tools/; every pattern above is relative to the repository root.
+const root = fileURLToPath(new URL("..", import.meta.url));
+export default configs.map((config) => ({ basePath: root, ...config }));

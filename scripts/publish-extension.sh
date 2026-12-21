@@ -18,7 +18,7 @@ published=0
 
 if [ -n "${VSCE_PAT:-}" ]; then
   echo "Publishing to the VS Code Marketplace"
-  "$root/node_modules/.bin/vsce" publish --no-dependencies --packagePath "$vsix"
+  "$root/tools/node_modules/.bin/vsce" publish --no-dependencies --packagePath "$vsix"
   published=1
 else
   echo "VSCE_PAT is not set; skipping the VS Code Marketplace." >&2

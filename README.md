@@ -1274,19 +1274,20 @@ The budget each number is held to, and the gates every change passes, are in
 
 ## Development
 
-| Path                             | What it is                                                                                       |
-| -------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `rust/`                          | the product: one crate (`src/lib.rs` every module, `src/main.rs` the binary), its goldens, bench |
-| `rust/assets/app/`               | the web console, embedded in the binary                                                          |
-| `extension/`                     | the VS Code extension; its packaged `zclaude.vsix` is embedded in the binary                     |
-| `test/`                          | the console's and the extension's JavaScript tests (`npm test`)                                  |
-| `docs/`                          | how accounts are chosen, performance and the gates                                               |
-| `scripts/`                       | the cut-over and its rehearsal, release builds, the hook installer, the extension build          |
-| `index.html`, `install`, `site/` | the project page and the installer it serves                                                     |
-| `legacy/node/`                   | the Node.js zclaude (0.6.7, tagged `node-0.6.7`), kept to record the compatibility goldens       |
+| Path                             | What it is                                                                                               |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `rust/`                          | the product: one crate (`src/lib.rs` every module, `src/main.rs` the binary), its goldens, bench         |
+| `rust/assets/app/`               | the web console, embedded in the binary                                                                  |
+| `extension/`                     | the VS Code extension; its packaged `zclaude.vsix` is embedded in the binary                             |
+| `test/`                          | the console's and the extension's JavaScript tests (`npm --prefix tools test`)                           |
+| `tools/`                         | the JavaScript tooling: ESLint, TypeScript's check, knip, Prettier, vsce (`npm --prefix tools run lint`) |
+| `docs/`                          | how accounts are chosen, performance and the gates                                                       |
+| `scripts/`                       | the cut-over and its rehearsal, release builds, the hook installer, the extension build                  |
+| `index.html`, `install`, `site/` | the project page and the installer it serves                                                             |
+| `legacy/node/`                   | the Node.js zclaude (0.6.7, tagged `node-0.6.7`), kept to record the compatibility goldens               |
 
-The root `package.json` holds only the JavaScript tooling (lint, the extension's packaging, the tests); the Node.js
-version is an npm workspace under `legacy/node` so one `node_modules` serves both.
+The JavaScript tooling lives in `tools/` with its own `node_modules` (`npm --prefix tools install` once); Prettier's
+config and ignore file stay at the root as dotfiles because Prettier reads them from beside the files it formats.
 
 ```sh
 cargo build --manifest-path rust/Cargo.toml     # rust/target/debug/zclaude

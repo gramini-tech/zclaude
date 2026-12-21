@@ -12,17 +12,17 @@ staged=$(git diff --cached --name-only --diff-filter=ACMR)
 js_files=$(printf '%s\n' "$staged" | grep -E '\.(js|mjs|cjs)$' || true)
 if [ -n "$js_files" ]; then
   # shellcheck disable=SC2086
-  npx --no-install eslint $js_files
-  npm run --silent lint:dead
-  npm run --silent typecheck
+  tools/node_modules/.bin/eslint -c tools/eslint.config.js $js_files
+  npm --prefix tools run --silent lint:dead
+  npm --prefix tools run --silent typecheck
 fi
 pretty_files=$(printf '%s\n' "$staged" | grep -vE '\.rs$|^$' || true)
 if [ -n "$pretty_files" ]; then
   # shellcheck disable=SC2086
-  npx --no-install prettier --check --ignore-unknown $pretty_files
+  tools/node_modules/.bin/prettier --check --ignore-unknown $pretty_files
 fi
 if printf '%s\n' "$staged" | grep -qE '\.sh$|^\.githooks/|^install$'; then
-  npm run --silent lint:sh
+  sh scripts/lint-shell.sh
 fi
 # Rust (rust/, one crate since the fold): rustfmt on the staged .rs files, clippy (warnings as errors) on the
 # crate, and the one-test-binary guard (owner, 20 Dec 2026: "there can be only 1 binary for testing the whole app").

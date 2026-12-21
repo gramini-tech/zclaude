@@ -9,7 +9,7 @@
     "strict": false,
     "noImplicitAny": false,
     "skipLibCheck": true,
-    "types": ["node"],
+    "types": ["node", "vscode"],
     "strictNullChecks": false,
     "noImplicitThis": true,
     "alwaysStrict": true,
@@ -20,6 +20,6 @@
     "lib": ["es2023"],
     "maxNodeModuleJsDepth": 0
   },
-  "include": ["scripts/**/*.js", "extension/src/**/*.js"],
-  "exclude": ["node_modules", "legacy/**"]
+  "include": ["../scripts/**/*.js", "../extension/src/**/*.js"],
+  "exclude": ["node_modules", "../legacy/**"]
 }
