@@ -12,7 +12,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use serde_json::Value;
 
-use crate::service::defs::{self, Def, RENEW_INTERVAL_SECS};
+use crate::service::defs::{self, Def};
 use crate::service::manager::SystemRun;
 use crate::service::router_cmd::ask;
 use crate::service::system::{self, Parts};
@@ -297,8 +297,8 @@ fn renewal(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
             .unwrap_or_default();
         cli::success(&format!("Scheduled with {mechanism}{at}."));
         cli::info(&format!(
-            "It runs every {} hours and refreshes only what is about to expire.",
-            RENEW_INTERVAL_SECS / 3600
+            "It runs {} and refreshes only what is about to expire.",
+            defs::renew_cadence()
         ));
         return Ok(cli::exit::OK);
     }

@@ -838,8 +838,8 @@ runs, it just does not appear. `ZCLAUDE_NO_SESSIONS=1` turns the whole thing off
 A profile you launch often looks after itself: Claude Code refreshes its token as it works. A
 profile you have not opened for weeks does not: its access token lapses in hours, and the refresh
 token behind it carries an expiry about a month out, so a personal account you use twice a term can
-quietly go dead between uses. `zclaude setup renewal` schedules a job that runs every six hours and
-refreshes **only** what is inside two hours of expiring; `zclaude setup` shows whether it is
+quietly go dead between uses. `zclaude setup renewal` schedules a job that runs when it is installed and every hour
+after, and refreshes **only** what is inside two hours of expiring (each token once, as it nears its end); `zclaude setup` shows whether it is
 scheduled, the last run and anything quarantined; `zclaude setup renewal --remove` removes it. It
 lives as a LaunchAgent at `~/Library/LaunchAgents/com.zclaude.renew.plist` on macOS, a systemd user
 timer under `~/.config/systemd/user/` on Linux, and a marked `crontab` line where systemd is not in

@@ -69,6 +69,15 @@ const _: () = assert!(
     "the renewal must run more often than its horizon"
 );
 
+/// How often the renewal runs, in words ("every hour", "every 6 hours").
+#[must_use]
+pub fn renew_cadence() -> String {
+    match RENEW_INTERVAL_SECS / 3600 {
+        1 => "every hour".to_owned(),
+        hours => format!("every {hours} hours"),
+    }
+}
+
 /// The service a name or a sync/keys alias picks.
 #[must_use]
 pub fn find(name: &str) -> Option<&'static Def> {
