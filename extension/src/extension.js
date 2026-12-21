@@ -28,6 +28,8 @@ const {
   lockAccount,
   pinHere,
   removeProfile,
+  setRoles,
+  setRolesMode,
   signInNamed,
   unlockAccount,
   unpin,
@@ -82,6 +84,8 @@ function activate(context) {
     command("zclaude.remove", async () => removeProfile((await readEntries()).entries)),
     command("zclaude.lock", (name) => lockAccount(name)),
     command("zclaude.unlock", (name) => unlockAccount(name)),
+    command("zclaude.setRoles", (name) => setRoles(name)),
+    command("zclaude.rolesMode", () => setRolesMode()),
     command("zclaude.openConsole", () => openConsole()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (

@@ -9,6 +9,7 @@ import { createAddPage } from "./pages/add.js";
 import { createOverviewPage } from "./pages/overview.js";
 import { createProfileDetailPage } from "./pages/profile-detail.js";
 import { createProfilesPage } from "./pages/profiles.js";
+import { createRolesPage } from "./pages/roles.js";
 import { createRouterPage } from "./pages/router.js";
 import { createSessionsPage } from "./pages/sessions.js";
 import { createSettingsPage } from "./pages/settings.js";
@@ -21,6 +22,7 @@ export const NAV = [
   ["profiles", "Profiles"],
   ["sessions", "Sessions"],
   ["router", "Router"],
+  ["roles", "Roles"],
   ["sync", "Sync"],
   ["settings", "Settings"],
   ["updates", "Updates"],
@@ -168,6 +170,8 @@ function createActions(api, store, confirm, open) {
         store.pageKeys(),
         () => `Unlocked ${name}.`,
       ),
+    /** Any of `mode`, `agents`, `chain` and `profiles` of `PUT roles`; the refusal comes back for the page to show beside what was edited. */
+    setRoles: (body, line) => form(() => api.put("/roles", body), store.pageKeys(), line),
     setListen: (listen) =>
       write(
         () => api.put("/setup/listen", { listen }),
@@ -351,6 +355,7 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
     profile: createProfileDetailPage(actions),
     sessions: createSessionsPage(actions),
     router: createRouterPage(actions),
+    roles: createRolesPage(actions),
     add: createAddPage(actions),
     sync: createSyncPage(actions),
     settings: createSettingsPage(actions),

@@ -7,6 +7,7 @@ import { buttonRow, head, link, notice, section } from "../ui.js";
 import { createLockUi } from "./lock.js";
 import { loginPanel, newLoginView } from "./login-panel.js";
 import { checkReport, providerText, shareText } from "./profiles.js";
+import { unassignedText } from "./roles.js";
 
 /** What the removal asks, naming the profile. */
 export function removeQuestion(name) {
@@ -16,6 +17,13 @@ export function removeQuestion(name) {
 /** What signing out asks, naming the profile. */
 export function signOutQuestion(name) {
   return `Sign "${name}" out? Its login is removed from this machine, so it cannot take work until it is signed in again. Your other profiles and your default login are untouched.`;
+}
+
+/** A profile's roles as one phrase, or what a profile with none does. */
+export function rolesText(profile) {
+  const roles = profile.roles ?? [];
+  if (roles.length > 0) return roles.join(", ");
+  return unassignedText(profile.provider === "vllm" ? "local" : profile.provider);
 }
 
 /** The facts of one profile, from its detail and its row in the list. */
@@ -32,6 +40,7 @@ export function profileFacts(profile, row) {
     ["Shares", profile.provider === "vllm" ? "" : shareText(profile.share)],
     ["Credential", credential],
     ["Account key", profile.accountKey],
+    ["Roles", rolesText(profile)],
     ["Binding", binding.state ?? ""],
     ["Bound to", binding.boundTo],
     ["Signed in as", binding.signedInAs],

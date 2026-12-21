@@ -5,7 +5,16 @@
 const vscode = require("vscode");
 const { busyByName, selection } = require("./accounts.js");
 const { ACTIONS, quickPickItems } = require("./menu.js");
-const { change, readAccounts, readBusy, readEntries, readPick, readRouter, readSync } = require("./calls.js");
+const {
+  change,
+  readAccounts,
+  readBusy,
+  readEntries,
+  readPick,
+  readRoles,
+  readRouter,
+  readSync,
+} = require("./calls.js");
 const { refreshAll, refreshStatusBar } = require("./bar.js");
 const { reportTooOld } = require("./terminal.js");
 const { killSwitchOff, routerOff, routerOn } = require("./router.js");
@@ -16,6 +25,8 @@ const {
   offerRestart,
   pinHere,
   removeProfile,
+  setRoles,
+  setRolesMode,
   signInNamed,
   unlockAccount,
   unpin,
@@ -35,19 +46,20 @@ async function pick() {
     await reportTooOld();
     return;
   }
-  const [{ entries }, { pick: auto }, sessions, accounts, router, sync] = await Promise.all([
+  const [{ entries }, { pick: auto }, sessions, accounts, router, sync, roles] = await Promise.all([
     readEntries(),
     readPick(),
     readBusy(),
     readAccounts(),
     readRouter(),
     readSync(),
+    readRoles(),
   ]);
   const here = folder();
   const busy = busyByName(entries, sessions);
   const current = accounts ? selection(accounts, here) : null;
   const chosen = await vscode.window.showQuickPick(
-    quickPickItems({ entries, chosen: current, folder: here, auto, busy, router, sync }),
+    quickPickItems({ entries, chosen: current, folder: here, auto, busy, router, sync, roles }),
     {
       title: "zclaude",
       placeHolder: "Pick the account new Claude Code sessions start on, or an action",
@@ -58,82 +70,42 @@ async function pick() {
   await act(chosen, { entries });
 }
 
+/** The rows that do one thing whichever row it was: what each runs, given the entries the menu read. */
+const ROW_ACTIONS = new Map([
+  [ACTIONS.routerSticky, () => routerOn("sticky")],
+  [ACTIONS.routerBalanced, () => routerOn("balanced")],
+  [ACTIONS.routerOff, () => routerOff()],
+  [ACTIONS.off, () => killSwitchOff()],
+  [ACTIONS.syncOn, () => syncOn()],
+  [ACTIONS.syncNow, () => syncNow()],
+  [ACTIONS.syncLogin, () => syncLogin()],
+  [ACTIONS.pin, () => pinHere()],
+  [ACTIONS.unpin, () => unpin()],
+  [ACTIONS.refresh, () => refreshStatusBar({ force: true })],
+  [ACTIONS.add, () => addProfile()],
+  [ACTIONS.remove, (entries) => removeProfile(entries)],
+  [ACTIONS.lock, (entries) => lockAccount(undefined, entries)],
+  [ACTIONS.unlock, (entries) => unlockAccount(undefined, entries)],
+  [ACTIONS.setRoles, (entries) => setRoles(undefined, entries)],
+  [ACTIONS.rolesMode, () => setRolesMode()],
+  [ACTIONS.console, () => openConsole()],
+]);
+
 /** What a chosen row does. */
 async function act(chosen, { entries }) {
-  switch (chosen.action) {
-    case ACTIONS.routerSticky: {
-      await routerOn("sticky");
-      return;
-    }
-    case ACTIONS.routerBalanced: {
-      await routerOn("balanced");
-      return;
-    }
-    case ACTIONS.routerOff: {
-      await routerOff();
-      return;
-    }
-    case ACTIONS.off: {
-      await killSwitchOff();
-      return;
-    }
-    case ACTIONS.syncOn: {
-      await syncOn();
-      return;
-    }
-    case ACTIONS.syncNow: {
-      await syncNow();
-      return;
-    }
-    case ACTIONS.syncLogin: {
-      await syncLogin();
-      return;
-    }
-    case ACTIONS.pin: {
-      await pinHere();
-      return;
-    }
-    case ACTIONS.unpin: {
-      await unpin();
-      return;
-    }
-    case ACTIONS.refresh: {
-      await refreshStatusBar({ force: true });
-      return;
-    }
-    case ACTIONS.add: {
-      addProfile();
-      return;
-    }
-    case ACTIONS.remove: {
-      await removeProfile(entries);
-      return;
-    }
-    case ACTIONS.lock: {
-      await lockAccount(undefined, entries);
-      return;
-    }
-    case ACTIONS.unlock: {
-      await unlockAccount(undefined, entries);
-      return;
-    }
-    case ACTIONS.console: {
-      await openConsole();
-      return;
-    }
-    case ACTIONS.use: {
-      if (chosen.here) return;
-      if (chosen.needsSignIn) {
-        signInNamed(chosen.name);
-        return;
-      }
-      await use(chosen.name);
-      break;
-    }
-    default:
-    // A section heading or anything else without an action: nothing to do.
-    // (Falling through to `use` once reopened the menu for ever.)
+  const run = ROW_ACTIONS.get(chosen.action);
+  if (run) {
+    await run(entries);
+    return;
   }
+  // A section heading or anything else without an action does nothing.
+  // (Falling through to `use` once reopened the menu for ever.)
+  if (chosen.action !== ACTIONS.use || chosen.here) return;
+  if (chosen.needsSignIn) {
+    signInNamed(chosen.name);
+    return;
+  }
+  await use(chosen.name);
 }
 
 /** The machine's account, for every new session in every window and terminal. */

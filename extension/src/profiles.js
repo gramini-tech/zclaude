@@ -6,7 +6,8 @@
 
 const vscode = require("vscode");
 const { DEFAULT_LOGIN, profilesOf } = require("./accounts.js");
-const { ask, change, readEntries } = require("./calls.js");
+const { ask, change, readEntries, readRoles } = require("./calls.js");
+const { assignable, modeChoices, roleChoices } = require("./roles.js");
 const { refreshAll } = require("./bar.js");
 const { zclaudeTerminal } = require("./terminal.js");
 const { folder, tell } = require("./host.js");
@@ -145,6 +146,48 @@ async function unlockAccount(name, entries) {
   tell(`${chosen} is unlocked.`);
 }
 
+/**
+ * Set a profile's roles (the name when a hover link gave one, else asked for): the roles it
+ * holds ticked in a list, then one write. An empty choice sets none, which the daemon treats
+ * as before roles existed.
+ */
+async function setRoles(name, entries) {
+  const known = entries ?? (await readEntries()).entries;
+  let chosen = name;
+  if (!chosen) {
+    chosen = await vscode.window.showQuickPick(
+      assignable(known).map((entry) => entry.name),
+      { placeHolder: "Set the roles of which profile?" },
+    );
+    if (!chosen) return;
+  }
+  const entry = known.find((one) => one.name === chosen) ?? { name: chosen };
+  const picked = await vscode.window.showQuickPick(roleChoices(entry), {
+    canPickMany: true,
+    placeHolder: `What does ${chosen} do? None means it acts as before roles.`,
+  });
+  if (!picked) return;
+  const roles = picked.map((one) => one.label);
+  const done = await ask("PATCH", `profiles/${encodeURIComponent(chosen)}`, { roles }, `set the roles of ${chosen}`);
+  if (!done.ok) return;
+  await refreshAll();
+  tell(roles.length > 0 ? `${chosen} is ${roles.join(", ")}.` : `${chosen} has no role.`);
+}
+
+/** Choose how routing uses roles: failover or balance. */
+async function setRolesMode() {
+  const current = (await readRoles())?.mode ?? null;
+  const picked = await vscode.window.showQuickPick(modeChoices(current), {
+    placeHolder: "How should routing use roles?",
+    matchOnDescription: true,
+  });
+  if (!picked || picked.mode === current) return;
+  const done = await ask("PUT", "roles", { mode: picked.mode }, "set the routing mode");
+  if (!done.ok) return;
+  await refreshAll();
+  tell(`Routing is ${picked.mode}.`);
+}
+
 /** The accounts a lock applies to: the default login and every profile that is not a server of your own. */
 function profilesAndDefault(entries) {
   return entries.filter((entry) => entry.primary !== false);
@@ -157,6 +200,8 @@ module.exports = {
   offerRestart,
   pinHere,
   removeProfile,
+  setRoles,
+  setRolesMode,
   signInNamed,
   unlockAccount,
   unpin,

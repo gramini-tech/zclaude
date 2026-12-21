@@ -327,6 +327,35 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     assert.ok(took < WITHIN_MS, `the re-render took ${took} ms`);
   });
 
+  it("sets a profile's roles and the routing mode from the editor, and the hover follows on the daemon's event", async () => {
+    const { recorded, hover } = world;
+    recorded.answer = (choices) => choices.filter((one) => ["researcher", "coding"].includes(one.label));
+    await recorded.commands.get("zclaude.setRoles")("pro");
+    const roles = await call(world, "GET", "roles");
+    assert.equal(roles.status, 200, JSON.stringify(roles.value));
+    const pro = roles.value.profiles.find((one) => one.name === "pro");
+    assert.deepEqual(pro.roles, ["researcher", "coding"], "the daemon holds what the editor sent");
+    assert.equal(roles.value.inUse, true);
+    const took = await until(() => hover().includes("researcher, coding") && hover().includes("**Roles** balance"));
+    assert.notEqual(took, null, "the hover shows the roles and the mode");
+    assert.ok(took < WITHIN_MS, `the re-render took ${took} ms`);
+    assert.ok(hover().includes("[Set roles](command:zclaude.setRoles)"));
+
+    recorded.answer = (choices) => choices.find((one) => one.mode === "failover");
+    await recorded.commands.get("zclaude.rolesMode")();
+    assert.equal((await call(world, "GET", "roles")).value.mode, "failover");
+    assert.notEqual(await until(() => hover().includes("**Roles** failover")), null);
+
+    // A refusal is the daemon's own words, said by the editor, and nothing changed.
+    recorded.answer = () => [{ label: "master" }];
+    const before = recorded.errors.length;
+    await recorded.commands.get("zclaude.setRoles")("ghost");
+    assert.equal(recorded.errors.length, before + 1);
+    assert.match(recorded.errors.at(-1), /Could not set the roles of ghost: There is no profile named "ghost"/u);
+    recorded.answer = null;
+    world.log.push(`roles round trip: pro holds ${pro.roles.join(", ")}, mode now failover`);
+  });
+
   it("opens the console in an editor tab on a link the daemon minted for a frame, which opens a framed session once", async () => {
     const { recorded } = world;
     await recorded.commands.get("zclaude.openConsole")();
@@ -625,9 +654,9 @@ function stubVscode(world) {
       showInputBox: async () => null,
       withProgress: (options, task) =>
         task({ report() {} }, { isCancellationRequested: false, onCancellationRequested: () => disposable() }),
-      showQuickPick: async (choices) => {
+      showQuickPick: async (choices, options) => {
         recorded.picks.push(choices);
-        return null;
+        return recorded.answer?.(choices, options) ?? null;
       },
       onDidChangeWindowState: () => disposable(),
       createWebviewPanel: (type, title, column, options) => {

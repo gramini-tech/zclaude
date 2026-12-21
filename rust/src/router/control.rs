@@ -204,6 +204,7 @@ const PAGE: &[(&str, &str, &[u8])] = &[
         "/assets/app/pages/login-panel.js",
         JS
     ),
+    page!("/app/pages/roles.js", "/assets/app/pages/roles.js", JS),
     page!(
         "/app/pages/settings.js",
         "/assets/app/pages/settings.js",

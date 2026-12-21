@@ -101,6 +101,11 @@ async function change(method, path, body, what) {
   return (await ask(method, path, body, what)).ok;
 }
 
+/** `GET roles`: the routing mode, each profile's roles, the subagent map; null from a daemon without roles. */
+function readRoles() {
+  return optional("roles");
+}
+
 /** `GET sync`: on or off, as whom, the last round, the machines; null from a daemon without sync. */
 function readSync() {
   return optional("sync");
@@ -116,6 +121,7 @@ module.exports = {
   readEntries,
   readPick,
   readRanking,
+  readRoles,
   readRouter,
   readSync,
   settings,

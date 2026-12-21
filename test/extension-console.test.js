@@ -27,7 +27,7 @@ const vscode = {
   window: {
     showQuickPick: async (choices, options) => {
       editor.quickPicks.push({ choices, options });
-      return editor.answers.pick?.(choices) ?? null;
+      return editor.answers.pick?.(choices, options) ?? null;
     },
     showInputBox: async (options) => {
       editor.inputs.push(options);
@@ -86,7 +86,8 @@ const {
 } = require("../extension/src/lock.js");
 const { ACTIONS, quickPickItems } = require("../extension/src/menu.js");
 const { hoverPanel } = require("../extension/src/hover.js");
-const { lockAccount, unlockAccount } = require("../extension/src/profiles.js");
+const { lockAccount, setRoles, setRolesMode, unlockAccount } = require("../extension/src/profiles.js");
+const { assignable, modeChoices, rolesLine, rolesText, roleChoices } = require("../extension/src/roles.js");
 const { consoleHtml, openConsole, originOf } = require("../extension/src/panel.js");
 const { state } = require("../extension/src/host.js");
 const { clock } = require("../extension/src/usage.js");
@@ -298,5 +299,132 @@ describe("the console panel", () => {
     await openConsole();
     assert.equal(editor.panels.length, 0);
     assert.match(editor.messages.at(-1), /Could not open the console: the zclaude daemon is not running Start it/u);
+  });
+});
+
+const WITH_ROLES = [
+  { name: "claude", builtin: true, signedIn: true },
+  { name: "work", signedIn: true, roles: ["master", "coding"] },
+  { name: "side", signedIn: true, roles: [] },
+  { name: "ml", primary: false, roles: ["researcher"] },
+];
+
+describe("roles in the menu and the hover", () => {
+  it("lists each profile's roles after its account line, and offers the two role rows only when a profile can have one", () => {
+    const items = quickPickItems({ entries: WITH_ROLES, roles: { mode: "balance", inUse: true } });
+    const work = items.find((one) => one.name === "work");
+    assert.match(work.description, /master, coding$/u);
+    assert.doesNotMatch(items.find((one) => one.name === "side").description, /master/u);
+    const set = items.find((one) => one.action === ACTIONS.setRoles);
+    assert.match(set.label, /Set a profile's roles/u);
+    assert.equal(items.find((one) => one.action === ACTIONS.rolesMode).description, "now balance");
+    const none = quickPickItems({ entries: [WITH_ROLES[0]] }).map((one) => one.action);
+    assert.ok(!none.includes(ACTIONS.setRoles), "the default login has no roles to set");
+    assert.equal(
+      quickPickItems({ entries: WITH_ROLES }).find((one) => one.action === ACTIONS.rolesMode).description,
+      "failover or balance",
+    );
+  });
+
+  it("shows the roles under each profile's name and, once any is assigned, the mode with the two actions", () => {
+    const hover = hoverPanel({ entries: WITH_ROLES, roles: { mode: "failover", inUse: true }, now: NOW });
+    assert.match(hover, /<b>work<\/b><br><small>[^<]*master, coding<\/small>/u);
+    assert.match(
+      hover,
+      /\$\(organization\) \*\*Roles\*\* failover&nbsp;&nbsp;\[Set roles\]\(command:zclaude\.setRoles\) · \[Change mode\]\(command:zclaude\.rolesMode\)/u,
+    );
+    assert.doesNotMatch(
+      hoverPanel({ entries: WITH_ROLES, roles: { mode: "failover", inUse: false }, now: NOW }),
+      /\*\*Roles\*\*/u,
+    );
+    assert.doesNotMatch(
+      hoverPanel({ entries: WITH_ROLES, now: NOW }),
+      /\*\*Roles\*\*/u,
+      "a daemon without roles shows no line",
+    );
+  });
+
+  it("words the roles and offers the choices of one profile", () => {
+    assert.equal(rolesText({ roles: ["master", "coding"] }), "master, coding");
+    assert.equal(rolesText({}), "");
+    assert.equal(rolesLine(null), null);
+    assert.deepEqual(
+      assignable(WITH_ROLES).map((one) => one.name),
+      ["work", "side", "ml"],
+    );
+    assert.deepEqual(
+      roleChoices(WITH_ROLES[1]).map((one) => [one.label, one.picked]),
+      [
+        ["master", true],
+        ["researcher", false],
+        ["coding", true],
+        ["documentation", false],
+      ],
+    );
+    assert.deepEqual(
+      roleChoices(WITH_ROLES[3]).map((one) => one.label),
+      ["researcher", "coding", "documentation"],
+      "a server of your own cannot be a master",
+    );
+    assert.deepEqual(
+      modeChoices("balance").map((one) => [one.mode, one.label.startsWith("$(check)")]),
+      [
+        ["failover", false],
+        ["balance", true],
+      ],
+    );
+  });
+});
+
+describe("setting roles and the mode from the editor", () => {
+  it("asks for the profile, then its roles with the held ones ticked, and sends one PATCH of the list", async () => {
+    state.daemon = fakeDaemon({ "PATCH profiles/side": { name: "side", roles: ["coding"] } });
+    const asked = [];
+    editor.answers.pick = (choices, options) => {
+      asked.push({ choices, options });
+      return asked.length === 1 ? "side" : choices.filter((one) => one.label === "coding");
+    };
+    await setRoles(undefined, WITH_ROLES);
+    assert.deepEqual(asked[0].choices, ["work", "side", "ml"]);
+    assert.equal(asked[1].options.canPickMany, true);
+    assert.deepEqual(state.daemon.calls, [{ method: "PATCH", path: "profiles/side", body: { roles: ["coding"] } }]);
+    assert.equal(editor.messages.at(-1), "side is coding.");
+  });
+
+  it("takes a name from a link, says none when nothing is ticked, and sends nothing when cancelled", async () => {
+    editor.answers.pick = () => [];
+    await setRoles("work", WITH_ROLES);
+    assert.deepEqual(state.daemon.calls, [{ method: "PATCH", path: "profiles/work", body: { roles: [] } }]);
+    assert.equal(editor.messages.at(-1), "work has no role.");
+    state.daemon.calls.length = 0;
+    editor.answers.pick = () => null;
+    await setRoles("work", WITH_ROLES);
+    assert.deepEqual(state.daemon.calls, []);
+  });
+
+  it("repeats the daemon's refusal when it will not take the roles", async () => {
+    state.daemon = fakeDaemon({
+      "PATCH profiles/ml": Object.assign(new Error('"ml" is a local model server, so it cannot be a master.'), {
+        kind: "refused",
+      }),
+    });
+    editor.answers.pick = (choices) => choices.slice(0, 1);
+    await setRoles("ml", WITH_ROLES);
+    assert.match(
+      editor.messages.at(-1),
+      /Could not set the roles of ml: "ml" is a local model server, so it cannot be a master\./u,
+    );
+  });
+
+  it("chooses the mode from two rows and sends it only when it changes", async () => {
+    state.daemon = fakeDaemon({ roles: { mode: "failover" }, "PUT roles": { mode: "balance" } });
+    editor.answers.pick = (choices) => choices.find((one) => one.mode === "balance");
+    await setRolesMode();
+    assert.deepEqual(state.daemon.calls, [{ method: "PUT", path: "roles", body: { mode: "balance" } }]);
+    assert.equal(editor.messages.at(-1), "Routing is balance.");
+    state.daemon.calls.length = 0;
+    editor.answers.pick = (choices) => choices.find((one) => one.mode === "failover");
+    await setRolesMode();
+    assert.deepEqual(state.daemon.calls, [], "the mode it already has is not sent again");
   });
 });

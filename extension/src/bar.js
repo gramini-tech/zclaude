@@ -17,6 +17,7 @@ const {
   readBusy,
   readEntries,
   readRanking,
+  readRoles,
   readRouter,
   readSync,
 } = require("./calls.js");
@@ -121,20 +122,21 @@ async function refreshStatusBar({ force = false } = {}) {
       showProblem(PROBLEMS.update);
       return;
     }
-    const [{ entries }, sessions, read, router, sync, ranking] = await Promise.all([
+    const [{ entries }, sessions, read, router, sync, ranking, roles] = await Promise.all([
       readEntries({ force }),
       readBusy(),
       readAccounts(),
       readRouter(),
       readSync(),
       readRanking(),
+      readRoles(),
     ]);
     const busy = busyByName(entries, sessions);
     const accounts = read ? await settle(read, entries) : null;
     const chosen = accounts ? selection(accounts, folder()) : null;
     state.item.text = entries.length > 0 ? statusBarText({ entries, chosen, router }) : "zc $(warning)";
     const editorClaude = Boolean(vscode.extensions.getExtension(CLAUDE_CODE_EXTENSION));
-    state.item.tooltip = panel(hoverPanel({ entries, chosen, busy, router, sync, ranking, editorClaude }));
+    state.item.tooltip = panel(hoverPanel({ entries, chosen, busy, router, sync, ranking, roles, editorClaude }));
     offerJoins(sync).catch((error) => log(`join request: ${error.message}`));
     announceMoves(router);
   } catch (error) {

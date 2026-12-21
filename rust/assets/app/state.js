@@ -16,6 +16,7 @@ const PAGE_READS = {
   add: ["profiles", "login"],
   sessions: ["use", "sessions", "profiles"],
   router: ["router", "overview", "mode", "state", "log"],
+  roles: ["roles"],
   sync: ["sync"],
   settings: ["overview", "mode", "setup", "shims", "listen"],
   updates: ["self"],
@@ -39,6 +40,7 @@ export const EVERYTHING = [
   "log",
   "models",
   "login",
+  "roles",
   "setup",
   "shims",
   "editor",
@@ -77,6 +79,8 @@ export function createStore(api) {
     models: null,
     /** The open profile's login: signed in or not, the account it is bound to, and the sign-in in flight, if any. */
     login: null,
+    /** `GET roles`: the routing mode, every profile's roles, the subagent map and the master order. */
+    roles: null,
     /** `GET setup`: the services and the renewal schedule. */
     setup: null,
     shims: null,
@@ -135,6 +139,9 @@ export function createStore(api) {
         if (error.status !== 400 && error.status !== 404) throw error;
         data.login = null;
       }
+    },
+    roles: async () => {
+      data.roles = await api.get("/roles");
     },
     setup: async () => {
       data.setup = await api.get("/setup");

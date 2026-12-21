@@ -15,6 +15,7 @@
 const { AUTO, DEFAULT_LOGIN, NEEDS_SIGN_IN, STATES, accountOf, usageByName } = require("./accounts.js");
 const { usageText } = require("./usage.js");
 const { isManual } = require("./lock.js");
+const { assignable, rolesText } = require("./roles.js");
 
 const ACTIONS = Object.freeze({
   use: "zclaude.action.use",
@@ -32,6 +33,8 @@ const ACTIONS = Object.freeze({
   lock: "zclaude.action.lock",
   unlock: "zclaude.action.unlock",
   console: "zclaude.action.console",
+  setRoles: "zclaude.action.setRoles",
+  rolesMode: "zclaude.action.rolesMode",
   remove: "zclaude.action.remove",
 });
 /** The router's rows in the menu: its three states, the current one ticked. */
@@ -83,6 +86,23 @@ function shortAccount(entry) {
   return account.replace(/@[^ ]+/u, "");
 }
 
+/** Set a profile's roles, and the routing mode, once there is a profile to give one to. */
+function rolesRows(entries, roles) {
+  if (assignable(entries).length === 0) return [];
+  return [
+    {
+      label: "$(organization) Set a profile's roles…",
+      description: "master, researcher, coding, documentation",
+      action: ACTIONS.setRoles,
+    },
+    {
+      label: "$(settings-gear) Routing mode…",
+      description: roles?.mode ? `now ${roles.mode}` : "failover or balance",
+      action: ACTIONS.rolesMode,
+    },
+  ];
+}
+
 /** "Lock an account…" when one is free to lock, "Unlock an account…" when the person locked one. */
 function lockRows(entries) {
   const accounts = entries.filter((entry) => entry.primary !== false);
@@ -125,6 +145,7 @@ function quickPickItems({
   busy = {},
   router = null,
   sync = null,
+  roles = null,
 }) {
   const usage = usageByName(entries);
   const current = chosen?.account ?? DEFAULT_LOGIN;
@@ -139,7 +160,9 @@ function quickPickItems({
         (needsSignIn ? "$(key) sign in needed" : accountDescription(entry, usage[entry.name], busy[entry.name]));
       return {
         label: `${mark(entry.name === current)} ${entry.name === DEFAULT_LOGIN ? "Default login" : entry.name}`,
-        description: entry.locked ? `$(lock) locked${" ".repeat(3)}${detail}` : detail,
+        description: [entry.locked ? "$(lock) locked" : null, detail, rolesText(entry) || null]
+          .filter(Boolean)
+          .join(" ".repeat(3)),
         action: ACTIONS.use,
         name: entry.name,
         here: entry.name === current,
@@ -174,6 +197,7 @@ function quickPickItems({
     ...signInMachineRow(sync),
     { label: "$(add) Add account…", action: ACTIONS.add },
     ...lockRows(entries),
+    ...rolesRows(entries, roles),
     {
       label: "$(browser) Open the console",
       description: "the management page, in an editor tab",

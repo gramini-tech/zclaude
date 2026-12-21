@@ -30,6 +30,7 @@ const {
 const { GUTTER, anchor, escapeHtml, icon, link, twoLines } = require("./html.js");
 const { ago, clock, columnTitle, creditsText, localTime, windowCell, windowNames, windowOf } = require("./usage.js");
 const { isManual, lockText } = require("./lock.js");
+const { rolesLine, rolesText } = require("./roles.js");
 
 /**
  * What keeps the bar from showing an account: null (nothing does), "down" (no
@@ -149,6 +150,7 @@ function hoverPanel({
   ranking = null,
   router = null,
   sync = null,
+  roles = null,
   editorClaude = true,
 }) {
   const trouble = problemPanel(problem, detail);
@@ -170,6 +172,7 @@ function hoverPanel({
     headline({ entries, chosen }).join("\n"),
     missing,
     routerLine(router),
+    rolesBlock(roles),
     ...orderLines(ranking, now),
     syncLine(sync, now),
     table,
@@ -178,6 +181,13 @@ function hoverPanel({
     footer,
   ];
   return blocks.filter(Boolean).join("\n\n");
+}
+
+/** The roles line with its two actions, or nothing while no profile has a role. */
+function rolesBlock(roles) {
+  const line = rolesLine(roles);
+  if (!line) return null;
+  return `${line}&nbsp;&nbsp;${link("Set roles", "zclaude.setRoles")} · ${link("Change mode", "zclaude.rolesMode")}`;
 }
 
 /** What changes the reading of the numbers: a default login signed in elsewhere, a profile on the wrong account, two names for one account. */
@@ -249,7 +259,10 @@ function profileRow({ entry, usage, busy, current, pinned, names, now, routing }
   const credit = own?.credits?.enabled || own?.credits?.spendLimitReached ? creditsText(own.credits) : "";
   return [
     "<tr>",
-    twoLines(`${tick}<b>${title}</b>`, escapeHtml(credit || organisationOf(entry))),
+    twoLines(
+      `${tick}<b>${title}</b>`,
+      escapeHtml([credit || organisationOf(entry), rolesText(entry)].filter(Boolean).join(" · ")),
+    ),
     cells,
     twoLines(sessionsCell(busy[entry.name]), ""),
     actionCell({ entry, here, pinned, usage: own, routing }),

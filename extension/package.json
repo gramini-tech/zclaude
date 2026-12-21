@@ -115,6 +115,14 @@
       {
         "command": "zclaude.openConsole",
         "title": "zclaude: Open the console"
+      },
+      {
+        "command": "zclaude.setRoles",
+        "title": "zclaude: Set a profile's roles"
+      },
+      {
+        "command": "zclaude.rolesMode",
+        "title": "zclaude: Choose the routing mode (failover or balance)"
       }
     ],
     "configuration": {
