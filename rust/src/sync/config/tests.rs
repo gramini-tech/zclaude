@@ -79,6 +79,7 @@ fn a_manifest_seals_under_its_file_name_and_opens_only_with_its_key_and_name() {
             link: false,
             t: 0,
             vs: None,
+            vb: None,
         },
     );
     manifest.set(
@@ -90,6 +91,7 @@ fn a_manifest_seals_under_its_file_name_and_opens_only_with_its_key_and_name() {
             link: false,
             t: 0,
             vs: None,
+            vb: None,
         },
     );
     let text = seal_manifest(&manifest, &KEY()).unwrap();
@@ -157,6 +159,7 @@ fn merges_the_newest_write_per_path() {
             link: false,
             t: 0,
             vs: None,
+            vb: None,
         },
     );
     b.set(
@@ -168,6 +171,7 @@ fn merges_the_newest_write_per_path() {
             link: false,
             t: 0,
             vs: None,
+            vb: None,
         },
     );
     b.set(
@@ -179,6 +183,7 @@ fn merges_the_newest_write_per_path() {
             link: false,
             t: 0,
             vs: None,
+            vb: None,
         },
     );
     let view = merge([&a, &b]);
@@ -198,6 +203,7 @@ fn merges_the_newest_write_per_path() {
             link: false,
             t: 0,
             vs: None,
+            vb: None,
         },
     );
     assert_eq!(merge([&b, &a])[1].1.entry.blob.as_deref(), Some("kept"));
@@ -392,7 +398,8 @@ fn a_file_changed_on_one_machine_reaches_the_other_and_the_vault_holds_ciphertex
 }
 
 #[test]
-fn settings_json_travels_per_top_level_key_and_leaves_the_local_auth_keys_alone() {
+fn settings_json_travels_per_top_level_key_leaves_the_local_auth_keys_alone_and_two_never_agreed_envs_merge()
+ {
     let drive = MemoryDrive::new();
     with_keyring(&drive);
     let (a, b) = (machine(), machine());
@@ -408,8 +415,8 @@ fn settings_json_travels_per_top_level_key_and_leaves_the_local_auth_keys_alone(
         r#"{"env":{"ANTHROPIC_API_KEY":"b-secret","BAR":"two"},"model":"opus"}"#,
     )
     .unwrap();
-    // Both hold `env` and never agreed: the newer edit is the file (B's, here), the other is
-    // kept beside it; keys only one of them has arrive on the other.
+    // Both hold `env` and never agreed: the two objects merge (a variable one side has is
+    // that side's to add); keys only one of them has arrive on the other. No conflict.
     touched(&b_settings, now() + 5000);
     run(&a, &drive, now());
     let on_b_round = run(&b, &drive, now());
@@ -420,7 +427,13 @@ fn settings_json_travels_per_top_level_key_and_leaves_the_local_auth_keys_alone(
         on_b["env"]["ANTHROPIC_API_KEY"], "b-secret",
         "a credential is never written from the vault"
     );
-    assert_eq!(on_b["env"]["BAR"], "two");
+    assert_eq!(
+        on_b["env"],
+        json!({ "ANTHROPIC_API_KEY": "b-secret", "BAR": "two", "FOO": "one" }),
+        "{} | {:?}",
+        read(&b, "settings.json"),
+        on_b_round.applied
+    );
     assert_eq!(on_b["model"], "opus");
     assert_eq!(
         on_b["outputStyle"],
@@ -430,22 +443,21 @@ fn settings_json_travels_per_top_level_key_and_leaves_the_local_auth_keys_alone(
         on_b_round.applied
     );
     assert_eq!(on_b["feedbackSurveyState"]["lastShown"], 1);
-    let copy: String = std::fs::read_dir(claude(&b))
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .find(|n| n.starts_with("settings.conflict-"))
-        .unwrap();
-    let kept: Value =
-        serde_json::from_str(&std::fs::read_to_string(claude(&b).join(&copy)).unwrap()).unwrap();
-    assert_eq!(
-        kept,
-        json!({ "FOO": "one" }),
-        "A's env, never silently dropped"
+    assert!(
+        on_b_round.conflicts.is_empty(),
+        "{:?}",
+        std::fs::read_dir(claude(&b))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
     );
     let on_a: Value = serde_json::from_str(&read(&a, "settings.json")).unwrap();
     assert_eq!(on_a["env"]["ANTHROPIC_API_KEY"], "a-secret");
-    assert_eq!(on_a["env"]["BAR"], "two");
+    assert_eq!(
+        on_a["env"],
+        json!({ "ANTHROPIC_API_KEY": "a-secret", "BAR": "two", "FOO": "one" })
+    );
     assert_eq!(on_a["model"], "opus");
     assert!(
         !std::fs::read_to_string(&a_settings)
@@ -482,11 +494,7 @@ fn settings_json_travels_per_top_level_key_and_leaves_the_local_auth_keys_alone(
             (Some("dark"), json!(true))
         );
     }
-    assert_eq!(
-        conflicts(&a.home).len() + conflicts(&b.home).len(),
-        2,
-        "only the first round's"
-    );
+    assert!(conflicts(&a.home).is_empty() && conflicts(&b.home).is_empty());
 }
 
 #[test]
@@ -903,4 +911,580 @@ fn mode_and_binary_content_survive() {
         );
     }
     let _ = Path::new("");
+}
+// ---------------------------------------------------------------- blobs nobody names
+
+const DAY: i64 = 86_400_000;
+
+fn run_at(m: &crate::sync::testkit::Machine, drive: &MemoryDrive, at: i64) -> Outcome {
+    let key = KEY();
+    run_locked_at(drive, &m.home, &m.env, &key, at).unwrap_or_else(|e| panic!("round: {e}"))
+}
+
+fn id_of(m: &crate::sync::testkit::Machine) -> String {
+    state::read(&m.home, "").unwrap().machine
+}
+
+/// The blob files in the vault, sorted.
+fn blobs(drive: &MemoryDrive) -> Vec<String> {
+    let mut names: Vec<String> = drive
+        .names()
+        .into_iter()
+        .filter(|n| n.starts_with("blob-"))
+        .collect();
+    names.sort();
+    names
+}
+
+fn blob_file(text: &str) -> String {
+    manifest::blob_name(&manifest::sha256(text.as_bytes()))
+}
+
+/// The blob files of texts, sorted.
+fn blob_files<const N: usize>(texts: [&str; N]) -> Vec<String> {
+    let mut names: Vec<String> = texts.iter().map(|t| blob_file(t)).collect();
+    names.sort();
+    names
+}
+
+/// As though this machine had first seen `shas` unnamed `days` ago.
+fn seen_unnamed(m: &crate::sync::testkit::Machine, days: i64, shas: &[String]) {
+    let path = manifest::record_path(&state::sync_dir(&m.home));
+    let mut record = Record::read(&path, &id_of(m));
+    for sha in shas {
+        record.unreferenced.push((sha.clone(), now() - days * DAY));
+    }
+    record.write(&path).unwrap();
+}
+
+fn conflict_copies(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut copies: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().contains(".conflict-"))
+        })
+        .collect();
+    copies.sort();
+    copies
+}
+
+#[test]
+fn a_blob_no_manifest_names_goes_thirty_days_after_it_was_first_seen_unnamed_and_only_the_newest_writer_collects()
+ {
+    let drive = MemoryDrive::new();
+    with_keyring(&drive);
+    let (a, b) = (machine(), machine());
+    let t0 = now();
+    put(&a, "CLAUDE.md", "v1\n");
+    run_at(&a, &drive, t0);
+    run_at(&b, &drive, t0 + 1000);
+    put(&a, "CLAUDE.md", "v2\n");
+    run_at(&a, &drive, t0 + 2000);
+    put(&a, "CLAUDE.md", "v3\n");
+    run_at(&a, &drive, t0 + 3000);
+    assert_eq!(
+        blobs(&drive),
+        blob_files(["v1\n", "v2\n", "v3\n"]),
+        "nothing goes at once"
+    );
+    // B rounds on day 29 and day 31: it tracks, and never collects, since A's manifest carries
+    // the newest write (the stamps B's own record holds are A's, mirrored, and do not count).
+    assert_eq!(run_at(&b, &drive, t0 + 29 * DAY).collected, 0);
+    assert_eq!(run_at(&b, &drive, t0 + 31 * DAY).collected, 0);
+    assert_eq!(blobs(&drive).len(), 3, "B is not the collector");
+    // A on day 29: the grace is not over. On day 31: v1 and v2 go, v3 (named) stays.
+    assert_eq!(run_at(&a, &drive, t0 + 29 * DAY).collected, 0);
+    assert_eq!(run_at(&a, &drive, t0 + 31 * DAY).collected, 2);
+    assert_eq!(blobs(&drive), blob_files(["v3\n"]));
+    assert_eq!(run_at(&a, &drive, t0 + 32 * DAY).collected, 0, "once");
+    assert_eq!(read(&b, "CLAUDE.md"), "v3\n");
+}
+
+#[test]
+fn a_machine_back_after_the_grace_period_takes_what_the_vault_holds_and_an_edit_made_while_away_loses_nothing()
+ {
+    let drive = MemoryDrive::new();
+    with_keyring(&drive);
+    let (a, b) = (machine(), machine());
+    let t0 = now();
+    put(&a, "CLAUDE.md", "v1\n");
+    run_at(&a, &drive, t0);
+    run_at(&b, &drive, t0 + 1000);
+    put(&a, "CLAUDE.md", "v2\n");
+    run_at(&a, &drive, t0 + 2000);
+    run_at(&a, &drive, t0 + 31 * DAY);
+    assert!(
+        drive.text(&blob_file("v1\n")).is_none(),
+        "the version both agreed on is unnamed once A moved on"
+    );
+    // B comes back unchanged: what A's manifest names is there, and is taken.
+    let back = run_at(&b, &drive, t0 + 32 * DAY);
+    assert_eq!(back.applied.len(), 1, "{back:?}");
+    assert_eq!(read(&b, "CLAUDE.md"), "v2\n");
+    // B is away again. A moves on (v3, so v2 is unnamed from day 33), B edits on day 60, and A
+    // collects v2 on day 64. B rounds on day 65: both changed and no base is left to merge by,
+    // so the later edit is the file and the other beside it, as for any text; nothing is lost.
+    put(&a, "CLAUDE.md", "v3\n");
+    run_at(&a, &drive, t0 + 33 * DAY);
+    std::fs::write(claude(&b).join("CLAUDE.md"), "edited away\n").unwrap();
+    touched(&claude(&b).join("CLAUDE.md"), t0 + 60 * DAY);
+    assert_eq!(run_at(&a, &drive, t0 + 64 * DAY).collected, 1, "v2");
+    assert!(drive.text(&blob_file("v2\n")).is_none());
+    let edited = run_at(&b, &drive, t0 + 65 * DAY);
+    assert_eq!(edited.conflicts, ["CLAUDE.md"], "{edited:?}");
+    assert_eq!(read(&b, "CLAUDE.md"), "edited away\n");
+    let copies = conflict_copies(&claude(&b));
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), "v3\n");
+    let on_a = run_at(&a, &drive, t0 + 66 * DAY);
+    assert_eq!(read(&a, "CLAUDE.md"), "edited away\n");
+    assert!(
+        on_a.applied
+            .iter()
+            .any(|l| l.starts_with("CLAUDE.md") && l.contains("earlier version kept")),
+        "A held nothing new: it takes B's and keeps its own v3 beside it: {on_a:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&conflict_copies(&claude(&a))[0]).unwrap(),
+        "v3\n"
+    );
+}
+
+#[test]
+fn a_blob_only_a_conflicts_displaced_version_names_stays_and_what_nobody_names_goes() {
+    let drive = MemoryDrive::new();
+    with_keyring(&drive);
+    let (a, b, c) = (machine(), machine(), machine());
+    let t0 = now();
+    let (fa, fb) = (
+        put(&a, "rules/git.md", "base\n"),
+        claude(&b).join("rules/git.md"),
+    );
+    run_at(&a, &drive, t0);
+    run_at(&b, &drive, t0 + 1000);
+    run_at(&c, &drive, t0 + 1000);
+    // A and B both edit; B's is the later edit, so B's is the file and A's the displaced one.
+    std::fs::write(&fa, "from a\n").unwrap();
+    std::fs::write(&fb, "from b\n").unwrap();
+    touched(&fa, t0 + 10_000);
+    touched(&fb, t0 + 20_000);
+    run_at(&a, &drive, t0 + 30_000);
+    let on_b = run_at(&b, &drive, t0 + 40_000);
+    assert_eq!(on_b.conflicts, ["rules/git.md"], "{on_b:?}");
+    // C takes B's version; from then on no current entry names `base`.
+    run_at(&c, &drive, t0 + 50_000);
+    // B (the newest writer) first sees `base` unnamed on day 30 and collects it on day 31; A's
+    // version, which B's entry names as the one it displaced, stays.
+    assert_eq!(run_at(&b, &drive, t0 + 30 * DAY).collected, 0);
+    assert_eq!(run_at(&b, &drive, t0 + 31 * DAY).collected, 1, "base");
+    assert_eq!(
+        blobs(&drive),
+        blob_files(["from a\n", "from b\n"]),
+        "displaced by a conflict: named, kept"
+    );
+    // A takes B's version and keeps its own beside it, so no current entry names `from a`
+    // either; the conflict's name for it keeps it past another grace period.
+    let on_a = run_at(&a, &drive, t0 + 32 * DAY);
+    assert_eq!(read(&a, "rules/git.md"), "from b\n");
+    assert_eq!(
+        std::fs::read_to_string(&conflict_copies(&claude(&a).join("rules"))[0]).unwrap(),
+        "from a\n"
+    );
+    assert_eq!(on_a.collected, 0);
+    run_at(&b, &drive, t0 + 33 * DAY);
+    run_at(&b, &drive, t0 + 64 * DAY);
+    assert_eq!(
+        blobs(&drive),
+        blob_files(["from a\n", "from b\n"]),
+        "{:?}",
+        blobs(&drive)
+    );
+}
+
+#[test]
+fn a_manifest_of_a_machine_without_collection_keeps_its_blobs_named_and_one_that_does_not_open_stops_collection()
+ {
+    let drive = MemoryDrive::new();
+    with_keyring(&drive);
+    let (a, b) = (machine(), machine());
+    let t0 = now();
+    put(&a, "CLAUDE.md", "v1\n");
+    run_at(&a, &drive, t0);
+    // B runs a version without collection: it wrote v2, then v3; its manifest names v3 only.
+    let (v2, text2) = seal_blob(b"v2\n", &KEY()).unwrap();
+    let (v3, text3) = seal_blob(b"v3\n", &KEY()).unwrap();
+    drive.plant(&manifest::blob_name(&v2), &text2);
+    drive.plant(&manifest::blob_name(&v3), &text3);
+    let b_id = id_of(&b);
+    let mut old = Manifest::empty(&b_id);
+    old.set(
+        "CLAUDE.md",
+        Entry {
+            h: stamp(t0 + 5000, 0, &b_id),
+            blob: Some(v3.clone()),
+            mode: 0o644,
+            link: false,
+            t: t0,
+            vs: None,
+            vb: None,
+        },
+    );
+    drive.plant(
+        &manifest::manifest_name(&b_id),
+        &seal_manifest(&old, &KEY()).unwrap(),
+    );
+    let (orphan, orphan_text) = seal_blob(b"orphan\n", &KEY()).unwrap();
+    drive.plant(&manifest::blob_name(&orphan), &orphan_text);
+    seen_unnamed(&a, 40, &[blob_file("v1\n"), v2.clone(), orphan.clone()]);
+    // B wrote the newest manifest and never collects: A, not the collector, leaves all be.
+    assert_eq!(run_at(&a, &drive, t0 + 10_000).collected, 0);
+    assert_eq!(blobs(&drive).len(), 4, "{:?}", blobs(&drive));
+    // A writes something newer and collects: what nobody names goes (v2, the orphan); what B's
+    // manifest names stays (v3); v1, which A's own manifest named until this round, starts
+    // its grace now.
+    put(&a, "CLAUDE.md", "v4\n");
+    assert_eq!(
+        run_at(&a, &drive, t0 + 20_000).collected,
+        2,
+        "v2 and the orphan"
+    );
+    assert_eq!(blobs(&drive), blob_files(["v1\n", "v3\n", "v4\n"]));
+    put(&a, "CLAUDE.md", "v5\n");
+    assert_eq!(
+        run_at(&a, &drive, t0 + 31 * DAY).collected,
+        1,
+        "v1, a grace later"
+    );
+    assert_eq!(blobs(&drive), blob_files(["v3\n", "v4\n", "v5\n"]));
+    put(&a, "CLAUDE.md", "v6\n");
+    // A manifest that does not open (a version this does not know, or a damaged file): what it
+    // names is unknown, so nothing is collected until it is gone.
+    let (orphan2, text) = seal_blob(b"orphan 2\n", &KEY()).unwrap();
+    drive.plant(&manifest::blob_name(&orphan2), &text);
+    seen_unnamed(&a, 40, std::slice::from_ref(&orphan2));
+    drive.plant(
+        "config-ffffffff.json",
+        r#"{"v":1,"machine":"ffffffff","sealed":{}"#,
+    );
+    put(&a, "CLAUDE.md", "v7\n");
+    assert_eq!(run_at(&a, &drive, t0 + 32 * DAY).collected, 0);
+    assert!(drive.text(&manifest::blob_name(&orphan2)).is_some());
+    let unreadable = drive
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|f| f.name == "config-ffffffff.json")
+        .unwrap();
+    drive.remove(&unreadable.id).unwrap();
+    put(&a, "CLAUDE.md", "v8\n");
+    assert_eq!(
+        run_at(&a, &drive, t0 + 33 * DAY).collected,
+        1,
+        "{:?}",
+        blobs(&drive)
+    );
+    assert!(drive.text(&manifest::blob_name(&orphan2)).is_none());
+    assert!(
+        drive.text(&blob_file("v3\n")).is_some(),
+        "B's manifest still names it"
+    );
+}
+
+#[test]
+fn a_named_blob_gone_from_the_vault_is_put_back_by_the_machine_that_holds_it_and_nobody_fails_meanwhile()
+ {
+    let drive = MemoryDrive::new();
+    with_keyring(&drive);
+    let (a, b) = (machine(), machine());
+    let t0 = now();
+    put(&a, "CLAUDE.md", "v2\n");
+    run_at(&a, &drive, t0);
+    let named = drive
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|f| f.name == blob_file("v2\n"))
+        .unwrap();
+    drive.remove(&named.id).unwrap();
+    // B never held it: the path is left alone this round, and the round does not fail.
+    let waiting = run_at(&b, &drive, t0 + 1000);
+    assert!(
+        waiting.is_empty() && !claude(&b).join("CLAUDE.md").exists(),
+        "{waiting:?}"
+    );
+    // A still holds the content its manifest names: put back, and B takes it.
+    assert!(run_at(&a, &drive, t0 + 2000).is_empty());
+    assert!(drive.text(&blob_file("v2\n")).is_some());
+    assert_eq!(run_at(&b, &drive, t0 + 3000).applied.len(), 1);
+    assert_eq!(read(&b, "CLAUDE.md"), "v2\n");
+}
+
+// ---------------------------------------------------------------- settings merged below the top level
+
+fn settings_of(m: &crate::sync::testkit::Machine, text: &str) -> std::path::PathBuf {
+    let file = claude(m).join("settings.json");
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
+fn settings(m: &crate::sync::testkit::Machine) -> Value {
+    serde_json::from_str(&read(m, "settings.json")).unwrap()
+}
+
+fn as_set(value: &Value) -> Vec<String> {
+    let mut items: Vec<String> = value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    items.sort();
+    items
+}
+
+#[test]
+fn env_and_permission_rules_changed_on_two_machines_merge_below_the_top_level_and_a_third_machine_takes_the_result()
+ {
+    let drive = MemoryDrive::new();
+    with_keyring(&drive);
+    let (a, b, c) = (machine(), machine(), machine());
+    let t0 = now();
+    let base = r#"{"env":{"ANTHROPIC_API_KEY":"a-secret","FOO":"one","BAR":"two"},"permissions":{"allow":["Bash(git:*)","Bash(ls:*)"],"deny":["Read(./.env)"]},"model":"opus"}"#;
+    settings_of(&a, base);
+    settings_of(&b, &base.replace("a-secret", "b-secret"));
+    settings_of(
+        &c,
+        r#"{"env":{"FOO":"one","BAR":"two"},"permissions":{"allow":["Bash(git:*)","Bash(ls:*)"],"deny":["Read(./.env)"]},"model":"opus"}"#,
+    );
+    for (m, at) in [(&a, 0), (&b, 1000), (&c, 1000)] {
+        run_at(m, &drive, t0 + at);
+    }
+    // A adds a variable, drops a rule, denies writes. B changes FOO, allows a host, undoes the
+    // read denial. No key is touched by both.
+    settings_of(
+        &a,
+        r#"{"env":{"ANTHROPIC_API_KEY":"a-secret","FOO":"one","BAR":"two","BAZ":"three"},"permissions":{"allow":["Bash(ls:*)"],"deny":["Read(./.env)","Write(*)"]},"model":"opus"}"#,
+    );
+    settings_of(
+        &b,
+        r#"{"env":{"ANTHROPIC_API_KEY":"b-secret","FOO":"uno","BAR":"two"},"permissions":{"allow":["Bash(git:*)","Bash(ls:*)","Web(google.com)"],"deny":[]},"model":"opus"}"#,
+    );
+    run_at(&a, &drive, t0 + 2000);
+    let on_b = run_at(&b, &drive, t0 + 3000);
+    let back = run_at(&a, &drive, t0 + 4000);
+    let on_c = run_at(&c, &drive, t0 + 5000);
+    for outcome in [&on_b, &back, &on_c] {
+        assert!(outcome.conflicts.is_empty(), "{outcome:?}");
+    }
+    for line in [
+        "settings.json#env merged with",
+        "settings.json#permissions merged with",
+    ] {
+        assert!(
+            on_b.applied.iter().any(|l| l.starts_with(line)),
+            "{line}: {:?}",
+            on_b.applied
+        );
+    }
+    // Every machine keeps its own credential and holds every change.
+    for (m, secret) in [(&a, "a-secret"), (&b, "b-secret"), (&c, "__none__")] {
+        let s = settings(m);
+        let mut env = json!({ "FOO": "uno", "BAR": "two", "BAZ": "three" });
+        if secret != "__none__" {
+            env["ANTHROPIC_API_KEY"] = json!(secret);
+        }
+        assert_eq!(s["env"], env, "{}", read(m, "settings.json"));
+        assert_eq!(
+            as_set(&s["permissions"]["allow"]),
+            ["Bash(ls:*)", "Web(google.com)"],
+            "git dropped on A, google added on B"
+        );
+        assert_eq!(
+            as_set(&s["permissions"]["deny"]),
+            ["Write(*)"],
+            "the read denial undone on B, writes denied on A"
+        );
+        assert_eq!(s["model"], "opus");
+    }
+    // C, which took the merge, now changes a third thing while A changes another.
+    let mut s = settings(&c);
+    s["permissions"]["allow"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("Bash(cargo:*)"));
+    settings_of(&c, &s.to_string());
+    let mut s = settings(&a);
+    s["permissions"]["additionalDirectories"] = json!(["/srv/share"]);
+    settings_of(&a, &s.to_string());
+    for (m, at) in [(&c, 10_000), (&a, 11_000), (&b, 12_000), (&c, 13_000)] {
+        let outcome = run_at(m, &drive, t0 + at);
+        assert!(outcome.conflicts.is_empty(), "{outcome:?}");
+    }
+    for m in [&a, &b, &c] {
+        let s = settings(m);
+        assert_eq!(
+            as_set(&s["permissions"]["allow"]),
+            ["Bash(cargo:*)", "Bash(ls:*)", "Web(google.com)"]
+        );
+        assert_eq!(
+            s["permissions"]["additionalDirectories"],
+            json!(["/srv/share"])
+        );
+    }
+}
+
+#[test]
+fn the_same_nested_key_changed_on_both_sides_keeps_the_newer_and_the_other_whole_value_beside_it() {
+    let drive = MemoryDrive::new();
+    with_keyring(&drive);
+    let (a, b) = (machine(), machine());
+    let t0 = now();
+    let base = r#"{"env":{"ANTHROPIC_API_KEY":"a-secret","FOO":"one","BAR":"two"},"permissions":{"allow":["Bash(ls:*)"]}}"#;
+    settings_of(&a, base);
+    let b_settings = settings_of(&b, &base.replace("a-secret", "b-secret"));
+    run_at(&a, &drive, t0);
+    run_at(&b, &drive, t0 + 1000);
+    // Both change FOO, differently; each adds a variable of its own. B's edit is the later one.
+    settings_of(
+        &a,
+        r#"{"env":{"ANTHROPIC_API_KEY":"a-secret","FOO":"from a","BAR":"two","BAZ":"three"},"permissions":{"allow":["Bash(ls:*)"]}}"#,
+    );
+    settings_of(
+        &b,
+        r#"{"env":{"ANTHROPIC_API_KEY":"b-secret","FOO":"from b","BAR":"two","QUX":"four"},"permissions":{"allow":["Bash(ls:*)"]}}"#,
+    );
+    touched(&b_settings, t0 + 9000);
+    run_at(&a, &drive, t0 + 2000);
+    let on_b = run_at(&b, &drive, t0 + 3000);
+    assert_eq!(on_b.conflicts, ["settings.json#env"], "{on_b:?}");
+    assert!(
+        on_b.applied
+            .iter()
+            .any(|l| l.starts_with("settings.json#env merged with")
+                && l.contains("one key changed on both (env.FOO)")
+                && l.contains("this machine's value kept as the file")),
+        "{:?}",
+        on_b.applied
+    );
+    assert_eq!(
+        settings(&b)["env"],
+        json!({ "ANTHROPIC_API_KEY": "b-secret", "FOO": "from b", "BAR": "two", "BAZ": "three", "QUX": "four" }),
+        "B's FOO, and every change made on one side"
+    );
+    let copies = conflict_copies(&claude(&b));
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&std::fs::read_to_string(&copies[0]).unwrap()).unwrap(),
+        json!({ "FOO": "from a", "BAR": "two", "BAZ": "three" }),
+        "A's whole value of the key; a credential never there"
+    );
+    let listed = conflicts(&b.home);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["path"], "settings.json#env");
+    assert_eq!(listed[0]["kept"], "this machine");
+    // B's entry names the blob it displaced (A's env as it travels), so the collector keeps it.
+    let b_id = id_of(&b);
+    let a_id = id_of(&a);
+    let manifest = open_manifest(
+        &drive.text(&manifest::manifest_name(&b_id)).unwrap(),
+        &b_id,
+        &KEY(),
+    )
+    .unwrap();
+    let entry = manifest.get("settings.json#env").unwrap();
+    assert_eq!(
+        entry.vs.as_ref().map(|s| s.machine.as_str()),
+        Some(a_id.as_str())
+    );
+    assert_eq!(
+        entry.vb.as_deref(),
+        Some(manifest::sha256(br#"{"FOO":"from a","BAR":"two","BAZ":"three"}"#).as_str()),
+        "the displaced blob, for the collector"
+    );
+    // A rounds: the same merge, the same result, and its own FOO kept beside it.
+    let on_a = run_at(&a, &drive, t0 + 4000);
+    assert_eq!(on_a.conflicts, ["settings.json#env"], "{on_a:?}");
+    assert_eq!(
+        settings(&a)["env"],
+        json!({ "ANTHROPIC_API_KEY": "a-secret", "FOO": "from b", "BAR": "two", "BAZ": "three", "QUX": "four" }),
+        "{}",
+        read(&a, "settings.json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(&conflict_copies(&claude(&a))[0]).unwrap(),
+        std::fs::read_to_string(&copies[0]).unwrap(),
+        "both machines keep A's FOO beside the file"
+    );
+    assert_eq!(conflicts(&a.home).len(), 1);
+    assert!(run_at(&b, &drive, t0 + 5000).is_empty(), "settled");
+}
+
+#[test]
+fn settings_merge_follows_the_rules() {
+    let key = "permissions";
+    let base = json!({ "allow": ["a", "b"], "deny": ["d"], "defaultMode": "default", "extra": { "x": 1, "y": 2 } });
+    let ours = json!({ "allow": ["b", "c"], "deny": ["d"], "defaultMode": "plan", "extra": { "x": 1, "y": 3 } });
+    let theirs = json!({ "allow": ["a", "b", "w"], "deny": [], "defaultMode": "default", "extra": { "x": 5, "y": 2, "z": 9 } });
+    let merged = merge::settings(Some(&base), &ours, &theirs, true, key);
+    assert_eq!(
+        merged.value,
+        json!({ "allow": ["b", "w", "c"], "deny": [], "defaultMode": "plan", "extra": { "x": 5, "y": 3, "z": 9 } }),
+        "each side's change taken: a dropped on ours, w added on theirs; the newer side's order"
+    );
+    assert!(merged.contested.is_empty(), "{:?}", merged.contested);
+    // The same key on both sides: the newer, and the path named.
+    let ours = json!({ "defaultMode": "plan", "hooks": [{ "matcher": "Bash" }] });
+    let theirs = json!({ "defaultMode": "acceptEdits", "hooks": [{ "matcher": "Edit" }] });
+    let merged = merge::settings(Some(&base), &ours, &theirs, false, key);
+    assert_eq!(
+        merged.value["defaultMode"], "plan",
+        "ours is the later edit"
+    );
+    assert_eq!(
+        merged.value["hooks"], ours["hooks"],
+        "an array that is a list is one value"
+    );
+    assert_eq!(
+        merged.contested,
+        ["permissions.defaultMode", "permissions.hooks"]
+    );
+    let merged = merge::settings(Some(&base), &ours, &theirs, true, key);
+    assert_eq!(merged.value["hooks"], theirs["hooks"]);
+    // A deletion against an edit keeps the edit; a deletion on one side alone goes.
+    let merged = merge::settings(
+        Some(&json!({ "a": 1, "b": 2, "c": 0 })),
+        &json!({ "a": 1, "b": 2, "c": 3 }),
+        &json!({ "b": 2 }),
+        true,
+        "env",
+    );
+    assert_eq!(merged.value, json!({ "b": 2, "c": 3 }));
+    assert!(merged.contested.is_empty());
+    // No base: a key one side holds is that side's, a set is the union, the rest conflicts.
+    let merged = merge::settings(None, &json!({ "x": 1 }), &json!({ "y": 2 }), true, "env");
+    assert_eq!(merged.value, json!({ "x": 1, "y": 2 }));
+    let merged = merge::settings(None, &json!({ "x": 1 }), &json!({ "x": 2 }), true, "env");
+    assert_eq!(merged.value, json!({ "x": 2 }));
+    assert_eq!(merged.contested, ["env.x"]);
+    let merged = merge::settings(
+        None,
+        &json!(["b", "a"]),
+        &json!(["c", "a"]),
+        true,
+        "enabledMcpjsonServers",
+    );
+    assert_eq!(merged.value, json!(["b", "a", "c"]));
+    // A scalar at the top: one value, taken from the side that changed it.
+    let merged = merge::settings(
+        Some(&json!("opus")),
+        &json!("sonnet"),
+        &json!("opus"),
+        true,
+        "model",
+    );
+    assert_eq!(merged.value, json!("sonnet"));
+    assert!(merged.contested.is_empty());
 }

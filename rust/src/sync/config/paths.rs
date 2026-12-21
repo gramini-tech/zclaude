@@ -42,6 +42,26 @@ pub const AUTH_ENV: [&str; 7] = [
     "ZAI_API_KEY",
 ];
 
+/// Arrays in `settings.json` whose order carries no meaning, by their path from the root of the
+/// file (`permissions.allow` is `allow` inside the `permissions` object): merged as sets when the
+/// file changed on two machines, a member added on either side stays and one removed on a side
+/// goes (`merge::settings`). Every other array is a list (hooks, for one): the whole value
+/// is the unit, and two different versions of it conflict.
+pub const SET_ARRAYS: [&str; 6] = [
+    "permissions.allow",
+    "permissions.deny",
+    "permissions.ask",
+    "permissions.additionalDirectories",
+    "enabledMcpjsonServers",
+    "disabledMcpjsonServers",
+];
+
+/// Whether the array at `path` (its keys from the root of `settings.json`) merges as a set.
+#[must_use]
+pub fn is_set_array(path: &[String]) -> bool {
+    SET_ARRAYS.contains(&path.join(".").as_str())
+}
+
 /// The token a home path is stored as.
 pub const HOME_TOKEN: &str = "${HOME}";
 /// What a conflict copy's name carries before its extension.

@@ -7,6 +7,9 @@
 //! and an unknown journal key would be deleted by their rounds, which is why the
 //! configuration has files of its own.
 //!
+//! A blob every manifest has stopped naming is removed [`GRACE_MS`] after the round that first
+//! saw it so, by the one machine whose own writes are the newest in the vault (`Work::collect`).
+//!
 //! [`round`] runs after every journal round; [`config_changed`] runs a config-only round at
 //! once for the watcher (`watch`).
 
@@ -34,6 +37,15 @@ use crate::sync::state::{self, lock_path, sync_dir};
 use files::Local;
 use manifest::{Agreed, Entry, Manifest, Record, Winner};
 
+/// How long a blob no manifest names stays in the vault (owner, 21 Dec 2026: 30 days). The
+/// vault keeps no time of its own, so the clock is the collector's: each machine notes, per
+/// blob, when it first saw the blob unnamed (its `sync/config.json`), and the collector removes
+/// it once its own clock has moved this far past that. A blob a manifest names again leaves the
+/// list. The grace covers a machine that comes back late: what its manifest names is never a
+/// candidate, so what the grace protects is the version it merged against, which no manifest
+/// names once the writer has moved on.
+pub const GRACE_MS: i64 = 30 * 86_400_000;
+
 /// What a config round did.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Outcome {
@@ -41,6 +53,8 @@ pub struct Outcome {
     pub pushed: usize,
     /// Paths whose two versions were kept, one beside the other.
     pub conflicts: Vec<String>,
+    /// Blobs removed from the vault, no manifest having named them for [`GRACE_MS`].
+    pub collected: usize,
 }
 
 impl Outcome {
@@ -60,6 +74,17 @@ pub fn round(home: &Home, env: &Env, drive: &dyn Drive, key: &Key) -> Result<Out
 
 /// [`round`] for a caller that holds the sync lock (the journal round, mid-flight).
 pub fn run_locked(drive: &dyn Drive, home: &Home, env: &Env, key: &Key) -> Result<Outcome> {
+    run_locked_at(drive, home, env, key, crate::model::time::now_ms())
+}
+
+/// [`run_locked`] at a given moment (the tests move the clock past the grace period).
+pub(crate) fn run_locked_at(
+    drive: &dyn Drive,
+    home: &Home,
+    env: &Env,
+    key: &Key,
+    now: i64,
+) -> Result<Outcome> {
     // A machine without Claude Code has nothing to give and nothing to fill.
     if !paths::claude_dir(env).is_dir() {
         return Ok(Outcome::default());
@@ -77,9 +102,10 @@ pub fn run_locked(drive: &dyn Drive, home: &Home, env: &Env, key: &Key) -> Resul
         env,
         machine: state.machine.clone(),
         clock: Clock::new(&state.machine, record.clock.clone()),
-        now: crate::model::time::now_ms(),
+        now,
         outcome: Outcome::default(),
         labels: HashMap::new(),
+        skipped_manifests: 0,
     };
     let others = work.others();
     let view = manifest::merge(others.iter().chain(std::iter::once(&record.manifest)));
@@ -116,6 +142,7 @@ pub fn run_locked(drive: &dyn Drive, home: &Home, env: &Env, key: &Key) -> Resul
             &text,
         )?;
     }
+    let collected = work.collect(&mut record, &others);
     record.clock = Some(work.clock.last().clone());
     // Conflict copies a person has dealt with leave the list.
     record.conflicts.retain(|c| {
@@ -133,8 +160,10 @@ pub fn run_locked(drive: &dyn Drive, home: &Home, env: &Env, key: &Key) -> Resul
     tracing::info!(
         applied = work.outcome.applied.len(),
         pushed = work.outcome.pushed,
+        collected,
         "config round done"
     );
+    work.outcome.collected = collected;
     Ok(work.outcome)
 }
 
@@ -170,6 +199,9 @@ struct Work<'a> {
     outcome: Outcome,
     /// Every machine's name, by id, for the reports.
     labels: HashMap<String, String>,
+    /// Manifests in the vault this round could not open: a blob they name is unknown, so
+    /// nothing is collected that round.
+    skipped_manifests: usize,
 }
 
 impl Work<'_> {
@@ -207,6 +239,7 @@ impl Work<'_> {
                     out.push(manifest);
                 }
                 Err(error) => {
+                    self.skipped_manifests += 1;
                     tracing::warn!(file = %file.name, %error, "a config manifest could not be read; skipped");
                 }
             }
@@ -227,6 +260,12 @@ impl Work<'_> {
         let bytes = manifest::open_blob(&self.drive.read(&text.id)?, sha, self.key)?;
         self.blobs.insert(sha.to_owned(), bytes.clone());
         Ok(bytes)
+    }
+
+    fn has_blob(&self, sha: &str) -> bool {
+        self.listing
+            .iter()
+            .any(|f| f.name == manifest::blob_name(sha))
     }
 
     /// Store content in the vault when it is not there yet; its hash.
@@ -257,6 +296,22 @@ impl Work<'_> {
         agreed: Option<&Agreed>,
     ) -> Result<()> {
         let mine_sha = mine.map(|m| manifest::sha256(&m.content));
+        // A blob a manifest names and the vault no longer holds (collected in the round another
+        // machine named the same content again): this machine puts it back when it holds the
+        // content, and leaves the path to the machine that named it otherwise.
+        if let Some(w) = winner
+            && let Some(sha) = &w.entry.blob
+            && !self.has_blob(sha)
+        {
+            if mine_sha.as_deref() == Some(sha.as_str()) {
+                if let Some(mine) = mine {
+                    self.put_blob(&mine.content)?;
+                }
+            } else if w.machine != self.machine {
+                tracing::warn!(path = name, blob = %sha, "named in the vault but not in it; left alone this round");
+                return Ok(());
+            }
+        }
         // Nothing held here, and nothing or a deletion in the vault: nothing to do.
         if mine.is_none() && winner.is_none_or(|w| w.entry.is_tombstone()) {
             return Ok(());
@@ -379,6 +434,7 @@ impl Work<'_> {
                 link: mine.link,
                 t: mine.mtime.min(self.now),
                 vs: None,
+                vb: None,
             },
         );
         record.set_agreed(
@@ -403,6 +459,7 @@ impl Work<'_> {
                 link: false,
                 t: self.now,
                 vs: None,
+                vb: None,
             },
         );
         record.set_agreed(
@@ -431,55 +488,44 @@ impl Work<'_> {
             Some(base_sha) => self.blob(base_sha).ok(),
             None => None,
         };
-        let is_index = name.rsplit('/').next().is_some_and(|f| f == "MEMORY.md");
         let theirs_newer = w.entry.t > mine.mtime;
-        if is_index
+        if let Some(key) = paths::settings_key(name)
+            && let (Some(ours), Some(theirs_value)) = (
+                serde_json::from_slice::<Value>(&mine.content).ok(),
+                serde_json::from_slice::<Value>(&theirs).ok(),
+            )
+        {
+            let base_value = base.as_deref().and_then(|b| serde_json::from_slice(b).ok());
+            let merged =
+                merge::settings(base_value.as_ref(), &ours, &theirs_value, theirs_newer, key);
+            return self.merged_settings(
+                record,
+                name,
+                mine,
+                w,
+                sha,
+                &theirs,
+                &merged,
+                theirs_newer,
+            );
+        }
+        let index = name.rsplit('/').next().is_some_and(|f| f == "MEMORY.md");
+        if index
             && let (Ok(ours_text), Ok(theirs_text)) = (
                 std::str::from_utf8(&mine.content),
                 std::str::from_utf8(&theirs),
             )
         {
-            let (ours, ours_nl) = merge::lines(ours_text);
-            let (their_lines, theirs_nl) = merge::lines(theirs_text);
-            let (merged, from_them, from_us) =
-                if let Some(Ok(base_text)) = base.as_deref().map(std::str::from_utf8) {
-                    let (base_lines, _) = merge::lines(base_text);
-                    let (m, newer, older) =
-                        merge::merge_index(&base_lines, &ours, &their_lines, theirs_newer);
-                    (
-                        m,
-                        if theirs_newer { newer } else { older },
-                        if theirs_newer { older } else { newer },
-                    )
-                } else {
-                    let m = merge::union_index(&ours, &their_lines);
-                    (m.clone(), m.len() - ours.len(), ours.len())
-                };
-            let text = merge::text_of(&merged, ours_nl || theirs_nl);
-            let file = files::local_file(self.env, name)
-                .ok_or_else(|| SyncError::local(format!("{name} is not a synced path")))?;
-            std::fs::write(&file, &text).map_err(|e| {
-                SyncError::local(format!("could not write {}: {e}", file.display()))
-            })?;
-            self.push(
+            return self.merged_index(
                 record,
                 name,
-                &Local {
-                    content: text.as_bytes().to_vec(),
-                    mode: mine.mode,
-                    link: false,
-                    mtime: self.now,
-                },
-            )?;
-            let from = self
-                .labels
-                .get(&w.machine)
-                .cloned()
-                .unwrap_or_else(|| w.machine.chars().take(8).collect());
-            self.outcome.applied.push(format!(
-                "{name} merged with {from}: {from_them} of its lines and {from_us} of this machine's kept"
-            ));
-            return Ok(());
+                mine,
+                &w.machine,
+                ours_text,
+                theirs_text,
+                base.as_deref().and_then(|b| std::str::from_utf8(b).ok()),
+                theirs_newer,
+            );
         }
         // The newer version is the file; the other is kept beside it.
         let theirs_name = self
@@ -508,6 +554,7 @@ impl Work<'_> {
                     name,
                     Entry {
                         vs: Some(w.entry.h.clone()),
+                        vb: Some(sha.to_owned()),
                         ..entry
                     },
                 );
@@ -521,6 +568,212 @@ impl Work<'_> {
         ));
         self.note_conflict(record, name, &copy, &kept);
         Ok(())
+    }
+
+    /// `MEMORY.md`, the index, both changed: merged by line (`merge::merge_index`) and pushed.
+    #[allow(clippy::too_many_arguments)]
+    fn merged_index(
+        &mut self,
+        record: &mut Record,
+        name: &str,
+        mine: &Local,
+        machine: &str,
+        ours_text: &str,
+        theirs_text: &str,
+        base_text: Option<&str>,
+        theirs_newer: bool,
+    ) -> Result<()> {
+        let (ours, ours_nl) = merge::lines(ours_text);
+        let (their_lines, theirs_nl) = merge::lines(theirs_text);
+        let (merged, from_them, from_us) = if let Some(base_text) = base_text {
+            let (base_lines, _) = merge::lines(base_text);
+            let (m, newer, older) =
+                merge::merge_index(&base_lines, &ours, &their_lines, theirs_newer);
+            let (them, us) = if theirs_newer {
+                (newer, older)
+            } else {
+                (older, newer)
+            };
+            (m, them, us)
+        } else {
+            let m = merge::union_index(&ours, &their_lines);
+            let (them, us) = (m.len() - ours.len(), ours.len());
+            (m, them, us)
+        };
+        let text = merge::text_of(&merged, ours_nl || theirs_nl);
+        let file = files::local_file(self.env, name)
+            .ok_or_else(|| SyncError::local(format!("{name} is not a synced path")))?;
+        std::fs::write(&file, &text)
+            .map_err(|e| SyncError::local(format!("could not write {}: {e}", file.display())))?;
+        self.push(
+            record,
+            name,
+            &Local {
+                content: text.as_bytes().to_vec(),
+                mode: mine.mode,
+                link: false,
+                mtime: self.now,
+            },
+        )?;
+        let from = self
+            .labels
+            .get(machine)
+            .cloned()
+            .unwrap_or_else(|| machine.chars().take(8).collect());
+        self.outcome.applied.push(format!(
+            "{name} merged with {from}: {from_them} of its lines and {from_us} of this machine's kept"
+        ));
+        Ok(())
+    }
+
+    /// A key of `settings.json` both machines changed, merged (`merge::settings`): the merged
+    /// value is the file here and in the vault. Keys changed on both sides took the newer; the
+    /// older side's whole value of the key is kept beside the file as for any conflict.
+    #[allow(clippy::too_many_arguments)]
+    fn merged_settings(
+        &mut self,
+        record: &mut Record,
+        name: &str,
+        mine: &Local,
+        w: &Winner,
+        sha: &str,
+        theirs: &[u8],
+        merged: &merge::Merged,
+        theirs_newer: bool,
+    ) -> Result<()> {
+        let content =
+            serde_json::to_vec(&merged.value).map_err(|e| SyncError::local(e.to_string()))?;
+        files::apply(self.env, name, Some(&w.entry), &content)?;
+        self.push(
+            record,
+            name,
+            &Local {
+                content,
+                mode: mine.mode,
+                link: false,
+                mtime: self.now,
+            },
+        )?;
+        let from = self
+            .labels
+            .get(&w.machine)
+            .cloned()
+            .unwrap_or_else(|| w.machine.chars().take(8).collect());
+        if merged.contested.is_empty() {
+            self.outcome.applied.push(format!(
+                "{name} merged with {from}: each side's changes kept"
+            ));
+            return Ok(());
+        }
+        // The newer side's value of the contested keys is the file; the other side's whole
+        // value of the key is kept beside it, and what it displaced is named for the collector.
+        let (kept, copy) = if theirs_newer {
+            let copy = self.conflict_copy(name, &mine.content, "here")?;
+            ("here".to_owned(), copy)
+        } else {
+            let copy = self.conflict_copy(name, theirs, &from)?;
+            if let Some(entry) = record.manifest.get(name).cloned() {
+                record.manifest.set(
+                    name,
+                    Entry {
+                        vs: Some(w.entry.h.clone()),
+                        vb: Some(sha.to_owned()),
+                        ..entry
+                    },
+                );
+            }
+            ("this machine".to_owned(), copy)
+        };
+        let newer = if theirs_newer {
+            from.as_str()
+        } else {
+            "this machine"
+        };
+        self.outcome.applied.push(format!(
+            "{name} merged with {from}: {} changed on both ({}) and {newer}'s value kept as the file, the other as {}",
+            if merged.contested.len() == 1 { "one key" } else { "keys" },
+            merged.contested.join(", "),
+            copy.file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+        ));
+        self.note_conflict(record, name, &copy, &kept);
+        Ok(())
+    }
+
+    /// Blob collection, the last act of a round. Every machine tracks which blobs no manifest
+    /// named (`record.unreferenced`, first seen when); the one whose own writes carry the
+    /// newest stamp in the vault removes those past the grace period. One collector, and this
+    /// one, because the vault has no compare-and-swap to claim a turn with, the local lock
+    /// only orders rounds on one machine, and this rule answers the same on every machine that
+    /// reads the same vault: the machine still writing is the one that knows its own uploads
+    /// are complete. Two collectors racing (two rounds overlapping) remove the same set twice,
+    /// which is idempotent, and nothing under [`GRACE_MS`] old is a candidate either way. A
+    /// manifest that did not open stops collection: what it names is unknown, and a machine
+    /// still on a version without collection keeps its blobs that way.
+    fn collect(&mut self, record: &mut Record, others: &[Manifest]) -> usize {
+        let all: Vec<&Manifest> = others
+            .iter()
+            .chain(std::iter::once(&record.manifest))
+            .collect();
+        let mut named = std::collections::HashSet::new();
+        for manifest in &all {
+            for (_, entry) in &manifest.entries {
+                named.extend(entry.blob.iter().chain(entry.vb.iter()).cloned());
+            }
+        }
+        let newest = all
+            .iter()
+            .filter_map(|m| {
+                m.entries
+                    .iter()
+                    .map(|(_, e)| &e.h)
+                    .filter(|h| h.machine == m.machine)
+                    .max()
+                    .cloned()
+                    .map(|h| (h, m.machine.clone()))
+            })
+            .max();
+        let collects = newest.is_some_and(|(_, machine)| machine == self.machine);
+        let mut still: Vec<(String, i64)> = Vec::new();
+        let mut removed = 0;
+        let blobs: Vec<(String, String)> = self
+            .listing
+            .iter()
+            .filter_map(|f| {
+                Some((
+                    f.name
+                        .strip_prefix(manifest::BLOB_PREFIX)?
+                        .strip_suffix(".json")?
+                        .to_owned(),
+                    f.id.clone(),
+                ))
+            })
+            .collect();
+        for (sha, id) in blobs {
+            if named.contains(&sha) {
+                continue;
+            }
+            let since = record
+                .unreferenced
+                .iter()
+                .find(|(s, _)| *s == sha)
+                .map_or(self.now, |(_, t)| *t);
+            if collects && self.skipped_manifests == 0 && self.now - since >= GRACE_MS {
+                match self.drive.remove(&id) {
+                    Ok(()) => {
+                        removed += 1;
+                        self.listing.retain(|f| f.id != id);
+                        continue;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, blob = %sha, "an unreferenced blob could not be removed");
+                    }
+                }
+            }
+            still.push((sha, since));
+        }
+        record.unreferenced = still;
+        removed
     }
 
     /// The other version of a file, written beside it as `<stem>.conflict-<machine>-<UTC><ext>`.

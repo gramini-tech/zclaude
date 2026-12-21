@@ -3,11 +3,13 @@
 //! in the clear, everything else sealed) under a name Node never reads. Its plaintext is
 //! `{"v":1,"machine","entries":{"<path>":{"h":[wall,counter,machine],"blob":"<sha256>"|null,"mode":420,"link":false}}}`:
 //! one entry per synced path; `blob: null` is a deletion, stamped like any write. The content of a path lives in its
-//! own file, `blob-<sha256 of the content>.json`, sealed the same way, written once and never
-//! removed, so a file of a few megabytes is uploaded only when it changes.
+//! own file, `blob-<sha256 of the content>.json`, sealed the same way, written once, so a file
+//! of a few megabytes is uploaded only when it changes; one no manifest names any more is
+//! removed after a grace period (`GRACE_MS` and `Work::collect`, in the parent module).
 //!
-//! This machine's own manifest and what it last agreed, per path, live in `sync/config.json`
-//! (a file of its own: Node rebuilds `state.json` from its known fields).
+//! This machine's own manifest, what it last agreed per path and when it first saw each blob
+//! unnamed live in `sync/config.json` (a file of its own: Node rebuilds `state.json` from its
+//! known fields).
 
 use std::path::{Path, PathBuf};
 
@@ -32,6 +34,10 @@ pub struct Entry {
     /// Set when this write displaced, in a conflict, the value whose stamp this is: a machine
     /// still holding that value keeps a copy of its own when it takes this one.
     pub vs: Option<Stamp>,
+    /// The blob of that displaced version, so it outlives the manifest that held it: a machine
+    /// still on the displaced side keeps its own copy from its disk, never from here, so this
+    /// only keeps the vault able to show what a conflict replaced.
+    pub vb: Option<String>,
     /// When the file was written, as its writer's clock read its mtime (the stamp is issued
     /// when it was pushed, which on a machine that just synced is later than the write).
     pub t: i64,
@@ -41,6 +47,22 @@ impl Entry {
     #[must_use]
     pub const fn is_tombstone(&self) -> bool {
         self.blob.is_none()
+    }
+
+    /// From its stored object; `None` when its stamp is not one. A field this does not know
+    /// is ignored, so a manifest of a later version still opens.
+    #[must_use]
+    pub fn from_value(value: &Value) -> Option<Self> {
+        Some(Self {
+            h: Stamp::from_value(value.get("h")?)?,
+            blob: value.get("blob").and_then(Value::as_str).map(str::to_owned),
+            mode: u32::try_from(value.get("mode").and_then(Value::as_i64).unwrap_or(0o644))
+                .unwrap_or(0o644),
+            link: value.get("link").and_then(Value::as_bool) == Some(true),
+            t: value.get("t").and_then(Value::as_i64).unwrap_or(0),
+            vs: value.get("vs").and_then(Stamp::from_value),
+            vb: value.get("vb").and_then(Value::as_str).map(str::to_owned),
+        })
     }
 }
 
@@ -101,6 +123,7 @@ impl Manifest {
                     "link": entry.link,
                     "t": entry.t,
                     "vs": entry.vs.as_ref().map(Stamp::to_value),
+                    "vb": entry.vb,
                 }),
             );
         }
@@ -117,18 +140,7 @@ impl Manifest {
         }
         let mut entries = Vec::new();
         for (path, entry) in value.get("entries")?.as_object()? {
-            entries.push((
-                path.clone(),
-                Entry {
-                    h: Stamp::from_value(entry.get("h")?)?,
-                    blob: entry.get("blob").and_then(Value::as_str).map(str::to_owned),
-                    mode: u32::try_from(entry.get("mode").and_then(Value::as_i64).unwrap_or(0o644))
-                        .unwrap_or(0o644),
-                    link: entry.get("link").and_then(Value::as_bool) == Some(true),
-                    t: entry.get("t").and_then(Value::as_i64).unwrap_or(0),
-                    vs: entry.get("vs").and_then(Stamp::from_value),
-                },
-            ));
+            entries.push((path.clone(), Entry::from_value(entry)?));
         }
         Some(Self {
             machine: machine.to_owned(),
@@ -230,6 +242,10 @@ pub struct Record {
     /// Conflict copies written here and still standing, in time order: the entry, the copy
     /// (its path under the Claude directory), when, and whose version the copy holds.
     pub conflicts: Vec<Value>,
+    /// Per blob no manifest named when this machine last rounded, when (its own clock) it first
+    /// saw it so; the collector removes it [`super::GRACE_MS`] after that. A blob named again
+    /// leaves the list, and starts afresh when it is unnamed once more.
+    pub unreferenced: Vec<(String, i64)>,
 }
 
 /// A machine's id as its manifest's file name holds it, or `None` for a name that is not one.
@@ -252,6 +268,7 @@ impl Record {
             manifest,
             agreed: Vec::new(),
             conflicts: Vec::new(),
+            unreferenced: Vec::new(),
         }
     }
 
@@ -280,6 +297,12 @@ impl Record {
             "entries": self.manifest.entries_value(),
             "agreed": agreed,
             "conflicts": self.conflicts,
+            "unreferenced": Value::Object(
+                self.unreferenced
+                    .iter()
+                    .map(|(sha, since)| (sha.clone(), json!(since)))
+                    .collect(),
+            ),
         })
     }
 
@@ -294,22 +317,7 @@ impl Record {
         if let Some(entries) = value.get("entries").and_then(Value::as_object) {
             manifest.entries = entries
                 .iter()
-                .filter_map(|(path, e)| {
-                    Some((
-                        path.clone(),
-                        Entry {
-                            h: Stamp::from_value(e.get("h")?)?,
-                            blob: e.get("blob").and_then(Value::as_str).map(str::to_owned),
-                            mode: u32::try_from(
-                                e.get("mode").and_then(Value::as_i64).unwrap_or(0o644),
-                            )
-                            .unwrap_or(0o644),
-                            link: e.get("link").and_then(Value::as_bool) == Some(true),
-                            t: e.get("t").and_then(Value::as_i64).unwrap_or(0),
-                            vs: e.get("vs").and_then(Stamp::from_value),
-                        },
-                    ))
-                })
+                .filter_map(|(path, e)| Some((path.clone(), Entry::from_value(e)?)))
                 .collect();
         }
         let agreed = value
@@ -338,6 +346,15 @@ impl Record {
                 .get("conflicts")
                 .and_then(Value::as_array)
                 .cloned()
+                .unwrap_or_default(),
+            unreferenced: value
+                .get("unreferenced")
+                .and_then(Value::as_object)
+                .map(|m| {
+                    m.iter()
+                        .filter_map(|(sha, since)| Some((sha.clone(), since.as_i64()?)))
+                        .collect()
+                })
                 .unwrap_or_default(),
         }
     }
