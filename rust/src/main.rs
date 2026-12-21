@@ -37,6 +37,10 @@ fn main() -> std::process::ExitCode {
         return zclaude::host::main(argv.get(1..).unwrap_or_default());
     }
     let env = Env::process();
+    // The MCP server owns stdout for protocol: no banner, no run log on it.
+    if argv.first().map(String::as_str) == Some("mcp") && argv.len() == 1 {
+        return zclaude::mcp::serve_stdio(&env);
+    }
     if daemon {
         // The daemon's run log, with its events also on stderr (launchd keeps that stream).
         let _log = logger::init(
@@ -98,6 +102,10 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
         }
         "sync" => zclaude::sync::command(parsed, env),
         "setup" if parsed.arg(0) == Some("shims") => zclaude::launch::command(parsed, env),
+        "setup" if parsed.arg(0) == Some("mcp") => zclaude::mcp::command(parsed, env),
+        "setup" if parsed.arg(0) == Some("editor") && parsed.flag("acp") => {
+            zclaude::mcp::command(parsed, env)
+        }
         "setup" if parsed.arg(0) == Some("editor") => zclaude::admin::command(parsed, env),
         "router" | "setup" => zclaude::service::command(parsed, env),
         // The renewal schedule runs this with the daemon possibly down: in process, under the lock.

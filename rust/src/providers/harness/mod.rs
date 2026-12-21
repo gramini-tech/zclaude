@@ -18,7 +18,7 @@ pub mod acp;
 pub mod antigravity;
 pub mod codex;
 #[cfg(test)]
-mod fake_acp;
+pub(crate) mod fake_acp;
 pub mod grok_build;
 
 use std::path::PathBuf;

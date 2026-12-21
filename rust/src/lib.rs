@@ -6,6 +6,7 @@ pub mod accounts;
 pub mod admin;
 pub mod host;
 pub mod launch;
+pub mod mcp;
 pub mod model;
 pub mod ops;
 pub mod providers;

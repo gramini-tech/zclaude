@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::model::jsonc::{indent_of, insert_property, quoted, remove_property, scan};
 use crate::model::store;
 
 use crate::launch::envs::Vars;
@@ -91,214 +92,6 @@ fn is_our_wrapper(value: &str) -> bool {
     last == WRAPPER_SHIM
 }
 
-/// One property of the top-level object: its key and where its text lies.
-struct Prop {
-    key: String,
-    start: usize,
-    value_start: usize,
-    value_end: usize,
-    /// The byte after the value's trailing comma, when there is one.
-    comma_end: Option<usize>,
-}
-
-struct Scan {
-    open: usize,
-    close: usize,
-    props: Vec<Prop>,
-}
-
-struct Scanner<'a> {
-    text: &'a str,
-    at: usize,
-}
-
-impl Scanner<'_> {
-    fn byte(&self) -> Option<u8> {
-        self.text.as_bytes().get(self.at).copied()
-    }
-
-    fn skip_trivia(&mut self) {
-        while let Some(b) = self.byte() {
-            let rest = self.text.get(self.at..).unwrap_or_default();
-            if b.is_ascii_whitespace() {
-                self.at += 1;
-            } else if rest.starts_with("//") {
-                self.at += rest.find('\n').unwrap_or(rest.len());
-            } else if rest.starts_with("/*") {
-                self.at += rest.find("*/").map_or(rest.len(), |end| end + 2);
-            } else {
-                break;
-            }
-        }
-    }
-
-    /// Past a string literal; `self.at` is on its opening quote.
-    fn skip_string(&mut self) -> Option<()> {
-        self.at += 1;
-        while let Some(b) = self.byte() {
-            self.at += 1;
-            match b {
-                b'\\' => self.at += 1,
-                b'"' => return Some(()),
-                _ => {}
-            }
-        }
-        None
-    }
-
-    /// Past one value of any kind.
-    fn skip_value(&mut self) -> Option<()> {
-        match self.byte()? {
-            b'"' => self.skip_string(),
-            b'{' | b'[' => self.skip_nested(),
-            _ => {
-                while let Some(b) = self.byte() {
-                    if b == b',' || b == b'}' || b == b']' || b.is_ascii_whitespace() || b == b'/' {
-                        break;
-                    }
-                    self.at += 1;
-                }
-                Some(())
-            }
-        }
-    }
-
-    fn skip_nested(&mut self) -> Option<()> {
-        let mut depth = 0usize;
-        loop {
-            self.skip_trivia();
-            match self.byte()? {
-                b'"' => self.skip_string()?,
-                b'{' | b'[' => {
-                    depth += 1;
-                    self.at += 1;
-                }
-                b'}' | b']' => {
-                    depth = depth.checked_sub(1)?;
-                    self.at += 1;
-                    if depth == 0 {
-                        return Some(());
-                    }
-                }
-                _ => self.at += 1,
-            }
-        }
-    }
-}
-
-/// The top-level object's properties, or `None` when the text is not an object.
-fn scan(text: &str) -> Option<Scan> {
-    let mut s = Scanner { text, at: 0 };
-    s.skip_trivia();
-    let open = s.at;
-    (s.byte()? == b'{').then_some(())?;
-    s.at += 1;
-    let mut props: Vec<Prop> = Vec::new();
-    loop {
-        s.skip_trivia();
-        match s.byte()? {
-            b'}' => {
-                return Some(Scan {
-                    open,
-                    close: s.at,
-                    props,
-                });
-            }
-            b'"' => {
-                let start = s.at;
-                s.skip_string()?;
-                let key: String = serde_json::from_str(text.get(start..s.at)?).ok()?;
-                s.skip_trivia();
-                (s.byte()? == b':').then_some(())?;
-                s.at += 1;
-                s.skip_trivia();
-                let value_start = s.at;
-                s.skip_value()?;
-                let value_end = s.at;
-                s.skip_trivia();
-                let comma_end = (s.byte()? == b',').then(|| {
-                    s.at += 1;
-                    s.at
-                });
-                props.push(Prop {
-                    key,
-                    start,
-                    value_start,
-                    value_end,
-                    comma_end,
-                });
-            }
-            _ => return None,
-        }
-    }
-}
-
-/// The indentation a file already uses, so an inserted line matches it.
-fn indent_of(text: &str) -> String {
-    text.lines()
-        .find_map(|line| {
-            let rest = line.trim_start_matches([' ', '\t']);
-            let lead = line.get(..line.len() - rest.len())?;
-            (!lead.is_empty() && rest.starts_with('"')).then(|| lead.to_owned())
-        })
-        .unwrap_or_else(|| "    ".to_owned())
-}
-
-fn quoted(value: &str) -> String {
-    serde_json::to_string(value).unwrap_or_default()
-}
-
-fn insert_property(text: &str, scan: &Scan, wrapper: &str) -> String {
-    let line = format!(
-        "{}{}: {}",
-        indent_of(text),
-        quoted(WRAPPER_SETTING),
-        quoted(wrapper)
-    );
-    let (head, tail) = match scan.props.last() {
-        None => {
-            let inner_start = scan.open + 1;
-            return format!(
-                "{}\n{line}\n{}",
-                text.get(..inner_start).unwrap_or_default(),
-                text.get(scan.close..).unwrap_or_default()
-            );
-        }
-        Some(last) => match last.comma_end {
-            Some(after) => (after, format!("\n{line},")),
-            None => (last.value_end, format!(",\n{line}")),
-        },
-    };
-    format!(
-        "{}{tail}{}",
-        text.get(..head).unwrap_or_default(),
-        text.get(head..).unwrap_or_default()
-    )
-}
-
-fn remove_property(text: &str, scan: &Scan, index: usize) -> Option<String> {
-    let prop = scan.props.get(index)?;
-    let line_start = text.get(..prop.start)?.rfind('\n').map_or(0, |n| n + 1);
-    let alone = text.get(line_start..prop.start)?.trim().is_empty();
-    let from = if alone { line_start } else { prop.start };
-    let after = prop.comma_end.unwrap_or(prop.value_end);
-    let rest = text.get(after..)?;
-    let to = if alone && rest.trim_start_matches([' ', '\t']).starts_with('\n') {
-        after + (rest.len() - rest.trim_start_matches([' ', '\t']).len()) + 1
-    } else {
-        after
-    };
-    let mut out = format!("{}{}", text.get(..from)?, text.get(to..)?);
-    if prop.comma_end.is_none()
-        && let Some(previous) = index.checked_sub(1).and_then(|i| scan.props.get(i))
-        && let Some(comma) = previous.comma_end
-    {
-        // The last property goes, so the comma that separated it goes too.
-        out.replace_range(comma - 1..comma, "");
-    }
-    Some(out)
-}
-
 /// The settings text with the wrapper set to `wrapper`, or removed with `None`.
 /// A wrapper somebody else set is theirs: the text comes back unchanged.
 #[must_use]
@@ -324,7 +117,16 @@ pub fn with_wrapper(text: &str, wrapper: Option<&str>) -> (String, Outcome) {
         _ => {}
     }
     match (wrapper, found) {
-        (Some(new), None) => (insert_property(source, &scan, new), Outcome::Set),
+        (Some(new), None) => (
+            insert_property(
+                source,
+                &scan,
+                WRAPPER_SETTING,
+                &quoted(new),
+                &indent_of(source),
+            ),
+            Outcome::Set,
+        ),
         (Some(new), Some(i)) => {
             let Some(p) = scan.props.get(i) else {
                 return (text.to_owned(), Outcome::Unchanged);

@@ -19,6 +19,8 @@ pub enum Behaviour {
     /// Request permission for one tool call of each kind (each announced by a `tool_call`
     /// update carrying the kind, the request naming only the id), then end the turn.
     Ask(Vec<&'static str>),
+    /// One chunk of the given text, then end of turn.
+    Text(String),
     /// Ask to read each path with `fs/read_text_file`.
     ReadFiles(Vec<String>),
     /// Send one chunk and then vanish (the pipe closes).
@@ -269,6 +271,10 @@ impl Agent {
                     }),
                 );
                 self.chunk(session, "three files.");
+                self.reply(id, json!({ "stopReason": "end_turn" }));
+            }
+            Behaviour::Text(text) => {
+                self.chunk(session, &text);
                 self.reply(id, json!({ "stopReason": "end_turn" }));
             }
             Behaviour::Ask(kinds) => {

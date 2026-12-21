@@ -46,7 +46,7 @@ const VALUE_FLAGS: [(&str, &str); 16] = [
     ("-n", "number"),
 ];
 
-const BOOL_FLAGS: [(&str, &str); 32] = [
+const BOOL_FLAGS: [(&str, &str); 34] = [
     ("--editor", "editor"),
     ("--no-banner", "noBanner"),
     ("--reconfigure", "reconfigure"),
@@ -79,6 +79,8 @@ const BOOL_FLAGS: [(&str, &str); 32] = [
     ("--erase", "erase"),
     ("--lan", "lan"),
     ("--sticky", "sticky"),
+    ("--acp", "acp"),
+    ("--default", "default"),
 ];
 
 /// A parsed command line.

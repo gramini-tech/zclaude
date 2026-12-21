@@ -8,6 +8,7 @@ pub mod collate;
 pub mod credentials;
 pub mod env;
 pub mod js;
+pub mod jsonc;
 pub mod keychain;
 pub mod kill_switch;
 pub mod launch;
