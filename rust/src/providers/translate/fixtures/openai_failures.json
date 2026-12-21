@@ -1,0 +1,8 @@
+{
+  "content_filter": {"id":"x","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]},
+  "no choices": {"id":"x","model":"m","choices":[],"usage":{"prompt_tokens":1}},
+  "no finish_reason": {"id":"x","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":null}]},
+  "truncated arguments": {"id":"x","model":"m","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"call_T","type":"function","function":{"name":"Read","arguments":"{\"file_path\": \"src/"}}]},"finish_reason":"tool_calls"}]},
+  "arguments not an object": {"id":"x","model":"m","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"call_T","type":"function","function":{"name":"Read","arguments":"[1,2]"}}]},"finish_reason":"tool_calls"}]},
+  "length": {"id":"chatcmpl-len","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"The router picks"},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":8000,"total_tokens":8010}}
+}

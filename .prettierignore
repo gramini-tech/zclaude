@@ -11,3 +11,4 @@ rust/goldens/**/*.json
 
 # Recorded fixtures stay byte for byte as recorded.
 rust/src/host/state.recorded.json
+rust/src/providers/translate/fixtures/

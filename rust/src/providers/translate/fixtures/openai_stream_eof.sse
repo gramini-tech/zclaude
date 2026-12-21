@@ -1,0 +1,4 @@
+data: {"id":"chatcmpl-s4","model":"m","choices":[{"index":0,"delta":{"content":"The ans"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-s4","choices":[{"index":0,"delta":{"content":"wer is"},"finish_reason":null}]}
+

@@ -26,6 +26,7 @@ pub mod local;
 mod messages;
 mod pending;
 pub mod poll;
+pub mod translate;
 pub mod wire;
 pub mod zai;
 

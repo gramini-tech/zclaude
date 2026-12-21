@@ -1,0 +1,3 @@
+data: {"responseId":"resp_s3","candidates":[{"content":{"role":"model","parts":[{"text":"The ans"}]},"index":0}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}
+
+data: {"responseId":"resp_s3","candidates":[{"content":{"role":"model","parts":[{"text":"wer is"}]},"index":0}]}

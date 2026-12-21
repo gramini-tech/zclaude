@@ -1,0 +1,387 @@
+{
+  "systemInstruction": {
+    "parts": [
+      {
+        "text": "You are a research subagent. Answer with file paths and line numbers."
+      }
+    ]
+  },
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "Find where the router picks an account, then read the code around it."
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "functionCall": {
+            "id": "toolu_01",
+            "name": "Grep",
+            "args": {
+              "pattern": "pick_account|choose",
+              "output_mode": "content"
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
+          }
+        },
+        {
+          "functionCall": {
+            "id": "toolu_02",
+            "name": "Glob",
+            "args": {
+              "pattern": "**/router/*.rs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "functionResponse": {
+            "id": "toolu_01",
+            "name": "Grep",
+            "response": {
+              "result": "src/router.rs:41: fn pick_account("
+            }
+          }
+        },
+        {
+          "functionResponse": {
+            "id": "toolu_02",
+            "name": "Glob",
+            "response": {
+              "error": "glob timed out after 10s"
+            }
+          }
+        },
+        {
+          "text": "Read src/router.rs around line 41 too."
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "functionCall": {
+            "id": "toolu_03",
+            "name": "Read",
+            "args": {
+              "file_path": "src/router.rs",
+              "offset": 30,
+              "limit": 40
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "functionResponse": {
+            "id": "toolu_03",
+            "name": "Read",
+            "response": {
+              "result": "    41  pub fn pick_account(req: &Call) -> Account {"
+            }
+          }
+        },
+        {
+          "inlineData": {
+            "mimeType": "image/png",
+            "data": "iVBORw0KGgo="
+          }
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "text": "The router picks an account in src/router.rs:41."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "Thanks."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "functionDeclarations": [
+        {
+          "name": "Read",
+          "description": "Reads a file from the local filesystem.",
+          "parameters": {
+            "type": "OBJECT",
+            "required": [
+              "file_path"
+            ],
+            "properties": {
+              "file_path": {
+                "type": "STRING",
+                "description": "The absolute path to the file."
+              },
+              "limit": {
+                "type": "INTEGER",
+                "description": "Lines to read."
+              },
+              "offset": {
+                "type": "INTEGER",
+                "description": "(no description provided)",
+                "minimum": 1
+              }
+            },
+            "propertyOrdering": [
+              "file_path",
+              "limit",
+              "offset"
+            ]
+          }
+        },
+        {
+          "name": "Grep",
+          "description": "Searches file contents with a regex.",
+          "parameters": {
+            "type": "OBJECT",
+            "required": [
+              "pattern"
+            ],
+            "properties": {
+              "pattern": {
+                "type": "STRING",
+                "description": "The regex."
+              },
+              "path": {
+                "type": "STRING",
+                "description": "(no description provided)"
+              },
+              "glob": {
+                "type": "STRING",
+                "description": "(no description provided)"
+              },
+              "output_mode": {
+                "type": "STRING",
+                "description": "(no description provided)",
+                "enum": [
+                  "content",
+                  "files_with_matches",
+                  "count"
+                ]
+              },
+              "-i": {
+                "type": "BOOLEAN",
+                "description": "(no description provided)"
+              },
+              "head_limit": {
+                "type": "INTEGER",
+                "description": "(no description provided)"
+              }
+            },
+            "propertyOrdering": [
+              "pattern",
+              "path",
+              "glob",
+              "output_mode",
+              "-i",
+              "head_limit"
+            ]
+          }
+        },
+        {
+          "name": "Glob",
+          "description": "Finds files by glob pattern.",
+          "parameters": {
+            "type": "OBJECT",
+            "required": [
+              "pattern"
+            ],
+            "properties": {
+              "pattern": {
+                "type": "STRING",
+                "description": "(no description provided)"
+              },
+              "path": {
+                "type": "STRING",
+                "description": "(no description provided)"
+              }
+            },
+            "propertyOrdering": [
+              "pattern",
+              "path"
+            ]
+          }
+        },
+        {
+          "name": "Bash",
+          "description": "Runs a shell command.",
+          "parameters": {
+            "type": "OBJECT",
+            "required": [
+              "command"
+            ],
+            "properties": {
+              "command": {
+                "type": "STRING",
+                "description": "The command."
+              },
+              "timeout": {
+                "type": "NUMBER",
+                "description": "Seconds."
+              },
+              "run_in_background": {
+                "type": "BOOLEAN",
+                "description": "(no description provided)"
+              }
+            },
+            "propertyOrdering": [
+              "command",
+              "timeout",
+              "run_in_background"
+            ]
+          }
+        },
+        {
+          "name": "mcp__fs__search",
+          "description": "Search a directory tree.",
+          "parameters": {
+            "type": "OBJECT",
+            "required": [
+              "root",
+              "mode",
+              "depth"
+            ],
+            "properties": {
+              "root": {
+                "type": "OBJECT",
+                "description": "Where to start.",
+                "properties": {
+                  "name": {
+                    "type": "STRING",
+                    "description": "(no description provided)"
+                  },
+                  "children": {
+                    "type": "ARRAY",
+                    "description": "(no description provided)",
+                    "items": {
+                      "description": "(no description provided)"
+                    }
+                  }
+                },
+                "propertyOrdering": [
+                  "name",
+                  "children"
+                ],
+                "required": [
+                  "name"
+                ]
+              },
+              "mode": {
+                "description": "Search mode.",
+                "anyOf": [
+                  {
+                    "type": "STRING",
+                    "description": "(no description provided)",
+                    "enum": [
+                      "fast",
+                      "deep"
+                    ]
+                  },
+                  {
+                    "type": "STRING",
+                    "description": "(no description provided)",
+                    "enum": [
+                      "exact"
+                    ]
+                  }
+                ]
+              },
+              "limit": {
+                "type": "INTEGER",
+                "description": "(no description provided)",
+                "nullable": true
+              },
+              "tags": {
+                "type": "ARRAY",
+                "description": "(no description provided)",
+                "items": {
+                  "description": "(no description provided)",
+                  "anyOf": [
+                    {
+                      "type": "STRING",
+                      "description": "(no description provided)"
+                    },
+                    {
+                      "type": "NUMBER",
+                      "description": "(no description provided)"
+                    }
+                  ]
+                }
+              },
+              "filter": {
+                "type": "OBJECT",
+                "description": "(no description provided)",
+                "properties": {
+                  "mime": {
+                    "type": "STRING",
+                    "description": "(no description provided)"
+                  }
+                },
+                "propertyOrdering": [
+                  "mime"
+                ]
+              },
+              "when": {
+                "type": "STRING",
+                "format": "date-time",
+                "description": "(no description provided)"
+              },
+              "depth": {
+                "type": "INTEGER",
+                "description": "(no description provided)",
+                "maximum": 10
+              },
+              "follow": {
+                "type": "BOOLEAN",
+                "description": "(no description provided)"
+              }
+            },
+            "propertyOrdering": [
+              "mode",
+              "root",
+              "limit",
+              "depth",
+              "follow"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "toolConfig": {
+    "functionCallingConfig": {
+      "mode": "AUTO"
+    }
+  },
+  "generationConfig": {
+    "maxOutputTokens": 18000,
+    "thinkingConfig": {
+      "thinkingLevel": "medium",
+      "includeThoughts": true
+    }
+  }
+}

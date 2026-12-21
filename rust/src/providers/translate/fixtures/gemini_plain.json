@@ -1,0 +1,1 @@
+{"candidates":[{"content":{"role":"model","parts":[{"text":"The router ","thoughtSignature":null},{"text":"picks in router.rs:41."}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":1200,"candidatesTokenCount":90,"totalTokenCount":1290,"cachedContentTokenCount":1000,"thoughtsTokenCount":0},"modelVersion":"gemini-3-pro-preview","responseId":"resp_plain"}

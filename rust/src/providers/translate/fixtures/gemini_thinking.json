@@ -1,0 +1,1 @@
+{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"Read the search results first.","thoughtSignature":"sig-thought-plain"},{"text":"Done."}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":20,"thoughtsTokenCount":30,"totalTokenCount":100},"modelVersion":"gemini-3-pro-preview","responseId":"resp_thinking"}

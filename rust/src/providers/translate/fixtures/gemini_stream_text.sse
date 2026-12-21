@@ -1,0 +1,6 @@
+data: {"responseId":"resp_s1","modelVersion":"gemini-3-pro-preview","candidates":[{"content":{"role":"model","parts":[{"text":"The router ","thoughtSignature":null}]},"index":0}],"usageMetadata":{"promptTokenCount":800,"candidatesTokenCount":3,"totalTokenCount":803}}
+
+data: {"responseId":"resp_s1","candidates":[{"content":{"role":"model","parts":[{"text":"picks an account in "},{"thoughtSignature":"sig-s1-text"}]},"index":0}],"usageMetadata":{"promptTokenCount":800,"candidatesTokenCount":8,"totalTokenCount":808}}
+
+data: {"responseId":"resp_s1","candidates":[{"content":{"role":"model","parts":[{"text":"router.rs:41."}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":800,"candidatesTokenCount":12,"thoughtsTokenCount":40,"totalTokenCount":852}}
+

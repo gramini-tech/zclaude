@@ -1,0 +1,10 @@
+data: {"id":"chatcmpl-s1","model":"qwen3-32b","choices":[{"index":0,"delta":{"role":"assistant","content":"The router "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-s1","choices":[{"index":0,"delta":{"content":"picks an account in src/router.rs:41."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-s1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-s1","choices":[],"usage":{"prompt_tokens":800,"completion_tokens":12,"total_tokens":812,"prompt_tokens_details":{"cached_tokens":600}}}
+
+data: [DONE]
+

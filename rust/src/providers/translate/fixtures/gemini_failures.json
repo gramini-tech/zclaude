@@ -1,0 +1,161 @@
+{
+ "failures": {
+  "SAFETY": {
+   "candidates": [
+    {
+     "content": {
+      "role": "model",
+      "parts": [
+       {
+        "text": "I cannot"
+       }
+      ]
+     },
+     "finishReason": "SAFETY",
+     "index": 0
+    }
+   ],
+   "usageMetadata": {
+    "promptTokenCount": 10,
+    "candidatesTokenCount": 2,
+    "totalTokenCount": 12
+   }
+  },
+  "RECITATION": {
+   "candidates": [
+    {
+     "finishReason": "RECITATION",
+     "index": 0
+    }
+   ],
+   "usageMetadata": {
+    "promptTokenCount": 10,
+    "totalTokenCount": 10
+   }
+  },
+  "PROHIBITED_CONTENT": {
+   "candidates": [
+    {
+     "finishReason": "PROHIBITED_CONTENT",
+     "index": 0
+    }
+   ]
+  },
+  "BLOCKLIST": {
+   "candidates": [
+    {
+     "finishReason": "BLOCKLIST",
+     "index": 0
+    }
+   ]
+  },
+  "SPII": {
+   "candidates": [
+    {
+     "finishReason": "SPII",
+     "index": 0
+    }
+   ]
+  },
+  "MALFORMED_FUNCTION_CALL": {
+   "candidates": [
+    {
+     "content": {
+      "role": "model",
+      "parts": [
+       {
+        "functionCall": {
+         "name": "Read",
+         "args": "{\"file_path\": "
+        }
+       }
+      ]
+     },
+     "finishReason": "MALFORMED_FUNCTION_CALL",
+     "index": 0
+    }
+   ]
+  },
+  "UNEXPECTED_TOOL_CALL": {
+   "candidates": [
+    {
+     "finishReason": "UNEXPECTED_TOOL_CALL",
+     "index": 0
+    }
+   ]
+  },
+  "TOO_MANY_TOOL_CALLS": {
+   "candidates": [
+    {
+     "finishReason": "TOO_MANY_TOOL_CALLS",
+     "index": 0
+    }
+   ]
+  },
+  "MISSING_THOUGHT_SIGNATURE": {
+   "candidates": [
+    {
+     "content": {
+      "role": "model",
+      "parts": [
+       {
+        "functionCall": {
+         "name": "Read",
+         "args": {}
+        },
+        "thoughtSignature": "skip_thought_signature_validator"
+       }
+      ]
+     },
+     "finishReason": "MISSING_THOUGHT_SIGNATURE",
+     "index": 0
+    }
+   ]
+  },
+  "empty candidates": {
+   "candidates": [],
+   "usageMetadata": {
+    "promptTokenCount": 3,
+    "totalTokenCount": 3
+   }
+  },
+  "promptFeedback.blockReason": {
+   "promptFeedback": {
+    "blockReason": "PROHIBITED_CONTENT",
+    "safetyRatings": [
+     {
+      "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+      "probability": "HIGH"
+     }
+    ]
+   },
+   "candidates": [],
+   "usageMetadata": {
+    "promptTokenCount": 3,
+    "totalTokenCount": 3
+   }
+  }
+ },
+ "MAX_TOKENS": {
+  "candidates": [
+   {
+    "content": {
+     "role": "model",
+     "parts": [
+      {
+       "text": "The router picks an account in src/"
+      }
+     ]
+    },
+    "finishReason": "MAX_TOKENS",
+    "index": 0
+   }
+  ],
+  "usageMetadata": {
+   "promptTokenCount": 900,
+   "candidatesTokenCount": 8000,
+   "totalTokenCount": 8900
+  },
+  "responseId": "resp_max"
+ }
+}

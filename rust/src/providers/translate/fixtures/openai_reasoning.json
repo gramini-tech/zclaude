@@ -1,0 +1,1 @@
+{"id":"chatcmpl-reason","model":"deepseek-r1","choices":[{"index":0,"message":{"role":"assistant","content":"Done.","reasoning_content":"The search shows router.rs first."},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":30,"total_tokens":80}}

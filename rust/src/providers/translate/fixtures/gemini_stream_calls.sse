@@ -1,0 +1,18 @@
+data: {"responseId":"resp_s2","modelVersion":"gemini-3-pro-preview","candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"Two files first."}]},"index":0}],"usageMetadata":{"promptTokenCount":600,"candidatesTokenCount":5,"thoughtsTokenCount":20,"totalTokenCount":625}}
+
+data: {"responseId":"resp_s2","candidates":[{"content":{"role":"model","parts":[{"thoughtSignature":"sig-s2-thought"}]},"index":0}],"usageMetadata":{"promptTokenCount":600,"candidatesTokenCount":5,"thoughtsTokenCount":21,"totalTokenCount":626}}
+
+data: {"responseId":"resp_s2","usageMetadata":{"promptTokenCount":600,"candidatesTokenCount":21,"thoughtsTokenCount":40,"totalTokenCount":661}}
+
+data: {"responseId":"resp_s2","candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"call_1","name":"Read","args":{"file_path":"src/router.rs","offset":30,"limit":40}},"thoughtSignature":"sig-s2-call-1"}]},"index":0}],"usageMetadata":{"promptTokenCount":600,"candidatesTokenCount":45,"thoughtsTokenCount":40,"totalTokenCount":685}}
+
+data: {"responseId":"resp_s2","usageMetadata":{"promptTokenCount":600,"candidatesTokenCount":48,"thoughtsTokenCount":40,"totalTokenCount":688}}
+
+data: {"responseId":"resp_s2","candidates":[{"content":{"role":"model","parts":[{"thoughtSignature":"sig-s2-late"}]},"index":0}]}
+
+
+
+data: {"responseId":"resp_s2","usageMetadata":{"promptTokenCount":600,"candidatesTokenCount":50,"thoughtsTokenCount":40,"totalTokenCount":690}}
+
+data: {"responseId":"resp_s2","candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"Grep","args":{"pattern":"^fn "}},"thoughtSignature":"sig-s2-call-2"}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":600,"cachedContentTokenCount":100,"candidatesTokenCount":60,"thoughtsTokenCount":40,"totalTokenCount":700}}
+
