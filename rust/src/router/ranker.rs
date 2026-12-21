@@ -150,6 +150,16 @@ async fn keep(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
         }
         if tick.is_multiple_of(10) {
             machine.refresh_harness_usage();
+            // Every 5 min: usage polled by the daemon itself, then the ranking woken to read it.
+            let (home_now, env_now, wake) = (
+                home.clone(),
+                crate::model::env::Env::process(),
+                Arc::clone(&router.rerank),
+            );
+            tokio::task::spawn_blocking(move || {
+                crate::ops::usage::poll_for_ranking(&home_now, &env_now);
+                wake.notify_one();
+            });
         }
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         // Serialized under the routing lock every request takes; written outside it, off the runtime.

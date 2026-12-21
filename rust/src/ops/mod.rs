@@ -11,7 +11,7 @@ mod shims;
 mod switch;
 pub(crate) mod table;
 pub(crate) mod text;
-mod usage;
+pub(crate) mod usage;
 mod when;
 
 use crate::model::api::{Call, Ctx, Reply};

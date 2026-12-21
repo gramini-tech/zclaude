@@ -82,6 +82,21 @@ pub(crate) fn get(ctx: &Ctx<'_>, call: &Call) -> Value {
     readings(ctx.home, &records(ctx), &sources, force)
 }
 
+/// The daemon's own poll, every few minutes, so ranking never runs on stale numbers when no
+/// client asks: before 21 Dec only `GET usage` (the extension, the console, `zclaude usage`)
+/// polled, and mini, with none open, ranked Z.ai on a reading 326 minutes old (91% where the
+/// account stood at 100%). Not forced: a reading younger than the poll interval is kept (the
+/// accounts in use stay fresh from their replies' headers), the per-account backoff holds, and a
+/// throttled poll keeps the last numbers.
+pub fn poll_for_ranking(home: &Home, env: &crate::model::env::Env) {
+    let ctx = Ctx {
+        home,
+        env,
+        emit: &|_| {},
+    };
+    let _ = get(&ctx, &Call::new("GET", "usage", Value::Null));
+}
+
 /// The readings as the reply's JSON object.
 pub(crate) fn readings(
     home: &Home,

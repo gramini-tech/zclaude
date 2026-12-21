@@ -453,13 +453,17 @@ impl Machine {
                 Some(best.unwrap_or(Tier::T5)),
             )
         } else {
+            let serves = match &profile.server {
+                Some(server) => Some(self.tiers.serving(&server.model.id, server.stand_in)),
+                // A key account serves its strongest model's tier and weaker, never every tier:
+                // `None` would read as "serves all", which put Z.ai's GLM-5.4 (T3) on mini's T2
+                // ranking (21 Dec 23:05). No model known yet: it takes nothing above T5.
+                None => Some(self.key_account_tier(profile.provider)),
+            };
             (
                 driver(profile.provider).billing(&Value::Null),
                 windows_of(entry),
-                profile
-                    .server
-                    .as_ref()
-                    .map(|server| self.tiers.serving(&server.model.id, server.stand_in)),
+                serves,
             )
         };
         AccountState {
@@ -708,6 +712,22 @@ impl Machine {
     }
 
     /// Fetch Z.ai's model list (at most every refresh; the router calls it every 6 h).
+    /// The strongest tier a key account's provider serves now: Z.ai's `latest` model by the tier
+    /// table, T5 while its catalogue is unread or the model is not in the table.
+    fn key_account_tier(&self, provider: ProviderId) -> Tier {
+        let model = match provider {
+            ProviderId::Zai => resolve_zai(
+                &self
+                    .zai_models
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                "latest",
+            ),
+            _ => None,
+        };
+        model.and_then(|m| self.tiers.of(&m)).unwrap_or(Tier::T5)
+    }
+
     pub fn refresh_zai_models(&self) {
         let Ok(key) = self.zai_key(None) else { return };
         let url = crate::providers::zai::models_url(&self.env);
@@ -1190,7 +1210,23 @@ mod tests {
             Tier::T4,
             "a T5 model standing in for T4"
         );
-        assert!(snapshot.ranked[&Tier::T2].contains(&"glm".to_owned()));
+        // A key account serves its model's tier and weaker, never every tier (mini, 21 Dec 23:05:
+        // Z.ai sat on the T2 ranking). Its catalogue unread, it serves T5 only.
+        assert!(!snapshot.ranked[&Tier::T2].contains(&"glm".to_owned()));
+        assert!(!snapshot.ranked[&Tier::T3].contains(&"glm".to_owned()));
+        assert!(snapshot.ranked[&Tier::T5].contains(&"glm".to_owned()));
+        // With GLM-5.4 (T3 in the table) as its latest model: T3 and weaker, still never T2.
+        *machine.zai_models.lock().unwrap() = vec![crate::providers::ModelEntry {
+            id: "glm-5.4".into(),
+            label: None,
+            tier: None,
+            context_window: None,
+            max_output: None,
+            released_at: None,
+        }];
+        let snapshot = machine.snapshot();
+        assert!(!snapshot.ranked[&Tier::T2].contains(&"glm".to_owned()));
+        assert!(snapshot.ranked[&Tier::T3].contains(&"glm".to_owned()));
         assert!(
             !snapshot.ranked[&Tier::T3].contains(&"ml".to_owned()),
             "T4 does not answer T3"

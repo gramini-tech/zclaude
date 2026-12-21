@@ -349,3 +349,52 @@ fn a_bound_login_without_an_identity_block_is_filed_under_its_binding() {
     );
     assert!(filed.pointer("/accounts/slot:work").is_none(), "{filed}");
 }
+
+/// The daemon polls for itself: a Z.ai reading hours old (mini, 21 Dec: 326 minutes, 91% where
+/// the account stood at 100%) is refreshed with no client asking for usage.
+#[test]
+fn the_daemon_s_own_poll_refreshes_a_reading_no_client_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::at(dir.path().join("zc"));
+    let root = home.root().join("profiles/chinese");
+    let profile_dir = root.join("home");
+    std::fs::create_dir_all(&profile_dir).unwrap();
+    std::fs::write(
+        home.registry(),
+        format!(
+            r#"{{"version":2,"profiles":{{"chinese":{{"name":"chinese","provider":"zai","login":{{"dir":"{}","share":{{"config":false,"history":false}},"account":null}}}}}}}}"#,
+            profile_dir.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("zai-credentials.json"),
+        r#"{"apiKey":"id.secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        home.usage(),
+        r#"{"accounts":{"zai:chinese":{"state":"ok","fiveHour":{"pct":50},"weekly":{"pct":91},"fetchedAt":1000}}}"#,
+    )
+    .unwrap();
+    let body = r#"{"data":{"level":"pro","limits":[{"type":"TOKENS_LIMIT","unit":3,"percentage":17},{"type":"TOKENS_LIMIT","unit":6,"percentage":100}]}}"#;
+    let url = serve("200 OK", "", body, 1);
+    let base = url.trim_end_matches("/api/oauth/usage").to_owned();
+    let home_dir = dir.path().to_string_lossy().into_owned();
+    let env = Env::from_pairs([
+        ("ZCLAUDE_NO_KEYCHAIN", "1"),
+        ("HOME", home_dir.as_str()),
+        ("ZCLAUDE_BASE_URL", base.as_str()),
+    ]);
+    super::poll_for_ranking(&home, &env);
+    let filed: Value = serde_json::from_str(&cache_text(&home)).unwrap();
+    assert_eq!(
+        filed.pointer("/accounts/zai:chinese/weekly/pct"),
+        Some(&json!(100)),
+        "{filed}"
+    );
+}
+
+fn cache_text(home: &Home) -> String {
+    std::fs::read_to_string(home.usage()).unwrap()
+}
