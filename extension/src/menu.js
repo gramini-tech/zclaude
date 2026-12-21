@@ -135,7 +135,7 @@ function signInMachineRow(sync) {
  * profile), this folder's pin, the router, and the rest. Each section is
  * labelled, every row is one line, and the current choice is ticked.
  *
- * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean} | null, folder?: string | null, auto?: {profile?: string, reason?: string} | null, busy?: Record<string, object>, router?: object | null, sync?: object | null}} args
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean} | null, folder?: string | null, auto?: {profile?: string, reason?: string} | null, busy?: Record<string, object>, router?: object | null, sync?: object | null, roles?: object | null}} args
  */
 function quickPickItems({
   entries = [],

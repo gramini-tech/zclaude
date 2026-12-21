@@ -44,14 +44,16 @@ async function refreshMode() {
     log(`mode: ${error.message}`);
   }
   if (!mode) {
-    state.modeItem.hide();
+    conceal(state.modeItem);
     return;
   }
-  state.modeItem.text = `${MODE_ICONS[mode.mode] ?? ""} ${mode.mode}`.trim();
-  state.modeItem.tooltip = new vscode.MarkdownString(
-    [`**Permission mode: ${mode.mode}**`, "", mode.text, "", `Click to switch to **${mode.next}**.`].join("\n"),
+  const text = `${MODE_ICONS[mode.mode] ?? ""} ${mode.mode}`.trim();
+  const hover = [`**Permission mode: ${mode.mode}**`, "", mode.text, "", `Click to switch to **${mode.next}**.`].join(
+    "\n",
   );
-  state.modeItem.show();
+  if (state.modeItem.text !== text) state.modeItem.text = text;
+  if (state.modeItem.tooltip?.value !== hover) state.modeItem.tooltip = new vscode.MarkdownString(hover);
+  reveal(state.modeItem);
 }
 
 /**
@@ -97,12 +99,44 @@ function problemOf(error) {
   return isDown(error) ? PROBLEMS.down : PROBLEMS.failed;
 }
 
+/**
+ * Put text and a hover on a status bar item, touching only what changed. Every
+ * assignment makes VS Code redraw the item and rebuild an open hover, so an
+ * unchanged refresh must assign nothing (owner, 21 Dec: the extension
+ * flickered on every live update).
+ * @param {import("vscode").StatusBarItem} item
+ * @param {string} text
+ * @param {string | null} markdown the hover, or null for a plain-text tooltip left as it is
+ */
+function paint(item, text, markdown) {
+  if (item.text !== text) item.text = text;
+  if (markdown === null) return;
+  const current = item.tooltip;
+  if (typeof current === "string" || current?.value !== markdown) item.tooltip = panel(markdown);
+}
+
+/** Whether each item is on screen, as this module last set it. */
+const shown = new WeakMap();
+
+/** Show an item unless it already is: `show` redraws even when nothing changed. */
+function reveal(item) {
+  if (shown.get(item) === true) return;
+  shown.set(item, true);
+  item.show();
+}
+
+/** Hide an item unless it already is. */
+function conceal(item) {
+  if (shown.get(item) === false) return;
+  shown.set(item, false);
+  item.hide();
+}
+
 /** The item, saying what keeps the accounts off it: not answering, no API, or a read that failed. */
 function showProblem(problem, error) {
   const detail = problem === PROBLEMS.failed ? `${error.message}${error.hint ? ` ${error.hint}` : ""}` : null;
-  state.item.text = statusBarText({ problem });
-  state.item.tooltip = panel(hoverPanel({ problem, detail }));
-  state.modeItem?.hide();
+  paint(state.item, statusBarText({ problem }), hoverPanel({ problem, detail }));
+  if (state.modeItem) conceal(state.modeItem);
   if (problem === PROBLEMS.down) sayOutage(error);
 }
 
@@ -116,7 +150,7 @@ function showProblem(problem, error) {
  */
 async function refreshStatusBar({ force = false } = {}) {
   if (!state.item) return;
-  state.item.show();
+  reveal(state.item);
   try {
     if (await state.daemon.lacksApi()) {
       showProblem(PROBLEMS.update);
@@ -134,16 +168,18 @@ async function refreshStatusBar({ force = false } = {}) {
     const busy = busyByName(entries, sessions);
     const accounts = read ? await settle(read, entries) : null;
     const chosen = accounts ? selection(accounts, folder()) : null;
-    state.item.text = entries.length > 0 ? statusBarText({ entries, chosen, router }) : "zc $(warning)";
     const editorClaude = Boolean(vscode.extensions.getExtension(CLAUDE_CODE_EXTENSION));
-    state.item.tooltip = panel(hoverPanel({ entries, chosen, busy, router, sync, ranking, roles, editorClaude }));
+    paint(
+      state.item,
+      entries.length > 0 ? statusBarText({ entries, chosen, router }) : "zc $(warning)",
+      hoverPanel({ entries, chosen, busy, router, sync, ranking, roles, editorClaude }),
+    );
     offerJoins(sync).catch((error) => log(`join request: ${error.message}`));
     announceMoves(router);
   } catch (error) {
     if (claudeMissing(error)) {
       // zclaude has nothing to do without Claude Code: say so plainly.
-      state.item.text = "zc $(circle-slash)";
-      state.item.tooltip = panel(claudeMissingPanel());
+      paint(state.item, "zc $(circle-slash)", claudeMissingPanel());
       return;
     }
     log(`could not read the accounts: ${error.message}`);
@@ -161,8 +197,16 @@ function refreshAll() {
 /** The events of one burst (a write and its announcement) share one refresh, this long after the first. */
 const SETTLE_MS = 150;
 
+/**
+ * Announcements that change nothing the items show: a routed request (the
+ * daemon sends one a second while work flows; the usage it moves arrives as its
+ * own `files` or `ranking` event).
+ */
+const QUIET_KINDS = new Set(["request"]);
+
 /** Refresh both items once the events of this burst have all arrived. */
-function refreshSoon() {
+function refreshSoon(event) {
+  if (QUIET_KINDS.has(event?.kind)) return;
   clearTimeout(state.refreshTimer);
   state.refreshTimer = setTimeout(() => {
     state.refreshTimer = null;

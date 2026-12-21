@@ -138,7 +138,7 @@ function problemPanel(problem, detail = null) {
  * surface an extension has. There is no API to open a hover on click, so the
  * rich view lives here and the click opens the menu.
  *
- * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, busy?: Record<string, object>, problem?: "down" | "update" | "failed" | null, detail?: string | null, now?: number, ranking?: object | null, router?: object | null, sync?: object | null, editorClaude?: boolean}} args
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean, followed: boolean} | null, busy?: Record<string, object>, problem?: "down" | "update" | "failed" | null, detail?: string | null, now?: number, ranking?: object | null, router?: object | null, sync?: object | null, roles?: object | null, editorClaude?: boolean}} args
  */
 function hoverPanel({
   entries = [],

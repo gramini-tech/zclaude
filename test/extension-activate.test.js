@@ -281,6 +281,23 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     assert.deepEqual(recorded.messages, []);
   });
 
+  it("redraws nothing when a refresh finds nothing changed, and nothing for a routed request", async () => {
+    const { account } = world;
+    const bar = require("../extension/src/bar.js");
+    await bar.refreshAll();
+    const settled = account.writes;
+    await bar.refreshAll();
+    await bar.refreshAll();
+    assert.equal(account.writes, settled, "an unchanged refresh writes nothing (owner, 21 Dec: the bar flickered)");
+    const { state } = require("../extension/src/host.js");
+    bar.refreshSoon({ kind: "request" });
+    assert.equal(state.refreshTimer, null, "a routed request's announcement starts no refresh");
+    bar.refreshSoon({ kind: "files" });
+    assert.notEqual(state.refreshTimer, null, "a change of the files does");
+    await sleep(400);
+    assert.equal(account.writes, settled, "and redraws nothing when the files hold what the bar shows");
+  });
+
   it("re-renders within a second of the daemon announcing a new ranking", async () => {
     const { account, hover } = world;
     // A five-hour window opens on the reserve an hour out: it lapses first, so it goes to the front.
@@ -570,15 +587,33 @@ async function until(ready) {
 
 /** A status bar item as the extension uses it, recording what it was told. */
 function statusItem(name) {
+  let text = "";
+  let tooltip = null;
   const item = {
     name,
-    text: "",
-    tooltip: null,
+    /** How often the extension wrote the text, the hover, or showed the item: each one is a redraw. */
+    writes: 0,
+    get text() {
+      return text;
+    },
+    set text(value) {
+      item.writes += 1;
+      text = value;
+    },
+    get tooltip() {
+      return tooltip;
+    },
+    set tooltip(value) {
+      item.writes += 1;
+      tooltip = value;
+    },
     shown: false,
     show() {
+      item.writes += 1;
       item.shown = true;
     },
     hide() {
+      item.writes += 1;
       item.shown = false;
     },
     dispose() {},

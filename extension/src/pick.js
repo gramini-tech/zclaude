@@ -70,7 +70,10 @@ async function pick() {
   await act(chosen, { entries });
 }
 
-/** The rows that do one thing whichever row it was: what each runs, given the entries the menu read. */
+/**
+ * The rows that do one thing whichever row it was: what each runs, given the entries the menu read.
+ * @type {Map<string, (entries: Array<object>) => unknown>}
+ */
 const ROW_ACTIONS = new Map([
   [ACTIONS.routerSticky, () => routerOn("sticky")],
   [ACTIONS.routerBalanced, () => routerOn("balanced")],
