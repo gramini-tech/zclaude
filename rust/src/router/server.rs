@@ -773,6 +773,41 @@ struct Committing<'a> {
     clock: Instant,
 }
 
+/// What a ledger row says about the request and where it went.
+fn request_row(request: &Classified, target: &Resolved) -> Row {
+    Row {
+        klass: request.klass.into(),
+        kind: Some(target.kind().into()),
+        session: request.session_profile.clone(),
+        account: match target {
+            Resolved::Session { .. } => request.session_profile.clone(),
+            Resolved::Anthropic { profile, .. } => Some(profile.clone()),
+            _ => None,
+        },
+        command_check: request.command_check,
+        ..Row::default()
+    }
+}
+
+/// The login auto mode's command check goes to Claude with. A routed session's own
+/// Authorization is the router's token (zclaude injects it), which Anthropic refuses, so
+/// the check uses the session's own account login, as the router does for the session's
+/// own turns; with no such login it keeps what the session sent.
+fn check_login(
+    router: &Router,
+    session_profile: Option<&str>,
+    incoming: &http::HeaderMap,
+) -> http::HeaderMap {
+    let token = session_profile.and_then(|profile| router.logins.token(profile).ok());
+    let Some(value) = token.and_then(|t| http::HeaderValue::from_str(&format!("Bearer {t}")).ok())
+    else {
+        return incoming.clone();
+    };
+    let mut login = http::HeaderMap::new();
+    login.insert(http::header::AUTHORIZATION, value);
+    login
+}
+
 /// The one place a response is committed (Node's `commit`): headers, then the
 /// body, whole or streamed; a helper's reply to a turn that carries auto mode's
 /// check gets the router's own verdicts folded in first.
@@ -820,29 +855,23 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
     *response.headers_mut() = headers::downstream(upstream.headers(), &answered);
     let row = Row {
         at: started_at,
-        klass: request.klass.into(),
         target: Some(name),
         via: Some(via),
-        kind: Some(target.kind().into()),
-        session: request.session_profile.clone(),
-        account: match target {
-            Resolved::Session { .. } => request.session_profile.clone(),
-            Resolved::Anthropic { profile, .. } => Some(profile.clone()),
-            _ => None,
-        },
         attempts: attempt as u64,
         status: status.as_u16(),
-        command_check: request.command_check,
-        ..Row::default()
+        ..request_row(request, target)
     };
     match upstream {
         Upstream::Whole { body, .. } => {
             let body = match parsed.filter(|_| checked) {
-                Some(asked) => {
-                    crate::router::check::checked_whole(&body, &router.checker, login, asked)
-                        .await
-                        .map_or(body, Bytes::from)
-                }
+                Some(asked) => crate::router::check::checked_whole(
+                    &body,
+                    &router.checker,
+                    &check_login(router, request.session_profile.as_deref(), login),
+                    asked,
+                )
+                .await
+                .map_or(body, Bytes::from),
                 None => body,
             };
             commit_whole(router, &body, row, clock, &request.normalized, response)
@@ -853,7 +882,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
                     Some(asked) => Box::pin(crate::router::check::checked_stream(
                         upstream.bytes_stream(),
                         Arc::clone(&router.checker),
-                        login.clone(),
+                        check_login(router, request.session_profile.as_deref(), login),
                         asked.clone(),
                     )),
                     None => Box::pin(
@@ -1000,6 +1029,36 @@ impl Drop for Tapped {
 
 #[cfg(test)]
 mod tests {
+
+    struct OneLogin;
+
+    impl Logins for OneLogin {
+        fn token(&self, profile: &str) -> Result<String, String> {
+            (profile == "work")
+                .then(|| "oauth-of-work".to_owned())
+                .ok_or_else(|| "no login".to_owned())
+        }
+    }
+
+    #[test]
+    fn the_command_check_goes_with_the_sessions_own_login_never_the_routers_token() {
+        let mut router = Router::new("zcr_router".into(), "http://127.0.0.1:9");
+        router.logins = Box::new(OneLogin);
+        let mut incoming = http::HeaderMap::new();
+        incoming.insert(
+            http::header::AUTHORIZATION,
+            http::HeaderValue::from_static("Bearer zcr_router"),
+        );
+        let login = check_login(&router, Some("work"), &incoming);
+        assert_eq!(login[http::header::AUTHORIZATION], "Bearer oauth-of-work");
+        assert_eq!(
+            check_login(&router, Some("gone"), &incoming)[http::header::AUTHORIZATION],
+            "Bearer zcr_router",
+            "no login for the profile: what the session sent"
+        );
+        assert_eq!(check_login(&router, None, &incoming), incoming);
+    }
+
     use super::*;
 
     #[test]
