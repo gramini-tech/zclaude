@@ -48,6 +48,35 @@ impl Seen {
     }
 }
 
+/// The daemon answered in this process, by the areas themselves (`zclaude::answer`),
+/// on `home` and `env`; every call is appended to `seen` as `METHOD path`.
+pub fn in_process_daemon<'a>(
+    home: &'a crate::model::paths::Home,
+    env: &'a crate::model::env::Env,
+    seen: &'a Mutex<Vec<String>>,
+) -> impl Fn(&str, &str, Option<&Value>) -> crate::model::api::Reply + 'a {
+    move |method, path, body| {
+        seen.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(format!("{method} {path}"));
+        let emit = |_: Value| {};
+        let ctx = crate::model::api::Ctx {
+            home,
+            env,
+            emit: &emit,
+        };
+        crate::answer(
+            &ctx,
+            &crate::model::api::Call::at(method, path, body.cloned().unwrap_or(Value::Null)),
+        )
+        .unwrap_or_else(|| {
+            Err(crate::model::api::ApiError::not_found(format!(
+                "`{path}` is not a call of the API"
+            )))
+        })
+    }
+}
+
 /// What a stand-in server answers: JSON unless a `content-type` header says otherwise.
 #[derive(Debug, Clone)]
 pub struct Answer {

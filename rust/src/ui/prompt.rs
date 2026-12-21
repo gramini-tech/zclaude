@@ -188,12 +188,7 @@ impl Terminal {
         let size = terminal_size::terminal_size();
         let stdout_is_terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
         Self {
-            columns: env
-                .get("CLI_WIDTH")
-                .and_then(|w| w.parse::<usize>().ok())
-                .filter(|w| *w > 0)
-                .or_else(|| size.map(|(w, _)| usize::from(w.0)))
-                .unwrap_or(80),
+            columns: crate::model::view::columns(env),
             line_columns: size.map(|(w, _)| usize::from(w.0)),
             theme: Theme::detect(env, stdout_is_terminal),
         }

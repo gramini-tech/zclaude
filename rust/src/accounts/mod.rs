@@ -109,7 +109,7 @@ mod share_tests;
 mod sign_in_tests;
 #[cfg(test)]
 #[path = "test_support.rs"]
-mod test_support;
+pub(crate) mod test_support;
 #[cfg(test)]
 #[path = "timing_tests.rs"]
 mod timing_tests;

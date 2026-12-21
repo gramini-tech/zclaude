@@ -450,11 +450,7 @@ impl Machine {
 
     /// Z.ai's API base (`ZCLAUDE_BASE_URL`, else Z.ai's), Node's `zaiConfig`.
     fn zai_api_base(&self) -> String {
-        self.env
-            .pick("ZCLAUDE_BASE_URL")
-            .unwrap_or("https://api.z.ai")
-            .trim_end_matches('/')
-            .to_owned()
+        self.env.zai_api_base()
     }
 
     /// The Z.ai profile a target names, or the first one that is not locked.

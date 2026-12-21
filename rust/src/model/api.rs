@@ -41,6 +41,21 @@ impl Call {
     }
 
     /// The path's segments: `profiles/work/login` is `["profiles", "work", "login"]`.
+    /// A call to a path that may carry a query string (`pin?dir=...`), decoded
+    /// as the daemon decodes the one it is sent.
+    #[must_use]
+    pub fn at(method: &str, path_and_query: &str, body: Value) -> Self {
+        let (path, query) = match path_and_query.split_once('?') {
+            Some((path, query)) => (path, query),
+            None => (path_and_query, ""),
+        };
+        let mut call = Self::new(method, path, body);
+        call.query = url::form_urlencoded::parse(query.as_bytes())
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        call
+    }
+
     #[must_use]
     pub fn segments(&self) -> Vec<&str> {
         self.path.split('/').filter(|s| !s.is_empty()).collect()
@@ -177,6 +192,59 @@ impl From<std::io::Error> for ApiError {
 
 /// What an area answers.
 pub type Reply = Result<Value, ApiError>;
+
+/// `text` safe inside a query string's value: unreserved bytes kept, and `/` too
+/// (a path stays readable in `pin?dir=/work/x`), everything else percent-encoded.
+/// The one encoder of query values (`main`'s `api unpin`, `pin --clear`).
+#[must_use]
+pub fn query_value(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+/// What a command needs from the daemon: one call. [`Client`] speaks HTTP to the
+/// running daemon; a test's closure answers from the areas in this process.
+pub trait Api {
+    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Reply;
+
+    fn get(&self, path: &str) -> Reply {
+        self.call("GET", path, None)
+    }
+
+    fn post(&self, path: &str, body: &Value) -> Reply {
+        self.call("POST", path, Some(body))
+    }
+
+    fn put(&self, path: &str, body: &Value) -> Reply {
+        self.call("PUT", path, Some(body))
+    }
+
+    fn delete(&self, path: &str) -> Reply {
+        self.call("DELETE", path, None)
+    }
+}
+
+impl Api for Client {
+    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Reply {
+        Client::call(self, method, path, body)
+    }
+}
+
+impl<F> Api for F
+where
+    F: Fn(&str, &str, Option<&Value>) -> Reply,
+{
+    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Reply {
+        self(method, path, body)
+    }
+}
 
 /// What an area's handler is given besides the call: the daemon's home and
 /// environment, and a way to announce a change on `api/events`.
@@ -460,5 +528,19 @@ mod tests {
             })
             .unwrap();
         assert_eq!(seen, [1, 2]);
+    }
+    #[test]
+    fn query_values_keep_their_slashes_and_encode_the_rest() {
+        assert_eq!(query_value("/a b/ü&x"), "/a%20b/%C3%BC%26x");
+        assert_eq!(query_value("/work/x"), "/work/x");
+    }
+
+    #[test]
+    fn a_call_to_a_path_with_a_query_decodes_it_as_the_daemon_does() {
+        let call = Call::at("DELETE", "/pin?dir=%2Fa%20b&x=1", Value::Null);
+        assert_eq!(call.path, "pin");
+        assert_eq!(call.query("dir"), Some("/a b"));
+        assert_eq!(call.query("x"), Some("1"));
+        assert_eq!(Call::at("GET", "profiles", Value::Null).query.len(), 0);
     }
 }

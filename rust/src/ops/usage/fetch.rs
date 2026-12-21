@@ -20,10 +20,11 @@ pub struct Endpoints {
 }
 
 impl Endpoints {
-    /// Anthropic's usage endpoint and Z.ai's quota endpoint under `ZCLAUDE_BASE_URL`.
+    /// Anthropic's usage endpoint and Z.ai's quota endpoint, the latter under the
+    /// environment's Z.ai base.
     #[must_use]
-    pub fn live(zai_base: Option<&str>) -> Self {
-        let base = zai_base.unwrap_or("https://api.z.ai").trim_end_matches('/');
+    pub fn live(env: &crate::model::env::Env) -> Self {
+        let base = env.zai_api_base();
         Self {
             anthropic_usage: "https://api.anthropic.com/api/oauth/usage".to_owned(),
             zai_quota: format!("{base}/api/monitor/usage/quota/limit"),
@@ -85,13 +86,10 @@ pub fn fetch_usage(url: &str, access_token: &str) -> Answer {
         }
     };
     let status = response.status().as_u16();
-    let retry = response
-        .headers()
-        .get("retry-after")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse::<f64>().ok())
-        .filter(|s| s.is_finite() && *s >= 0.0)
-        .map(|s| s * 1000.0);
+    #[allow(clippy::cast_precision_loss)]
+    let retry =
+        crate::router::retry::retry_after_ms(response.headers(), crate::model::time::now_js())
+            .map(|ms| ms as f64);
     match status {
         200..=299 => match response.json::<Value>() {
             Ok(data) => Answer {

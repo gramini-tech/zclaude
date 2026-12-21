@@ -194,6 +194,54 @@ fn installed_version(editor: &Found) -> Value {
     }
 }
 
+/// What zclaude asks of the editors on a machine. The live one runs their command-line tools;
+/// a test supplies its own, so no check or removal ever runs the person's real editor.
+pub trait Editors {
+    fn status(&self) -> Value;
+    fn install_all(&self, home: &Home) -> std::io::Result<Value>;
+    fn uninstall_all(&self) -> Value;
+}
+
+/// The editors this machine has, asked through their own CLIs.
+pub struct Installed<'a> {
+    pub env: &'a Env,
+}
+
+impl Editors for Installed<'_> {
+    fn status(&self) -> Value {
+        status(self.env, std::env::consts::OS)
+    }
+
+    fn install_all(&self, home: &Home) -> std::io::Result<Value> {
+        install_all(home, self.env, std::env::consts::OS)
+    }
+
+    fn uninstall_all(&self) -> Value {
+        uninstall_all(self.env, std::env::consts::OS)
+    }
+}
+
+/// The packaged version, when some editor has an older copy of the item installed (an update
+/// does not touch the copy inside an editor). One reading, for `self update` and `self doctor`.
+#[must_use]
+pub fn outdated(status: &Value) -> Option<String> {
+    let packaged = status.get("packaged").and_then(Value::as_str)?;
+    let rows = status.get("editors").and_then(Value::as_array)?;
+    rows.iter()
+        .any(|row| is_outdated(packaged, row))
+        .then(|| packaged.to_owned())
+}
+
+/// Whether one editor's row holds the item at a version older than `packaged`.
+#[must_use]
+pub fn is_outdated(packaged: &str, row: &Value) -> bool {
+    row.get("state").and_then(Value::as_str) == Some("installed")
+        && row
+            .get("version")
+            .and_then(Value::as_str)
+            .is_none_or(|v| crate::admin::release::compare_versions(packaged, v).is_gt())
+}
+
 /// Where each editor stands: `{extension, packaged, editors: [{id, label, bin, state, version?, detail?}]}`.
 #[must_use]
 pub fn status(env: &Env, os: &str) -> Value {
@@ -278,6 +326,69 @@ pub fn uninstall_all(env: &Env, os: &str) -> Value {
         })
         .collect();
     json!({ "extension": EXTENSION_ID, "editors": results })
+}
+
+/// Editors a test answers for, so nothing runs the person's real ones.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::sync::Mutex;
+
+    use serde_json::{Value, json};
+
+    use super::Editors;
+    use crate::model::paths::Home;
+
+    pub struct FakeEditors {
+        status: Value,
+        removal: Value,
+        calls: Mutex<Vec<&'static str>>,
+    }
+
+    impl FakeEditors {
+        /// A machine with no editor.
+        pub fn none() -> Self {
+            Self::with(&[], &[])
+        }
+
+        /// Editors with these `(label, state, version)` rows (the packaged item is 2.0.0), and
+        /// these `(label, ok)` answers to a removal.
+        pub fn with(rows: &[(&str, &str, &str)], removal: &[(&str, bool)]) -> Self {
+            Self {
+                status: json!({ "packaged": "2.0.0", "editors": rows.iter().map(|(label, state, version)| {
+                    json!({ "label": label, "state": state, "version": version })
+                }).collect::<Vec<_>>() }),
+                removal: json!({ "editors": removal.iter().map(|(label, ok)| {
+                    json!({ "label": label, "ok": ok, "removed": ok })
+                }).collect::<Vec<_>>() }),
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        pub fn calls(&self) -> Vec<&'static str> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        fn note(&self, call: &'static str) {
+            self.calls.lock().unwrap().push(call);
+        }
+    }
+
+    impl Editors for FakeEditors {
+        fn status(&self) -> Value {
+            self.note("status");
+            self.status.clone()
+        }
+
+        fn install_all(&self, _home: &Home) -> std::io::Result<Value> {
+            self.note("install");
+            Ok(self.removal.clone())
+        }
+
+        fn uninstall_all(&self) -> Value {
+            self.note("uninstall");
+            self.removal.clone()
+        }
+    }
 }
 
 #[cfg(test)]

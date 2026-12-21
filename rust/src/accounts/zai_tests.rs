@@ -3,9 +3,10 @@
 
 use serde_json::json;
 
-use crate::accounts::zai::api::{encode, pick_org_project};
+use crate::accounts::zai::api::pick_org_project;
 use crate::accounts::zai::native::{callback_apple_script, is_managed_journal, restore_target};
 use crate::accounts::zai::oauth::parse_callback;
+use crate::model::js::encode_uri_component as encode;
 
 #[test]
 fn a_callback_is_a_redirect_a_query_a_pair_or_a_bare_code() {

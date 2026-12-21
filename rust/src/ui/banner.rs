@@ -355,7 +355,7 @@ pub fn print_banner(env: &Env, no_banner: bool) {
     if !std::io::IsTerminal::is_terminal(&stdout) {
         return;
     }
-    let columns = terminal_size::terminal_size().map_or(80, |(w, _)| usize::from(w.0));
+    let columns = crate::model::view::columns(env);
     let mode = color_mode(env, true);
     let text = render_banner(columns, mode, env!("CARGO_PKG_VERSION"));
     let _ = stdout.write_all(text.as_bytes());

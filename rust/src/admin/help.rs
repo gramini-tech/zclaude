@@ -32,7 +32,8 @@ Connect zclaude to this machine                                    zclaude help 
 zclaude itself                                                     zclaude help self
   zclaude self info|log|doctor|update|uninstall|install
   zclaude mode [claude|auto|edits|bypass|next]
-                                  the permission mode new sessions start in
+                                  the permission mode new sessions start in; bypass (also by
+                                  `next`) asks first, or needs --yes without a terminal
   zclaude off                     the kill switch: every claude on your default login, no override
   zclaude on                      put back what `zclaude off` turned off
 
@@ -55,7 +56,7 @@ const START: &str = r"Start Claude Code
   hooks, plugins and history unless you said otherwise, so a conversation continues on any of
   them: `zclaude work -c`.
 
-  With the shims in place (every install puts them in) a plain `claude` starts the same way. The
+  With the shims in place (the installer puts them in; `zclaude setup shims` does it by hand) a plain `claude` starts the same way. The
   shim reads the account from a small table zclaude rewrites whenever the active account, a
   pin, a profile or the routing changes, and runs claude itself: zclaude starts only for a session
   an editor starts, the menu, and its own commands.
@@ -86,7 +87,7 @@ const SWITCH: &str = r"Switch accounts for every session
   zclaude pin --clear [--dir d]   the folder follows `zclaude use` again
   zclaude pin                     list the pinned folders
 
-  Every claude follows it through the shims, which every install puts in (`zclaude setup shims`).
+  Every claude follows it through the shims, which the installer puts in (`zclaude setup shims` does it by hand).
 ";
 
 const ACCOUNT: &str = r"Manage accounts
@@ -102,6 +103,10 @@ const ACCOUNT: &str = r"Manage accounts
                                   never a session's account, and no usage limits
   zclaude account list [--usage]  your default login, then every profile, with the account each
                                   holds; --usage adds what each has left
+  zclaude account best [--class c] which account `auto` would start a session on now, and why
+                                  (c is haiku, sonnet, opus or fable; default opus)
+  zclaude account share <name> <all|config|history|none>
+                                  what the profile borrows from your main Claude Code setup
   zclaude account show <name>     everything about one profile: directory, login, shares
   zclaude account login <name>    sign it in again, as the account it is for; another account
                                   is refused and gets a profile of its own
@@ -141,8 +146,8 @@ const ACCOUNT: &str = r"Manage accounts
 const USAGE: &str = r"See usage and what is running
 
   zclaude usage [--force]         each account's five-hour window, its week, any per-model weekly
-                                  limit, and when each resets in your time zone; --force skips
-                                  the one-minute cache
+                                  limit, and how long until each resets; --force skips the
+                                  one-minute cache
   zclaude sessions [--json]       every Claude Code running here, which account it is on, and
                                   whether it is working or idle
   zclaude router log --summary    where routed requests went, by class, account and model
@@ -167,6 +172,7 @@ const ROUTER: &str = r#"Route requests across accounts and models
                                   the editor item and the console. `zclaude off` is the switch back
                                   to the default login
   zclaude router status [--json]  the mode, the alternates and whether each answers
+  zclaude router open [--print]   the same link as `zclaude open`
   zclaude router log [-n 50]      every routed request: class, who answered, model, tokens;
                                   --summary adds them up
   zclaude router models [--force] what each provider publishes now
@@ -234,23 +240,36 @@ const SETUP: &str = r"Connect zclaude to this machine
   zclaude setup                   what is in place
   zclaude setup shims             a `claude` first on PATH and your editors' Claude Code process
                                   wrapper, so every claude follows `zclaude use` and the router;
-                                  takes effect in new terminals, and in editors at once. Every
-                                  install puts them in; --remove takes them out for good
-  zclaude setup editor            the zclaude item in VS Code, Cursor, Windsurf and VSCodium
+                                  takes effect in new terminals, and in editors at once. The
+                                  installer puts them in (`self install` alone does not);
+                                  --remove takes them out for good
+  zclaude setup editor            the zclaude item in VS Code, VS Code Insiders, Cursor,
+                                  Windsurf and VSCodium; `setup editor status [--json]` says
+                                  which have it and at what version; --remove takes it out
+  zclaude setup services [name|all]
+                                  the daemon (and sync, keys) kept running by launchd or systemd;
+                                  installing again rewrites a unit that is out of date
   zclaude setup renewal           a job that keeps rarely used logins from expiring
   zclaude setup <part> --remove   take that part out again
 ";
 
 const SELF: &str = r"zclaude itself
 
-  zclaude self info [--json]      versions, paths, config files and every account
+  zclaude self info [--json]      versions, paths, the log file and every account
   zclaude self log [--path]       the last run's log, for working out what happened
-  zclaude self doctor [--json]    check the installation: binary, PATH, daemon, claude, where secrets are kept
+  zclaude self doctor [--json]    check the installation: binary, PATH, the daemon and its version,
+                                  services, shims and the editors' wrapper setting, the editor item,
+                                  the kill switch, claude, where secrets are kept
   zclaude self update [--force]   replace this binary with the latest GitHub release for this
                                   platform, after checking its SHA-256; the daemon restarts onto it.
                                   A private repository needs `gh` signed in, or GH_TOKEN
   zclaude self uninstall          remove zclaude, its profiles, their logins and everything it put
-                                  on the machine; --keep-config keeps ~/.zclaude
+                                  on the machine: services, shims and the editors' wrapper setting,
+                                  the editor item, the PATH line and the binary. It asks first, or
+                                  needs --yes without a terminal. --keep-config keeps the profiles
+                                  and settings in ~/.zclaude; --force goes on while profiles have
+                                  sessions running, or while the daemon is down (its profiles stay
+                                  signed in). It refuses a ZCLAUDE_HOME zclaude did not create
   zclaude self install            put this binary in ~/.zclaude/bin and on PATH
   zclaude mode [claude|auto|edits|bypass|next]
                                   show or set the permission mode new sessions start in (claude
@@ -266,8 +285,9 @@ const SELF: &str = r"zclaude itself
                                   in the mode it was in
 
   The `claude` shim starts claude itself. `zclaude exec` is what an editor's wrapper runs (with
-  --wrapper), and what a terminal falls back to when the shim's table is missing or stale.
-  Neither is for people.
+  --wrapper), and what a terminal falls back to when the shim's table is missing or stale;
+  `zclaude sync watch` and `sync keys` are what the sync and keys services run, and `zclaude
+  self renew` is the renewal job. None of them is for people.
 
   Run-log options on any command: --log-level <level>, --log-file <path>, --no-log.
   Environment: ZCLAUDE_HOME (default ~/.zclaude), ZCLAUDE_CLAUDE_BIN, ZCLAUDE_PROFILE (the

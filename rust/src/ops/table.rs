@@ -9,8 +9,6 @@ use crate::ops::when::countdown;
 
 const CELLS: usize = 10;
 const CELLS_F: f64 = 10.0;
-const FULL: char = '█';
-const EMPTY: char = '░';
 /// A gauge plus " 100%".
 const COLUMN: usize = CELLS + 5;
 /// The reset clock: "  4d 15h".
@@ -48,6 +46,8 @@ pub struct Options<'a> {
     pub heading: &'a str,
     /// Paints a gauge by its percentage; the gauge's width is measured before it runs.
     pub colour: &'a dyn Fn(&str, f64) -> String,
+    /// The marks to draw with: Unicode on a terminal that takes colour, ASCII otherwise.
+    pub marks: crate::model::view::Marks,
 }
 
 /// The laid-out table: a header, one string per row and the name column's width.
@@ -77,7 +77,7 @@ fn round(x: f64) -> f64 {
     (x + 0.5).floor()
 }
 
-fn gauge(pct: f64) -> String {
+fn gauge(pct: f64, marks: &crate::model::view::Marks) -> String {
     let clamped = pct.clamp(0.0, 100.0);
     // Anything spent at all shows a cell: an empty bar beside "5%" reads as a rounding bug.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -89,8 +89,8 @@ fn gauge(pct: f64) -> String {
     let filled = filled.min(CELLS);
     format!(
         "{}{}",
-        FULL.to_string().repeat(filled),
-        EMPTY.to_string().repeat(CELLS - filled)
+        marks.filled_at(clamped).to_string().repeat(filled),
+        marks.empty.to_string().repeat(CELLS - filled)
     )
 }
 
@@ -205,11 +205,17 @@ impl Keep {
 fn cell(window: Option<&Window>, timed: bool, keep: Keep, options: &Options<'_>) -> String {
     let width = cell_width(timed, keep.bars);
     let Some(window) = window else {
-        return pad_end(&pad_start("–", width.div_ceil(2)), width);
+        return pad_end(
+            &pad_start(&options.marks.dash.to_string(), width.div_ceil(2)),
+            width,
+        );
     };
     let pct = format!("{}%", pad_start(&format!("{}", round(window.pct)), 4));
     let shown = if keep.bars {
-        format!("{}{pct}", (options.colour)(&gauge(window.pct), window.pct))
+        format!(
+            "{}{pct}",
+            (options.colour)(&gauge(window.pct, &options.marks), window.pct)
+        )
     } else {
         pad_start(pct.trim_start(), NUMBER)
     };
@@ -236,14 +242,19 @@ fn pad_visible(text: &str, width: usize) -> String {
     format!("{text}{}", " ".repeat(width.saturating_sub(shown)))
 }
 
-/// A name in its column: padded, or cut with an ellipsis that says it was cut.
-fn fit(name: &str, width: usize) -> String {
-    if name.chars().count() > width {
-        let cut: String = name.chars().take(width.saturating_sub(1)).collect();
-        format!("{cut}…")
+/// `text` cut to `width` characters with a mark that says it was cut; shorter text is as it is.
+pub(crate) fn cut(text: &str, width: usize, marks: &crate::model::view::Marks) -> String {
+    if text.chars().count() > width {
+        let kept: String = text.chars().take(width.saturating_sub(1)).collect();
+        format!("{kept}{}", marks.more)
     } else {
-        pad_end(name, width)
+        text.to_owned()
     }
+}
+
+/// A name in its column: padded, or cut with a mark that says it was cut.
+pub(crate) fn fit(name: &str, width: usize, marks: &crate::model::view::Marks) -> String {
+    pad_end(&cut(name, width, marks), width)
 }
 
 fn describe_busy(busy: Option<Counts>) -> String {
@@ -279,17 +290,30 @@ pub fn layout(rows: &[Row<'_>], options: &Options<'_>) -> Table {
     .fitted(room);
     let shown: Vec<&Column> = names.iter().take(2 + keep.models).collect();
     let timed_at = |index: usize| keep.clocks && index < 2;
+    // A model's name is cut to the width of its gauge, so the width `Keep::cost` budgeted for
+    // the column is the width it takes and a long name never pushes a row past the terminal.
+    let labels: Vec<String> = shown
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            if i < 2 {
+                c.label.clone()
+            } else {
+                cut(&c.label, COLUMN, &options.marks)
+            }
+        })
+        .collect();
     // A column is as wide as its contents or its heading, whichever needs more.
     let column_width = |index: usize| {
-        let label = shown.get(index).map_or(0, |c| c.label.chars().count());
+        let label = labels.get(index).map_or(0, |l| l.chars().count());
         cell_width(timed_at(index), keep.bars).max(label)
     };
     let mut head = vec![pad_end(options.heading, keep.name)];
     head.extend(
-        shown
+        labels
             .iter()
             .enumerate()
-            .map(|(i, c)| pad_end(&c.label, column_width(i))),
+            .map(|(i, label)| pad_end(label, column_width(i))),
     );
     if keep.sessions {
         head.push("sessions".to_owned());
@@ -323,12 +347,12 @@ fn lay_row(
         None => None,
     };
     let width_at = |index: usize| cell_width(timed_at(index), keep.bars);
-    let mut parts = vec![fit(row.name, keep.name)];
+    let mut parts = vec![fit(row.name, keep.name, &options.marks)];
     if row.usage.is_none() {
         parts.extend((0..shown.len()).map(|i| {
             let width = column_width(i);
             if i == 0 && row.loading {
-                pad_end("checking…", width)
+                pad_end(options.marks.checking, width)
             } else {
                 " ".repeat(width)
             }
@@ -367,16 +391,22 @@ mod tests {
             now: 0.0,
             heading: "account",
             colour: &plain,
+            marks: crate::model::view::UNICODE,
         }
     }
 
     #[test]
     fn a_gauge_shows_a_cell_for_anything_spent() {
-        assert_eq!(gauge(0.0), "░░░░░░░░░░");
-        assert_eq!(gauge(1.0), "█░░░░░░░░░");
-        assert_eq!(gauge(50.0), "█████░░░░░");
-        assert_eq!(gauge(100.0), "██████████");
-        assert_eq!(gauge(140.0), "██████████");
+        let unicode = crate::model::view::UNICODE;
+        assert_eq!(gauge(0.0, &unicode), "░░░░░░░░░░");
+        assert_eq!(gauge(1.0, &unicode), "█░░░░░░░░░");
+        assert_eq!(gauge(50.0, &unicode), "█████░░░░░");
+        assert_eq!(gauge(100.0, &unicode), "██████████");
+        assert_eq!(gauge(140.0, &unicode), "██████████");
+        let ascii = crate::model::view::ASCII;
+        assert_eq!(gauge(10.0, &ascii), "=---------");
+        assert_eq!(gauge(62.0, &ascii), "******----");
+        assert_eq!(gauge(90.0, &ascii), "#########-");
     }
 
     #[test]
@@ -460,7 +490,88 @@ mod tests {
 
     #[test]
     fn a_long_name_is_cut_with_an_ellipsis() {
-        assert_eq!(fit("a-name-that-is-far-too-long", 10), "a-name-th…");
-        assert_eq!(fit("ab", 5), "ab   ");
+        let unicode = crate::model::view::UNICODE;
+        assert_eq!(
+            fit("a-name-that-is-far-too-long", 10, &unicode),
+            "a-name-th…"
+        );
+        assert_eq!(fit("ab", 5, &unicode), "ab   ");
+        assert_eq!(
+            fit(
+                "a-name-that-is-far-too-long",
+                10,
+                &crate::model::view::ASCII
+            ),
+            "a-name-th~"
+        );
+    }
+
+    #[test]
+    fn a_long_model_label_never_pushes_a_row_past_the_terminal() {
+        let usage = json!({"state": "ok", "fiveHour": {"pct": 90, "resetsAt": null}, "weekly": {"pct": 3, "resetsAt": null},
+            "scoped": [{"name": "Claude Sonnet 4.5 (research preview)", "pct": 5, "resetsAt": null}]});
+        let rows = [Row {
+            name: "work",
+            usage: Some(&usage),
+            busy: None,
+            loading: false,
+        }];
+        for columns in [40usize, 60, 80, 120] {
+            let t = layout(&rows, &options(columns));
+            for l in std::iter::once(&t.header).chain(t.rows.iter()) {
+                assert!(
+                    l.chars().count() + 2 <= columns,
+                    "columns={columns}: {l:?} is {} wide",
+                    l.chars().count()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_table_without_colour_is_drawn_in_ascii() {
+        let with = json!({"state": "ok", "fiveHour": {"pct": 90, "resetsAt": null}, "weekly": {"pct": 7, "resetsAt": null},
+            "scoped": [{"name": "Opus", "pct": 40, "resetsAt": null}]});
+        let without = json!({"state": "ok", "fiveHour": {"pct": 10, "resetsAt": null}, "weekly": {"pct": 7, "resetsAt": null}, "scoped": []});
+        let rows = [
+            Row {
+                name: "work",
+                usage: Some(&with),
+                busy: None,
+                loading: false,
+            },
+            Row {
+                name: "spare",
+                usage: Some(&without),
+                busy: None,
+                loading: false,
+            },
+            Row {
+                name: "later",
+                usage: None,
+                busy: None,
+                loading: true,
+            },
+        ];
+        let ascii = Options {
+            marks: crate::model::view::ASCII,
+            ..options(120)
+        };
+        let table = layout(&rows, &ascii);
+        let all = table.rows.join("\n");
+        assert!(
+            table.rows[0].starts_with("work     #########-  90%"),
+            "{all}"
+        );
+        assert!(
+            table.rows[1].contains("=---------  10%"),
+            "a low window is filled with =: {all}"
+        );
+        assert!(
+            table.rows[1].trim_end().ends_with(" -"),
+            "a window with no reading shows a dash: {all}"
+        );
+        assert!(table.rows[2].contains("checking..."), "{all}");
+        assert!(all.is_ascii(), "nothing but ASCII is drawn: {all}");
     }
 }

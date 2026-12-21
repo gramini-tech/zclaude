@@ -196,41 +196,15 @@ ask_yes() {
   esac
 }
 
-# Every VS Code-shaped editor's CLI on this machine. PATH first, then the
-# standard install locations, because a GUI install does not put `code` on PATH
-# until you ask it to.
-find_editors() {
-  local id candidate app
-  for id in code code-insiders cursor windsurf codium; do
-    case "$id" in
-      code) app="Visual Studio Code" ;;
-      code-insiders) app="Visual Studio Code - Insiders" ;;
-      cursor) app="Cursor" ;;
-      windsurf) app="Windsurf" ;;
-      *) app="VSCodium" ;;
-    esac
-    if command -v "$id" >/dev/null 2>&1; then
-      command -v "$id"
-      continue
-    fi
-    for candidate in \
-      "/Applications/$app.app/Contents/Resources/app/bin/$id" \
-      "$HOME/Applications/$app.app/Contents/Resources/app/bin/$id" \
-      "/usr/share/$id/bin/$id" \
-      "/usr/bin/$id" \
-      "/snap/bin/$id" \
-      "$HOME/.local/bin/$id"; do
-      if [ -x "$candidate" ]; then
-        printf '%s\n' "$candidate"
-        break
-      fi
-    done
-  done
+# Whether zclaude finds a VS Code-shaped editor: it does the finding (PATH, the app bundles,
+# snap and flatpak), the same way `zclaude setup editor` will when it installs into them.
+has_editor() {
+  "$BIN" setup editor status --json 2>/dev/null | grep -q '"label"'
 }
 
 if [ -n "${ZCLAUDE_INSTALL_NO_VSIX:-}" ]; then
   info "Skipping the VS Code status bar item (ZCLAUDE_INSTALL_NO_VSIX is set)."
-elif [ -n "$(find_editors)" ]; then
+elif has_editor; then
   if ask_yes "Install the zclaude status bar item into VS Code?"; then
     "$BIN" setup editor || warn "The VS Code item did not install. Try: zclaude setup editor"
   else

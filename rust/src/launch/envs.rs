@@ -29,15 +29,19 @@ pub const OVERRIDING_AUTH_KEYS: [&str; 3] = [
     "CLAUDE_CODE_OAUTH_TOKEN",
 ];
 
-const DEFAULT_ZAI_BASE: &str = "https://api.z.ai";
 /// A window this large or larger is Claude Code's 1M path (`[1m]` on the id).
 const ONE_MILLION: u64 = 1_000_000;
 
 /// The running process's environment as a map (variables that are not UTF-8 are left out).
 #[must_use]
 pub fn process_vars() -> Vars {
-    Env::process()
-        .vars()
+    vars_of(&Env::process())
+}
+
+/// An environment as the map the launch code reads.
+#[must_use]
+pub fn vars_of(env: &Env) -> Vars {
+    env.vars()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect()
 }
@@ -168,10 +172,7 @@ fn format_model_for_claude(model: &str, window: Option<u64>) -> String {
 #[must_use]
 pub fn zai_anthropic_base(env: &Env) -> String {
     env.pick("ZCLAUDE_ANTHROPIC_BASE_URL").map_or_else(
-        || {
-            let base = env.pick("ZCLAUDE_BASE_URL").unwrap_or(DEFAULT_ZAI_BASE);
-            format!("{}/api/anthropic", base.trim_end_matches('/'))
-        },
+        || format!("{}/api/anthropic", env.zai_api_base()),
         str::to_owned,
     )
 }

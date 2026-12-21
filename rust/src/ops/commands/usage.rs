@@ -16,16 +16,6 @@ use crate::model::view::{self, severity, style};
 use crate::ops::table::{self, Counts, Options, Row};
 use crate::ops::text::sign_in_hint;
 
-/// A terminal narrower than this is not assumed; a pipe gets this width.
-const DEFAULT_COLUMNS: usize = 100;
-
-fn terminal_columns() -> usize {
-    if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
-        return DEFAULT_COLUMNS;
-    }
-    terminal_size::terminal_size().map_or(DEFAULT_COLUMNS, |(width, _)| usize::from(width.0))
-}
-
 /// The account list rows with their reading merged in (`account list --usage --json`).
 fn with_readings(rows: &[Value], readings: &Value) -> Value {
     Value::Array(
@@ -113,16 +103,20 @@ fn owner_of(row: &Value, plans: &[&Value], active: &str) -> String {
 }
 
 /// What needs doing, each with its command: a login to renew, a profile on the wrong account.
-fn notes_for(rows: &[Value], plans: &[&Value], readings: &Value) -> Vec<String> {
+fn notes_for(
+    rows: &[Value],
+    plans: &[&Value],
+    readings: &Value,
+    marks: &view::Marks,
+) -> Vec<String> {
     let mut notes = Vec::new();
     for row in plans {
         let name = text(row, "name");
         let state = readings.get(name).map_or("", |u| text(u, "state"));
         if let Some(hint) = sign_in_hint(state, name, name == "claude") {
             notes.push(format!(
-                "{name}: {}   {}",
-                hint.why,
-                style(&format!("→ {}", hint.how), Style::Grey)
+                "{name}: {}   {} {}",
+                hint.why, marks.arrow, hint.how
             ));
         }
         if row.pointer("/binding/state").and_then(Value::as_str) == Some("drifted") {
@@ -156,6 +150,8 @@ struct Inputs<'a> {
     by_profile: &'a Value,
     columns: usize,
     now: f64,
+    /// The marks to draw with: Unicode on a terminal that takes colour, ASCII otherwise.
+    marks: view::Marks,
 }
 
 /// The table, the notes and the hint as printed.
@@ -167,6 +163,7 @@ fn render_table(inputs: &Inputs<'_>) -> String {
         by_profile,
         columns,
         now,
+        marks,
     } = *inputs;
     let (helpers, plans): (Vec<&Value>, Vec<&Value>) = rows
         .iter()
@@ -188,30 +185,51 @@ fn render_table(inputs: &Inputs<'_>) -> String {
             now,
             heading: "account",
             colour: &paint,
+            marks,
         },
     );
+    let blank = " ".repeat(marks.tick.chars().count());
+    // The name column, two spaces, then what the row has to say, cut so the line stays inside
+    // the terminal (two for the cursor, one so a full line never touches the edge).
+    let said = |mark: &str, name: &str, text: &str| {
+        let room = columns.saturating_sub(3 + laid.width + 2);
+        let said = style(&table::cut(text, room, &marks), Style::Grey);
+        format!("{mark}{}  {said}", table::fit(name, laid.width, &marks))
+    };
     let lines = plans.iter().zip(&laid.rows).map(|(row, laid_row)| {
         let name = text(row, "name");
         let mark = if name == active {
-            style("✓ ", Style::Green)
+            style(marks.tick, Style::Green)
         } else {
-            "  ".to_owned()
+            blank.clone()
         };
         let owner = owner_of(row, &plans, active);
         if owner == name {
             format!("{mark}{laid_row}")
         } else {
-            let said = style(&format!("same account as {owner}"), Style::Grey);
-            format!("{mark}{name:<w$}  {said}", w = laid.width)
+            said(&mark, name, &format!("same account as {owner}"))
         }
     });
     let helper_lines = helpers.iter().map(|row| {
-        let said = style("your own model server: a helper, no limits", Style::Grey);
-        format!("  {:<w$}  {said}", text(row, "name"), w = laid.width)
+        said(
+            &blank,
+            text(row, "name"),
+            "your own model server: a helper, no limits",
+        )
     });
     let body: Vec<String> = lines.chain(helper_lines).collect();
     let hint = "Switch: `zclaude use <account>` · accounts: `zclaude account list` · refresh: `zclaude usage --force`";
-    let footer = view::render(None, &[], &notes_for(rows, &plans, readings), Some(hint));
+    let notes: Vec<String> = notes_for(rows, &plans, readings, &marks)
+        .into_iter()
+        .map(|note| table::cut(&note, columns.saturating_sub(4), &marks))
+        .collect();
+    let footer = view::render_with(
+        &marks,
+        None,
+        &[],
+        &notes,
+        Some(&table::cut(hint, columns, &marks)),
+    );
     format!(
         "  {}\n{}\n{footer}",
         style(&laid.header, Style::Grey),
@@ -225,8 +243,9 @@ fn print_table(rows: &[Value], readings: &Value, active: &str, by_profile: &Valu
         readings,
         active,
         by_profile,
-        columns: terminal_columns(),
+        columns: view::columns(&Env::process()),
         now: crate::model::time::now_js(),
+        marks: view::Marks::for_stdout(),
     };
     cli::out(&render_table(&inputs));
 }
@@ -261,8 +280,9 @@ mod tests {
             readings: &readings,
             active: "work",
             by_profile: &Value::Null,
-            columns: 100,
+            columns: 120,
             now,
+            marks: view::UNICODE,
         };
         let drawn = render_table(&inputs);
         assert_eq!(
@@ -308,5 +328,34 @@ mod tests {
             })
         );
         assert_eq!(counts_of(&by, "home"), None);
+    }
+
+    #[test]
+    fn same_account_and_helper_rows_are_cut_to_the_terminal() {
+        let rows = vec![
+            json!({"name": "claude", "provider": "anthropic", "sameAccountAs": ["averyveryverylongprofilename42"]}),
+            json!({"name": "averyveryverylongprofilename42", "provider": "anthropic", "sameAccountAs": ["claude"]}),
+            json!({"name": "ml", "primary": false}),
+        ];
+        let readings = json!({"claude": {"state": "ok", "fiveHour": {"pct": 10, "resetsAt": null}, "weekly": {"pct": 4, "resetsAt": null}, "scoped": []}});
+        for columns in [40usize, 60, 80] {
+            let inputs = Inputs {
+                rows: &rows,
+                readings: &readings,
+                active: "claude",
+                by_profile: &Value::Null,
+                columns,
+                now: 0.0,
+                marks: view::UNICODE,
+            };
+            let drawn = render_table(&inputs);
+            for l in drawn.lines() {
+                assert!(
+                    l.chars().count() <= columns,
+                    "columns={columns}: {l:?} is {} wide",
+                    l.chars().count()
+                );
+            }
+        }
     }
 }

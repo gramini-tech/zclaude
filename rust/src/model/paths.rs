@@ -228,6 +228,19 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 
+/// The files only zclaude writes at the top of its home (and `router/token` one
+/// level down): one of them marks a directory as its.
+const OWN_FILES: [&str; 8] = [
+    "profiles.json",
+    "router.json",
+    "usage.json",
+    "settings",
+    "state.json",
+    "launch.env",
+    "off",
+    "credentials.lock",
+];
+
 /// The paths under zclaude's home that the core reads and writes.
 #[derive(Debug, Clone)]
 pub struct Home {
@@ -284,6 +297,16 @@ impl Home {
     #[must_use]
     pub fn credentials_lock(&self) -> PathBuf {
         self.root.join("credentials.lock")
+    }
+
+    /// Whether this directory is one zclaude made: it holds a file only zclaude writes.
+    #[must_use]
+    pub fn is_ours(&self) -> bool {
+        OWN_FILES
+            .iter()
+            .map(|name| self.root.join(name))
+            .chain(std::iter::once(self.router_dir().join("token")))
+            .any(|path| path.is_file())
     }
 
     #[must_use]
@@ -423,5 +446,20 @@ mod tests {
         );
         assert!(home.profile_root("..").is_err());
         assert!(home.profile_root("a/b").is_err());
+    }
+
+    #[test]
+    fn a_directory_is_zclaudes_when_it_holds_a_file_only_zclaude_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        assert!(!home.is_ours());
+        std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
+        assert!(!home.is_ours(), "a stranger's file is no mark");
+        std::fs::create_dir_all(home.router_dir()).unwrap();
+        std::fs::write(home.router_dir().join("token"), "t").unwrap();
+        assert!(home.is_ours());
+        std::fs::remove_file(home.router_dir().join("token")).unwrap();
+        std::fs::write(home.registry(), "{}").unwrap();
+        assert!(home.is_ours());
     }
 }

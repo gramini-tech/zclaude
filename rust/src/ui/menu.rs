@@ -332,6 +332,8 @@ impl View for Menu<'_> {
                 now,
                 heading: "profile",
                 colour: &plain,
+                // The menu is drawn on a terminal that holds its own screen.
+                marks: crate::model::view::UNICODE,
             },
         );
         // The meta row has no account of its own to ask about.

@@ -75,7 +75,7 @@ pub(crate) fn get(ctx: &Ctx<'_>, call: &Call) -> Value {
     let zai_key = |name: &str| machine.zai_key(Some(name));
     let sources = Sources {
         env: ctx.env,
-        endpoints: Endpoints::live(ctx.env.pick("ZCLAUDE_BASE_URL")),
+        endpoints: Endpoints::live(ctx.env),
         zai_key: &zai_key,
     };
     readings(ctx.home, &records(ctx), &sources, force)

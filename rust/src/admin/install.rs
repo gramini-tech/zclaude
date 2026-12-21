@@ -134,8 +134,13 @@ pub fn install_self(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Re
         Some(profile) => {
             let existing = fs::read_to_string(&profile).unwrap_or_default();
             if !existing.contains(PATH_MARK) {
-                let line = format!("\nexport PATH=\"{}:$PATH\" {PATH_MARK}\n", dir.display());
+                // The line goes on a line of its own and adds nothing else, so removing it
+                // gives the file back as it was.
+                let line = format!("export PATH=\"{}:$PATH\" {PATH_MARK}\n", dir.display());
                 let mut text = existing;
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
                 text.push_str(&line);
                 write_keeping_mode(&profile, &text)?;
                 done.profile = Some(profile);
@@ -164,10 +169,19 @@ fn write_keeping_mode(path: &Path, text: &str) -> std::io::Result<()> {
     crate::model::store::write_text_atomic(path, text, mode)
 }
 
+/// What `remove_traces` took out.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Traces {
+    /// Links in `~/.local/bin` or `~/bin` to this binary or the old Node app.
+    pub links: Vec<PathBuf>,
+    /// Shell profiles a PATH line was taken out of.
+    pub profiles: Vec<PathBuf>,
+}
+
 /// Take out what `install_self` and the Node installer added outside the home:
-/// links to this binary (or the old app) and PATH lines. Returns what was removed.
-pub fn remove_traces(home: &Home, env: &Env) -> Vec<PathBuf> {
-    let mut removed = Vec::new();
+/// links to this binary (or the old app) and PATH lines.
+pub fn remove_traces(home: &Home, env: &Env) -> Traces {
+    let mut removed = Traces::default();
     let Some(user) = user_home(env) else {
         return removed;
     };
@@ -179,7 +193,7 @@ pub fn remove_traces(home: &Home, env: &Env) -> Vec<PathBuf> {
         let ours =
             fs::read_link(&at).is_ok_and(|t| t == binary || t.starts_with(home.root().join("app")));
         if ours && fs::remove_file(&at).is_ok() {
-            removed.push(at);
+            removed.links.push(at);
         }
     }
     for name in [".zshrc", ".bashrc", ".bash_profile", ".profile"] {
@@ -195,7 +209,7 @@ pub fn remove_traces(home: &Home, env: &Env) -> Vec<PathBuf> {
             .filter(|l| !l.contains(PATH_MARK))
             .collect();
         if write_keeping_mode(&path, &kept.join("\n")).is_ok() {
-            removed.push(path);
+            removed.profiles.push(path);
         }
     }
     removed
@@ -273,7 +287,7 @@ mod tests {
             fs::read_to_string(&rc).unwrap().matches(PATH_MARK).count(),
             1
         );
-        assert_eq!(remove_traces(&w.home, &env), vec![rc.clone()]);
+        assert_eq!(remove_traces(&w.home, &env).profiles, vec![rc.clone()]);
         assert_eq!(fs::read_to_string(&rc).unwrap().trim(), "export A=1");
     }
 
@@ -306,6 +320,26 @@ mod tests {
         let env = env_of(&w.user, local.to_str().unwrap(), "/bin/zsh");
         let done = install_self(&w.exe, &w.home, &env, "macos").unwrap();
         assert_eq!(fs::read_link(local.join("zclaude")).unwrap(), done.binary);
-        assert_eq!(remove_traces(&w.home, &env), vec![local.join("zclaude")]);
+        assert_eq!(
+            remove_traces(&w.home, &env).links,
+            vec![local.join("zclaude")]
+        );
+    }
+
+    #[test]
+    fn install_then_remove_leaves_the_shell_rc_as_it_was() {
+        let w = world();
+        let env = env_of(&w.user, "/usr/bin", "/bin/zsh");
+        let rc = w.user.join(".zshrc");
+        std::fs::write(&rc, "alias a=b\n").unwrap();
+        for cycle in 1..=3 {
+            install_self(&w.exe, &w.home, &env, "macos").unwrap();
+            remove_traces(&w.home, &env);
+            assert_eq!(
+                std::fs::read_to_string(&rc).unwrap(),
+                "alias a=b\n",
+                "after cycle {cycle}"
+            );
+        }
     }
 }

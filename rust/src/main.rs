@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::json;
-use zclaude::model::api::{Call, Client, Ctx, Reply};
+use zclaude::model::api::{Call, Client, Ctx, Reply, query_value};
 use zclaude::model::cli::{self, CliError, Outcome, Parsed};
 use zclaude::model::env::Env;
 use zclaude::model::logger;
@@ -126,19 +126,6 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
     }
 }
 
-/// `text` safe inside a query string's value (unreserved bytes kept, the rest percent-encoded).
-fn query_value(text: &str) -> String {
-    text.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) {
-                char::from(b).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
-}
-
 /// The daemon's side of the one API: overview from the machine layer, every
 /// other call to the area that owns its path.
 struct Daemon {
@@ -158,12 +145,7 @@ impl zclaude::router::control::App for Daemon {
             env: &self.env,
             emit,
         };
-        zclaude::ops::api(&ctx, call)
-            .or_else(|| zclaude::accounts::api(&ctx, call))
-            .or_else(|| zclaude::launch::api(&ctx, call))
-            .or_else(|| zclaude::service::api(&ctx, call))
-            .or_else(|| zclaude::admin::api(&ctx, call))
-            .or_else(|| zclaude::sync::api(&ctx, call))
+        zclaude::answer(&ctx, call)
     }
 }
 

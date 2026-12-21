@@ -29,6 +29,23 @@ impl Env {
         }
     }
 
+    /// Z.ai's API base: `ZCLAUDE_BASE_URL`, else Z.ai's own, without trailing
+    /// slashes (Node's `zaiConfig`). Every Z.ai URL is built on it.
+    #[must_use]
+    pub fn zai_api_base(&self) -> String {
+        self.pick("ZCLAUDE_BASE_URL")
+            .unwrap_or("https://api.z.ai")
+            .trim_end_matches('/')
+            .to_owned()
+    }
+
+    /// The same environment with `name` set to `value`.
+    #[must_use]
+    pub fn with(mut self, name: &str, value: &str) -> Self {
+        self.vars.insert(name.to_owned(), value.to_owned());
+        self
+    }
+
     /// Every variable, by name.
     pub fn vars(&self) -> impl Iterator<Item = (&str, &str)> {
         self.vars.iter().map(|(k, v)| (k.as_str(), v.as_str()))
@@ -53,5 +70,17 @@ impl Env {
                 .iter()
                 .any(|yes| v.eq_ignore_ascii_case(yes))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zais_base_comes_from_the_environment_and_loses_its_slashes() {
+        assert_eq!(Env::default().zai_api_base(), "https://api.z.ai");
+        let set = Env::from_pairs([("ZCLAUDE_BASE_URL", " http://z.test:8080// ")]);
+        assert_eq!(set.zai_api_base(), "http://z.test:8080");
     }
 }

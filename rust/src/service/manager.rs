@@ -88,17 +88,6 @@ pub struct Installed {
     pub unchanged: bool,
 }
 
-/// What a refresh (after an install or update) did to one service.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refresh {
-    /// Not on this machine; a refresh never installs.
-    Absent,
-    Current,
-    Restarted,
-    Rewritten,
-    Failed,
-}
-
 /// One service as it stands on the machine.
 #[allow(clippy::struct_excessive_bools)] // independent facts about one service
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -523,29 +512,6 @@ impl Manager<'_> {
             Platform::Linux => {}
         }
         present
-    }
-
-    /// After an install or update: rewrite the service's file if it is on the
-    /// machine and no longer what this installation would write (an older
-    /// binary path), and reload it. A service not installed stays so, and one
-    /// whose file is current is left as it is: a refresh never starts what was down.
-    pub fn refresh(&self, def: &Def) -> (Refresh, Option<String>) {
-        if !self.installed(def) {
-            return (Refresh::Absent, None);
-        }
-        if std::fs::read_to_string(self.path_of(def)).is_ok_and(|have| have == self.want(def)) {
-            if def.restart_on_update {
-                self.restart(def);
-                return (Refresh::Restarted, None);
-            }
-            return (Refresh::Current, None);
-        }
-        let result = self.install(def);
-        if result.installed {
-            (Refresh::Rewritten, None)
-        } else {
-            (Refresh::Failed, result.detail)
-        }
     }
 
     /// The service as it stands.

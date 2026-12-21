@@ -2,7 +2,6 @@
 //! and the token for a durable coding-plan key (login, pick the default
 //! organization and project, find or create a key named after this tool, fetch its secret).
 
-use std::fmt::Write as _;
 use std::time::Duration;
 
 use crate::model::cli::{CliError, exit};
@@ -191,20 +190,6 @@ fn key_list(data: &Value) -> Vec<&Value> {
         .unwrap_or_default()
 }
 
-/// `encodeURIComponent`: everything but `A-Z a-z 0-9 - _ . ~` as percent-encoded UTF-8.
-#[must_use]
-pub fn encode(value: &str) -> String {
-    let mut out = String::new();
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
-}
-
 /// The business API's token for an OAuth access token.
 fn biz_login(token: &str, config: &Config) -> Result<String, CliError> {
     let login = http::request_envelope(
@@ -258,8 +243,8 @@ fn keys_url_of(
         format!(
             "{}/api/biz/v1/organization/{}/projects/{}/api_keys",
             config.api_base,
-            encode(&organization_id),
-            encode(&project_id)
+            crate::model::js::encode_uri_component(&organization_id),
+            crate::model::js::encode_uri_component(&project_id)
         ),
         organization_id,
         project_id,
@@ -331,7 +316,10 @@ fn secret_of(authed: &[(&str, &str)], keys_url: &str, record: &Value) -> Result<
     }
     let copied = http::request_envelope(
         "GET",
-        &format!("{keys_url}/copy/{}", encode(&api_key_id)),
+        &format!(
+            "{keys_url}/copy/{}",
+            crate::model::js::encode_uri_component(&api_key_id)
+        ),
         authed,
         None,
         AUTH_MS,

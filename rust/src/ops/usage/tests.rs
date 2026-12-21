@@ -300,3 +300,19 @@ fn a_zai_profile_without_a_key_is_unauthorized_and_one_that_is_down_is_offline()
         Some(&json!("offline"))
     );
 }
+#[test]
+fn a_retry_after_date_is_read_like_a_count_of_seconds() {
+    let at = std::time::SystemTime::now() + std::time::Duration::from_secs(120);
+    let url = serve(
+        "429 Too Many Requests",
+        &format!("Retry-After: {}\r\n", httpdate::fmt_http_date(at)),
+        "{}",
+        1,
+    );
+    let answer = super::fetch::fetch_usage(&url, "tok");
+    let ms = answer.retry_after_ms.unwrap();
+    assert!(
+        (100_000.0..=120_000.0).contains(&ms),
+        "Retry-After as a date gave {ms} ms"
+    );
+}

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::service::defs::{self, KEYS, ROUTER};
 use crate::service::manager::fake::Fake;
-use crate::service::manager::{Manager, Platform, Refresh};
+use crate::service::manager::{Manager, Platform};
 use crate::service::names::Place;
 
 const GOLDEN_SCOPE: &str = "9da23ec5";
@@ -432,42 +432,6 @@ fn removal_unloads_before_deleting_and_says_whether_there_was_one() {
 }
 
 #[test]
-fn a_refresh_rewrites_a_stale_file_leaves_a_current_one_and_never_installs() {
-    let bed = Bed::scratch();
-    let manager = bed.manager(Platform::Darwin);
-    assert_eq!(manager.refresh(&ROUTER), (Refresh::Absent, None));
-    assert!(
-        bed.fake.log().is_empty(),
-        "an absent service costs no command"
-    );
-    manager.install(&ROUTER);
-    assert_eq!(manager.refresh(&ROUTER).0, Refresh::Current);
-    std::fs::write(bed.agent("com.zclaude.router"), "an older node's plist").unwrap();
-    assert_eq!(manager.refresh(&ROUTER).0, Refresh::Rewritten);
-    assert_eq!(
-        bed.as_node(&std::fs::read_to_string(bed.agent("com.zclaude.router")).unwrap()),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/goldens/service/router.scratch.plist"
-        ))
-    );
-    manager.install(&KEYS);
-    bed.fake.answer(&["print"], Fake::ok("state = running\n"));
-    assert_eq!(
-        manager.refresh(&KEYS).0,
-        Refresh::Restarted,
-        "keys restarts onto the new binary"
-    );
-    assert!(bed.fake.log().iter().any(|c| c.contains("kickstart -k")));
-    std::fs::write(bed.agent("com.zclaude.sync"), "old").unwrap();
-    bed.fake.answer(&["bootstrap"], Fake::failed(1, "denied"));
-    assert_eq!(
-        manager.refresh(&defs::SYNC),
-        (Refresh::Failed, Some("denied".into()))
-    );
-}
-
-#[test]
 fn status_reports_loaded_running_and_whether_the_file_is_current() {
     let bed = Bed::scratch();
     let manager = bed.manager(Platform::Darwin);
@@ -627,20 +591,6 @@ fn the_renewal_is_an_hourly_task_on_windows() {
         "it runs another program than this installation's"
     );
     assert_eq!(manager.remove_renewal(), ["zclaude-renew"]);
-}
-
-#[test]
-fn a_stale_schedule_is_rewritten_by_a_refresh() {
-    let bed = Bed::scratch();
-    let manager = bed.manager(Platform::Darwin);
-    assert_eq!(manager.refresh_renewal().0, Refresh::Absent);
-    manager.install_renewal();
-    assert_eq!(manager.refresh_renewal().0, Refresh::Current);
-    std::fs::write(bed.agent("com.zclaude.renew"), "node's").unwrap();
-    assert!(!manager.renewal_status().current);
-    assert_eq!(manager.refresh_renewal().0, Refresh::Rewritten);
-    assert!(manager.renewal_status().current);
-    let _ = &bed.dir;
 }
 
 #[cfg(unix)]

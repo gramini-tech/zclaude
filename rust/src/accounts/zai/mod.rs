@@ -43,10 +43,7 @@ impl Config {
     #[must_use]
     pub fn from_env(env: &Env) -> Self {
         let pick = |name: &str, fallback: &str| env.pick(name).unwrap_or(fallback).to_owned();
-        let mut api_base = pick("ZCLAUDE_BASE_URL", "https://api.z.ai");
-        while api_base.ends_with('/') {
-            api_base.pop();
-        }
+        let api_base = env.zai_api_base();
         Self {
             client_id: pick("ZAI_OAUTH_CLIENT_ID", "client_P8X5CMWmlaRO9gyO-KSqtg"),
             authorize_url: pick(

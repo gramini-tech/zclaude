@@ -414,7 +414,11 @@ impl Drive for HttpDrive {
     fn read(&self, id: &str) -> Result<String> {
         self.call(
             reqwest::Method::GET,
-            &format!("{}/files/{}?alt=media", self.drive, encode(id)),
+            &format!(
+                "{}/files/{}?alt=media",
+                self.drive,
+                crate::model::js::encode_uri_component(id)
+            ),
             None,
             None,
         )?
@@ -448,7 +452,11 @@ impl Drive for HttpDrive {
     fn update(&self, id: &str, text: &str) -> Result<()> {
         self.call(
             reqwest::Method::PATCH,
-            &format!("{}/files/{}?uploadType=media", self.upload, encode(id)),
+            &format!(
+                "{}/files/{}?uploadType=media",
+                self.upload,
+                crate::model::js::encode_uri_component(id)
+            ),
             Some("application/json; charset=utf-8"),
             Some(text),
         )
@@ -458,7 +466,11 @@ impl Drive for HttpDrive {
     fn remove(&self, id: &str) -> Result<()> {
         self.call(
             reqwest::Method::DELETE,
-            &format!("{}/files/{}", self.drive, encode(id)),
+            &format!(
+                "{}/files/{}",
+                self.drive,
+                crate::model::js::encode_uri_component(id)
+            ),
             None,
             None,
         )
@@ -516,13 +528,6 @@ impl Drive for HttpDrive {
                 .clone_into(&mut next);
         }
     }
-}
-
-/// `encodeURIComponent` for a Drive file id.
-fn encode(id: &str) -> String {
-    url::form_urlencoded::byte_serialize(id.as_bytes())
-        .collect::<String>()
-        .replace('+', "%20")
 }
 
 /// What a finished sign-in holds.

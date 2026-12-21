@@ -340,22 +340,4 @@ impl Manager<'_> {
             }
         }
     }
-
-    /// After an install or update: rewrite a schedule that is in place but runs another command.
-    pub fn refresh_renewal(&self) -> (crate::service::manager::Refresh, Option<String>) {
-        use crate::service::manager::Refresh;
-        let status = self.renewal_status();
-        if !status.installed {
-            return (Refresh::Absent, None);
-        }
-        if status.current {
-            return (Refresh::Current, None);
-        }
-        let result = self.install_renewal();
-        if result.installed {
-            (Refresh::Rewritten, None)
-        } else {
-            (Refresh::Failed, result.detail)
-        }
-    }
 }

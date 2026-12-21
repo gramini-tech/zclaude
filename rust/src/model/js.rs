@@ -1,7 +1,23 @@
 //! The few JavaScript behaviours zclaude's files depend on, so a value read or
 //! written here is the value Node reads or writes.
 
+use std::fmt::Write as _;
+
 use serde_json::{Number, Value};
+
+/// `encodeURIComponent`: everything but `A-Z a-z 0-9 - _ . ~` as percent-encoded UTF-8.
+#[must_use]
+pub fn encode_uri_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
 
 /// `Number(value)` for what a JSON file can hold: `null`, `""` and `false` are
 /// 0, `true` is 1, a string is parsed after trimming (decimal, exponent, and
@@ -102,5 +118,11 @@ mod tests {
         assert_eq!(array_index("2"), Some(2));
         assert_eq!(array_index("02"), None);
         assert_eq!(array_index("x"), None);
+    }
+    #[test]
+    fn a_component_is_encoded_as_javascript_encodes_it() {
+        assert_eq!(encode_uri_component("/a b/ü&x"), "%2Fa%20b%2F%C3%BC%26x");
+        assert_eq!(encode_uri_component("a-b_c.d~e"), "a-b_c.d~e");
+        assert_eq!(encode_uri_component("*.mjs"), "%2A.mjs");
     }
 }

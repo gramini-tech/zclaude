@@ -17,7 +17,13 @@ use serde_json::{Value, json};
 const IDLE_AFTER_MS: f64 = 5.0 * 60.0 * 1000.0;
 /// The scan of every project directory is capped.
 const MAX_PROJECTS: usize = 40;
-const NOT_A_SESSION: [&str; 4] = ["--chrome-native-host", "mcp serve", "--version", "auth "];
+/// The subcommands that make a claude invocation something other than a session (`claude mcp
+/// serve`, `claude auth status`): the first argument, since `ps` cannot tell a prompt's words
+/// from arguments, and a prompt only comes after `-p`.
+const NOT_A_SESSION_COMMANDS: [&str; 2] = ["mcp", "auth"];
+/// The flags that do the same (a helper that never ends, a one-line answer), looked for in what
+/// comes before `-p`, never in the prompt after it.
+const NOT_A_SESSION_FLAGS: [&str; 3] = ["--chrome-native-host", "--version", "-v"];
 
 /// One running session, as `zclaude sessions --json` lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -168,28 +174,64 @@ fn ps(args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-/// Whether `command` runs the claude CLI: `claude` or `claude.js` as a path
-/// component or first word, not the desktop app or a helper that never ends.
-fn is_claude_cli(command: &str) -> bool {
-    if command.contains("Claude.app") || NOT_A_SESSION.iter().any(|m| command.contains(m)) {
-        return false;
-    }
-    // zclaude itself (the launcher, or the editor wrapper `zclaude exec --wrapper -- .../claude`)
-    // names claude in its arguments; the session is the claude it started, recorded on its own.
-    let program = command.split_whitespace().next().unwrap_or_default();
-    let name = program.rsplit('/').next().unwrap_or(program);
-    if matches!(name, "zclaude" | "zclaude.exe") || command.contains("/zclaude.js") {
-        return false;
-    }
-    command.match_indices("claude").any(|(at, _)| {
-        let before_ok = at == 0 || command.get(..at).is_some_and(|b| b.ends_with('/'));
-        let rest = command.get(at + "claude".len()..).unwrap_or_default();
-        let rest = rest.strip_prefix(".js").unwrap_or(rest);
-        before_ok && rest.chars().next().is_none_or(char::is_whitespace)
-    })
+/// The words of a command line as `ps` prints it (it shows a script's arguments
+/// unquoted, so this is a best effort, which is all a census needs).
+fn words(command: &str) -> Vec<&str> {
+    command.split_whitespace().collect()
 }
 
-/// Every claude CLI process of this user: `(pid, command)`.
+/// Whether a command line runs the claude CLI as a session: its program is `claude`
+/// (the native binary) or `claude.js` under `node` (the npm install), and it is not one of
+/// [`NOT_A_SESSION_COMMANDS`] or [`NOT_A_SESSION_FLAGS`]. The desktop app is not the CLI.
+fn is_claude_cli(command: &str) -> bool {
+    let words = words(command);
+    let Some((program, mut args)) = words.split_first() else {
+        return false;
+    };
+    let name = program.rsplit('/').next().unwrap_or(program);
+    let cli = match name {
+        "claude" => true,
+        // `node /x/claude.js -p hi`: the script is the program; what follows is its arguments.
+        "node" => match args.split_first() {
+            Some((script, rest)) if script.rsplit('/').next() == Some("claude.js") => {
+                args = rest;
+                true
+            }
+            _ => false,
+        },
+        // zclaude itself (the launcher, or the editor wrapper `zclaude exec --wrapper -- .../claude`)
+        // names claude in its arguments; the session is the claude it started, recorded on its own.
+        _ => false,
+    };
+    let subcommand = args
+        .first()
+        .is_some_and(|first| NOT_A_SESSION_COMMANDS.contains(first));
+    let flagged = args
+        .iter()
+        .take_while(|a| !matches!(**a, "-p" | "--print"))
+        .any(|a| NOT_A_SESSION_FLAGS.contains(a));
+    cli && !subcommand && !flagged
+}
+
+/// What `ps` prints of this user's processes only, `columns` being its `-o` list: another
+/// user's claude is never counted as an "outside" session on this account. (`-ax` would list
+/// everyone's: `-U` is added to what `-a` and `-x` select, not taken from it.)
+fn own_processes(columns: &str) -> String {
+    ps(&["-U", &uid(), "-o", columns])
+}
+
+/// The account's own id.
+#[cfg(unix)]
+fn uid() -> String {
+    nix::unistd::Uid::current().as_raw().to_string()
+}
+
+#[cfg(not(unix))]
+fn uid() -> String {
+    String::new()
+}
+
+/// Every claude CLI process in a `ps -o pid=,command=` listing.
 fn claude_processes(listing: &str) -> Vec<u32> {
     listing
         .lines()
@@ -292,7 +334,7 @@ pub fn all_sessions(home: &Home, cwd: &Path, now: f64) -> Vec<Live> {
             _ => None,
         })
         .collect();
-    let others = untracked_sessions(&ours, &profiles, &ps(&["-axo", "pid=,command="]));
+    let others = untracked_sessions(&ours, &profiles, &own_processes("pid=,command="));
     ours.into_iter().chain(others).collect()
 }
 
@@ -502,9 +544,8 @@ mod tests {
 
     #[test]
     fn the_process_listing_yields_pids_only_for_sessions() {
-        let listing =
-            "  101 /bin/zsh -l\n  202 /Users/u/.local/bin/claude -c\n  303 claude auth status\n";
-        assert_eq!(claude_processes(listing), vec![202]);
+        let listing = "  101 /bin/zsh -l\n  202 /Users/u/.local/bin/claude -c\n  303 claude auth status\n  304 /bin/tail -f /var/log/claude\n  305 less /home/u/work/claude\n  306 claude -p add a mcp serve command\n";
+        assert_eq!(claude_processes(listing), vec![202, 306]);
     }
 
     #[test]
@@ -557,6 +598,43 @@ mod tests {
                 ["work", {"working": 1, "idle": 0, "unknown": 1, "total": 2, "newest": 90}],
                 ["home", {"working": 0, "idle": 1, "unknown": 0, "total": 1, "newest": 5}],
             ])
+        );
+    }
+
+    #[test]
+    fn only_a_real_session_is_counted_whatever_the_prompt_says() {
+        let cases = [
+            (
+                "/Users/u/.local/bin/claude -p explain the auth flow in this repo",
+                true,
+            ),
+            ("claude --model opus -p fix the oauth login", true),
+            ("claude -p add a mcp serve command to the cli", true),
+            ("tail -f /var/log/claude", false),
+            ("less /home/u/work/claude", false),
+            ("/Users/u/.local/bin/claude", true),
+        ];
+        for (cmd, want) in cases {
+            assert_eq!(is_claude_cli(cmd), want, "{cmd}");
+        }
+        let listing = cases
+            .iter()
+            .map(|(cmd, _)| format!("  1 {cmd}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(claude_processes(&listing), vec![1, 1, 1, 1]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_census_lists_only_this_users_processes() {
+        let owners = own_processes("ruid=");
+        let mine = uid();
+        let seen: Vec<&str> = owners.split_whitespace().collect();
+        assert!(!seen.is_empty(), "this test process is listed");
+        assert!(
+            seen.iter().all(|u| *u == mine),
+            "{seen:?} are not all {mine}"
         );
     }
 }

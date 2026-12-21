@@ -8,7 +8,9 @@ use crate::model::kill_switch;
 use crate::model::paths::canonical_config_dir;
 use serde_json::{Value, json};
 
-use super::{connect, encode, home, text};
+use crate::model::api::query_value;
+
+use super::{connect, home, text};
 use crate::model::view::{self, Row};
 
 /// How a name is said in a sentence.
@@ -68,8 +70,14 @@ pub fn use_command(parsed: &Parsed, env: &Env) -> Outcome {
     cli::info(
         "  Running sessions keep the account they started on. To carry one over, leave it and run `claude -c`.",
     );
+    if kill_switch::is_off(&home(env)?) {
+        cli::warn(
+            "  zclaude is off: plain `claude` starts on your default login until `zclaude on`.",
+        );
+        return Ok(exit::OK);
+    }
     if client
-        .get(&format!("profiles/{}", encode(account)))
+        .get(&format!("profiles/{}", query_value(account)))
         .ok()
         .and_then(|p| p.pointer("/share/history").cloned())
         == Some(Value::Bool(false))
@@ -189,7 +197,7 @@ pub fn pin_command(parsed: &Parsed, env: &Env) -> Outcome {
         if parsed.arg(0).is_some() {
             return Err(CliError::usage("`zclaude pin --clear` takes no account."));
         }
-        let done = client.delete(&format!("pin?dir={}", encode(&dir)))?;
+        let done = client.delete(&format!("pin?dir={}", query_value(&dir)))?;
         if json {
             cli::print_json(&done);
         } else {

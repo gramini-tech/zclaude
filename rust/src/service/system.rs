@@ -1,7 +1,7 @@
 //! The machine's service manager for one zclaude home: the pieces a
 //! [`Manager`] borrows, built from the home and the environment, and the
-//! operations the other areas call (install a service, refresh all of them
-//! after an update, make sure the daemon answers).
+//! operations the other areas call (install a service, remove them all,
+//! make sure the daemon answers).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use crate::model::api::Client;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::router_state::{RouterState, pid_alive};
 
 use crate::service::defs::{self, Def};
-use crate::service::manager::{Installed, Manager, Platform, Refresh, Run, SystemRun};
+use crate::service::manager::{Installed, Manager, Platform, Run, SystemRun};
 use crate::service::names::Place;
 
 /// Owns what a [`Manager`] borrows.
@@ -136,35 +137,64 @@ pub fn restart_daemon(home: &Home, env: &Env) -> Restart {
     }
 }
 
-/// After an install or update (`self services`): rewrite every service and the
-/// renewal schedule that is on the machine but no longer what this
-/// installation would write. Nothing not already installed is installed.
-#[must_use]
-pub fn refresh_services(home: &Home, env: &Env) -> Vec<(&'static str, Refresh, Option<String>)> {
-    let parts = Parts::new(home, env);
-    let manager = parts.manager(&SystemRun);
-    let mut out: Vec<_> = defs::SERVICES
-        .iter()
-        .map(|def| {
-            let (state, detail) = manager.refresh(def);
-            (def.name, state, detail)
-        })
-        .collect();
-    let (state, detail) = manager.refresh_renewal();
-    out.push(("renewal", state, detail));
-    out
+/// What taking every service off a machine did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Removal {
+    /// The services and the schedule that were on the machine and are gone.
+    pub removed: Vec<String>,
+    /// What is still there afterwards (a file that could not be deleted).
+    pub remaining: Vec<String>,
 }
 
-/// Take every service and the renewal schedule off the machine (`self uninstall`); what was removed.
+/// Take every service and the renewal schedule off the machine (`self uninstall`), through
+/// `run`. A machine with none gets an empty answer.
 #[must_use]
-pub fn remove_all(home: &Home, env: &Env) -> Vec<String> {
+pub fn remove_all(home: &Home, env: &Env, run: &dyn Run) -> Removal {
     let parts = Parts::new(home, env);
-    let manager = parts.manager(&SystemRun);
-    let mut removed: Vec<String> = defs::SERVICES
-        .iter()
-        .filter(|def| manager.uninstall(def))
-        .map(|def| def.name.to_owned())
-        .collect();
-    removed.extend(manager.remove_renewal());
-    removed
+    let manager = parts.manager(run);
+    let mut removal = Removal::default();
+    for def in defs::SERVICES {
+        if manager.uninstall(def) {
+            removal.removed.push(def.name.to_owned());
+        }
+        if manager.installed(def) {
+            removal.remaining.push(def.name.to_owned());
+        }
+    }
+    if !manager.remove_renewal().is_empty() {
+        removal.removed.push("renewal".to_owned());
+    }
+    if manager.renewal_status().installed {
+        removal.remaining.push("renewal".to_owned());
+    }
+    removal
+}
+
+/// Stop the daemon of this home when one still runs (a service's own stop has landed by now; one
+/// started by hand has not). Whether a daemon was stopped.
+#[cfg(unix)]
+#[must_use]
+pub fn stop_daemon(home: &Home) -> bool {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+    let Some(state) = RouterState::read(home) else {
+        return false;
+    };
+    let Ok(pid) = i32::try_from(state.pid) else {
+        return false;
+    };
+    if kill(Pid::from_raw(pid), Signal::SIGTERM).is_err() {
+        return false;
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && pid_alive(state.pid) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
+#[cfg(not(unix))]
+#[must_use]
+pub fn stop_daemon(_home: &Home) -> bool {
+    false
 }

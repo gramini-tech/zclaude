@@ -3,6 +3,7 @@
 use crate::model::api::{ApiError, Call, Ctx, Reply};
 use serde_json::json;
 
+use crate::admin::editor::Editors as _;
 use crate::admin::update::Outcome;
 use crate::admin::{doctor, editor, ops};
 
@@ -23,20 +24,34 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
         )),
         ("POST", "self/update") => update(ctx, call),
         ("GET", "self/doctor") => doctor_report(ctx),
-        ("GET", "setup/editor") => Ok(editor::status(ctx.env, std::env::consts::OS)),
-        ("POST", "setup/editor") => {
-            editor::install_all(ctx.home, ctx.env, std::env::consts::OS).map_err(ApiError::from)
-        }
-        ("DELETE", "setup/editor") => Ok(editor::uninstall_all(ctx.env, std::env::consts::OS)),
+        ("GET", "setup/editor") => Ok(editors(ctx).status()),
+        ("POST", "setup/editor") => editors(ctx).install_all(ctx.home).map_err(ApiError::from),
+        ("DELETE", "setup/editor") => Ok(editors(ctx).uninstall_all()),
         (method, path) => Err(ApiError::invalid(format!(
             "{method} is not allowed on {path}"
         ))),
     })
 }
 
+fn editors<'a>(ctx: &Ctx<'a>) -> editor::Installed<'a> {
+    editor::Installed { env: ctx.env }
+}
+
 fn doctor_report(ctx: &Ctx<'_>) -> Reply {
     let exe = ops::current_exe()?;
-    Ok(doctor::run(ctx.home, ctx.env, &exe, ops::VERSION))
+    // The daemon cannot ask itself which version it is, so it answers without that probe.
+    let probe = doctor::Probe {
+        run: &crate::service::manager::SystemRun,
+        editors: &editors(ctx),
+        daemon: None,
+    };
+    Ok(doctor::run_with(
+        ctx.home,
+        ctx.env,
+        &exe,
+        ops::VERSION,
+        &probe,
+    ))
 }
 
 /// Replace the binary now and restart the daemon a moment after this reply is sent.

@@ -11,15 +11,15 @@ mod busy;
 mod defs;
 mod keychain;
 mod lineage;
-mod manager;
+pub(crate) mod manager;
 pub mod models;
-mod names;
+pub(crate) mod names;
 mod renew;
 mod router_cmd;
 mod router_log;
 mod routing;
 mod schedule;
-mod setup;
+pub(crate) mod setup;
 mod setup_cmd;
 pub mod system;
 mod text;
@@ -29,9 +29,9 @@ use crate::model::env::Env;
 
 pub use api::api;
 pub use defs::{Def, KEYS, ROUTER, SERVICES, SYNC};
-pub use manager::{Installed, Refresh};
+pub use manager::Installed;
 pub use renew::renew_now;
-pub use system::{ensure_daemon, install, refresh_services, remove_all};
+pub use system::{ensure_daemon, install, remove_all};
 
 /// The `zclaude` commands this area owns: `router ...` and `setup services|renewal`.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {

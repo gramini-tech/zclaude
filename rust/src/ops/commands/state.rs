@@ -2,10 +2,11 @@
 
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
-use crate::model::settings::PERMISSION_MODES;
+use crate::model::kill_switch;
+use crate::model::settings::{self, PERMISSION_MODES};
 use serde_json::{Value, json};
 
-use super::{connect, text};
+use super::{connect, home, text};
 
 fn bool_at(value: &Value, field: &str) -> bool {
     value.get(field) == Some(&Value::Bool(true))
@@ -21,14 +22,21 @@ pub fn mode(parsed: &Parsed, env: &Env) -> Outcome {
     if parsed.args.len() > 1 {
         return Err(CliError::usage("`zclaude mode` takes one mode.").with_hint(modes_hint()));
     }
-    let client = connect(env)?;
-    let current = client.get("mode")?;
     let wanted = parsed.arg(0);
     if let Some(wanted) = wanted
         && wanted != "next"
         && !PERMISSION_MODES.contains(&wanted)
     {
         return Err(CliError::usage(format!("\"{wanted}\" is not a mode.")).with_hint(modes_hint()));
+    }
+    let client = connect(env)?;
+    let current = client.get("mode")?;
+    // Bypass is the one mode that switches every check off for every new session. As
+    // `router on` does for routing, it takes a yes: asked for on a terminal, `--yes` elsewhere.
+    if let Some(wanted) = wanted
+        && enters_bypass(text(&current, "mode"), wanted)
+    {
+        accept_bypass(parsed, cli::interactive())?;
     }
     let now = match wanted {
         Some(wanted) => client.put("mode", &json!({ "mode": wanted }))?,
@@ -62,6 +70,44 @@ pub fn mode(parsed: &Parsed, env: &Env) -> Outcome {
     Ok(exit::OK)
 }
 
+/// Whether setting `wanted` (a mode, or `next`) from `current` switches bypass on.
+fn enters_bypass(current: &str, wanted: &str) -> bool {
+    let target = if wanted == "next" {
+        settings::next_permission_mode(current)
+    } else {
+        wanted
+    };
+    target == "bypass" && current != "bypass"
+}
+
+/// Say what bypass means and take a yes before switching it on: asked on a terminal, `--yes` elsewhere.
+fn accept_bypass(parsed: &Parsed, interactive: bool) -> Result<(), CliError> {
+    cli::warn("Bypass permissions: new sessions run every action without asking, on every model.");
+    if parsed.flag("yes") {
+        return Ok(());
+    }
+    if !interactive {
+        return Err(CliError::usage("The permission mode was not changed.")
+            .with_hint("Pass --yes to switch bypass on having read the above."));
+    }
+    let answer = crate::ui::wizard::choose(
+        "Switch bypass permissions on for every new session?",
+        &[
+            ("No, keep asking", "no"),
+            ("Yes, nothing asks and nothing is checked", "yes"),
+        ],
+        "no",
+    )?;
+    if answer == "yes" {
+        Ok(())
+    } else {
+        Err(CliError::new(
+            cli::exit::INTERRUPTED,
+            "The permission mode was left as it was.",
+        ))
+    }
+}
+
 /// `zclaude off`: every claude on the machine back on Claude Code's own default login.
 pub fn off(parsed: &Parsed, env: &Env) -> Outcome {
     let done = connect(env)?.post("off?detail=1", &Value::Null)?;
@@ -73,10 +119,15 @@ pub fn off(parsed: &Parsed, env: &Env) -> Outcome {
         cli::print_json(&shown);
         return Ok(exit::OK);
     }
-    cli::success(
-        "zclaude is off. Every new claude, in a terminal or an editor, starts on your default login.",
-    );
-    if bool_at(&done, "routing") {
+    let already = kill_switch::is_off(&home(env)?);
+    if already {
+        cli::info("zclaude is already off; every claude starts on your default login.");
+    } else {
+        cli::success(
+            "zclaude is off. Every new claude, in a terminal or an editor, starts on your default login.",
+        );
+    }
+    if !already && bool_at(&done, "routing") {
         cli::info("  Routing is off; the router finishes the sessions still on it and then stops.");
     }
     for path in done
@@ -88,8 +139,10 @@ pub fn off(parsed: &Parsed, env: &Env) -> Outcome {
     {
         cli::info(&format!("  Took the PATH line out of {path}."));
     }
-    cli::info("  Open editor sessions move to the default login at their next turn boundary.");
-    cli::info("  `zclaude on` puts back what this turned off.");
+    if !already {
+        cli::info("  Open editor sessions move to the default login at their next turn boundary.");
+        cli::info("  `zclaude on` puts back what this turned off.");
+    }
     Ok(exit::OK)
 }
 
@@ -119,4 +172,50 @@ pub fn on(parsed: &Parsed, env: &Env) -> Outcome {
         cli::info("  Open a new terminal to pick up the PATH line.");
     }
     Ok(exit::OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::cli::parse;
+
+    #[test]
+    fn a_mistyped_mode_is_refused_before_the_daemon_is_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs([
+            ("HOME", dir.path().to_str().unwrap()),
+            ("ZCLAUDE_HOME", dir.path().join("z").to_str().unwrap()),
+        ]);
+        let parsed = parse(&["mode".to_owned(), "yolo".to_owned()]).unwrap();
+        let error = mode(&parsed, &env).unwrap_err();
+        assert!(error.message.contains("is not a mode"), "{error:?}");
+    }
+
+    #[test]
+    fn only_a_move_into_bypass_needs_a_yes() {
+        for (current, wanted, asks) in [
+            ("claude", "bypass", true),
+            ("edits", "next", true),
+            ("bypass", "bypass", false),
+            ("bypass", "next", false),
+            ("claude", "auto", false),
+            ("auto", "next", false),
+            ("edits", "claude", false),
+        ] {
+            assert_eq!(
+                enters_bypass(current, wanted),
+                asks,
+                "{current} -> {wanted}"
+            );
+        }
+    }
+
+    #[test]
+    fn bypass_without_a_terminal_needs_yes_and_with_it_goes_ahead() {
+        let plain = parse(&["mode".to_owned(), "bypass".to_owned()]).unwrap();
+        let error = accept_bypass(&plain, false).unwrap_err();
+        assert!(error.hint.unwrap().contains("--yes"));
+        let yes = parse(&["mode".to_owned(), "bypass".to_owned(), "--yes".to_owned()]).unwrap();
+        assert!(accept_bypass(&yes, false).is_ok());
+    }
 }

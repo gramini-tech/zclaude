@@ -334,6 +334,43 @@ pub fn with_wrapper(text: &str, wrapper: Option<&str>) -> (String, Outcome) {
     }
 }
 
+/// One installed editor's wrapper setting, as its user settings file holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrapperSetting {
+    pub label: &'static str,
+    pub path: PathBuf,
+    /// The setting's value: `None` when the file does not set it.
+    pub value: Option<String>,
+    /// Whether the value is zclaude's wrapper (a path ending in `claude-vscode-wrapper`).
+    pub ours: bool,
+}
+
+/// What every installed editor's settings say about the wrapper, without changing a byte.
+#[must_use]
+pub fn wrapper_settings(vars: &Vars) -> Vec<WrapperSetting> {
+    EDITORS
+        .iter()
+        .filter_map(|(label, data_dir)| {
+            let path = settings_path(vars, data_dir);
+            if !path.parent().is_some_and(Path::exists) {
+                return None;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let value = scan(&text).and_then(|scan| {
+                let prop = scan.props.iter().find(|p| p.key == WRAPPER_SETTING)?;
+                serde_json::from_str::<String>(text.get(prop.value_start..prop.value_end)?).ok()
+            });
+            let ours = value.as_deref().is_some_and(is_our_wrapper);
+            Some(WrapperSetting {
+                label,
+                path,
+                value,
+                ours,
+            })
+        })
+        .collect()
+}
+
 /// Point every installed editor at the wrapper, or take it away with `None`. An
 /// editor is installed when its user settings directory exists; a settings file
 /// that does not yet exist there is created.

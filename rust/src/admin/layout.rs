@@ -49,7 +49,9 @@ pub fn managed_binary(home: &Home) -> PathBuf {
     bin_dir(home).join(binary_name())
 }
 
-fn resolved(path: &Path) -> PathBuf {
+/// `path` with its links followed, or as given when it does not exist.
+#[must_use]
+pub fn resolved(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 

@@ -193,6 +193,15 @@ pub fn last_profile(home: &Home) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether `state.json` holds `key` as `true` (`shimsDeclined`, for one).
+#[must_use]
+pub fn state_flag(home: &Home, key: &str) -> bool {
+    let Read::Json(state) = store::read_json(&home.root().join("state.json")) else {
+        return false;
+    };
+    state.get(key) == Some(&Value::Bool(true))
+}
+
 /// Merge one key into `state.json`, keeping the others (Node's `writeState`).
 pub fn write_state(home: &Home, key: &str, value: Value) -> std::io::Result<()> {
     let path = home.root().join("state.json");

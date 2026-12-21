@@ -13,8 +13,6 @@ pub struct Def {
     /// What the zclaude binary is run with.
     pub args: &'static [&'static str],
     pub log_name: &'static str,
-    /// `refresh` restarts a running one whose file is current: nothing in flight to cut.
-    pub restart_on_update: bool,
 }
 
 /// The daemon: routes, serves the console and the API. A clean exit (never, in Rust, while zclaude is on) stays down.
@@ -25,7 +23,6 @@ pub const ROUTER: Def = Def {
     description: "zclaude router: one router for every Claude Code session on this machine",
     args: &["router", "serve"],
     log_name: "router.log",
-    restart_on_update: false,
 };
 
 pub const SYNC: Def = Def {
@@ -35,7 +32,6 @@ pub const SYNC: Def = Def {
     description: "zclaude sync: keeps this machine's profiles in step with your other machines",
     args: &["sync", "watch"],
     log_name: "sync.log",
-    restart_on_update: false,
 };
 
 /// Started on demand, exits when idle.
@@ -46,7 +42,6 @@ pub const KEYS: Def = Def {
     description: "zclaude keys: sync's Keychain secrets for commands in an SSH session",
     args: &["sync", "keys"],
     log_name: "keys.log",
-    restart_on_update: true,
 };
 
 /// Every service, in the order `setup services` lists them.

@@ -28,14 +28,14 @@ fn pad(text: &str, width: usize) -> String {
 
 /// One session as a line: a dot for its state, the profile, the state, how long
 /// quiet, whether it is routed, and where it runs.
-fn line(session: &Value, width: usize, now: f64) -> String {
+fn line(session: &Value, width: usize, now: f64, marks: &view::Marks) -> String {
     let field = |name: &str| session.get(name).and_then(Value::as_str);
     let state = field("state").unwrap_or_default();
     let grey = |text: &str| style(text, Style::Grey);
     let dot = match state {
-        "working" => style("●", Style::Green),
-        "idle" => grey("○"),
-        _ => grey("·"),
+        "working" => style(&marks.dots.0.to_string(), Style::Green),
+        "idle" => grey(&marks.dots.1.to_string()),
+        _ => grey(&marks.dots.2.to_string()),
     };
     let last = if session.get("tracked") == Some(&Value::Bool(true)) {
         let active = session
@@ -105,10 +105,11 @@ pub fn sessions(parsed: &Parsed, env: &Env) -> Outcome {
         .unwrap_or(0)
         .max(7);
     let now = crate::model::time::now_js();
+    let marks = view::Marks::for_stdout();
     cli::out(
         &list
             .iter()
-            .map(|s| line(s, width, now))
+            .map(|s| line(s, width, now, &marks))
             .collect::<Vec<_>>()
             .join("\n"),
     );
@@ -148,7 +149,7 @@ mod tests {
         let session = json!({"profile": "work", "state": "idle", "tracked": true, "lastActiveAt": 0, "startedAt": 1_000,
             "routed": true, "cwd": "/w/x", "pid": 7});
         assert_eq!(
-            line(&session, 7, 1_000.0 + 3.0 * 3_600_000.0),
+            line(&session, 7, 1_000.0 + 3.0 * 3_600_000.0, &view::UNICODE),
             "○ work     idle     3h ago    routed  /w/x"
         );
     }
@@ -157,7 +158,7 @@ mod tests {
     fn an_outside_session_names_its_pid_and_says_nothing_of_activity() {
         let session = json!({"profile": null, "state": "unknown", "tracked": false, "pid": 4242, "cwd": null});
         assert_eq!(
-            line(&session, 7, 0.0),
+            line(&session, 7, 0.0, &view::UNICODE),
             "· unknown  outside                    pid 4242"
         );
     }

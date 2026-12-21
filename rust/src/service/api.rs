@@ -156,11 +156,7 @@ pub fn catalogue(home: &Home, env: &crate::model::env::Env, force: bool) -> Valu
         cwd: cwd.clone(),
     };
     let zai = crate::router::machine::Machine::new(home.clone(), env.clone(), cwd);
-    let base = env
-        .pick("ZCLAUDE_BASE_URL")
-        .unwrap_or("https://api.z.ai")
-        .trim_end_matches('/')
-        .to_owned();
+    let base = env.zai_api_base();
     let zai_key = crate::router::attempt::Logins::zai_key(&zai, None).ok();
     let lister = Lister {
         home,

@@ -168,7 +168,8 @@ daemon's service). A private repository needs `gh` signed in, or `GH_TOKEN`.
 ```sh
 zclaude self update [--force]            # the latest release's binary for this platform
 zclaude self uninstall [--keep-config]   # remove zclaude, its profiles and their logins; or keep ~/.zclaude
-zclaude self services                    # rewrite every service and schedule for the binary installed now
+zclaude setup services all               # rewrite every service for the binary installed now
+zclaude setup renewal                    # rewrite the renewal schedule the same way
 ```
 
 `zclaude self update` looks up the latest release on GitHub, downloads this platform's binary,
@@ -178,10 +179,13 @@ onto the new version, which cuts any reply it is streaming at that moment, so up
 is streaming. A daemon started by hand (`zclaude router serve`) keeps the old version until you
 restart it. A source checkout is told to `git pull` and `cargo build --release` instead. A private
 repository needs `gh` signed in or `GH_TOKEN`, and `ZCLAUDE_RELEASES_URL` points at a mirror.
-`zclaude self services` rewrites the router, sync and keys services and the renewal schedule where
-they no longer match this installation. `zclaude self uninstall` goes through the running daemon,
-which is the only thing that can sign every profile out and stop its own service; without a daemon
-it refuses, and `--force` removes files only.
+`zclaude setup services all` and `zclaude setup renewal` rewrite the router, sync and keys services
+and the renewal schedule where they no longer match this installation. `zclaude self uninstall` signs
+every profile out through the running daemon (without one it refuses; `--force` leaves the profiles
+signed in), then removes the shims, the editors' wrapper setting, the services, the renewal schedule,
+the editor item, the PATH line and the binary itself, in that order, so nothing is left that names
+a binary that is gone. It asks first (`--yes` skips the question and is needed without a terminal),
+and it deletes `~/.zclaude` only when `ZCLAUDE_HOME` is a folder zclaude made.
 
 `zclaude self info` and `zclaude self doctor` say when a newer release exists, from a lookup on
 GitHub remembered for a day (`ZCLAUDE_NO_UPDATE_CHECK=1` skips the lookup).
@@ -845,8 +849,8 @@ lives as a LaunchAgent at `~/Library/LaunchAgents/com.zclaude.renew.plist` on ma
 timer under `~/.config/systemd/user/` on Linux, and a marked `crontab` line where systemd is not in
 charge; on Windows it prints the `schtasks` command rather than running it. The schedule names the zclaude
 binary in full, since a scheduler starts its job with a bare PATH; `zclaude setup` warns when the
-schedule runs some other command or has not run for twelve hours, and `zclaude self services` rewrites
-it, along with the router, sync and keys services, where they no longer match this installation.
+schedule runs some other command or has not run for twelve hours, and `zclaude setup renewal` rewrites
+it. `zclaude self doctor` checks the same, with the services, the shims and the editors' wrapper setting.
 
 ### One refresher per login
 
