@@ -30,7 +30,8 @@ const DELTA: &str = "event: message_delta\ndata: {\"type\":\"message_delta\",\"d
 const STOP: &str = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
 
 /// A fake Claude: lists two haiku models and one opus; judges with `record_verdicts`,
-/// flagging any `curl ... | sh`; answers 500 when the login is "Bearer broken".
+/// flagging any `curl ... | sh`; answers 500 when the login is "Bearer broken" and 429 to a
+/// check (never the model list) when it is "Bearer limited".
 async fn fake_claude() -> (String, Arc<Mutex<Vec<(String, String, Value)>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -59,6 +60,13 @@ async fn fake_claude() -> (String, Arc<Mutex<Vec<(String, String, Value)>>>) {
                             Response::builder()
                                 .status(500)
                                 .body(Full::new(Bytes::from_static(b"{}")))
+                                .unwrap()
+                        } else if auth == "Bearer limited" && path == "/v1/messages" {
+                            Response::builder()
+                                .status(429)
+                                .body(Full::new(Bytes::from_static(
+                                    br#"{"type":"error","error":{"type":"rate_limit_error","message":"Error"}}"#,
+                                )))
                                 .unwrap()
                         } else if path == "/v1/models" {
                             let listing = json!({"data":[
@@ -112,6 +120,10 @@ fn login(token: &str) -> HeaderMap {
 }
 
 async fn run(checker: Arc<Checker>, token: &str) -> String {
+    run_with(checker, &[token]).await
+}
+
+async fn run_with(checker: Arc<Checker>, tokens: &[&str]) -> String {
     let all = format!("{HELPER}{DELTA}{STOP}");
     // Awkward chunking: events arrive split mid-line.
     let chunks: Vec<Result<Bytes, std::io::Error>> = all
@@ -124,7 +136,7 @@ async fn run(checker: Arc<Checker>, token: &str) -> String {
     let out = checked_stream(
         futures_util::stream::iter(chunks),
         checker,
-        login(token),
+        tokens.iter().map(|t| login(t)).collect(),
         request,
     );
     let parts: Vec<Bytes> = out.map(|r| r.unwrap()).collect().await;
@@ -192,4 +204,26 @@ async fn marks_every_call_unavailable_when_the_check_fails_never_passing_it() {
     let uses = delta_of(&out)["delta"]["safeguard_results"][0]["status"]["tool_uses"].clone();
     assert_eq!(uses["t1"], json!({"type":"unavailable","reason":"error"}));
     assert_eq!(uses["t2"], json!({"type":"unavailable","reason":"error"}));
+}
+
+#[tokio::test]
+async fn a_rate_limited_login_hands_the_check_to_the_next_one() {
+    let (base, asked) = fake_claude().await;
+    let checker = Arc::new(Checker::new(reqwest::Client::new(), &base));
+    let out = run_with(Arc::clone(&checker), &["limited", "session-oauth"]).await;
+    let uses = delta_of(&out)["delta"]["safeguard_results"][0]["status"]["tool_uses"].clone();
+    assert_eq!(uses["t1"]["outcome"], "not_flagged");
+    assert_eq!(uses["t2"]["outcome"], "flagged");
+    let checks: Vec<String> = asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _, _)| path == "/v1/messages")
+        .map(|(_, auth, _)| auth.clone())
+        .collect();
+    assert_eq!(checks, ["Bearer limited", "Bearer session-oauth"]);
+    // With no other login the 429 stands, as an unavailable verdict.
+    let alone = run_with(checker, &["limited"]).await;
+    let uses = delta_of(&alone)["delta"]["safeguard_results"][0]["status"]["tool_uses"].clone();
+    assert_eq!(uses["t1"], json!({"type":"unavailable","reason":"error"}));
 }

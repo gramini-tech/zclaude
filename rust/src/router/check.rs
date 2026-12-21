@@ -21,17 +21,35 @@ const CHECK_CLASSES: [&str; 2] = ["haiku", "sonnet"];
 struct Failed {
     kind: Unavailable,
     detail: String,
+    /// The login was refused or rate-limited: another account's login may get an answer.
+    elsewhere: bool,
 }
 
 impl Failed {
     const fn new(kind: Unavailable, detail: String) -> Self {
-        Self { kind, detail }
+        Self {
+            kind,
+            detail,
+            elsewhere: false,
+        }
     }
 
     const fn error(detail: String) -> Self {
         Self::new(Unavailable::Error, detail)
     }
+
+    /// An error answer: worth another login when the status is about this one.
+    fn answer(kind: Unavailable, status: u16, body: &Value, what: &str) -> Self {
+        Self {
+            kind,
+            detail: format!("{what}{}", answered(status, body)),
+            elsewhere: matches!(status, 401 | 403 | 429 | 529),
+        }
+    }
 }
+
+/// Logins a check tries in turn, the session's own first: at most this many.
+pub const CHECK_LOGINS: usize = 3;
 
 /// A transport failure in words (connect, timeout, body), without the URL's query.
 fn sent_error(error: &reqwest::Error) -> String {
@@ -129,10 +147,12 @@ impl Checker {
         let status = reply.status().as_u16();
         let listing: Value = reply.json().await.unwrap_or(Value::Null);
         if !(200..300).contains(&status) {
-            return Err(Failed::error(format!(
-                "listing models: {}",
-                answered(status, &listing)
-            )));
+            return Err(Failed::answer(
+                Unavailable::Error,
+                status,
+                &listing,
+                "listing models: ",
+            ));
         }
         let found = CHECK_CLASSES
             .iter()
@@ -145,16 +165,28 @@ impl Checker {
     }
 
     /// Judge a reply's tool calls; the `safeguard_results` to give back.
-    pub async fn check(&self, login: &HeaderMap, calls: &[ToolCall], request: &Value) -> Value {
+    pub async fn check(&self, logins: &[HeaderMap], calls: &[ToolCall], request: &Value) -> Value {
         // No calls: an empty verdict set, which still counts as server review.
         if calls.iter().all(|c| c.truncated) {
             return safeguard::results(calls, Ok(&std::collections::BTreeMap::new()));
         }
-        let outcome = self.judge(login, calls, request).await;
+        // A login refused or rate-limited hands the check to the next one (a burst of helper
+        // replies can outrun one account's request rate).
+        let mut outcome = Err(Failed::error("no login to check with".to_owned()));
+        for (tried, login) in logins.iter().enumerate() {
+            outcome = self.judge(login, calls, request).await;
+            match &outcome {
+                Err(failed) if failed.elsewhere && tried + 1 < logins.len() => {
+                    tracing::debug!(detail = %failed.detail, "the command check moves to the next login");
+                }
+                _ => break,
+            }
+        }
         if let Err(failed) = &outcome {
             tracing::warn!(
                 why = failed.kind.reason(),
                 detail = %failed.detail,
+                logins = logins.len(),
                 calls = calls.len(),
                 "the command check could not judge a helper's tool calls"
             );
@@ -202,7 +234,7 @@ impl Checker {
                     answered(status, &reply),
                 ));
             }
-            _ => return Err(Failed::error(answered(status, &reply))),
+            _ => return Err(Failed::answer(Unavailable::Error, status, &reply, "")),
         }
         if reply.is_null() {
             return Err(Failed::error(format!(
@@ -250,7 +282,7 @@ fn data_of(event: &[u8]) -> Option<Value> {
 pub fn checked_stream<S, E>(
     upstream: S,
     checker: std::sync::Arc<Checker>,
-    login: HeaderMap,
+    logins: Vec<HeaderMap>,
     request: Value,
 ) -> impl Stream<Item = std::io::Result<Bytes>>
 where
@@ -286,7 +318,7 @@ where
                     Some(mut delta)
                         if delta.get("type").and_then(Value::as_str) == Some("message_delta") =>
                     {
-                        let results = checker.check(&login, &calls.calls(), &request).await;
+                        let results = checker.check(&logins, &calls.calls(), &request).await;
                         safeguard::inject(&mut delta, results);
                         released = true;
                         Bytes::from(format!("event: message_delta\ndata: {delta}\n\n"))
@@ -324,7 +356,7 @@ where
 pub async fn checked_whole(
     reply: &[u8],
     checker: &Checker,
-    login: &HeaderMap,
+    logins: &[HeaderMap],
     request: &Value,
 ) -> Option<Vec<u8>> {
     let mut message: Value = serde_json::from_slice(reply).ok()?;
@@ -332,7 +364,7 @@ pub async fn checked_whole(
         return None;
     }
     let calls = safeguard::calls_in_message(&message);
-    let results = checker.check(login, &calls, request).await;
+    let results = checker.check(logins, &calls, request).await;
     safeguard::inject(&mut message, results);
     Some(json!(message).to_string().into_bytes())
 }

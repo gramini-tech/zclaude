@@ -881,34 +881,46 @@ fn request_row(request: &Classified, target: &Resolved, subagent: Option<&(Strin
 /// Authorization is the router's token (zclaude injects it), which Anthropic refuses, so
 /// the check uses the session's own account login, as the router does for the session's
 /// own turns; with no such login it keeps what the session sent.
-fn check_login(
+fn check_logins(
     router: &Router,
     session_profile: Option<&str>,
     incoming: &http::HeaderMap,
-) -> http::HeaderMap {
-    // A session started outside a profile (an editor's, say) has no login of its own: the check
-    // goes with the account the router ranks first for haiku-class work, never with the
-    // router's own token, which Anthropic refuses.
-    let ranked_first = || {
-        router
-            .routing
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .snapshot
-            .ranked
-            .get("haiku")
-            .and_then(|names| names.first().cloned())
-    };
-    let token = session_profile
-        .and_then(|profile| router.logins.token(profile).ok())
-        .or_else(|| ranked_first().and_then(|profile| router.logins.token(&profile).ok()));
-    let Some(value) = token.and_then(|t| http::HeaderValue::from_str(&format!("Bearer {t}")).ok())
-    else {
-        return incoming.clone();
-    };
-    let mut login = http::HeaderMap::new();
-    login.insert(http::header::AUTHORIZATION, value);
-    login
+) -> Vec<http::HeaderMap> {
+    // The session's own login first; then (a session started outside a profile, an editor's,
+    // or a login refused or rate-limited) the accounts ranked for haiku-class work, in order.
+    // Never the router's own token, which Anthropic refuses: the incoming headers only when
+    // no account has a login.
+    let ranked: Vec<String> = router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .snapshot
+        .ranked
+        .get("haiku")
+        .cloned()
+        .unwrap_or_default();
+    let mut names: Vec<&str> = session_profile.into_iter().collect();
+    for name in &ranked {
+        if !names.contains(&name.as_str()) {
+            names.push(name);
+        }
+    }
+    let logins: Vec<http::HeaderMap> = names
+        .into_iter()
+        .filter_map(|profile| router.logins.token(profile).ok())
+        .filter_map(|token| http::HeaderValue::from_str(&format!("Bearer {token}")).ok())
+        .take(crate::router::check::CHECK_LOGINS)
+        .map(|value| {
+            let mut login = http::HeaderMap::new();
+            login.insert(http::header::AUTHORIZATION, value);
+            login
+        })
+        .collect();
+    if logins.is_empty() {
+        vec![incoming.clone()]
+    } else {
+        logins
+    }
 }
 
 /// The one place a response is committed (Node's `commit`): headers, then the
@@ -971,7 +983,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
                 Some(asked) => crate::router::check::checked_whole(
                     &body,
                     &router.checker,
-                    &check_login(router, request.session_profile.as_deref(), login),
+                    &check_logins(router, request.session_profile.as_deref(), login),
                     asked,
                 )
                 .await
@@ -986,7 +998,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
                     Some(asked) => Box::pin(crate::router::check::checked_stream(
                         upstream.bytes_stream(),
                         Arc::clone(&router.checker),
-                        check_login(router, request.session_profile.as_deref(), login),
+                        check_logins(router, request.session_profile.as_deref(), login),
                         asked.clone(),
                     )),
                     None => Box::pin(
@@ -1154,14 +1166,15 @@ mod tests {
 
     impl Logins for OneLogin {
         fn token(&self, profile: &str) -> Result<String, String> {
-            (profile == "work")
-                .then(|| "oauth-of-work".to_owned())
+            ["work", "spare", "third", "fourth"]
+                .contains(&profile)
+                .then(|| format!("oauth-of-{profile}"))
                 .ok_or_else(|| "no login".to_owned())
         }
     }
 
     #[test]
-    fn the_command_check_goes_with_the_sessions_own_login_never_the_routers_token() {
+    fn the_command_check_goes_with_real_logins_the_sessions_first_never_the_routers_token() {
         let mut router = Router::new("zcr_router".into(), "http://127.0.0.1:9");
         router.logins = Box::new(OneLogin);
         let mut incoming = http::HeaderMap::new();
@@ -1169,30 +1182,49 @@ mod tests {
             http::header::AUTHORIZATION,
             http::HeaderValue::from_static("Bearer zcr_router"),
         );
-        let login = check_login(&router, Some("work"), &incoming);
-        assert_eq!(login[http::header::AUTHORIZATION], "Bearer oauth-of-work");
+        let auth = |logins: Vec<http::HeaderMap>| -> Vec<String> {
+            logins
+                .iter()
+                .map(|l| l[http::header::AUTHORIZATION].to_str().unwrap().to_owned())
+                .collect()
+        };
         assert_eq!(
-            check_login(&router, Some("gone"), &incoming)[http::header::AUTHORIZATION],
-            "Bearer zcr_router",
-            "no login for the profile and nothing ranked: what the session sent"
-        );
-        assert_eq!(check_login(&router, None, &incoming), incoming);
-        // An editor's session has no profile: the account ranked first for haiku-class work.
-        router
-            .routing
-            .lock()
-            .unwrap()
-            .snapshot
-            .ranked
-            .insert("haiku".into(), vec!["work".into(), "other".into()]);
-        assert_eq!(
-            check_login(&router, None, &incoming)[http::header::AUTHORIZATION],
-            "Bearer oauth-of-work"
+            auth(check_logins(&router, Some("work"), &incoming)),
+            ["Bearer oauth-of-work"]
         );
         assert_eq!(
-            check_login(&router, Some("gone"), &incoming)[http::header::AUTHORIZATION],
-            "Bearer oauth-of-work",
-            "a profile without a login falls back the same way"
+            auth(check_logins(&router, Some("gone"), &incoming)),
+            ["Bearer zcr_router"],
+            "no login anywhere: what the session sent"
+        );
+        // An editor's session has no profile: the accounts ranked for haiku-class work, in
+        // order, without repeats and without accounts that have no login.
+        router.routing.lock().unwrap().snapshot.ranked.insert(
+            "haiku".into(),
+            vec![
+                "spare".into(),
+                "gone".into(),
+                "work".into(),
+                "third".into(),
+                "fourth".into(),
+            ],
+        );
+        assert_eq!(
+            auth(check_logins(&router, None, &incoming)),
+            [
+                "Bearer oauth-of-spare",
+                "Bearer oauth-of-work",
+                "Bearer oauth-of-third"
+            ]
+        );
+        assert_eq!(
+            auth(check_logins(&router, Some("work"), &incoming)),
+            [
+                "Bearer oauth-of-work",
+                "Bearer oauth-of-spare",
+                "Bearer oauth-of-third"
+            ],
+            "the session's own login first, then the order, at most three"
         );
     }
 
