@@ -141,7 +141,7 @@
           "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhat is this profile?\u001b[22m \u001b[36mA model server of your own (vLLM)\u001b[39m\u001b[58G\n\u001b[G\u001b[?25h"
         }
       ],
-      "answer": "vllm"
+      "answer": "local"
     },
     {
       "name": "provider-number",
