@@ -7,7 +7,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use crate::model::credentials::{self, Login, SystemSecurity};
 use crate::model::env::Env;
@@ -15,7 +14,8 @@ use crate::model::keychain::SystemKeychain;
 use crate::model::lock;
 use crate::model::paths::Home;
 use crate::model::registry::{Kind, Profile, Provider, Registry};
-use crate::model::usage::UsageCache;
+use crate::model::usage::{Observed, ObservedWindow, UsageCache};
+use crate::providers::{self, Billing, Credential, ModelEntry, ProviderId, Window, driver};
 use crate::router::locks::Hold;
 use serde_json::Value;
 
@@ -117,19 +117,12 @@ impl AccountWindow {
     }
 }
 
-/// A plan's weight from its rate-limit tier, else a floor from its subscription (Node's `weightOf`).
+/// An account's weight in ranking, from what its login declares of its plan.
 fn weight_of(tier: Option<&str>, subscription: Option<&str>) -> f64 {
-    match tier {
-        Some("default_claude_pro") => 1.0,
-        Some("default_claude_max_5x") => 5.0,
-        Some("default_claude_max_20x") => 20.0,
-        Some("default_team") => 1.25,
-        Some("default_team_premium") => 6.25,
-        _ => match subscription {
-            Some("max") => 5.0,
-            Some("team" | "enterprise") => 1.25,
-            _ => 1.0,
-        },
+    let declared = serde_json::json!({ "rateLimitTier": tier, "subscriptionType": subscription });
+    match driver(ProviderId::Anthropic).billing(&declared) {
+        Billing::Subscription { weight } => weight,
+        _ => 1.0,
     }
 }
 
@@ -197,7 +190,6 @@ fn deadlines_of(
         .collect()
 }
 
-/// The plan a weight stands for, for the page (`weight_of`'s inverse).
 /// The ranking as the CLI and the pages show it: per class, the accounts best first with
 /// the moment their perishable room must start being spent; every account's windows.
 fn standing(
@@ -233,7 +225,7 @@ fn standing(
         .map(|a| {
             serde_json::json!({
                 "name": a.name,
-                "plan": plan_of(a.weight),
+                "plan": driver(ProviderId::Anthropic).plan(&Billing::Subscription { weight: a.weight }),
                 "signedOut": a.signed_out,
                 "refreshExpired": a.refresh_expired,
                 "quarantined": a.quarantined,
@@ -249,16 +241,6 @@ fn standing(
     serde_json::json!({ "classes": order, "accounts": accounts })
 }
 
-fn plan_of(weight: f64) -> &'static str {
-    match weight {
-        w if (w - 20.0).abs() < f64::EPSILON => "Max 20x",
-        w if (w - 5.0).abs() < f64::EPSILON => "Max 5x",
-        w if (w - 6.25).abs() < f64::EPSILON => "Team Premium",
-        w if (w - 1.25).abs() < f64::EPSILON => "Team",
-        _ => "Pro",
-    }
-}
-
 /// The account a config directory's `.claude.json` says it is signed in to.
 fn signed_in_as(dir: &str) -> Option<(String, String)> {
     let text = std::fs::read_to_string(Path::new(dir).join(".claude.json")).ok()?;
@@ -270,67 +252,15 @@ fn signed_in_as(dir: &str) -> Option<(String, String)> {
     ))
 }
 
-/// One Z.ai model in the catalogue.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ZaiModel {
-    pub id: String,
-    pub fast: bool,
-}
-
-/// Node's `isFastTier`.
-fn is_fast(id: &str) -> bool {
-    let id = id.to_lowercase();
-    ["flash", "haiku", "mini", "lite", "turbo", "small"]
-        .iter()
-        .any(|word| {
-            id.match_indices(word).any(|(at, _)| {
-                let before = id[..at]
-                    .chars()
-                    .last()
-                    .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
-                let after = id[at + word.len()..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
-                before && after
-            })
-        })
-}
-
-/// Node's ordering for Z.ai rows (no release dates there): version numbers in the id
-/// descending, then the shorter id, then alphabetical.
-fn order_models(models: &mut [ZaiModel]) {
-    let numbers = |id: &str| -> Vec<i64> {
-        id.split(|c: char| !c.is_ascii_digit())
-            .filter(|p| !p.is_empty())
-            .filter_map(|p| p.parse().ok())
-            .collect()
-    };
-    models.sort_by(|a, b| {
-        let (na, nb) = (numbers(&a.id), numbers(&b.id));
-        let len = na.len().max(nb.len());
-        for i in 0..len {
-            let (x, y) = (
-                na.get(i).copied().unwrap_or(-1),
-                nb.get(i).copied().unwrap_or(-1),
-            );
-            if x != y {
-                return y.cmp(&x);
-            }
-        }
-        a.id.len().cmp(&b.id.len()).then_with(|| a.id.cmp(&b.id))
-    });
-}
-
 /// Node's `resolveModel` for Z.ai: latest, latest:fast (newest fast, else newest), an exact id, else newest.
 #[must_use]
-pub fn resolve_zai(models: &[ZaiModel], selector: &str) -> Option<String> {
+pub fn resolve_zai(models: &[ModelEntry], selector: &str) -> Option<String> {
     let newest = models.first().map(|m| m.id.clone());
     match selector {
         "" | "latest" => newest,
         "latest:fast" => models
             .iter()
-            .find(|m| m.fast)
+            .find(|m| providers::catalog::is_fast(m))
             .map(|m| m.id.clone())
             .or(newest),
         exact => models
@@ -346,7 +276,7 @@ pub struct Machine {
     pub home: Home,
     pub env: Env,
     pub cwd: PathBuf,
-    zai_models: Mutex<Vec<ZaiModel>>,
+    zai_models: Mutex<Vec<ModelEntry>>,
     /// The last reading written per account key: (when, five-hour %, weekly %).
     observed: Mutex<HashMap<String, (u64, f64, f64)>>,
     /// Each Anthropic profile's access token and its expiry, refilled whole by
@@ -446,9 +376,21 @@ impl Machine {
         Registry::read(&self.home.registry(), &self.cwd).0
     }
 
-    /// Z.ai's API base (`ZCLAUDE_BASE_URL`, else Z.ai's), Node's `zaiConfig`.
-    fn zai_api_base(&self) -> String {
-        self.env.zai_api_base()
+    /// Node's `loadCredential` for Z.ai: the secure store's `zclaude` item for the profile's
+    /// directory, else its file (`accounts::store::zai_key_at`).
+    pub fn zai_key(&self, profile: Option<&str>) -> Result<String, String> {
+        let record = self
+            .zai_profile(profile)
+            .ok_or_else(|| "no Z.ai profile is registered".to_owned())?;
+        let Kind::Login { dir, .. } = &record.kind else {
+            return Err("not a Z.ai profile".into());
+        };
+        let root = Path::new(dir)
+            .parent()
+            .ok_or("a Z.ai profile without a directory")?;
+        crate::accounts::store::zai_key_at(root, &self.env, &SystemKeychain)?
+            .map(|(key, _)| key)
+            .ok_or_else(|| format!("{} has no Z.ai key", record.name))
     }
 
     /// The Z.ai profile a target names, or the first one that is not locked.
@@ -698,36 +640,12 @@ impl Machine {
     }
 
     /// Fetch Z.ai's model list (at most every refresh; the router calls it every 6 h).
-    pub async fn refresh_zai_models(&self, client: &reqwest::Client) {
+    pub fn refresh_zai_models(&self) {
         let Ok(key) = self.zai_key(None) else { return };
-        let url = format!("{}/api/coding/paas/v4/models", self.zai_api_base());
-        let Ok(reply) = client
-            .get(&url)
-            .bearer_auth(key)
-            .timeout(Duration::from_secs(8))
-            .send()
-            .await
-        else {
-            return;
-        };
-        let Ok(listing) = reply.json::<Value>().await else {
-            return;
-        };
-        let mut models: Vec<ZaiModel> = listing
-            .get("data")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|m| m.get("id").and_then(Value::as_str))
-            .map(|id| ZaiModel {
-                id: id.to_owned(),
-                fast: is_fast(id),
-            })
-            .collect();
-        if models.is_empty() {
-            return;
-        }
-        order_models(&mut models);
+        let url = crate::providers::zai::models_url(&self.env);
+        let listed =
+            blocking(|| driver(ProviderId::Zai).catalog(Some(&url), &Credential::Secret(key)));
+        let Ok(models) = listed else { return };
         *self
             .zai_models
             .lock()
@@ -782,24 +700,28 @@ impl Logins for Machine {
         lock::held(&self.home.credentials_lock(), lock::Policy::CREDENTIALS)
     }
 
-    /// Node's `loadCredential` for Z.ai: the secure store's `zclaude` item for the profile's
-    /// directory, else its file (`accounts::store::zai_key_at`).
-    fn zai_key(&self, profile: Option<&str>) -> Result<String, String> {
-        let record = self
-            .zai_profile(profile)
-            .ok_or_else(|| "no Z.ai profile is registered".to_owned())?;
-        let Kind::Login { dir, .. } = &record.kind else {
-            return Err("not a Z.ai profile".into());
-        };
-        let root = Path::new(dir)
-            .parent()
-            .ok_or("a Z.ai profile without a directory")?;
-        crate::accounts::store::zai_key_at(root, &self.env, &SystemKeychain)?
-            .map(|(key, _)| key)
-            .ok_or_else(|| format!("{} has no Z.ai key", record.name))
+    /// A Z.ai profile's key is read from its store; every other provider's credential is as
+    /// the trait's default has it.
+    fn credential(
+        &self,
+        provider: ProviderId,
+        profile: Option<&str>,
+    ) -> Result<Credential, String> {
+        match provider {
+            ProviderId::Zai => self.zai_key(profile).map(Credential::Secret),
+            ProviderId::Anthropic => self
+                .token(profile.unwrap_or_default())
+                .map(Credential::Secret),
+            ProviderId::Local => Ok(Credential::None),
+            other => Err(format!("no {other} login is configured on this machine")),
+        }
     }
 
-    fn zai_model(&self, selector: &str) -> Option<String> {
+    /// Z.ai's selectors (`latest`, `latest:fast`) resolve through its catalogue.
+    fn model(&self, provider: ProviderId, selector: &str) -> Result<String, String> {
+        if provider != ProviderId::Zai {
+            return Ok(selector.to_owned());
+        }
         resolve_zai(
             &self
                 .zai_models
@@ -807,16 +729,20 @@ impl Logins for Machine {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
             selector,
         )
+        .ok_or_else(|| format!("no Z.ai model answers {selector} now"))
+    }
+
+    fn endpoint(&self, provider: ProviderId) -> Option<String> {
+        (provider == ProviderId::Zai).then(|| crate::providers::zai::anthropic_base(&self.env))
     }
 
     /// Node's throttled `observeUsage`: filed under the account the slot is
     /// signed in to now (its `.claude.json`), written off the request path.
-    fn observe(&self, owner: Option<&str>, headers: &http::HeaderMap) {
+    fn observe(&self, owner: Option<&str>, provider: ProviderId, headers: &http::HeaderMap) {
         let clock = crate::model::time::now_ms();
         let now = clock.unsigned_abs();
-        let Some(reading) =
-            crate::router::retry::read_quota_headers(headers, crate::model::time::js(clock))
-        else {
+        let windows = driver(provider).observe(headers, crate::model::time::js(clock));
+        let Some(reading) = observed_of(&windows, crate::model::time::js(clock)) else {
             return;
         };
         let Some(key) = self.live_key(owner) else {
@@ -847,17 +773,32 @@ impl Logins for Machine {
             let _ = crate::model::usage::observe(&home, &key, &reading);
         });
     }
+}
 
-    fn zai_base(&self) -> String {
-        self.env.pick("ZCLAUDE_ANTHROPIC_BASE_URL").map_or_else(
-            || format!("{}/api/anthropic", self.zai_api_base()),
-            str::to_owned,
-        )
-    }
+/// The five-hour and weekly windows a reply reported, as the usage cache folds them in; `None`
+/// when it reported neither.
+fn observed_of(windows: &[Window], fetched_at_ms: f64) -> Option<Observed> {
+    let of = |name: &str| {
+        windows
+            .iter()
+            .find(|w| w.name == name)
+            .map(|w| ObservedWindow {
+                pct: w.pct,
+                resets_at: w.resets_at_ms.map(crate::model::time::iso_js),
+            })
+    };
+    let (five_hour, weekly) = (of("fiveHour"), of("weekly"));
+    (five_hour.is_some() || weekly.is_some()).then_some(Observed {
+        five_hour,
+        weekly,
+        fetched_at_ms,
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -879,7 +820,7 @@ mod tests {
         let machine = Machine::new(home.clone(), Env::default(), PathBuf::from("/"));
         let headers = |pct: &str| {
             let mut out = http::HeaderMap::new();
-            out.insert(crate::router::retry::FIVE_HOUR, pct.parse().unwrap());
+            out.insert(crate::providers::anthropic::FIVE_HOUR, pct.parse().unwrap());
             out
         };
         let pct = || {
@@ -888,19 +829,19 @@ mod tests {
                 .window("a-1/o-1", "fiveHour")
                 .map(|w| w.pct)
         };
-        machine.observe(Some("work"), &headers("0.40"));
+        machine.observe(Some("work"), ProviderId::Anthropic, &headers("0.40"));
         assert_eq!(
             pct(),
             Some(40.0),
             "filed under the account its .claude.json names"
         );
-        machine.observe(Some("work"), &headers("0.405"));
+        machine.observe(Some("work"), ProviderId::Anthropic, &headers("0.405"));
         assert_eq!(
             pct(),
             Some(40.0),
             "half a point and seconds later: not written"
         );
-        machine.observe(Some("work"), &headers("0.42"));
+        machine.observe(Some("work"), ProviderId::Anthropic, &headers("0.42"));
         assert_eq!(pct(), Some(42.0), "a point or more: written");
     }
 
@@ -934,21 +875,11 @@ mod tests {
 
     #[test]
     fn resolves_zai_selectors_without_naming_a_version() {
-        let mut models = vec![
-            ZaiModel {
-                id: "glm-5.3".into(),
-                fast: false,
-            },
-            ZaiModel {
-                id: "glm-5.4".into(),
-                fast: false,
-            },
-            ZaiModel {
-                id: "glm-5.3-flash".into(),
-                fast: true,
-            },
-        ];
-        order_models(&mut models);
+        let mut models: Vec<ModelEntry> = ["glm-5.3", "glm-5.4", "glm-5.3-flash"]
+            .into_iter()
+            .map(|id| providers::catalog::entry(id, None))
+            .collect();
+        providers::catalog::order(&mut models);
         assert_eq!(models[0].id, "glm-5.4", "newest by the numbers in the id");
         assert_eq!(resolve_zai(&models, "latest").as_deref(), Some("glm-5.4"));
         assert_eq!(
@@ -962,10 +893,10 @@ mod tests {
             "an id no longer listed: the newest"
         );
         assert!(
-            is_fast("glm-5.3-flash")
-                && is_fast("model mini")
-                && !is_fast("glm-5.4")
-                && !is_fast("flashy")
+            providers::catalog::is_fast_tier("glm-5.3-flash", "")
+                && providers::catalog::is_fast_tier("model mini", "")
+                && !providers::catalog::is_fast_tier("glm-5.4", "")
+                && !providers::catalog::is_fast_tier("flashy", "")
         );
         assert_eq!(weight_of(Some("default_claude_max_20x"), None), 20.0);
         assert_eq!(

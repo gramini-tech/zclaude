@@ -25,11 +25,11 @@ use tokio::net::TcpListener;
 
 use crate::model::roles::Role;
 use crate::model::route_table::RouteTable;
+use crate::providers::{Burst, ProviderId};
 use crate::router::attempt::{Answer, Attempts, Logins, Selector, Upstream};
 use crate::router::classify::Request as Classified;
 use crate::router::headers::{self, Answered};
 use crate::router::ledger::{self, Row, Usage};
-use crate::router::retry::Burst;
 use crate::router::select::{Ask, Penalties, Picker, Resolved, Snapshot};
 use crate::router::sse::Tap;
 
@@ -710,18 +710,22 @@ fn state_of(router: &Router) -> serde_json::Value {
 fn via_of(target: &Resolved) -> String {
     match target {
         Resolved::Session { .. } => "own login".into(),
-        Resolved::Anthropic { profile, .. } => profile.clone(),
-        Resolved::Zai { profile, .. } => profile.clone().unwrap_or_else(|| "zai".into()),
-        Resolved::Endpoint { name, .. } => name.clone(),
+        Resolved::Account {
+            provider: ProviderId::Local,
+            name,
+            ..
+        } => name.clone(),
+        Resolved::Account {
+            provider, profile, ..
+        } => profile
+            .clone()
+            .unwrap_or_else(|| provider.as_str().to_owned()),
     }
 }
 
 fn table_name(target: &Resolved) -> &str {
     match target {
-        Resolved::Session { name }
-        | Resolved::Anthropic { name, .. }
-        | Resolved::Zai { name, .. }
-        | Resolved::Endpoint { name, .. } => name,
+        Resolved::Session { name } | Resolved::Account { name, .. } => name,
     }
 }
 
@@ -1025,8 +1029,12 @@ fn request_row(request: &Classified, target: &Resolved, subagent: Option<&(Strin
         session: request.session_profile.clone(),
         account: match target {
             Resolved::Session { .. } => request.session_profile.clone(),
-            Resolved::Anthropic { profile, .. } => Some(profile.clone()),
-            _ => None,
+            Resolved::Account {
+                provider: ProviderId::Anthropic,
+                profile,
+                ..
+            } => profile.clone(),
+            Resolved::Account { .. } => None,
         },
         command_check: request.command_check,
         ..subagent_row(subagent)
@@ -1104,8 +1112,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
         started_at,
         clock,
     } = how;
-    let checked = request.auto_mode_check
-        && matches!(target, Resolved::Zai { .. } | Resolved::Endpoint { .. });
+    let checked = request.auto_mode_check && !target.is_anthropic();
     let status = upstream.status();
     // An answer binds the conversation where it was served, for its cache's lifetime (Node's bindConversation).
     if status.is_success() {

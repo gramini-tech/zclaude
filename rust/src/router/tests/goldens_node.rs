@@ -121,7 +121,7 @@ fn writes_ledger_lines_as_node_does() {
 
 #[test]
 fn decides_every_failure_as_node_does() {
-    use crate::router::retry::{self, Action, Burst, Outcome, Scope};
+    use crate::providers::{Burst, PenaltyScope, ProviderId, Reply, Verdict, driver};
     let golden: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/goldens/router/retry.json"
@@ -143,59 +143,75 @@ fn decides_every_failure_as_node_does() {
         let input = &case["input"];
         let node = &case["decision"];
         let headers = headers_of(&input["headers"]);
-        let outcome = Outcome {
-            status: u16::try_from(input["status"].as_u64().unwrap()).unwrap(),
+        let status = u16::try_from(input["status"].as_u64().unwrap()).unwrap();
+        let reply = Reply {
+            status,
             headers: &headers,
-            body: input["bodyText"].as_str().unwrap_or(""),
+            body: input["bodyText"].as_str().map(str::as_bytes),
             error: input["error"].as_str(),
-            same_target_attempts: input["sameTargetAttempts"].as_u64().unwrap_or(0),
-            burst: Burst::default(),
+            streamed: false,
             now_ms: now,
+            attempts: input["sameTargetAttempts"].as_u64().unwrap_or(0),
+            burst: Burst::default(),
+            tier: Some(crate::model::tiers::Tier::T2),
+            jitter: 0.5,
         };
-        let ours = retry::classify_failure(&outcome, || 0.5);
-        let action = match ours.action {
-            Action::Serve => "serve",
-            Action::RetrySame => "retry-same",
-            Action::NextTarget => "next-target",
-            Action::Surface => "surface",
-        };
-        let scope = ours.scope.map(|s| {
-            if s == Scope::Model {
-                "model"
-            } else {
-                "account"
-            }
-        });
         let label = format!("{input}");
+        let ours = driver(ProviderId::Anthropic).classify(&reply);
+        // A refused token (401) is Reauth since db097f8: the attempt loop reads the login afresh
+        // once, which is what Node's first-try "re-reading it once" was (attempts.rs proves the
+        // loop). Every other decision is Node's.
+        if status == 401 && reply.error.is_none() {
+            assert_eq!(ours, Verdict::Reauth, "{label}");
+            continue;
+        }
+        let (action, wait, penalty, why) = match &ours {
+            Verdict::Serve => ("serve", 0, None, None),
+            Verdict::Surface => ("surface", 0, None, None),
+            Verdict::RetrySame { after_ms } => ("retry-same", *after_ms, None, None),
+            Verdict::Reauth => unreachable!("only a 401 is refused"),
+            Verdict::Next { penalty, why } => ("next-target", 0, penalty.as_ref(), Some(why)),
+        };
         assert_eq!(action, node["action"], "{label}");
-        assert_eq!(ours.wait_ms, node["waitMs"].as_u64().unwrap(), "{label}");
+        assert_eq!(wait, node["waitMs"].as_u64().unwrap(), "{label}");
         assert_eq!(
-            ours.penalise,
+            penalty.is_some(),
             node["penalise"].as_bool().unwrap(),
             "{label}"
         );
-        assert_eq!(ours.penalty_ms, node["penaltyMs"].as_u64(), "{label}");
-        assert_eq!(scope, node["scope"].as_str(), "{label}");
-        assert_eq!(ours.why, node["why"].as_str().unwrap(), "{label}");
+        assert_eq!(
+            penalty.and_then(|p| p.for_ms),
+            node["penaltyMs"].as_u64(),
+            "{label}"
+        );
+        let scope = penalty.map(|p| match p.scope {
+            PenaltyScope::Tiers(_) => "model",
+            PenaltyScope::Account => "account",
+        });
+        // Node leaves the scope unset where no window is named; the account is what sits out.
+        assert_eq!(
+            scope.filter(|s| *s == "model"),
+            node["scope"].as_str().filter(|s| *s == "model"),
+            "{label}"
+        );
+        if let Some(why) = why {
+            assert_eq!(why, node["why"].as_str().unwrap(), "{label}");
+        }
     }
     for case in golden["observed"].as_array().unwrap() {
-        let quota = retry::read_quota_headers(&headers_of(&case["headers"]), now);
+        let windows = driver(ProviderId::Anthropic).observe(&headers_of(&case["headers"]), now);
         let Some(node) = case.get("quota") else {
-            assert!(quota.is_none());
+            assert_eq!(windows, Vec::new());
             continue;
         };
-        let quota = quota.unwrap();
-        let five = quota.five_hour.unwrap();
-        assert!((five.pct - node["fiveHour"]["pct"].as_f64().unwrap()).abs() < 1e-9);
-        assert_eq!(
-            five.resets_at.as_deref(),
-            node["fiveHour"]["resetsAt"].as_str()
-        );
-        let week = quota.weekly.unwrap();
-        assert!((week.pct - node["weekly"]["pct"].as_f64().unwrap()).abs() < 1e-9);
-        assert_eq!(
-            week.resets_at.as_deref(),
-            node["weekly"]["resetsAt"].as_str()
-        );
+        let window = |name: &str| windows.iter().find(|w| w.name == name).unwrap();
+        for (name, key) in [("fiveHour", "fiveHour"), ("weekly", "weekly")] {
+            let ours = window(name);
+            assert!((ours.pct - node[key]["pct"].as_f64().unwrap()).abs() < 1e-9);
+            assert_eq!(
+                ours.resets_at_ms.map(crate::model::time::iso_js).as_deref(),
+                node[key]["resetsAt"].as_str()
+            );
+        }
     }
 }

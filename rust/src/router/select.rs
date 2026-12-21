@@ -10,52 +10,68 @@ use std::collections::HashMap;
 use crate::model::registry::CLASS_ORDER;
 use crate::model::roles::{Mode, Role, Settings};
 use crate::model::route_table::{AnthropicMode, RouteTable, Target};
+use crate::providers::ProviderId;
 
 /// Where a request can go, resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolved {
     /// The session's own login, as the client sent it.
     Session { name: String },
-    /// A profile's login, read by zclaude.
-    Anthropic {
+    /// An account of a provider: an Anthropic profile (read by zclaude), a Z.ai profile with a
+    /// model selector (`latest`, `latest:fast`), or a local server.
+    Account {
+        /// The table entry's name, or the server's.
         name: String,
-        profile: String,
-        model: Option<String>,
-    },
-    /// A Z.ai profile with a model selector (`latest`, `latest:fast`).
-    Zai {
-        name: String,
+        provider: ProviderId,
+        /// The profile whose login is spent: always set for Anthropic, none for a Z.ai target
+        /// that takes the first profile that is not locked, none for a local server.
         profile: Option<String>,
-        model: String,
-    },
-    /// A local server.
-    Endpoint {
-        name: String,
-        url: String,
-        model: String,
-        context_window: Option<u64>,
-        tools: bool,
+        /// A pinned model, a selector, or a server's model (none: the request's own).
+        model: Option<String>,
+        /// Where a local server is.
+        endpoint: Option<String>,
     },
 }
 
 impl Resolved {
-    /// The name penalties, exclusions and affinity use: the profile for an account, else the target's.
+    /// The name penalties, exclusions and affinity use: the profile for an Anthropic account,
+    /// else the target's.
     #[must_use]
     pub fn key(&self) -> &str {
         match self {
-            Self::Anthropic { profile, .. } => profile,
-            Self::Session { name } | Self::Zai { name, .. } | Self::Endpoint { name, .. } => name,
+            Self::Account {
+                provider: ProviderId::Anthropic,
+                profile: Some(profile),
+                ..
+            } => profile,
+            Self::Session { name } | Self::Account { name, .. } => name,
         }
     }
 
+    /// What the ledger calls the target's kind.
     #[must_use]
     pub const fn kind(&self) -> &'static str {
         match self {
             Self::Session { .. } => "session",
-            Self::Anthropic { .. } => "anthropic",
-            Self::Zai { .. } => "zai",
-            Self::Endpoint { .. } => "endpoint",
+            Self::Account {
+                provider: ProviderId::Local,
+                ..
+            } => "endpoint",
+            Self::Account { provider, .. } => provider.as_str(),
         }
+    }
+
+    /// An account of Anthropic (as opposed to a provider that stands in for it).
+    #[must_use]
+    pub const fn is_anthropic(&self) -> bool {
+        matches!(
+            self,
+            Self::Session { .. }
+                | Self::Account {
+                    provider: ProviderId::Anthropic,
+                    ..
+                }
+        )
     }
 }
 
@@ -359,9 +375,13 @@ impl Picker<'_> {
     /// The account a resolved target spends: a profile, or the session's own login.
     fn account_of<'r>(target: &'r Resolved, ask: &Ask<'r>) -> Option<&'r str> {
         match target {
-            Resolved::Anthropic { profile, .. } => Some(profile),
+            Resolved::Account {
+                provider: ProviderId::Anthropic,
+                profile,
+                ..
+            } => profile.as_deref(),
             Resolved::Session { .. } => ask.session_profile,
-            Resolved::Zai { .. } | Resolved::Endpoint { .. } => None,
+            Resolved::Account { .. } => None,
         }
     }
 
@@ -392,10 +412,12 @@ impl Picker<'_> {
             {
                 continue;
             }
-            out.push(Resolved::Anthropic {
+            out.push(Resolved::Account {
                 name: "any".into(),
-                profile: name,
+                provider: ProviderId::Anthropic,
+                profile: Some(name),
                 model: model.cloned(),
+                endpoint: None,
             });
         }
         out
@@ -444,10 +466,12 @@ impl Picker<'_> {
                 if locked || sits_out(self, name) {
                     Vec::new()
                 } else {
-                    vec![Resolved::Zai {
+                    vec![Resolved::Account {
                         name: name.to_owned(),
+                        provider: ProviderId::Zai,
                         profile: zai_profile.clone(),
-                        model: model.clone(),
+                        model: Some(model.clone()),
+                        endpoint: None,
                     }]
                 }
             }
@@ -464,10 +488,12 @@ impl Picker<'_> {
                 {
                     Vec::new()
                 } else {
-                    vec![Resolved::Anthropic {
+                    vec![Resolved::Account {
                         name: name.to_owned(),
-                        profile: profile.clone(),
+                        provider: ProviderId::Anthropic,
+                        profile: Some(profile.clone()),
                         model: model.clone(),
+                        endpoint: None,
                     }]
                 }
             }
@@ -494,12 +520,12 @@ impl Picker<'_> {
                 tracing::debug!(server = %server.name, %why, "an endpoint cannot take this request");
                 continue;
             }
-            out.push(Resolved::Endpoint {
+            out.push(Resolved::Account {
                 name: server.name.clone(),
-                url: server.url.clone(),
-                model: server.model.clone(),
-                context_window: server.context_window,
-                tools: server.tools,
+                provider: ProviderId::Local,
+                profile: None,
+                model: Some(server.model.clone()),
+                endpoint: Some(server.url.clone()),
             });
         }
         for profile in &self.snapshot.zai {
@@ -512,10 +538,12 @@ impl Picker<'_> {
             } else {
                 "latest"
             };
-            out.push(Resolved::Zai {
+            out.push(Resolved::Account {
                 name,
+                provider: ProviderId::Zai,
                 profile: Some(profile.clone()),
-                model: model.into(),
+                model: Some(model.into()),
+                endpoint: None,
             });
         }
         out
@@ -529,9 +557,17 @@ impl Picker<'_> {
         let roles = &self.snapshot.roles;
         match target {
             Resolved::Session { .. } => ask.session_profile.is_none_or(|p| roles.master(p)),
-            Resolved::Anthropic { profile, .. } => roles.master(profile),
-            Resolved::Zai { profile, .. } => roles.helper_for_main(profile.as_deref()),
-            Resolved::Endpoint { name, .. } => roles.helper_for_main(Some(name)),
+            Resolved::Account {
+                provider: ProviderId::Anthropic,
+                profile,
+                ..
+            } => profile.as_deref().is_some_and(|p| roles.master(p)),
+            Resolved::Account {
+                provider: ProviderId::Local,
+                name,
+                ..
+            } => roles.helper_for_main(Some(name)),
+            Resolved::Account { profile, .. } => roles.helper_for_main(profile.as_deref()),
         }
     }
 
@@ -547,7 +583,7 @@ impl Picker<'_> {
             .iter()
             .enumerate()
             .filter(|(_, t)| {
-                matches!(t, Resolved::Anthropic { profile, .. }
+                matches!(t, Resolved::Account { provider: ProviderId::Anthropic, profile: Some(profile), .. }
                     if deadlines.is_none_or(|d| !d.contains_key(profile)))
             })
             .map(|(at, _)| at)
@@ -604,10 +640,12 @@ impl Picker<'_> {
                 continue;
             }
             let lapsing = deadlines.is_some_and(|d| d.contains_key(&name));
-            let target = Resolved::Anthropic {
+            let target = Resolved::Account {
                 name: "any".into(),
-                profile: name,
+                provider: ProviderId::Anthropic,
+                profile: Some(name),
                 model: None,
+                endpoint: None,
             };
             if lapsing {
                 running.push(target);
@@ -620,8 +658,16 @@ impl Picker<'_> {
             .into_iter()
             .filter(|t| {
                 let profile = match t {
-                    Resolved::Zai { profile, .. } => profile.as_deref(),
-                    Resolved::Endpoint { name, .. } => Some(name.as_str()),
+                    Resolved::Account {
+                        provider: ProviderId::Local,
+                        name,
+                        ..
+                    } => Some(name.as_str()),
+                    Resolved::Account {
+                        provider: ProviderId::Zai,
+                        profile,
+                        ..
+                    } => profile.as_deref(),
                     _ => None,
                 };
                 profile.is_some_and(|p| self.snapshot.roles.holds(p, role))
@@ -784,10 +830,12 @@ mod tests {
         );
         assert_eq!(
             haiku[2],
-            Resolved::Zai {
+            Resolved::Account {
                 name: "glm.chinese".into(),
+                provider: ProviderId::Zai,
                 profile: Some("chinese".into()),
-                model: "latest:fast".into()
+                model: Some("latest:fast".into()),
+                endpoint: None,
             }
         );
         let own = Ask {

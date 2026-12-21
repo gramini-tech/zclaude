@@ -142,11 +142,10 @@ pub fn start(
 /// What the router keeps outside the ranking: the conversations' cache affinity saved every
 /// 30 s, the Z.ai model list every 6 h.
 async fn keep(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
-    let client = reqwest::Client::new();
     let mut tick: u64 = 0;
     loop {
         if tick.is_multiple_of(720) {
-            machine.refresh_zai_models(&client).await;
+            machine.refresh_zai_models();
         }
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         // Serialized under the routing lock every request takes; written outside it, off the runtime.

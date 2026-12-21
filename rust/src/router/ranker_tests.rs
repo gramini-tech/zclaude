@@ -90,12 +90,20 @@ async fn a_reading_and_a_reset_each_re_rank_without_a_poll() {
     // A reading through the router's own path: half the window used, resetting in two seconds.
     let resets_s = crate::model::time::now_ms().unsigned_abs() / 1000 + 2;
     let mut headers = http::HeaderMap::new();
-    headers.insert(crate::router::retry::FIVE_HOUR, "0.5".parse().unwrap());
     headers.insert(
-        crate::router::retry::RESET,
+        crate::providers::anthropic::FIVE_HOUR,
+        "0.5".parse().unwrap(),
+    );
+    headers.insert(
+        crate::providers::anthropic::RESET,
         resets_s.to_string().parse().unwrap(),
     );
-    crate::router::attempt::Logins::observe(&*machine, Some("work"), &headers);
+    crate::router::attempt::Logins::observe(
+        &*machine,
+        Some("work"),
+        crate::providers::ProviderId::Anthropic,
+        &headers,
+    );
     let running = next(&mut events, Duration::from_secs(3), |e| {
         deadline(e).is_some()
     })

@@ -35,7 +35,7 @@ mod table_build;
 #[cfg(unix)]
 mod test_support;
 
-pub use envs::{Vars, build_plain_env, build_profile_env, env_of, process_vars};
+pub use envs::{Vars, env_of, process_vars};
 pub use run::exit_code;
 #[cfg(windows)]
 pub use shims::{Shim, forward_as_shim, started_as_shim};
@@ -45,7 +45,7 @@ pub use shims::{Shim, forward_as_shim, started_as_shim};
 /// `account shell` and `account env` take it from here.
 #[must_use]
 pub fn profile_env(base: &Vars, config_dir: &str, extra: &crate::model::pairs::Pairs) -> Vars {
-    build_profile_env(base, config_dir, extra)
+    crate::providers::anthropic::build_profile_env(base, config_dir, extra)
 }
 
 /// The API calls this area answers; `None` when the path is not this area's.

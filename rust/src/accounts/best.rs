@@ -15,15 +15,7 @@ use crate::accounts::clock::Now;
 use crate::accounts::identity::describe_identity;
 use crate::accounts::list::usage_key;
 use crate::accounts::probe::read_login;
-
-/// Plan sizes relative to Claude Pro, keyed by the tier the credential reports.
-const PLAN_WEIGHTS: [(&str, f64); 5] = [
-    ("default_claude_pro", 1.0),
-    ("default_claude_max_5x", 5.0),
-    ("default_claude_max_20x", 20.0),
-    ("default_team", 1.25),
-    ("default_team_premium", 6.25),
-];
+use crate::providers::{Billing, ProviderId, driver};
 
 const SIGNED_OUT: [&str; 2] = ["unauthorized", "dead"];
 
@@ -39,7 +31,8 @@ pub struct Account {
     pub rank: AccountState,
 }
 
-/// A plan's weight from its rate-limit tier, else a floor from its subscription.
+/// A plan's weight from its rate-limit tier, else a floor from its subscription (the
+/// Anthropic driver's billing), and the tier the credential names.
 fn weight_of(
     blob: Option<&Value>,
     tier: Option<&str>,
@@ -50,20 +43,12 @@ fn weight_of(
         .and_then(|o| o.get("rateLimitTier"))
         .and_then(Value::as_str)
         .or(tier);
-    if let Some(weight) = named.and_then(|n| {
-        PLAN_WEIGHTS
-            .iter()
-            .find(|(key, _)| *key == n)
-            .map(|(_, w)| *w)
-    }) {
-        return (weight, named.map(str::to_owned));
-    }
-    let floor = match subscription {
-        Some("max") => 5.0,
-        Some("team" | "enterprise") => 1.25,
+    let declared = json!({ "rateLimitTier": named, "subscriptionType": subscription });
+    let weight = match driver(ProviderId::Anthropic).billing(&declared) {
+        Billing::Subscription { weight } => weight,
         _ => 1.0,
     };
-    (floor, named.map(str::to_owned))
+    (weight, named.map(str::to_owned))
 }
 
 /// Every Anthropic profile, read once (registry, renewal state, each identity and credential).

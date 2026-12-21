@@ -1,0 +1,539 @@
+[
+  {
+    "case": "200 (attempt 0)",
+    "anthropic": {
+      "action": "serve",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered"
+    },
+    "zai": {
+      "action": "serve",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered"
+    },
+    "local": {
+      "action": "serve",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered"
+    }
+  },
+  {
+    "case": "401 (attempt 0)",
+    "anthropic": {
+      "reauth": {
+        "renewed": {
+          "action": "retry-same",
+          "wait_ms": 0,
+          "penalise": false,
+          "penalty_ms": null,
+          "scope": null,
+          "why": "its login had just been renewed"
+        },
+        "no newer login": {
+          "action": "next-target",
+          "wait_ms": 0,
+          "penalise": true,
+          "penalty_ms": 30000,
+          "scope": "account",
+          "why": "its login was refused and there is no newer one"
+        }
+      }
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 401: {\"error\":\"revoked\"}"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 401: {\"error\":\"revoked\"}"
+    }
+  },
+  {
+    "case": "401 (attempt 1)",
+    "anthropic": {
+      "reauth": {
+        "renewed": {
+          "action": "retry-same",
+          "wait_ms": 0,
+          "penalise": false,
+          "penalty_ms": null,
+          "scope": null,
+          "why": "its login had just been renewed"
+        },
+        "no newer login": {
+          "action": "next-target",
+          "wait_ms": 0,
+          "penalise": true,
+          "penalty_ms": 30000,
+          "scope": "account",
+          "why": "its login was refused and there is no newer one"
+        }
+      }
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 401: {\"error\":\"revoked\"}"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 401: {\"error\":\"revoked\"}"
+    }
+  },
+  {
+    "case": "403 (attempt 0)",
+    "anthropic": {
+      "action": "retry-same",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "the upstream refused the token; re-reading it once"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 403: {}"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 403: {}"
+    }
+  },
+  {
+    "case": "403 (attempt 1)",
+    "anthropic": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 600000,
+      "scope": null,
+      "why": "the upstream refused the token twice"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 403: {}"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 403: {}"
+    }
+  },
+  {
+    "case": "429 quota (attempt 0)",
+    "anthropic": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 14400000,
+      "scope": "account",
+      "why": "quota exhausted: rejected"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 14400000,
+      "scope": "account",
+      "why": "quota exhausted: rejected"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 429: {}"
+    }
+  },
+  {
+    "case": "429 burst (attempt 0)",
+    "anthropic": {
+      "action": "retry-same",
+      "wait_ms": 3000,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "paced: retry-after is 3s"
+    },
+    "zai": {
+      "action": "retry-same",
+      "wait_ms": 3000,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "paced: retry-after is 3s"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 429: {}"
+    }
+  },
+  {
+    "case": "429 burst (attempt 1)",
+    "anthropic": {
+      "action": "retry-same",
+      "wait_ms": 3000,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "paced: retry-after is 3s"
+    },
+    "zai": {
+      "action": "retry-same",
+      "wait_ms": 3000,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "paced: retry-after is 3s"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 429: {}"
+    }
+  },
+  {
+    "case": "429 burst (attempt 2)",
+    "anthropic": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "still throttled after pacing"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "still throttled after pacing"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 429: {}"
+    }
+  },
+  {
+    "case": "429 model's own limit (attempt 0)",
+    "anthropic": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 7200000,
+      "scope": "model",
+      "why": "this model's own limit is spent (retry-after is 7200s); the account still takes other models"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 7200000,
+      "scope": "model",
+      "why": "this model's own limit is spent (retry-after is 7200s); the account still takes other models"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 429: usage limit for opus"
+    }
+  },
+  {
+    "case": "429 bare (attempt 0)",
+    "anthropic": {
+      "action": "retry-same",
+      "wait_ms": 1000,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "paced: nothing said which, and pacing is the cheaper guess"
+    },
+    "zai": {
+      "action": "retry-same",
+      "wait_ms": 1000,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "paced: nothing said which, and pacing is the cheaper guess"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 429: {}"
+    }
+  },
+  {
+    "case": "429 bare (attempt 2)",
+    "anthropic": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "still throttled after pacing"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "still throttled after pacing"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 429: {}"
+    }
+  },
+  {
+    "case": "400 (attempt 0)",
+    "anthropic": {
+      "action": "surface",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "upstream returned 400"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 400: bad model"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "answered 400: bad model"
+    }
+  },
+  {
+    "case": "500 (attempt 0)",
+    "anthropic": {
+      "action": "retry-same",
+      "wait_ms": 500,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "upstream returned 500"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "answered 500: {}"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "answered 500: {}"
+    }
+  },
+  {
+    "case": "500 (attempt 1)",
+    "anthropic": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "upstream returned 500"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "answered 500: {}"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "answered 500: {}"
+    }
+  },
+  {
+    "case": "529 (attempt 0)",
+    "anthropic": {
+      "action": "retry-same",
+      "wait_ms": 500,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "upstream returned 529"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "answered 529: {}"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "answered 529: {}"
+    }
+  },
+  {
+    "case": "529 (attempt 1)",
+    "anthropic": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "upstream returned 529"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "answered 529: {}"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "answered 529: {}"
+    }
+  },
+  {
+    "case": "transport error (attempt 0)",
+    "anthropic": {
+      "action": "retry-same",
+      "wait_ms": 250,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "could not be reached (connection refused)"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "could not be reached (connection refused)"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "could not be reached (connection refused)"
+    }
+  },
+  {
+    "case": "transport error (attempt 1)",
+    "anthropic": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": false,
+      "penalty_ms": null,
+      "scope": null,
+      "why": "could not be reached (connection refused)"
+    },
+    "zai": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "could not be reached (connection refused)"
+    },
+    "local": {
+      "action": "next-target",
+      "wait_ms": 0,
+      "penalise": true,
+      "penalty_ms": 60000,
+      "scope": null,
+      "why": "could not be reached (connection refused)"
+    }
+  }
+]

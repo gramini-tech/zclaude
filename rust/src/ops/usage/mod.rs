@@ -13,7 +13,6 @@ use crate::model::api::{Call, Ctx};
 use crate::model::credentials::Login;
 use crate::model::paths::Home;
 use crate::model::registry::{Kind, Provider, Registry};
-use crate::router::attempt::Logins;
 use crate::router::machine::Machine;
 use serde_json::{Map, Value};
 

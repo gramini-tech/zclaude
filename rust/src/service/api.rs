@@ -14,7 +14,7 @@ use crate::service::defs::{self, Def};
 use crate::service::keychain::SystemKeychain;
 use crate::service::lineage::{Machine, TOKEN_URL};
 use crate::service::manager::SystemRun;
-use crate::service::models::{ANTHROPIC_MODELS_URL, Lister, Sources};
+use crate::service::models::{Lister, Sources};
 use crate::service::system::Parts;
 use crate::service::{renew, routing, setup};
 
@@ -156,17 +156,16 @@ pub fn catalogue(home: &Home, env: &crate::model::env::Env, force: bool) -> Valu
         cwd: cwd.clone(),
     };
     let zai = crate::router::machine::Machine::new(home.clone(), env.clone(), cwd);
-    let base = env.zai_api_base();
-    let zai_key = crate::router::attempt::Logins::zai_key(&zai, None).ok();
+    let zai_key = zai.zai_key(None).ok();
     let lister = Lister {
         home,
         machine: &machine,
         sources: Sources {
-            anthropic_url: ANTHROPIC_MODELS_URL,
-            zai_url: format!("{base}/api/coding/paas/v4/models"),
+            anthropic_url: crate::providers::anthropic::MODELS_URL,
+            zai_url: crate::providers::zai::models_url(env),
             zai_docs_url: env
                 .pick("ZCLAUDE_ZAI_DOCS_URL")
-                .unwrap_or(crate::service::models::ZAI_DOCS_URL)
+                .unwrap_or(crate::providers::zai::DOCS_URL)
                 .to_owned(),
             zai_key,
         },
@@ -209,7 +208,7 @@ fn set_context(ctx: &Ctx<'_>, call: &Call) -> Reply {
     };
     crate::service::models::set_context_override(ctx.home, id, window)?;
     (ctx.emit)(json!({ "kind": "router", "models": id }));
-    Ok(json!({ "id": crate::service::models::context_key(id), "contextWindow": window }))
+    Ok(json!({ "id": crate::providers::catalog::context_key(id), "contextWindow": window }))
 }
 
 /// The service a path names; the daemon's own is only ever left as it is from inside the daemon.

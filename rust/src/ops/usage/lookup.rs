@@ -14,9 +14,10 @@ use crate::model::js;
 use crate::model::lock::{Lock, Policy};
 use crate::model::paths::Home;
 use crate::model::usage::UsageCache;
+use crate::providers::{Credential, PollFailure, ProviderId, Reading, driver};
 use serde_json::{Map, Value, json};
 
-use super::fetch::{self, Endpoints};
+use super::fetch::Endpoints;
 use super::pace::{self, POLL_MS, number_field};
 use crate::ops::text::signed_out;
 
@@ -210,27 +211,37 @@ fn fetch_one(record: &Record, sources: &Sources<'_>, now: f64) -> Entry {
     }
 }
 
+/// A poll's result as the entry usage.json files: the numbers when there are some, else why not.
+fn polled(result: Result<Reading, PollFailure>, now: f64) -> Entry {
+    match result {
+        Err(failed) => {
+            let mut entry = empty(failed.state, failed.detail.as_deref());
+            if let Some(wait) = failed.retry_after_ms {
+                entry.insert("retryAfterMs".into(), js::number_value(wait));
+            }
+            entry
+        }
+        Ok(reading) => {
+            let mut entry = Map::new();
+            entry.insert("state".into(), "ok".into());
+            if let Value::Object(fields) = reading.entry {
+                entry.extend(fields);
+            }
+            entry.insert("fetchedAt".into(), js::number_value(now));
+            entry.insert("detail".into(), Value::Null);
+            entry
+        }
+    }
+}
+
 fn zai_entry(record: &Record, sources: &Sources<'_>, now: f64) -> Entry {
     let Ok(key) = (sources.zai_key)(&record.name) else {
         return empty("unauthorized", None);
     };
-    let Some(limits) = fetch::fetch_zai_quota(&sources.endpoints.zai_quota, &key) else {
-        return empty("offline", None);
-    };
-    let (five_hour, weekly) = fetch::zai_windows(&limits);
-    if five_hour.is_null() && weekly.is_null() {
-        return empty("unknown", None);
-    }
-    let mut entry = Map::new();
-    entry.insert("state".into(), "ok".into());
-    entry.insert("fiveHour".into(), five_hour);
-    entry.insert("weekly".into(), weekly);
-    entry.insert("scoped".into(), json!([]));
-    // A GLM coding plan has no pay-as-you-go tier to report.
-    entry.insert("credits".into(), Value::Null);
-    entry.insert("fetchedAt".into(), js::number_value(now));
-    entry.insert("detail".into(), Value::Null);
-    entry
+    polled(
+        driver(ProviderId::Zai).poll(Some(&sources.endpoints.zai_quota), &Credential::Secret(key)),
+        now,
+    )
 }
 
 fn anthropic_entry(login: &Login, sources: &Sources<'_>, now: f64) -> Entry {
@@ -247,23 +258,13 @@ fn anthropic_entry(login: &Login, sources: &Sources<'_>, now: f64) -> Entry {
     if oauth.needs_refresh(now) && !oauth.expires_at_ms.is_some_and(|at| at > now) {
         return empty("stale-token", None);
     }
-    let answer = fetch::fetch_usage(&sources.endpoints.anthropic_usage, &oauth.access_token);
-    if answer.state != "ok" {
-        let mut failed = empty(answer.state, answer.detail.as_deref());
-        if let Some(wait) = answer.retry_after_ms {
-            failed.insert("retryAfterMs".into(), js::number_value(wait));
-        }
-        return failed;
-    }
-    let Some(normalised) = answer.data.as_ref().and_then(fetch::normalise) else {
-        return empty("unknown", None);
-    };
-    let mut entry = Map::new();
-    entry.insert("state".into(), "ok".into());
-    entry.extend(normalised);
-    entry.insert("fetchedAt".into(), js::number_value(now));
-    entry.insert("detail".into(), Value::Null);
-    entry
+    polled(
+        driver(ProviderId::Anthropic).poll(
+            Some(&sources.endpoints.anthropic_usage),
+            &Credential::Secret(oauth.access_token),
+        ),
+        now,
+    )
 }
 
 /// A claim's outcome: it stands, or why the lookup is not made (with the entry the cache holds).

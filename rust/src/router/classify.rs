@@ -164,25 +164,6 @@ fn fallback_check(body: &Value) -> bool {
         .is_some_and(|v| v == 1 || v == true)
 }
 
-/// Node's `parseBetas`: comma lists over repeated headers, trimmed, first occurrence kept.
-#[must_use]
-pub fn parse_betas(headers: &HeaderMap) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for beta in headers
-        .get_all("anthropic-beta")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .map(str::trim)
-        .filter(|b| !b.is_empty())
-    {
-        if !out.iter().any(|b| b == beta) {
-            out.push(beta.to_owned());
-        }
-    }
-    out
-}
-
 impl Request {
     /// Read a request; `body` is `None` when it did not parse as JSON.
     #[must_use]
@@ -196,7 +177,7 @@ impl Request {
             .to_owned();
         let normalized = normalize_model(&model);
         let tools = body.get("tools").and_then(Value::as_array);
-        let betas = parse_betas(headers);
+        let betas = crate::providers::wire::client_betas(headers);
         let system_text = system_text(body.get("system"));
         Self {
             klass: class_of(&normalized).unwrap_or(UNKNOWN_CLASS),

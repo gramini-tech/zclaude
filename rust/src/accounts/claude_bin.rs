@@ -10,7 +10,7 @@ use crate::model::cli::{CliError, exit};
 use crate::model::env::Env;
 use serde_json::Value;
 
-use crate::launch::envs::HIJACK_KEYS;
+use crate::providers::anthropic::HIJACK_KEYS;
 
 /// The real claude for this environment (the launcher's finder: shims excluded).
 fn home_of(env: &Env) -> Result<crate::model::paths::Home, CliError> {

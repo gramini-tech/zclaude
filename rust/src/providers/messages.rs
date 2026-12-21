@@ -1,14 +1,26 @@
-//! What a helper (Z.ai, a local server) is sent, and what its answer means
-//! (Node's body.js for zai/endpoint targets and handler.js `alternateDecision`).
+//! What a provider that is not Anthropic is sent of an Anthropic Messages request (Node's
+//! body.js for zai and endpoint targets): the model swapped, what only Anthropic's API
+//! understands removed, and for a local server the plain Messages subset.
 
+use bytes::Bytes;
 use serde_json::{Map, Value, json};
 
-use crate::router::retry::{Action, Decision};
+use super::wire;
+use super::{HeaderPolicy, Outbound, Penalty, PenaltyScope, Reply, Upstream, Verdict};
 
 /// Fields only Anthropic understands, which an endpoint never gets.
 const ANTHROPIC_ONLY_FIELDS: [&str; 3] = ["context_management", "output_config", "thinking"];
 /// Blocks only Anthropic understands: tools announced mid-conversation, and its thinking.
 const ANTHROPIC_ONLY_BLOCKS: [&str; 3] = ["tool_addition", "thinking", "redacted_thinking"];
+
+/// How much of the Anthropic dialect a provider takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    /// Anthropic's, whole (Z.ai): `cache_control` and `metadata` stripped, nothing else.
+    Anthropic,
+    /// The plain Messages subset a local server takes.
+    Plain,
+}
 
 /// Node's `stripCacheControl`: off each system, tools and messages entry, and
 /// off the blocks directly inside a message's content (one level only).
@@ -113,18 +125,11 @@ fn adapt_for_endpoint(body: &mut Map<String, Value>) {
     body.insert("messages".into(), Value::Array(messages));
 }
 
-/// Whether a helper is a local server (adapted) or Z.ai (stripped only).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Helper {
-    Zai,
-    Endpoint,
-}
-
-/// The body a helper is sent: its model, `cache_control` and `metadata` off,
-/// auto mode's `safeguards` off (only Anthropic runs that check; the router
-/// runs its own for the reply), and for an endpoint the plain Messages subset.
+/// The body a non-Anthropic provider is sent: its model, `cache_control` and `metadata` off,
+/// auto mode's `safeguards` off (only Anthropic runs that check; the router runs its own for
+/// the reply), and for a local server the plain Messages subset.
 #[must_use]
-pub fn helper_body(parsed: &Value, helper: Helper, model: &str) -> Option<Value> {
+pub fn body_for(parsed: &Value, dialect: Dialect, model: &str) -> Option<Value> {
     let mut body = parsed.as_object()?.clone();
     if !model.is_empty() {
         body.insert("model".into(), model.into());
@@ -132,43 +137,64 @@ pub fn helper_body(parsed: &Value, helper: Helper, model: &str) -> Option<Value>
     strip_cache_control(&mut body);
     body.remove("metadata");
     body.remove("safeguards");
-    if helper == Helper::Endpoint {
+    if dialect == Dialect::Plain {
         adapt_for_endpoint(&mut body);
     }
     Some(Value::Object(body))
 }
 
-/// Node's `alternateDecision`: an answer is served; a helper that could not
-/// be reached (or answered 5xx) sits out a minute; any other refusal moves on
-/// unpenalised. A Z.ai 429 is left to the ordinary rules.
+/// One call to a provider that speaks Messages at `default_base` (or the account's endpoint):
+/// the body shaped for its dialect, the credential as a bearer, no betas.
+pub fn prepare(
+    policy: HeaderPolicy,
+    dialect: Dialect,
+    default_base: &str,
+    out: &Outbound<'_>,
+) -> Upstream {
+    let body = out
+        .body
+        .and_then(|p| body_for(p, dialect, out.model))
+        .map_or_else(|| out.raw_body.clone(), |b| Bytes::from(b.to_string()));
+    let headers = wire::upstream_headers(policy, out.headers, out.credential, &[], body.len());
+    let base = out.endpoint.unwrap_or(default_base);
+    Upstream {
+        method: out.method.clone(),
+        url: format!("{}{}", base.trim_end_matches('/'), out.path_and_query),
+        headers,
+        body,
+        translated: false,
+    }
+}
+
+/// Node's `alternateDecision`: an answer is served (`None`, left to the ordinary rules); a
+/// provider that could not be reached (or answered 5xx) sits out a minute; any other refusal
+/// moves on unpenalised. With `leave_429`, a 429 is also left to the ordinary rules (Z.ai
+/// reports its quota the way Anthropic does).
 #[must_use]
-pub fn alternate_decision(
-    helper: Helper,
-    status: u16,
-    error: Option<&str>,
-    text: &str,
-) -> Option<Decision> {
-    if error.is_none() && (200..300).contains(&status) {
+pub fn alternate(reply: &Reply<'_>, leave_429: bool) -> Option<Verdict> {
+    if reply.error.is_none() && (200..300).contains(&reply.status) {
         return None;
     }
-    if helper == Helper::Zai && status == 429 && error.is_none() {
+    if leave_429 && reply.status == 429 && reply.error.is_none() {
         return None;
     }
-    let unreachable = error.is_some() || status >= 500;
-    let why = match error {
+    let unreachable = reply.error.is_some() || reply.status >= 500;
+    let text = String::from_utf8_lossy(reply.body.unwrap_or_default());
+    let why = match reply.error {
         Some(error) => format!("could not be reached ({error})"),
-        None if text.is_empty() => format!("answered {status}"),
+        None if text.is_empty() => format!("answered {}", reply.status),
         None => format!(
-            "answered {status}: {}",
+            "answered {}: {}",
+            reply.status,
             text.chars().take(160).collect::<String>()
         ),
     };
-    Some(Decision {
-        action: Action::NextTarget,
-        wait_ms: 0,
-        penalise: unreachable,
-        penalty_ms: unreachable.then_some(60_000),
-        scope: None,
+    Some(Verdict::Next {
+        penalty: unreachable.then(|| Penalty {
+            scope: PenaltyScope::Account,
+            for_ms: Some(60_000),
+            why: why.clone(),
+        }),
         why,
     })
 }
@@ -195,7 +221,7 @@ mod tests {
                 {"role": "user", "content": [{"type": "text", "text": "next"}]}
             ]
         });
-        let sent = helper_body(&body, Helper::Endpoint, "qwen-local").unwrap();
+        let sent = body_for(&body, Dialect::Plain, "qwen-local").unwrap();
         assert_eq!(sent["model"], "qwen-local");
         for gone in ["thinking", "context_management", "metadata", "safeguards"] {
             assert!(sent.get(gone).is_none(), "{gone}");
@@ -225,28 +251,9 @@ mod tests {
     #[test]
     fn strips_but_does_not_adapt_for_zai() {
         let body = json!({"model": "claude-sonnet-5", "thinking": {"type": "adaptive"}, "metadata": {}, "safeguards": []});
-        let sent = helper_body(&body, Helper::Zai, "glm-5.4").unwrap();
+        let sent = body_for(&body, Dialect::Anthropic, "glm-5.4").unwrap();
         assert_eq!(sent["model"], "glm-5.4");
         assert!(sent.get("thinking").is_some(), "Z.ai keeps thinking");
         assert!(sent.get("metadata").is_none() && sent.get("safeguards").is_none());
-    }
-
-    #[test]
-    fn decides_a_helpers_answer_as_node_does() {
-        assert!(alternate_decision(Helper::Endpoint, 200, None, "").is_none());
-        let down = alternate_decision(Helper::Endpoint, 0, Some("connection refused"), "").unwrap();
-        assert!(down.penalise && down.penalty_ms == Some(60_000));
-        let refused = alternate_decision(Helper::Zai, 400, None, "bad model").unwrap();
-        assert!(!refused.penalise, "a 4xx moves on unpenalised");
-        assert_eq!(refused.why, "answered 400: bad model");
-        assert!(
-            alternate_decision(Helper::Zai, 429, None, "").is_none(),
-            "Z.ai's 429 follows the ordinary rules"
-        );
-        assert!(
-            alternate_decision(Helper::Endpoint, 503, None, "")
-                .unwrap()
-                .penalise
-        );
     }
 }

@@ -83,8 +83,6 @@ impl Failed {
 /// The headers that say which Claude Code a request comes from, carried from the session.
 pub const IDENTITY: [&str; 3] = ["user-agent", "x-app", "anthropic-beta"];
 
-const OAUTH_BETA: &str = "oauth-2025-04-20";
-
 /// Logins a check tries in turn, the session's own first: at most this many.
 pub const CHECK_LOGINS: usize = 3;
 
@@ -152,21 +150,23 @@ impl Checker {
         }
         out.insert(
             "anthropic-version",
-            HeaderValue::from_static(crate::router::headers::ANTHROPIC_VERSION),
+            HeaderValue::from_static(crate::providers::wire::ANTHROPIC_VERSION),
         );
         out.insert(
             http::header::CONTENT_TYPE,
             HeaderValue::from_static("application/json"),
         );
         // The session's betas, plus the OAuth beta a subscription token is refused without.
-        let mut betas = crate::router::headers::betas(login);
+        let mut betas = crate::providers::wire::client_betas(login);
         if login
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.starts_with("Bearer "))
-            && !betas.iter().any(|b| b == OAUTH_BETA)
+            && !betas
+                .iter()
+                .any(|b| b == crate::providers::anthropic::OAUTH_BETA)
         {
-            betas.push(OAUTH_BETA.to_owned());
+            betas.push(crate::providers::anthropic::OAUTH_BETA.to_owned());
         }
         if !betas.is_empty()
             && let Ok(value) = HeaderValue::from_str(&betas.join(","))

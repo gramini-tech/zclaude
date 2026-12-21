@@ -16,10 +16,7 @@ use crate::model::settings::permission_mode;
 
 use crate::launch::claude_bin::require_claude;
 use crate::launch::conflicts::{self, Found};
-use crate::launch::envs::{
-    Vars, ZaiSession, build_plain_env, build_profile_env, build_zai_env, overriding_auth_vars,
-    process_vars, zai_anthropic_base,
-};
+use crate::launch::envs::{Vars, overriding_auth_vars, process_vars};
 use crate::launch::layered::{self, Layered, ModelFlags};
 use crate::launch::modes::with_permission_mode;
 use crate::launch::prepare::{Prepared, prepare_launch};
@@ -32,6 +29,8 @@ use crate::launch::route::{Routing, maybe_route};
 use crate::launch::run::{RunOptions, SessionSeed, run_claude};
 use crate::launch::{auto, relay::Wanted};
 use crate::model::pairs::Pairs;
+use crate::providers::{ProviderId, driver};
+use serde_json::{Value, json};
 
 /// Everything a launch reads about the world it starts in.
 pub struct Ctx<'a> {
@@ -490,10 +489,14 @@ fn launch_anthropic(
     if let Some(routing) = &routing {
         merge(&mut extra, &routing.inject);
     }
-    let child = match &prepared {
-        Some(p) => build_profile_env(ctx.vars, &p.config_dir, &extra),
-        None => build_plain_env(ctx.vars, &extra),
-    };
+    let child = launch_vars(
+        ProviderId::Anthropic,
+        &json!({
+            "base": ctx.vars,
+            "extra": pairs_json(&extra),
+            "configDir": prepared.as_ref().map(|p| p.config_dir.as_str()),
+        }),
+    );
     if prepared.is_some() {
         let outranked: &[&str] = if routing.is_some() {
             &Routing::OUTRANKED
@@ -511,6 +514,25 @@ fn launch_anthropic(
         host: request.host,
     };
     run_claude(ctx.home, &request.bin, &args, &child, options, on_spawn)
+}
+
+/// A profile's extra environment lines, in order.
+fn pairs_json(pairs: &Pairs) -> Value {
+    Value::Object(
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_owned(), Value::from(v)))
+            .collect(),
+    )
+}
+
+/// The environment a provider's Claude Code runs with, from what the launch declares.
+fn launch_vars(provider: ProviderId, declared: &Value) -> Vars {
+    driver(provider)
+        .launch_env(declared)
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
 }
 
 fn merge(into: &mut Pairs, from: &Pairs) {
@@ -559,17 +581,21 @@ fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl Fn
     };
     let models = layered::resolve_models(&request.models, ctx.env, request.layered);
     let extra = layered::extra_env(request.layered);
-    let base = zai_anthropic_base(ctx.env);
-    let child = build_zai_env(
-        ctx.vars,
-        &extra,
-        &ZaiSession {
-            api_key: &key,
-            anthropic_base: &base,
-            models: &models,
-            config_dir: Some(&prepared.config_dir),
-            windows: &crate::service::models::known_context_windows(ctx.home),
-        },
+    let child = launch_vars(
+        ProviderId::Zai,
+        &json!({
+            "base": ctx.vars,
+            "extra": pairs_json(&extra),
+            "apiKey": key,
+            "anthropicBase": crate::providers::zai::anthropic_base(ctx.env),
+            "models": {
+                "primary": models.primary,
+                "subagent": models.subagent,
+                "fast": models.fast,
+            },
+            "configDir": prepared.config_dir,
+            "windows": crate::service::models::known_context_windows(ctx.home),
+        }),
     );
     resolve_settings_conflict(ctx, &child, request.lenient, &[])?;
     cli::info(&format!(

@@ -4,6 +4,7 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
+use crate::providers::{Credential, ProviderId};
 use crate::router::attempt::Logins;
 use crate::router::select::{LocalServer, Snapshot};
 use crate::router::server::{self, Router};
@@ -107,21 +108,23 @@ impl Logins for Keys {
     fn renewing(&self) -> bool {
         false
     }
-    fn zai_key(&self, _: Option<&str>) -> Result<String, String> {
-        Ok("zai-key".into())
+    fn credential(&self, provider: ProviderId, _: Option<&str>) -> Result<Credential, String> {
+        match provider {
+            ProviderId::Zai => Ok(Credential::Secret("zai-key".into())),
+            ProviderId::Local => Ok(Credential::None),
+            other => Err(format!("no {other} login")),
+        }
     }
-    fn zai_model(&self, selector: &str) -> Option<String> {
-        Some(
-            if selector == "latest:fast" {
-                "glm-flash"
-            } else {
-                "glm-big"
-            }
-            .into(),
-        )
+    fn model(&self, _: ProviderId, selector: &str) -> Result<String, String> {
+        Ok(match selector {
+            "latest:fast" => "glm-flash",
+            "latest" => "glm-big",
+            other => other,
+        }
+        .into())
     }
-    fn zai_base(&self) -> String {
-        self.glm.clone()
+    fn endpoint(&self, provider: ProviderId) -> Option<String> {
+        (provider == ProviderId::Zai).then(|| self.glm.clone())
     }
 }
 

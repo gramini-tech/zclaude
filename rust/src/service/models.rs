@@ -15,25 +15,17 @@
 //! management interface ... and for now build it by parsing what's published").
 //! No model version is written into the code.
 
-use std::cmp::Ordering;
-use std::time::Duration;
-
 use crate::model::paths::Home;
 use crate::model::store::{self, Read};
-use crate::model::usage::iso_ms;
+use crate::providers::catalog::{context_key, is_fast};
+use crate::providers::{Credential, ModelEntry, ProviderId, driver};
 use serde_json::{Map, Value, json};
 
 use crate::service::lineage::Machine;
 
 pub const PROVIDERS: [&str; 2] = ["anthropic", "zai"];
-pub const ANTHROPIC_MODELS_URL: &str = "https://api.anthropic.com/v1/models";
-const BETA_HEADER: &str = "oauth-2025-04-20";
 /// Six hours: a provider ships a model a few times a year.
 const TTL_MS: f64 = 6.0 * 60.0 * 60.0 * 1000.0;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
-const PAGE_LIMIT: u32 = 100;
-/// Where Z.ai publishes each model's context window (a markdown table).
-pub const ZAI_DOCS_URL: &str = "https://docs.z.ai/guides/overview/overview.md";
 
 /// One model, as the catalogue lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,66 +74,6 @@ impl Model {
                 .map(str::to_owned),
         })
     }
-}
-
-/// A model id as the context tables key it: lowercase, without Claude Code's `[1m]`.
-#[must_use]
-pub fn context_key(id: &str) -> String {
-    let lower = id.trim().to_lowercase();
-    lower.strip_suffix("[1m]").unwrap_or(&lower).to_owned()
-}
-
-/// `1M`, `200K`, `128k`, `131072` as tokens; decimal units, as Z.ai's Claude Code guide
-/// counts them (`CLAUDE_CODE_AUTO_COMPACT_WINDOW: 1000000` for a 1M model).
-fn tokens(text: &str) -> Option<u64> {
-    let text = text.trim().to_uppercase();
-    let (number, unit) = match text.chars().last()? {
-        'M' => (text.get(..text.len() - 1)?, 1_000_000.0),
-        'K' => (text.get(..text.len() - 1)?, 1_000.0),
-        _ => (text.as_str(), 1.0),
-    };
-    let value: f64 = number.trim().parse().ok()?;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positive, below 2^53
-    (value > 0.0 && value < 1e12).then(|| (value * unit).round() as u64)
-}
-
-/// Every model in Z.ai's published overview with its context window: the rows of any
-/// markdown table whose header names a `Model` and a `Context` column (rows quoted with
-/// `>` count too). Cells that are not a size (`multiple resolutions`) are skipped.
-#[must_use]
-pub fn parse_published_contexts(markdown: &str) -> std::collections::BTreeMap<String, u64> {
-    let mut out = std::collections::BTreeMap::new();
-    let mut columns: Option<(usize, usize)> = None;
-    for line in markdown.lines() {
-        let row = line.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
-        if !row.starts_with('|') {
-            columns = None;
-            continue;
-        }
-        let cells: Vec<&str> = row
-            .trim()
-            .trim_matches('|')
-            .split('|')
-            .map(str::trim)
-            .collect();
-        let at = |name: &str| cells.iter().position(|c| c.eq_ignore_ascii_case(name));
-        if let (Some(model), Some(context)) = (at("model"), at("context")) {
-            columns = Some((model, context));
-            continue;
-        }
-        let Some((model, context)) = columns else {
-            continue;
-        };
-        if let (Some(id), Some(size)) = (
-            cells.get(model).map(|m| context_key(m)),
-            cells.get(context).and_then(|c| tokens(c)),
-        ) && !id.is_empty()
-            && !id.starts_with('-')
-        {
-            out.insert(id, size);
-        }
-    }
-    out
 }
 
 /// `<home>/model-overrides.json`: context windows set by hand, per model id.
@@ -291,89 +223,21 @@ impl Catalogue {
     }
 }
 
-/// A model id that names the provider's small, cheap tier: matched on the id
-/// and label, not kept as a list, so a new model needs no edit.
-#[must_use]
-pub fn is_fast_tier(id: &str, label: &str) -> bool {
-    let text = format!("{id} {label}").to_lowercase();
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    ["flash", "haiku", "mini", "lite", "turbo", "small"]
-        .iter()
-        .any(|w| {
-            text.match_indices(w).any(|(at, _)| {
-                let before = text.get(..at).and_then(|t| t.chars().last());
-                let after = text.get(at + w.len()..).and_then(|t| t.chars().next());
-                !before.is_some_and(word) && !after.is_some_and(word)
-            })
-        })
-}
-
-/// The numbers in a model id, most significant first (`glm-5.3-flash` is `[5, 3]`).
-fn version_key(id: &str) -> Vec<f64> {
-    id.split(|c: char| !c.is_ascii_digit())
-        .filter(|p| !p.is_empty())
-        .filter_map(|p| p.parse().ok())
-        .collect()
-}
-
-fn newest_first(a: &Model, b: &Model) -> Ordering {
-    let at = |m: &Model| m.released_at.as_deref().and_then(iso_ms).unwrap_or(0.0);
-    at(b)
-        .partial_cmp(&at(a))
-        .unwrap_or(Ordering::Equal)
-        .then_with(|| {
-            let (left, right) = (version_key(&a.id), version_key(&b.id));
-            (0..left.len().max(right.len()))
-                .map(|i| {
-                    let (x, y) = (
-                        left.get(i).copied().unwrap_or(-1.0),
-                        right.get(i).copied().unwrap_or(-1.0),
-                    );
-                    y.partial_cmp(&x).unwrap_or(Ordering::Equal)
-                })
-                .find(|o| *o != Ordering::Equal)
-                .unwrap_or(Ordering::Equal)
-        })
-        .then_with(|| a.id.len().cmp(&b.id.len()))
-        .then_with(|| a.id.cmp(&b.id))
-}
-
-/// Newest first: a release date when there is one, else the id's own version
-/// numbers; a plain id sorts ahead of a suffixed one of the same version so
-/// `latest` means the base model rather than its flash variant.
-fn order_models(models: &mut [Model]) {
-    models.sort_by(newest_first);
-}
-
-fn positive(value: Option<&Value>) -> Option<f64> {
-    value
-        .and_then(Value::as_f64)
-        .filter(|n| n.is_finite() && *n > 0.0)
-}
-
-fn anthropic_model(entry: &Value) -> Option<Model> {
-    let id = entry
-        .get("id")?
-        .as_str()
-        .filter(|i| !i.is_empty())?
-        .to_owned();
-    let label = entry
-        .get("display_name")
-        .and_then(Value::as_str)
-        .unwrap_or(&id)
-        .to_owned();
-    Some(Model {
-        fast: is_fast_tier(&id, &label),
-        context_window: positive(entry.get("max_input_tokens")),
-        context_from: positive(entry.get("max_input_tokens")).map(|_| "provider".to_owned()),
-        max_output: positive(entry.get("max_tokens")),
-        released_at: entry
-            .get("created_at")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        label,
-        id,
-    })
+/// A model as the catalogue files it, from what its driver listed.
+fn model_of(entry: &ModelEntry) -> Model {
+    #[allow(clippy::cast_precision_loss)] // token counts far below 2^52
+    let window = entry.context_window.map(|n| n as f64);
+    #[allow(clippy::cast_precision_loss)]
+    let max_output = entry.max_output.map(|n| n as f64);
+    Model {
+        id: entry.id.clone(),
+        label: entry.label.clone().unwrap_or_else(|| entry.id.clone()),
+        context_window: window,
+        max_output,
+        released_at: entry.released_at.clone(),
+        fast: is_fast(entry),
+        context_from: window.map(|_| "provider".to_owned()),
+    }
 }
 
 /// Where the catalogue asks.
@@ -393,44 +257,6 @@ pub struct Lister<'a> {
     pub now_ms: f64,
 }
 
-fn get(url: &str, headers: &[(&str, String)]) -> Result<Value, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut request = client.get(url);
-    for (name, value) in headers {
-        request = request.header(*name, value);
-    }
-    let response = request.send().map_err(|e| e.without_url().to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("HTTP {}", response.status().as_u16()));
-    }
-    response.json().map_err(|e| e.to_string())
-}
-
-fn get_text(url: &str) -> Result<String, String> {
-    let response = reqwest::blocking::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|e| e.to_string())?
-        .get(url)
-        .send()
-        .map_err(|e| e.without_url().to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("HTTP {}", response.status().as_u16()));
-    }
-    response.text().map_err(|e| e.to_string())
-}
-
-fn rows(listing: &Value) -> Vec<Value> {
-    listing
-        .get("data")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
 impl Lister<'_> {
     /// An access token to ask with, from whichever signed-in store has an
     /// unexpired one. Read only, always: this never refreshes.
@@ -447,26 +273,11 @@ impl Lister<'_> {
         let Some(token) = self.read_only_token() else {
             return Catalogue::fallback("anthropic", "no signed-in account has an unexpired token");
         };
-        let url = format!("{}?limit={PAGE_LIMIT}", self.sources.anthropic_url);
-        let headers = [
-            ("Authorization", format!("Bearer {token}")),
-            ("anthropic-beta", BETA_HEADER.to_owned()),
-            ("anthropic-version", "2023-06-01".to_owned()),
-        ];
-        match get(&url, &headers) {
+        match driver(ProviderId::Anthropic)
+            .catalog(Some(self.sources.anthropic_url), &Credential::Secret(token))
+        {
             Err(why) => Catalogue::fallback("anthropic", why),
-            Ok(listing) => {
-                let mut models: Vec<Model> =
-                    rows(&listing).iter().filter_map(anthropic_model).collect();
-                if models.is_empty() {
-                    return Catalogue::fallback(
-                        "anthropic",
-                        "the models endpoint returned nothing usable",
-                    );
-                }
-                order_models(&mut models);
-                self.live("anthropic", models)
-            }
+            Ok(listed) => self.live("anthropic", listed.iter().map(model_of).collect()),
         }
     }
 
@@ -475,37 +286,14 @@ impl Lister<'_> {
         let Some(key) = &self.sources.zai_key else {
             return Catalogue::fallback("zai", "no Z.ai key is stored");
         };
-        match get(
-            &self.sources.zai_url,
-            &[("Authorization", format!("Bearer {key}"))],
+        match driver(ProviderId::Zai).catalog(
+            Some(&self.sources.zai_url),
+            &Credential::Secret(key.clone()),
         ) {
             Err(why) => Catalogue::fallback("zai", why),
-            Ok(listing) => {
-                let mut models: Vec<Model> = rows(&listing)
-                    .iter()
-                    .filter_map(|r| {
-                        r.get("id")
-                            .and_then(Value::as_str)
-                            .filter(|i| !i.is_empty())
-                    })
-                    .map(|id| Model {
-                        id: id.to_owned(),
-                        label: id.to_owned(),
-                        context_window: None,
-                        max_output: None,
-                        released_at: None,
-                        fast: is_fast_tier(id, ""),
-                        context_from: None,
-                    })
-                    .collect();
-                if models.is_empty() {
-                    return Catalogue::fallback(
-                        "zai",
-                        "the models endpoint returned nothing usable",
-                    );
-                }
+            Ok(listed) => {
+                let mut models: Vec<Model> = listed.iter().map(model_of).collect();
                 self.publish_contexts(&mut models);
-                order_models(&mut models);
                 self.live("zai", models)
             }
         }
@@ -514,8 +302,9 @@ impl Lister<'_> {
     /// Each Z.ai model's context window from Z.ai's published table; when that page cannot
     /// be read or parsed this time, the window the last catalogue had for the model stays.
     fn publish_contexts(&self, models: &mut [Model]) {
-        let published = match get_text(&self.sources.zai_docs_url) {
-            Ok(text) => parse_published_contexts(&text),
+        let published = match crate::providers::zai::published_contexts(&self.sources.zai_docs_url)
+        {
+            Ok(windows) => windows,
             Err(why) => {
                 tracing::debug!(%why, "Z.ai's published context windows not read");
                 std::collections::BTreeMap::new()
@@ -694,55 +483,19 @@ mod tests {
             context_window: None,
             max_output: None,
             released_at: released.map(str::to_owned),
-            fast: is_fast_tier(id, ""),
+            fast: crate::providers::catalog::is_fast_tier(id, ""),
             context_from: None,
         }
     }
 
     #[test]
-    fn orders_by_date_then_version_then_plain_before_suffixed() {
-        let mut models = vec![
-            model("glm-5.3-flash", None),
-            model("glm-4.5", None),
-            model("glm-5.3", None),
-            model("glm-5.10", None),
-            model("old", Some("2025-01-01T00:00:00Z")),
-            model("new", Some("2026-01-01T00:00:00Z")),
-        ];
-        order_models(&mut models);
-        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            [
-                "new",
-                "old",
-                "glm-5.10",
-                "glm-5.3",
-                "glm-5.3-flash",
-                "glm-4.5"
-            ]
-        );
-    }
-
-    #[test]
-    fn the_fast_tier_is_read_from_the_name() {
-        assert!(is_fast_tier("glm-5.3-flash", ""));
-        assert!(is_fast_tier("claude-x", "Claude Haiku 9"));
-        assert!(
-            !is_fast_tier("minimal-model", ""),
-            "a word inside a word is not the tier"
-        );
-        assert!(!is_fast_tier("glm-5.3", ""));
-    }
-
-    #[test]
     fn selectors_resolve_to_the_current_model() {
-        let mut models = vec![
+        // As the driver lists them: newest first.
+        let models = vec![
             model("glm-5.3", None),
             model("glm-5.3-flash", None),
             model("glm-4.5", None),
         ];
-        order_models(&mut models);
         let list = Catalogue {
             provider: "zai",
             models,
@@ -772,41 +525,5 @@ mod tests {
         };
         assert_eq!(resolve_model("latest", &empty).id, None);
         assert_eq!(resolve_model("glm-5", &empty).id.as_deref(), Some("glm-5"));
-    }
-
-    #[test]
-    fn reads_an_anthropic_row_and_drops_one_without_an_id() {
-        let row = json!({"id": "m-1", "display_name": "M One", "max_input_tokens": 1000, "max_tokens": 0, "created_at": "2026-01-01T00:00:00Z"});
-        let parsed = anthropic_model(&row).unwrap();
-        assert_eq!(parsed.label, "M One");
-        assert_eq!(parsed.context_window, Some(1000.0));
-        assert_eq!(parsed.max_output, None, "a zero is nobody saying");
-        assert!(anthropic_model(&json!({"display_name": "x"})).is_none());
-    }
-
-    #[test]
-    fn z_ai_s_published_overview_gives_each_model_its_context_window() {
-        // The page as docs.z.ai served it on 20 Dec 2026 (goldens/service/zai-overview.md).
-        let page = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/goldens/service/zai-overview.md"
-        ));
-        let windows = parse_published_contexts(page);
-        assert_eq!(windows.get("glm-5.4"), Some(&1_000_000));
-        assert_eq!(windows.get("glm-5.3-flash"), Some(&1_000_000));
-        assert_eq!(
-            windows.get("glm-5.2"),
-            Some(&1_000_000),
-            "a row quoted with >"
-        );
-        assert_eq!(windows.get("glm-5.1"), Some(&200_000));
-        assert_eq!(windows.get("glm-4.6"), Some(&200_000));
-        assert_eq!(windows.get("glm-image"), None, "not a size: skipped");
-        assert!(windows.len() >= 10, "{windows:?}");
-        assert_eq!(tokens("128k"), Some(128_000));
-        assert_eq!(tokens("131072"), Some(131_072));
-        assert_eq!(tokens("1.5M"), Some(1_500_000));
-        assert_eq!(tokens("multiple resolutions"), None);
-        assert_eq!(context_key(" GLM-5.4[1m] "), "glm-5.4");
     }
 }

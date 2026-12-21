@@ -310,8 +310,13 @@ fn a_retry_after_date_is_read_like_a_count_of_seconds() {
         "{}",
         1,
     );
-    let answer = super::fetch::fetch_usage(&url, "tok");
-    let ms = answer.retry_after_ms.unwrap();
+    let failed = crate::providers::driver(crate::providers::ProviderId::Anthropic)
+        .poll(
+            Some(&url),
+            &crate::providers::Credential::Secret("tok".into()),
+        )
+        .unwrap_err();
+    let ms = failed.retry_after_ms.unwrap();
     assert!(
         (100_000.0..=120_000.0).contains(&ms),
         "Retry-After as a date gave {ms} ms"

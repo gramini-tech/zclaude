@@ -19,7 +19,20 @@
 //! - Error bodies from an Anthropic-speaking upstream are forwarded unmodified; a
 //!   translated upstream's errors are re-shaped as Anthropic errors keeping the reason.
 
+pub mod anthropic;
+pub mod catalog;
 pub mod harness;
+pub mod local;
+mod messages;
+mod pending;
+pub mod poll;
+pub mod wire;
+pub mod zai;
+
+#[cfg(test)]
+mod golden;
+#[cfg(test)]
+mod golden_tests;
 
 use std::fmt;
 
@@ -285,10 +298,13 @@ pub enum HeaderPolicy {
     Allow(&'static [&'static str]),
 }
 
-/// Headers no upstream ever receives from the client, on any policy.
+/// Headers no upstream ever receives from the client, on any policy, and none the router
+/// relays back (hop-by-hop, plus `host`).
 pub const ALWAYS_DROPPED: &[&str] = &[
     "connection",
     "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
     "proxy-connection",
     "te",
     "trailer",
@@ -310,7 +326,11 @@ pub struct Outbound<'a> {
     /// The account's name (its profile), and its endpoint when the profile sets one.
     pub account: &'a str,
     pub endpoint: Option<&'a str>,
+    /// The model to send: the account's pinned model, the selector the catalogue resolved,
+    /// or the request's own model as normalised.
     pub model: &'a str,
+    /// The request's own model ends in `[1m]` (Claude Code's one-million-context path).
+    pub one_million: bool,
     pub credential: &'a Credential,
     /// Extra headers the profile declares (already checked against the deny-list).
     pub extra_headers: &'a [(String, String)],
@@ -327,15 +347,45 @@ pub struct Upstream {
     pub translated: bool,
 }
 
+/// How a burst of throttling is paced (`router.json` `burst`): a 429 that is not a spent quota
+/// is waited out on the same account up to `max_attempts` times.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Burst {
+    pub max_attempts: u64,
+    pub max_wait_ms: f64,
+    /// A `retry-after` longer than this is a spent quota, not a burst.
+    pub quota_threshold_ms: f64,
+}
+
+impl Default for Burst {
+    fn default() -> Self {
+        Self {
+            max_attempts: 2,
+            max_wait_ms: 10_000.0,
+            quota_threshold_ms: 60_000.0,
+        }
+    }
+}
+
 /// The upstream's reply, as a driver judges it.
 pub struct Reply<'a> {
+    /// `0` with `error` set: the call never got an answer.
     pub status: u16,
     pub headers: &'a HeaderMap,
     /// The body when it was read (errors are read; a 2xx stream is not).
     pub body: Option<&'a [u8]>,
+    /// A transport failure (connect, reset, timeout), as its message.
+    pub error: Option<&'a str>,
     /// Bytes have already gone to the client: nothing may be retried or handed off.
     pub streamed: bool,
     pub now_ms: f64,
+    /// Tries already made on this account for this request (a retry is a second try).
+    pub attempts: u64,
+    pub burst: Burst,
+    /// The tier the request names, so a model-scoped refusal binds only that tier.
+    pub tier: Option<Tier>,
+    /// A number in `[0, 1)` for the retry jitter, handed in so a verdict is a pure function.
+    pub jitter: f64,
 }
 
 /// What a penalty covers.
@@ -350,7 +400,9 @@ pub enum PenaltyScope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Penalty {
     pub scope: PenaltyScope,
-    pub for_ms: u64,
+    /// `None`: until the refusing window's own reset, which the router knows from the
+    /// account's windows.
+    pub for_ms: Option<u64>,
     pub why: String,
 }
 
@@ -370,8 +422,34 @@ pub enum Verdict {
     /// The token was refused: read the login afresh (a renewal may have rotated it), then
     /// retry once on the new token.
     Reauth,
-    /// Move to the next target, the account sitting out when `penalty` says so.
-    Next { penalty: Option<Penalty> },
+    /// Move to the next target, the account sitting out when `penalty` says so. `why` is
+    /// what the 503 lists when every target refuses.
+    Next {
+        penalty: Option<Penalty>,
+        why: String,
+    },
+}
+
+/// A usage source that gave no reading: the state word usage.json files, and what the poller's
+/// backoff needs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PollFailure {
+    /// `unauthorized`, `throttled`, `offline`, `error` or `unknown`.
+    pub state: &'static str,
+    pub detail: Option<String>,
+    /// A 429's own wait.
+    pub retry_after_ms: Option<f64>,
+}
+
+impl PollFailure {
+    #[must_use]
+    pub const fn new(state: &'static str) -> Self {
+        Self {
+            state,
+            detail: None,
+            retry_after_ms: None,
+        }
+    }
 }
 
 /// A request the driver cannot express for its provider.
@@ -486,14 +564,48 @@ pub trait Driver: Send + Sync {
     /// # Errors
     ///
     /// The source could not be read.
-    fn poll(&self, _endpoint: Option<&str>, _credential: &Credential) -> Result<Reading, String> {
-        Err(format!("{} has no usage source", self.id()))
+    fn poll(
+        &self,
+        _endpoint: Option<&str>,
+        _credential: &Credential,
+    ) -> Result<Reading, PollFailure> {
+        Err(PollFailure {
+            detail: Some(format!("{} has no usage source", self.id())),
+            ..PollFailure::new("unknown")
+        })
     }
 
-    /// The environment Claude Code runs with when launched directly on such an account;
-    /// `None` for a provider Claude Code cannot talk to itself.
+    /// The plan an account's billing stands for, as the pages name it.
+    fn plan(&self, _billing: &Billing) -> Option<&'static str> {
+        None
+    }
+
+    /// The environment Claude Code runs with when launched directly on such an account,
+    /// every variable in the order it is set. `declared` carries what the launch knows: the
+    /// inherited environment (`base`), the profile's extra lines (`extra`) and the provider's
+    /// own facts. `None` for a provider Claude Code cannot talk to itself.
     fn launch_env(&self, _declared: &Value) -> Option<Vec<(String, String)>> {
         None
+    }
+}
+
+/// The driver of a provider. A provider without one yet answers with a driver that refuses
+/// every call.
+#[must_use]
+pub fn driver(id: ProviderId) -> &'static dyn Driver {
+    static ANTHROPIC: anthropic::Anthropic = anthropic::Anthropic;
+    static ZAI: zai::Zai = zai::Zai;
+    static LOCAL: local::Local = local::Local;
+    static GOOGLE: pending::Pending = pending::Pending(ProviderId::Google);
+    static OPENAI: pending::Pending = pending::Pending(ProviderId::OpenAi);
+    static XAI: pending::Pending = pending::Pending(ProviderId::Xai);
+    match id {
+        ProviderId::Anthropic => &ANTHROPIC,
+        ProviderId::Zai => &ZAI,
+        ProviderId::Local => &LOCAL,
+        ProviderId::Google => &GOOGLE,
+        ProviderId::OpenAi => &OPENAI,
+        ProviderId::Xai => &XAI,
     }
 }
 
