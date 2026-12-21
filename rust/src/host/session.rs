@@ -6,7 +6,9 @@
 //! Every write to the real terminal happens on this loop's thread, so the
 //! child's bytes and the bar's never interleave mid-sequence.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,12 +18,13 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 use crate::host::bar::Bar;
 use crate::host::filter::Filter;
-use crate::host::keys::find_menu_key;
+use crate::host::keys::{self, Key};
 use crate::host::live::{self, Live};
 use crate::host::menu::{Menu, Picked};
 use crate::host::{Seed, actions::Action};
 use crate::launch::envs::Vars;
 use crate::model::paths::Home;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// What the loop reacts to, from the threads around it.
 pub(crate) enum Event {
@@ -34,8 +37,10 @@ pub(crate) enum Event {
     Live(Live),
     /// What a menu action came to, for the bar.
     Notice(String),
-    /// The child stopped itself (Ctrl-Z): the host stops with it.
+    /// The suspend key was pressed, or the child stopped itself: the host stops with it.
     Stopped,
+    /// What the terminal answered to a question of the host's (a cursor-position query).
+    Reply(Vec<u8>),
     Exit(u32),
 }
 
@@ -150,7 +155,13 @@ pub fn run(launch: Launch<'_>, on_spawn: impl FnOnce(u32)) -> Result<i32> {
         let tx = tx.clone();
         thread::spawn(move || {
             let mut buffer = [0u8; 16 * 1024];
-            while let Ok(read) = reader.read(&mut buffer) {
+            loop {
+                let read = match reader.read(&mut buffer) {
+                    Ok(read) => read,
+                    // The host stopping and continuing interrupts the read: it goes on.
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
                 if read == 0
                     || tx
                         .send(Event::Output(
@@ -166,7 +177,6 @@ pub fn run(launch: Launch<'_>, on_spawn: impl FnOnce(u32)) -> Result<i32> {
     }
     let pid = child.process_id().unwrap_or(0);
     on_spawn(pid);
-    spawn_waiter(child, tx.clone());
     trace(&format!(
         "start: size {cols}x{rows}, cursor {position:?}, pid {pid}"
     ));
@@ -175,12 +185,17 @@ pub fn run(launch: Launch<'_>, on_spawn: impl FnOnce(u32)) -> Result<i32> {
     let (_, cursor_row) = position.unwrap_or((0, rows.saturating_sub(1)));
     let mut out = std::io::stdout().lock();
     out.write_all(&clean_top(rows, cursor_row))?;
-    spawn_input(tx.clone());
+    let asking = Arc::new(AtomicBool::new(false));
+    spawn_input(tx.clone(), Arc::clone(&asking));
     spawn_ticks(tx.clone());
     spawn_resizes(tx.clone());
     live::follow(launch.home.clone(), tx.clone());
 
+    let self_stops = Arc::new(AtomicUsize::new(0));
+    spawn_waiter(child, tx.clone(), Arc::clone(&self_stops));
     let mut host = Host::new(launch.seed, launch.home, tx, cols, rows, pid);
+    host.self_stops = Arc::clone(&self_stops);
+    host.asking = Arc::clone(&asking);
     out.write_all(&host.filter.region())?;
     host.dirty = true;
     host.flush_bar(&mut out)?;
@@ -210,8 +225,15 @@ fn loop_events(
     let mut exit = None;
     let mut output_done = false;
     loop {
-        let event = if host.dirty {
-            match rx.recv_timeout(QUIET) {
+        // A tail that may be the start of a key is held for a moment, in case the rest of the
+        // key is in the next read; then it goes to the child as it is.
+        let wait = host
+            .held_for()
+            .map_or(QUIET, |for_how_long| for_how_long.min(QUIET));
+        let event = if let Some(event) = host.deferred.pop_front() {
+            Some(event)
+        } else if host.dirty || host.holding() {
+            match rx.recv_timeout(wait.max(Duration::from_millis(1))) {
                 Ok(event) => Some(event),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -223,6 +245,7 @@ fn loop_events(
             }
         };
         let Some(event) = event else {
+            host.release_held(writer)?;
             host.flush_bar(out)?;
             continue;
         };
@@ -232,19 +255,21 @@ fn loop_events(
             Event::Input(bytes) => host.input(&bytes, out, writer)?,
             Event::Resize => host.resized(out, master)?,
             Event::Tick => host.tick(),
+            Event::Reply(bytes) => host.answer.extend_from_slice(&bytes),
             Event::Live(live) => host.live_changed(live, out)?,
             Event::Notice(text) => host.noticed(text),
             Event::Stopped => {
-                // The child stopped itself (Ctrl-Z): put the terminal back, stop with it, and
-                // when the shell brings this process back, bring the child back on a clean top row.
+                // The suspend key (or a stop of the child's own): the terminal goes back to the
+                // shell and this process stops with the child, so the shell's job control sees
+                // one suspended job; when the shell brings it back (`fg`), the child comes too.
                 trace("stopped");
-                out.write_all(bar_off(host.rows).as_bytes())?;
+                host.stopped(out)?;
                 out.flush()?;
                 raw.take();
-                let _ = signal_hook::low_level::raise(signal_hook::consts::SIGTSTP);
-                trace("continued");
+                let suspended = nix::sys::signal::raise(nix::sys::signal::Signal::SIGTSTP);
+                trace(&format!("continued: {suspended:?}"));
                 *raw = Some(RawMode::enter()?);
-                host.resumed(out, master)?;
+                host.resumed(out, master, rx)?;
             }
             Event::Exit(code) => exit = Some(code),
         }
@@ -276,8 +301,21 @@ struct Host {
     seed: Seed,
     home: Home,
     tx: Sender<Event>,
-    /// The child's pid, for the SIGCONT after a stop (0: unknown).
+    /// The child's pid, for the stop and the SIGCONT after it (0: unknown).
     child_pid: u32,
+    /// Stops the host asked for itself (its own SIGSTOP of the child): the waiter's report
+    /// of one is not a stop of the child's own.
+    self_stops: Arc<AtomicUsize>,
+    /// Set while the host asks the terminal where the cursor is: the reader thread then
+    /// brings it what the terminal answers, instead of passing it on as typing.
+    asking: Arc<AtomicBool>,
+    /// The terminal's answer to that question, as it comes.
+    answer: Vec<u8>,
+    /// What came in while the question was open: handled once it is closed.
+    deferred: VecDeque<Event>,
+    /// Input whose tail may be the start of a key the host keeps, held from the child.
+    held_input: Vec<u8>,
+    held_until: Option<Instant>,
     /// The last action's result, and when it came: it shows for a moment.
     notice: Option<(String, Instant)>,
     /// When the child last wrote: the bar waits for a quiet moment.
@@ -286,6 +324,12 @@ struct Host {
 
 /// How long the child's output must pause before the bar is drawn in between.
 const QUIET: Duration = Duration::from_millis(25);
+/// How long the host waits for the terminal to say where the cursor is.
+const ANSWER: Duration = Duration::from_millis(500);
+/// How long an escape on its own is held from the child for the rest of a key.
+const HOLD_SEQ: Duration = Duration::from_secs(1);
+/// How long a tail that may start a key is held from the child for the rest of the key.
+const HOLD: Duration = Duration::from_millis(20);
 /// How long an action's result stays in the bar.
 const NOTICE_FOR: Duration = Duration::from_secs(5);
 
@@ -313,6 +357,12 @@ impl Host {
             home,
             tx,
             child_pid,
+            self_stops: Arc::default(),
+            asking: Arc::default(),
+            answer: Vec::new(),
+            deferred: VecDeque::new(),
+            held_input: Vec::new(),
+            held_until: None,
             notice: None,
             last_output: Instant::now(),
         }
@@ -345,37 +395,176 @@ impl Host {
         Ok(())
     }
 
+    /// What the person typed. Keys the host keeps (menu, suspend) are taken out wherever they
+    /// fall, even right after each other in one read or split across two; the rest goes to
+    /// the child. Nothing reaches the child from another path.
     fn input(&mut self, bytes: &[u8], out: &mut impl Write, writer: &mut impl Write) -> Result<()> {
-        if self.menu.is_some() {
-            // The menu key closes the menu, in whatever shape it arrives (its digits and
-            // letters must not be read as menu lines).
-            let Some(key) = find_menu_key(bytes) else {
-                return self.menu_input(bytes, out, writer);
+        let mut data = std::mem::take(&mut self.held_input);
+        self.held_until = None;
+        data.extend_from_slice(bytes);
+        loop {
+            let found = keys::find(&data);
+            if self.menu.is_some() && found.is_none() {
+                let left = self.menu_input(&data, out)?;
+                data.drain(..data.len() - left);
+                if data.is_empty() {
+                    return Ok(());
+                }
+                continue;
+            }
+            let Some(found) = found else {
+                let tail = keys::partial(&data);
+                let (to_child, held) = data.split_at(data.len() - tail);
+                writer.write_all(to_child)?;
+                writer.flush()?;
+                if !held.is_empty() {
+                    // An escape on its own may be followed by the rest of a sequence in the next
+                    // read; a sequence already started (`ESC [ ...` without its last letter) is
+                    // never something a person typed, so it can wait longer for that letter.
+                    self.held_input = held.to_vec();
+                    let started = held.first() == Some(&0x1b) && held.get(1) == Some(&b'[');
+                    self.held_until = Some(Instant::now() + if started { HOLD_SEQ } else { HOLD });
+                }
+                return Ok(());
             };
-            let (before, rest) = bytes.split_at(key.at.min(bytes.len()));
-            self.menu_input(before, out, writer)?;
-            if self.menu.is_some() && !key.release {
-                self.close_menu(out)?;
+            // What comes before the key: the child's, or the open menu's.
+            let before = data.get(..found.at).unwrap_or_default().to_vec();
+            data.drain(..found.at + found.len);
+            if self.menu.is_some() {
+                let left = self.menu_input(&before, out)?;
+                if left > 0 {
+                    // The menu closed on a key in front: the rest is typed into the child.
+                    let mut rest = before
+                        .get(before.len() - left..)
+                        .unwrap_or_default()
+                        .to_vec();
+                    rest.extend_from_slice(&data);
+                    data = rest;
+                    continue;
+                }
+            } else {
+                writer.write_all(&before)?;
+                writer.flush()?;
             }
-            return self.input(rest.get(key.len..).unwrap_or_default(), out, writer);
-        }
-        if let Some(key) = find_menu_key(bytes) {
-            let (before, rest) = bytes.split_at(key.at.min(bytes.len()));
-            writer.write_all(before)?;
-            writer.flush()?;
-            let after = rest.get(key.len..).unwrap_or_default();
-            if key.release {
+            if found.release {
                 // The child never saw this key's press, so it does not see its release.
-                return self.input(after, out, writer);
+            } else {
+                match found.key {
+                    Key::Menu => {
+                        if self.menu.is_some() {
+                            self.close_menu(out)?;
+                        } else {
+                            self.open_menu(out)?;
+                        }
+                    }
+                    Key::Suspend => {
+                        if self.menu.is_some() {
+                            self.close_menu(out)?;
+                        }
+                        self.suspend();
+                    }
+                }
             }
-            self.open_menu(out)?;
-            if !after.is_empty() {
-                self.menu_input(after, out, writer)?;
+            if data.is_empty() {
+                return Ok(());
             }
-        } else {
-            writer.write_all(bytes)?;
-            writer.flush()?;
         }
+    }
+
+    /// The suspend key: the child stops first (it is in a session of its own, so the shell's
+    /// job control would never reach it), then the loop stops this process.
+    fn suspend(&mut self) {
+        trace("suspend key");
+        self.stop_child();
+        let _ = self.tx.send(Event::Stopped);
+    }
+
+    fn stop_child(&mut self) {
+        if self.child_pid != 0 {
+            self.self_stops.fetch_add(1, Ordering::SeqCst);
+            let stopped = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(i32::try_from(self.child_pid).unwrap_or(-1)),
+                nix::sys::signal::Signal::SIGSTOP,
+            );
+            trace(&format!("child stopped by the host: {stopped:?}"));
+        }
+    }
+
+    /// The terminal for the shell again: the bar row cleared, the region whole, the alternate
+    /// screen left if the child was on it (the terminal keeps it for when the child returns).
+    fn stopped(&mut self, out: &mut impl Write) -> Result<()> {
+        out.write_all(bar_off(self.rows).as_bytes())?;
+        if self.shadow.screen().alternate_screen() {
+            out.write_all(b"\x1b[?1049l")?;
+        }
+        Ok(())
+    }
+
+    /// Whether input is held back from the child, and for how much longer.
+    fn holding(&self) -> bool {
+        !self.held_input.is_empty()
+    }
+
+    fn held_for(&self) -> Option<Duration> {
+        self.held_until
+            .map(|until| until.saturating_duration_since(Instant::now()))
+    }
+
+    /// Where the shell left the cursor (0-based row), asking the terminal: the one reader of
+    /// the keyboard brings the answer while the question is open, and anything typed meanwhile
+    /// is kept for after. A terminal that does not answer within the moment is taken to have
+    /// left the cursor on the last row.
+    fn cursor_row(&mut self, rx: &Receiver<Event>) -> Option<u16> {
+        self.answer.clear();
+        self.asking.store(true, Ordering::SeqCst);
+        let asked = (|| -> Result<()> {
+            let mut out = std::io::stdout().lock();
+            out.write_all(b"\x1b[6n")?;
+            out.flush()?;
+            Ok(())
+        })();
+        let deadline = Instant::now() + ANSWER;
+        while asked.is_ok() && !self.answer.contains(&b'R') {
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Event::Reply(bytes)) => self.answer.extend_from_slice(&bytes),
+                Ok(event) => self.deferred.push_back(event),
+                Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {
+                    break;
+                }
+            }
+        }
+        self.asking.store(false, Ordering::SeqCst);
+        // The row of `CSI row ; col R`, with anything that came after it kept as typing.
+        let row = self
+            .answer
+            .windows(2)
+            .position(|w| w == b"\x1b[")
+            .and_then(|at| {
+                let end = at + self.answer.get(at..)?.iter().position(|b| *b == b'R')? + 1;
+                let text = std::str::from_utf8(self.answer.get(at + 2..end - 1)?).ok()?;
+                let rest = self.answer.get(end..)?.to_vec();
+                if !rest.is_empty() {
+                    self.deferred.push_back(Event::Input(rest));
+                }
+                text.split(';')
+                    .next()?
+                    .parse::<u16>()
+                    .ok()
+                    .map(|row| row.saturating_sub(1))
+            });
+        self.answer.clear();
+        row
+    }
+
+    /// The moment passed and nothing completed the held tail: it is the child's after all.
+    fn release_held(&mut self, writer: &mut impl Write) -> Result<()> {
+        if !self.holding() || self.held_until.is_some_and(|until| Instant::now() < until) {
+            return Ok(());
+        }
+        let held = std::mem::take(&mut self.held_input);
+        self.held_until = None;
+        writer.write_all(&held)?;
+        writer.flush()?;
         Ok(())
     }
 
@@ -403,31 +592,42 @@ impl Host {
         Ok(())
     }
 
-    /// Back from a stop: raw mode again, the child on a clean top row (the shell's lines go up
-    /// into scrollback), a resize either way so a child that repaints on SIGWINCH repaints, then
-    /// the child continued (it is in a session of its own, so the shell's SIGCONT never reached it).
+    /// Back from a stop (`fg`): raw mode is on again (the loop did that); the child's screen
+    /// as it left it, or a clean top row for one that was on the main screen; the child's
+    /// terminal at the size the terminal has now, then the child continued and asked to
+    /// repaint (a SIGWINCH of its own: the shell's SIGCONT went to this process alone, the
+    /// child being in a session of its own).
     fn resumed(
         &mut self,
         out: &mut impl Write,
         master: &dyn portable_pty::MasterPty,
+        rx: &Receiver<Event>,
     ) -> Result<()> {
         let (cols, rows) = size();
-        let position = crossterm::cursor::position();
-        trace(&format!("resumed: size {cols}x{rows}, cursor {position:?}"));
-        let (_, cursor_row) = position.unwrap_or((0, rows.saturating_sub(1)));
-        out.write_all(&clean_top(rows, cursor_row))?;
+        let alt = self.shadow.screen().alternate_screen();
+        let position = self.cursor_row(rx);
+        trace(&format!(
+            "resumed: size {cols}x{rows}, cursor {position:?}, alternate screen {alt}"
+        ));
         self.set_size(cols, rows, out)?;
-        master.resize(self.pty_size(self.child_rows()))?;
-        if self.child_rows() > 2 {
-            master.resize(self.pty_size(self.child_rows() - 1))?;
-            master.resize(self.pty_size(self.child_rows()))?;
+        if alt {
+            // The screen the terminal kept, painted again as the child last drew it.
+            out.write_all(b"\x1b[?1049h")?;
+            out.write_all(self.shadow.screen().contents_formatted().as_bytes())?;
+            out.write_all(&self.filter.region())?;
+            out.write_all(&cursor_back(self.shadow.screen()))?;
+        } else {
+            // The shell's lines go up into scrollback; the child's screen starts at the top.
+            out.write_all(&clean_top(rows, position.unwrap_or(rows.saturating_sub(1))))?;
         }
+        master.resize(self.pty_size(self.child_rows()))?;
         if self.child_pid != 0 {
-            let continued = nix::sys::signal::kill(
-                nix::unistd::Pid::from_raw(i32::try_from(self.child_pid).unwrap_or(-1)),
-                nix::sys::signal::Signal::SIGCONT,
-            );
-            trace(&format!("continued the child: {continued:?}"));
+            let child = nix::unistd::Pid::from_raw(i32::try_from(self.child_pid).unwrap_or(-1));
+            let continued = nix::sys::signal::kill(child, nix::sys::signal::Signal::SIGCONT);
+            let repainted = nix::sys::signal::kill(child, nix::sys::signal::Signal::SIGWINCH);
+            trace(&format!(
+                "continued the child: {continued:?}, asked it to repaint: {repainted:?}"
+            ));
         }
         self.dirty = true;
         Ok(())
@@ -519,48 +719,42 @@ impl Host {
         Ok(())
     }
 
-    fn menu_input(
-        &mut self,
-        bytes: &[u8],
-        out: &mut impl Write,
-        writer: &mut impl Write,
-    ) -> Result<()> {
+    /// Keys pressed while the menu is open. Returns the bytes left when the menu closed
+    /// on one of them: they were typed after that key, and the caller routes them again.
+    fn menu_input(&mut self, bytes: &[u8], out: &mut impl Write) -> Result<usize> {
         for (at, &byte) in bytes.iter().enumerate() {
             let picked = self
                 .menu
                 .as_mut()
                 .map_or(Picked::Nothing, |menu| menu.key(byte, &self.live));
-            match picked {
-                Picked::Nothing => {}
-                Picked::Redraw => self.draw_menu(out)?,
-                Picked::Close => {
-                    self.close_menu(out)?;
-                    let rest = bytes.get(at + 1..).unwrap_or_default();
-                    if !rest.is_empty() {
-                        writer.write_all(rest)?;
-                        writer.flush()?;
-                    }
-                    return Ok(());
+            let closed = match picked {
+                Picked::Nothing => None,
+                Picked::Redraw => {
+                    self.draw_menu(out)?;
+                    None
                 }
+                Picked::Close => Some(false),
                 Picked::Say(text) => {
                     self.close_menu(out)?;
                     self.noticed(text);
-                    return Ok(());
+                    Some(true)
                 }
                 Picked::Run(action) => {
                     self.close_menu(out)?;
                     self.run(action);
-                    return Ok(());
+                    Some(true)
                 }
-            }
-            if picked == Picked::Redraw {
-                self.draw_menu(out)?;
+            };
+            if let Some(closed) = closed {
+                if !closed {
+                    self.close_menu(out)?;
+                }
+                return Ok(bytes.len() - at - 1);
             }
         }
-        Ok(())
+        Ok(0)
     }
 
-    /// The action on its own thread; its result reaches the bar as a notice.
     fn run(&self, action: Action) {
         let tx = self.tx.clone();
         action.run_off_thread(self.home.clone(), move |text| {
@@ -593,7 +787,11 @@ impl Host {
 /// The child's exit, stop and continuation, as `waitpid` reports them (the
 /// pseudo-terminal's own `wait` does not look at stops).
 #[cfg(unix)]
-fn spawn_waiter(child: Box<dyn portable_pty::Child + Send + Sync>, tx: Sender<Event>) {
+fn spawn_waiter(
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    tx: Sender<Event>,
+    self_stops: Arc<AtomicUsize>,
+) {
     use nix::sys::wait::WaitPidFlag;
     thread::spawn(move || {
         let pid = nix::unistd::Pid::from_raw(
@@ -614,7 +812,14 @@ fn spawn_waiter(child: Box<dyn portable_pty::Child + Send + Sync>, tx: Sender<Ev
                     return;
                 }
                 Ok(nix::sys::wait::WaitStatus::Stopped(_, _)) => {
-                    let _ = tx.send(Event::Stopped);
+                    // The host counts a stop before it sends its SIGSTOP, so the count is there
+                    // when the kernel reports that stop; a report with no count behind it is a
+                    // stop the child came to by itself, which the host follows.
+                    if self_stops.load(Ordering::SeqCst) == 0 {
+                        let _ = tx.send(Event::Stopped);
+                    } else {
+                        self_stops.fetch_sub(1, Ordering::SeqCst);
+                    }
                 }
                 Ok(_) | Err(nix::errno::Errno::EINTR) => {}
                 Err(_) => {
@@ -626,18 +831,24 @@ fn spawn_waiter(child: Box<dyn portable_pty::Child + Send + Sync>, tx: Sender<Ev
     });
 }
 
-fn spawn_input(tx: Sender<Event>) {
+fn spawn_input(tx: Sender<Event>, asking: Arc<AtomicBool>) {
     thread::spawn(move || {
         let mut stdin = std::io::stdin().lock();
         let mut buffer = [0u8; 4096];
-        while let Ok(read) = stdin.read(&mut buffer) {
-            if read == 0
-                || tx
-                    .send(Event::Input(
-                        buffer.get(..read).unwrap_or_default().to_vec(),
-                    ))
-                    .is_err()
-            {
+        loop {
+            // The host stopping and continuing interrupts the read: it goes on.
+            let read = match stdin.read(&mut buffer) {
+                Ok(read) => read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            let bytes = buffer.get(..read).unwrap_or_default().to_vec();
+            let event = if asking.load(Ordering::SeqCst) {
+                Event::Reply(bytes)
+            } else {
+                Event::Input(bytes)
+            };
+            if read == 0 || tx.send(event).is_err() {
                 break;
             }
         }
