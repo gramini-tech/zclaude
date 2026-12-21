@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  accountState,
   accountsTable,
   chainEditor,
   cleanChain,
@@ -295,4 +296,20 @@ test("the context editor: typed text is kept, Set and Clear reach the handlers w
   assert.equal(row(draw()).byClass("refused")[0].textContent, "refused by the daemon");
   assert.equal(row(draw()).byTag("input")[0].getAttribute("aria-label"), "Context window of glm-5");
   assert.equal(modelsTables({ unavailable: "down" }, view, handlers).className, "notice error");
+});
+
+test("the state column says when an account is locked, sitting out or waits for a sign-in", () => {
+  assert.equal(accountState({ locked: { source: "manual", until: null, why: "desktop" } }), "locked");
+  assert.equal(accountState({ locked: { source: "penalty", until: 1, why: "429" } }), "sitting out");
+  assert.equal(
+    accountState({ signedOut: true, locked: { source: "auth", why: "sign in on this machine" } }),
+    "signed out",
+  );
+  assert.equal(accountState({ locked: { source: "auth", why: "the access token has expired" } }), "needs sign-in");
+  assert.equal(
+    accountState({ locked: { source: "manual" }, quarantined: true }),
+    "locked",
+    "a hand lock names the row",
+  );
+  assert.equal(accountState({ locked: null }), "ok");
 });
