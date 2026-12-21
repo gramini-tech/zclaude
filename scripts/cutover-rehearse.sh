@@ -75,7 +75,7 @@ echo "== after cut-over"
 find "$Z" -mindepth 1 -maxdepth 1 -exec basename {} \; | sort | tr "\n" " "; echo
 readlink "$H/.local/bin/zclaude"
 grep -h -A3 ProgramArguments "$H"/Library/LaunchAgents/com.zclaude.*.plist | grep string | sort | uniq -c
-head -3 "$Z/bin/claude"
+head -3 "$Z/bin/claude" 2>/dev/null || echo "no claude shim (removed: not in use here)"
 ls "$H/.vscode/extensions" 2>/dev/null
 grep -c zclaude "$H/.zshrc" 2>/dev/null || echo "no .zshrc line"
 curl -fsS -m 2 http://127.0.0.1:34399/__zclaude/healthz | head -c 200; echo

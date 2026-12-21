@@ -103,8 +103,23 @@ for name in router sync keys; do
 done
 run "$installed" setup renewal
 
-step "4. shims and the editor item"
-run "$installed" setup shims
+step "4. shims and the editor item, as this machine uses them now"
+# The shims send a plain `claude` through zclaude only when a PATH line or an editor's process wrapper points at
+# them. Where neither does, the Node shim files are inert and would point at the app step 5 deletes: they go, and
+# nothing starts sending `claude` through zclaude that did not before.
+shims_used=0
+for rc in "$home_dir/.zshrc" "$home_dir/.bashrc"; do
+  [ -f "$rc" ] && grep -q 'zclaude: claude follows' "$rc" && shims_used=1
+done
+for settings in "$home_dir/Library/Application Support"/*/User/settings.json "$home_dir/.config"/*/User/settings.json; do
+  [ -f "$settings" ] && grep -q 'claudeCode.claudeProcessWrapper' "$settings" && shims_used=1
+done
+if [ "$shims_used" -eq 1 ]; then
+  run "$installed" setup shims
+else
+  echo "   the shims are not in use here (no PATH line, no editor wrapper): the Node shim files are removed"
+  run "$installed" setup shims --remove
+fi
 run "$installed" setup editor
 
 step "5. remove the Node install"
