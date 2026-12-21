@@ -1,7 +1,8 @@
 //! Starting Claude Code for a profile: `zclaude [profile] [claude args...]`,
 //! `exec` (what the shims run), `setup shims`, the launch table and the shims
 //! and the editors' process wrapper (Node's cli.js launch path, launch-build,
-//! launch-table, claude.js, global.js).
+//! launch-table, claude.js, global.js). On Windows the shims are this binary
+//! under other names, which only forward to it ([`forward_as_shim`]).
 //!
 //! Local only, by design: launching Claude Code, and installing or removing the
 //! shims (they must work while the daemon is down). The shims are also served
@@ -36,6 +37,8 @@ mod test_support;
 
 pub use envs::{Vars, build_plain_env, build_profile_env, env_of, process_vars};
 pub use run::exit_code;
+#[cfg(windows)]
+pub use shims::{Shim, forward_as_shim, started_as_shim};
 
 /// The environment a profile's Claude Code runs with: `base` plus the profile's
 /// `extra` lines, the config directory last. The one home of that environment;

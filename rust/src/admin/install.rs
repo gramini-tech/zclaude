@@ -90,6 +90,22 @@ fn replaceable(at: &Path, home: &Home, binary: &Path) -> bool {
 /// then make `zclaude` findable: a link in `~/.local/bin` or `~/bin` when one is on `PATH`, else a
 /// PATH line in the shell profile.
 pub fn install_self(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result<Installed> {
+    let mut done = place_binary(exe, home, env, os)?;
+    // The binary is in place under its own name; the shims, which are the binary under other
+    // names (Windows), link to it again.
+    if let Err(error) = crate::launch::shims::refresh(home, &done.binary)
+        && done.note.is_none()
+    {
+        done.note = Some(format!(
+            "the shims in {} still start the old binary: {error}; `zclaude setup shims` relinks them",
+            bin_dir(home).display()
+        ));
+    }
+    Ok(done)
+}
+
+/// Copy the running binary to `<home>/bin/zclaude` and make `zclaude` findable.
+fn place_binary(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result<Installed> {
     let binary = managed_binary(home);
     let same = fs::canonicalize(exe).ok() == fs::canonicalize(&binary).ok();
     if !same {

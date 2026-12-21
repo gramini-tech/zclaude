@@ -8,13 +8,27 @@ pub struct Env {
     vars: BTreeMap<String, String>,
 }
 
+/// A variable's name as zclaude looks it up. Windows names are case-insensitive and arrive as
+/// the system spelled them (`Path`, `ComSpec`); every lookup here asks for the upper-case name
+/// (`PATH`), so on Windows they are kept upper-case. Elsewhere a name is case-sensitive and kept.
+fn spelled(name: String, windows: bool) -> String {
+    if windows {
+        name.to_ascii_uppercase()
+    } else {
+        name
+    }
+}
+
 impl Env {
     /// The running process's environment (variables that are not UTF-8 are left out).
     #[must_use]
     pub fn process() -> Self {
         Self {
             vars: std::env::vars_os()
-                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .filter_map(|(k, v)| {
+                    let name = spelled(k.into_string().ok()?, cfg!(windows));
+                    Some((name, v.into_string().ok()?))
+                })
                 .collect(),
         }
     }
@@ -76,6 +90,15 @@ impl Env {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_names_are_looked_up_in_upper_case_and_others_are_kept() {
+        // 21 Dec 2026, lt2: Windows reported `Path`, every lookup asked for `PATH`, and the shim
+        // check and exec's search for the real claude saw no PATH at all.
+        assert_eq!(spelled("Path".to_owned(), true), "PATH");
+        assert_eq!(spelled("ComSpec".to_owned(), true), "COMSPEC");
+        assert_eq!(spelled("Path".to_owned(), false), "Path");
+    }
 
     #[test]
     fn zais_base_comes_from_the_environment_and_loses_its_slashes() {

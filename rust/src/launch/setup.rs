@@ -10,6 +10,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use serde_json::{Value, json};
 
+use crate::launch::claude_bin::shim_dir;
 use crate::launch::editors::{EditorResult, Outcome as Editor};
 use crate::launch::envs::{Vars, process_vars};
 use crate::launch::profiles::write_state;
@@ -34,12 +35,34 @@ fn installed_json(done: &Installed) -> Value {
         "dir": done.dir.to_string_lossy(),
         "wrapper": done.wrapper.to_string_lossy(),
         "rc": paths_json(&done.rc),
+        "userPath": done.user_path,
+        "copies": paths_json(&done.copies),
         "editors": editors_json(&done.editors),
     })
 }
 
 fn removed_json(done: &Removed) -> Value {
-    json!({ "rc": paths_json(&done.rc), "editors": editors_json(&done.editors) })
+    json!({
+        "rc": paths_json(&done.rc),
+        "userPath": done.user_path,
+        "editors": editors_json(&done.editors),
+    })
+}
+
+/// What put the shim directory on PATH: a line in each rc file (macOS and Linux), or the user's
+/// PATH in the registry (Windows).
+fn path_lines(rc: &[std::path::PathBuf], user_path: bool, dir: &std::path::Path) -> Vec<String> {
+    let mut lines: Vec<String> = rc
+        .iter()
+        .map(|path| format!("{} puts them first on PATH", path.display()))
+        .collect();
+    if user_path {
+        lines.push(format!(
+            "The user's PATH (HKCU\\Environment) puts {} first",
+            dir.display()
+        ));
+    }
+    lines
 }
 
 fn status_json(home: &Home, vars: &Vars) -> Value {
@@ -135,6 +158,12 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
         for path in &done.rc {
             cli::info(&format!("  Took the PATH line out of {}.", path.display()));
         }
+        if done.user_path {
+            cli::info(&format!(
+                "  Took {} off the user's PATH (the registry).",
+                shim_dir(&home).display()
+            ));
+        }
         report_editors(&done.editors);
         return Ok(cli::exit::OK);
     }
@@ -144,15 +173,20 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
         return Ok(cli::exit::OK);
     }
     cli::success(&format!("Shims written to {}.", done.dir.display()));
-    for path in &done.rc {
-        cli::info(&format!(
-            "  {} puts them first on PATH; open a new terminal to pick it up.",
-            path.display()
-        ));
+    let on_path = path_lines(&done.rc, done.user_path, &done.dir);
+    for line in &on_path {
+        cli::info(&format!("  {line}; open a new terminal to pick it up."));
     }
-    if done.rc.is_empty() {
+    if on_path.is_empty() {
         cli::warn(&format!(
             "No ~/.zshrc or ~/.bashrc was found. Put {} first on PATH yourself for plain `claude`.",
+            done.dir.display()
+        ));
+    }
+    for copy in &done.copies {
+        cli::warn(&format!(
+            "  {} is a copy, not a link: {} is on another volume than zclaude.exe.",
+            copy.display(),
             done.dir.display()
         ));
     }
@@ -184,14 +218,18 @@ mod tests {
         let done = shims::install_shims(&home, &vars, std::path::Path::new("/z/zclaude")).unwrap();
         assert_eq!(
             keys(&installed_json(&done)),
-            ["dir", "wrapper", "rc", "editors"]
+            ["dir", "wrapper", "rc", "userPath", "copies", "editors"]
+        );
+        assert_eq!(
+            installed_json(&done).get("userPath"),
+            Some(&Value::Bool(false))
         );
         assert_eq!(
             status_json(&home, &vars).get("installed"),
             Some(&Value::Bool(true))
         );
         let gone = shims::uninstall_shims(&home, &vars).unwrap();
-        assert_eq!(keys(&removed_json(&gone)), ["rc", "editors"]);
+        assert_eq!(keys(&removed_json(&gone)), ["rc", "userPath", "editors"]);
         assert_eq!(status_json(&home, &vars).get("wrapper"), Some(&Value::Null));
     }
 

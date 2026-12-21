@@ -3,29 +3,65 @@
 //! typed in any terminal starts through zclaude; `claude-vscode-wrapper` is
 //! what Claude Code's editor extension starts its sessions through. Both hand
 //! over to `zclaude exec`, which picks the account and runs the real claude.
-//! The terminal shim starts claude itself from the launch table when it can
-//! (a few milliseconds, no zclaude process); neither shim holds other logic,
-//! so updating zclaude updates them.
+//! Neither shim holds other logic, so updating zclaude updates them.
 //!
-//! The scripts are Node's, line for line, except that the lines naming Node and
-//! its entry file are gone: the hand-over is `exec <zclaude> exec -- "$@"`.
+//! macOS and Linux: shell scripts, Node's, line for line, except that the
+//! lines naming Node and its entry file are gone: the hand-over is
+//! `exec <zclaude> exec -- "$@"`. The terminal shim starts claude itself from
+//! the launch table when it can (a few milliseconds, no zclaude process). The
+//! shim directory goes first on PATH through the shell rc files.
+//!
+//! Windows ([`windows`]): no shell reads a script, and the editor's extension
+//! starts the wrapper without a shell, where Node refuses a `.cmd`, so the
+//! shims are the zclaude binary itself under two names, hard-linked
+//! (`claude.exe`, `claude-vscode-wrapper.exe`). Started as one, the binary
+//! only forwards ([`Shim`]): `zclaude.exe exec [--wrapper] -- <arguments>`
+//! beside it, answering with its exit code. The shim directory goes first on
+//! the user's PATH, in the registry (`HKCU\Environment`). A link keeps the
+//! bytes it was made from, so `self install` and `self update` relink the
+//! shims that exist ([`refresh`]) and the doctor fails on a stale one.
 
+#[cfg(any(windows, test))]
+use std::ffi::OsStr;
+#[cfg(any(windows, test))]
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(any(windows, test))]
+use std::process::Command;
 
 use crate::model::paths::Home;
 
 use crate::launch::claude_bin::shim_dir;
-use crate::launch::editors::{self, EditorResult};
+#[cfg(unix)]
+use crate::launch::editors;
+use crate::launch::editors::EditorResult;
 use crate::launch::envs::Vars;
+#[cfg(unix)]
 use crate::launch::table::{AUTO_PICK_SECONDS, TABLE_VERSION};
 
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
 const RC_MARKER: &str = "# zclaude: claude follows `zclaude use`";
-const TERMINAL_SHIM: &str = "claude";
-const WRAPPER_SHIM: &str = "claude-vscode-wrapper";
+/// The wrapper's name without an extension: what the editors' setting names, with the platform's own suffix.
+pub(crate) const WRAPPER_NAME: &str = "claude-vscode-wrapper";
+const TERMINAL_SHIM: &str = if cfg!(windows) {
+    "claude.exe"
+} else {
+    "claude"
+};
+pub(crate) const WRAPPER_SHIM: &str = if cfg!(windows) {
+    "claude-vscode-wrapper.exe"
+} else {
+    WRAPPER_NAME
+};
+#[cfg(unix)]
 const HEADER: &str = "# Written by zclaude. Starts claude on the account `zclaude use` chose; `zclaude setup shims --remove` removes it.";
 
+#[cfg(unix)]
 /// What a shim is written from.
 pub struct ShimSpec<'a> {
     /// The zclaude binary the shim hands over to.
@@ -37,6 +73,7 @@ pub struct ShimSpec<'a> {
 /// The editor wrapper: it names the binary directly, because an editor started
 /// from the dock has a PATH without it. With zclaude off and the editor's own
 /// claude first, that claude starts as the editor asked.
+#[cfg(unix)]
 #[must_use]
 pub fn wrapper_script(spec: &ShimSpec<'_>) -> String {
     let program = crate::model::proc::sh_quote(&spec.program.to_string_lossy());
@@ -58,6 +95,7 @@ pub fn wrapper_script(spec: &ShimSpec<'_>) -> String {
 /// claude, a header or project env file of the person's own, no table, `auto`
 /// with no fresh pick, a router that is not running, a profile the table
 /// leaves out (Z.ai).
+#[cfg(unix)]
 #[must_use]
 pub fn terminal_script(spec: &ShimSpec<'_>) -> String {
     let off = crate::model::proc::sh_quote(&spec.off.to_string_lossy());
@@ -120,6 +158,43 @@ pub fn wrapper_path(home: &Home) -> PathBuf {
     shim_dir(home).join(WRAPPER_SHIM)
 }
 
+/// One of the two shims: which zclaude a copy of the binary is started as (Windows).
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shim {
+    /// `claude`: a terminal's plain `claude`.
+    Terminal,
+    /// The editors' process wrapper.
+    Wrapper,
+}
+
+#[cfg(any(windows, test))]
+impl Shim {
+    /// What the shim runs: `program exec [--wrapper] -- arguments`.
+    pub(crate) fn command(self, program: &Path, args: &[OsString]) -> Command {
+        let mut command = Command::new(program);
+        command.arg("exec");
+        if self == Self::Wrapper {
+            command.arg("--wrapper");
+        }
+        command.arg("--").args(args);
+        command
+    }
+
+    /// The shim a binary called `file_name` is; `None` for any other name.
+    #[must_use]
+    pub fn named(file_name: &OsStr) -> Option<Self> {
+        if file_name == TERMINAL_SHIM {
+            Some(Self::Terminal)
+        } else if file_name == WRAPPER_SHIM {
+            Some(Self::Wrapper)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(unix)]
 fn rc_files(vars: &Vars) -> Vec<PathBuf> {
     let home = vars
         .get("HOME")
@@ -134,12 +209,14 @@ fn rc_files(vars: &Vars) -> Vec<PathBuf> {
         .collect()
 }
 
+#[cfg(unix)]
 fn rc_line(home: &Home) -> String {
     let dir = serde_json::to_string(&shim_dir(home).to_string_lossy()).unwrap_or_default();
     format!("export PATH={dir}:\"$PATH\" {RC_MARKER}")
 }
 
 /// The file's text without the PATH line, or `None` when it cannot be read.
+#[cfg(unix)]
 fn without_marker(path: &Path) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     Some(
@@ -154,16 +231,35 @@ fn without_marker(path: &Path) -> Option<String> {
 pub struct Installed {
     pub dir: PathBuf,
     pub wrapper: PathBuf,
+    /// The shell rc files a PATH line went into (macOS and Linux).
     pub rc: Vec<PathBuf>,
+    /// Whether the user's PATH in the registry changed (Windows).
+    pub user_path: bool,
+    /// Shims written as copies: the shim directory is not on the binary's volume (Windows).
+    pub copies: Vec<PathBuf>,
     pub editors: Vec<EditorResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removed {
     pub rc: Vec<PathBuf>,
+    /// Whether the shim directory came off the user's PATH in the registry (Windows).
+    pub user_path: bool,
     pub editors: Vec<EditorResult>,
 }
 
+/// What [`refresh`] did to shims that were left behind by an update.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Refreshed {
+    /// Shims linked to the current binary again.
+    pub relinked: Vec<PathBuf>,
+    /// Those that could only be copied (another volume).
+    pub copies: Vec<PathBuf>,
+    /// Why a shim could not be relinked; it still starts the binary's old bytes.
+    pub failed: Option<String>,
+}
+
+#[cfg(unix)]
 fn write_script(path: &Path, text: &str) -> io::Result<()> {
     fs::write(path, text)?;
     #[cfg(unix)]
@@ -187,13 +283,8 @@ fn make_shim_dir(dir: &Path) -> io::Result<()> {
 }
 
 /// Write both shims and put the shim directory first on PATH (the shell rc files).
+#[cfg(unix)]
 pub fn install_shims(home: &Home, vars: &Vars, program: &Path) -> io::Result<Installed> {
-    if cfg!(windows) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "the shims are shell scripts; Windows has none (start Claude Code with `zclaude`)",
-        ));
-    }
     let dir = shim_dir(home);
     make_shim_dir(&dir)?;
     let table = home.root().join("launch.env");
@@ -222,11 +313,20 @@ pub fn install_shims(home: &Home, vars: &Vars, program: &Path) -> io::Result<Ins
         dir,
         wrapper,
         rc,
+        user_path: false,
+        copies: Vec::new(),
         editors,
     })
 }
 
+/// Windows: the shims link to the `zclaude.exe` beside them, whichever zclaude is running.
+#[cfg(windows)]
+pub fn install_shims(home: &Home, vars: &Vars, _program: &Path) -> io::Result<Installed> {
+    windows::install(home, vars)
+}
+
 /// Remove both shims, the rc lines that put them on PATH, and the editors' wrapper setting.
+#[cfg(unix)]
 pub fn uninstall_shims(home: &Home, vars: &Vars) -> io::Result<Removed> {
     let editors = editors::point_editors_at(None, vars);
     for name in [TERMINAL_SHIM, WRAPPER_SHIM] {
@@ -242,7 +342,11 @@ pub fn uninstall_shims(home: &Home, vars: &Vars) -> io::Result<Removed> {
             rc.push(path);
         }
     }
-    Ok(Removed { rc, editors })
+    Ok(Removed {
+        rc,
+        user_path: false,
+        editors,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +356,42 @@ pub struct Status {
     pub wrapper: Option<PathBuf>,
     /// Whether the shell asking already finds the terminal shim before any other claude.
     pub on_path: bool,
+    /// Shims that are not the binary's bytes: left by an update (Windows).
+    pub stale: Vec<PathBuf>,
+    /// Shims that are copies, because the shim directory is on another volume (Windows).
+    pub copies: Vec<PathBuf>,
+}
+
+#[cfg(windows)]
+pub fn uninstall_shims(home: &Home, vars: &Vars) -> io::Result<Removed> {
+    windows::uninstall(home, vars)
+}
+
+/// Whether the shell asking finds the terminal shim before any other claude: the first
+/// directory on PATH that has a claude is the shim directory.
+fn on_path(vars: &Vars, home: &Home) -> bool {
+    let Some(path) = vars.get("PATH") else {
+        return false;
+    };
+    std::env::split_paths(path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .find_map(|dir| {
+            let claude = claude_names()
+                .iter()
+                .find(|name| dir.join(name).is_file())?;
+            Some(crate::launch::claude_bin::is_shim(&dir.join(claude), home))
+        })
+        .unwrap_or(false)
+}
+
+/// The names `claude` goes by when the system starts it: the file on unix; on Windows, where
+/// PATHEXT decides, each extension it may have.
+fn claude_names() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["claude.exe", "claude.cmd", "claude.bat"]
+    } else {
+        &["claude"]
+    }
 }
 
 /// Where the shims stand: written, and first on PATH or not.
@@ -261,41 +401,146 @@ pub fn shim_status(home: &Home, vars: &Vars) -> Status {
     let wrapper_file = dir.join(WRAPPER_SHIM);
     let terminal = dir.join(TERMINAL_SHIM).exists();
     let wrapper = wrapper_file.exists();
-    let first = vars
-        .get("PATH")
-        .map_or("", String::as_str)
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .find(|d| d.join(TERMINAL_SHIM).exists());
+    #[cfg(unix)]
+    let (stale, copies) = (Vec::new(), Vec::new());
+    #[cfg(windows)]
+    let (stale, copies) = windows::out_of_date(&dir);
     Status {
         installed: terminal && wrapper,
-        on_path: first
-            .is_some_and(|d| crate::launch::claude_bin::is_shim(&d.join(TERMINAL_SHIM), home)),
+        on_path: terminal && on_path(vars, home),
         wrapper: wrapper.then_some(wrapper_file),
+        stale,
+        copies,
         dir,
     }
+}
+
+/// PATH with `dir` first, or `None` when it already is. Entries are told apart as Windows does
+/// (whatever their case, a closing separator ignored); every other entry stays as it is.
+/// `None` for a PATH that is not set at all.
+#[cfg(any(windows, test))]
+#[must_use]
+fn path_with_first(path: Option<&str>, dir: &str, sep: char) -> Option<String> {
+    let first = path
+        .filter(|p| !p.is_empty())
+        .and_then(|p| p.split(sep).next())
+        .is_some_and(|e| same_entry(e, dir));
+    if first {
+        return None;
+    }
+    Some(match path {
+        None | Some("") => dir.to_owned(),
+        Some(path) => format!("{dir}{sep}{path}"),
+    })
+}
+
+/// A registry string's bytes (UTF-16, little-endian, NUL-terminated) as text, in order.
+#[cfg(any(windows, test))]
+#[must_use]
+fn utf16_text(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .chunks(2)
+        .map(|pair| {
+            let byte = |i: usize| pair.get(i).copied().unwrap_or(0);
+            u16::from_le_bytes([byte(0), byte(1)])
+        })
+        .collect();
+    let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(units.get(..end).unwrap_or(&units))
+}
+
+/// Text as a registry string's bytes: UTF-16, little-endian, NUL-terminated.
+#[cfg(any(windows, test))]
+#[must_use]
+fn utf16_bytes(text: &str) -> Vec<u8> {
+    text.encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+/// PATH without the entries that are `dir`, or `None` when there are none: byte for byte what
+/// was given otherwise, empty entries and a closing separator included.
+#[cfg(any(windows, test))]
+#[must_use]
+fn path_without(path: &str, dir: &str, sep: char) -> Option<String> {
+    if !path.split(sep).any(|e| same_entry(e, dir)) {
+        return None;
+    }
+    Some(
+        path.split(sep)
+            .filter(|e| !same_entry(e, dir))
+            .collect::<Vec<_>>()
+            .join(&sep.to_string()),
+    )
+}
+
+#[cfg(any(windows, test))]
+fn same_entry(a: &str, b: &str) -> bool {
+    a.trim_end_matches(['\\', '/'])
+        .eq_ignore_ascii_case(b.trim_end_matches(['\\', '/']))
+}
+
+/// After the binary changed (`self install`, `self update`): link every shim that exists to it
+/// again, on Windows, where a shim is the binary under another name. Nothing to do on unix, where
+/// the scripts name zclaude by path.
+#[cfg(unix)]
+#[allow(clippy::unnecessary_wraps)] // the same signature on every platform: Windows can fail
+pub fn refresh(_home: &Home, _program: &Path) -> io::Result<Refreshed> {
+    Ok(Refreshed::default())
+}
+
+#[cfg(windows)]
+pub fn refresh(home: &Home, program: &Path) -> io::Result<Refreshed> {
+    windows::refresh(&shim_dir(home), program)
+}
+
+/// Run a shim this process was started as ([`started_as_shim`]): what [`Shim::command`]
+/// stands for, and its exit code. Windows only.
+#[cfg(windows)]
+pub fn forward_as_shim(shim: Shim, args: &[OsString]) -> std::process::ExitCode {
+    match std::env::current_exe() {
+        Ok(exe) => windows::forward(shim, &exe, args),
+        Err(error) => {
+            eprintln!("zclaude: cannot tell where this shim is: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// A copy of the binary started under a shim's name: which shim it is, from this process's own
+/// file name. `None` for `zclaude` itself.
+#[cfg(any(windows, test))]
+#[must_use]
+pub fn started_as_shim() -> Option<Shim> {
+    let name = std::env::current_exe().ok()?.file_name()?.to_os_string();
+    Shim::named(&name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     /// The goldens are Node's own writers' output (`rust/goldens/launch-writers.mjs`).
+    #[cfg(unix)]
     const NODE_TERMINAL: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/goldens/launch/shim-claude.sh"
     ));
+    #[cfg(unix)]
     const NODE_WRAPPER: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/goldens/launch/shim-wrapper.sh"
     ));
+    #[cfg(unix)]
     const NODE_WRAPPER_OFF: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/goldens/launch/shim-wrapper-off.sh"
     ));
     const RUNNER: &str = "/opt/zclaude/zclaude";
 
+    #[cfg(unix)]
     /// Node's script with the lines that name Node and its entry file dropped.
     fn without_node(script: &str) -> String {
         script
@@ -308,6 +553,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(unix)]
     fn spec<'a>(table: &'a Path, off: &'a Path) -> ShimSpec<'a> {
         ShimSpec {
             program: Path::new(RUNNER),
@@ -316,6 +562,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_terminal_shim_is_nodes_byte_for_byte_minus_the_node_lines() {
         let script = terminal_script(&spec(
@@ -325,6 +572,7 @@ mod tests {
         assert_eq!(script, without_node(NODE_TERMINAL));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_wrapper_is_nodes_byte_for_byte_minus_the_node_lines() {
         let script = wrapper_script(&spec(
@@ -396,5 +644,116 @@ mod tests {
             !shim_status(&home, &vars).on_path,
             "another claude is found first"
         );
+    }
+
+    #[test]
+    fn a_shim_runs_zclaude_exec_with_its_arguments_after_a_double_dash() {
+        let args = ["--version", "a b", "100%", "c^d", "e\"f"].map(OsString::from);
+        for (shim, expected) in [
+            (
+                Shim::Terminal,
+                "/opt/zclaude/zclaude|exec|--|--version|a b|100%|c^d|e\"f",
+            ),
+            (
+                Shim::Wrapper,
+                "/opt/zclaude/zclaude|exec|--wrapper|--|--version|a b|100%|c^d|e\"f",
+            ),
+        ] {
+            let command = shim.command(Path::new(RUNNER), &args);
+            let line: Vec<String> = std::iter::once(command.get_program().to_string_lossy())
+                .chain(command.get_args().map(|a| a.to_string_lossy()))
+                .map(String::from)
+                .collect();
+            assert_eq!(line.join("|"), expected);
+        }
+        assert_eq!(
+            Shim::Terminal
+                .command(Path::new(RUNNER), &[])
+                .get_args()
+                .count(),
+            2,
+            "no arguments: `exec --` only"
+        );
+    }
+
+    #[test]
+    fn a_registry_path_reads_in_order_and_writes_back_byte_for_byte() {
+        // 21 Dec 2026: the decoder read the UTF-16 units backwards, so `setup shims` on lt2 wrote
+        // the shim directory, a NUL and the old PATH reversed: the user's PATH was lost.
+        let path = r"C:\Users\vipin\AppData\Local\Programs\Python\Python312\Scripts\;C:\Users\vipin\.cargo\bin;%USERPROFILE%\bin";
+        let bytes = utf16_bytes(path);
+        assert_eq!(
+            bytes.len(),
+            (path.encode_utf16().count() + 1) * 2,
+            "NUL-terminated UTF-16"
+        );
+        assert_eq!(utf16_text(&bytes), path);
+        assert_eq!(utf16_bytes(&utf16_text(&bytes)), bytes);
+        let first = path_with_first(Some(&utf16_text(&bytes)), r"C:\z\bin", ';').unwrap();
+        assert!(
+            first.starts_with(r"C:\z\bin;C:\Users\vipin\AppData"),
+            "{first}"
+        );
+        assert_eq!(utf16_text(&utf16_bytes(&first)), first);
+        assert_eq!(
+            path_without(&first, r"C:\z\bin", ';').as_deref(),
+            Some(path)
+        );
+        assert_eq!(utf16_text(&[]), "", "an empty value");
+        assert_eq!(utf16_text(&utf16_bytes("é ü 中")), "é ü 中");
+    }
+
+    #[test]
+    fn the_shim_directory_goes_first_once_and_comes_off_leaving_the_rest_as_it_was() {
+        let dir = r"C:\Users\a\.zclaude\bin";
+        assert_eq!(path_with_first(None, dir, ';').as_deref(), Some(dir));
+        assert_eq!(path_with_first(Some(""), dir, ';').as_deref(), Some(dir));
+        assert_eq!(path_without(dir, dir, ';').as_deref(), Some(""));
+        let path = r"C:\Windows;C:\Program Files (x86)\x;;D:\;";
+        let once = path_with_first(Some(path), dir, ';').unwrap();
+        assert_eq!(once, format!("{dir};{path}"));
+        assert_eq!(
+            path_with_first(Some(&once), dir, ';'),
+            None,
+            "already first: nothing is written a second time"
+        );
+        assert_eq!(
+            path_without(&once, dir, ';').as_deref(),
+            Some(path),
+            "taking it off gives the PATH back byte for byte"
+        );
+        assert_eq!(path_without(path, dir, ';'), None, "nothing of ours there");
+        let theirs = r"c:\USERS\a\.zclaude\bin\;C:\Windows;c:\users\a\.zclaude\bin";
+        assert_eq!(
+            path_without(theirs, dir, ';').as_deref(),
+            Some(r"C:\Windows"),
+            "ours in another case and with its closing separator"
+        );
+        let long: String = (0..200)
+            .map(|i| format!(r"C:\very\long\directory\number\{i}\of\the\path"))
+            .collect::<Vec<_>>()
+            .join(";");
+        assert!(long.len() > 4096);
+        assert_eq!(
+            path_without(&path_with_first(Some(&long), dir, ';').unwrap(), dir, ';').as_deref(),
+            Some(long.as_str()),
+            "a long PATH is kept whole"
+        );
+    }
+
+    #[test]
+    fn a_binary_is_a_shim_only_under_one_of_the_two_names() {
+        assert_eq!(Shim::named(OsStr::new(TERMINAL_SHIM)), Some(Shim::Terminal));
+        assert_eq!(Shim::named(OsStr::new(WRAPPER_SHIM)), Some(Shim::Wrapper));
+        for other in [
+            "zclaude",
+            "zclaude.exe",
+            "claude.cmd",
+            "claude.exe.old",
+            "claude-vscode-wrapper.exe.bak",
+        ] {
+            assert_eq!(Shim::named(OsStr::new(other)), None, "{other}");
+        }
+        assert_eq!(started_as_shim(), None, "the test binary is not a shim");
     }
 }

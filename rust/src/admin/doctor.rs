@@ -426,6 +426,31 @@ fn shims(home: &Home, env: &Env) -> Value {
             worst = "warn";
             notes.push("this shell finds another claude first".to_owned());
         }
+        if !status.stale.is_empty() {
+            worst = "fail";
+            notes.push(format!(
+                "{} {} not this zclaude's binary (left by an update), so {} start the old one",
+                names(&status.stale),
+                if status.stale.len() == 1 { "is" } else { "are" },
+                if status.stale.len() == 1 {
+                    "it starts"
+                } else {
+                    "they"
+                }
+            ));
+        }
+        if !status.copies.is_empty() {
+            notes.push(format!(
+                "{} {} a cop{}: the shim directory is on another volume than the binary",
+                names(&status.copies),
+                if status.copies.len() == 1 {
+                    "is"
+                } else {
+                    "are"
+                },
+                if status.copies.len() == 1 { "y" } else { "ies" }
+            ));
+        }
     } else if state_flag(home, "shimsDeclined") {
         notes.push("removed by choice (`zclaude setup shims` puts them back)".to_owned());
     } else {
@@ -457,6 +482,20 @@ fn shims(home: &Home, env: &Env) -> Value {
         (worst != "ok")
             .then_some("`zclaude setup shims` writes them and points the editors at them."),
     )
+}
+
+/// The shims' file names, for a line that names them.
+fn names(paths: &[std::path::PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| {
+            p.file_name().map_or_else(
+                || p.to_string_lossy().into_owned(),
+                |n| n.to_string_lossy().into_owned(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" and ")
 }
 
 /// Everything reads green while no claude goes through zclaude, if the kill switch is set.

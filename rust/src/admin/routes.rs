@@ -1,7 +1,7 @@
 //! The API calls this area answers: `self`, `self/update`, `self/doctor`, `setup/editor`.
 
 use crate::model::api::{ApiError, Call, Ctx, Reply};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::admin::editor::Editors as _;
 use crate::admin::update::Outcome;
@@ -53,6 +53,15 @@ fn doctor_report(ctx: &Ctx<'_>) -> Reply {
     ))
 }
 
+/// The Windows shims an update relinked, left as copies or could not relink.
+fn shims_json(shims: &crate::launch::shims::Refreshed) -> Value {
+    json!({
+        "relinked": shims.relinked.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
+        "copies": shims.copies.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
+        "failed": shims.failed,
+    })
+}
+
 /// Replace the binary now and, a moment after this reply is sent, restart the services onto
 /// it. `restart` says what will happen to the daemon: `scheduled` when its service runs it
 /// (this daemon may be it), `manual` when it was started by hand and keeps the old version.
@@ -68,6 +77,7 @@ fn update(ctx: &Ctx<'_>, call: &Call) -> Reply {
             "from": report.from,
             "to": report.to,
             "path": report.path,
+            "shims": shims_json(&report.shims),
             "restart": if as_service { "scheduled" } else { "manual" },
         }));
     }
@@ -76,6 +86,7 @@ fn update(ctx: &Ctx<'_>, call: &Call) -> Reply {
         "from": report.from,
         "to": report.to,
         "path": report.path,
+        "shims": shims_json(&report.shims),
         "restart": "none",
     }))
 }

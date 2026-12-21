@@ -48,6 +48,9 @@ pub fn perform_update(home: &Home, env: &Env, force: bool) -> Result<Report, Api
     let asset = this_asset().map_err(UpdateError::from)?;
     tracing::info!(target: "update", version = VERSION, force, path = %target.display(), "self update");
     let report = update::update_binary(&Source::pick(env), &asset, &target, VERSION, force)?;
-    tracing::info!(target: "update", outcome = ?report.outcome, to = %report.to, "self update finished");
-    Ok(report)
+    // The new binary is in place under its own name; the shims, which are the binary under
+    // other names (Windows), link to it again.
+    let shims = crate::launch::shims::refresh(home, &target)?;
+    tracing::info!(target: "update", outcome = ?report.outcome, to = %report.to, relinked = shims.relinked.len(), failed = ?shims.failed, "self update finished");
+    Ok(Report { shims, ..report })
 }

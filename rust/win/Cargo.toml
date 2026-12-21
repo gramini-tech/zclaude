@@ -1,0 +1,14 @@
+[package]
+name = "zclaude-win"
+version = "0.7.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.90"
+publish = false
+
+# The Win32 call the main crate cannot make: it forbids `unsafe` (rust/Cargo.toml), so the one
+# call that needs it lives here, where every line is in one function.
+
+[dependencies.windows-sys]
+version = "0.60.2"
+features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"]

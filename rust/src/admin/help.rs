@@ -59,7 +59,8 @@ const START: &str = r"Start Claude Code
   With the shims in place (the installer puts them in; `zclaude setup shims` does it by hand) a plain `claude` starts the same way. The
   shim reads the account from a small table zclaude rewrites whenever the active account, a
   pin, a profile or the routing changes, and runs claude itself: zclaude starts only for a session
-  an editor starts, the menu, and its own commands.
+  an editor starts, the menu, and its own commands. On Windows there is no table: every claude
+  starts through `zclaude exec`.
 
   Options zclaude takes before the account or --:
     --model <id>       the model for this session

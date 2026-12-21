@@ -1236,6 +1236,7 @@ fn spawn_signals(tx: &Tx) {
 fn spawn_signals(_tx: &Tx) {}
 
 #[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt as _;

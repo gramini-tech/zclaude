@@ -406,6 +406,7 @@ fn a_token_is_not_sent_to_a_mirror() {
 }
 
 #[test]
+#[cfg(unix)] // the fake release asset is a shell script, which Windows cannot run
 fn a_token_does_not_follow_a_redirect_to_another_host() {
     let dir = tempfile::tempdir().unwrap();
     let target = scratch_target(dir.path());

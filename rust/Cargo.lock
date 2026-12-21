@@ -2738,7 +2738,16 @@ dependencies = [
  "unicode-normalization",
  "url",
  "vt100",
+ "winreg",
  "x25519-dalek",
+ "zclaude-win",
+]
+
+[[package]]
+name = "zclaude-win"
+version = "0.7.0"
+dependencies = [
+ "windows-sys 0.60.2",
 ]
 
 [[package]]

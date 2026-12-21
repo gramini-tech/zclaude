@@ -70,6 +70,8 @@ pub struct Report {
     pub from: String,
     pub to: String,
     pub path: PathBuf,
+    /// On Windows, where a shim is this binary under another name: what relinking them did.
+    pub shims: crate::launch::shims::Refreshed,
 }
 
 /// Replace `target` with the finished file `new`, in one rename. On Windows a
@@ -141,6 +143,7 @@ pub fn update_binary(
         from: current.to_owned(),
         to: latest.clone(),
         path: target.to_path_buf(),
+        shims: crate::launch::shims::Refreshed::default(),
     };
     if !force && compare_versions(&latest, current).is_le() {
         return Ok(report(Outcome::UpToDate));

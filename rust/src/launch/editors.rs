@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use crate::model::store;
 
 use crate::launch::envs::Vars;
+use crate::launch::shims::WRAPPER_SHIM;
 
 pub const WRAPPER_SETTING: &str = "claudeCode.claudeProcessWrapper";
-const WRAPPER_NAME: &str = "claude-vscode-wrapper";
 
 /// VS Code-shaped editors: label and the directory name under the user's config.
 const EDITORS: [(&str, &str); 5] = [
@@ -68,6 +68,15 @@ fn settings_path(vars: &Vars, data_dir: &str) -> PathBuf {
             .join(data_dir)
             .join("User/settings.json");
     }
+    if cfg!(windows) {
+        // The editors keep user settings under %APPDATA% (roaming).
+        return vars
+            .get("APPDATA")
+            .filter(|a| !a.is_empty())
+            .map_or_else(|| home.join("AppData/Roaming"), PathBuf::from)
+            .join(data_dir)
+            .join("User/settings.json");
+    }
     let config = vars
         .get("XDG_CONFIG_HOME")
         .filter(|h| !h.is_empty())
@@ -75,9 +84,11 @@ fn settings_path(vars: &Vars, data_dir: &str) -> PathBuf {
     config.join(data_dir).join("User/settings.json")
 }
 
-/// Whether a wrapper path is zclaude's, and so ours to replace or remove.
+/// Whether a wrapper path is zclaude's, and so ours to replace or remove: it ends in the
+/// wrapper's own file name.
 fn is_our_wrapper(value: &str) -> bool {
-    value.ends_with(&format!("/{WRAPPER_NAME}"))
+    let last = value.rsplit(['/', '\\']).next().unwrap_or(value);
+    last == WRAPPER_SHIM
 }
 
 /// One property of the top-level object: its key and where its text lies.
@@ -341,7 +352,7 @@ pub struct WrapperSetting {
     pub path: PathBuf,
     /// The setting's value: `None` when the file does not set it.
     pub value: Option<String>,
-    /// Whether the value is zclaude's wrapper (a path ending in `claude-vscode-wrapper`).
+    /// Whether the value is zclaude's wrapper (a path ending in the wrapper's file name).
     pub ours: bool,
 }
 
@@ -405,7 +416,17 @@ pub fn point_editors_at(wrapper: Option<&Path>, vars: &Vars) -> Vec<EditorResult
 mod tests {
     use super::*;
 
-    const W: &str = "/h/.zclaude/bin/claude-vscode-wrapper";
+    /// The wrapper as setup writes it on this platform (`.exe` on Windows, `shims::WRAPPER_SHIM`).
+    const W: &str = if cfg!(windows) {
+        "/h/.zclaude/bin/claude-vscode-wrapper.exe"
+    } else {
+        "/h/.zclaude/bin/claude-vscode-wrapper"
+    };
+    const OLD: &str = if cfg!(windows) {
+        "/old/.zclaude/bin/claude-vscode-wrapper.exe"
+    } else {
+        "/old/.zclaude/bin/claude-vscode-wrapper"
+    };
 
     fn set(text: &str) -> String {
         with_wrapper(text, Some(W)).0
@@ -430,9 +451,7 @@ mod tests {
 
     #[test]
     fn replaces_our_old_path_and_leaves_a_foreign_one() {
-        let old = format!(
-            "{{\n  \"a\": 1,\n  \"{WRAPPER_SETTING}\": \"/old/.zclaude/bin/claude-vscode-wrapper\",\n  \"b\": 2\n}}\n"
-        );
+        let old = format!("{{\n  \"a\": 1,\n  \"{WRAPPER_SETTING}\": \"{OLD}\",\n  \"b\": 2\n}}\n");
         assert_eq!(
             set(&old),
             format!("{{\n  \"a\": 1,\n  \"{WRAPPER_SETTING}\": \"{W}\",\n  \"b\": 2\n}}\n")
@@ -474,6 +493,15 @@ mod tests {
             with_wrapper("{\"a\":1}", None),
             ("{\"a\":1}".to_owned(), Outcome::Unchanged)
         );
+    }
+
+    #[test]
+    fn only_our_own_file_name_is_our_wrapper() {
+        assert!(is_our_wrapper(W));
+        assert!(is_our_wrapper(&format!("C:\\h\\bin\\{WRAPPER_SHIM}")));
+        assert!(!is_our_wrapper("/h/bin/claude-vscode-wrapper.exe.bak"));
+        assert!(!is_our_wrapper("/h/bin/my-claude-vscode-wrapper"));
+        assert!(!is_our_wrapper("/h/bin/claude-vscode-wrapper-2"));
     }
 
     #[test]

@@ -59,6 +59,11 @@ nix = { version = "0.32.0", features = ["fs", "poll", "signal", "term", "user"] 
 # Windows: the same secrets go to the Credential Manager. (The crate has no store on other targets.)
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+# The user's PATH lives in HKCU\Environment (launch::shims on Windows) and is read and written through
+# the registry: `setx` truncates a value at 1024 characters.
+winreg = { version = "0.10.1" }
+# The one Win32 call that needs `unsafe`, which this crate forbids: the environment-change broadcast.
+zclaude-win = { path = "win" }
 
 [dev-dependencies]
 tempfile = { version = "3.27.0" }

@@ -271,6 +271,20 @@ fn self_update(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
                 report.to,
                 report.path.display()
             ));
+            for path in &report.shims.relinked {
+                info(&format!("Linked {} to the new binary.", path.display()));
+            }
+            for path in &report.shims.copies {
+                warn(&format!(
+                    "{} is a copy, not a link: its directory is on another volume than the binary.",
+                    path.display()
+                ));
+            }
+            if let Some(failed) = &report.shims.failed {
+                warn(&format!(
+                    "A shim still starts the old binary ({failed}); `zclaude setup shims` relinks it."
+                ));
+            }
             let after = crate::service::system::restart_after_update(home, env);
             for name in &after.services {
                 info(&format!("The {name} service restarted on the new version."));
@@ -543,6 +557,12 @@ fn remove_shims(env: &Env, home: &Home, blocked: &mut Vec<String>) {
         Ok(done) => {
             for path in &done.rc {
                 info(&format!("Took the PATH line out of {}.", path.display()));
+            }
+            if done.user_path {
+                info(&format!(
+                    "Took {} off the user's PATH (the registry).",
+                    crate::launch::claude_bin::shim_dir(home).display()
+                ));
             }
             for editor in &done.editors {
                 if editor.outcome == crate::launch::editors::Outcome::Removed {

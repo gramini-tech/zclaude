@@ -43,6 +43,15 @@ impl Logins for Shared {
 }
 
 fn main() -> std::process::ExitCode {
+    // On Windows a `claude.exe` or `claude-vscode-wrapper.exe` in the shim directory is this
+    // binary under another name: it only forwards to the zclaude beside it.
+    #[cfg(windows)]
+    if let Some(shim) = zclaude::launch::started_as_shim() {
+        return zclaude::launch::forward_as_shim(
+            shim,
+            &std::env::args_os().skip(1).collect::<Vec<_>>(),
+        );
+    }
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let daemon = matches!(argv.first().map(String::as_str), Some("router"))
         && matches!(argv.get(1).map(String::as_str), Some("serve" | "snapshot"));
