@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(tiers.of_asked("claude-sonnet-5-5[1m]"), Tier::T3);
         assert_eq!(
             tiers.of_asked("glm-5.4"),
-            Tier::T4,
+            Tier::T3,
             "a non-Claude id the table knows"
         );
         assert_eq!(tiers.of_asked("some-new-model"), Tier::T2);
@@ -364,7 +364,7 @@ mod tests {
     #[test]
     fn the_longest_family_word_wins() {
         let tiers = Tiers::built_in();
-        assert_eq!(tiers.of("glm-5.4"), Some(Tier::T4));
+        assert_eq!(tiers.of("glm-5.4"), Some(Tier::T3), "owner ruling, 21 Dec");
         assert_eq!(tiers.of("glm-5.3-flash"), Some(Tier::T5));
         assert_eq!(tiers.of("gemini-4-neon-preview"), Some(Tier::T2));
         assert_eq!(tiers.of("gpt-6.2-sol"), Some(Tier::T3));

@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(tier_of("claude-opus-5-5[1m]"), Tier::T2);
         assert_eq!(tier_of(" Claude-Sonnet-5-5 "), Tier::T3);
         assert_eq!(tier_of("claude-haiku-5-5"), Tier::T4);
-        assert_eq!(tier_of("glm-5.4"), Tier::T4);
+        assert_eq!(tier_of("glm-5.4"), Tier::T3, "owner ruling, 21 Dec");
         assert_eq!(tier_of("glm-5.3-flash"), Tier::T5);
         assert_eq!(tier_of("some-new-model"), Tier::T2);
         assert_eq!(tier_of("claude-3-7-whatever"), Tier::T2);

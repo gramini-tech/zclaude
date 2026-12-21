@@ -45,7 +45,13 @@
     },
     { "provider": "minimax", "match": "minimax-m4", "tier": "T4", "aa": 47 },
     { "provider": "alibaba", "match": "qwen4-max", "tier": "T4", "aa": 43 },
-    { "provider": "zai", "match": "glm-5.4", "tier": "T4", "aa": 42 },
+    {
+      "provider": "zai",
+      "match": "glm-5.4",
+      "tier": "T3",
+      "aa": 42,
+      "note": "Owner ruling 21 Dec 2026: T3, so Z.ai keeps the sonnet work it carries (25 of 60 requests in the post-port sample); the AA index alone puts it at T4, and the two-source rule is waived by this ruling."
+    },
     { "provider": "deepseek", "match": "deepseek-v4.1-flash", "tier": "T4", "aa": 41 },
 
     { "provider": "xai", "match": "grok-4.7", "tier": "T5", "aa": 35 },
