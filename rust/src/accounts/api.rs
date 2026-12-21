@@ -8,7 +8,8 @@ use std::io;
 
 use crate::model::api::{ApiError, Call, Ctx, ErrorKind, Reply};
 use crate::model::paths::{Home, validate_profile_name};
-use crate::model::registry::{Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
+use crate::providers::ProviderId;
 use serde_json::{Value, json};
 
 use crate::accounts::best;
@@ -31,6 +32,7 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
     let name = segments.get(1).copied();
     match (call.method.as_str(), segments.as_slice()) {
         ("GET", ["profiles"]) => Some(list(ctx)),
+        ("GET", ["providers"]) => Some(providers(ctx)),
         ("POST", ["profiles"]) => Some(add(ctx, call)),
         ("GET", ["best"]) => Some(best_call(ctx, call)),
         ("GET", ["roles"]) => Some(Ok(crate::accounts::roles::payload(ctx.home))),
@@ -103,7 +105,7 @@ pub(crate) fn require(
             ),
         );
     };
-    if profile.is_local()
+    if profile.provider == ProviderId::Local
         && let Some(what) = what
     {
         return Err(api_error(crate::accounts::local::not_primary(
@@ -116,10 +118,10 @@ pub(crate) fn require(
 }
 
 fn profile_label_class(profile: &Profile) -> Option<String> {
-    match &profile.kind {
-        crate::model::registry::Kind::Local { equivalent, .. } => Some(equivalent.clone()),
-        crate::model::registry::Kind::Login { .. } => None,
-    }
+    profile
+        .server
+        .as_ref()
+        .map(|server| server.equivalent.clone())
 }
 
 /// `GET profiles`: every account, the default login first, as `account list --json`.
@@ -150,7 +152,7 @@ fn show_call(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let profile = require(&registry, name, None)?;
     let security = crate::model::credentials::SystemSecurity;
     let kc = support::keychain();
-    let auth = if profile.provider() == Some(Provider::Anthropic) {
+    let auth = if profile.provider == ProviderId::Anthropic {
         crate::accounts::claude_bin::find(ctx.env).and_then(|bin| {
             crate::accounts::claude_bin::auth_status(&bin, profile.dir().unwrap_or_default())
         })
@@ -173,23 +175,15 @@ fn show_call(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
 /// booleans), and for a login `mcp` and `trust`; for a local server `url`, `model`, `class`.
 fn add(ctx: &Ctx<'_>, call: &Call) -> Reply {
     let name = call.field("name").unwrap_or_default();
-    let provider = match call
-        .field("provider")
-        .unwrap_or_default()
-        .trim()
-        .to_lowercase()
-        .as_str()
-    {
-        p if p.is_empty() || p == "anthropic" => Provider::Anthropic,
-        "zai" => Provider::Zai,
-        "vllm" => return add_local(ctx, call, name),
-        other => {
-            return Err(
-                ApiError::invalid(format!("--provider does not accept \"{other}\"."))
-                    .with_hint("Use anthropic, zai, vllm."),
-            );
-        }
+    let word = call.field("provider").unwrap_or_default().trim().to_owned();
+    let provider = if word.is_empty() {
+        ProviderId::Anthropic
+    } else {
+        addable_provider(&word)?
     };
+    if provider == ProviderId::Local {
+        return add_local(ctx, call, name);
+    }
     let share = share_of(call.body.get("share"))?;
     let asked = crate::accounts::create::NewProfile {
         name: name.to_owned(),
@@ -210,6 +204,29 @@ fn add(ctx: &Ctx<'_>, call: &Call) -> Reply {
     Ok(
         json!({ "profile": record.to_value(), "linked": { "linked": linked.linked, "absent": linked.absent } }),
     )
+}
+
+/// A provider `POST profiles` takes: one the drivers name, with an enabled auth scheme.
+/// The others (`Google`, `OpenAI`, `xAI`) are listed by `GET providers` as disabled until their
+/// drivers land.
+fn addable_provider(word: &str) -> Result<ProviderId, ApiError> {
+    let known: Vec<&str> = crate::providers::listing()
+        .iter()
+        .filter(|entry| entry.enabled)
+        .map(|entry| entry.id.as_str())
+        .collect();
+    ProviderId::parse(word)
+        .filter(|id| known.contains(&id.as_str()))
+        .ok_or_else(|| {
+            ApiError::invalid(format!("--provider does not accept \"{word}\"."))
+                .with_hint(format!("Use {}.", known.join(", ")))
+        })
+}
+
+/// `GET providers`: the drivers, for `account add` and the console's add page.
+#[allow(clippy::unnecessary_wraps)]
+fn providers(_ctx: &Ctx<'_>) -> Reply {
+    Ok(json!({ "providers": crate::providers::listing() }))
 }
 
 /// `--share all|config|history|none` as a pair of booleans.
@@ -243,7 +260,7 @@ fn add_local(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let mut registry = support::registry(ctx.home);
     let entry = json!({
         "name": name,
-        "provider": "vllm",
+        "provider": "local",
         "url": url,
         "network": network,
         "model": model_json(&model.id, model.context_window, model.tools),
@@ -280,7 +297,7 @@ fn ask_the_server(
         }
         Err(None) => return Err(ApiError::invalid("The server does not serve that model.")),
     };
-    let equivalent = parse_equivalent(call.field("class"))
+    let equivalent = parse_equivalent(call.field("equivalent"))
         .map_err(api_error)?
         .unwrap_or_else(|| crate::accounts::local::DEFAULT_EQUIVALENT.to_owned());
     let model = inspect_model(url, chosen, &timeouts()).map_err(api_error)?;
@@ -308,7 +325,7 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
             return Ok(json!({
                 "renamed": false,
                 "name": from,
-                "kind": kind,
+                "provider": kind,
                 "local": kind == "local",
                 "roles": crate::model::roles::to_value(&roles),
                 "routes": [],
@@ -349,7 +366,7 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
     if to.is_empty() {
         let current = registry.get(from).cloned().unwrap_or(record);
         return Ok(
-            json!({ "renamed": false, "local": current.is_local(), "routes": [], "share": share_change }),
+            json!({ "renamed": false, "local": current.provider == ProviderId::Local, "routes": [], "share": share_change }),
         );
     }
     let taken: Vec<String> = registry
@@ -365,7 +382,9 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
     .map_err(|e| path_error(&e))?;
     let routes = routes_naming(ctx.home, &record.name);
     if name == record.name {
-        return Ok(json!({ "renamed": false, "local": record.is_local(), "routes": routes }));
+        return Ok(
+            json!({ "renamed": false, "local": record.provider == ProviderId::Local, "routes": routes }),
+        );
     }
     let Some(renamed) = registry.rename(&record.name, &name) else {
         return Err(ApiError::not_found(format!(
@@ -383,7 +402,7 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
     }
     (ctx.emit)(json!({ "kind": "profiles", "name": name }));
     Ok(
-        json!({ "renamed": true, "from": record.name, "to": renamed.name, "local": renamed.is_local(), "routes": routes, "share": share_change }),
+        json!({ "renamed": true, "from": record.name, "to": renamed.name, "local": renamed.provider == ProviderId::Local, "routes": routes, "share": share_change }),
     )
 }
 
@@ -438,11 +457,12 @@ fn change_share(
     .map_err(|e| io_error(&e))?;
     let applied = apply_change(&plan, now.ms).map_err(|e| io_error(&e))?;
     let mut registry = support::registry(ctx.home);
-    registry.patch(
-        &record.name,
-        &json!({ "share": { "config": to.0, "history": to.1 } }),
-        &support::cwd(),
-    );
+    registry
+        .patch(
+            &record.name,
+            &json!({ "share": { "config": to.0, "history": to.1 } }),
+        )
+        .map_err(|e| ApiError::invalid(e.to_string()))?;
     save_registry(ctx.home, &registry).map_err(|e| io_error(&e))?;
     let _ = call;
     Ok(ShareChange {
@@ -520,19 +540,21 @@ fn remove(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let mut removed_key_from = Vec::new();
     let mut removed_login = false;
     let mut service = None;
-    match record.provider() {
-        Some(Provider::Zai) => {
-            removed_key_from =
-                crate::accounts::store::delete_key(ctx.home, &registry, &record.name, ctx.env, &kc);
-        }
-        Some(Provider::Anthropic) => {
-            if let Some(dir) = record.dir() {
-                crate::accounts::shadow::forget(ctx.home, dir, ctx.env, &kc);
-                removed_login = crate::accounts::probe::forget_credential(dir, ctx.env, &kc);
-                service = Some(crate::model::paths::claude_credential_service(Some(dir)));
-            }
-        }
-        None => {}
+    // What the driver declares decides what there is to take away: a scheme whose secret
+    // syncs keeps a key in zclaude's store; a login under its own directory holds Claude
+    // Code's credential there.
+    let scheme = crate::providers::driver(record.provider)
+        .auth()
+        .first()
+        .copied();
+    if scheme.is_some_and(|s| s.syncs) {
+        removed_key_from =
+            crate::accounts::store::delete_key(ctx.home, &registry, &record.name, ctx.env, &kc);
+    }
+    if let Some(dir) = record.dir() {
+        crate::accounts::shadow::forget(ctx.home, dir, ctx.env, &kc);
+        removed_login = crate::accounts::probe::forget_credential(dir, ctx.env, &kc);
+        service = Some(crate::model::paths::claude_credential_service(Some(dir)));
     }
     let deleted = delete_profile(ctx.home, &mut registry, &record).map_err(|e| io_error(&e))?;
     (ctx.emit)(json!({ "kind": "profiles", "name": record.name }));

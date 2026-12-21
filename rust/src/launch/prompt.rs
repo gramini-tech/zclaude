@@ -14,7 +14,7 @@ use crate::model::api::Client;
 use crate::model::cli::{self, CliError, Parsed, Stream, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Registry};
+use crate::model::registry::{Profile, Registry};
 use crate::model::settings;
 use crate::ops::table::Counts;
 use crate::ui::menu::{Action, Menu, MenuProfile, Pick, Store};
@@ -111,14 +111,10 @@ fn menu_rows(rows: &[&Choice], home: &Home) -> Vec<MenuProfile> {
                     .and_then(|p| p.label.clone())
                     .unwrap_or_else(|| row.id.clone()),
             };
-            let sharing = match registered.map(|p| &p.kind) {
-                Some(Kind::Login {
-                    share_config,
-                    share_history,
-                    ..
-                }) => {
+            let sharing = match registered.and_then(Profile::share) {
+                Some((share_config, share_history)) => {
                     let shared: Vec<&str> =
-                        [(*share_config, "config"), (*share_history, "history")]
+                        [(&share_config, "config"), (&share_history, "history")]
                             .into_iter()
                             .filter_map(|(on, name)| on.then_some(name))
                             .collect();
@@ -284,7 +280,8 @@ pub fn quit_or_continue(question: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launch::prepare::{LoginRecord, Provider};
+    use crate::launch::prepare::LoginRecord;
+    use crate::providers::ProviderId;
 
     const REGISTRY: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -309,7 +306,7 @@ mod tests {
         let first = named.first().cloned().unwrap();
         let login = ChoiceKind::Login(LoginRecord {
             name: first.clone(),
-            provider: Provider::Anthropic,
+            provider: ProviderId::Anthropic,
             dir: String::new(),
             bound: None,
         });

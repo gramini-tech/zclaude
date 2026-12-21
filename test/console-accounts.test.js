@@ -169,7 +169,7 @@ test("the profiles list marks a locked profile, and the profile's page offers th
   assert.ok(buttonNamed(main, "Unlock"));
 });
 
-test("a profile is added as a stepper: kind, details, the daemon's sign-in, the bound account, done", async () => {
+test("a profile is added as a stepper: provider, details, the daemon's sign-in, the bound account, done", async () => {
   const world = daemon();
   const acme = { name: "acme", provider: "anthropic", account: "signed out", signedIn: false, dir: "/p/acme" };
   world.answers.profiles = [WORK, acme];
@@ -180,11 +180,11 @@ test("a profile is added as a stepper: kind, details, the daemon's sign-in, the 
   await app.start();
   assert.match(
     read(main),
-    /^Add a profile All profiles 1\. Kind 2\. Details 3\. Sign in 4\. Confirm 5\. Done A Claude account/u,
+    /^Add a profile All profiles 1\. Provider 2\. Details 3\. Sign in 4\. Confirm 5\. Done An Anthropic account/u,
   );
-  const kinds = main.byTag("article");
-  assert.equal(kinds.length, 3);
-  buttonNamed(kinds[0], "Choose").click();
+  const cards = main.byTag("article");
+  assert.equal(cards.length, 6, "three to add, three the drivers do not serve yet");
+  buttonNamed(cards[0], "Choose").click();
   assert.equal(main.byClass("active")[0].textContent, "2. Details");
   const form = main.byTag("form")[0];
   const [name] = form.byTag("input");
@@ -331,21 +331,39 @@ test("a Z.ai profile takes a key the daemon checks; a refused key is shown besid
   assert.match(read(main), /Key from console/u);
 });
 
-test("a local server is added with its address and class, and is done without a sign-in; a refused name stays on the form", async () => {
+test("a server of your own is added with its address and class from the drivers' cards, and is done without a sign-in; a refused name stays on the form", async () => {
   const world = daemon();
+  // The listing row (flat, as `account list --json` gives it) and the record the add replies with (version 2).
   const ml = {
     name: "ml",
-    provider: "vllm",
+    provider: "local",
     url: SERVER,
     model: { id: "qwen", tools: true },
     equivalent: "sonnet",
     network: "lan",
   };
+  const record = {
+    name: "ml",
+    provider: "local",
+    server: { url: SERVER, network: "lan", model: { id: "qwen", tools: true }, standIn: "sonnet" },
+  };
   world.answers.profiles = [WORK, ml];
   world.refuse["POST profiles"] = [400, { error: '"claude" is reserved.', hint: "Reserved names: claude, auto." }];
   const { app, main } = boot(world, { hash: "#add" });
   await app.start();
-  buttonNamed(main.byTag("article")[2], "Choose").click();
+  const cards = main.byTag("article");
+  assert.equal(cards.length, 6, "every driver the daemon lists is a card");
+  assert.deepEqual(
+    cards.slice(0, 3).map((card) => card.byTag("h3")[0].textContent),
+    ["An Anthropic account", "A Z.ai GLM Coding Plan", "A model server of your own (vLLM)"],
+    "the cards are what the drivers say of themselves",
+  );
+  assert.equal(
+    buttonNamed(cards[3], "Not yet available").disabled,
+    true,
+    "a driver with no account yet is shown, not offered",
+  );
+  buttonNamed(cards[2], "Choose").click();
   const form = main.byTag("form")[0];
   const [name, address, model] = form.byTag("input");
   for (const [field, value] of [
@@ -360,16 +378,16 @@ test("a local server is added with its address and class, and is done without a 
   await settled();
   assert.deepEqual(world.writes()[0].body, {
     name: "claude",
-    provider: "vllm",
+    provider: "local",
     url: SERVER,
     model: null,
-    class: "sonnet",
+    equivalent: "sonnet",
   });
   assert.match(read(main), /"claude" is reserved\. Reserved names: claude, auto\./u);
   assert.equal(main.byClass("active")[0].textContent, "2. Details");
 
   delete world.refuse["POST profiles"];
-  world.answers["POST profiles"] = { profile: ml, toolsDetail: "" };
+  world.answers["POST profiles"] = { profile: record, toolsDetail: "" };
   main.byTag("form")[0].byTag("input")[0].value = "ml";
   main.byTag("form")[0].byTag("input")[0].dispatch("input");
   main.byTag("form")[0].dispatch("submit");
@@ -388,7 +406,7 @@ test("the request and the step come from what is typed and what the daemon says 
     trust: true,
   });
   assert.equal(addBody("zai", { ...draft, share: "none" }).trust, false);
-  assert.equal(addBody("vllm", { ...draft, url: "https://m.example:9", model: " q " }).url, "https://m.example:9");
+  assert.equal(addBody("local", { ...draft, url: "https://m.example:9", model: " q " }).url, "https://m.example:9");
   const view = { finished: false, flowStarted: 5 };
   const profile = { provider: "anthropic" };
   assert.equal(stepOf({ profile: null, login: null, view }), 2);
@@ -397,7 +415,7 @@ test("the request and the step come from what is typed and what the daemon says 
   const running = { signedIn: true, flow: { state: "judging", startedAtMs: 5 } };
   assert.equal(stepOf({ profile, login: running, view }), 3);
   assert.equal(stepOf({ profile, login: { signedIn: true }, view: { ...view, finished: true } }), 5);
-  assert.equal(stepOf({ profile: { provider: "vllm" }, login: null, view }), 5);
+  assert.equal(stepOf({ profile: { provider: "local" }, login: null, view }), 5);
 });
 
 test("a profile is signed out after a question naming it, in the way its provider needs; a folder is pinned to it", async () => {

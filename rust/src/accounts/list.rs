@@ -11,14 +11,15 @@ use crate::model::credentials::OAuth;
 use crate::model::credentials::Security;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
 use crate::model::renew_state::RenewState;
+use crate::providers::ProviderId;
 use crate::router::locks::{self, Facts, Hold, sign_in_here};
 use serde_json::{Value, json};
 
 use crate::accounts::binding::{AccountState as BindingState, account_state, describe_binding};
 use crate::accounts::clock::Now;
-use crate::accounts::create::local_fields;
+use crate::accounts::create::server_fields;
 use crate::accounts::identity::{Identity, binding_of, describe_identity};
 use crate::accounts::local::{describe_model, describe_network};
 use crate::accounts::paths::{config_file_path, default_login_dir};
@@ -142,35 +143,28 @@ pub type Shared = std::collections::BTreeMap<String, Vec<String>>;
 /// account; a slot with no account is filed under its own name, so it shares nothing.
 #[must_use]
 pub fn usage_key(profile: &Profile, identity: Option<&Identity>) -> String {
-    match profile.provider() {
-        Some(Provider::Zai) => format!("zai:{}", profile.name),
-        None => format!("local:{}", profile.name),
-        Some(Provider::Anthropic) => {
-            crate::accounts::identity::filed_under(identity, bound(profile), &profile.name)
+    match profile.provider {
+        ProviderId::Zai => format!("zai:{}", profile.name),
+        ProviderId::Local => format!("local:{}", profile.name),
+        ProviderId::Anthropic => {
+            crate::accounts::identity::filed_under(identity, profile.account(), &profile.name)
         }
+        // A key provider the drivers do not serve yet: its own pool, named by profile.
+        _ => format!("{}:{}", profile.provider, profile.name),
     }
 }
 
 /// [`usage_key`] with the identity read from the profile's own config file.
 #[must_use]
 pub fn usage_key_of(profile: &Profile) -> String {
-    match (&profile.kind, profile.provider()) {
-        (Kind::Login { dir, account, .. }, Some(Provider::Anthropic)) => {
-            crate::accounts::identity::filed_under_file(
-                &crate::accounts::paths::config_file_in(dir),
-                account.as_ref(),
-                &profile.name,
-            )
-        }
-        _ => usage_key(profile, None),
-    }
-}
-
-/// The account a login profile is bound to.
-fn bound(profile: &Profile) -> Option<&crate::model::registry::Binding> {
-    match &profile.kind {
-        Kind::Login { account, .. } => account.as_ref(),
-        Kind::Local { .. } => None,
+    if profile.provider == ProviderId::Anthropic {
+        crate::accounts::identity::filed_under_file(
+            &crate::accounts::paths::config_file_in(profile.dir().unwrap_or_default()),
+            profile.account(),
+            &profile.name,
+        )
+    } else {
+        usage_key(profile, None)
     }
 }
 
@@ -178,14 +172,14 @@ fn bound(profile: &Profile) -> Option<&crate::model::registry::Binding> {
 /// here says where to sign in, since its login never arrives by sync ([`sign_in_here`]).
 #[must_use]
 pub fn signed_in_text(probe: &Probe, profile: &Profile, home: &Home) -> String {
-    if let Some(fields) = local_fields(profile) {
+    if let Some(fields) = server_fields(profile) {
         let network = fields
             .get("network")
             .and_then(Value::as_str)
             .unwrap_or("internet");
         return format!("{} model server", describe_network(network));
     }
-    if profile.provider() == Some(Provider::Zai) {
+    if profile.provider == ProviderId::Zai {
         return if probe.signed_in == Some(SignedIn::Yes(true)) {
             "z.ai coding plan".to_owned()
         } else {
@@ -265,7 +259,7 @@ pub fn summary(row: &Row, shared: &Shared, renew: &RenewState) -> Value {
     let probe = &row.probe;
     let mut out = json!({
         "name": profile.name,
-        "provider": profile.provider().map_or("vllm", |p| match p { Provider::Anthropic => "anthropic", Provider::Zai => "zai" }),
+        "provider": profile.provider,
         "dir": profile.dir(),
         "share": profile.share().map(|(config, history)| json!({ "config": config, "history": history })),
         "signedIn": probe.signed_in,
@@ -278,7 +272,7 @@ pub fn summary(row: &Row, shared: &Shared, renew: &RenewState) -> Value {
         "roles": crate::model::roles::to_value(&profile.roles),
         "locked": lock_view(profile, probe, renew, &row.home),
     });
-    if let Some(fields) = local_fields(profile)
+    if let Some(fields) = server_fields(profile)
         && let (Some(out), Some(fields)) = (out.as_object_mut(), fields.as_object())
     {
         for (key, value) in fields {
@@ -397,7 +391,7 @@ fn row_base(row: &Value) -> String {
     if row.get("builtin") == Some(&Value::Bool(true)) {
         return "your default login, never changed by zclaude".to_owned();
     }
-    if row.get("provider").and_then(Value::as_str) == Some("vllm") {
+    if row.get("provider").and_then(Value::as_str) == Some("local") {
         return format!(
             "load balancing only · {}",
             describe_model(

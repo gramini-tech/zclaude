@@ -1,27 +1,62 @@
-//! `profiles.json`: the profiles and the account each is bound to, read and
-//! written as Node's registry.js does (formats spec 2.1). The sanitiser keeps
-//! only known fields, in Node's order, so a file written by either side reads
-//! the same on the other and rewrites to the same bytes.
+//! `profiles.json`, version 2: every account the router may send work to, one record shape
+//! for every provider. A record says which provider it is for and carries that provider's own
+//! facts in a typed form; what a provider does with them is the driver's declaration
+//! (`providers::driver`), never a `match` in a caller.
+//!
+//! On disk: `{"version": 2, "profiles": {"<name>": <record>, ...}}`, profiles in JavaScript's
+//! key order. A record, in this order:
+//!
+//! ```json
+//! "work": {
+//!   "name": "work", "provider": "anthropic", "label": "Work", "createdAt": "2026-12-20T09:00:00.000Z",
+//!   "login": { "dir": "/Users/u/.zclaude/profiles/work/home",
+//!              "share": { "config": true, "history": false },
+//!              "account": { "accountUuid": "a-1", "organizationUuid": "o-1", "email": null,
+//!                           "organization": null, "boundAt": null } },
+//!   "roles": ["coding"], "lock": { "until": null, "why": "desktop work" }
+//! }
+//! "glm": { "name": "glm", "provider": "zai", "login": { "dir": "...", "share": {...}, "account": null } }
+//! "ml": { "name": "ml", "provider": "local",
+//!         "server": { "url": "http://ml.lan:8003", "network": "vpn",
+//!                     "model": { "id": "qwen-local", "contextWindow": 131072, "tools": true },
+//!                     "standIn": "haiku" } }
+//! ```
+//!
+//! Which facts a provider holds comes from its driver: one Claude Code runs on directly (its
+//! `launch_env`) holds a [`Login`] with its config directory, a `NoAuth` one holds a [`Server`],
+//! a key provider holds neither and carries `endpoint`, `limits` and `headers` alone. `server.standIn` is the
+//! Claude class word the model stands in for (`haiku`, `sonnet`, `opus`, `fable`); in memory
+//! it is still `equivalent`, and the tier table replaces the value later.
+//!
+//! A version 1 file (no `version`, a local server spelled `vllm`) is converted by [`v1`] on
+//! its first read and written back at once.
 
+pub(crate) mod v1;
+
+use std::collections::BTreeMap;
 use std::path::Path;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::model::js;
 use crate::model::paths::canonical_config_dir;
 use crate::model::roles::{self, Role};
 use crate::model::store::{self, Read};
+use crate::providers::{AuthKind, ProviderId};
 
-pub const REGISTRY_VERSION: u64 = 1;
+pub const REGISTRY_VERSION: u64 = 2;
 
 /// The Claude class a local model stands in for, smallest first.
 pub const CLASS_ORDER: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
 const DEFAULT_EQUIVALENT: &str = "sonnet";
-const NETWORKS: [&str; 4] = ["machine", "lan", "vpn", "internet"];
+/// Where a server of the owner's own runs, as a record names it.
+pub const NETWORKS: [&str; 4] = ["machine", "lan", "vpn", "internet"];
 
-/// The account a profile is for. Two bindings are one account when both uuids
+/// The account a login is bound to. Two bindings are one account when both uuids
 /// match; email and organization name are decoration, never compared.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Binding {
     pub account_uuid: String,
     pub organization_uuid: String,
@@ -58,73 +93,91 @@ impl Binding {
     }
 
     fn to_value(&self) -> Value {
-        let mut out = Map::new();
-        out.insert("accountUuid".into(), self.account_uuid.clone().into());
-        out.insert(
-            "organizationUuid".into(),
-            self.organization_uuid.clone().into(),
-        );
-        out.insert(
-            "email".into(),
-            self.email.clone().map_or(Value::Null, Value::from),
-        );
-        out.insert(
-            "organization".into(),
-            self.organization.clone().map_or(Value::Null, Value::from),
-        );
-        if let Some(at) = &self.bound_at {
-            out.insert("boundAt".into(), at.clone().into());
-        }
-        Value::Object(out)
+        json!({
+            "accountUuid": self.account_uuid,
+            "organizationUuid": self.organization_uuid,
+            "email": self.email,
+            "organization": self.organization,
+            "boundAt": self.bound_at,
+        })
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Provider {
-    Anthropic,
-    Zai,
-}
-
-impl Provider {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Anthropic => "anthropic",
-            Self::Zai => "zai",
-        }
+fn deserialize_login<'de, D>(deserializer: D) -> Result<Option<Login>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(None);
     }
+    Ok(Login::from_value(&value))
 }
 
+/// What a login of a provider isolated per directory holds: its own config directory, what
+/// it borrows from the default setup, and the account it is for. On disk:
+/// `{"dir", "share": {"config", "history"}, "account"}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    pub dir: String,
+    pub share_config: bool,
+    pub share_history: bool,
+    pub account: Option<Binding>,
+}
+
+impl Login {
+    /// The `login` object of a record; a flag left out of `share` is on.
+    #[must_use]
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let dir = value.get("dir")?.as_str()?.trim();
+        if dir.is_empty() {
+            return None;
+        }
+        let share = value.get("share");
+        let on = |flag: &str| share.and_then(|s| s.get(flag)) != Some(&Value::Bool(false));
+        Some(Self {
+            dir: dir.to_owned(),
+            share_config: on("config"),
+            share_history: on("history"),
+            account: value.get("account").and_then(Binding::from_value),
+        })
+    }
+}
+
+/// The model a server of the owner's own serves.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalModel {
     pub id: String,
     pub context_window: Option<u64>,
+    #[serde(default)]
     pub tools: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kind {
-    /// A Claude Code login (Anthropic or Z.ai) with its own config directory.
-    Login {
-        provider: Provider,
-        dir: String,
-        share_config: bool,
-        share_history: bool,
-        account: Option<Binding>,
-    },
-    /// A local server speaking the `OpenAI` or Anthropic API (`provider: "vllm"`).
-    Local {
-        url: String,
-        network: String,
-        model: LocalModel,
-        equivalent: String,
-    },
+/// A server of the owner's own speaking the Messages API, and the model this profile uses on it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Server {
+    pub url: String,
+    #[serde(default = "default_network")]
+    pub network: String,
+    pub model: LocalModel,
+    /// The Claude class the model stands in for; on disk `standIn`.
+    #[serde(rename = "standIn", default = "default_equivalent")]
+    pub equivalent: String,
+}
+
+fn default_network() -> String {
+    "internet".to_owned()
+}
+
+fn default_equivalent() -> String {
+    DEFAULT_EQUIVALENT.to_owned()
 }
 
 /// A profile taken out of contention by hand (`zclaude account lock`): the router never
 /// sends it work, so the account stays untouched for use elsewhere. Written as
 /// `lock: {"until": <ISO-8601 or null>, "why": <text or null>}` and absent when unlocked.
-/// Node's sanitiser does not know the field and drops it when it rewrites the file.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 pub struct Lock {
     /// When the lock ends; `None` holds until `account unlock`.
     pub until: Option<String>,
@@ -162,101 +215,164 @@ impl Lock {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+fn deserialize_lock<'de, D>(deserializer: D) -> Result<Option<Lock>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(Lock::from_value(&value))
+}
+
+fn deserialize_roles<'de, D>(deserializer: D) -> Result<Vec<Role>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(roles::from_value(Some(&value)))
+}
+
+fn deserialize_headers<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(BTreeMap::new());
+    }
+    let bad = || serde::de::Error::custom("headers are a name to a string");
+    let object = value.as_object().ok_or_else(bad)?;
+    let mut out = BTreeMap::new();
+    for (name, text) in object {
+        out.insert(name.clone(), text.as_str().ok_or_else(bad)?.to_owned());
+    }
+    Ok(out)
+}
+
+/// One account. Exactly one of the typed facts is set, as its driver declares ([`holds`]);
+/// the constructors keep it so ([`Profile::check`]).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", bound = "")]
 pub struct Profile {
     pub name: String,
-    pub kind: Kind,
-    pub created_at: Option<String>,
+    pub provider: ProviderId,
     pub label: Option<String>,
-    /// What the router may give it (empty: unassigned, as before roles). Written only when
-    /// set, after Node's fields, so a file without roles stays byte for byte Node's; Node
-    /// 0.6.7 reads past it (its sanitiser keeps known fields) and drops it when it writes.
+    pub created_at: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_login")]
+    pub login: Option<Login>,
+    pub server: Option<Server>,
+    /// Another upstream than the provider's own.
+    pub endpoint: Option<String>,
+    /// Quotas the owner declared, for a provider with no usage source (an object, kept verbatim).
+    pub limits: Option<Map<String, Value>>,
+    /// Extra upstream headers, under the drivers' deny-list ([`crate::providers::refused_header`]).
+    #[serde(default, deserialize_with = "deserialize_headers")]
+    pub headers: BTreeMap<String, String>,
+    /// What the router may give it (empty: unassigned, as before roles).
+    #[serde(default, deserialize_with = "deserialize_roles")]
     pub roles: Vec<Role>,
+    #[serde(default, deserialize_with = "deserialize_lock")]
     pub lock: Option<Lock>,
 }
 
+/// What a provider's facts are, from its driver: whether Claude Code runs on one of its
+/// accounts directly (so it holds a login with a config directory), and whether it takes no
+/// credential (so it holds a server of the owner's own).
+#[must_use]
+fn holds(provider: ProviderId) -> (bool, bool) {
+    let driver = crate::providers::driver(provider);
+    (
+        driver.launch_env(&Value::Null).is_some(),
+        driver
+            .auth()
+            .first()
+            .is_some_and(|scheme| scheme.kind == AuthKind::NoAuth),
+    )
+}
+
+/// A record with nothing set but the provider a record names when it names none.
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            provider: ProviderId::Anthropic,
+            label: None,
+            created_at: None,
+            login: None,
+            server: None,
+            endpoint: None,
+            limits: None,
+            headers: BTreeMap::new(),
+            roles: Vec::new(),
+            lock: None,
+        }
+    }
+}
+
 impl Profile {
-    /// Node's `sanitize` (registry.js:85-101); `None` for an entry Node would drop.
-    #[must_use]
-    pub fn from_value(name: &str, entry: &Value, cwd: &Path) -> Option<Self> {
-        let entry = entry.as_object()?;
-        let text = |field: &str| entry.get(field).and_then(Value::as_str).map(str::to_owned);
-        let kind = match entry.get("provider").and_then(Value::as_str) {
-            Some("vllm") => local(entry)?,
-            other => {
-                let provider = if other == Some("zai") {
-                    Provider::Zai
-                } else {
-                    Provider::Anthropic
-                };
-                let dir = text("dir").filter(|d| !d.trim().is_empty())?;
-                let dir = canonical_config_dir(&dir, cwd).ok()?;
-                let share = entry.get("share").filter(|s| s.is_object());
-                let on =
-                    |field: &str| share.and_then(|s| s.get(field)) != Some(&Value::Bool(false));
-                Kind::Login {
-                    provider,
-                    dir,
-                    share_config: on("config"),
-                    share_history: on("history"),
-                    account: entry.get("account").and_then(Binding::from_value),
-                }
-            }
-        };
-        Some(Self {
-            name: name.to_owned(),
-            kind,
-            created_at: text("createdAt"),
-            label: text("label"),
-            roles: roles::from_value(entry.get("roles")),
-            lock: entry.get("lock").and_then(Lock::from_value),
-        })
+    /// A version 2 record. `name` is the key it is filed under.
+    ///
+    /// # Errors
+    ///
+    /// The record is malformed: a field of the wrong shape, or the facts the provider's
+    /// scheme requires missing or mixed.
+    pub fn from_value(name: &str, entry: &Value) -> Result<Self, String> {
+        let mut profile: Self = serde_json::from_value(entry.clone())
+            .map_err(|e| format!("not a version 2 record ({e})"))?;
+        name.clone_into(&mut profile.name);
+        profile.check()?;
+        Ok(profile)
     }
 
-    /// The record as Node writes it: its fields in Node's order, unset optionals left out.
+    /// The record as written, its fields in order, unset optionals left out.
     #[must_use]
     pub fn to_value(&self) -> Value {
         let mut out = Map::new();
         out.insert("name".into(), self.name.clone().into());
-        match &self.kind {
-            Kind::Login {
-                provider,
-                dir,
-                share_config,
-                share_history,
-                account,
-            } => {
-                out.insert("provider".into(), provider.as_str().into());
-                out.insert("dir".into(), dir.clone().into());
-                out.insert(
-                    "share".into(),
-                    json!({ "config": share_config, "history": share_history }),
-                );
-                self.dates_and_label(&mut out);
-                out.insert(
-                    "account".into(),
-                    account.as_ref().map_or(Value::Null, Binding::to_value),
-                );
-            }
-            Kind::Local {
-                url,
-                network,
-                model,
-                equivalent,
-            } => {
-                out.insert("provider".into(), "vllm".into());
-                out.insert("dir".into(), Value::Null);
-                out.insert("share".into(), json!({ "config": false, "history": false }));
-                out.insert("url".into(), url.clone().into());
-                out.insert("network".into(), network.clone().into());
-                out.insert(
-                    "model".into(),
-                    json!({ "id": model.id, "contextWindow": model.context_window, "tools": model.tools }),
-                );
-                out.insert("equivalent".into(), equivalent.clone().into());
-                self.dates_and_label(&mut out);
-                out.insert("account".into(), Value::Null);
-            }
+        out.insert("provider".into(), self.provider.as_str().into());
+        if let Some(label) = &self.label {
+            out.insert("label".into(), label.clone().into());
+        }
+        if let Some(at) = &self.created_at {
+            out.insert("createdAt".into(), at.clone().into());
+        }
+        if let Some(login) = &self.login {
+            out.insert(
+                "login".into(),
+                json!({
+                    "dir": login.dir,
+                    "share": { "config": login.share_config, "history": login.share_history },
+                    "account": login.account.as_ref().map_or(Value::Null, Binding::to_value),
+                }),
+            );
+        }
+        if let Some(server) = &self.server {
+            out.insert(
+                "server".into(),
+                json!({
+                    "url": server.url,
+                    "network": server.network,
+                    "model": {
+                        "id": server.model.id,
+                        "contextWindow": server.model.context_window,
+                        "tools": server.model.tools,
+                    },
+                    "standIn": server.equivalent,
+                }),
+            );
+        }
+        if let Some(endpoint) = &self.endpoint {
+            out.insert("endpoint".into(), endpoint.clone().into());
+        }
+        if let Some(limits) = &self.limits {
+            out.insert("limits".into(), Value::Object(limits.clone()));
+        }
+        if !self.headers.is_empty() {
+            let headers: Map<String, Value> = self
+                .headers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone().into()))
+                .collect();
+            out.insert("headers".into(), Value::Object(headers));
         }
         if !self.roles.is_empty() {
             out.insert("roles".into(), roles::to_value(&self.roles));
@@ -267,114 +383,106 @@ impl Profile {
         Value::Object(out)
     }
 
+    /// Whether the record carries what its provider's scheme requires: a login under its own
+    /// directory for a provider isolated per directory, a server with a URL and a model for
+    /// one that needs no credential, nothing of either for a key provider, and no reserved
+    /// header on any.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong, as a sentence.
+    pub fn check(&self) -> Result<(), String> {
+        let (launches, no_auth) = holds(self.provider);
+        match (&self.login, &self.server) {
+            (Some(login), None) if launches => {
+                if login.dir.trim().is_empty() {
+                    return Err(format!("\"{}\" has an empty config directory.", self.name));
+                }
+            }
+            (None, Some(server)) if no_auth => {
+                if !(server.url.starts_with("http://") || server.url.starts_with("https://")) {
+                    return Err(format!(
+                        "\"{}\" needs an http or https server URL.",
+                        self.name
+                    ));
+                }
+                if server.model.id.trim().is_empty() {
+                    return Err(format!("\"{}\" needs the model it serves.", self.name));
+                }
+                if !NETWORKS.contains(&server.network.as_str()) {
+                    return Err(format!(
+                        "\"{}\" names a network that is not one of {}.",
+                        self.name,
+                        NETWORKS.join(", ")
+                    ));
+                }
+                if !CLASS_ORDER.contains(&server.equivalent.as_str()) {
+                    return Err(format!(
+                        "\"{}\" stands in for a class that is not one of {}.",
+                        self.name,
+                        CLASS_ORDER.join(", ")
+                    ));
+                }
+            }
+            (None, None) if !launches => {}
+            (Some(_), Some(_)) => {
+                return Err(format!("\"{}\" is both a login and a server.", self.name));
+            }
+            _ => {
+                return Err(format!(
+                    "\"{}\" needs {}.",
+                    self.name,
+                    if launches {
+                        "a config directory"
+                    } else {
+                        "a server URL and a model"
+                    }
+                ));
+            }
+        }
+        if let Some(endpoint) = &self.endpoint
+            && endpoint.trim().is_empty()
+        {
+            return Err(format!("\"{}\" has an empty endpoint.", self.name));
+        }
+        for name in self.headers.keys() {
+            if crate::providers::refused_header(name) {
+                return Err(format!(
+                    "\"{}\": the extra header \"{name}\" is the driver's to set; a profile's headers carry no credential or protocol bit.",
+                    self.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Whether it may run a main session: a master, or unassigned (as before roles).
     #[must_use]
     pub fn may_run_session(&self) -> bool {
         self.roles.is_empty() || self.roles.contains(&Role::Master)
     }
 
-    fn dates_and_label(&self, out: &mut Map<String, Value>) {
-        if let Some(at) = &self.created_at {
-            out.insert("createdAt".into(), at.clone().into());
-        }
-        if let Some(label) = &self.label {
-            out.insert("label".into(), label.clone().into());
-        }
-    }
-
-    /// The login's provider, or `None` for a local model server.
-    #[must_use]
-    pub fn provider(&self) -> Option<Provider> {
-        match &self.kind {
-            Kind::Login { provider, .. } => Some(*provider),
-            Kind::Local { .. } => None,
-        }
-    }
-
-    /// The canonical config directory of a login profile.
+    /// The canonical config directory of a login.
     #[must_use]
     pub fn dir(&self) -> Option<&str> {
-        match &self.kind {
-            Kind::Login { dir, .. } => Some(dir),
-            Kind::Local { .. } => None,
-        }
+        self.login.as_ref().map(|login| login.dir.as_str())
     }
 
-    /// `(config, history)`: what a login profile borrows from the default setup.
+    /// `(config, history)`: what a login borrows from the default setup.
     #[must_use]
     pub fn share(&self) -> Option<(bool, bool)> {
-        match &self.kind {
-            Kind::Login {
-                share_config,
-                share_history,
-                ..
-            } => Some((*share_config, *share_history)),
-            Kind::Local { .. } => None,
-        }
-    }
-
-    /// A local model server (Node's `isLocalServer`): never an account a session runs on.
-    #[must_use]
-    pub fn is_local(&self) -> bool {
-        matches!(self.kind, Kind::Local { .. })
+        self.login
+            .as_ref()
+            .map(|login| (login.share_config, login.share_history))
     }
 
     #[must_use]
     pub fn account(&self) -> Option<&Binding> {
-        match &self.kind {
-            Kind::Login { account, .. } => account.as_ref(),
-            Kind::Local { .. } => None,
-        }
+        self.login.as_ref().and_then(|login| login.account.as_ref())
     }
 }
 
-/// Node's `sanitizeLocal` (registry.js:59-83).
-fn local(entry: &Map<String, Value>) -> Option<Kind> {
-    let model = entry.get("model")?;
-    let id = model
-        .get("id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|id| !id.is_empty())?;
-    let window = model
-        .get("contextWindow")
-        .and_then(js::number)
-        .filter(|n| is_safe_positive_integer(*n));
-    let url = entry
-        .get("url")
-        .and_then(Value::as_str)
-        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))?;
-    let mut url = url::Url::parse(url).ok()?.to_string();
-    while url.ends_with('/') {
-        url.pop();
-    }
-    let pick = |field: &str, allowed: &[&str], fallback: &str| {
-        entry
-            .get(field)
-            .and_then(Value::as_str)
-            .filter(|v| allowed.contains(v))
-            .unwrap_or(fallback)
-            .to_owned()
-    };
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    Some(Kind::Local {
-        url,
-        network: pick("network", &NETWORKS, "internet"),
-        model: LocalModel {
-            id: id.to_owned(),
-            context_window: window.map(|n| n as u64),
-            tools: model.get("tools") == Some(&Value::Bool(true)),
-        },
-        equivalent: pick("equivalent", &CLASS_ORDER, DEFAULT_EQUIVALENT),
-    })
-}
-
-fn is_safe_positive_integer(n: f64) -> bool {
-    const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
-    n.fract() == 0.0 && n > 0.0 && n <= MAX_SAFE
-}
-
-/// What reading found, with the warnings Node would print.
+/// What reading found, with the warnings it printed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Registry {
     /// In the file's order; written back in JavaScript's property order.
@@ -382,8 +490,10 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// Never fails: a missing file is empty, a broken one is empty with a warning,
-    /// a malformed entry is dropped with a warning (registry.js:104-129).
+    /// Never fails: a missing file is empty, a broken one is empty with a warning, a
+    /// malformed record is dropped with a warning. A version 1 file is converted and written
+    /// back as version 2 at once, so no later reader converts it again; a failed write-back is a
+    /// warning, and the next write converts.
     #[must_use]
     pub fn read(path: &Path, cwd: &Path) -> (Self, Vec<String>) {
         let mut warnings = Vec::new();
@@ -398,6 +508,24 @@ impl Registry {
             }
             Read::Json(value) => value,
         };
+        let version = value.get("version").and_then(Value::as_u64);
+        let (value, converted) = if version == Some(REGISTRY_VERSION) {
+            (value, false)
+        } else {
+            warnings.push(format!(
+                "{} was written in format version {}; converted to version {REGISTRY_VERSION}.",
+                path.display(),
+                version.map_or_else(|| "none".to_owned(), |v| v.to_string())
+            ));
+            let (converted, dropped) = v1::convert(&value, cwd);
+            for name in dropped {
+                warnings.push(format!(
+                    "Ignoring malformed profile \"{name}\" in {}.",
+                    path.display()
+                ));
+            }
+            (converted, true)
+        };
         let mut profiles = Vec::new();
         for (name, entry) in value
             .get("profiles")
@@ -405,15 +533,22 @@ impl Registry {
             .into_iter()
             .flatten()
         {
-            match Profile::from_value(name, entry, cwd) {
-                Some(profile) => profiles.push(profile),
-                None => warnings.push(format!(
-                    "Ignoring malformed profile \"{name}\" in {}.",
+            match Profile::from_value(name, entry) {
+                Ok(profile) => profiles.push(profile),
+                Err(why) => warnings.push(format!(
+                    "Ignoring malformed profile \"{name}\" in {}: {why}",
                     path.display()
                 )),
             }
         }
-        (Self { profiles }, warnings)
+        let registry = Self { profiles };
+        if converted && let Err(error) = registry.write(path) {
+            warnings.push(format!(
+                "{} could not be rewritten as version {REGISTRY_VERSION}: {error}",
+                path.display()
+            ));
+        }
+        (registry, warnings)
     }
 
     #[must_use]
@@ -421,7 +556,7 @@ impl Registry {
         self.profiles.iter().find(|p| p.name == name)
     }
 
-    /// The file's content as Node writes it: `{"version": 1, "profiles": {...}}`.
+    /// The file's content as written: `{"version": 2, "profiles": {...}}`.
     #[must_use]
     pub fn to_value(&self) -> Value {
         let mut ordered: Vec<&Profile> = self.profiles.iter().collect();
@@ -453,27 +588,15 @@ impl Registry {
         self.sorted().iter().map(|p| p.name.clone()).collect()
     }
 
-    /// The Z.ai profile a route means when it names none: the first by name.
-    #[must_use]
-    pub fn first_zai(&self) -> Option<&Profile> {
-        self.sorted().into_iter().find(|p| {
-            matches!(
-                p.kind,
-                Kind::Login {
-                    provider: Provider::Zai,
-                    ..
-                }
-            )
-        })
-    }
-
-    /// Node's `putRegistered`: add or replace a profile. `entry` is Node's
-    /// own argument (`name`, `provider`, `share`, `dir`, `label`, `account`,
-    /// `url`, `network`, `model`, `equivalent`), `now` the clock's ISO time
-    /// for a profile's `createdAt` when it has none, `default_dir` the
-    /// standard layout for a profile created without a `dir`, and `cwd` for a
-    /// relative one. Which account a profile is for outlives a re-register
-    /// that does not name one.
+    /// Add or replace a profile from what a client sends `POST profiles`: `name`, `provider`
+    /// (anthropic when absent), and the provider's facts. A login: `dir` (the existing
+    /// profile's, else `default_dir`, else an error), `share` (`{config, history}`; a flag
+    /// left out is on), `account` (a binding; absent or null keeps the existing one's). A
+    /// server: `url`, `network`, `model` (`{id, contextWindow, tools}`), `equivalent`. Any:
+    /// `label`, `endpoint`, `limits` (an object), `headers` (an object, under the deny-list),
+    /// `roles`, `lock`. `now` is the clock's ISO time for a new profile's `createdAt`;
+    /// `cwd` resolves a relative `dir`. Which account, roles and a lock outlive a re-register
+    /// that does not name them.
     pub fn put(
         &mut self,
         entry: &Value,
@@ -481,89 +604,81 @@ impl Registry {
         cwd: &Path,
         default_dir: Option<&Path>,
     ) -> Result<Profile, PutError> {
-        let name = entry
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|n| !n.is_empty())
-            .ok_or(PutError::NoName)?
-            .to_owned();
+        let name = put_name(entry)?;
         let existing = self.get(&name);
-        let provider = entry.get("provider").and_then(Value::as_str);
-        let mut record = entry.clone();
-        if let Some(object) = record.as_object_mut() {
-            let created = existing
-                .and_then(|p| p.created_at.clone())
-                .unwrap_or_else(|| now.to_owned());
-            object.insert("createdAt".into(), created.into());
-            // A lock outlives a re-register, as which account a profile is for does.
-            if !object.contains_key("lock")
-                && let Some(lock) = existing.and_then(|p| p.lock.as_ref())
-            {
-                object.insert("lock".into(), lock.to_value());
-            }
-            if provider != Some("vllm") {
-                let dir = match entry.get("dir").and_then(Value::as_str) {
-                    Some(dir) => dir.to_owned(),
-                    None => default_dir
-                        .ok_or(PutError::NoDir)?
-                        .to_string_lossy()
-                        .into_owned(),
-                };
-                object.insert("dir".into(), dir.into());
-                let account = match entry.get("account") {
-                    Some(Value::Null) | None => existing.and_then(|p| p.account().cloned()),
-                    given => given.and_then(Binding::from_value),
-                };
-                object.insert(
-                    "account".into(),
-                    account.map_or(Value::Null, |a| a.to_value()),
-                );
-                let _ = object.shift_remove("url");
-                let _ = object.shift_remove("network");
-                let _ = object.shift_remove("model");
-                let _ = object.shift_remove("equivalent");
-            }
-            // Roles outlive a re-register that does not name them, as the account does.
-            if !object.contains_key("roles")
-                && let Some(held) = existing.filter(|p| !p.roles.is_empty())
-            {
-                object.insert("roles".into(), roles::to_value(&held.roles));
-            }
-        }
-        let profile = Profile::from_value(&name, &record, cwd).ok_or_else(|| {
-            PutError::Invalid(format!("\"{name}\" needs a server URL and a model."))
-        })?;
+        let provider = put_provider(entry, &name)?;
+        let (launches, no_auth) = holds(provider);
+        let login = if launches {
+            Some(put_login(entry, existing, cwd, default_dir, &name)?)
+        } else {
+            None
+        };
+        let server = if no_auth {
+            Some(put_server(entry, &name)?)
+        } else {
+            None
+        };
+        let limits = put_limits(entry, &name)?;
+        let headers = put_headers(entry, &name)?;
+        let profile = Profile {
+            name,
+            provider,
+            label: text(entry, "label"),
+            created_at: Some(
+                existing
+                    .and_then(|p| p.created_at.clone())
+                    .unwrap_or_else(|| now.to_owned()),
+            ),
+            login,
+            server,
+            endpoint: text(entry, "endpoint"),
+            limits,
+            headers,
+            roles: match entry.get("roles") {
+                Some(given) => roles::from_value(Some(given)),
+                None => existing.map(|p| p.roles.clone()).unwrap_or_default(),
+            },
+            lock: match entry.get("lock") {
+                Some(given) => Lock::from_value(given),
+                None => existing.and_then(|p| p.lock.clone()),
+            },
+        };
+        profile.check().map_err(PutError::Invalid)?;
         self.replace(profile.clone());
         Ok(profile)
     }
 
-    /// Node's `patchRegistered`: known fields replaced in place, `share` merged
-    /// key by key. `None` when there is no such profile.
-    pub fn patch(&mut self, name: &str, patch: &Value, cwd: &Path) -> Option<Profile> {
-        let current = self.get(name)?;
+    /// Known fields replaced in place: `label`, `share` (merged flag by flag), `account`,
+    /// `endpoint`, `limits`, `headers`, `roles`, `lock`; anything else is ignored. `Ok(None)`
+    /// when there is no such profile.
+    pub fn patch(&mut self, name: &str, patch: &Value) -> Result<Option<Profile>, PutError> {
+        let Some(current) = self.get(name) else {
+            return Ok(None);
+        };
         let mut record = current.to_value();
-        if let (Some(out), Some(given)) = (record.as_object_mut(), patch.as_object()) {
+        if let Some(out) = record.as_object_mut()
+            && let Some(given) = patch.as_object()
+        {
             for (key, value) in given {
-                if key == "share" {
-                    let share = out
-                        .get_mut("share")
-                        .and_then(Value::as_object_mut)
-                        .filter(|_| value.is_object());
-                    if let Some(share) = share
-                        && let Some(given) = value.as_object()
-                    {
-                        for (field, flag) in given {
-                            let _ = share.insert(field.clone(), flag.clone());
+                match key.as_str() {
+                    "share" | "account" => merge_login(out, &[(key, value)]),
+                    "login" => {
+                        for field in ["share", "account"] {
+                            if let Some(part) = value.get(field) {
+                                merge_login(out, &[(field, part)]);
+                            }
                         }
                     }
-                } else {
-                    let _ = out.insert(key.clone(), value.clone());
+                    "label" | "server" | "endpoint" | "limits" | "headers" | "roles" | "lock" => {
+                        out.insert(key.clone(), value.clone());
+                    }
+                    _ => {}
                 }
             }
         }
-        let next = Profile::from_value(name, &record, cwd)?;
+        let next = Profile::from_value(name, &record).map_err(PutError::Invalid)?;
         self.replace(next.clone());
-        Some(next)
+        Ok(Some(next))
     }
 
     /// Lock a profile (or, with `None`, unlock it): the one writer of the field.
@@ -601,6 +716,162 @@ impl Registry {
     }
 }
 
+/// A record's non-empty text field.
+fn text(entry: &Value, field: &str) -> Option<String> {
+    entry
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn put_name(entry: &Value) -> Result<String, PutError> {
+    text(entry, "name").ok_or(PutError::NoName)
+}
+
+/// The provider a client names, anthropic when it names none.
+fn put_provider(entry: &Value, name: &str) -> Result<ProviderId, PutError> {
+    match entry.get("provider").and_then(Value::as_str) {
+        None | Some("") => Ok(ProviderId::Anthropic),
+        Some(word) => ProviderId::parse(word).ok_or_else(|| {
+            PutError::Invalid(format!(
+                "\"{name}\": \"{word}\" is not a provider. Use {}.",
+                ProviderId::ALL
+                    .iter()
+                    .map(|id| id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        }),
+    }
+}
+
+/// A login's facts from what a client sends: its directory (the existing profile's, else
+/// `default_dir`), what it shares (a flag left out is on) and its account (absent or null
+/// keeps the existing one's).
+fn put_login(
+    entry: &Value,
+    existing: Option<&Profile>,
+    cwd: &Path,
+    default_dir: Option<&Path>,
+    name: &str,
+) -> Result<Login, PutError> {
+    let dir =
+        match text(entry, "dir").or_else(|| existing.and_then(Profile::dir).map(str::to_owned)) {
+            Some(dir) => dir,
+            None => default_dir
+                .ok_or(PutError::NoDir)?
+                .to_string_lossy()
+                .into_owned(),
+        };
+    let dir = canonical_config_dir(&dir, cwd)
+        .map_err(|e| PutError::Invalid(format!("\"{name}\": {e}")))?;
+    let share = entry.get("share").filter(|s| s.is_object());
+    let on = |field: &str| share.is_none_or(|s| s.get(field) != Some(&Value::Bool(false)));
+    let account = match entry.get("account") {
+        Some(Value::Null) | None => existing.and_then(Profile::account).cloned(),
+        given => given.and_then(Binding::from_value),
+    };
+    Ok(Login {
+        dir,
+        share_config: on("config"),
+        share_history: on("history"),
+        account,
+    })
+}
+
+/// A server's facts as Node's `sanitizeLocal` read them: an http(s) URL without its trailing
+/// slashes, the model with its id, and the fields with a fallback.
+fn put_server(entry: &Value, name: &str) -> Result<Server, PutError> {
+    let needs = || PutError::Invalid(format!("\"{name}\" needs a server URL and a model."));
+    let given = text(entry, "url").ok_or_else(needs)?;
+    let url = url::Url::parse(&given)
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https"))
+        .map(|u| u.to_string())
+        .ok_or_else(|| {
+            PutError::Invalid(format!(
+                "\"{name}\": \"{given}\" is not an http or https URL."
+            ))
+        })?;
+    let url = url.trim_end_matches('/').to_owned();
+    let model = entry.get("model");
+    let id = model
+        .and_then(|m| m.get("id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(needs)?
+        .to_owned();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a safe positive integer
+    let context_window = model
+        .and_then(|m| m.get("contextWindow"))
+        .and_then(js::number)
+        .filter(|n| is_safe_positive_integer(*n))
+        .map(|n| n as u64);
+    let pick = |field: &str, allowed: &[&str], fallback: &str| {
+        text(entry, field)
+            .map(|v| v.to_ascii_lowercase())
+            .filter(|v| allowed.contains(&v.as_str()))
+            .unwrap_or_else(|| fallback.to_owned())
+    };
+    Ok(Server {
+        url,
+        network: pick("network", &NETWORKS, "internet"),
+        model: LocalModel {
+            id,
+            context_window,
+            tools: model.and_then(|m| m.get("tools")) == Some(&Value::Bool(true)),
+        },
+        equivalent: pick("equivalent", &CLASS_ORDER, DEFAULT_EQUIVALENT),
+    })
+}
+
+/// The quotas the owner declared: an object, kept verbatim.
+fn put_limits(entry: &Value, name: &str) -> Result<Option<Map<String, Value>>, PutError> {
+    match entry.get("limits") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(limits)) => Ok(Some(limits.clone())),
+        Some(_) => Err(PutError::Invalid(format!(
+            "\"{name}\": limits are an object."
+        ))),
+    }
+}
+
+/// The extra upstream headers, each a string, under the drivers' deny-list.
+fn put_headers(entry: &Value, name: &str) -> Result<BTreeMap<String, String>, PutError> {
+    match entry.get("headers") {
+        None | Some(Value::Null) => Ok(BTreeMap::new()),
+        Some(given) => serde_json::from_value(given.clone())
+            .map_err(|_| PutError::Invalid(format!("\"{name}\": headers are a name to a string."))),
+    }
+}
+
+/// Replace `share` (flag by flag) and `account` in a record's `login`.
+fn merge_login(record: &mut Map<String, Value>, parts: &[(&str, &Value)]) {
+    let login = record.entry("login").or_insert_with(|| json!({}));
+    let Some(login) = login.as_object_mut() else {
+        return;
+    };
+    for (field, value) in parts {
+        if *field == "account" {
+            login.insert("account".into(), (*value).clone());
+            continue;
+        }
+        let share = login.entry("share").or_insert_with(|| json!({}));
+        if let (Some(share), Some(flags)) = (share.as_object_mut(), value.as_object()) {
+            for (flag, on) in flags {
+                share.insert(flag.clone(), on.clone());
+            }
+        }
+    }
+}
+
+fn is_safe_positive_integer(n: f64) -> bool {
+    const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+    n.fract() == 0.0 && n > 0.0 && n <= MAX_SAFE
+}
+
 /// Why a profile could not be registered.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PutError {
@@ -613,366 +884,7 @@ pub enum PutError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Written by Node's own registry (putRegistered), by rust/goldens/node-writers.mjs.
-    const NODE_FILE: &str = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/goldens/model/profiles.json"
-    ));
-
-    fn cwd() -> &'static Path {
-        Path::new("/")
-    }
-
-    #[test]
-    fn rewrites_a_node_registry_to_the_same_bytes() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("profiles.json");
-        std::fs::write(&path, NODE_FILE).unwrap();
-        let (registry, warnings) = Registry::read(&path, cwd());
-        assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(registry.profiles.len(), 4);
-        registry.write(&path).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), NODE_FILE);
-    }
-
-    #[test]
-    fn roles_are_kept_written_after_nodes_fields_and_outlive_a_re_register() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("profiles.json");
-        std::fs::write(&path, NODE_FILE).unwrap();
-        let (mut registry, _) = Registry::read(&path, cwd());
-        assert!(
-            registry
-                .profiles
-                .iter()
-                .all(|p| p.roles.is_empty() && p.may_run_session()),
-            "a Node file has no roles: every profile as before"
-        );
-        let patched = registry
-            .patch(
-                "gramini",
-                &json!({ "roles": ["coding", "researcher"] }),
-                cwd(),
-            )
-            .unwrap();
-        assert_eq!(patched.roles, [Role::Researcher, Role::Coding]);
-        assert!(
-            !patched.may_run_session(),
-            "no master role: never a main session"
-        );
-        let written = registry.to_value();
-        let keys: Vec<&String> = written["profiles"]["gramini"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .collect();
-        assert_eq!(
-            keys.last().map(|k| k.as_str()),
-            Some("roles"),
-            "after Node's fields"
-        );
-        let mut copy = registry.clone();
-        let cleared = registry
-            .patch("gramini", &json!({ "roles": [] }), cwd())
-            .unwrap();
-        assert_eq!(cleared.roles, []);
-        registry.write(&path).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            NODE_FILE,
-            "cleared: Node's bytes again"
-        );
-        let dir_of = copy.get("gramini").unwrap().dir().unwrap().to_owned();
-        let again = copy
-            .put(
-                &json!({ "name": "gramini", "dir": dir_of }),
-                "t",
-                cwd(),
-                None,
-            )
-            .unwrap();
-        assert_eq!(
-            again.roles,
-            [Role::Researcher, Role::Coding],
-            "kept across a re-register"
-        );
-    }
-
-    #[test]
-    fn sanitises_as_node_does() {
-        let raw = json!({
-            "version": 7,
-            "profiles": {
-                "work": { "dir": "/a/b/../c/", "share": { "config": "no" }, "extra": 1,
-                          "account": { "accountUuid": "a", "email": "x" } },
-                "nodir": { "provider": "anthropic" },
-                "srv": { "provider": "vllm", "url": "http://h:1/", "model": { "id": " m ", "contextWindow": "4096" },
-                         "network": "moon", "equivalent": "giant" },
-                "badurl": { "provider": "vllm", "url": "ftp://h", "model": { "id": "m" } },
-                "10": { "dir": "/ten" },
-                "2": { "dir": "/two" }
-            }
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("profiles.json");
-        store::write_json_atomic(&path, &raw, 0o600).unwrap();
-        let (registry, warnings) = Registry::read(&path, cwd());
-        assert_eq!(warnings.len(), 2, "nodir and badurl dropped: {warnings:?}");
-        let work = registry.get("work").unwrap();
-        let Kind::Login {
-            dir,
-            share_config,
-            share_history,
-            account,
-            provider,
-        } = &work.kind
-        else {
-            panic!()
-        };
-        assert_eq!(dir, "/a/c");
-        assert!(
-            *share_config && *share_history,
-            "only a literal false turns sharing off"
-        );
-        assert_eq!(*account, None, "one uuid is no binding");
-        assert_eq!(*provider, Provider::Anthropic);
-        let Kind::Local {
-            url,
-            network,
-            model,
-            equivalent,
-        } = &registry.get("srv").unwrap().kind
-        else {
-            panic!()
-        };
-        assert_eq!(
-            (url.as_str(), network.as_str(), equivalent.as_str()),
-            ("http://h:1", "internet", "sonnet")
-        );
-        assert_eq!(
-            model,
-            &LocalModel {
-                id: "m".into(),
-                context_window: Some(4096),
-                tools: false
-            }
-        );
-        let names: Vec<_> = registry.to_value()["profiles"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect();
-        assert_eq!(
-            names,
-            ["2", "10", "work", "srv"],
-            "integer-like names first, as JavaScript orders them"
-        );
-    }
-
-    #[test]
-    fn reads_a_missing_or_broken_file_as_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let (empty, warnings) = Registry::read(&dir.path().join("none.json"), cwd());
-        assert!(empty.profiles.is_empty() && warnings.is_empty());
-        let broken = dir.path().join("broken.json");
-        std::fs::write(&broken, "{").unwrap();
-        let (empty, warnings) = Registry::read(&broken, cwd());
-        assert_eq!(empty.profiles, []);
-        assert_eq!(warnings.len(), 1);
-    }
-
-    #[test]
-    fn compares_accounts_by_both_uuids_only() {
-        let a = Binding::from_value(
-            &json!({"accountUuid": "u", "organizationUuid": "o", "email": "x"}),
-        )
-        .unwrap();
-        let b = Binding::from_value(
-            &json!({"accountUuid": "u", "organizationUuid": "o", "email": "y"}),
-        )
-        .unwrap();
-        let c = Binding::from_value(
-            &json!({"accountUuid": "u", "organizationUuid": "o2", "email": "x"}),
-        )
-        .unwrap();
-        assert!(a.same_account(&b), "email is decoration");
-        assert!(
-            !a.same_account(&c),
-            "same person, other organization: another account"
-        );
-        assert_eq!(a.account_key(), "u/o");
-    }
-
-    #[test]
-    fn lists_names_as_locale_compare_does() {
-        // What Node's ["a-b", "a.b", "a_b", "B", "a", "10", "9"].sort((a, b) => a.localeCompare(b)) prints.
-        let mut names = ["a-b", "a.b", "a_b", "B", "a", "10", "9"];
-        names.sort_by(|a, b| crate::model::collate::locale_compare(a, b));
-        assert_eq!(names, ["10", "9", "a", "a_b", "a-b", "a.b", "B"]);
-    }
-
-    #[test]
-    fn put_patch_remove_and_rename_as_node_does() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("profiles.json");
-        std::fs::write(&path, NODE_FILE).unwrap();
-        let (mut registry, _) = Registry::read(&path, cwd());
-        let entry =
-            json!({ "name": "new", "provider": "zai", "label": "GLM", "dir": "/n/new/home" });
-        let made = registry
-            .put(&entry, "2026-12-20T10:00:00.000Z", cwd(), None)
-            .unwrap();
-        assert_eq!(made.created_at.as_deref(), Some("2026-12-20T10:00:00.000Z"));
-        let again = registry
-            .put(
-                &json!({ "name": "new", "provider": "zai", "dir": "/n/new/home" }),
-                "2026-12-21T00:00:00.000Z",
-                cwd(),
-                None,
-            )
-            .unwrap();
-        assert_eq!(
-            again.created_at.as_deref(),
-            Some("2026-12-20T10:00:00.000Z"),
-            "createdAt is kept"
-        );
-        assert_eq!(
-            again.label, None,
-            "a re-register without a label has none, as Node's spread"
-        );
-        let local = json!({ "name": "srv", "provider": "vllm" });
-        assert_eq!(
-            registry.put(&local, "", cwd(), None).unwrap_err(),
-            PutError::Invalid("\"srv\" needs a server URL and a model.".into())
-        );
-        let patched = registry.patch("chinese", &json!({ "account": { "accountUuid": "a", "organizationUuid": "o", "boundAt": "t" } }), cwd()).unwrap();
-        assert_eq!(
-            patched.account().map(Binding::account_key).as_deref(),
-            Some("a/o")
-        );
-        assert!(registry.remove("chinese"));
-        assert!(!registry.remove("chinese"));
-        let renamed = registry.rename("gramini", "gram").unwrap();
-        assert_eq!(renamed.name, "gram");
-        assert!(registry.rename("gramini", "x").is_none());
-        assert_eq!(registry.names(), ["2", "gram", "ml", "new"]);
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod lock_tests {
-    use super::*;
-
-    const NODE_FILE: &str = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/goldens/model/profiles.json"
-    ));
-
-    fn read(path: &Path) -> Registry {
-        Registry::read(path, Path::new("/")).0
-    }
-
-    #[test]
-    fn a_lock_round_trips_through_a_registry_node_wrote_and_unlocking_restores_its_bytes() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("profiles.json");
-        std::fs::write(&path, NODE_FILE).unwrap();
-        let mut registry = read(&path);
-        assert!(registry.profiles.iter().all(|p| p.lock.is_none()));
-        let lock = Lock {
-            until: Some("2026-12-21T18:00:00.000Z".into()),
-            why: Some("desktop work".into()),
-        };
-        for name in ["gramini", "chinese", "ml"] {
-            assert!(registry.set_lock(name, Some(lock.clone())).is_some());
-        }
-        registry.write(&path).unwrap();
-        let written: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(
-            written["profiles"]["gramini"]["lock"],
-            json!({ "until": "2026-12-21T18:00:00.000Z", "why": "desktop work" })
-        );
-        assert!(
-            written["profiles"]["2"].get("lock").is_none(),
-            "absent when unlocked"
-        );
-        let again = read(&path);
-        for name in ["gramini", "chinese", "ml"] {
-            assert_eq!(again.get(name).unwrap().lock, Some(lock.clone()), "{name}");
-        }
-        assert_eq!(
-            again.get("gramini").unwrap().account(),
-            registry.get("gramini").unwrap().account(),
-            "the rest of the record is untouched"
-        );
-        let mut unlocked = again;
-        for name in ["gramini", "chinese", "ml"] {
-            unlocked.set_lock(name, None);
-        }
-        unlocked.write(&path).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), NODE_FILE);
-        assert!(registry.set_lock("nope", None).is_none());
-    }
-
-    #[test]
-    fn a_lock_survives_a_re_register_a_rename_and_a_patch() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("profiles.json");
-        std::fs::write(&path, NODE_FILE).unwrap();
-        let mut registry = read(&path);
-        registry.set_lock("chinese", Some(Lock::default()));
-        registry
-            .put(
-                &json!({ "name": "chinese", "provider": "zai", "dir": "/Users/u/.zclaude/profiles/chinese/home" }),
-                "2026-12-21T00:00:00.000Z",
-                Path::new("/"),
-                None,
-            )
-            .unwrap();
-        assert_eq!(registry.get("chinese").unwrap().lock, Some(Lock::default()));
-        registry.patch("chinese", &json!({ "label": "GLM 2" }), Path::new("/"));
-        assert!(registry.get("chinese").unwrap().lock.is_some());
-        let renamed = registry.rename("chinese", "glm").unwrap();
-        assert_eq!(renamed.lock, Some(Lock::default()));
-        registry.patch("glm", &json!({ "lock": null }), Path::new("/"));
-        assert_eq!(registry.get("glm").unwrap().lock, None);
-    }
-
-    #[test]
-    fn a_lock_holds_until_its_end_and_forever_without_one() {
-        let at = |iso: &str| Lock {
-            until: Some(iso.into()),
-            why: None,
-        };
-        let end = crate::model::usage::iso_ms("2026-12-21T18:00:00.000Z").unwrap();
-        assert!(at("2026-12-21T18:00:00.000Z").holds(end - 1.0));
-        assert!(!at("2026-12-21T18:00:00.000Z").holds(end));
-        assert!(Lock::default().holds(f64::MAX));
-        assert!(
-            at("not a date").holds(end),
-            "an unreadable end never lapses by accident"
-        );
-    }
-
-    #[test]
-    fn a_lock_that_is_not_an_object_is_no_lock() {
-        let profile = |lock: Value| {
-            Profile::from_value("w", &json!({ "dir": "/d", "lock": lock }), Path::new("/")).unwrap()
-        };
-        assert_eq!(profile(json!(true)).lock, None);
-        assert_eq!(profile(Value::Null).lock, None);
-        assert_eq!(profile(json!({})).lock, Some(Lock::default()));
-        assert_eq!(
-            profile(json!({ "until": 5, "why": "x" })).lock,
-            Some(Lock {
-                until: None,
-                why: Some("x".into())
-            })
-        );
-    }
-}
+mod lock_tests;

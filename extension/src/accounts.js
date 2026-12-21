@@ -17,12 +17,10 @@ const AUTO = "auto";
  */
 const CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR";
 /**
- * The account line for a profile, as `zclaude account list --json` gives it.
- * A Z.ai profile has no Anthropic login, so zclaude reports it as signed out;
- * saying that here would be wrong, since its key is somewhere else entirely.
+ * The account line for a profile, as `zclaude account list --json` gives it (a Z.ai
+ * profile's line is its plan, a server's is its model: the daemon words every provider).
  */
 function accountOf(profile) {
-  if (profile.provider === "zai") return "Z.ai coding plan";
   if (profile.account) return profile.account;
   if (profile.identity?.email) return profile.identity.email;
   return "signed out";

@@ -10,7 +10,8 @@ use serde::Serialize;
 
 use crate::model::env::Env;
 use crate::model::paths::{Home, claude_credential_service};
-use crate::model::registry::{Kind, Profile, Provider};
+use crate::model::registry::Profile;
+use crate::providers::{AuthKind, driver};
 
 use crate::accounts::identity::{Identity, describe_identity, read_identity_block};
 use crate::accounts::store::ZaiKey;
@@ -138,9 +139,10 @@ fn signed_in(login: &Found) -> SignedIn {
     }
 }
 
-/// One read of a profile: a Z.ai profile is a key, not an account (its identity is
-/// null whatever Anthropic login its directory holds); an Anthropic profile is
-/// its identity block and its login; a local server has nothing to read.
+/// One read of a profile, by what its driver's scheme says it holds: nothing for a provider
+/// without a credential; a key, not an account, for one whose credential is a key (its identity
+/// is null whatever Anthropic login its directory holds); for an OAuth lineage, the identity
+/// block in its config directory and Claude Code's login there.
 pub fn probe(
     profile: &Profile,
     home: &Home,
@@ -148,48 +150,50 @@ pub fn probe(
     security: &impl Security,
     keychain: &impl keychain::Keychain,
 ) -> Probe {
-    match &profile.kind {
-        Kind::Local { .. } => Probe::no_login(),
-        Kind::Login {
-            provider: Provider::Zai,
-            ..
-        } => {
-            let key = crate::accounts::store::load_key(home, &profile.name, env, keychain)
-                .ok()
-                .flatten();
-            let credential = key
-                .as_ref()
-                .map_or(Where::None, |k| match k.source.as_str() {
-                    "keychain" => Where::Keychain,
-                    _ => Where::File,
-                });
-            Probe {
-                signed_in: Some(SignedIn::Yes(key.is_some())),
-                identity: None,
-                credential,
-                service: None,
-                secret: None,
-                key,
-            }
-        }
-        Kind::Login { dir, .. } => {
-            let block = read_identity_block(dir).ok().flatten();
-            let login = read_login(
-                security,
-                &Login::Profile {
-                    canonical_dir: dir.clone(),
-                },
-                env,
-            );
-            Probe {
-                signed_in: Some(signed_in(&login)),
-                identity: describe_identity(block.as_ref()),
-                credential: login.where_,
-                service: Some(claude_credential_service(Some(dir))),
-                secret: login.secret,
-                key: None,
-            }
-        }
+    let kind = driver(profile.provider)
+        .auth()
+        .first()
+        .map(|scheme| scheme.kind);
+    if matches!(kind, None | Some(AuthKind::NoAuth)) {
+        return Probe::no_login();
+    }
+    if matches!(kind, Some(AuthKind::MintedKey | AuthKind::ApiKey)) {
+        let key = crate::accounts::store::load_key(home, &profile.name, env, keychain)
+            .ok()
+            .flatten();
+        let credential = key
+            .as_ref()
+            .map_or(Where::None, |k| match k.source.as_str() {
+                "keychain" => Where::Keychain,
+                _ => Where::File,
+            });
+        return Probe {
+            signed_in: Some(SignedIn::Yes(key.is_some())),
+            identity: None,
+            credential,
+            service: None,
+            secret: None,
+            key,
+        };
+    }
+    let Some(dir) = profile.dir() else {
+        return Probe::no_login();
+    };
+    let block = read_identity_block(dir).ok().flatten();
+    let login = read_login(
+        security,
+        &Login::Profile {
+            canonical_dir: dir.to_owned(),
+        },
+        env,
+    );
+    Probe {
+        signed_in: Some(signed_in(&login)),
+        identity: describe_identity(block.as_ref()),
+        credential: login.where_,
+        service: Some(claude_credential_service(Some(dir))),
+        secret: login.secret,
+        key: None,
     }
 }
 

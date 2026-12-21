@@ -7,7 +7,6 @@
 use std::path::Path;
 
 use crate::model::api::Client;
-use crate::model::registry::{Kind, Provider};
 use crate::model::route_table::RouteTable;
 use crate::model::store;
 use serde_json::{Map, Value, json};
@@ -68,34 +67,50 @@ impl Local<'_> {
             self.daemon()?.delete(&path)?;
             return Ok(format!("{name} removed"));
         }
+        // A value an earlier zclaude wrote to the vault is in the registry's version 1 shape;
+        // the registry's one converter reads it.
+        let value =
+            &crate::model::registry::v1::convert_synced(value).unwrap_or_else(|| value.clone());
         let fields = value.as_object().cloned().unwrap_or_default();
         if !exists {
+            // Made as `account add` makes it: the provider and what it needs to exist, then
+            // the rest patched on as the daemon's own clients do.
             let provider = fields
                 .get("provider")
-                .and_then(Value::as_str)
-                .unwrap_or("anthropic");
+                .cloned()
+                .unwrap_or_else(|| "anthropic".into());
             let mut body = Map::new();
             body.insert("name".into(), name.into());
-            if provider == "vllm" {
-                body.extend(fields.clone());
-                self.daemon()?.post("profiles", &Value::Object(body))?;
-                if let Some(lock) = fields.get("lock") {
-                    self.daemon()?.patch(&path, &json!({ "lock": lock }))?;
+            body.insert("provider".into(), provider.clone());
+            if let Some(share) = fields.get("login").and_then(|login| login.get("share")) {
+                body.insert("share".into(), share.clone());
+            }
+            if let Some(server) = fields.get("server") {
+                for field in ["url", "network", "model"] {
+                    if let Some(part) = server.get(field) {
+                        body.insert(field.into(), part.clone());
+                    }
                 }
-            } else {
-                body.insert("provider".into(), provider.into());
-                if let Some(share) = fields.get("share") {
-                    body.insert("share".into(), share.clone());
+                if let Some(stand_in) = server.get("standIn") {
+                    body.insert("equivalent".into(), stand_in.clone());
                 }
-                self.daemon()?.post("profiles", &Value::Object(body))?;
-                let changed: Map<String, Value> = fields
-                    .iter()
-                    .filter(|(k, _)| matches!(k.as_str(), "label" | "account" | "lock"))
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                if !changed.is_empty() {
-                    self.daemon()?.patch(&path, &Value::Object(changed))?;
-                }
+            }
+            self.daemon()?.post("profiles", &Value::Object(body))?;
+            let mut changed: Map<String, Value> = fields
+                .iter()
+                .filter(|(k, _)| {
+                    matches!(
+                        k.as_str(),
+                        "label" | "endpoint" | "limits" | "headers" | "lock"
+                    )
+                })
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if let Some(account) = fields.get("login").and_then(|login| login.get("account")) {
+                changed.insert("account".into(), account.clone());
+            }
+            if !changed.is_empty() {
+                self.daemon()?.patch(&path, &Value::Object(changed))?;
             }
             return Ok(format!("{name} added"));
         }
@@ -146,15 +161,14 @@ impl Local<'_> {
         };
         let root = Local::profile_root(profile)
             .ok_or_else(|| SyncError::local(format!("{name} has no directory for a key")))?;
-        let is_zai = matches!(
-            &profile.kind,
-            Kind::Login {
-                provider: Provider::Zai,
-                ..
-            }
-        );
+        // Whether there is a synced credential follows the driver: a scheme whose secret syncs
+        // keeps its key in zclaude's store under the profile's directory.
+        let syncs = crate::providers::driver(profile.provider)
+            .auth()
+            .first()
+            .is_some_and(|scheme| scheme.syncs);
         if value.is_null() {
-            if is_zai {
+            if syncs {
                 self.delete_zai(&root)?;
             }
             return Ok(format!("{name}'s synced credential removed"));

@@ -37,7 +37,7 @@ pub fn profile(client: &Client, name: &str, what: Option<&str>) -> Result<Value,
             .with_hint("Run `zclaude account list` to see the names."));
     }
     let value = client.get(&format!("profiles/{name}"))?;
-    if value.get("provider").and_then(Value::as_str) == Some("vllm")
+    if value.get("provider").and_then(Value::as_str) == Some("local")
         && let Some(what) = what
     {
         return Err(crate::accounts::local::not_primary(

@@ -9,16 +9,17 @@ use crate::model::paths::{Home, PathError, folds_case, validate_profile_name};
 use serde_json::{Value, json};
 
 use crate::accounts::client;
+use crate::providers::{ProviderId, driver, listing};
 use crate::ui::wizard;
 
-/// How a provider reads in a sentence.
+/// The providers `account add` takes, as the drivers declare them.
 #[must_use]
-pub fn provider_label(provider: &str) -> &'static str {
-    match provider {
-        "vllm" => "local model server",
-        "zai" => "Z.ai GLM Coding Plan",
-        _ => "Anthropic account",
-    }
+pub(crate) fn addable() -> Vec<&'static str> {
+    listing()
+        .into_iter()
+        .filter(|entry| entry.enabled)
+        .map(|entry| entry.id.as_str())
+        .collect()
 }
 
 /// A refused name as Node words it.
@@ -76,20 +77,20 @@ pub(crate) fn name_hint(error: &PathError) -> String {
         _ => String::new(),
     }
 }
-/// `--provider` as one of the three, or a usage error.
-pub(crate) fn parse_provider(value: Option<&str>) -> Result<Option<&'static str>, CliError> {
+/// `--provider` as one the drivers take (`Google`, `OpenAI` and `xAI` are listed as disabled until
+/// theirs land), or a usage error.
+pub(crate) fn parse_provider(value: Option<&str>) -> Result<Option<ProviderId>, CliError> {
     let Some(value) = value else {
         return Ok(None);
     };
-    match value.trim().to_lowercase().as_str() {
-        "anthropic" => Ok(Some("anthropic")),
-        "zai" => Ok(Some("zai")),
-        "vllm" => Ok(Some("vllm")),
-        _ => Err(
+    let known = addable();
+    ProviderId::parse(value)
+        .filter(|id| known.contains(&id.as_str()))
+        .map(Some)
+        .ok_or_else(|| {
             CliError::usage(format!("--provider does not accept \"{value}\"."))
-                .with_hint("Use anthropic, zai, vllm."),
-        ),
-    }
+                .with_hint(format!("Use {}.", known.join(", ")))
+        })
 }
 
 /// What the main setup would lend a new profile.
@@ -161,7 +162,7 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
         None => ask_name(&check)?,
     };
     let provider = ask_provider(provider_flag, interactive)?;
-    if provider == "vllm" {
+    if provider == ProviderId::Local {
         return add_local(parsed, env, &client, &name, interactive);
     }
     let share = ask_share(parsed.value("share"), interactive)?;
@@ -172,7 +173,7 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
     let trust = share.0 && !seed.trusted.is_empty();
     let body = json!({
         "name": name,
-        "provider": provider,
+        "provider": provider.as_str(),
         "share": { "config": share.0, "history": share.1 },
         "mcp": mcp,
         "trust": trust,
@@ -183,12 +184,12 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
     cli::success(&format!(
         "Created \"{}\" ({}), sharing {}.",
         record_name,
-        provider_label(provider),
+        driver(provider).label(),
         crate::accounts::list::describe_share(share)
     ));
     // Without a terminal an Anthropic sign-in has no browser to come back to.
     let zai_key_given =
-        provider == "zai" && crate::accounts::store::explicit_zai_key(env).is_some();
+        provider == ProviderId::Zai && crate::accounts::store::explicit_zai_key(env).is_some();
     if parsed.flag("noLogin") || (!interactive && !zai_key_given) {
         cli::info(&format!(
             "Sign it in with `zclaude account login {record_name}`, or just run `zclaude {record_name}`."
@@ -206,7 +207,7 @@ fn ask_name(check: &dyn Fn(&str) -> Result<String, CliError>) -> Result<String, 
 }
 
 /// The provider, given as a flag or asked for.
-fn ask_provider(flag: Option<&'static str>, interactive: bool) -> Result<&'static str, CliError> {
+fn ask_provider(flag: Option<ProviderId>, interactive: bool) -> Result<ProviderId, CliError> {
     if let Some(provider) = flag {
         return Ok(provider);
     }
@@ -217,10 +218,8 @@ fn ask_provider(flag: Option<&'static str>, interactive: bool) -> Result<&'stati
         .with_hint("Example: zclaude account add work --provider anthropic --no-login"));
     }
     let choice = wizard::ask(&mut wizard::provider())?;
-    Ok(match choice.as_str() {
-        "zai" => "zai",
-        "vllm" => "vllm",
-        _ => "anthropic",
+    ProviderId::parse(&choice).ok_or_else(|| {
+        CliError::internal(format!("{choice} is not a provider this zclaude can add."))
     })
 }
 
@@ -274,7 +273,7 @@ fn undo(client: &Client, name: &str) {
     }
 }
 
-/// `account add <name> --provider vllm --url <base> [--model id] [--class c]`.
+/// `account add <name> --provider local --url <base> [--model id] [--class c]`.
 fn add_local(
     parsed: &Parsed,
     env: &Env,
@@ -323,30 +322,27 @@ fn add_local(
             class = Some(wizard::ask(&mut wizard::equivalent(&id))?);
         }
     }
-    let body =
-        json!({ "name": name, "provider": "vllm", "url": url, "model": model, "class": class });
+    let body = json!({ "name": name, "provider": "local", "url": url, "model": model, "equivalent": class });
     // The tool probe of a slow server can take two minutes.
     let slow = client::connect(env)?.with_timeout(std::time::Duration::from_secs(150));
     let made = slow.post("profiles", &body)?;
     let record = made.get("profile").cloned().unwrap_or(Value::Null);
-    let tools = record.pointer("/model/tools") == Some(&Value::Bool(true));
+    let server = record.get("server").cloned().unwrap_or(Value::Null);
+    let tools = server.get("tools") == Some(&Value::Bool(true));
     cli::info(&format!(
         "Checking whether {} answers tool calls…",
-        record
-            .pointer("/model/id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
+        server.get("id").and_then(Value::as_str).unwrap_or_default()
     ));
     cli::success(&format!(
         "Added \"{}\": a {} model server.",
         client::text(&record, "name"),
-        crate::accounts::local::describe_network(&client::text(&record, "network"))
+        crate::accounts::local::describe_network(&client::text(&server, "network"))
     ));
     cli::info(&format!(
         "  {}",
         crate::accounts::local::describe_model(
-            record.get("model").unwrap_or(&Value::Null),
-            &client::text(&record, "equivalent")
+            server.get("model").unwrap_or(&Value::Null),
+            &client::text(&server, "standIn")
         )
     ));
     if !tools {
@@ -355,12 +351,12 @@ fn add_local(
             "  It gets only requests without tools, which leaves out most subagent work: {detail}"
         ));
     }
-    if client::text(&record, "network") == "internet" {
+    if client::text(&server, "network") == "internet" {
         cli::warn(
             "  It is not on this machine, your LAN or a VPN, so requests to it cross the internet.",
         );
     }
-    let equivalent = client::text(&record, "equivalent");
+    let equivalent = client::text(&server, "standIn");
     if equivalent == "opus" || equivalent == "fable" {
         cli::info(&format!(
             "  The main agent's {equivalent}-class work stays on Claude: it reaches this server only where you route that class to the alternates."

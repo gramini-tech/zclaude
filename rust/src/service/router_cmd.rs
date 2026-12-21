@@ -164,7 +164,7 @@ fn helper_rows(status: &Value) -> Vec<Row> {
         return vec![Row::new(
             "helper",
             grey("none yet"),
-            Some("zclaude account add <name> --provider vllm --url <url>"),
+            Some("zclaude account add <name> --provider local --url <url>"),
         )];
     }
     helpers
@@ -520,7 +520,7 @@ fn on(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     });
     cli::info("New sessions use it; open editor sessions move over at their next turn boundary.");
     cli::info(
-        "`zclaude router status` shows the alternates; `zclaude account add <name> --provider vllm` adds a server of your own.",
+        "`zclaude router status` shows the alternates; `zclaude account add <name> --provider local` adds a server of your own.",
     );
     Ok(cli::exit::OK)
 }

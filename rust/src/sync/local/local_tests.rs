@@ -3,7 +3,7 @@ use crate::sync::collate::hash_of;
 use crate::sync::testkit::{golden_json, machine, machine_from, node_journal_values};
 
 #[test]
-fn this_machines_state_is_what_node_pushed_key_for_key_and_hash_for_hash() {
+fn this_machines_state_is_what_node_pushed_key_for_key_and_value_for_value() {
     let m = machine_from("n1");
     let local = Local::new(&m.home, &m.env);
     let snapshot = local.snapshot();
@@ -22,16 +22,27 @@ fn this_machines_state_is_what_node_pushed_key_for_key_and_hash_for_hash() {
         ]
     );
     // (A round applies and pushes profiles before secrets; this is the order Node lists them in.)
+    // A profile hashes as this zclaude writes it (the registry's version 2), the rest as Node did.
     for (key, value) in &snapshot {
-        let agreed = state["applied"][key]["hash"]
+        let mine = state["applied"][key]["hash"]
             .as_str()
             .unwrap_or_else(|| panic!("{key}"));
-        assert_eq!(hash_of(value), agreed, "{key} hashes as Node hashed it");
+        if key.starts_with("profile/") {
+            assert_ne!(
+                hash_of(value),
+                mine,
+                "{key}: version 2 against Node's version 1"
+            );
+        } else {
+            assert_eq!(hash_of(value), mine, "{key} hashes as Node hashed it");
+        }
     }
-    // And the values themselves are what Node wrote into the journal.
+    // And the values are what Node wrote into the journal, a profile read through the
+    // registry's converter.
     for (key, value) in node_journal_values() {
         let mine = snapshot.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
-        assert_eq!(mine, Some(&value), "{key}");
+        let expected = crate::model::registry::v1::convert_synced(&value).unwrap_or(value);
+        assert_eq!(mine, Some(&expected), "{key}");
     }
 }
 
@@ -46,11 +57,20 @@ fn a_profile_travels_without_its_directory_or_its_dates() {
         .1;
     assert_eq!(
         work.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["provider", "share", "label", "account"]
+        ["provider", "label", "login"]
+    );
+    assert_eq!(
+        work["login"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["share", "account"],
+        "never the directory"
     );
     let ml = &snapshot.iter().find(|(k, _)| k == "profile/ml").unwrap().1;
-    assert_eq!(ml["model"]["id"], "qwen-local");
-    assert!(ml["account"].is_null());
+    assert_eq!(ml["server"]["model"]["id"], "qwen-local");
+    assert!(ml.get("login").is_none(), "a server has no account");
     assert!(
         snapshot
             .iter()

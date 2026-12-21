@@ -136,7 +136,7 @@ pub fn fake_daemon() -> (Client, Calls) {
 }
 
 /// The accounts area's part of a profile change, enough for a round to continue: a stand-in daemon
-/// that adds, patches, renames and removes entries of `profiles.json` under `home`.
+/// that adds, patches, renames and removes entries of `profiles.json` (version 2) under `home`.
 pub fn fake_daemon_with_profiles(home: &Path) -> (Client, Calls) {
     let home = home.to_owned();
     fake_daemon_doing(move |method, path, body| {
@@ -144,22 +144,24 @@ pub fn fake_daemon_with_profiles(home: &Path) -> (Client, Calls) {
         let mut registry: Value = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_else(|| serde_json::json!({ "version": 1, "profiles": {} }));
+            .unwrap_or_else(|| serde_json::json!({ "version": 2, "profiles": {} }));
         let name = path.strip_prefix("profiles/").map(str::to_owned);
         let profiles = registry["profiles"].as_object_mut().unwrap();
         match (method, name) {
             ("POST", None) => {
                 let name = body["name"].as_str().unwrap().to_owned();
                 let mut entry = body.clone();
-                if body["provider"] != "vllm" {
+                if body["provider"] != "local" {
                     let dir = home.join("profiles").join(&name).join("home");
-                    entry["dir"] = serde_json::json!(dir.display().to_string());
-                    entry["share"] = serde_json::json!({
-                        "config": body["share"]["config"] != false,
-                        "history": body["share"]["history"] != false,
+                    entry["login"] = serde_json::json!({
+                        "dir": dir.display().to_string(),
+                        "share": {
+                            "config": body["share"]["config"] != false,
+                            "history": body["share"]["history"] != false,
+                        },
+                        "account": null,
                     });
                     entry["createdAt"] = serde_json::json!("2026-12-20T09:00:00.000Z");
-                    entry["account"] = Value::Null;
                 }
                 profiles.insert(name, entry);
             }
@@ -170,7 +172,17 @@ pub fn fake_daemon_with_profiles(home: &Path) -> (Client, Calls) {
                     }
                 } else if let Some(entry) = profiles.get_mut(&name) {
                     for (k, v) in body.as_object().unwrap() {
-                        entry[k] = v.clone();
+                        // `share` and `account` are the login's, as the daemon's patch reads them.
+                        if matches!(k.as_str(), "share" | "account") {
+                            let login = entry
+                                .as_object_mut()
+                                .unwrap()
+                                .entry("login".to_owned())
+                                .or_insert_with(|| serde_json::json!({}));
+                            login[k] = v.clone();
+                        } else {
+                            entry[k] = v.clone();
+                        }
                     }
                 }
             }

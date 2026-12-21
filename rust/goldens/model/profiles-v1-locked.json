@@ -1,0 +1,61 @@
+{
+  "profiles": {
+    "work": {
+      "name": "work",
+      "provider": "anthropic",
+      "dir": "/Users/u/.zclaude/profiles/work/home",
+      "share": {
+        "config": true,
+        "history": false
+      },
+      "createdAt": "2026-12-01T09:00:00.000Z",
+      "label": "Work",
+      "account": {
+        "accountUuid": "acct-9",
+        "organizationUuid": "org-9",
+        "email": "u@example.com",
+        "organization": "Example Inc",
+        "boundAt": "2026-12-01T00:00:00.000Z"
+      },
+      "roles": [
+        "coding",
+        "researcher"
+      ],
+      "lock": {
+        "until": "2026-12-29T18:00:00.000Z",
+        "why": "desktop work"
+      }
+    },
+    "glm": {
+      "name": "glm",
+      "provider": "zai",
+      "dir": "/Users/u/.zclaude/profiles/glm/home",
+      "share": {
+        "config": true,
+        "history": true
+      },
+      "createdAt": "2026-12-02T09:00:00.000Z",
+      "label": "GLM",
+      "account": null
+    },
+    "big": {
+      "name": "big",
+      "provider": "vllm",
+      "dir": null,
+      "share": {
+        "config": false,
+        "history": false
+      },
+      "url": "http://big.lan:8000/v1/",
+      "network": "lan",
+      "model": {
+        "id": "qwen3-32b",
+        "contextWindow": 32768,
+        "tools": true
+      },
+      "equivalent": "sonnet",
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "account": null
+    }
+  }
+}

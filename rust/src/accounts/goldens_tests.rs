@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use crate::model::credentials::SystemSecurity;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
+use crate::providers::ProviderId;
 use serde_json::{Map, Value};
 
 use crate::accounts::clock::Now;
@@ -91,10 +92,8 @@ fn replay(step: &Value, root: &Path, env: &Env, now: Now) -> Result<(), String> 
             let (config, history) = share_of(args.get("share"))?;
             let asked = NewProfile {
                 name: text(args, "name").to_owned(),
-                provider: match text(args, "provider") {
-                    "zai" => Provider::Zai,
-                    _ => Provider::Anthropic,
-                },
+                provider: ProviderId::parse(text(args, "provider"))
+                    .unwrap_or(ProviderId::Anthropic),
                 share: (config, history),
                 mcp: args.get("mcp") == Some(&Value::Bool(true)),
                 trust: args.get("trust") == Some(&Value::Bool(true)),
@@ -104,15 +103,26 @@ fn replay(step: &Value, root: &Path, env: &Env, now: Now) -> Result<(), String> 
             Ok(())
         }
         "putRegistered" => {
-            let entry = step.get("entry").ok_or("putRegistered needs an entry")?;
+            // Node's argument is what a client sends `POST profiles`: the flat add shape `put`
+            // reads, with a server spelled `vllm`, which version 2 spells `local` (and refuses
+            // as `vllm` from a client).
+            let mut entry = step
+                .get("entry")
+                .ok_or("putRegistered needs an entry")?
+                .clone();
+            if entry.get("provider").and_then(Value::as_str) == Some("vllm") {
+                entry["provider"] = Value::from("local");
+            }
             registry
-                .put(entry, &now.iso(), cwd, None)
+                .put(&entry, &now.iso(), cwd, None)
                 .map_err(|e| e.to_string())?;
             crate::accounts::create::save_registry(&home, &registry).map_err(|e| e.to_string())
         }
         "patchRegistered" => {
             let patch = step.get("patch").ok_or("patchRegistered needs a patch")?;
-            registry.patch(text(step, "name"), patch, cwd);
+            registry
+                .patch(text(step, "name"), patch)
+                .map_err(|e| e.to_string())?;
             crate::accounts::create::save_registry(&home, &registry).map_err(|e| e.to_string())
         }
         "renameRegistered" => {
@@ -231,6 +241,21 @@ fn share_of(share: Option<&Value>) -> Result<(bool, bool), String> {
     ))
 }
 
+/// Whether a file is as Node left it. Node wrote the registry in version 1: that file is
+/// compared as the records the registry's converter reads in Node's bytes, not as bytes.
+fn same_as_node(rel: &str, found: &str, expected: &str) -> bool {
+    if rel != "zclaude/profiles.json" {
+        return found == expected;
+    }
+    let parse = |text: &str| serde_json::from_str::<Value>(text).ok();
+    match (parse(found), parse(expected)) {
+        (Some(found), Some(node)) => {
+            found == crate::model::registry::v1::convert(&node, Path::new("/")).0
+        }
+        _ => false,
+    }
+}
+
 /// The tree as Rust left it against what the step says Node left: every changed
 /// file byte for byte, every removed one gone, every link pointing where Node's did.
 fn compare(step: &Value, root: &Path, index: usize) -> Vec<String> {
@@ -243,7 +268,7 @@ fn compare(step: &Value, root: &Path, index: usize) -> Vec<String> {
         .flatten()
     {
         match std::fs::read_to_string(root.join(rel)) {
-            Ok(found) if found == expected.as_str().unwrap_or_default() => {}
+            Ok(found) if same_as_node(rel, &found, expected.as_str().unwrap_or_default()) => {}
             Ok(found) => wrong.push(format!(
                 "step {index} ({}): {rel} differs\n  rust: {}\n  node: {}",
                 text(step, "op"),

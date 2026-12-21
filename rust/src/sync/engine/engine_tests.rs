@@ -155,15 +155,27 @@ fn a_zai_profile_is_told_by_its_email_which_travels_in_its_secret() {
     assert_eq!(case(&a, &a), Some(Action::Apply));
     assert_eq!(
         profile_identity(
-            &json!({ "provider": "vllm", "url": "u", "model": { "id": "m" } }),
+            &json!({ "provider": "local", "server": { "url": "u", "model": { "id": "m" } } }),
             None
         )
         .as_deref(),
         Some("u|m")
     );
+    assert_eq!(
+        profile_identity(
+            &json!({ "provider": "vllm", "url": "http://u", "model": { "id": "m" } }),
+            None
+        )
+        .as_deref(),
+        Some("http://u|m"),
+        "a value an earlier zclaude wrote to the vault, read through the converter"
+    );
     assert_eq!(profile_identity(&json!({ "provider": "zai" }), None), None);
     assert_eq!(
-        profile_identity(&json!({ "provider": "anthropic", "account": null }), None),
+        profile_identity(
+            &json!({ "provider": "anthropic", "login": { "account": null } }),
+            None
+        ),
         None
     );
 }
@@ -254,40 +266,75 @@ fn applied_of(home: &Home) -> Value {
     .unwrap()
 }
 
+/// The agreements with Node's vault: every key at Node's stamp; the hash Node recorded for
+/// everything but a profile, which this zclaude pushed in the registry's version 2.
+fn agreed_as_node(home: &Home) {
+    let node = golden_json("n2/sync/state.json");
+    let mine = applied_of(home);
+    assert_eq!(
+        mine.as_object().unwrap().keys().collect::<Vec<_>>(),
+        node["applied"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        "the same keys"
+    );
+    for (key, agreed) in node["applied"].as_object().unwrap() {
+        if key.starts_with("profile/") {
+            assert_ne!(
+                mine[key]["hash"], agreed["hash"],
+                "{key}: pushed in version 2"
+            );
+        } else {
+            assert_eq!(
+                mine[key]["hash"], agreed["hash"],
+                "{key}: as Node recorded it"
+            );
+        }
+    }
+}
+
 #[test]
-fn a_round_on_what_node_left_changes_nothing_and_keeps_its_agreements() {
+fn a_round_on_what_node_left_applies_nothing_and_once_pushes_the_profiles_as_the_registry_writes_them()
+ {
     let m = machine_from("n1");
     let drive = golden_drive();
     let now = || NOW + 10_000;
     let mut local = Local::new(&m.home, &m.env);
     let outcome = sync_round(&drive, &round_for(&m, &now, Some(vault_key())), &mut local).unwrap();
     assert!(
-        outcome.applied.is_empty() && outcome.pushed.is_empty() && outcome.conflicts.is_empty(),
+        outcome.applied.is_empty() && outcome.conflicts.is_empty(),
         "{outcome:?}"
     );
-    let node = golden_json("n1/sync/state.json");
     assert_eq!(
-        applied_of(&m.home),
-        node["applied"],
-        "every stamp and hash is the one Node recorded"
+        outcome.pushed,
+        ["profile/glm", "profile/ml", "profile/work"],
+        "the vault holds version 1 records; the registry's version 2 is pushed once"
     );
+    agreed_as_node(&m.home);
     let state = crate::sync::state::read(&m.home, "x").unwrap();
     assert_eq!(state.devices.len(), 2, "both machines in the vault");
     assert_eq!(state.last_sync.as_deref(), Some("2026-12-20T09:00:10.000Z"));
     assert!(state.last_error.is_none());
+    // The clock is this machine's own, moved by what it pushed.
+    let node = golden_json("n1/sync/state.json");
     assert_eq!(
-        state.clock,
+        state.clock.as_ref().map(|c| c.machine.as_str()),
         crate::sync::journal::Stamp::from_value(&node["clock"])
+            .as_ref()
+            .map(|c| c.machine.as_str()),
+        "the same machine's clock"
     );
     assert_eq!(
         outcome.machines.len(),
         1,
         "no other machine's journal but its own"
     );
-    // It kept the journal bytes: nothing was pushed.
-    assert_eq!(
+    assert_ne!(
         std::fs::read_to_string(own_journal_path(&m.home)).unwrap(),
-        golden_text("n1/sync/journal.json")
+        golden_text("n1/sync/journal.json"),
+        "the journal carries the pushed profiles"
     );
 }
 
@@ -302,6 +349,9 @@ fn a_new_machine_takes_everything_node_pushed_and_ends_in_the_state_node_ended_i
     let now = || NOW + 10_000;
     let outcome = sync_round(&drive, &round_for(&m, &now, Some(vault_key())), &mut local).unwrap();
     assert!(outcome.pushed.is_empty(), "{outcome:?}");
+    // What it agreed is what Node wrote: every stamp and hash is the one Node recorded.
+    let node = golden_json("n2/sync/state.json");
+    assert_eq!(applied_of(&m.home), node["applied"]);
     let said = outcome.applied.join("\n");
     for line in [
         "glm added",
@@ -340,9 +390,6 @@ fn a_new_machine_takes_everything_node_pushed_and_ends_in_the_state_node_ended_i
     let key =
         std::fs::read_to_string(m.home.root().join("profiles/glm/zai-credentials.json")).unwrap();
     assert!(key.contains("zai-test-key-not-real"));
-    // The agreements are Node's second machine's: same keys, same stamps, same hashes.
-    let node = golden_json("n2/sync/state.json");
-    assert_eq!(applied_of(&m.home), node["applied"]);
     assert_eq!(
         calls
             .lock()
@@ -353,11 +400,19 @@ fn a_new_machine_takes_everything_node_pushed_and_ends_in_the_state_node_ended_i
         3,
         "three profiles created through the daemon"
     );
-    // The next round has nothing to do.
+    // The next round pushes what it was given in the registry's version 2; the one after has
+    // nothing to do.
     let again = sync_round(&drive, &round_for(&m, &now, Some(vault_key())), &mut local).unwrap();
-    assert!(
-        again.applied.is_empty() && again.pushed.is_empty(),
+    assert!(again.applied.is_empty(), "{again:?}");
+    assert_eq!(
+        again.pushed,
+        ["profile/glm", "profile/ml", "profile/work"],
         "{again:?}"
+    );
+    let quiet = sync_round(&drive, &round_for(&m, &now, Some(vault_key())), &mut local).unwrap();
+    assert!(
+        quiet.applied.is_empty() && quiet.pushed.is_empty(),
+        "{quiet:?}"
     );
     assert_eq!(
         drive
@@ -373,14 +428,15 @@ fn a_new_machine_takes_everything_node_pushed_and_ends_in_the_state_node_ended_i
 fn write_profile(m: &Machine, name: &str) {
     let dir = m.home.root().join("profiles").join(name).join("home");
     let entry = json!({
-        "name": name, "provider": "anthropic", "dir": dir.display().to_string(),
-        "share": { "config": true, "history": true }, "createdAt": "2026-12-20T09:00:00.000Z", "account": null,
+        "name": name, "provider": "anthropic",
+        "login": { "dir": dir.display().to_string(), "share": { "config": true, "history": true }, "account": null },
+        "createdAt": "2026-12-20T09:00:00.000Z",
     });
     let file = m.home.registry();
     let mut registry: Value = std::fs::read_to_string(&file)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_else(|| json!({ "version": 1, "profiles": {} }));
+        .unwrap_or_else(|| json!({ "version": 2, "profiles": {} }));
     registry["profiles"][name] = entry;
     std::fs::write(file, registry.to_string()).unwrap();
 }
@@ -516,7 +572,7 @@ fn a_same_named_profile_of_another_account_is_kept_beside_the_vaults() {
     let bind = |m: &Machine, uuid: &str| {
         let mut registry: Value =
             serde_json::from_str(&std::fs::read_to_string(m.home.registry()).unwrap()).unwrap();
-        registry["profiles"]["work"]["account"] =
+        registry["profiles"]["work"]["login"]["account"] =
             json!({ "accountUuid": uuid, "organizationUuid": "o" });
         std::fs::write(m.home.registry(), registry.to_string()).unwrap();
     };
@@ -534,10 +590,16 @@ fn a_same_named_profile_of_another_account_is_kept_beside_the_vaults() {
         outcome.applied
     );
     assert_eq!(registry_names(&b).len(), 2);
-    // The moved-aside profile is then this machine's own to push.
+    // The moved-aside profile is then this machine's own to push, with the vault's in version 2.
     let next = run(&b, &drive, NOW + 2000);
-    assert_eq!(next.pushed.len(), 1);
-    assert!(next.pushed[0].starts_with("profile/work-"));
+    assert!(
+        next.pushed
+            .iter()
+            .any(|key| key.starts_with("profile/work-")),
+        "{next:?}"
+    );
+    let quiet = run(&b, &drive, NOW + 3000);
+    assert!(quiet.pushed.is_empty(), "{quiet:?}");
 }
 
 #[test]

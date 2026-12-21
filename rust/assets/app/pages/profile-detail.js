@@ -23,7 +23,7 @@ export function signOutQuestion(name) {
 export function rolesText(profile) {
   const roles = profile.roles ?? [];
   if (roles.length > 0) return roles.join(", ");
-  return unassignedText(profile.provider === "vllm" ? "local" : profile.provider);
+  return unassignedText(profile.provider);
 }
 
 /** The facts of one profile, from its detail and its row in the list. */
@@ -37,7 +37,7 @@ export function profileFacts(profile, row) {
     ["Account", row?.account ?? ""],
     ["Folder", profile.dir],
     ["Created", dateTime(profile.createdAt)],
-    ["Shares", profile.provider === "vllm" ? "" : shareText(profile.share)],
+    ["Shares", profile.provider === "local" ? "" : shareText(profile.share)],
     ["Credential", credential],
     ["Account key", profile.accountKey],
     ["Roles", rolesText(profile)],
@@ -161,7 +161,7 @@ export function createProfileDetailPage(actions) {
       const { name } = profile;
       const row = profiles.find((candidate) => candidate.name === name);
       const report = view.report && view.report.name === name ? checkReport(view.report) : null;
-      const managed = profile.provider !== "vllm";
+      const managed = profile.provider !== "local";
       const account = { name, locked: row?.locked ?? profile.locked ?? null };
       const buttons = [
         button("Check", () => check(name)),

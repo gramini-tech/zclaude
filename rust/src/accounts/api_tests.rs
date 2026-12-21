@@ -28,7 +28,7 @@ fn the_listing_carries_what_node_prints_and_the_extension_reads() {
     add(&scratch, "zai", "zai", &json!({}));
     let mut reg = registry(&scratch);
     reg.put(
-        &json!({ "name": "ml", "provider": "vllm", "url": "http://ml.lan:8003/", "model": { "id": "q", "contextWindow": 1000, "tools": false }, "equivalent": "sonnet" }),
+        &json!({ "name": "ml", "provider": "local", "url": "http://ml.lan:8003/", "model": { "id": "q", "contextWindow": 1000, "tools": false }, "equivalent": "sonnet" }),
         "2026-12-20T09:00:00.000Z",
         std::path::Path::new("/"),
         None,
@@ -180,10 +180,7 @@ fn rename_keeps_the_directory_and_names_the_routes_that_went_stale() {
     assert_eq!(events.first().unwrap().get("name"), Some(&json!("acme")));
     let registry = registry(&scratch);
     let acme = registry.get("acme").unwrap();
-    assert_eq!(
-        acme.dir().unwrap(),
-        made.get("dir").unwrap().as_str().unwrap()
-    );
+    assert_eq!(acme.dir().unwrap(), made["login"]["dir"].as_str().unwrap());
     assert!(registry.get("work").is_none());
     let (same, _) = call(&scratch, "PATCH", "profiles/acme", json!({ "to": "acme" }));
     assert_eq!(same.unwrap().get("renamed"), Some(&json!(false)));
@@ -202,7 +199,7 @@ fn a_profile_with_a_live_session_is_not_removed_without_force() {
         profile: "busy".into(),
         account: None,
         account_key: None,
-        config_dir: made.get("dir").unwrap().as_str().unwrap().to_owned(),
+        config_dir: made["login"]["dir"].as_str().unwrap().to_owned(),
         cwd: "/".into(),
         routed: false,
         pid: std::process::id(),
@@ -220,7 +217,7 @@ fn a_profile_with_a_live_session_is_not_removed_without_force() {
         error.message
     );
     assert!(error.hint.unwrap().starts_with("Quit it first"));
-    assert!(std::path::Path::new(made.get("dir").unwrap().as_str().unwrap()).exists());
+    assert!(std::path::Path::new(made["login"]["dir"].as_str().unwrap()).exists());
     let (reply, _) = call(
         &scratch,
         "DELETE",
@@ -235,7 +232,7 @@ fn a_profile_with_a_live_session_is_not_removed_without_force() {
             .unwrap()
             .ends_with("/profiles/busy")
     );
-    assert!(!std::path::Path::new(made.get("dir").unwrap().as_str().unwrap()).exists());
+    assert!(!std::path::Path::new(made["login"]["dir"].as_str().unwrap()).exists());
     assert!(registry(&scratch).get("busy").is_none());
 }
 
@@ -244,7 +241,7 @@ fn changing_what_a_profile_shares_goes_through_the_patch() {
     let scratch = Scratch::new();
     crate::accounts::test_support::rich_default(&scratch);
     let made = add(&scratch, "p", "anthropic", &json!({}));
-    let dir = made.get("dir").unwrap().as_str().unwrap().to_owned();
+    let dir = made["login"]["dir"].as_str().unwrap().to_owned();
     assert!(
         std::path::Path::new(&dir)
             .join("skills")
@@ -326,7 +323,7 @@ fn roles_scratch() -> Scratch {
     add(&scratch, "scout", "anthropic", &json!({}));
     let mut reg = registry(&scratch);
     reg.put(
-        &json!({ "name": "spark", "provider": "vllm", "url": "http://spark.lan:8000", "model": { "id": "q", "contextWindow": 131_072, "tools": true }, "equivalent": "sonnet" }),
+        &json!({ "name": "spark", "provider": "local", "url": "http://spark.lan:8000", "model": { "id": "q", "contextWindow": 131_072, "tools": true }, "equivalent": "sonnet" }),
         "2026-12-21T09:00:00.000Z",
         std::path::Path::new("/"),
         None,
@@ -353,7 +350,7 @@ fn roles_round_trip_through_the_api() {
     );
     let patched = patched.unwrap();
     assert_eq!(patched["roles"], json!(["researcher", "coding"]));
-    assert_eq!(patched["kind"], json!("anthropic"));
+    assert_eq!(patched["provider"], json!("anthropic"));
     assert!(events.contains(&json!({ "kind": "roles" })));
     let (refused, _) = call(
         &scratch,
@@ -596,7 +593,7 @@ mod lock {
         add(&scratch, "glm", "zai", &json!({}));
         let mut reg = registry(&scratch);
         reg.put(
-            &json!({ "name": "ml", "provider": "vllm", "url": "http://ml.lan:8003", "model": { "id": "q", "contextWindow": 1000, "tools": false }, "equivalent": "sonnet" }),
+            &json!({ "name": "ml", "provider": "local", "url": "http://ml.lan:8003", "model": { "id": "q", "contextWindow": 1000, "tools": false }, "equivalent": "sonnet" }),
             "2026-12-20T09:00:00.000Z",
             std::path::Path::new("/"),
             None,

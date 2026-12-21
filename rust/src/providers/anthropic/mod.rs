@@ -57,6 +57,17 @@ impl Driver for Anthropic {
         &AUTH
     }
 
+    fn label(&self) -> &'static str {
+        "Anthropic"
+    }
+
+    fn describe(&self) -> (&'static str, &'static str) {
+        (
+            "An Anthropic account",
+            "Claude subscription or Console billing, signed in through Claude Code",
+        )
+    }
+
     fn header_policy(&self) -> HeaderPolicy {
         HeaderPolicy::Passthrough
     }

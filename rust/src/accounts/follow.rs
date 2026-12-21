@@ -23,7 +23,8 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Provider, Registry};
+use crate::model::registry::Registry;
+use crate::providers::ProviderId;
 
 /// Events closer together than this are one change (an editor's save is several).
 const SETTLE: Duration = Duration::from_millis(150);
@@ -51,22 +52,21 @@ fn members(home: &Home, global_dir: &str) -> Vec<Member> {
         .profiles
         .iter()
         .filter_map(|profile| {
-            let Kind::Login { provider, dir, .. } = &profile.kind else {
-                return None;
-            };
+            let dir = profile.dir()?.to_owned();
+            let provider = profile.provider;
             let share = profile.share().unwrap_or((true, true));
             if !share.0 && !share.1 {
                 return None;
             }
-            let root = Path::new(dir)
+            let root = Path::new(&dir)
                 .parent()
                 .map_or_else(|| dir.clone(), |r| r.to_string_lossy().into_owned());
             Some(Member {
                 name: profile.name.clone(),
-                zai: *provider == Provider::Zai,
+                zai: provider == ProviderId::Zai,
                 config_dir: dir.clone(),
                 share,
-                settings: crate::accounts::settings_sync::Paths::new(global_dir, &root, dir),
+                settings: crate::accounts::settings_sync::Paths::new(global_dir, &root, &dir),
             })
         })
         .collect()
@@ -173,10 +173,7 @@ impl Followed {
         let logins = registry
             .profiles
             .iter()
-            .filter_map(|p| match &p.kind {
-                Kind::Login { dir, .. } => Some(resolved(Path::new(dir))),
-                Kind::Local { .. } => None,
-            })
+            .filter_map(|p| p.dir().map(|dir| resolved(Path::new(dir))))
             .collect();
         Self {
             root: resolved(home.root()),

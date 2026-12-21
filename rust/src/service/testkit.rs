@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::model::testkit::{Answer, Requests, http_server};
 
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
 use serde_json::{Value, json};
 
 /// A scripted answer: a status and a JSON body.
@@ -66,17 +66,13 @@ impl Scratch {
                 .iter()
                 .map(|name| Profile {
                     name: (*name).to_owned(),
-                    kind: Kind::Login {
-                        provider: Provider::Anthropic,
+                    login: Some(crate::model::registry::Login {
                         dir: Self::dir_in(dir.path(), name),
                         share_config: false,
                         share_history: false,
                         account: None,
-                    },
-                    created_at: None,
-                    lock: None,
-                    label: None,
-                    roles: Vec::new(),
+                    }),
+                    ..Default::default()
                 })
                 .collect(),
         };

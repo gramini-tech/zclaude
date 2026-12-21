@@ -13,7 +13,7 @@ const PAGE_READS = {
   overview: ["overview", "state"],
   profiles: ["profiles"],
   profile: ["profile", "profiles", "login"],
-  add: ["profiles", "login"],
+  add: ["profiles", "login", "providers"],
   sessions: ["use", "sessions", "profiles"],
   router: ["router", "overview", "mode", "state", "log"],
   roles: ["roles"],
@@ -32,6 +32,7 @@ export const EVERYTHING = [
   "overview",
   "state",
   "profiles",
+  "providers",
   "profile",
   "use",
   "sessions",
@@ -66,6 +67,8 @@ export function createStore(api) {
     overview: null,
     ranking: null,
     profiles: [],
+    /** `GET providers`: the drivers as `account add` lists them, enabled or not. */
+    providers: [],
     profile: null,
     use: null,
     sessions: null,
@@ -105,6 +108,9 @@ export function createStore(api) {
     },
     profiles: async () => {
       data.profiles = (await api.get("/profiles")) ?? [];
+    },
+    providers: async () => {
+      data.providers = (await api.get("/providers"))?.providers ?? [];
     },
     profile: async () => {
       if (!route.name) return;

@@ -98,7 +98,7 @@ const ACCOUNT: &str = r"Manage accounts
                                   all|config|history|none, --no-login to sign in later,
                                   --sso, --console, --email <address> for Claude's sign-in,
                                   --api-key, --no-browser, --paste for a Z.ai key.
-                                  --provider vllm --url <base> [--model id] [--class c]: a model
+                                  --provider local --url <base> [--model id] [--class c]: a model
                                   server of your own (vLLM, a DGX Spark) that answers class c
                                   (haiku, sonnet, opus or fable) and below through the router;
                                   never a session's account, and no usage limits

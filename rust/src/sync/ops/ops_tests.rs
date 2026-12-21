@@ -89,7 +89,17 @@ fn now_runs_a_round_and_a_failing_one_keeps_its_reason_in_the_record() {
     let m = syncing();
     let drive = golden_drive();
     let outcome = now_with(&m.home, &m.env, Some(&drive)).unwrap();
-    assert!(outcome.pushed.is_empty() && outcome.applied.is_empty());
+    assert!(outcome.applied.is_empty(), "{outcome:?}");
+    assert_eq!(
+        outcome.pushed,
+        ["profile/glm", "profile/ml", "profile/work"],
+        "the vault's version 1 profiles, once, in the registry's version 2"
+    );
+    let again = now_with(&m.home, &m.env, Some(&drive)).unwrap();
+    assert!(
+        again.pushed.is_empty() && again.applied.is_empty(),
+        "{again:?}"
+    );
     assert!(state::read(&m.home, "host").unwrap().last_sync.is_some());
     // A vault this machine's key does not open.
     let foreign = MemoryDrive::new();

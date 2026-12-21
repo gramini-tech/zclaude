@@ -7,10 +7,12 @@ use crate::accounts::test_support::{Scratch, add, call, put};
 use crate::model::registry::{Binding, Profile};
 
 fn profile(account: Option<Binding>) -> Profile {
-    let entry = json!({ "dir": "/p/home", "account": account.map(|a| json!({
-        "accountUuid": a.account_uuid, "organizationUuid": a.organization_uuid,
-        "email": a.email, "organization": a.organization })) });
-    Profile::from_value("work", &entry, std::path::Path::new("/")).unwrap()
+    let entry = json!({ "name": "work", "provider": "anthropic", "login": {
+        "dir": "/p/home", "share": { "config": true, "history": true },
+        "account": account.map(|a| json!({
+            "accountUuid": a.account_uuid, "organizationUuid": a.organization_uuid,
+            "email": a.email, "organization": a.organization })) } });
+    Profile::from_value("work", &entry).unwrap()
 }
 
 fn binding(account: &str, org: &str) -> Binding {
@@ -83,13 +85,13 @@ fn a_sign_in_that_landed_on_the_wrong_account_is_undone_over_the_api() {
     let record = add(&scratch, "work", "anthropic", &json!({}));
     let dir = crate::accounts::test_support::Scratch::new;
     let _ = dir;
-    let dir = record.get("dir").unwrap().as_str().unwrap().to_owned();
+    let dir = record["login"]["dir"].as_str().unwrap().to_owned();
     // The profile was bound to a/o and holds that login.
     let (bound, _) = call(&scratch, "PATCH", "profiles/work", json!({}));
     let _ = bound;
     let mut registry = crate::accounts::support::registry(&scratch.home);
     let patch = json!({ "account": { "accountUuid": "a", "organizationUuid": "o", "boundAt": "2026-12-01T00:00:00.000Z" } });
-    registry.patch("work", &patch, std::path::Path::new("/"));
+    registry.patch("work", &patch).unwrap();
     crate::accounts::create::save_registry(&scratch.home, &registry).unwrap();
     crate::accounts::identity::write_identity_block(&dir, Some(&identity("a", "o"))).unwrap();
     put(
@@ -150,7 +152,7 @@ fn a_sign_in_that_landed_on_the_wrong_account_is_undone_over_the_api() {
 fn a_sign_in_onto_the_right_account_binds_the_profile_and_keeps_a_shadow() {
     let scratch = Scratch::new();
     let record = add(&scratch, "fresh", "anthropic", &json!({}));
-    let dir = record.get("dir").unwrap().as_str().unwrap().to_owned();
+    let dir = record["login"]["dir"].as_str().unwrap().to_owned();
     let (begun, _) = call(
         &scratch,
         "POST",
@@ -200,7 +202,7 @@ fn a_sign_in_onto_the_right_account_binds_the_profile_and_keeps_a_shadow() {
 fn a_login_that_never_finished_leaves_the_profile_as_it_was() {
     let scratch = Scratch::new();
     let record = add(&scratch, "p", "anthropic", &json!({}));
-    let dir = record.get("dir").unwrap().as_str().unwrap().to_owned();
+    let dir = record["login"]["dir"].as_str().unwrap().to_owned();
     crate::accounts::identity::write_identity_block(&dir, Some(&identity("a", "o"))).unwrap();
     let before = std::fs::read_to_string(std::path::Path::new(&dir).join(".claude.json")).unwrap();
     let (begun, _) = call(

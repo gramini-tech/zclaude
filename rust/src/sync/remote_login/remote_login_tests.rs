@@ -152,10 +152,7 @@ fn only_the_profiles_own_account_and_organisation_may_be_signed_in() {
 
 fn credentials(m: &crate::sync::testkit::Machine) -> std::path::PathBuf {
     let registry = crate::model::registry::Registry::read(&m.home.registry(), &m.user).0;
-    match &registry.get("work").unwrap().kind {
-        Kind::Login { dir, .. } => Path::new(dir).join(".credentials.json"),
-        Kind::Local { .. } => unreachable!(),
-    }
+    Path::new(registry.get("work").unwrap().dir().unwrap()).join(".credentials.json")
 }
 
 #[test]

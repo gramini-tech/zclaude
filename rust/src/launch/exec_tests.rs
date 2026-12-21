@@ -116,7 +116,7 @@ fn an_account_that_no_longer_exists_starts_the_default_login() {
 #[test]
 fn a_local_model_server_as_the_active_account_falls_back_too() {
     let w = world();
-    let local = "\"ml\":{\"name\":\"ml\",\"provider\":\"vllm\",\"dir\":null,\"share\":{\"config\":false,\"history\":false},\"url\":\"http://ml:8003\",\"network\":\"vpn\",\"model\":{\"id\":\"q\",\"contextWindow\":1000,\"tools\":true},\"equivalent\":\"haiku\",\"account\":null}".to_owned();
+    let local = "\"ml\":{\"name\":\"ml\",\"provider\":\"local\",\"server\":{\"url\":\"http://ml:8003\",\"network\":\"vpn\",\"model\":{\"id\":\"q\",\"contextWindow\":1000,\"tools\":true},\"standIn\":\"haiku\"}}".to_owned();
     registry(&w, &[local]);
     accounts(&w, r#"{"active":"ml"}"#);
     assert_eq!(run(&w, &w.vars, &[]).0.unwrap(), 0);

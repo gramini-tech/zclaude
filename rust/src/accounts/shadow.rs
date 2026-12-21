@@ -16,7 +16,8 @@ use std::path::PathBuf;
 use crate::model::credentials::Security;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Profile, Provider};
+use crate::model::registry::Profile;
+use crate::providers::ProviderId;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -125,7 +126,7 @@ pub fn keep(
     security: &impl Security,
     kc: &impl Keychain,
 ) -> Result<&'static str, io::Error> {
-    if profile.provider() != Some(Provider::Anthropic) {
+    if profile.provider != ProviderId::Anthropic {
         return Ok("skipped");
     }
     let dir = profile.dir().unwrap_or_default();

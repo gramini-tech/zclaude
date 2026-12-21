@@ -17,25 +17,15 @@ use crate::model::active::Accounts;
 use crate::model::api::Client;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
 use crate::model::store::{self, Read};
+use crate::providers::driver;
 use serde_json::{Map, Value, json};
 
 use crate::model::collate::locale_compare;
 use crate::model::keychain::SystemKeychain;
 
 /// The profile fields that describe it on any machine; `dir` and credential service names are this machine's.
-const PORTABLE: [&str; 9] = [
-    "provider",
-    "share",
-    "label",
-    "url",
-    "network",
-    "model",
-    "equivalent",
-    "account",
-    "lock",
-];
 /// The machine-wide default account.
 pub const DEFAULT_ACCOUNT: &str = "claude";
 
@@ -126,15 +116,12 @@ impl<'a> Local<'a> {
         out
     }
 
-    /// A Z.ai profile's synced credential: its key and the account's email.
+    /// A profile's synced credential where its driver says the secret syncs: the key and the
+    /// account's email.
     fn secret_of(&self, profile: &Profile) -> Option<Value> {
-        let Kind::Login {
-            provider: Provider::Zai,
-            ..
-        } = &profile.kind
-        else {
+        if !driver(profile.provider).auth().first()?.syncs {
             return None;
-        };
+        }
         let key = self.zai_key(&profile.name)?;
         let email = self.zai_email(&profile.name).unwrap_or_default();
         Some(json!({ "kind": "zai", "apiKey": key, "email": email }))
@@ -142,10 +129,7 @@ impl<'a> Local<'a> {
 
     /// The profile's directory root (the parent of its config directory).
     pub(crate) fn profile_root(profile: &Profile) -> Option<PathBuf> {
-        let Kind::Login { dir, .. } = &profile.kind else {
-            return None;
-        };
-        Path::new(dir).parent().map(Path::to_path_buf)
+        Path::new(profile.dir()?).parent().map(Path::to_path_buf)
     }
 
     fn zai_key(&self, name: &str) -> Option<String> {
@@ -178,13 +162,10 @@ impl<'a> Local<'a> {
             .profiles
             .iter()
             .filter(|p| {
-                matches!(
-                    p.kind,
-                    Kind::Login {
-                        provider: Provider::Zai,
-                        ..
-                    }
-                )
+                driver(p.provider)
+                    .auth()
+                    .first()
+                    .is_some_and(|scheme| scheme.syncs)
             })
             .filter_map(Self::profile_root)
             .map(|root| root.join("zai-profile.json"))
@@ -192,14 +173,23 @@ impl<'a> Local<'a> {
     }
 }
 
-/// The record's portable fields, in Node's order, those it has.
-fn portable(profile: &Profile) -> Value {
+/// The record as it syncs: the provider and the facts another machine needs, never this
+/// machine's own (`createdAt`, the config directory's path, the roles).
+#[must_use]
+pub(crate) fn portable(profile: &Profile) -> Value {
     let record = profile.to_value();
     let mut out = Map::new();
-    for field in PORTABLE {
+    for field in [
+        "provider", "label", "server", "endpoint", "limits", "headers", "lock",
+    ] {
         if let Some(value) = record.get(field) {
-            out.insert(field.to_owned(), value.clone());
+            out.insert(field.into(), value.clone());
         }
+    }
+    if let Some(login) = record.get("login").and_then(Value::as_object).cloned() {
+        let mut login = login;
+        let _ = login.shift_remove("dir");
+        out.insert("login".into(), Value::Object(login));
     }
     Value::Object(out)
 }

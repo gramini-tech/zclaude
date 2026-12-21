@@ -48,7 +48,7 @@ export function riskPanel(lines, mode) {
 
 export function alternatesTable(alternates) {
   if (!alternates || alternates.length === 0) {
-    const text = "No alternates. `zclaude account add <name> --provider vllm` adds a server of your own.";
+    const text = "No alternates. `zclaude account add <name> --provider local` adds a server of your own.";
     return el("p", { class: "empty", text });
   }
   const rows = alternates.map((alternate) => {

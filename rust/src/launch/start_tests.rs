@@ -189,7 +189,7 @@ fn a_profile_whose_login_became_another_account_is_refused_before_claude_starts(
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(".claude.json"), json!({"oauthAccount": {"accountUuid": "a2", "organizationUuid": "o", "emailAddress": "other@x"}}).to_string()).unwrap();
     let entry = format!(
-        "\"work\":{{\"name\":\"work\",\"provider\":\"anthropic\",\"dir\":\"{}\",\"share\":{{\"config\":false,\"history\":false}},\"account\":{{\"accountUuid\":\"a1\",\"organizationUuid\":\"o\",\"email\":\"me@x\",\"organization\":null}}}}",
+        "\"work\":{{\"name\":\"work\",\"provider\":\"anthropic\",\"login\":{{\"dir\":\"{}\",\"share\":{{\"config\":false,\"history\":false}},\"account\":{{\"accountUuid\":\"a1\",\"organizationUuid\":\"o\",\"email\":\"me@x\",\"organization\":null}}}}}}",
         dir.display()
     );
     registry(&w, &[entry]);

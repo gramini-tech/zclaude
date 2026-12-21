@@ -6,7 +6,7 @@
 use crate::model::credentials::Security;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
 use crate::model::usage::UsageCache;
 use crate::router::machine::{AccountState, AccountWindow};
 use serde_json::{Value, json};
@@ -83,24 +83,23 @@ pub fn inventory(
         .sorted()
         .into_iter()
         // Only a master (or an unassigned profile, as before roles) starts a main session.
-        .filter(|profile| profile.may_run_session())
-        .filter_map(|profile| match &profile.kind {
-            Kind::Login { dir, account, .. } if profile.provider() == Some(Provider::Anthropic) => {
-                let read = read_login_of(dir, env, security);
-                Some(account_of(
-                    profile,
-                    account.as_ref(),
-                    &read,
-                    &Reads {
-                        usage: &usage,
-                        renew: &renew,
-                        live: &live,
-                        pace: &pace,
-                    },
-                    now,
-                ))
-            }
-            _ => None,
+        .filter(|profile| profile.may_run_session() && profile.provider == ProviderId::Anthropic)
+        .filter_map(|profile| {
+            let dir = profile.dir()?;
+            let account = profile.account();
+            let read = read_login_of(dir, env, security);
+            Some(account_of(
+                profile,
+                account,
+                &read,
+                &Reads {
+                    usage: &usage,
+                    renew: &renew,
+                    live: &live,
+                    pace: &pace,
+                },
+                now,
+            ))
         })
         .collect()
 }

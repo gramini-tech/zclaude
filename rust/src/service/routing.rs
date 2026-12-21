@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use crate::model::api::ApiError;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Provider, Registry};
+use crate::model::registry::Registry;
 use crate::model::route_table::{AnthropicMode, ROUTE_CLASSES, RouteTable, Target};
 use crate::model::router_state::RouterState;
+use crate::providers::ProviderId;
 use crate::router::ledger;
 use serde_json::{Map, Value, json};
 
@@ -200,15 +201,7 @@ pub fn anthropic_names(registry: &Registry) -> Vec<String> {
     registry
         .profiles
         .iter()
-        .filter(|p| {
-            matches!(
-                p.kind,
-                Kind::Login {
-                    provider: Provider::Anthropic,
-                    ..
-                }
-            )
-        })
+        .filter(|p| p.provider == ProviderId::Anthropic)
         .map(|p| p.name.clone())
         .collect()
 }
@@ -511,20 +504,15 @@ pub fn alternates(registry: &Registry) -> Vec<Value> {
     let servers: Vec<_> = registry
         .profiles
         .iter()
-        .filter_map(|p| match &p.kind {
-            Kind::Local {
-                url,
-                network,
-                model,
-                equivalent,
-            } => Some((
+        .filter_map(|p| {
+            let server = p.server.as_ref()?;
+            Some((
                 p.name.clone(),
-                url.clone(),
-                network.clone(),
-                model.clone(),
-                equivalent.clone(),
-            )),
-            Kind::Login { .. } => None,
+                server.url.clone(),
+                server.network.clone(),
+                server.model.clone(),
+                server.equivalent.clone(),
+            ))
         })
         .collect();
     let probes: Vec<_> = servers
@@ -566,13 +554,7 @@ pub fn alternates(registry: &Registry) -> Vec<Value> {
         })
         .collect();
     for profile in &registry.profiles {
-        if matches!(
-            profile.kind,
-            Kind::Login {
-                provider: Provider::Zai,
-                ..
-            }
-        ) {
+        if profile.provider == ProviderId::Zai {
             out.push(json!({
                 "name": format!("glm.{}", profile.name),
                 "kind": "zai",

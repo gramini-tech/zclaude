@@ -16,13 +16,13 @@ use crate::launch::envs::{Vars, env_of};
 use crate::model::pairs::Pairs;
 
 pub use crate::accounts::create::Prepared;
-pub use crate::model::registry::Provider;
+pub use crate::providers::ProviderId;
 
 /// The part of a registry entry a launch needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginRecord {
     pub name: String,
-    pub provider: Provider,
+    pub provider: ProviderId,
     pub dir: String,
     /// The account the profile is for, when it has been bound to one.
     pub bound: Option<Binding>,
@@ -86,7 +86,7 @@ mod tests {
         .unwrap();
         let record = LoginRecord {
             name: "work".into(),
-            provider: Provider::Anthropic,
+            provider: ProviderId::Anthropic,
             dir: config.to_string_lossy().into_owned(),
             bound: None,
         };
@@ -113,7 +113,7 @@ mod tests {
         let home = Home::at(dir.path().join(".zclaude"));
         let record = LoginRecord {
             name: "gone".into(),
-            provider: Provider::Anthropic,
+            provider: ProviderId::Anthropic,
             dir: dir.path().join("x").to_string_lossy().into_owned(),
             bound: None,
         };

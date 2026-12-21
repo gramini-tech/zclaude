@@ -28,8 +28,9 @@ use std::time::Duration;
 use crate::model::credentials::{self, Login, OAuth};
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Provider, Registry};
+use crate::model::registry::Registry;
 use crate::model::store;
+use crate::providers::ProviderId;
 use serde_json::{Value, json};
 
 use crate::service::busy::{self, Ps};
@@ -79,14 +80,8 @@ fn anthropic_profiles(machine: &Machine<'_>) -> Vec<(String, String)> {
         .0
         .profiles
         .into_iter()
-        .filter_map(|p| match p.kind {
-            Kind::Login {
-                provider: Provider::Anthropic,
-                dir,
-                ..
-            } => Some((p.name, dir)),
-            _ => None,
-        })
+        .filter(|p| p.provider == ProviderId::Anthropic)
+        .filter_map(|p| Some((p.name.clone(), p.dir()?.to_owned())))
         .collect()
 }
 

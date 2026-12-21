@@ -53,7 +53,7 @@ pub fn world() -> World {
 pub fn login(world: &World, name: &str, provider: &str) -> String {
     let dir = world.home.root().join("profiles").join(name).join("home");
     format!(
-        "\"{name}\":{{\"name\":\"{name}\",\"provider\":\"{provider}\",\"dir\":\"{}\",\"share\":{{\"config\":false,\"history\":false}},\"account\":null}}",
+        "\"{name}\":{{\"name\":\"{name}\",\"provider\":\"{provider}\",\"login\":{{\"dir\":\"{}\",\"share\":{{\"config\":false,\"history\":false}},\"account\":null}}}}",
         dir.display()
     )
 }
@@ -62,7 +62,7 @@ pub fn registry(world: &World, entries: &[String]) {
     std::fs::create_dir_all(world.home.root()).unwrap();
     std::fs::write(
         world.home.registry(),
-        format!("{{\"version\":1,\"profiles\":{{{}}}}}", entries.join(",")),
+        format!("{{\"version\":2,\"profiles\":{{{}}}}}", entries.join(",")),
     )
     .unwrap();
 }

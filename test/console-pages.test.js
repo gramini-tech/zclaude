@@ -65,7 +65,7 @@ const PROFILES = [
     signedIn: true,
     share: { config: true, history: false },
   },
-  { name: "ml", provider: "vllm", model: { id: "qwen" }, account: "LAN model server" },
+  { name: "ml", provider: "local", model: { id: "qwen" }, account: "LAN model server" },
 ];
 const PROFILE = {
   name: "work",

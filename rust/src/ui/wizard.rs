@@ -51,30 +51,17 @@ pub fn profile_name<'a>(
     .validated(check)
 }
 
-/// What kind of profile: `anthropic`, `zai` or `vllm`.
+/// What provider the profile is for: the drivers `account add` takes, as they describe
+/// themselves, so a new provider adds no code here.
 #[must_use]
 pub fn provider() -> Select {
     select(
         "What is this profile?",
-        vec![
-            Item::named(
-                "An Anthropic account",
-                "anthropic",
-                Some("Claude subscription or Console billing, signed in through Claude Code"),
-            ),
-            Item::named(
-                "A Z.ai GLM Coding Plan",
-                "zai",
-                Some("GLM models through api.z.ai, signed in through your browser"),
-            ),
-            Item::named(
-                "A model server of your own (vLLM)",
-                "vllm",
-                Some(
-                    "on your LAN or VPN; takes sonnet- and haiku-class work through the router, never the main agent",
-                ),
-            ),
-        ],
+        crate::providers::listing()
+            .into_iter()
+            .filter(|entry| entry.enabled)
+            .map(|entry| Item::named(entry.what, entry.id.as_str(), Some(entry.description)))
+            .collect(),
         None,
     )
 }

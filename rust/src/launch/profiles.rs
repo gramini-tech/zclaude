@@ -5,17 +5,18 @@
 //! real profile at launch. `claude` is the default Claude Code login, launched
 //! with nothing changed (zclaude never sets `CLAUDE_CONFIG_DIR` for it and never
 //! writes its login). Every other entry is a registered profile: its own config
-//! directory and login (Anthropic or Z.ai), or a local model server, which is
+//! directory and login (Anthropic or Z.ai), or a server of the owner's own, which is
 //! listed so `zclaude` can say what it is but is never launched.
 
 use crate::model::paths::{Home, folds_case};
-use crate::model::registry::{Kind, Provider, Registry};
+use crate::model::registry::Registry;
 use crate::model::store::{self, Read};
+use crate::providers::ProviderId;
 use serde_json::Value;
 
 use crate::accounts::identity;
 use crate::launch::envs::Vars;
-use crate::launch::prepare::{self, LoginRecord};
+use crate::launch::prepare::LoginRecord;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChoiceKind {
@@ -35,7 +36,7 @@ pub struct Choice {
 impl Choice {
     #[must_use]
     pub fn is_zai(&self) -> bool {
-        matches!(&self.kind, ChoiceKind::Login(record) if record.provider == prepare::Provider::Zai)
+        matches!(&self.kind, ChoiceKind::Login(record) if record.provider == ProviderId::Zai)
     }
 
     /// A local model server: listed, never launched.
@@ -88,61 +89,48 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
             kind: ChoiceKind::DefaultLogin,
         },
     ];
-    choices.extend(registry.profiles.iter().map(|profile| match &profile.kind {
-        Kind::Local {
-            equivalent,
-            model,
-            url,
-            ..
-        } => Choice {
-            id: profile.name.clone(),
-            description: format!(
-                "model server {url} · {} (stands in for {equivalent})",
-                model.id
-            ),
-            kind: ChoiceKind::Local {
-                equivalent: equivalent.clone(),
-            },
-        },
-        Kind::Login {
-            provider,
-            dir,
-            account,
-            ..
-        } => {
-            let zai = *provider == Provider::Zai;
-            let description = if zai {
-                "Z.ai GLM Coding Plan".to_owned()
-            } else {
-                account
-                    .as_ref()
-                    .and_then(|a| a.email.clone())
-                    .or_else(|| {
-                        identity::block_in(&crate::accounts::paths::config_file_in(dir)).and_then(
-                            |b| {
-                                b.get("emailAddress")
-                                    .and_then(serde_json::Value::as_str)
-                                    .map(str::to_owned)
-                            },
-                        )
-                    })
-                    .unwrap_or_else(|| "Anthropic account, not signed in".to_owned())
-            };
-            Choice {
+    choices.extend(registry.profiles.iter().filter_map(|profile| {
+        // A server of the owner's own is listed so `zclaude` can say what it is, never launched;
+        // a profile with neither a server nor a login (a key provider) has nothing to launch.
+        if let Some(server) = &profile.server {
+            return Some(Choice {
                 id: profile.name.clone(),
-                description,
-                kind: ChoiceKind::Login(LoginRecord {
-                    name: profile.name.clone(),
-                    provider: if zai {
-                        prepare::Provider::Zai
-                    } else {
-                        prepare::Provider::Anthropic
-                    },
-                    dir: dir.clone(),
-                    bound: account.clone(),
-                }),
-            }
+                description: format!(
+                    "model server {} · {} (stands in for {})",
+                    server.url, server.model.id, server.equivalent
+                ),
+                kind: ChoiceKind::Local {
+                    equivalent: server.equivalent.clone(),
+                },
+            });
         }
+        let login = profile.login.as_ref()?;
+        let account = login.account.as_ref();
+        let description = if profile.provider == ProviderId::Zai {
+            "Z.ai GLM Coding Plan".to_owned()
+        } else {
+            account
+                .and_then(|a| a.email.clone())
+                .or_else(|| {
+                    identity::block_in(&crate::accounts::paths::config_file_in(&login.dir))
+                        .and_then(|b| {
+                            b.get("emailAddress")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned)
+                        })
+                })
+                .unwrap_or_else(|| "Anthropic account, not signed in".to_owned())
+        };
+        Some(Choice {
+            id: profile.name.clone(),
+            description,
+            kind: ChoiceKind::Login(LoginRecord {
+                name: profile.name.clone(),
+                provider: profile.provider,
+                dir: login.dir.clone(),
+                bound: account.cloned(),
+            }),
+        })
     }));
     (choices, warnings)
 }
@@ -229,10 +217,13 @@ mod tests {
         "/goldens/model/profiles.json"
     ));
 
+    /// The golden is Node's version 1 registry: the first read converts it and writes it
+    /// back, as a launch does, so the listing is read from the version 2 file with no warnings.
     fn home_with_registry() -> (tempfile::TempDir, Home) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("profiles.json"), REGISTRY).unwrap();
         let home = Home::at(dir.path());
+        let _ = Registry::read(&home.registry(), std::path::Path::new("/"));
         (dir, home)
     }
 

@@ -51,10 +51,12 @@ pub enum Action {
 }
 
 /// Who a profile value belongs to, where that can be told: a Claude account's uuid and
-/// organisation, a Z.ai account's email (which travels with its key), a model server's
-/// address and model. `None` when it cannot be told.
+/// organisation, a Z.ai account's email (which travels with its key), a server of the owner's
+/// own by its address and model. `None` when it cannot be told. Reads the synced record
+/// (`sync::local::portable`), or its version 1 shape as an earlier zclaude wrote it.
 #[must_use]
 pub fn profile_identity(value: &Value, secret: Option<&Value>) -> Option<String> {
+    let value = &crate::model::registry::v1::convert_synced(value).unwrap_or_else(|| value.clone());
     let profile = value.as_object()?;
     let text = |name: &str| {
         profile
@@ -63,13 +65,20 @@ pub fn profile_identity(value: &Value, secret: Option<&Value>) -> Option<String>
             .unwrap_or_default()
     };
     match text("provider") {
-        "vllm" => {
-            let model = profile
+        "local" => {
+            let server = profile.get("server")?;
+            let model = server
                 .get("model")
                 .and_then(|m| m.get("id"))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            Some(format!("{}|{model}", text("url")))
+            Some(format!(
+                "{}|{model}",
+                server
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+            ))
         }
         "zai" => {
             let email = secret
@@ -79,7 +88,7 @@ pub fn profile_identity(value: &Value, secret: Option<&Value>) -> Option<String>
             (!email.is_empty()).then(|| format!("zai:{email}"))
         }
         _ => {
-            let account = profile.get("account")?;
+            let account = profile.get("login").and_then(|l| l.get("account"))?;
             let uuid = account
                 .get("accountUuid")
                 .and_then(Value::as_str)
@@ -104,8 +113,11 @@ fn same_account(
         profile_identity(mine, mine_secret),
         profile_identity(theirs, theirs_secret),
     ) {
-        a == b
-    } else {
+        return a == b;
+    }
+    let v2 = |v: &Value| crate::model::registry::v1::convert_synced(v).unwrap_or_else(|| v.clone());
+    let (mine, theirs) = (v2(mine), v2(theirs));
+    {
         let address = |v: &Value| {
             let text = |n: &str| {
                 v.get(n)
@@ -113,9 +125,16 @@ fn same_account(
                     .unwrap_or_default()
                     .to_owned()
             };
-            format!("{}|{}", text("provider"), text("url"))
+            format!(
+                "{}|{}",
+                text("provider"),
+                v.get("server")
+                    .and_then(|s| s.get("url"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+            )
         };
-        address(mine) == address(theirs)
+        address(&mine) == address(&theirs)
     }
 }
 

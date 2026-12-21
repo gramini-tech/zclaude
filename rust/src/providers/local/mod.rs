@@ -30,6 +30,17 @@ impl Driver for Local {
         &AUTH
     }
 
+    fn label(&self) -> &'static str {
+        "Local model server"
+    }
+
+    fn describe(&self) -> (&'static str, &'static str) {
+        (
+            "A model server of your own (vLLM)",
+            "on your LAN or VPN; takes sonnet- and haiku-class work through the router, never the main agent",
+        )
+    }
+
     fn header_policy(&self) -> HeaderPolicy {
         HeaderPolicy::Passthrough
     }

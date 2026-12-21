@@ -21,7 +21,7 @@ const README: &[&str] = &[
     "",
     "The default: the main agent (opus, fable) goes to Anthropic with your session's own login, passed",
     "through untouched. Sonnet- and haiku-class work, which is what subagents and helpers ask for, goes to",
-    "the alternates first: your own model servers (vLLM; `zclaude account add <name> --provider vllm`), then each",
+    "the alternates first: your own model servers (vLLM; `zclaude account add <name> --provider local`), then each",
     "Z.ai profile's GLM model (latest for sonnet, latest:fast for haiku); and back to your own login when",
     "none of them can take the request (too large, needs tools they lack, or unreachable).",
     "",

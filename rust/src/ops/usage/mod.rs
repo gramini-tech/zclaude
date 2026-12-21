@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use crate::model::api::{Call, Ctx};
 use crate::model::credentials::Login;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Provider, Registry};
+use crate::model::registry::Registry;
+use crate::providers::AuthKind;
 use crate::router::machine::Machine;
 use serde_json::{Map, Value};
 
@@ -42,30 +43,28 @@ fn records(ctx: &Ctx<'_>) -> Vec<Record> {
     let (registry, _) = Registry::read(&ctx.home.registry(), &base_dir());
     let mut sorted: Vec<_> = registry.profiles.iter().collect();
     sorted.sort_by(|a, b| locale_compare(&a.name, &b.name));
-    let profiles = sorted.into_iter().filter_map(|p| match &p.kind {
-        Kind::Login {
-            provider: Provider::Anthropic,
-            dir,
-            account,
-            ..
-        } => Some(Record {
-            name: p.name.clone(),
-            source: Source::Anthropic {
-                login: Login::Profile {
-                    canonical_dir: dir.clone(),
+    // What a profile's numbers are read from follows its driver's credential: an OAuth
+    // lineage is read through Claude Code's login and identity file in its directory, a key
+    // through the provider's usage endpoint; a server of the owner's own has none.
+    let profiles = sorted.into_iter().filter_map(|p| {
+        let kind = crate::providers::driver(p.provider).auth().first()?.kind;
+        match kind {
+            AuthKind::OAuthLineage => Some(Record {
+                name: p.name.clone(),
+                source: Source::Anthropic {
+                    login: Login::Profile {
+                        canonical_dir: p.dir()?.to_owned(),
+                    },
+                    identity_file: Path::new(p.dir()?).join(".claude.json"),
+                    bound: p.account().cloned(),
                 },
-                identity_file: Path::new(dir).join(".claude.json"),
-                bound: account.clone(),
-            },
-        }),
-        Kind::Login {
-            provider: Provider::Zai,
-            ..
-        } => Some(Record {
-            name: p.name.clone(),
-            source: Source::Zai,
-        }),
-        Kind::Local { .. } => None,
+            }),
+            AuthKind::MintedKey | AuthKind::ApiKey => Some(Record {
+                name: p.name.clone(),
+                source: Source::Zai,
+            }),
+            AuthKind::NoAuth | AuthKind::SubscriptionOAuth => None,
+        }
     });
     std::iter::once(default).chain(profiles).collect()
 }

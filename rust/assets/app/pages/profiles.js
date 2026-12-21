@@ -13,7 +13,7 @@ export function shareText(share) {
 
 export function providerText(row) {
   if (row.provider === "zai") return "Z.ai";
-  if (row.provider === "vllm") return `local, ${row.model?.id ?? row.model ?? "model"}`;
+  if (row.provider === "local") return `local, ${row.model?.id ?? row.model ?? "model"}`;
   return "Anthropic";
 }
 

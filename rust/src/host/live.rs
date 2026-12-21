@@ -401,7 +401,7 @@ mod tests {
     #[test]
     #[ignore = "seeds the scratch home of the scripted pty run (tmp/bar-lane)"]
     fn seed_a_scratch_home() {
-        use crate::model::registry::{Binding, Kind, Profile, Provider, Registry};
+        use crate::model::registry::{Binding, Login, Profile, Registry};
         use crate::model::usage::{Observed, ObservedWindow, observe};
         let Ok(dir) = std::env::var("ZCLAUDE_SEED_HOME") else {
             return;
@@ -409,8 +409,7 @@ mod tests {
         let home = Home::at(dir);
         let profiles = ["work", "side"].map(|name| Profile {
             name: name.to_owned(),
-            kind: Kind::Login {
-                provider: Provider::Anthropic,
+            login: Some(Login {
                 dir: home
                     .profile_root(name)
                     .unwrap()
@@ -426,11 +425,8 @@ mod tests {
                     organization: None,
                     bound_at: None,
                 }),
-            },
-            roles: Vec::new(),
-            lock: None,
-            created_at: None,
-            label: None,
+            }),
+            ..Default::default()
         });
         let at = now() as f64;
         // A login blob as Claude Code writes it (the scratch runs with ZCLAUDE_NO_KEYCHAIN=1, so
@@ -441,7 +437,7 @@ mod tests {
             .iter()
             .zip(["default_claude_max_5x", "default_claude_pro"])
         {
-            if let Kind::Login { dir, .. } = &profile.kind {
+            if let Some(dir) = profile.dir() {
                 std::fs::create_dir_all(dir).unwrap();
                 std::fs::write(
                     std::path::Path::new(dir).join(".credentials.json"),

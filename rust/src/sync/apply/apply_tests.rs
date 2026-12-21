@@ -140,7 +140,7 @@ fn a_local_server_profile_is_added_whole() {
         .unwrap();
     let calls = calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].2["provider"], "vllm");
+    assert_eq!(calls[0].2["provider"], "local");
     assert_eq!(calls[0].2["model"]["id"], "qwen-local");
     assert_eq!(calls[0].2["name"], "ml");
 }

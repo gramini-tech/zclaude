@@ -64,6 +64,17 @@ impl Driver for Zai {
         &AUTH
     }
 
+    fn label(&self) -> &'static str {
+        "Z.ai"
+    }
+
+    fn describe(&self) -> (&'static str, &'static str) {
+        (
+            "A Z.ai GLM Coding Plan",
+            "GLM models through api.z.ai, signed in through your browser",
+        )
+    }
+
     /// The client's headers pass as they do today (the key replaces its login). An allowlist
     /// is the plan's later step; it changes what Z.ai receives.
     fn header_policy(&self) -> HeaderPolicy {

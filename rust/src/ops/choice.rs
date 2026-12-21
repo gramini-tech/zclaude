@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use crate::model::active::{self, AUTO_ACCOUNT, Accounts, DEFAULT_ACCOUNT};
 use crate::model::api::{ApiError, Call, Ctx, Reply};
 use crate::model::paths::{Home, folds_case};
-use crate::model::registry::{CLASS_ORDER, Kind, Registry};
+use crate::model::registry::{CLASS_ORDER, Registry};
+use crate::providers::ProviderId;
 use serde_json::{Value, json};
 
 use crate::model::collate::locale_compare;
@@ -65,14 +66,23 @@ fn require_account(home: &Home, name: &str, what: &str) -> Result<String, ApiErr
         let usable: Vec<&str> = ids
             .iter()
             .copied()
-            .filter(|id| !matches!(registry.get(id).map(|p| &p.kind), Some(Kind::Local { .. })))
+            // The built-ins (auto, claude) are in no registry: they stay in the list.
+            .filter(|id| {
+                registry
+                    .get(id)
+                    .is_none_or(|p| p.provider != ProviderId::Local)
+            })
             .collect();
         return Err(
             ApiError::invalid(format!("There is no account called \"{name}\"."))
                 .with_hint(format!("One of: {}.", usable.join(", "))),
         );
     };
-    if let Some(Kind::Local { equivalent, .. }) = registry.get(found).map(|p| &p.kind) {
+    if let Some(equivalent) = registry
+        .get(found)
+        .and_then(|p| p.server.as_ref())
+        .map(|server| &server.equivalent)
+    {
         let class = if CLASS_ORDER.contains(&equivalent.as_str()) {
             equivalent.as_str()
         } else {

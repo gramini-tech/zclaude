@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use crate::model::env::Env;
 use crate::model::launch::invalidate_launch_table;
 use crate::model::paths::{Home, PathError, validate_profile_name};
-use crate::model::registry::{Kind, Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
+use crate::providers::ProviderId;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -22,7 +23,7 @@ use crate::accounts::share::{Applied, apply_links, detached_shares, links_curren
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewProfile {
     pub name: String,
-    pub provider: Provider,
+    pub provider: ProviderId,
     pub share: (bool, bool),
     /// Copy the default setup's MCP servers, secrets included (asked for explicitly).
     pub mcp: bool,
@@ -111,10 +112,7 @@ pub fn create_profile(
 
     let entry = serde_json::json!({
         "name": validated,
-        "provider": match asked.provider {
-            Provider::Anthropic => "anthropic",
-            Provider::Zai => "zai",
-        },
+        "provider": asked.provider,
         "share": { "config": asked.share.0, "history": asked.share.1 },
         "dir": config_dir,
     });
@@ -222,7 +220,7 @@ pub fn prepare_launch(
         result.kept = linked.kept;
     }
     if share.0 {
-        let zai = profile.provider() == Some(Provider::Zai);
+        let zai = profile.provider == ProviderId::Zai;
         let paths = Paths::new(&default_dir, &root.to_string_lossy(), &config_dir);
         let synced = sync_settings(&paths, zai, &home.credentials_lock())?;
         result.folded = synced.folded;
@@ -239,28 +237,20 @@ pub fn prepare_launch(
     Ok(result)
 }
 
-/// The fields a listing shows for a local server.
+/// The fields a listing shows for a server of the owner's own.
 #[must_use]
-pub fn local_fields(profile: &Profile) -> Option<Value> {
-    let Kind::Local {
-        url,
-        network,
-        model,
-        equivalent,
-    } = &profile.kind
-    else {
-        return None;
-    };
+pub fn server_fields(profile: &Profile) -> Option<Value> {
+    let server = profile.server.as_ref()?;
     Some(serde_json::json!({
         "primary": false,
-        "url": url,
-        "network": network,
-        "local": network != "internet",
+        "url": server.url,
+        "network": server.network,
+        "local": server.network != "internet",
         "model": {
-            "id": model.id,
-            "contextWindow": model.context_window,
-            "tools": model.tools,
+            "id": server.model.id,
+            "contextWindow": server.model.context_window,
+            "tools": server.model.tools,
         },
-        "equivalent": equivalent,
+        "equivalent": server.equivalent,
     }))
 }

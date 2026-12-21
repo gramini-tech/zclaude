@@ -13,7 +13,8 @@
 use crate::model::credentials::Security;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
+use crate::providers::ProviderId;
 use serde_json::Value;
 
 use crate::accounts::binding::{AccountState, account_state, bound_elsewhere, describe_binding};
@@ -46,7 +47,9 @@ pub fn bind_account(
         "organization": found.organization,
         "boundAt": now.iso(),
     }});
-    registry.patch(&profile.name, &patch, &crate::accounts::support::cwd());
+    registry
+        .patch(&profile.name, &patch)
+        .map_err(std::io::Error::other)?;
     crate::accounts::create::save_registry(home, registry)?;
     tracing::info!(target: "profile", "bound to an account; name = {}, accountUuid = {}", profile.name, found.account_uuid);
     Ok(())
@@ -63,7 +66,7 @@ pub fn report_account(
     now: crate::accounts::clock::Now,
 ) -> Result<Report, std::io::Error> {
     let mut report = Report::default();
-    if profile.provider() != Some(Provider::Anthropic) {
+    if profile.provider != ProviderId::Anthropic {
         return Ok(report);
     }
     let dir = profile.dir().unwrap_or_default();
@@ -146,7 +149,7 @@ pub fn others(
     registry
         .sorted()
         .into_iter()
-        .filter(|other| other.name != name && other.provider() == Some(Provider::Anthropic))
+        .filter(|other| other.name != name && other.provider == ProviderId::Anthropic)
         .map(|other| {
             (
                 other.name.clone(),

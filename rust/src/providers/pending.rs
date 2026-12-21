@@ -19,6 +19,27 @@ impl Driver for Pending {
         &[]
     }
 
+    fn label(&self) -> &'static str {
+        match self.0 {
+            ProviderId::Anthropic | ProviderId::Zai | ProviderId::Local => "pending",
+            ProviderId::Google => "Google Gemini",
+            ProviderId::OpenAi => "OpenAI",
+            ProviderId::Xai => "xAI",
+        }
+    }
+
+    fn describe(&self) -> (&'static str, &'static str) {
+        match self.0 {
+            ProviderId::Google => (
+                "A Google Gemini key",
+                "Gemini through the Gemini API, under a daily budget; not yet available",
+            ),
+            ProviderId::OpenAi => ("An OpenAI key", "not yet available"),
+            ProviderId::Xai => ("An xAI key", "not yet available"),
+            _ => ("", ""),
+        }
+    }
+
     fn header_policy(&self) -> HeaderPolicy {
         HeaderPolicy::Allow(&[])
     }

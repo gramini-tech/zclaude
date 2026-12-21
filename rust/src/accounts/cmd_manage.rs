@@ -92,7 +92,7 @@ fn confirm_removal(parsed: &Parsed, record: &Value, name: &str) -> Result<(), Cl
         );
     }
     let question = match record.get("provider").and_then(Value::as_str) {
-        Some("vllm") => format!(
+        Some("local") => format!(
             "Remove \"{name}\"? The router stops sending work to {}; the server itself is not touched.",
             client::text(record, "url")
         ),

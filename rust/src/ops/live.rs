@@ -9,7 +9,7 @@ use std::time::UNIX_EPOCH;
 
 use crate::model::js;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Registry};
+use crate::model::registry::Registry;
 use crate::model::sessions::{self, SessionRecord};
 use serde_json::{Value, json};
 
@@ -329,10 +329,7 @@ pub fn all_sessions(home: &Home, cwd: &Path, now: f64) -> Vec<Live> {
     let profiles: Vec<(String, String)> = registry
         .profiles
         .iter()
-        .filter_map(|p| match &p.kind {
-            Kind::Login { dir, .. } if !dir.is_empty() => Some((p.name.clone(), dir.clone())),
-            _ => None,
-        })
+        .filter_map(|p| Some((p.name.clone(), p.dir()?.to_owned())))
         .collect();
     let others = untracked_sessions(&ours, &profiles, &own_processes("pid=,command="));
     ours.into_iter().chain(others).collect()

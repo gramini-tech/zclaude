@@ -20,8 +20,8 @@ export function modeQuestion(from, to) {
 }
 
 /** What a profile with no role does, as the daemon treats it. */
-export function unassignedText(kind) {
-  return kind === "anthropic"
+export function unassignedText(provider) {
+  return provider === "anthropic"
     ? "none: acts as a master, as before roles"
     : "none: an alternate where the route table sends it";
 }
@@ -89,7 +89,7 @@ function profileCells(profile, roles, page) {
     });
     return box;
   });
-  const note = profile.assigned ? "" : unassignedText(profile.kind);
+  const note = profile.assigned ? "" : unassignedText(profile.provider);
   const refused = view.error?.name === profile.name ? el("span", { class: "refused", text: view.error.text }) : null;
   return [el("b", { text: profile.name }), ...boxes, el("span", { class: "muted" }, note, refused)];
 }

@@ -13,7 +13,7 @@ use crate::model::env::Env;
 use crate::model::keychain::SystemKeychain;
 use crate::model::lock;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
 use crate::model::usage::{Observed, ObservedWindow, UsageCache};
 use crate::providers::{self, Billing, Credential, ModelEntry, ProviderId, Window, driver};
 use crate::router::locks::Hold;
@@ -70,17 +70,13 @@ impl crate::router::control::App for Machine {
             .registry()
             .profiles
             .iter()
-            .filter_map(|p| match &p.kind {
-                Kind::Login {
-                    provider: Provider::Anthropic,
-                    ..
-                } => None,
-                Kind::Login { .. } => Some(
-                    serde_json::json!({ "name": p.name, "kind": "zai", "locked": locked(p) }),
-                ),
-                Kind::Local { url, .. } => Some(
-                    serde_json::json!({ "name": p.name, "kind": "local", "url": url, "locked": locked(p) }),
-                ),
+            .filter_map(|p| match &p.server {
+                Some(server) => Some(serde_json::json!({
+                    "name": p.name, "kind": "local", "url": server.url, "locked": locked(p) })),
+                // The alternates: everything but the Anthropic accounts ranked above.
+                None if p.provider == ProviderId::Anthropic => None,
+                None => Some(serde_json::json!({
+                    "name": p.name, "kind": p.provider.as_str(), "locked": locked(p) })),
             })
             .collect();
         serde_json::json!({
@@ -333,14 +329,13 @@ impl Machine {
             .into_iter()
             .find(|p| p.name == profile)
             .ok_or_else(|| format!("{profile} is not registered"))?;
-        let Kind::Login {
-            provider: Provider::Anthropic,
-            dir,
-            ..
-        } = record.kind
-        else {
+        if record.provider != ProviderId::Anthropic {
             return Err(format!("{profile} is not an Anthropic account"));
-        };
+        }
+        let dir = record
+            .dir()
+            .ok_or_else(|| format!("{profile} has no config directory"))?
+            .to_owned();
         let text = credentials::read_login(
             &SystemSecurity,
             &Login::Profile { canonical_dir: dir },
@@ -366,7 +361,9 @@ impl Machine {
                     .profiles
                     .into_iter()
                     .find(|p| p.name == name)?;
-                matches!(profile.kind, Kind::Login { .. })
+                profile
+                    .login
+                    .is_some()
                     .then(|| crate::accounts::list::usage_key_of(&profile))
             }
         }
@@ -382,9 +379,7 @@ impl Machine {
         let record = self
             .zai_profile(profile)
             .ok_or_else(|| "no Z.ai profile is registered".to_owned())?;
-        let Kind::Login { dir, .. } = &record.kind else {
-            return Err("not a Z.ai profile".into());
-        };
+        let dir = record.dir().ok_or("not a Z.ai profile")?;
         let root = Path::new(dir)
             .parent()
             .ok_or("a Z.ai profile without a directory")?;
@@ -397,16 +392,11 @@ impl Machine {
     fn zai_profile(&self, name: Option<&str>) -> Option<Profile> {
         let now = crate::model::time::now_js();
         self.registry().profiles.into_iter().find(|p| {
-            matches!(
-                p.kind,
-                Kind::Login {
-                    provider: Provider::Zai,
-                    ..
+            p.provider == ProviderId::Zai
+                && match name {
+                    Some(n) => p.name == n,
+                    None => Hold::of(p, now).is_none(),
                 }
-            ) && match name {
-                Some(n) => p.name == n,
-                None => Hold::of(p, now).is_none(),
-            }
         })
     }
 
@@ -420,13 +410,12 @@ impl Machine {
         let mut out = Vec::new();
         let mut tokens = HashMap::new();
         for profile in self.registry().profiles {
-            let Kind::Login {
-                provider: Provider::Anthropic,
-                dir,
-                account,
-                ..
-            } = &profile.kind
-            else {
+            if profile.provider != ProviderId::Anthropic {
+                continue;
+            }
+            let dir = profile.dir().map(str::to_owned);
+            let account = profile.account().cloned();
+            let Some(dir) = dir else {
                 continue;
             };
             let login = credentials::read_login(
@@ -456,7 +445,7 @@ impl Machine {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 (pace.windows_per_week(k), pace.burn(k))
             });
-            let drifted = match (account, signed_in_as(dir)) {
+            let drifted = match (account.as_ref(), signed_in_as(&dir)) {
                 (Some(bound), Some((uuid, org))) => {
                     bound.account_uuid != uuid || bound.organization_uuid != org
                 }
@@ -546,36 +535,23 @@ impl Machine {
         let zai = registry
             .profiles
             .iter()
-            .filter(|p| {
-                matches!(
-                    p.kind,
-                    Kind::Login {
-                        provider: Provider::Zai,
-                        ..
-                    }
-                ) && !is_held(p)
-            })
+            .filter(|p| p.provider == ProviderId::Zai && !is_held(p))
             .map(|p| p.name.clone())
             .collect();
         let local = registry
             .profiles
             .iter()
             .filter(|p| !is_held(p))
-            .filter_map(|p| match &p.kind {
-                Kind::Local {
-                    url,
-                    model,
-                    equivalent,
-                    ..
-                } => Some(LocalServer {
+            .filter_map(|p| {
+                let server = p.server.as_ref()?;
+                Some(LocalServer {
                     name: p.name.clone(),
-                    url: url.clone(),
-                    model: model.id.clone(),
-                    context_window: model.context_window,
-                    tools: model.tools,
-                    equivalent: equivalent.clone(),
-                }),
-                Kind::Login { .. } => None,
+                    url: server.url.clone(),
+                    model: server.model.id.clone(),
+                    context_window: server.model.context_window,
+                    tools: server.model.tools,
+                    equivalent: server.equivalent.clone(),
+                })
             })
             .collect();
         let deadlines = deadlines_of(&states, &classes, demand, now);
@@ -584,7 +560,7 @@ impl Machine {
         // A lock on a Z.ai or local profile ends at a moment the alternates change at too.
         let lock_ends = held
             .iter()
-            .filter(|(p, _)| p.provider() != Some(Provider::Anthropic))
+            .filter(|(p, _)| p.provider != ProviderId::Anthropic)
             .filter_map(|(_, hold)| hold.until_ms);
         let next_event = crate::router::rank::next_event_ms(&states, demand, now)
             .into_iter()
@@ -912,16 +888,16 @@ mod tests {
         let home = Home::at(dir.path());
         let ends =
             |hours: i64| crate::model::time::iso(crate::model::time::now_ms() + hours * 3_600_000);
-        let registry = serde_json::json!({ "version": 1, "profiles": {
-            "work": { "provider": "anthropic", "dir": dir.path().join("w").to_str(),
+        let registry = serde_json::json!({ "version": 2, "profiles": {
+            "work": { "name": "work", "provider": "anthropic", "login": { "dir": dir.path().join("w").to_str() },
                       "lock": { "until": null, "why": "desktop" } },
-            "side": { "provider": "anthropic", "dir": dir.path().join("s").to_str() },
-            "glm": { "provider": "zai", "dir": dir.path().join("g").to_str(),
+            "side": { "name": "side", "provider": "anthropic", "login": { "dir": dir.path().join("s").to_str() } },
+            "glm": { "name": "glm", "provider": "zai", "login": { "dir": dir.path().join("g").to_str() },
                      "lock": { "until": ends(3), "why": null } },
-            "glm2": { "provider": "zai", "dir": dir.path().join("g2").to_str() },
-            "big": { "provider": "vllm", "url": "http://big:1", "model": { "id": "m" },
+            "glm2": { "name": "glm2", "provider": "zai", "login": { "dir": dir.path().join("g2").to_str() } },
+            "big": { "name": "big", "provider": "local", "server": { "url": "http://big:1", "model": { "id": "m" } },
                      "lock": { "until": ends(-1), "why": "ended" } },
-            "small": { "provider": "vllm", "url": "http://small:1", "model": { "id": "m" },
+            "small": { "name": "small", "provider": "local", "server": { "url": "http://small:1", "model": { "id": "m" } },
                        "lock": { "until": ends(1), "why": null } },
         } });
         std::fs::write(home.registry(), registry.to_string()).unwrap();

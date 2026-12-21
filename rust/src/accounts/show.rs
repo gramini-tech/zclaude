@@ -8,7 +8,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Profile;
 
-use crate::accounts::create::local_fields;
+use crate::accounts::create::server_fields;
 use crate::accounts::list::{binding_summary, describe_share, usage_key};
 use crate::accounts::local::{describe_model, describe_network};
 use crate::accounts::probe::probe;
@@ -26,10 +26,10 @@ pub fn payload(
     auth: Option<&serde_json::Value>,
 ) -> serde_json::Value {
     use serde_json::json;
-    if let Some(fields) = local_fields(profile) {
+    if let Some(fields) = server_fields(profile) {
         return json!({
             "name": profile.name,
-            "provider": "vllm",
+            "provider": profile.provider,
             "primary": false,
             "url": fields.get("url"),
             "network": fields.get("network"),
@@ -58,7 +58,7 @@ pub fn payload(
     let created_at = profile.created_at.clone();
     json!({
         "name": profile.name,
-        "provider": profile.provider().map(|p| match p { crate::model::registry::Provider::Anthropic => "anthropic", crate::model::registry::Provider::Zai => "zai" }),
+        "provider": profile.provider,
         "dir": profile.dir(),
         "share": profile.share().map(|(config, history)| json!({ "config": config, "history": history })),
         "createdAt": created_at,
@@ -83,7 +83,7 @@ pub fn payload(
 
 /// The text form: one labelled line per fact.
 pub fn print(payload: &serde_json::Value) {
-    let lines = if payload.get("provider").and_then(serde_json::Value::as_str) == Some("vllm") {
+    let lines = if payload.get("provider").and_then(serde_json::Value::as_str) == Some("local") {
         local_lines(payload)
     } else {
         login_lines(payload)

@@ -9,7 +9,7 @@ const BUILTIN_ACCOUNTS = ["auto", "claude"];
 
 /** The accounts a session can start on: the two built-ins and every login that is not a model server. */
 export function accountOptions(profiles) {
-  const named = (profiles ?? []).filter((row) => !row.builtin && row.provider !== "vllm").map((row) => row.name);
+  const named = (profiles ?? []).filter((row) => !row.builtin && row.provider !== "local").map((row) => row.name);
   return [...new Set([...BUILTIN_ACCOUNTS, ...named])].map((name) => [name, name]);
 }
 

@@ -96,6 +96,42 @@ impl fmt::Display for ProviderId {
     }
 }
 
+/// On disk and on the wire, by its one spelling.
+impl serde::Serialize for ProviderId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ProviderId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "\"{text}\" is not a provider ({})",
+                Self::ALL
+                    .iter()
+                    .map(|id| id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        })
+    }
+}
+
+/// Header names no profile may declare as extra ([`Profile::headers`]): the credential is the
+/// driver's to set, `anthropic-*` carries the protocol bits it owns (an underscore spelled
+/// the same, as some proxies pass it), and the hop-by-hop names never go upstream anyway.
+#[must_use]
+pub fn refused_header(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase().replace('_', "-");
+    matches!(
+        lower.as_str(),
+        "authorization" | "x-api-key" | "x-goog-api-key"
+    ) || lower.starts_with("anthropic-")
+        || ALWAYS_DROPPED.contains(&lower.as_str())
+}
+
 // ---------------------------------------------------------------------------------------
 // Auth: how a login is made, held, isolated and kept fresh.
 
@@ -133,6 +169,34 @@ pub enum SignIn {
     HostedTerminal,
     /// Nothing to sign in.
     Nothing,
+}
+
+impl SignIn {
+    /// Its name on the wire and in the console.
+    #[must_use]
+    pub const fn kind(self) -> &'static str {
+        match self {
+            Self::ClaudeCodeBrowser => "claudeCodeBrowser",
+            Self::BrowserPkce => "browserPkce",
+            Self::PasteKey => "pasteKey",
+            Self::EnvKey(_) => "envKey",
+            Self::HostedTerminal => "hostedTerminal",
+            Self::Nothing => "none",
+        }
+    }
+
+    /// How it reads on a form.
+    #[must_use]
+    pub fn label(self) -> String {
+        match self {
+            Self::ClaudeCodeBrowser => "Sign in with your browser, through Claude Code".to_owned(),
+            Self::BrowserPkce => "Sign in with your browser".to_owned(),
+            Self::PasteKey => "Paste an API key".to_owned(),
+            Self::EnvKey(name) => format!("Read the key from {name}"),
+            Self::HostedTerminal => "Sign in through the program's own terminal".to_owned(),
+            Self::Nothing => "Nothing to sign in".to_owned(),
+        }
+    }
 }
 
 /// How one machine holds more than one login of a kind.
@@ -514,6 +578,12 @@ pub trait Driver: Send + Sync {
         DRIVER_API
     }
 
+    /// How the provider reads in a sentence: the one label table, every surface reads it here.
+    fn label(&self) -> &'static str;
+
+    /// What an account of it is, as a form offers it: (`what`, `how`), one line each.
+    fn describe(&self) -> (&'static str, &'static str);
+
     /// The ways its accounts are signed in; the first enabled one is the default.
     fn auth(&self) -> &'static [AuthScheme];
 
@@ -610,6 +680,82 @@ pub fn driver(id: ProviderId) -> &'static dyn Driver {
     }
 }
 
+/// A provider as `account add` and the console's add page list it: everything a form needs
+/// to offer it, read from the driver's declarations.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Listing {
+    pub id: ProviderId,
+    pub label: &'static str,
+    /// What an account of it is and how, as a form offers it (the driver's `describe`).
+    pub what: &'static str,
+    pub description: &'static str,
+    /// Whether `account add` takes it: at least one auth scheme is enabled.
+    pub enabled: bool,
+    /// Whether Claude Code runs on such an account directly (the driver's `launch_env`).
+    pub launches_claude_code: bool,
+    /// Whether its secret syncs to the owner's other machines (the enabled scheme's `syncs`).
+    pub syncs: bool,
+    /// The enabled scheme's sign-in methods; the first is the default.
+    pub sign_in: Vec<SignInListing>,
+}
+
+/// A sign-in method as a form lists it.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInListing {
+    pub kind: &'static str,
+    pub label: String,
+    /// The environment variable an `EnvKey` method reads.
+    pub environment: Option<&'static str>,
+}
+
+/// Every provider, in [`ProviderId::ALL`] order.
+#[must_use]
+pub fn listing() -> Vec<Listing> {
+    ProviderId::ALL
+        .into_iter()
+        .map(|id| {
+            let driver = driver(id);
+            let enabled: Vec<AuthScheme> = driver
+                .auth()
+                .iter()
+                .copied()
+                .filter(|scheme| scheme.enabled)
+                .collect();
+            let (what, description) = driver.describe();
+            Listing {
+                id,
+                label: driver.label(),
+                what,
+                description,
+                enabled: !enabled.is_empty(),
+                launches_claude_code: driver.launch_env(&Value::Null).is_some(),
+                syncs: enabled.first().is_some_and(|scheme| scheme.syncs),
+                sign_in: enabled
+                    .first()
+                    .map(|scheme| {
+                        scheme
+                            .sign_in
+                            .iter()
+                            .copied()
+                            .filter(|method| !matches!(method, SignIn::Nothing))
+                            .map(|method| SignInListing {
+                                kind: method.kind(),
+                                label: method.label(),
+                                environment: match method {
+                                    SignIn::EnvKey(name) => Some(name),
+                                    _ => None,
+                                },
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
 /// Every header a policy lets through, the always-dropped ones removed.
 #[must_use]
 pub fn filtered(policy: HeaderPolicy, client: &HeaderMap) -> HeaderMap {
@@ -643,6 +789,54 @@ mod tests {
             ProviderId::parse("vllm"),
             None,
             "only the converter reads the old spelling"
+        );
+    }
+
+    #[test]
+    fn the_listing_says_what_account_add_takes_and_how_it_signs_in() {
+        let listing = listing();
+        let ids: Vec<&str> = listing.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["anthropic", "zai", "local", "google", "openai", "xai"],
+            "every provider, in ProviderId order"
+        );
+        let kinds = |id: &str| {
+            listing
+                .iter()
+                .find(|entry| entry.id.as_str() == id)
+                .map(|entry| {
+                    entry
+                        .sign_in
+                        .iter()
+                        .map(|method| method.kind)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        let flag = |id: &str, what: fn(&Listing) -> bool| {
+            listing
+                .iter()
+                .find(|entry| entry.id.as_str() == id)
+                .is_some_and(what)
+        };
+        assert_eq!(kinds("anthropic"), ["claudeCodeBrowser"]);
+        assert_eq!(kinds("zai"), ["browserPkce", "pasteKey"]);
+        assert!(kinds("local").is_empty(), "nothing to sign in");
+        assert!(flag("anthropic", |e| e.enabled && e.launches_claude_code));
+        assert!(
+            !flag("anthropic", |e| e.syncs),
+            "an OAuth lineage never syncs"
+        );
+        assert!(flag("zai", |e| e.syncs));
+        assert!(!flag("local", |e| e.launches_claude_code));
+        for pending in ["google", "openai", "xai"] {
+            assert!(!flag(pending, |e| e.enabled), "{pending}: no driver yet");
+        }
+        let wire = serde_json::to_value(&listing).unwrap();
+        assert_eq!(
+            wire[0]["label"], "Anthropic",
+            "one label per provider, read by every surface"
         );
     }
 

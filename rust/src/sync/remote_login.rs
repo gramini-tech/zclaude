@@ -12,7 +12,7 @@ use std::io::Write as _;
 
 use crate::model::credentials::{credential_account, parse_login};
 use crate::model::paths::claude_credential_service;
-use crate::model::registry::{Binding, Kind};
+use crate::model::registry::Binding;
 use serde_json::{Map, Value, json};
 
 use crate::model::keychain::{self, OwnItem, SystemKeychain};
@@ -275,13 +275,10 @@ impl Local<'_> {
     pub fn login_target(&self, name: &str) -> Option<LoginTarget> {
         let registry = self.registry();
         let profile = registry.get(name)?;
-        match &profile.kind {
-            Kind::Login { dir, account, .. } => Some(LoginTarget {
-                dir: dir.clone(),
-                account: account.clone(),
-            }),
-            Kind::Local { .. } => None,
-        }
+        Some(LoginTarget {
+            dir: profile.dir()?.to_owned(),
+            account: profile.account().cloned(),
+        })
     }
 
     /// Write a login as a profile's own, in the store Claude Code reads it from (the Keychain item

@@ -9,23 +9,18 @@ use crate::model::api::{ApiError, Call, Ctx, Reply};
 use crate::model::cli::{self, CliError, Outcome, Parsed, Stream, Style, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
 use crate::model::roles::{self, Mode, Role, Settings};
+use crate::providers::ProviderId;
 
 use crate::accounts::api::io_error;
 use crate::accounts::client;
 use crate::accounts::create::save_registry;
 use crate::accounts::support;
 
+/// The provider a profile is for, as the console spells it.
 pub(crate) fn kind_word(profile: &Profile) -> &'static str {
-    match &profile.kind {
-        Kind::Login {
-            provider: Provider::Anthropic,
-            ..
-        } => "anthropic",
-        Kind::Login { .. } => "zai",
-        Kind::Local { .. } => "local",
-    }
+    profile.provider.as_str()
 }
 
 /// `GET roles`: the mode, every profile's roles, the subagent map and the masters' tie-break.
@@ -39,10 +34,10 @@ pub fn payload(home: &Home) -> Value {
         .map(|p| {
             json!({
                 "name": p.name,
-                "kind": kind_word(p),
+                "provider": kind_word(p),
                 "roles": roles::to_value(&p.roles),
                 "assigned": !p.roles.is_empty(),
-                "mainSession": p.may_run_session() && !p.is_local(),
+                "mainSession": p.may_run_session() && p.provider != ProviderId::Local,
             })
         })
         .collect();
@@ -88,18 +83,15 @@ pub(crate) fn assign(
 ) -> Result<Vec<Role>, ApiError> {
     let given = roles_given(value)?;
     let profile = crate::accounts::api::require(registry, name, None)?;
-    if profile.is_local() && given.contains(&Role::Master) {
+    if profile.provider == ProviderId::Local && given.contains(&Role::Master) {
         return Err(ApiError::invalid(format!(
             "\"{name}\" is a local model server, which never runs a main session, so it cannot be a master."
         ))
         .with_hint("Give it researcher, coding or documentation."));
     }
     registry
-        .patch(
-            name,
-            &json!({ "roles": roles::to_value(&given) }),
-            &support::cwd(),
-        )
+        .patch(name, &json!({ "roles": roles::to_value(&given) }))
+        .map_err(|e| ApiError::invalid(e.to_string()))?
         .ok_or_else(|| ApiError::not_found(format!("There is no profile named \"{name}\".")))?;
     Ok(given)
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Kind, Provider};
+use crate::providers::{SignIn, driver};
 
 use crate::model::time::now_ms;
 use crate::sync::devices::Device;
@@ -140,20 +140,18 @@ fn lan_hosts(addresses: &[String]) -> Vec<String> {
     hosts
 }
 
-/// The Claude accounts to sign in: the ones named, or every Claude profile here.
+/// The Claude accounts to sign in: the ones named, or every profile here whose driver
+/// declares Claude Code's own browser sign-in.
 fn accounts_to_sign(local: &Local<'_>, names: &[String]) -> Result<Vec<MintAccount>> {
     let registry = local.registry();
     let claude: Vec<_> = registry
         .profiles
         .iter()
         .filter(|p| {
-            matches!(
-                p.kind,
-                Kind::Login {
-                    provider: Provider::Anthropic,
-                    ..
-                }
-            )
+            driver(p.provider)
+                .auth()
+                .first()
+                .is_some_and(|scheme| scheme.sign_in.contains(&SignIn::ClaudeCodeBrowser))
         })
         .collect();
     let chosen: Vec<_> = if names.is_empty() {

@@ -23,10 +23,10 @@ const ROLES = {
   ownAgents: { docs: "documentation" },
   chain: ["work"],
   profiles: [
-    { name: "work", kind: "anthropic", roles: ["master"], assigned: true, mainSession: true },
-    { name: "side", kind: "anthropic", roles: [], assigned: false, mainSession: true },
-    { name: "glm", kind: "zai", roles: ["coding"], assigned: true, mainSession: true },
-    { name: "ml", kind: "local", roles: ["researcher"], assigned: true, mainSession: false },
+    { name: "work", provider: "anthropic", roles: ["master"], assigned: true, mainSession: true },
+    { name: "side", provider: "anthropic", roles: [], assigned: false, mainSession: true },
+    { name: "glm", provider: "zai", roles: ["coding"], assigned: true, mainSession: true },
+    { name: "ml", provider: "local", roles: ["researcher"], assigned: true, mainSession: false },
   ],
 };
 
@@ -230,7 +230,7 @@ test("a profile's page shows its roles, or what a profile with none does", async
   assert.match(read(main), /Roles master, coding/u);
   assert.equal(rolesText({ provider: "anthropic", roles: [] }), unassignedText("anthropic"));
   assert.equal(rolesText({ provider: "zai" }), "none: an alternate where the route table sends it");
-  assert.equal(rolesText({ provider: "vllm", roles: [] }), unassignedText("local"));
+  assert.equal(rolesText({ provider: "local", roles: [] }), unassignedText("local"));
 });
 
 test("the helpers: a toggle adds or drops one role, a move stays inside the list, both modes are explained", () => {

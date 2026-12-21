@@ -13,7 +13,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::model::api::{ApiError, Call, Ctx, Reply};
-use crate::model::registry::{Binding, Provider};
+use crate::model::registry::Binding;
+use crate::providers::{AuthKind, SignIn};
 use getrandom::fill;
 use serde_json::{Value, json};
 
@@ -137,16 +138,21 @@ fn post(
         (ctx.emit)(json!({ "kind": "profiles", "name": profile.name }));
         return Ok(json!({ "location": location, "name": profile.name }));
     }
+    // The driver's scheme says which steps this profile has: Claude Code's own browser sign-in
+    // where it is declared, a stored key to forget where the credential is a key.
+    let scheme = crate::providers::driver(profile.provider)
+        .auth()
+        .first()
+        .copied();
+    let claude_signs_in = scheme.is_some_and(|s| s.sign_in.contains(&SignIn::ClaudeCodeBrowser));
+    let holds_key =
+        scheme.is_some_and(|s| matches!(s.kind, AuthKind::MintedKey | AuthKind::ApiKey));
     let security = crate::model::credentials::SystemSecurity;
     match call.field("step") {
-        Some("start") if profile.provider() == Some(Provider::Anthropic) => {
-            crate::accounts::login_flow::start(ctx, call, &profile)
-        }
+        Some("start") if claude_signs_in => crate::accounts::login_flow::start(ctx, call, &profile),
         Some("code") => crate::accounts::login_flow::paste(&profile.name, call),
         Some("cancel") => Ok(crate::accounts::login_flow::cancel(&profile.name)),
-        Some("logout") if profile.provider() == Some(Provider::Anthropic) => {
-            crate::accounts::login_flow::logout(ctx, &profile)
-        }
+        Some("logout") if claude_signs_in => crate::accounts::login_flow::logout(ctx, &profile),
         Some("begin") => {
             let dir = profile.dir().unwrap_or_default().to_owned();
             let snapshot = snapshot_login(&dir, ctx.env, &security).map_err(|e| io_error(&e))?;
@@ -169,7 +175,7 @@ fn post(
             Ok(json!({ "ok": false, "abandoned": true }))
         }
         // A Z.ai profile's key, forgotten (`zclaude account logout`).
-        Some("forget") if profile.provider() == Some(Provider::Zai) => {
+        Some("forget") if holds_key => {
             let removed =
                 crate::accounts::store::delete_key(ctx.home, &registry, &profile.name, ctx.env, kc);
             (ctx.emit)(json!({ "kind": "profiles", "name": profile.name }));

@@ -4,7 +4,8 @@
 use crate::model::credentials::Security;
 use crate::model::env::Env;
 use crate::model::paths::{CLAUDE_COMMANDS, Home};
-use crate::model::registry::{Profile, Provider, Registry};
+use crate::model::registry::{Profile, Registry};
+use crate::providers::ProviderId;
 use serde_json::{Value, json};
 
 use crate::accounts::binding::{AccountState, account_state, describe_binding};
@@ -53,7 +54,7 @@ impl Problem {
 /// What is wrong with one profile, from the read the listing already made of it.
 #[must_use]
 pub fn check_profile(profile: &Profile, probed: &crate::accounts::probe::Probe) -> Vec<Problem> {
-    if profile.is_local() {
+    if profile.provider == ProviderId::Local {
         return check_local(profile);
     }
     let name = &profile.name;
@@ -96,7 +97,11 @@ pub fn check_profile(profile: &Profile, probed: &crate::accounts::probe::Probe) 
         ))),
         _ => {}
     }
-    if profile.provider() == Some(Provider::Zai) && probed.key.is_none() {
+    let holds_key = crate::providers::driver(profile.provider)
+        .auth()
+        .first()
+        .is_some_and(|s| s.kind == crate::providers::AuthKind::MintedKey);
+    if holds_key && probed.key.is_none() {
         problems.push(
             Problem::new(format!("{name}: no Z.ai key stored"))
                 .with(format!("Run `zclaude account login {name}`.")),
@@ -107,19 +112,14 @@ pub fn check_profile(profile: &Profile, probed: &crate::accounts::probe::Probe) 
 
 /// `account check` for a local server: it still answers, and still serves what it maps.
 fn check_local(profile: &Profile) -> Vec<Problem> {
-    let crate::model::registry::Kind::Local {
-        url,
-        model,
-        network,
-        ..
-    } = &profile.kind
-    else {
+    let Some(server) = profile.server.as_ref() else {
         return Vec::new();
     };
-    match list_models(url, &timeouts()) {
+    let (server_url, served_model, network) = (&server.url, &server.model, server.network.as_str());
+    match list_models(server_url, &timeouts()) {
         Err(error) => vec![
             Problem::new(format!(
-                "{}: {url} is not answering ({error})",
+                "{}: {server_url} is not answering ({error})",
                 profile.name
             ))
             .with(if network == "vpn" {
@@ -128,10 +128,10 @@ fn check_local(profile: &Profile) -> Vec<Problem> {
                 "Is the server running?"
             }),
         ],
-        Ok(served) if served.iter().all(|one| one.id != model.id) => vec![
+        Ok(listed) if listed.iter().all(|one| one.id != served_model.id) => vec![
             Problem::new(format!(
-                "{}: {url} no longer serves {}",
-                profile.name, model.id
+                "{}: {server_url} no longer serves {}",
+                profile.name, served_model.id
             ))
             .with(format!(
                 "`zclaude account remove {}` and add it again for the model it serves now.",
@@ -184,7 +184,7 @@ pub fn check_shared_accounts(rows: &[Row]) -> Vec<Problem> {
 pub fn check_drift(rows: &[Row]) -> Vec<Problem> {
     rows.iter()
         .filter_map(|row| {
-            if row.profile.provider() != Some(Provider::Anthropic) || row.profile.account().is_none() {
+            if row.profile.provider != ProviderId::Anthropic || row.profile.account().is_none() {
                 return None;
             }
             let (state, bound, found) = account_state(&row.profile, row.probe.identity.as_ref());
@@ -234,7 +234,7 @@ pub fn fix(registry: &Registry, home: &Home, env: &Env, now: Now) -> Vec<(String
     let mut left = Vec::new();
     for profile in &registry.profiles {
         // A model server has no config directory to relink.
-        if profile.is_local() {
+        if profile.provider == ProviderId::Local {
             continue;
         }
         match prepare_launch(home, env, profile, None, now) {
