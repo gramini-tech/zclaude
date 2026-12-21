@@ -112,10 +112,44 @@ fn object(value: &Value) -> Entry {
     value.as_object().cloned().unwrap_or_default()
 }
 
-/// The cache's answer when it has one worth giving: fresh numbers, or the
-/// account's backoff (the numbers marked stale).
+/// Whether a refusal was the usage endpoint's own (its detail says so).
+fn endpoint_refusal(entry: &Entry) -> bool {
+    entry
+        .get("detail")
+        .and_then(Value::as_str)
+        .is_some_and(|d| d.starts_with("usage endpoint"))
+}
+
+/// When a full window resets: until then its reading cannot change (usage only rises within a
+/// window), so it is not asked for again. A full account polled every few minutes spent its
+/// user's few usage-endpoint calls for nothing (max and hoomanely, one user, 21 Dec).
+fn full_until(entry: &Value, now: f64) -> Option<f64> {
+    ["weekly", "fiveHour"]
+        .iter()
+        .filter_map(|name| entry.get(*name))
+        .filter(|w| {
+            w.get("pct")
+                .and_then(Value::as_f64)
+                .is_some_and(|p| p >= 100.0)
+        })
+        .filter_map(|w| match w.get("resetsAt") {
+            Some(Value::Number(n)) => n.as_f64(),
+            Some(Value::String(iso)) => crate::model::usage::iso_ms(iso),
+            _ => None,
+        })
+        .filter(|&at| at > now)
+        .reduce(f64::max)
+}
+
+/// The cache's answer when it has one worth giving: fresh numbers, a full window's numbers until
+/// it resets, or the account's backoff (the numbers marked stale).
 fn served_from_cache(cache: &UsageCache, key: &str, now: f64, force: bool) -> Option<Entry> {
     let cached = cache.accounts.get(key);
+    if let Some(cached) = cached.filter(|_| !force)
+        && full_until(cached, now).is_some()
+    {
+        return Some(object(cached));
+    }
     if let Some(cached) = cached.filter(|_| !force)
         && now - number_field(Some(cached), "fetchedAt") < POLL_MS
     {
@@ -170,7 +204,10 @@ struct Settled {
 /// is definite and replaces them.
 fn settle(key: &str, fetched: Entry, now: f64, previous: Option<&Value>) -> Settled {
     let state = state_of(&fetched).to_owned();
-    let definite = state == "ok" || signed_out(&state);
+    // The usage endpoint refusing a login that is there (it limits a user's calls) says nothing
+    // about the numbers: they are kept, stale, as for a 429. Only a missing or unreadable login
+    // is a definite answer that clears them.
+    let definite = state == "ok" || (signed_out(&state) && !endpoint_refusal(&fetched));
     let mut entry = if definite {
         fetched.clone()
     } else if has_numbers(previous) {
@@ -528,6 +565,54 @@ mod tests {
             Some(&json!({"pct": 10, "resetsAt": null}))
         );
         assert_eq!(settled.backoff_until, 0.0);
+    }
+
+    /// The usage endpoint refusing a login that is there keeps the numbers (stale), as a 429
+    /// does; a login missing from the store still clears them (max, 21 Dec).
+    #[test]
+    fn an_endpoint_refusal_keeps_the_numbers_and_a_missing_login_clears_them() {
+        let previous = Value::Object(ok_entry(1000.0));
+        let refused = empty(
+            "unauthorized",
+            Some("usage endpoint HTTP 401 authentication_error: refused"),
+        );
+        let settled = settle("k", refused, 2000.0, Some(&previous));
+        assert_eq!(settled.entry.get("state"), Some(&json!("stale")));
+        assert_eq!(
+            settled.entry.get("fiveHour").and_then(|w| w.get("pct")),
+            Some(&json!(10))
+        );
+        let gone = empty("unauthorized", Some("no login in the store"));
+        let settled = settle("k", gone, 2000.0, Some(&previous));
+        assert_eq!(settled.entry.get("state"), Some(&json!("unauthorized")));
+        assert_eq!(settled.entry.get("fiveHour"), Some(&Value::Null));
+    }
+
+    /// A full window is not asked for again until it resets: its reading cannot change before
+    /// then. After the reset, the account is polled as any other.
+    #[test]
+    fn a_full_window_is_served_from_the_cache_until_it_resets() {
+        let full = json!({
+            "state": "ok", "fetchedAt": 1000,
+            "fiveHour": null,
+            "weekly": {"pct": 100, "resetsAt": 1_000_000},
+        });
+        let mut cache = UsageCache::default();
+        cache.accounts.insert("max".into(), full);
+        let served = served_from_cache(&cache, "max", 500_000.0, false);
+        assert_eq!(
+            served.and_then(|e| e.get("weekly").cloned()),
+            Some(json!({"pct": 100, "resetsAt": 1_000_000})),
+            "hours after its fetch, still served: it cannot have changed"
+        );
+        assert!(
+            served_from_cache(&cache, "max", 1_000_001.0, false).is_none(),
+            "reset: poll it"
+        );
+        assert!(
+            served_from_cache(&cache, "max", 500_000.0, true).is_none(),
+            "forced: poll it"
+        );
     }
 
     #[test]
