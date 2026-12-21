@@ -89,10 +89,12 @@ large_futures = "warn"
 unimplemented = "warn"
 
 [profile.release]
-# Size (gate 10, binary <= 8 MB): fat LTO and opt-level "s" bring 9.5 MB to 6.5 MB; the request path
-# (hyper, h2, tokio, rustls, serde_json, http) stays at full speed below. Measured 20 Dec with rust/bench/gate10.py (re-run after the ranking work, 6.7 MB):
-# added first byte p50 0.038 ms, p99 0.446 ms; start 6.6 ms; RSS 8.8 MB idle, 12.4 MB with 20 streams.
-opt-level = "s"
+# Size (gate 10, binary <= 8 MB, the static Linux build included): fat LTO, opt-level "z" for zclaude's own code
+# and "s" for the dependencies below, with the request path (hyper, h2, tokio, rustls, serde_json, http) at full
+# speed. "z" for zclaude's crate (21 Dec 2026) took macOS from 7,541,376 to 6,544,272 bytes for the same code,
+# and the static Linux build (musl, srv1) from 8,521,376 to 8,056,760 (budget 8 MiB = 8,388,608); gate10.py on both: first byte p50 0.049 ms against 0.056, p99 0.475
+# against 0.404, start 7.7 against 7.5 ms, idle 8.8 against 9.0 MB (noise).
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = true
