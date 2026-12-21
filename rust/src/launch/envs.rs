@@ -33,8 +33,18 @@ pub const OVERRIDING_AUTH_KEYS: [&str; 3] = [
 const ONE_MILLION: u64 = 1_000_000;
 
 /// The running process's environment as a map (variables that are not UTF-8 are left out).
+/// Only a command's or a session's entry point reads it; everything below takes the `Env`
+/// or `Vars` it is handed.
+///
+/// # Panics
+///
+/// In test builds, always: a test that reached it would act on the real HOME.
 #[must_use]
+#[allow(clippy::panic)] // test builds only
 pub fn process_vars() -> Vars {
+    #[cfg(test)]
+    panic!("a test reached the process environment: hand it an Env with a scratch HOME");
+    #[cfg(not(test))]
     vars_of(&Env::process())
 }
 

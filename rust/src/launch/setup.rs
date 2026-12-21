@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::launch::claude_bin::shim_dir;
 use crate::launch::editors::{EditorResult, Outcome as Editor};
-use crate::launch::envs::{Vars, process_vars};
+use crate::launch::envs::{Vars, vars_of};
 use crate::launch::profiles::write_state;
 use crate::launch::shims::{self, Installed, Removed};
 
@@ -106,7 +106,10 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
     if call.segments() != ["setup", "shims"] {
         return None;
     }
-    let vars = process_vars();
+    // The caller's environment, never this process's: a test's ctx carries a scratch HOME
+    // (21 Dec 2026: ops::switch's tests ran `off` here and took the real PATH line and
+    // both editors' wrapper settings off this Mac three times).
+    let vars = vars_of(ctx.env);
     let reply = match call.method.as_str() {
         "GET" => Ok(status_json(ctx.home, &vars)),
         "POST" => install(ctx.home, &vars).map(|done| installed_json(&done)),
@@ -143,7 +146,7 @@ fn report_editors(editors: &[EditorResult]) {
 /// `zclaude setup shims [--remove] [--json]`.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
-    let vars = process_vars();
+    let vars = vars_of(env);
     if parsed.arg(1).is_some() {
         return Err(CliError::usage("`zclaude setup` takes one part at a time."));
     }

@@ -122,7 +122,8 @@ mod tests {
     const NODE_MARKER: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/goldens/ops/off"));
 
     fn run(home: &Home, method: &str, path: &str) -> Reply {
-        let env = Env::default();
+        // The shims, their PATH line and the editors' settings are looked for under this HOME.
+        let env = Env::from_pairs([("HOME", home.root().to_str().unwrap())]);
         let emit = |_: Value| {};
         let ctx = Ctx {
             home,
@@ -226,5 +227,33 @@ mod tests {
         let home = Home::at(dir.path());
         run(&home, "POST", "off").unwrap();
         assert!(!home.route_table().exists());
+    }
+
+    /// `off` takes the shims' PATH line off the HOME in the environment it is handed, and
+    /// `on` puts it back there: never the HOME of the process it runs in (the guard in
+    /// `process_vars` panics if this path reaches it again).
+    #[test]
+    #[cfg(unix)]
+    fn off_and_on_act_on_the_home_they_are_handed() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let rc = dir.path().join(".zshrc");
+        std::fs::write(&rc, "alias a=b\n").unwrap();
+        let env = Env::from_pairs([("HOME", dir.path().to_str().unwrap())]);
+        let emit = |_: Value| {};
+        let ctx = Ctx {
+            home: &home,
+            env: &env,
+            emit: &emit,
+        };
+        crate::ops::shims::install(&ctx).unwrap();
+        assert!(std::fs::read_to_string(&rc).unwrap().contains("zclaude"));
+        run(&home, "POST", "off").unwrap();
+        assert_eq!(std::fs::read_to_string(&rc).unwrap(), "alias a=b\n");
+        run(&home, "POST", "on").unwrap();
+        assert!(
+            std::fs::read_to_string(&rc).unwrap().contains("zclaude"),
+            "on puts back what off took"
+        );
     }
 }
