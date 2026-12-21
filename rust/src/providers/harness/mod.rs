@@ -14,9 +14,17 @@
 //! for sign-in (the URL to the console, the code back into its terminal), exactly as zclaude
 //! holds several Claude logins.
 
+pub mod acp;
+pub mod antigravity;
+pub mod codex;
+#[cfg(test)]
+mod fake_acp;
+pub mod grok_build;
+
 use std::path::PathBuf;
 
 use super::{Isolation, ModelEntry, Window};
+use crate::model::tiers::Tiers;
 
 /// Which harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -147,4 +155,35 @@ pub trait Harness: Send + Sync {
     /// Whether this harness is in use (reference harnesses are off until an account and
     /// their terms are checked).
     fn enabled(&self) -> bool;
+}
+
+/// The catalogue entries of an ACP agent's session models, tiers from the table.
+#[must_use]
+pub fn catalogue(tiers: &Tiers, models: &[acp::AcpModel]) -> Vec<ModelEntry> {
+    models
+        .iter()
+        .map(|m| ModelEntry {
+            id: m.id.clone(),
+            label: m.name.clone(),
+            tier: tiers.of(&m.id),
+            context_window: None,
+            max_output: None,
+            released_at: None,
+        })
+        .collect()
+}
+
+/// The models a harness's agent offers a login (blocking): start its ACP command, open a
+/// session, read the list. The one implementation every harness's `models` uses.
+///
+/// # Errors
+///
+/// The agent could not be started or asked, or needs a sign-in.
+pub fn models_over_acp(
+    harness: &dyn Harness,
+    tiers: &Tiers,
+    login: &HarnessLogin,
+) -> Result<Vec<ModelEntry>, String> {
+    let models = acp::list_models(&harness.command(login, &login.root), &login.root)?;
+    Ok(catalogue(tiers, &models))
 }
