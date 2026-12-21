@@ -374,7 +374,7 @@ fn the_daemon_s_own_poll_refreshes_a_reading_no_client_asked_for() {
     .unwrap();
     std::fs::write(
         home.usage(),
-        r#"{"accounts":{"zai:chinese":{"state":"ok","fiveHour":{"pct":50},"weekly":{"pct":91},"fetchedAt":1000}}}"#,
+        r#"{"version":2,"accounts":{"zai:chinese":{"state":"ok","fiveHour":{"pct":50},"weekly":{"pct":91},"fetchedAt":1000}}}"#,
     )
     .unwrap();
     let body = r#"{"data":{"level":"pro","limits":[{"type":"TOKENS_LIMIT","unit":3,"percentage":17},{"type":"TOKENS_LIMIT","unit":6,"percentage":100}]}}"#;

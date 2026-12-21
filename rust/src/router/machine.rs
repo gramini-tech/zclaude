@@ -27,6 +27,15 @@ use crate::router::select::{Account, GoogleProfile, LocalServer, Snapshot};
 
 const SIGNED_OUT: [&str; 2] = ["unauthorized", "dead"];
 
+/// Whether a usage entry's refusal came from the usage endpoint itself (its detail says so), as
+/// opposed to a login missing from the store or unreadable.
+fn usage_endpoint_refusal(entry: Option<&Value>) -> bool {
+    entry
+        .and_then(|e| e.get("detail"))
+        .and_then(Value::as_str)
+        .is_some_and(|d| d.starts_with("usage endpoint"))
+}
+
 /// One account as ranking needs it, whatever its provider (Node's inventory row for an Anthropic
 /// login, the fields rank.js reads; a Z.ai, local or key account fills the same row from its
 /// own driver: its windows from the readings usage.json holds, its billing from
@@ -545,7 +554,13 @@ impl Machine {
                 ),
                 overage: overage_of(entry, &settings),
                 serves: None,
-                signed_out: login.is_none() || state.is_some_and(|s| SIGNED_OUT.contains(&s)),
+                // A login that is there and unexpired is not signed out because the usage endpoint
+                // refused it: that endpoint limits a user's calls (max and hoomanely, one user in
+                // two orgs, 21 Dec: 429s and 401s by turns while the login served requests). Only
+                // a missing login, or one refused on the request path, is signed out.
+                signed_out: login.is_none()
+                    || (state.is_some_and(|s| SIGNED_OUT.contains(&s))
+                        && !usage_endpoint_refusal(entry)),
                 refresh_expired: login
                     .as_ref()
                     .and_then(|l| l.refresh_expires_at_ms)
@@ -1025,6 +1040,70 @@ mod tests {
         );
         machine.observe(Some("work"), ProviderId::Anthropic, &headers("0.42"));
         assert_eq!(pct(), Some(42.0), "a point or more: written");
+    }
+
+    /// A login that is there is not signed out because the usage endpoint refused it (it limits
+    /// a user's calls: max, 21 Dec); a login missing from the store is.
+    #[test]
+    fn a_usage_endpoint_refusal_never_signs_out_a_login_that_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let config = dir.path().join("profiles/max/home");
+        std::fs::create_dir_all(&config).unwrap();
+        let login =
+            serde_json::json!({ "claudeAiOauth": { "accessToken": "a", "refreshToken": "r" } });
+        std::fs::write(config.join(".credentials.json"), login.to_string()).unwrap();
+        std::fs::write(
+            config.join(".claude.json"),
+            r#"{"oauthAccount":{"accountUuid":"u-1","organizationUuid":"o-1"}}"#,
+        )
+        .unwrap();
+        let registry = serde_json::json!({ "version": 1, "profiles": {
+            "max": { "provider": "anthropic", "dir": config.to_str() } } });
+        std::fs::write(home.registry(), registry.to_string()).unwrap();
+        // Filed under the key the machine itself files this profile under.
+        let key = {
+            let (registry, _) = Registry::read(&home.registry(), Path::new("/"));
+            crate::accounts::list::usage_key_of(registry.get("max").unwrap())
+        };
+        let filed = |detail: &str| {
+            let mut accounts = serde_json::Map::new();
+            accounts.insert(
+                key.clone(),
+                serde_json::json!({ "state": "unauthorized", "fetchedAt": 0, "detail": detail }),
+            );
+            let usage = serde_json::json!({
+                "version": crate::model::usage::CACHE_VERSION,
+                "accounts": accounts,
+            });
+            std::fs::write(home.usage(), usage.to_string()).unwrap();
+        };
+        let env = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let machine = Machine::new(home.clone(), env, PathBuf::from("/"));
+        let signed_out = || {
+            machine
+                .accounts()
+                .iter()
+                .find(|a| a.name == "max")
+                .unwrap()
+                .signed_out
+        };
+        filed("usage endpoint HTTP 401 authentication_error: refused");
+        assert!(
+            !signed_out(),
+            "the login is there: usage is unknown, not signed out"
+        );
+        filed("no login in the store");
+        assert!(
+            signed_out(),
+            "a refusal that is not the usage endpoint's still counts"
+        );
+        std::fs::remove_file(config.join(".credentials.json")).unwrap();
+        filed("usage endpoint HTTP 401 authentication_error: refused");
+        assert!(
+            signed_out(),
+            "no login at all is signed out whatever the endpoint said"
+        );
     }
 
     #[test]
