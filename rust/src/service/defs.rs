@@ -58,8 +58,16 @@ pub const RENEW_TIMER: &str = "zclaude-renew.timer";
 pub const RENEW_SERVICE: &str = "zclaude-renew.service";
 /// What the schedule runs.
 pub const RENEW_ARGS: [&str; 2] = ["self", "renew"];
-/// Six hours: tokens last hours, and each refresh spends a rotation.
-pub const RENEW_INTERVAL_SECS: u64 = 6 * 60 * 60;
+/// An hour. A run refreshes only the tokens inside `renew::HORIZON_MS` (two hours), so a
+/// token is still refreshed once, as it nears its end, and no rotation is spent twice; the
+/// interval must stay inside the horizon or a token can expire between two runs. Six hours
+/// (Node's, kept until 21 Dec) let hoomanely's token lapse four hours after the cut-over.
+pub const RENEW_INTERVAL_SECS: u64 = 60 * 60;
+#[allow(clippy::cast_precision_loss)] // an hour in seconds is exact in f64
+const _: () = assert!(
+    (RENEW_INTERVAL_SECS as f64) * 1000.0 < crate::service::renew::HORIZON_MS,
+    "the renewal must run more often than its horizon"
+);
 
 /// The service a name or a sync/keys alias picks.
 #[must_use]

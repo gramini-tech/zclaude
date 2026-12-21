@@ -101,7 +101,10 @@ fn class_weight(klass: &str) -> f64 {
 /// Whether the account may be spent at all: a login that works, and no hand lock holding.
 #[must_use]
 pub fn usable(account: &AccountState, now_ms: f64) -> bool {
+    // An expired access token is refused by the router itself until the renewal replaces it
+    // (the credential change re-ranks); ranking it would cost every request a wasted attempt.
     !account.signed_out
+        && !account.access_expired
         && !account.refresh_expired
         && !account.quarantined
         && !account.drifted

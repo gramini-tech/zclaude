@@ -115,7 +115,7 @@ mod tests {
         let state = RenewState::default();
         assert_eq!(
             schedule_problems(
-                &schedule(true, Some("2026-12-20T09:00:00.000Z")),
+                &schedule(true, Some("2026-12-20T11:30:00.000Z")),
                 &state,
                 &home,
                 now
@@ -134,7 +134,7 @@ mod tests {
             "{old:?}"
         );
         let ran = RenewState {
-            last_run: Some("2026-12-20T08:00:00.000Z".into()),
+            last_run: Some("2026-12-20T11:00:00.000Z".into()),
             ..RenewState::default()
         };
         assert_eq!(

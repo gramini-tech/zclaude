@@ -380,10 +380,10 @@ fn the_renewal_schedule_is_nodes_plist_units_or_crontab_line() {
     assert!(scheduled.installed);
     assert_eq!(
         bed.as_node(&std::fs::read_to_string(scheduled.path.unwrap()).unwrap()),
-        include_str!(concat!(
+        crate::service::text::from_node_renewal(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/goldens/service/renew.scratch.plist"
-        ))
+        )))
     );
     let status = bed.manager(Platform::Darwin).renewal_status();
     assert!(status.installed && status.current && status.since.is_some());
@@ -400,10 +400,10 @@ fn the_renewal_schedule_is_nodes_plist_units_or_crontab_line() {
     );
     assert_eq!(
         std::fs::read_to_string(scheduled.path.unwrap()).unwrap(),
-        include_str!(concat!(
+        crate::service::text::from_node_renewal(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/goldens/service/renew.own.timer"
-        ))
+        )))
     );
     assert!(
         linux
@@ -435,10 +435,10 @@ fn the_renewal_schedule_is_nodes_plist_units_or_crontab_line() {
         body,
         format!(
             "MAILTO=me\n{}",
-            include_str!(concat!(
+            crate::service::text::from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.own.cron"
-            ))
+            )))
         ),
         "ours replaced, the user's kept"
     );
@@ -451,10 +451,10 @@ fn removing_the_schedule_takes_only_our_crontab_line_and_files() {
         &["crontab -l"],
         Fake::ok(&format!(
             "MAILTO=me\n{}{}",
-            include_str!(concat!(
+            crate::service::text::from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.scratch.cron"
-            )),
+            ))),
             "0 1 * * * other # zclaude renew ffffffff\n"
         )),
     );

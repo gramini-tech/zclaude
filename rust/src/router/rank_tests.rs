@@ -1050,3 +1050,22 @@ fn a_lock_s_end_is_a_moment_the_ranking_changes() {
         "a lock that never ends is none"
     );
 }
+
+#[test]
+fn an_account_whose_access_token_expired_is_not_ranked_until_it_is_renewed() {
+    let fresh = account("fresh", 1.0, vec![window("fiveHour", 50.0, Some(1.0))]);
+    let expired = AccountState {
+        access_expired: true,
+        ..account("expired", 1.0, vec![window("fiveHour", 10.0, Some(0.5))])
+    };
+    let accounts = [expired.clone(), fresh.clone()];
+    assert_eq!(rank(&accounts, "opus", Demand::default(), NOW), ["fresh"]);
+    let renewed = AccountState {
+        access_expired: false,
+        ..expired
+    };
+    assert_eq!(
+        rank(&[renewed, fresh], "opus", Demand::default(), NOW),
+        ["expired", "fresh"]
+    );
+}

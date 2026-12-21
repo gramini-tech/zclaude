@@ -71,7 +71,7 @@ pub fn renew_plist(
     let log = xml(log_file.unwrap_or("/dev/null"));
     let head = plist_head(label, parts);
     format!(
-        "{head}  <key>StartInterval</key><integer>{interval_secs}</integer>\n  <key>RunAtLoad</key><false/>\n  <key>StandardOutPath</key><string>{log}</string>\n  <key>StandardErrorPath</key><string>{log}</string>\n  <key>ProcessType</key><string>Background</string>\n</dict>\n</plist>\n"
+        "{head}  <key>StartInterval</key><integer>{interval_secs}</integer>\n  <key>RunAtLoad</key><true/>\n  <key>StandardOutPath</key><string>{log}</string>\n  <key>StandardErrorPath</key><string>{log}</string>\n  <key>ProcessType</key><string>Background</string>\n</dict>\n</plist>\n"
     )
 }
 
@@ -123,6 +123,18 @@ pub fn cron_line(parts: &[String], interval_secs: u64, marker: &str) -> String {
         "0 */{hours} * * * {} >/dev/null 2>&1 {marker}",
         command.join(" ")
     )
+}
+
+/// Node's renewal files as this version writes them: hourly and run at load (21 Dec 2026,
+/// `defs::RENEW_INTERVAL_SECS`); every other byte is Node's.
+#[cfg(test)]
+pub(crate) fn from_node_renewal(node: &str) -> String {
+    node.replace(
+        "<integer>21600</integer>\n  <key>RunAtLoad</key><false/>",
+        "<integer>3600</integer>\n  <key>RunAtLoad</key><true/>",
+    )
+    .replace("OnUnitActiveSec=21600s", "OnUnitActiveSec=3600s")
+    .replace("0 */6 * * * ", "0 */1 * * * ")
 }
 
 #[cfg(test)]
@@ -247,9 +259,9 @@ mod tests {
     }
 
     #[test]
-    fn renewal_files_equal_nodes() {
+    fn renewal_files_are_nodes_but_hourly_and_run_at_load() {
         let renew = with(&["self", "renew"]);
-        let every = 6 * 60 * 60;
+        let every = crate::service::defs::RENEW_INTERVAL_SECS;
         let log = format!("{LOGS}/renew.log");
         assert_eq!(
             renew_plist(
@@ -258,24 +270,24 @@ mod tests {
                 every,
                 Some(&log)
             ),
-            include_str!(concat!(
+            from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.scratch.plist"
-            ))
+            )))
         );
         assert_eq!(
             renew_plist("com.zclaude.renew", &renew, every, Some(&log)),
-            include_str!(concat!(
+            from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.own.plist"
-            ))
+            )))
         );
         assert_eq!(
             renew_plist("com.zclaude.renew", &renew, every, None),
-            include_str!(concat!(
+            from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.nolog.plist"
-            ))
+            )))
         );
         assert_eq!(
             renew_plist(
@@ -284,55 +296,55 @@ mod tests {
                 every,
                 Some(&log)
             ),
-            include_str!(concat!(
+            from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.spaced.plist"
-            ))
+            )))
         );
         let (service, timer) = renew_units(&renew, every);
         assert_eq!(
             service,
-            include_str!(concat!(
+            from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.own.service"
-            ))
+            )))
         );
         assert_eq!(
             timer,
-            include_str!(concat!(
+            from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.own.timer"
-            ))
+            )))
         );
         assert_eq!(
             renew_units(&spaced(&["self", "renew"]), every).0,
-            include_str!(concat!(
+            from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.spaced.service"
-            ))
+            )))
         );
     }
 
     #[test]
-    fn the_crontab_line_equals_nodes_and_quotes_for_the_shell() {
+    fn the_crontab_line_is_nodes_but_hourly_and_quotes_for_the_shell() {
         let renew = with(&["self", "renew"]);
-        let every = 6 * 60 * 60;
+        let every = crate::service::defs::RENEW_INTERVAL_SECS;
         assert_eq!(
             format!("{}\n", cron_line(&renew, every, "# zclaude renew")),
-            include_str!(concat!(
+            from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.own.cron"
-            ))
+            )))
         );
         assert_eq!(
             format!(
                 "{}\n",
                 cron_line(&renew, every, &format!("# zclaude renew {SCRATCH}"))
             ),
-            include_str!(concat!(
+            from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.scratch.cron"
-            ))
+            )))
         );
         assert_eq!(
             format!(
@@ -343,10 +355,10 @@ mod tests {
                     &format!("# zclaude renew {SCRATCH}")
                 )
             ),
-            include_str!(concat!(
+            from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.spaced.cron"
-            ))
+            )))
         );
         assert_eq!(shell_arg("it's"), "'it'\\''s'");
         assert_eq!(
