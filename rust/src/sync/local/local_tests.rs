@@ -1,6 +1,7 @@
 use super::*;
 use crate::sync::collate::hash_of;
 use crate::sync::testkit::{golden_json, machine, machine_from, node_journal_values};
+use serde_json::json;
 
 #[test]
 fn this_machines_state_is_what_node_pushed_key_for_key_and_value_for_value() {
@@ -27,11 +28,11 @@ fn this_machines_state_is_what_node_pushed_key_for_key_and_value_for_value() {
         let mine = state["applied"][key]["hash"]
             .as_str()
             .unwrap_or_else(|| panic!("{key}"));
-        if key.starts_with("profile/") {
+        if key.starts_with("profile/") || key.starts_with("secret/") {
             assert_ne!(
                 hash_of(value),
                 mine,
-                "{key}: version 2 against Node's version 1"
+                "{key}: this zclaude's shape against Node's"
             );
         } else {
             assert_eq!(hash_of(value), mine, "{key} hashes as Node hashed it");
@@ -41,6 +42,15 @@ fn this_machines_state_is_what_node_pushed_key_for_key_and_value_for_value() {
     // registry's converter.
     for (key, value) in node_journal_values() {
         let mine = snapshot.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
+        if key.starts_with("secret/") {
+            // Node's `{kind: "zai"}` is this zclaude's `{kind: "key", provider: "zai"}`.
+            let expected = serde_json::json!({
+                "kind": "key", "provider": "zai",
+                "apiKey": value["apiKey"], "email": value["email"],
+            });
+            assert_eq!(mine, Some(&expected), "{key}");
+            continue;
+        }
         let expected = crate::model::registry::v1::convert_synced(&value).unwrap_or(value);
         assert_eq!(mine, Some(&expected), "{key}");
     }
@@ -86,7 +96,7 @@ fn a_zai_key_travels_with_its_email_and_other_providers_send_none() {
     let secret = &snapshot.iter().find(|(k, _)| k == "secret/glm").unwrap().1;
     assert_eq!(
         secret,
-        &serde_json::json!({ "kind": "zai", "apiKey": "zai-test-key-not-real", "email": "zai@example.com" })
+        &serde_json::json!({ "kind": "key", "provider": "zai", "apiKey": "zai-test-key-not-real", "email": "zai@example.com" })
     );
     assert_eq!(
         snapshot
@@ -181,4 +191,104 @@ fn a_lock_travels_with_its_profile_and_an_unlocked_one_sends_none() {
         serde_json::json!({ "until": "2026-12-21T18:00:00.000Z", "why": "desktop" })
     );
     assert!(of("profile/glm").get("lock").is_none());
+}
+
+/// A Google profile as `account add` writes it, its key in the scratch machine's file store.
+fn add_google(m: &crate::sync::testkit::Machine, name: &str, key: &str) {
+    use crate::accounts::{clock::Now, google, store};
+    use crate::model::keychain::SystemKeychain;
+    let mut registry = Registry::read(&m.home.registry(), Path::new("/")).0;
+    google::add(
+        &m.home,
+        &m.env,
+        &SystemKeychain,
+        &mut registry,
+        &google::NewGoogle {
+            name: name.to_owned(),
+            project: "my-project-1".to_owned(),
+            limits: json!({ "plan": "metered", "dailyBudgetUsd": 5 }),
+            api_key: key.to_owned(),
+            email: "Me@Example.com".to_owned(),
+        },
+        Now::real(),
+    )
+    .unwrap();
+    assert!(
+        store::load_key(&m.home, name, &m.env, &SystemKeychain)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn a_google_profile_travels_with_its_key_found_by_name_and_with_its_roles_and_identity() {
+    let m = machine();
+    add_google(&m, "research", "AIza-test-key-not-real");
+    let snapshot = Local::new(&m.home, &m.env).snapshot();
+    let secret = &snapshot
+        .iter()
+        .find(|(k, _)| k == "secret/research")
+        .expect("a Google key syncs")
+        .1;
+    assert_eq!(
+        secret,
+        &json!({ "kind": "key", "provider": "google", "apiKey": "AIza-test-key-not-real", "email": "me@example.com" })
+    );
+    let profile = &snapshot
+        .iter()
+        .find(|(k, _)| k == "profile/research")
+        .unwrap()
+        .1;
+    assert_eq!(profile["provider"], "google");
+    assert_eq!(profile["identity"], "google:my-project-1");
+    assert_eq!(profile["roles"], json!(["researcher"]));
+    assert_eq!(profile["limits"]["plan"], "metered");
+}
+
+#[test]
+fn an_anthropic_credential_never_appears_in_anything_that_syncs() {
+    let m = machine_from("n1");
+    // The Claude profile's login, as Claude Code keeps it.
+    let work = Registry::read(&m.home.registry(), Path::new("/")).0;
+    let dir = std::path::PathBuf::from(work.get("work").unwrap().dir().unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(".credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat-SECRET-ACCESS","refreshToken":"sk-ant-ort-SECRET-REFRESH"}}"#,
+    )
+    .unwrap();
+    // Even a key-shaped file in its directory stays home: the provider's scheme decides.
+    std::fs::write(
+        dir.parent().unwrap().join("zai-credentials.json"),
+        r#"{"apiKey":"SECRET-STRAY-KEY"}"#,
+    )
+    .unwrap();
+    add_google(&m, "research", "AIza-test-key-not-real");
+    let snapshot = Local::new(&m.home, &m.env).snapshot();
+    let wire = serde_json::to_string(&snapshot).unwrap();
+    assert!(
+        !["SECRET-ACCESS", "SECRET-REFRESH", "SECRET-STRAY-KEY"]
+            .iter()
+            .any(|s| wire.contains(s)),
+        "{wire}"
+    );
+    assert!(
+        snapshot.iter().all(|(k, _)| k != "secret/work"),
+        "no secret value for an OAuth lineage"
+    );
+    assert!(
+        wire.contains("AIza-test-key-not-real"),
+        "the Google key does travel"
+    );
+}
+
+#[test]
+fn only_an_enabled_key_scheme_that_syncs_syncs() {
+    use crate::providers::ProviderId::{Anthropic, Google, Local as Srv, OpenAi, Xai, Zai};
+    assert!(syncs_key(Zai) && syncs_key(Google));
+    assert!(!syncs_key(Anthropic), "an OAuth lineage never syncs");
+    assert!(!syncs_key(Srv), "a local server has no credential");
+    // OpenAI and xAI follow their schemes' `enabled`: off today.
+    assert!(!syncs_key(OpenAi) && !syncs_key(Xai));
+    assert!(is_key_only(Google) && !is_key_only(Zai));
 }

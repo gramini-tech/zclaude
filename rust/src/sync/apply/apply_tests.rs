@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use serde_json::json;
 
 use super::*;
@@ -201,7 +203,7 @@ fn a_zai_key_is_stored_in_the_profiles_credentials_file_with_nodes_fields() {
     let value = json!({ "kind": "zai", "apiKey": "synced-key-not-real", "email": "z@example.com" });
     assert_eq!(
         local.apply("secret/glm", &value).unwrap(),
-        "glm's Z.ai key stored"
+        "glm's zai key stored"
     );
     let stored = json_at(&creds);
     assert_eq!(

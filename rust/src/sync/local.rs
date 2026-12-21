@@ -2,8 +2,8 @@
 //! state is a set of keys with JSON values:
 //!
 //! - `profile/<name>`: a profile as the registry keeps it, minus this machine's paths
-//! - `secret/<name>`: its credential, for a Z.ai profile (a Claude login never syncs:
-//!   `sync login` mints one per machine)
+//! - `secret/<name>`: its API key, `{kind: "key", provider, apiKey, email?}`, for a profile whose
+//!   provider syncs keys (a Claude login never syncs: `sync login` mints one per machine)
 //! - `router`: the route table as written
 //! - `active`: the account new sessions start on
 //! - `pin/<folder>`: a folder's own account, the folder written from the home directory
@@ -20,7 +20,7 @@ use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
 use crate::model::store::{self, Read};
 use crate::providers::driver;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::model::collate::locale_compare;
 use crate::model::keychain::SystemKeychain;
@@ -116,61 +116,71 @@ impl<'a> Local<'a> {
         out
     }
 
-    /// A profile's synced credential where its driver says the secret syncs: the key and the
-    /// account's email.
+    /// A profile's synced credential, where its provider's secret syncs (see [`syncs_key`]):
+    /// `{kind: "key", provider, apiKey, email?}`. The key is found by the profile's name through
+    /// the store, never through a config directory a key-only profile does not have.
     fn secret_of(&self, profile: &Profile) -> Option<Value> {
-        if !driver(profile.provider).auth().first()?.syncs {
+        if !syncs_key(profile.provider) {
             return None;
         }
-        let key = self.zai_key(&profile.name)?;
-        let email = self.zai_email(&profile.name).unwrap_or_default();
-        Some(json!({ "kind": "zai", "apiKey": key, "email": email }))
-    }
-
-    /// The profile's directory root (the parent of its config directory).
-    pub(crate) fn profile_root(profile: &Profile) -> Option<PathBuf> {
-        Path::new(profile.dir()?).parent().map(Path::to_path_buf)
-    }
-
-    fn zai_key(&self, name: &str) -> Option<String> {
-        let registry = self.registry();
-        let root = Self::profile_root(registry.get(name)?)?;
-        crate::accounts::store::zai_key_at(&root, self.env, &SystemKeychain)
-            .ok()
-            .flatten()
-            .map(|(key, _)| key)
-    }
-
-    fn zai_email(&self, name: &str) -> Option<String> {
-        let registry = self.registry();
-        let root = Self::profile_root(registry.get(name)?)?;
-        let from = |file: &str| match store::read_json(&root.join(file)) {
-            Read::Json(v) => v.get("email").and_then(Value::as_str).map(str::to_owned),
-            _ => None,
+        let key = match crate::accounts::store::load_key(
+            self.home,
+            &profile.name,
+            self.env,
+            &SystemKeychain,
+        ) {
+            Ok(found) => found?,
+            Err(why) => {
+                tracing::warn!(profile = %profile.name, %why, "the key store is unreadable; its key is not synced");
+                return None;
+            }
         };
-        let mut email = from("zai-credentials.json");
-        if email.is_none() {
-            email = from("zai-profile.json");
+        let mut secret = Map::new();
+        secret.insert("kind".into(), SECRET_KIND_KEY.into());
+        secret.insert("provider".into(), profile.provider.as_str().into());
+        secret.insert("apiKey".into(), key.api_key.into());
+        if !key.email.is_empty() {
+            secret.insert("email".into(), key.email.into());
         }
-        email
+        Some(Value::Object(secret))
     }
 
-    /// Each Z.ai profile's `zai-profile.json`, whose time says its credential changed.
+    /// Each synced-key profile's key details file, whose time says its credential changed.
     #[must_use]
-    pub fn zai_profile_files(&self) -> Vec<PathBuf> {
-        self.registry()
+    pub fn key_profile_files(&self) -> Vec<PathBuf> {
+        let registry = self.registry();
+        registry
             .profiles
             .iter()
-            .filter(|p| {
-                driver(p.provider)
-                    .auth()
-                    .first()
-                    .is_some_and(|scheme| scheme.syncs)
-            })
-            .filter_map(Self::profile_root)
-            .map(|root| root.join("zai-profile.json"))
+            .filter(|p| syncs_key(p.provider))
+            .map(|p| crate::accounts::store::key_home(self.home, &registry, &p.name).1)
             .collect()
     }
+}
+
+/// The `kind` of a synced secret that holds a provider's API key.
+pub(crate) const SECRET_KIND_KEY: &str = "key";
+
+/// The one rule for what syncs: a provider's secret travels when its enabled auth scheme says
+/// `syncs` and is a key (a pasted API key or one an OAuth sign-in minted). An OAuth lineage
+/// never does: each machine signs in for its own.
+#[must_use]
+pub(crate) fn syncs_key(provider: crate::providers::ProviderId) -> bool {
+    use crate::providers::AuthKind;
+    driver(provider)
+        .auth()
+        .iter()
+        .find(|scheme| scheme.enabled)
+        .is_some_and(|scheme| {
+            scheme.syncs && matches!(scheme.kind, AuthKind::ApiKey | AuthKind::MintedKey)
+        })
+}
+
+/// Whether the provider's accounts hold nothing but a key (Google): no config directory, so
+/// the profile record is written to the registry directly and the key stored by name.
+#[must_use]
+pub(crate) fn is_key_only(provider: crate::providers::ProviderId) -> bool {
+    syncs_key(provider) && driver(provider).launch_env(&Value::Null).is_none()
 }
 
 /// The record as it syncs: the provider and the facts another machine needs, never this
@@ -180,11 +190,17 @@ pub(crate) fn portable(profile: &Profile) -> Value {
     let record = profile.to_value();
     let mut out = Map::new();
     for field in [
-        "provider", "label", "server", "endpoint", "limits", "headers", "lock",
+        "provider", "label", "server", "endpoint", "limits", "identity", "headers", "lock",
     ] {
         if let Some(value) = record.get(field) {
             out.insert(field.into(), value.clone());
         }
+    }
+    // A key-only profile has no login to say what it is for; its roles are part of what it is.
+    if is_key_only(profile.provider)
+        && let Some(roles) = record.get("roles")
+    {
+        out.insert("roles".into(), roles.clone());
     }
     if let Some(login) = record.get("login").and_then(Value::as_object).cloned() {
         let mut login = login;

@@ -92,8 +92,8 @@ fn now_runs_a_round_and_a_failing_one_keeps_its_reason_in_the_record() {
     assert!(outcome.applied.is_empty(), "{outcome:?}");
     assert_eq!(
         outcome.pushed,
-        ["profile/glm", "profile/ml", "profile/work"],
-        "the vault's version 1 profiles, once, in the registry's version 2"
+        ["profile/glm", "profile/ml", "profile/work", "secret/glm"],
+        "the vault's version 1 profiles and zai-kind secret, once, in this zclaude's shapes"
     );
     let again = now_with(&m.home, &m.env, Some(&drive)).unwrap();
     assert!(

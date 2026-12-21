@@ -363,7 +363,7 @@ impl Machine {
     }
 
     /// Node's `loadCredential` for Z.ai: the secure store's `zclaude` item for the profile's
-    /// directory, else its file (`accounts::store::zai_key_at`).
+    /// directory, else its file (`accounts::store::key_at`).
     pub fn zai_key(&self, profile: Option<&str>) -> Result<String, String> {
         let record = self
             .zai_profile(profile)
@@ -372,7 +372,7 @@ impl Machine {
         let root = Path::new(dir)
             .parent()
             .ok_or("a Z.ai profile without a directory")?;
-        crate::accounts::store::zai_key_at(root, &self.env, &SystemKeychain)?
+        crate::accounts::store::key_at(root, &self.env, &SystemKeychain)?
             .map(|(key, _)| key)
             .ok_or_else(|| format!("{} has no Z.ai key", record.name))
     }

@@ -1,10 +1,15 @@
-//! Z.ai keys, one per Z.ai profile, and zclaude's small state files (`state.json`,
-//! `renew.json`), written as Node's store.js and renew/state.js do.
+//! A key profile's API key (Z.ai's, Google's; one per profile), and zclaude's small state files
+//! (`state.json`, `renew.json`), written as Node's store.js and renew/state.js do.
 //!
-//! The key is an item of the machine's secure store (service `zclaude`, account
-//! `zai:<profile directory>`; the macOS Keychain, Linux's Secret Service, the Windows Credential
-//! Manager: `model::keychain`); where there is none, a 0600 JSON file in the profile's own
-//! directory. A read looks in the store, then in the file a run without a store wrote.
+//! The key is an item of the machine's secure store (service `zclaude`; the macOS Keychain,
+//! Linux's Secret Service, the Windows Credential Manager: `model::keychain`); where there is
+//! none, a 0600 JSON file in the profile's own directory. A read looks in the store, then in the
+//! file a run without a store wrote.
+//!
+//! Historical names, kept because renaming them would orphan live items: the Keychain account is
+//! `zai:<profile directory>` for a key of any provider (Z.ai was the first key provider), and the
+//! files are `zai-credentials.json` and `zai-profile.json`. [`key_account`] and [`key_home`] are
+//! the only places that spell them; nothing else says "zai" about a key.
 
 use std::fs;
 use std::io;
@@ -20,9 +25,9 @@ use crate::accounts::clock::Now;
 use crate::accounts::fsx::mkdir_private;
 use crate::model::keychain::{self, Keychain};
 
-/// A profile's stored Z.ai key. `source` is `keychain` or `file`.
+/// A profile's stored key. `source` is `keychain` or `file`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ZaiKey {
+pub struct StoredKey {
     pub api_key: String,
     pub source: String,
     pub email: String,
@@ -41,10 +46,10 @@ pub struct GivenKey {
     pub source: String,
 }
 
-/// Where a profile's Z.ai key lives: the profile's own directory (fixed when the profile is
-/// created, so a rename moves nothing), its item in the secure store under that directory's
-/// name, `zai-credentials.json` there while there is no store, and `zai-profile.json` beside
-/// either. Answers the directory and the profile file.
+/// Where a profile's key lives: the profile's own directory (fixed when the profile is created,
+/// so a rename moves nothing; a profile with no login of its own has `profiles/<name>`), its item
+/// in the secure store under that directory's name, `zai-credentials.json` there while there is
+/// no store, and `zai-profile.json` beside either. Answers the directory and the profile file.
 #[must_use]
 pub fn key_home(home: &Home, registry: &Registry, name: &str) -> (PathBuf, PathBuf) {
     let root = match registry.get(name).and_then(Profile::dir) {
@@ -55,9 +60,10 @@ pub fn key_home(home: &Home, registry: &Registry, name: &str) -> (PathBuf, PathB
     (root.clone(), root.join("zai-profile.json"))
 }
 
-/// The account a profile directory's item is kept under.
+/// The account a profile directory's item is kept under: `zai:<directory name>` for every
+/// provider (see the module's note on the historical name).
 #[must_use]
-pub fn zai_account(root: &Path) -> String {
+pub fn key_account(root: &Path) -> String {
     let dirname = root
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -70,17 +76,17 @@ pub fn credentials_file(root: &Path) -> PathBuf {
     root.join("zai-credentials.json")
 }
 
-/// A profile's Z.ai API key and where it was found (`keychain`, the secure store, or `file`):
-/// the store first, where `None` means none and an error means the store refused (that is never
-/// taken for "not signed in"), then the file a run without a store wrote. The one reader of a
-/// Z.ai key: `account list`, sync and the router all come here.
-pub fn zai_key_at(
+/// The API key kept in a profile directory and where it was found (`keychain`, the secure
+/// store, or `file`): the store first, where `None` means none and an error means the store
+/// refused (that is never taken for "not signed in"), then the file a run without a store wrote.
+/// The one reader of a key: `account list`, sync and the router all come here.
+pub fn key_at(
     root: &Path,
     env: &Env,
     kc: &impl Keychain,
 ) -> Result<Option<(String, &'static str)>, String> {
     if keychain::available(env) {
-        let account = zai_account(root);
+        let account = key_account(root);
         let found = keychain::OwnItem::new("zclaude")
             .and_then(|item| keychain::read(kc, &item, &account))
             .map_err(|e| e.to_string())?;
@@ -111,7 +117,7 @@ pub fn load_key(
     name: &str,
     env: &Env,
     kc: &impl Keychain,
-) -> Result<Option<ZaiKey>, String> {
+) -> Result<Option<StoredKey>, String> {
     let registry = crate::accounts::support::registry(home);
     let (root, profile_file) = key_home(home, &registry, name);
     let profile = json(store::read_json(&profile_file)).unwrap_or(Value::Null);
@@ -123,7 +129,7 @@ pub fn load_key(
             .to_owned()
     };
     let (email, user_id, key_name) = (field("email"), field("userId"), field("keyName"));
-    let Some((api_key, source)) = zai_key_at(&root, env, kc)? else {
+    let Some((api_key, source)) = key_at(&root, env, kc)? else {
         return Ok(None);
     };
     let file = source == "file";
@@ -143,7 +149,7 @@ pub fn load_key(
             fallback.to_owned()
         }
     };
-    Ok(Some(ZaiKey {
+    Ok(Some(StoredKey {
         api_key,
         source: source.to_owned(),
         email: detail("email", &email),
@@ -154,7 +160,7 @@ pub fn load_key(
 
 /// Put a key in the secure store when there is one, making it the key's one home (the file a
 /// run without a store wrote goes); else in the profile's file.
-pub(crate) fn put_key(
+fn put_key(
     root: &Path,
     api_key: &str,
     env: &Env,
@@ -163,7 +169,7 @@ pub(crate) fn put_key(
 ) -> Result<&'static str, SaveError> {
     let file = credentials_file(root);
     if keychain::available(env) {
-        let account = zai_account(root);
+        let account = key_account(root);
         keychain::OwnItem::new("zclaude")
             .and_then(|item| keychain::write(kc, &item, &account, api_key))
             .map_err(|e| e.to_string())?;
@@ -172,17 +178,6 @@ pub(crate) fn put_key(
     }
     store::write_json_atomic(&file, file_value, 0o600)?;
     Ok("file")
-}
-
-/// Take a profile's key out of the secure store (when there is one) and its file.
-pub fn remove_zai_key(root: &Path, env: &Env, kc: &impl Keychain) -> Result<(), String> {
-    if keychain::available(env) {
-        keychain::OwnItem::new("zclaude")
-            .and_then(|item| keychain::remove(kc, &item, &zai_account(root)))
-            .map_err(|e| e.to_string())?;
-    }
-    let _ = fs::remove_file(credentials_file(root));
-    Ok(())
 }
 
 /// Persist a key. Answers `keychain` or `file`.
@@ -254,7 +249,7 @@ pub fn delete_key(
     let mut removed = Vec::new();
     if keychain::available(env)
         && keychain::OwnItem::new("zclaude")
-            .and_then(|item| keychain::remove(kc, &item, &zai_account(&root)))
+            .and_then(|item| keychain::remove(kc, &item, &key_account(&root)))
             .map_err(|e| e.to_string())
             .unwrap_or(false)
     {

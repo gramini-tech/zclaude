@@ -4,18 +4,18 @@
 //! from one made here; the credential, route table, active account and pins are
 //! written as their own writers write them.
 
-use std::path::Path;
-
 use crate::model::api::Client;
 use crate::model::route_table::RouteTable;
-use crate::model::store;
 use serde_json::{Map, Value, json};
 
+use crate::accounts::clock::Now;
+use crate::accounts::store::GivenKey;
 use crate::model::active::{Accounts, real_folder};
 use crate::model::keychain::SystemKeychain;
 use crate::model::time::{iso, now_ms};
+use crate::providers::ProviderId;
 use crate::sync::error::{Result, SyncError};
-use crate::sync::local::{DEFAULT_ACCOUNT, Local};
+use crate::sync::local::{DEFAULT_ACCOUNT, Local, SECRET_KIND_KEY, is_key_only, syncs_key};
 
 impl Local<'_> {
     fn daemon(&mut self) -> Result<&Client> {
@@ -64,7 +64,19 @@ impl Local<'_> {
             if !exists {
                 return Ok(format!("{name} already gone"));
             }
+            let registry = self.registry();
             self.daemon()?.delete(&path)?;
+            // The daemon takes a profile's key with it; a key left over (a tombstone for the
+            // secret finds no profile to hang on) would be an orphan nothing reads.
+            if let Some(profile) = registry.get(name).filter(|p| syncs_key(p.provider)) {
+                crate::accounts::store::delete_key(
+                    self.home,
+                    &registry,
+                    &profile.name,
+                    self.env,
+                    &SystemKeychain,
+                );
+            }
             return Ok(format!("{name} removed"));
         }
         // A value an earlier zclaude wrote to the vault is in the registry's version 1 shape;
@@ -72,6 +84,10 @@ impl Local<'_> {
         let value =
             &crate::model::registry::v1::convert_synced(value).unwrap_or_else(|| value.clone());
         let fields = value.as_object().cloned().unwrap_or_default();
+        if !exists && is_key_only(provider_of(&fields)) {
+            self.create_key_profile(name, &fields)?;
+            return Ok(format!("{name} added"));
+        }
         if !exists {
             // Made as `account add` makes it: the provider and what it needs to exist, then
             // the rest patched on as the daemon's own clients do.
@@ -159,63 +175,70 @@ impl Local<'_> {
                 "{name}: its profile is not here yet; the key waits for it"
             ));
         };
-        let root = Local::profile_root(profile)
-            .ok_or_else(|| SyncError::local(format!("{name} has no directory for a key")))?;
-        // Whether there is a synced credential follows the driver: a scheme whose secret syncs
-        // keeps its key in zclaude's store under the profile's directory.
-        let syncs = crate::providers::driver(profile.provider)
-            .auth()
-            .first()
-            .is_some_and(|scheme| scheme.syncs);
+        let syncs = syncs_key(profile.provider);
         if value.is_null() {
             if syncs {
-                self.delete_zai(&root)?;
+                crate::accounts::store::delete_key(
+                    self.home,
+                    &registry,
+                    name,
+                    self.env,
+                    &SystemKeychain,
+                );
             }
             return Ok(format!("{name}'s synced credential removed"));
         }
-        if value.get("kind").and_then(Value::as_str) == Some("zai") {
-            let key = value
-                .get("apiKey")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let email = value
-                .get("email")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            self.save_zai(&root, key, email)?;
-            return Ok(format!("{name}'s Z.ai key stored"));
+        let Some(secret) = SyncedKey::read(value) else {
+            return Ok(format!(
+                "{name}: a credential kind this zclaude does not know"
+            ));
+        };
+        if !syncs || secret.provider != profile.provider.as_str() {
+            return Ok(format!(
+                "{name}: a {} key does not belong to a {} profile; not stored",
+                secret.provider,
+                profile.provider.as_str()
+            ));
         }
-        Ok(format!(
-            "{name}: a credential kind this zclaude does not know"
-        ))
+        if secret.api_key.is_empty() {
+            return Err(SyncError::local("a synced key is empty"));
+        }
+        crate::accounts::store::save_key(
+            self.home,
+            &registry,
+            name,
+            &GivenKey {
+                api_key: secret.api_key,
+                email: secret.email,
+                user_id: String::new(),
+                key_name: String::new(),
+                source: "sync".to_owned(),
+            },
+            self.env,
+            &SystemKeychain,
+            Now::real(),
+        )
+        .map_err(|e| SyncError::local(format!("could not store the key: {e}")))?;
+        Ok(format!("{name}'s {} key stored", secret.provider))
     }
 
-    /// Node's `saveCredential` with source "sync": the key in the secure store, else in the
-    /// profile's credentials file (`accounts::store::put_key`); the metadata beside it.
-    fn save_zai(&self, root: &Path, key: &str, email: &str) -> Result<()> {
-        if key.is_empty() {
-            return Err(SyncError::local("a synced Z.ai key is empty"));
-        }
-        let now = iso(now_ms());
-        let credentials = json!({
-            "version": 1, "apiKey": key, "email": email, "userId": "", "keyName": "", "createdAt": now,
-        });
-        let location =
-            crate::accounts::store::put_key(root, key, self.env, &SystemKeychain, &credentials)
-                .map_err(|e| SyncError::local(format!("could not store the key: {e}")))?;
-        let meta = json!({
-            "version": 1, "email": email, "userId": "", "keyName": "", "source": "sync",
-            "location": location, "createdAt": now,
-        });
-        store::write_json_atomic(&root.join("zai-profile.json"), &meta, 0o600)
-            .map_err(|e| SyncError::local(format!("could not store the key's details: {e}")))
-    }
-
-    fn delete_zai(&self, root: &Path) -> Result<()> {
-        crate::accounts::store::remove_zai_key(root, self.env, &SystemKeychain)
-            .map_err(SyncError::local)?;
-        let _ = std::fs::remove_file(root.join("zai-profile.json"));
-        Ok(())
+    /// A profile that holds only a key has no login for the daemon's `POST profiles` to make
+    /// and no key yet to make it with (the key arrives as its own value, after the record), so
+    /// the record is written to the registry as `account add` writes it, from the synced fields.
+    fn create_key_profile(&self, name: &str, fields: &Map<String, Value>) -> Result<()> {
+        let mut registry = self.registry();
+        let mut entry = fields.clone();
+        entry.insert("name".into(), name.into());
+        registry
+            .put(
+                &Value::Object(entry),
+                &iso(now_ms()),
+                &std::env::current_dir().unwrap_or_default(),
+                None,
+            )
+            .map_err(|e| SyncError::local(format!("could not add {name}: {e}")))?;
+        crate::accounts::create::save_registry(self.home, &registry)
+            .map_err(|e| SyncError::local(format!("could not write the registry: {e}")))
     }
 
     /// Node's `writeRouterConfig`: `_readme` first (the default when the value has none), then the
@@ -281,6 +304,49 @@ impl Local<'_> {
         Ok(match account {
             Some(a) => format!("{folder} pinned to {a}"),
             None => format!("{folder} unpinned"),
+        })
+    }
+}
+
+/// The provider a synced profile record names (Anthropic when it names none, as the record's
+/// readers take it).
+fn provider_of(fields: &Map<String, Value>) -> ProviderId {
+    fields
+        .get("provider")
+        .and_then(Value::as_str)
+        .and_then(ProviderId::parse)
+        .unwrap_or(ProviderId::Anthropic)
+}
+
+/// A synced `secret/<name>` value as this zclaude reads it.
+struct SyncedKey {
+    provider: String,
+    api_key: String,
+    email: String,
+}
+
+impl SyncedKey {
+    /// `{kind: "key", provider, apiKey, email?}`; also the shape an earlier zclaude wrote,
+    /// `{kind: "zai", apiKey, email}`, which is a key of provider zai. That one-time reader is
+    /// deleted the release after the laptop and the mini have both run it (then every
+    /// vault value is the new shape: a round re-pushes what its machine holds).
+    fn read(value: &Value) -> Option<Self> {
+        let text = |field: &str| {
+            value
+                .get(field)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let provider = match value.get("kind").and_then(Value::as_str)? {
+            SECRET_KIND_KEY => text("provider"),
+            "zai" => "zai".to_owned(),
+            _ => return None,
+        };
+        Some(Self {
+            provider,
+            api_key: text("apiKey"),
+            email: text("email"),
         })
     }
 }

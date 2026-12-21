@@ -64,6 +64,10 @@ pub fn profile_identity(value: &Value, secret: Option<&Value>) -> Option<String>
             .and_then(Value::as_str)
             .unwrap_or_default()
     };
+    // A profile that states which account its key belongs to (Google's project) is told by that.
+    if !text("identity").is_empty() {
+        return Some(text("identity").to_owned());
+    }
     match text("provider") {
         "local" => {
             let server = profile.get("server")?;

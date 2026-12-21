@@ -14,7 +14,7 @@ use crate::model::registry::Profile;
 use crate::providers::{AuthKind, driver};
 
 use crate::accounts::identity::{Identity, describe_identity, read_identity_block};
-use crate::accounts::store::ZaiKey;
+use crate::accounts::store::StoredKey;
 use crate::model::keychain;
 
 /// Where a login lives. `Unknown` is the only answer that means a rollback cannot be promised.
@@ -113,7 +113,7 @@ pub struct Probe {
     pub credential: Where,
     pub service: Option<String>,
     pub secret: Option<String>,
-    pub key: Option<ZaiKey>,
+    pub key: Option<StoredKey>,
 }
 
 impl Probe {

@@ -455,7 +455,7 @@ pub fn local_fingerprint(home: &Home, env: &Env) -> String {
         home.root().join("accounts.json"),
         home.route_table(),
     ];
-    paths.extend(Local::new(home, env).zai_profile_files());
+    paths.extend(Local::new(home, env).key_profile_files());
     // Then a digest of the synced configuration and memory's modification times: a change the
     // watcher missed still starts a round at the next tick.
     format!(

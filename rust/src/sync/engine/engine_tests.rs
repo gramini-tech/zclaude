@@ -1,5 +1,7 @@
 use serde_json::json;
 
+use crate::model::registry::Registry;
+
 use super::*;
 use crate::sync::collate::hash_of;
 use crate::sync::drive::memory::MemoryDrive;
@@ -173,6 +175,15 @@ fn a_zai_profile_is_told_by_its_email_which_travels_in_its_secret() {
     assert_eq!(profile_identity(&json!({ "provider": "zai" }), None), None);
     assert_eq!(
         profile_identity(
+            &json!({ "provider": "google", "identity": "google:my-project-1" }),
+            None
+        )
+        .as_deref(),
+        Some("google:my-project-1"),
+        "a Google profile is its project"
+    );
+    assert_eq!(
+        profile_identity(
             &json!({ "provider": "anthropic", "login": { "account": null } }),
             None
         ),
@@ -267,7 +278,8 @@ fn applied_of(home: &Home) -> Value {
 }
 
 /// The agreements with Node's vault: every key at Node's stamp; the hash Node recorded for
-/// everything but a profile, which this zclaude pushed in the registry's version 2.
+/// everything but a profile (pushed in the registry's version 2) and a secret (pushed as
+/// `{kind: "key", provider, ...}`).
 fn agreed_as_node(home: &Home) {
     let node = golden_json("n2/sync/state.json");
     let mine = applied_of(home);
@@ -281,10 +293,10 @@ fn agreed_as_node(home: &Home) {
         "the same keys"
     );
     for (key, agreed) in node["applied"].as_object().unwrap() {
-        if key.starts_with("profile/") {
+        if key.starts_with("profile/") || key.starts_with("secret/") {
             assert_ne!(
                 mine[key]["hash"], agreed["hash"],
-                "{key}: pushed in version 2"
+                "{key}: pushed in this zclaude's shape"
             );
         } else {
             assert_eq!(
@@ -309,8 +321,8 @@ fn a_round_on_what_node_left_applies_nothing_and_once_pushes_the_profiles_as_the
     );
     assert_eq!(
         outcome.pushed,
-        ["profile/glm", "profile/ml", "profile/work"],
-        "the vault holds version 1 records; the registry's version 2 is pushed once"
+        ["profile/glm", "profile/ml", "profile/work", "secret/glm"],
+        "the vault holds version 1 records and a zai-kind secret; this zclaude's shapes are pushed once"
     );
     agreed_as_node(&m.home);
     let state = crate::sync::state::read(&m.home, "x").unwrap();
@@ -357,7 +369,7 @@ fn a_new_machine_takes_everything_node_pushed_and_ends_in_the_state_node_ended_i
         "glm added",
         "ml added",
         "work added",
-        "glm's Z.ai key stored",
+        "glm's zai key stored",
         "router table updated",
         "new sessions start on work",
         "~/proj pinned to glm",
@@ -406,7 +418,7 @@ fn a_new_machine_takes_everything_node_pushed_and_ends_in_the_state_node_ended_i
     assert!(again.applied.is_empty(), "{again:?}");
     assert_eq!(
         again.pushed,
-        ["profile/glm", "profile/ml", "profile/work"],
+        ["profile/glm", "profile/ml", "profile/work", "secret/glm"],
         "{again:?}"
     );
     let quiet = sync_round(&drive, &round_for(&m, &now, Some(vault_key())), &mut local).unwrap();
@@ -684,4 +696,143 @@ fn a_round_that_cannot_apply_stops_before_pushing_anything() {
     let machine_b = crate::sync::state::read(&b.home, "x").unwrap().machine;
     assert!(drive.text(&format!("journal-{machine_b}.json")).is_none());
     assert!(meta()["fixedNow"].is_number());
+}
+
+/// A Google profile and its key on `m`, as `account add` makes them.
+fn add_google(m: &Machine, name: &str, key: &str) {
+    use crate::accounts::{clock::Now, google};
+    let mut registry = Registry::read(&m.home.registry(), std::path::Path::new("/")).0;
+    google::add(
+        &m.home,
+        &m.env,
+        &crate::model::keychain::SystemKeychain,
+        &mut registry,
+        &google::NewGoogle {
+            name: name.to_owned(),
+            project: "my-project-1".to_owned(),
+            limits: json!({ "plan": "metered", "dailyBudgetUsd": 5 }),
+            api_key: key.to_owned(),
+            email: "me@example.com".to_owned(),
+        },
+        Now::real(),
+    )
+    .unwrap();
+}
+
+fn key_of(m: &Machine, name: &str) -> Option<String> {
+    crate::accounts::store::load_key(
+        &m.home,
+        name,
+        &m.env,
+        &crate::model::keychain::SystemKeychain,
+    )
+    .unwrap()
+    .map(|k| k.api_key)
+}
+
+#[test]
+fn a_google_profile_syncs_with_its_key_and_its_removal_takes_the_key_away() {
+    let drive = drive_with_keyring();
+    let (a, b) = (machine(), machine());
+    add_google(&a, "research", "AIza-test-key-not-real");
+    let first = run(&a, &drive, NOW);
+    assert_eq!(first.pushed, ["profile/research", "secret/research"]);
+    let joined = run(&b, &drive, NOW + 1000);
+    assert!(
+        joined
+            .applied
+            .iter()
+            .any(|l| l.starts_with("research added"))
+            && joined
+                .applied
+                .iter()
+                .any(|l| l.starts_with("research's google key stored")),
+        "{joined:?}"
+    );
+    // The record is a version 2 google profile as the owner's other machine holds it.
+    let registry = Registry::read(&b.home.registry(), std::path::Path::new("/")).0;
+    let record = registry.get("research").unwrap().to_value();
+    assert_eq!(record["provider"], "google");
+    assert_eq!(record["identity"], "google:my-project-1");
+    assert_eq!(record["limits"]["plan"], "metered");
+    assert_eq!(record["roles"], json!(["researcher"]));
+    assert!(
+        record.get("login").is_none(),
+        "a key has no config directory"
+    );
+    assert_eq!(
+        key_of(&b, "research").as_deref(),
+        Some("AIza-test-key-not-real")
+    );
+    assert_eq!(
+        run(&a, &drive, NOW + 2000).pushed.len() + run(&b, &drive, NOW + 3000).pushed.len(),
+        0,
+        "settled"
+    );
+    // A removes the key's profile; B follows and its key goes.
+    let mut gone = Registry::read(&a.home.registry(), std::path::Path::new("/")).0;
+    gone.remove("research");
+    crate::accounts::create::save_registry(&a.home, &gone).unwrap();
+    crate::accounts::store::delete_key(
+        &a.home,
+        &gone,
+        "research",
+        &a.env,
+        &crate::model::keychain::SystemKeychain,
+    );
+    let deleted = run(&a, &drive, NOW + 4000);
+    assert_eq!(deleted.pushed, ["profile/research", "secret/research"]);
+    let followed = run(&b, &drive, NOW + 5000);
+    assert!(
+        followed
+            .applied
+            .iter()
+            .any(|l| l.starts_with("research removed")),
+        "{followed:?}"
+    );
+    assert_eq!(
+        key_of(&b, "research"),
+        None,
+        "the key went with its profile"
+    );
+}
+
+#[test]
+fn an_anthropic_profile_syncs_without_any_credential_in_the_vault() {
+    let drive = drive_with_keyring();
+    let a = machine();
+    write_profile(&a, "work");
+    let dir = a.home.root().join("profiles/work/home");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(".credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat-SECRET-ACCESS","refreshToken":"sk-ant-ort-SECRET-REFRESH"}}"#,
+    )
+    .unwrap();
+    add_google(&a, "research", "AIza-test-key-not-real");
+    let outcome = run(&a, &drive, NOW);
+    assert_eq!(
+        outcome.pushed,
+        ["profile/research", "profile/work", "secret/research"]
+    );
+    // Everything on the vault, serialised and opened.
+    let mut wire = String::new();
+    for name in drive.names() {
+        let text = drive.text(&name).unwrap();
+        wire.push_str(&text);
+        if name.starts_with("journal-") {
+            for (key, entry) in open_journal(&text, &vault_key()).unwrap().entries {
+                wire.push_str(&key);
+                wire.push_str(&entry.value.to_string());
+            }
+        }
+    }
+    assert!(
+        !wire.contains("SECRET-ACCESS") && !wire.contains("SECRET-REFRESH"),
+        "{wire}"
+    );
+    assert!(
+        wire.contains("AIza-test-key-not-real"),
+        "the key is in the opened journal"
+    );
 }
