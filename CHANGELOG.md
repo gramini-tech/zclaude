@@ -8,10 +8,33 @@ setting or a login.
 
 - One daemon serves one HTTP API (`/__zclaude/api`) to the command line, the VS Code item and a web console
   (`zclaude open`), with a server-sent event stream (`api/events`) instead of polling.
-- Accounts are chosen earliest deadline first: the account whose room would lapse unused first goes first, at every
-  turn, re-ranked when something changes (a reset, a quota reading, a login, a penalty, a wake from sleep), never on a
-  timer ([docs/ranking.md](docs/ranking.md)). Each account's five-hour windows per week are learned from its own
-  readings.
+- Accounts are ordered to waste the least weekly room first and stall the least second. When some account's room is
+  due within a day, earliest deadline first; otherwise the least-used five-hour window goes first, so every five-hour
+  clock keeps turning. Each account's windows per week, its weekly cost per minute of work and the share of the week
+  you work are learned from the daemon's own traffic. On 120 simulated weeks it lapses less than earliest deadline
+  alone, most room first (0.6.7), round robin and least loaded, and stalls least in two of three sets
+  ([docs/ranking.md](docs/ranking.md)). The order is recomputed when something changes (a reset, a quota reading, a
+  login, a penalty, a wake from sleep), never on a timer, and a cached conversation moves only when another account's
+  room is urgent.
+- Roles: a profile can be master, researcher, coding or documentation. Subagents are recognised as they start and go
+  to the most urgent profile holding their role; two modes, balance and failover (`zclaude account roles`, the
+  console's Roles page).
+- Locks: `zclaude account lock <name> [--for 2h] [--why ...]` takes an account out of contention while you use it
+  elsewhere; the toolbar, the console and the VS Code item lock and unlock too. An account the router cannot use (a
+  login that is signed out or expired, a quarantine, a sit-out after errors) shows the same way, with its reason.
+- The toolbar: `zclaude <profile>` runs Claude Code under a status row with the account, its plan, the five-hour and
+  weekly use with their resets, the router's mode and the next account, live from the daemon. Ctrl-] or Alt-Z opens a
+  menu (routing, mode, the account new sessions start on, the kill switch, the console, locks). Ctrl-Z suspends the
+  whole session.
+- The command line looks as 0.6.7 did: the splash, the profile menu with live usage and hotkeys, and the wizards, drawn
+  byte for byte like Node's.
+- Auto mode's check of a helper's tool calls (a Z.ai or local model answering for Claude) goes with the session's own
+  Claude Code identity and login, tries the next account when one is rate-limited, and logs why when it cannot judge.
+- The renewal job runs at install and hourly, refreshing each login once as it nears its end; an account whose access
+  token has lapsed leaves the order until it is renewed. Each machine renews only its own logins: `zclaude sync login`
+  signs a machine in with its own token, and sync never copies one.
+- Sync collects blobs no machine names after 30 days and merges `settings.json` below the top level (permission lists
+  as sets), keeping a conflict copy only where both machines changed the same key.
 - Settings and history are shared by every profile unless a profile is made private; Claude Code's settings, rules,
   instructions, skills and auto-memory sync to every machine (transcripts never).
 - Z.ai context windows come from Z.ai's published model table and can be set per model in the console.
@@ -20,6 +43,12 @@ setting or a login.
 - The installer downloads the release binary and checks it against `SHA256SUMS`; Node is no longer needed.
 
 ## VS Code extension 0.17.0
+
+- Lock and unlock an account from the hover, the menu or two commands; a locked account shows a padlock and why.
+- Each profile's roles show in the hover and the menu; set a profile's roles and the routing mode from quick picks.
+- `zclaude.openConsole` opens the web console in an editor tab.
+- The status bar redraws only when what it shows changes. It no longer refreshes on every routed request, which made it
+  flicker about once a second while work was flowing.
 
 - The extension talks to the Rust daemon's HTTP API (`/__zclaude/api`) and follows its change feed
   (`api/events`). It spawns no `zclaude` command to read or change anything: the bar, its hover and
