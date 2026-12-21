@@ -65,7 +65,33 @@ pub fn poll(url: &str, credential: &Credential) -> Result<Reading, PollFailure> 
             Ok(data) => data,
             Err(_) => return Err(failure("error", Some(format!("HTTP {status}")), None)),
         },
-        401 | 403 => return Err(failure("unauthorized", None, None)),
+        // Which refusal it was, in the endpoint's own words (its error body holds no credential):
+        // a login that works for requests yet is refused here is otherwise indistinguishable
+        // from one that is gone (max, 21 Dec).
+        401 | 403 => {
+            let said = response
+                .json::<Value>()
+                .ok()
+                .and_then(|body| {
+                    let error = body.get("error")?;
+                    let kind = error.get("type").and_then(Value::as_str).unwrap_or("error");
+                    let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+                    Some(format!(
+                        "{kind}: {}",
+                        message.chars().take(160).collect::<String>()
+                    ))
+                })
+                .unwrap_or_default();
+            return Err(failure(
+                "unauthorized",
+                Some(
+                    format!("usage endpoint HTTP {status} {said}")
+                        .trim()
+                        .to_owned(),
+                ),
+                None,
+            ));
+        }
         429 => {
             return Err(failure(
                 "throttled",
@@ -236,6 +262,31 @@ mod tests {
         assert_eq!(credits.get("remaining"), Some(&json!(37.5)));
         assert_eq!(credits.get("enabled"), Some(&json!(true)));
         assert_eq!(credits.get("reason"), Some(&Value::Null));
+    }
+
+    /// A refusal says which it was, in the endpoint's own words (max, 21 Dec: a login that works
+    /// for requests was refused here, and nothing told the two causes apart).
+    #[test]
+    fn a_refused_poll_records_the_endpoint_s_own_reason() {
+        use crate::model::testkit::{Answer, http_server};
+        let (base, _) = http_server(|_| {
+            Answer::status(
+                401,
+                r#"{"type":"error","error":{"type":"authentication_error","message":"OAuth token does not meet scope requirement user:profile"}}"#,
+            )
+        });
+        let failed = poll(
+            &format!("{base}/api/oauth/usage"),
+            &Credential::Secret("t".into()),
+        )
+        .unwrap_err();
+        assert_eq!(failed.state, "unauthorized");
+        assert_eq!(
+            failed.detail.as_deref(),
+            Some(
+                "usage endpoint HTTP 401 authentication_error: OAuth token does not meet scope requirement user:profile"
+            )
+        );
     }
 
     #[test]

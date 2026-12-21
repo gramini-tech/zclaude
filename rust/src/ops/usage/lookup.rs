@@ -247,11 +247,11 @@ fn zai_entry(record: &Record, sources: &Sources<'_>, now: f64) -> Entry {
 fn anthropic_entry(login: &Login, sources: &Sources<'_>, now: f64) -> Entry {
     let text = match credentials::read_login(&SystemSecurity, login, sources.env) {
         Ok(Some(text)) => text,
-        Ok(None) => return empty("unauthorized", None),
+        Ok(None) => return empty("unauthorized", Some("no login in the store")),
         Err(error) => return empty("unknown", Some(&error.to_string())),
     };
     let Some(oauth) = credentials::parse_login(&text) else {
-        return empty("unauthorized", None);
+        return empty("unauthorized", Some("the stored login does not parse"));
     };
     // `needs_refresh` fires five minutes early, so a token due a refresh is
     // usually still good for this one request; one that has run out is not.
