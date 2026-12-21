@@ -67,6 +67,15 @@ fn weight_of(
 }
 
 /// Every Anthropic profile, read once (registry, renewal state, each identity and credential).
+/// The person's pace of work as the daemon last saved it (`router/pace.json`).
+#[must_use]
+pub fn demand(home: &Home, now: Now) -> crate::router::rank::Demand {
+    crate::router::rank::Demand {
+        duty: crate::router::pace::Pace::load(&crate::router::pace::file(home))
+            .duty(now.ms.unsigned_abs()),
+    }
+}
+
 pub fn inventory(
     registry: &Registry,
     home: &Home,
@@ -222,6 +231,7 @@ fn account_of(
             quarantined,
             drifted,
             windows_per_week: reads.pace.windows_per_week(&key),
+            burn: reads.pace.burn(&key),
             windows: ranked_windows(reads.usage, &key, entry),
             sessions: count,
         },
@@ -269,9 +279,14 @@ fn ranked_windows(usage: &UsageCache, key: &str, entry: Option<&Value>) -> Vec<A
 /// room it names the account that comes back first, because the refusal belongs
 /// to the provider rather than to a launcher.
 #[must_use]
-pub fn pick(accounts: &[Account], klass: &str, now: Now) -> (Option<String>, String) {
+pub fn pick(
+    accounts: &[Account],
+    klass: &str,
+    demand: crate::router::rank::Demand,
+    now: Now,
+) -> (Option<String>, String) {
     let states: Vec<AccountState> = accounts.iter().map(|a| a.rank.clone()).collect();
-    let ranked = crate::router::rank::rank(&states, klass, crate::model::time::js(now.ms));
+    let ranked = crate::router::rank::rank(&states, klass, demand, crate::model::time::js(now.ms));
     if let Some(best) = ranked.first() {
         let account = states.iter().find(|a| &a.name == best);
         let used = match account {
@@ -282,17 +297,18 @@ pub fn pick(accounts: &[Account], klass: &str, now: Now) -> (Option<String>, Str
             None => "usage unknown".to_owned(),
         };
         let now_js = crate::model::time::js(now.ms);
-        let why = match account.and_then(|a| crate::router::rank::deadline(a, klass, now_js)) {
-            // Ranked first by when its room lapses: say when it must start being spent.
-            Some(at) => format!(
-                "its room runs out first if unused (spend by {}; {used})",
-                crate::model::time::local_clock(
-                    crate::model::time::whole_ms(at),
-                    now.ms.max(0).unsigned_abs()
-                )
-            ),
-            None => format!("the most room left ({used})"),
-        };
+        let why =
+            match account.and_then(|a| crate::router::rank::deadline(a, klass, demand, now_js)) {
+                // Ranked first by when its room lapses: say when it must start being spent.
+                Some(at) => format!(
+                    "its room runs out first if unused (spend by {}; {used})",
+                    crate::model::time::local_clock(
+                        crate::model::time::whole_ms(at),
+                        now.ms.max(0).unsigned_abs()
+                    )
+                ),
+                None => format!("the most room left ({used})"),
+            };
         return (Some(best.clone()), why);
     }
     if let Some(back) = soonest_back(&states, klass, now) {

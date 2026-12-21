@@ -41,6 +41,8 @@ pub struct AccountState {
     pub locked: Option<Hold>,
     /// Five-hour windows per weekly budget, learned from its readings (`None`: the prior).
     pub windows_per_week: Option<f64>,
+    /// Weekly points a minute of work costs on it, learned (`None`: not yet known).
+    pub burn: Option<f64>,
     /// fiveHour, weekly, then the scoped ones (a model's own window) by name.
     pub windows: Vec<AccountWindow>,
     pub sessions: u64,
@@ -169,6 +171,28 @@ fn windows_of(usage: &UsageCache, key: Option<&str>, entry: Option<&Value>) -> V
         }
     }
     windows
+}
+
+/// Every eligible account's deadline per class, as the snapshot reports them.
+fn deadlines_of(
+    states: &[AccountState],
+    classes: &[&str],
+    demand: crate::router::rank::Demand,
+    now: f64,
+) -> HashMap<String, HashMap<String, u64>> {
+    classes
+        .iter()
+        .map(|c| {
+            let of_class = states
+                .iter()
+                .filter_map(|a| {
+                    crate::router::rank::deadline(a, c, demand, now)
+                        .map(|at| (a.name.clone(), crate::model::time::whole_ms(at)))
+                })
+                .collect();
+            ((*c).to_owned(), of_class)
+        })
+        .collect()
 }
 
 /// The plan a weight stands for, for the page (`weight_of`'s inverse).
@@ -490,6 +514,13 @@ impl Machine {
             let entry = key.as_ref().and_then(|k| usage.accounts.get(k));
             let windows = windows_of(&usage, key.as_deref(), entry);
             let state = key.as_ref().and_then(|k| usage.state(k));
+            let learned = key.as_deref().map(|k| {
+                let pace = self
+                    .pace
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (pace.windows_per_week(k), pace.burn(k))
+            });
             let drifted = match (account, signed_in_as(dir)) {
                 (Some(bound), Some((uuid, org))) => {
                     bound.account_uuid != uuid || bound.organization_uuid != org
@@ -522,12 +553,8 @@ impl Machine {
                         .as_deref(),
                 ),
                 drifted,
-                windows_per_week: key.as_deref().and_then(|k| {
-                    self.pace
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .windows_per_week(k)
-                }),
+                windows_per_week: learned.and_then(|(per_week, _)| per_week),
+                burn: learned.and_then(|(_, burn)| burn),
                 windows,
                 sessions: sessions
                     .iter()
@@ -551,6 +578,7 @@ impl Machine {
     pub fn snapshot(&self) -> Snapshot {
         let states = self.accounts();
         let now = crate::model::time::now_js();
+        let demand = self.demand();
         let classes = ["fable", "opus", "sonnet", "haiku"];
         let accounts = states
             .iter()
@@ -565,7 +593,12 @@ impl Machine {
             .collect();
         let ranked: HashMap<String, Vec<String>> = classes
             .iter()
-            .map(|c| ((*c).to_owned(), crate::router::rank::rank(&states, c, now)))
+            .map(|c| {
+                (
+                    (*c).to_owned(),
+                    crate::router::rank::rank(&states, c, demand, now),
+                )
+            })
             .collect();
         let registry = self.registry();
         // A hand lock takes any profile out of every target, pinned or ranked.
@@ -610,19 +643,7 @@ impl Machine {
                 Kind::Login { .. } => None,
             })
             .collect();
-        let deadlines: HashMap<String, HashMap<String, u64>> = classes
-            .iter()
-            .map(|c| {
-                let of_class = states
-                    .iter()
-                    .filter_map(|a| {
-                        crate::router::rank::deadline(a, c, now)
-                            .map(|at| (a.name.clone(), crate::model::time::whole_ms(at)))
-                    })
-                    .collect();
-                ((*c).to_owned(), of_class)
-            })
-            .collect();
+        let deadlines = deadlines_of(&states, &classes, demand, now);
         let standing = standing(&states, &classes, &ranked, &deadlines, now);
         let roles = self.role_view(&registry);
         // A lock on a Z.ai or local profile ends at a moment the alternates change at too.
@@ -630,7 +651,7 @@ impl Machine {
             .iter()
             .filter(|(p, _)| p.provider() != Some(Provider::Anthropic))
             .filter_map(|(_, hold)| hold.until_ms);
-        let next_event = crate::router::rank::next_event_ms(&states, now)
+        let next_event = crate::router::rank::next_event_ms(&states, demand, now)
             .into_iter()
             .chain(lock_ends)
             .min_by(f64::total_cmp);
@@ -645,6 +666,17 @@ impl Machine {
             locked,
             standing,
             deadlines,
+        }
+    }
+
+    /// The person's pace of work as the ranking reads it.
+    fn demand(&self) -> crate::router::rank::Demand {
+        crate::router::rank::Demand {
+            duty: self
+                .pace
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .duty(crate::model::time::now_ms().unsigned_abs()),
         }
     }
 
@@ -807,7 +839,7 @@ impl Logins for Machine {
         self.pace
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .learn(&key, &reading);
+            .learn_worked(&key, now, &reading);
         let five = reading.five_hour.as_ref().map_or(0.0, |w| w.pct);
         let weekly = reading.weekly.as_ref().map_or(0.0, |w| w.pct);
         {

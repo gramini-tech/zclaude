@@ -24,8 +24,22 @@
 //! refusal, a login change), which is why the daemon re-ranks on events and keeps one
 //! timer, at the next reset.
 //!
-//! A window whose reset time has passed counts as reset at once. The simulations in
-//! the tests measure the order against Node's (most room first) on the same demand.
+//! Earliest deadline first spends the room most at risk, but on its own it parks the
+//! five-hour clocks of plans whose weekly room is not yet at risk, and a five-hour window
+//! that is not running is rate the account can never deliver later. So the order has two
+//! states (owner, 21 Dec: "optimize for lesser waste as primarily, lower downtime as
+//! secondary, but still optimize in away that both objectives are met"):
+//! - urgent, when some account's latest start (`latest_start`: its weekly reset less the
+//!   time its room takes to spend, at the slower of its five-hour cap and the person's own
+//!   pace of work) falls within `URGENT_WITHIN_MS`: earliest deadline first, as above;
+//! - otherwise every five-hour clock is kept turning: the account whose five-hour window is
+//!   least used first, plans without a five-hour limit last (they can catch up at any pace).
+//!
+//! Until the daemon has learned the pace of work (`router::pace`: a day of traffic), the
+//! order is always the urgent one. The benchmark in the tests (`bench_*`) measures this
+//! against most room first (Node), round robin, least loaded and a clairvoyant planner.
+//!
+//! A window whose reset time has passed counts as reset at once.
 
 use crate::router::machine::{AccountState, AccountWindow};
 
@@ -40,6 +54,16 @@ const CLASS_WEIGHTS: [(&str, f64); 4] = [
 pub const CEILING: f64 = 95.0;
 const MS_PER_HOUR: f64 = 3_600_000.0;
 const WINDOW_MS: f64 = 5.0 * MS_PER_HOUR;
+/// An account whose latest start is this close makes the order urgent.
+pub const URGENT_WITHIN_MS: f64 = 24.0 * MS_PER_HOUR;
+
+/// The person's pace of work, learned by the daemon (`router::pace`): the share of the last
+/// week's minutes that had work in them. `None` until a day has been watched.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Demand {
+    pub duty: Option<f64>,
+}
+
 /// How many full five-hour windows one weekly budget holds. Anthropic does not
 /// publish it; observed readings (a window's and the week's percentages moving
 /// together) put it near this, and the machine layer can refine it per account.
@@ -110,7 +134,7 @@ fn room(account: &AccountState, pct: f64, klass: &str) -> f64 {
 /// The latest moment the account's perishable room for `klass` can start being spent
 /// (`None`: nothing running, a reserve).
 #[must_use]
-pub fn deadline(account: &AccountState, klass: &str, now_ms: f64) -> Option<f64> {
+pub fn deadline(account: &AccountState, klass: &str, demand: Demand, now_ms: f64) -> Option<f64> {
     let windows: Vec<(&str, f64, Option<f64>)> = account
         .windows
         .iter()
@@ -121,8 +145,16 @@ pub fn deadline(account: &AccountState, klass: &str, now_ms: f64) -> Option<f64>
         })
         .collect();
     let short = windows.iter().find(|(name, ..)| *name == "fiveHour");
-    // A running five-hour window's room lapses at its reset.
-    let lapse = short.and_then(|(_, room, resets)| resets.filter(|_| *room > 0.0));
+    // A running five-hour window's room lapses at its reset, which costs something only when
+    // the account's weekly room is bound by its five-hour windows. A plan whose weekly room
+    // takes longer to spend at the person's pace than its windows need (a Max 20x under one
+    // person's work) loses nothing when a window resets unfilled.
+    let paced = budgets(account, klass, demand, now_ms)
+        .iter()
+        .any(|(_, windows, working)| working.is_some_and(|w| w > *windows));
+    let lapse = short
+        .and_then(|(_, room, resets)| resets.filter(|_| *room > 0.0))
+        .filter(|_| !paced);
     // A running long budget: room as five-hour windows' worth, which a five-hour-limited
     // plan needs that many windows of time to deliver.
     let long = windows
@@ -145,6 +177,106 @@ pub fn deadline(account: &AccountState, klass: &str, now_ms: f64) -> Option<f64>
     [lapse, long].into_iter().flatten().min_by(f64::total_cmp)
 }
 
+/// An account's running long budgets with room: when each resets, and how long spending its
+/// room takes at the slower of its five-hour cap and the person's pace of work (`burn` weekly
+/// points per minute of work, `duty` of the minutes having work), as (reset, windows' time,
+/// working time). The working time is `None` until burn and duty are known.
+fn budgets(
+    account: &AccountState,
+    klass: &str,
+    demand: Demand,
+    now_ms: f64,
+) -> Vec<(f64, f64, Option<f64>)> {
+    let short = account.windows.iter().any(|w| w.name == "fiveHour");
+    let per_week = account.windows_per_week.unwrap_or(WINDOWS_PER_WEEK);
+    let pace = match (account.burn, demand.duty) {
+        (Some(burn), Some(duty)) if burn > 0.0 && duty > 0.0 => Some(burn * duty),
+        _ => None,
+    };
+    account
+        .windows
+        .iter()
+        .filter(|w| w.name != "fiveHour" && binds(w, klass))
+        .filter_map(|w| {
+            let (pct, resets) = live(w, now_ms);
+            let at = resets?;
+            let points = (CEILING - pct).max(0.0);
+            (points > 0.0).then(|| {
+                let windows = if short {
+                    points / 100.0 * per_week * WINDOW_MS
+                } else {
+                    0.0
+                };
+                (
+                    at,
+                    windows,
+                    pace.map(|per_minute| points / per_minute * 60_000.0),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The latest moment an account's running long budgets can start being spent and still be
+/// spent in full, on its own: each budget's reset less the longer of its two times
+/// (`budgets`). `None`: no long budget running with room.
+#[must_use]
+pub fn latest_start(
+    account: &AccountState,
+    klass: &str,
+    demand: Demand,
+    now_ms: f64,
+) -> Option<f64> {
+    budgets(account, klass, demand, now_ms)
+        .into_iter()
+        .map(|(at, windows, working)| at - windows.max(working.unwrap_or(0.0)))
+        .min_by(f64::total_cmp)
+}
+
+/// The latest moment the pool can start spending its long budgets earliest reset first and
+/// still spend them all: the person works on one account at a time, so the working times of
+/// every budget that resets by a moment add up before it (the demand test of earliest deadline
+/// first scheduling), while each budget's five-hour windows bound it alone.
+#[must_use]
+pub fn pool_latest_start(
+    accounts: &[AccountState],
+    klass: &str,
+    demand: Demand,
+    now_ms: f64,
+) -> Option<f64> {
+    let mut all: Vec<(f64, f64, Option<f64>)> = accounts
+        .iter()
+        .filter(|a| eligible(a, klass, now_ms))
+        .flat_map(|a| budgets(a, klass, demand, now_ms))
+        .collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut working = 0.0;
+    all.into_iter()
+        .map(|(at, windows, own)| {
+            working += own.unwrap_or(0.0);
+            at - windows.max(working)
+        })
+        .min_by(f64::total_cmp)
+}
+
+/// Whether some room of the accounts that may take this class is due within
+/// `URGENT_WITHIN_MS` (always, until the pace of work is known).
+#[must_use]
+pub fn urgent(accounts: &[AccountState], klass: &str, demand: Demand, now_ms: f64) -> bool {
+    demand.duty.is_none()
+        || pool_latest_start(accounts, klass, demand, now_ms)
+            .is_some_and(|at| at - now_ms < URGENT_WITHIN_MS)
+}
+
+/// How much of the account's five-hour window is used now; `None` for a plan without one.
+fn five_hour_used(account: &AccountState, now_ms: f64) -> Option<f64> {
+    account
+        .windows
+        .iter()
+        .find(|w| w.name == "fiveHour")
+        .map(|w| live(w, now_ms).0)
+}
+
 /// Room left in the class's tightest window: the tie-break among accounts with nothing running.
 fn capacity(account: &AccountState, klass: &str, now_ms: f64) -> f64 {
     room(account, binding(account, klass, now_ms), klass)
@@ -159,21 +291,42 @@ pub fn tiebreak(account: &AccountState) -> u32 {
     })
 }
 
-/// The accounts that may take work of this class, earliest deadline first; those
-/// with nothing running after, most room first; then fewer live sessions, then the tie-break.
+/// The accounts that may take work of this class. Urgent (`urgent`): earliest deadline
+/// first, those with nothing running after, most room first. Otherwise: least-used five-hour
+/// window first, plans without one last, then by deadline and room. Ties: fewer live
+/// sessions, then the stable tie-break.
 #[must_use]
-pub fn rank(accounts: &[AccountState], klass: &str, now_ms: f64) -> Vec<String> {
-    let mut scored: Vec<(&AccountState, f64, f64)> = accounts
+pub fn rank(accounts: &[AccountState], klass: &str, demand: Demand, now_ms: f64) -> Vec<String> {
+    let turning = !urgent(accounts, klass, demand, now_ms);
+    order(accounts, klass, demand, now_ms, turning)
+}
+
+/// The order itself: `turning` keeps the five-hour clocks turning, else earliest deadline first.
+fn order(
+    accounts: &[AccountState],
+    klass: &str,
+    demand: Demand,
+    now_ms: f64,
+    turning: bool,
+) -> Vec<String> {
+    let mut scored: Vec<(&AccountState, f64, f64, f64)> = accounts
         .iter()
         .filter(|a| eligible(a, klass, now_ms))
         .map(|a| {
-            let due = deadline(a, klass, now_ms).unwrap_or(f64::INFINITY);
-            (a, due, capacity(a, klass, now_ms))
+            let due = deadline(a, klass, demand, now_ms).unwrap_or(f64::INFINITY);
+            // A plan without a five-hour limit sorts after every five-hour window.
+            let used = five_hour_used(a, now_ms).unwrap_or(f64::INFINITY);
+            (a, due, capacity(a, klass, now_ms), used)
         })
         .collect();
-    scored.sort_by(|(a, due_a, room_a), (b, due_b, room_b)| {
-        due_a
-            .total_cmp(due_b)
+    scored.sort_by(|(a, due_a, room_a, used_a), (b, due_b, room_b, used_b)| {
+        let first = if turning {
+            used_a.total_cmp(used_b)
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        first
+            .then_with(|| due_a.total_cmp(due_b))
             .then_with(|| room_b.total_cmp(room_a))
             .then_with(|| a.sessions.cmp(&b.sessions))
             .then_with(|| tiebreak(a).cmp(&tiebreak(b)))
@@ -183,13 +336,18 @@ pub fn rank(accounts: &[AccountState], klass: &str, now_ms: f64) -> Vec<String> 
 
 /// The next moment the ranking can change with nothing else happening: a window
 /// resetting on any account (it frees room or ends a deadline), a refresh token
-/// expiring or a hand lock ending. Everything else that reorders accounts is an event the daemon is told
+/// expiring, a hand lock ending, or an account's room coming within `URGENT_WITHIN_MS` of
+/// its latest start. Everything else that reorders accounts is an event the daemon is told
 /// about (owner, 20 Dec: reset timers, not polling).
 #[must_use]
-pub fn next_event_ms(accounts: &[AccountState], now_ms: f64) -> Option<f64> {
+pub fn next_event_ms(accounts: &[AccountState], demand: Demand, now_ms: f64) -> Option<f64> {
+    let turning_ends = pool_latest_start(accounts, "opus", demand, now_ms)
+        .filter(|_| demand.duty.is_some())
+        .map(|at| at - URGENT_WITHIN_MS);
     accounts
         .iter()
         .flat_map(|a| a.windows.iter().filter_map(|w| w.resets_at_ms))
+        .chain(turning_ends)
         .chain(accounts.iter().filter_map(|a| a.refresh_expires_at_ms))
         .chain(
             accounts

@@ -139,7 +139,8 @@ fn best_call(ctx: &Ctx<'_>, call: &Call) -> Reply {
     let security = support::keychain();
     let registry = support::registry(ctx.home);
     let accounts = best::inventory(&registry, ctx.home, ctx.env, &security, Now::real());
-    let (target, reason) = best::pick(&accounts, klass, Now::real());
+    let now = Now::real();
+    let (target, reason) = best::pick(&accounts, klass, best::demand(ctx.home, now), now);
     Ok(best::payload(target.as_deref(), &reason, klass, &accounts))
 }
 

@@ -18,6 +18,7 @@ fn state(name: &str, weight: f64, five: f64, weekly: f64) -> AccountState {
         quarantined: false,
         drifted: false,
         windows_per_week: None,
+        burn: None,
         windows: vec![
             AccountWindow::new("fiveHour", five, false, None),
             AccountWindow::new("weekly", weekly, false, None),
@@ -44,7 +45,12 @@ fn room_is_measured_in_work_not_percent() {
         ranked("big", 5.0, 55.0, 55.0),
         ranked("spent", 20.0, 96.0, 10.0),
     ];
-    let (target, reason) = pick(&accounts, "opus", Now { ms: 0 });
+    let (target, reason) = pick(
+        &accounts,
+        "opus",
+        crate::router::rank::Demand::default(),
+        Now { ms: 0 },
+    );
     assert_eq!(target.as_deref(), Some("big"));
     assert_eq!(
         reason,
@@ -58,7 +64,12 @@ fn when_every_account_is_spent_the_one_back_first_is_named() {
     soon.rank.windows.first_mut().unwrap().resets_at_ms = Some(1_000.0);
     let mut later = ranked("later", 1.0, 99.0, 10.0);
     later.rank.windows.first_mut().unwrap().resets_at_ms = Some(5_000.0);
-    let (target, reason) = pick(&[soon, later], "sonnet", Now { ms: 500 });
+    let (target, reason) = pick(
+        &[soon, later],
+        "sonnet",
+        crate::router::rank::Demand::default(),
+        Now { ms: 500 },
+    );
     assert_eq!(target.as_deref(), Some("soon"));
     assert_eq!(reason, "every account is spent; this one comes back first");
 }
@@ -69,7 +80,12 @@ fn a_signed_out_or_drifted_account_is_never_picked_and_nothing_is_refused() {
     dead.rank.signed_out = true;
     let mut wrong = ranked("wrong", 5.0, 0.0, 0.0);
     wrong.rank.drifted = true;
-    let (target, reason) = pick(&[dead, wrong], "opus", Now { ms: 0 });
+    let (target, reason) = pick(
+        &[dead, wrong],
+        "opus",
+        crate::router::rank::Demand::default(),
+        Now { ms: 0 },
+    );
     assert_eq!(target, None);
     assert_eq!(reason, "no account can take this work");
 }
@@ -79,7 +95,12 @@ fn a_lapsing_window_is_named_as_the_reason() {
     let mut lapsing = ranked("pro", 1.0, 50.0, 10.0);
     lapsing.rank.windows[0] = AccountWindow::new("fiveHour", 50.0, false, Some(3_600_000.0));
     let accounts = [ranked("ultra", 20.0, 0.0, 0.0), lapsing];
-    let (target, reason) = pick(&accounts, "opus", Now { ms: 0 });
+    let (target, reason) = pick(
+        &accounts,
+        "opus",
+        crate::router::rank::Demand::default(),
+        Now { ms: 0 },
+    );
     assert_eq!(
         target.as_deref(),
         Some("pro"),
