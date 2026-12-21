@@ -362,3 +362,122 @@ fn a_learned_pace_moves_the_weekly_deadline() {
         "eight windows to deliver it must start sooner than four"
     );
 }
+
+/// The same week as `stalled_minutes`, as one long conversation: with `margin`, it stays on
+/// the account holding its cache unless that account cannot take the work or the first-ranked
+/// account's room must start being spent in under `1/margin` of the time its own must (the
+/// router's per-turn rule); without, it follows the order every minute. Returns (stalled
+/// minutes, account switches).
+fn conversation_week(
+    mut accounts: Vec<AccountState>,
+    burn: f64,
+    weekly_ratio: f64,
+    working_hours: f64,
+    margin: Option<f64>,
+) -> (u32, u32) {
+    let (mut stalled, mut switches) = (0, 0);
+    let mut on: Option<String> = None;
+    for minute in 0..7 * 24 * 60 {
+        let now = NOW + f64::from(minute) * 60_000.0;
+        for account in &mut accounts {
+            for w in &mut account.windows {
+                if w.resets_at_ms.is_some_and(|at| at <= now) {
+                    w.pct = 0.0;
+                    w.resets_at_ms = None;
+                }
+            }
+        }
+        if f64::from(minute % (24 * 60)) >= working_hours * 60.0 {
+            continue;
+        }
+        let order = rank(&accounts, "opus", now);
+        let Some(first) = order.first().cloned() else {
+            stalled += 1;
+            continue;
+        };
+        let slack = |name: &str| {
+            accounts
+                .iter()
+                .find(|a| a.name == name)
+                .and_then(|a| deadline(a, "opus", now))
+                .map(|at| (at - now).max(0.0))
+        };
+        let stay = match (&on, margin) {
+            (Some(current), Some(margin)) if order.contains(current) => {
+                match (slack(&first), slack(current)) {
+                    (Some(to), Some(from)) => to * margin >= from,
+                    (Some(_), None) => false,
+                    (None, _) => true,
+                }
+            }
+            _ => false,
+        };
+        let pick = if stay { on.clone().unwrap() } else { first };
+        if on.as_ref().is_some_and(|o| *o != pick) {
+            switches += 1;
+        }
+        on = Some(pick.clone());
+        let account = accounts.iter_mut().find(|a| a.name == pick).unwrap();
+        let cost = burn / account.weight;
+        for (name, spent, hours) in [
+            ("fiveHour", cost, 5.0),
+            ("weekly", cost / weekly_ratio, 168.0),
+        ] {
+            let w = account.windows.iter_mut().find(|w| w.name == name).unwrap();
+            w.pct += spent;
+            w.resets_at_ms.get_or_insert(now + hours * HOUR);
+        }
+    }
+    (stalled, switches)
+}
+
+#[test]
+fn staying_on_the_cache_until_urgent_costs_no_coverage_and_saves_switches() {
+    for (label, accounts, burn, ratio, hours) in [
+        (
+            "weekly-bound",
+            pool(&[(55.0, Some(20.0)), (20.0, Some(120.0)), (0.0, None)]),
+            2.6,
+            8.0,
+            16.0,
+        ),
+        (
+            "five-hour-bound",
+            pool(&[(0.0, None), (0.0, None)]),
+            4.0,
+            100.0,
+            24.0,
+        ),
+        (
+            "four accounts",
+            pool(&[
+                (30.0, Some(50.0)),
+                (60.0, Some(10.0)),
+                (0.0, None),
+                (10.0, Some(140.0)),
+            ]),
+            2.2,
+            8.0,
+            14.0,
+        ),
+    ] {
+        let (strict_stalled, strict_switches) =
+            conversation_week(accounts.clone(), burn, ratio, hours, None);
+        let (cached_stalled, cached_switches) = conversation_week(
+            accounts,
+            burn,
+            ratio,
+            hours,
+            Some(crate::router::select::MOVE_MARGIN),
+        );
+        eprintln!(
+            "{label}: following the order every minute stalls {strict_stalled} min with {strict_switches} switches; \
+             staying until urgent stalls {cached_stalled} min with {cached_switches} switches"
+        );
+        assert!(cached_switches <= strict_switches, "{label}");
+        assert!(
+            cached_stalled <= strict_stalled,
+            "{label}: staying must not cost coverage"
+        );
+    }
+}
