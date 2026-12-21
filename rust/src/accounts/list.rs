@@ -11,7 +11,7 @@ use crate::model::credentials::OAuth;
 use crate::model::credentials::Security;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::{Profile, Provider, Registry};
+use crate::model::registry::{Kind, Profile, Provider, Registry};
 use crate::model::renew_state::RenewState;
 use crate::router::locks::{self, Facts, Hold, sign_in_here};
 use serde_json::{Value, json};
@@ -145,8 +145,32 @@ pub fn usage_key(profile: &Profile, identity: Option<&Identity>) -> String {
     match profile.provider() {
         Some(Provider::Zai) => format!("zai:{}", profile.name),
         None => format!("local:{}", profile.name),
-        Some(Provider::Anthropic) => binding_of(identity)
-            .map_or_else(|| format!("slot:{}", profile.name), |b| b.account_key()),
+        Some(Provider::Anthropic) => {
+            crate::accounts::identity::filed_under(identity, bound(profile), &profile.name)
+        }
+    }
+}
+
+/// [`usage_key`] with the identity read from the profile's own config file.
+#[must_use]
+pub fn usage_key_of(profile: &Profile) -> String {
+    match (&profile.kind, profile.provider()) {
+        (Kind::Login { dir, account, .. }, Some(Provider::Anthropic)) => {
+            crate::accounts::identity::filed_under_file(
+                &crate::accounts::paths::config_file_in(dir),
+                account.as_ref(),
+                &profile.name,
+            )
+        }
+        _ => usage_key(profile, None),
+    }
+}
+
+/// The account a login profile is bound to.
+fn bound(profile: &Profile) -> Option<&crate::model::registry::Binding> {
+    match &profile.kind {
+        Kind::Login { account, .. } => account.as_ref(),
+        Kind::Local { .. } => None,
     }
 }
 

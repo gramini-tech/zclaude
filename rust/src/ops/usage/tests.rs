@@ -77,6 +77,7 @@ fn world() -> World {
                 canonical_dir: profile.to_string_lossy().into_owned(),
             },
             identity_file: profile.join(".claude.json"),
+            bound: None,
         },
     };
     World {
@@ -315,4 +316,31 @@ fn a_retry_after_date_is_read_like_a_count_of_seconds() {
         (100_000.0..=120_000.0).contains(&ms),
         "Retry-After as a date gave {ms} ms"
     );
+}
+
+/// A login made by `zclaude sync login` has its credential but no `oauthAccount` block: its
+/// numbers are filed under the account the profile is bound to, where the ranking reads them,
+/// never under `slot:<name>` (mini, 21 Dec 2026: four accounts ranked blind).
+#[test]
+fn a_bound_login_without_an_identity_block_is_filed_under_its_binding() {
+    let mut w = world();
+    let Source::Anthropic {
+        identity_file,
+        bound,
+        ..
+    } = &mut w.record.source
+    else {
+        return;
+    };
+    std::fs::write(&*identity_file, "{}").unwrap();
+    *bound = crate::model::registry::Binding::from_value(
+        &json!({"accountUuid": "a-2", "organizationUuid": "o-2"}),
+    );
+    run(&w, &serve("200 OK", "", RESPONSE, 1), false, NOW);
+    let filed: Value = serde_json::from_str(&cache(&w)).unwrap();
+    assert!(
+        filed.pointer("/accounts/a-2~1o-2/fiveHour").is_some(),
+        "{filed}"
+    );
+    assert!(filed.pointer("/accounts/slot:work").is_none(), "{filed}");
 }

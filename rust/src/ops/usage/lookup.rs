@@ -13,7 +13,6 @@ use crate::model::env::Env;
 use crate::model::js;
 use crate::model::lock::{Lock, Policy};
 use crate::model::paths::Home;
-use crate::model::registry::Binding;
 use crate::model::usage::UsageCache;
 use serde_json::{Map, Value, json};
 
@@ -28,6 +27,8 @@ pub enum Source {
         login: Login,
         /// The `.claude.json` that says which account the slot is signed in to.
         identity_file: PathBuf,
+        /// The account the profile is bound to (none for the default login).
+        bound: Option<crate::model::registry::Binding>,
     },
     Zai,
 }
@@ -54,16 +55,20 @@ impl Record {
         }
     }
 
-    /// Where its numbers are filed: the account the slot is signed in to now
-    /// (`<accountUuid>/<orgUuid>`), `slot:<name>` for a slot with none, `zai:<name>` for a key.
+    /// Where its numbers are filed ([`crate::accounts::identity::filed_under`]); `zai:<name>`
+    /// for a key.
     fn key(&self) -> String {
         match &self.source {
             Source::Zai => format!("zai:{}", self.name),
-            Source::Anthropic { identity_file, .. } => std::fs::read_to_string(identity_file)
-                .ok()
-                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                .and_then(|config| config.get("oauthAccount").and_then(Binding::from_value))
-                .map_or_else(|| format!("slot:{}", self.name), |b| b.account_key()),
+            Source::Anthropic {
+                identity_file,
+                bound,
+                ..
+            } => crate::accounts::identity::filed_under_file(
+                identity_file,
+                bound.as_ref(),
+                &self.name,
+            ),
         }
     }
 }

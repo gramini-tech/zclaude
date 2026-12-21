@@ -419,30 +419,23 @@ impl Machine {
         Ok((login.access_token, login.expires_at_ms))
     }
 
-    /// The usage key of the account a profile (or, with `None` or `claude`, the
-    /// default login) is signed in to now, from its `.claude.json`.
+    /// Where a profile's readings are filed ([`crate::accounts::identity::filed_under`]), or,
+    /// with `None` or `claude`, the account the default login is signed in to now.
     fn live_key(&self, owner: Option<&str>) -> Option<String> {
-        let file = match owner.filter(|o| *o != "claude") {
-            None => PathBuf::from(self.env.pick("HOME")?).join(".claude.json"),
+        match owner.filter(|o| *o != "claude") {
+            None => crate::accounts::identity::account_key_in(
+                &PathBuf::from(self.env.pick("HOME")?).join(".claude.json"),
+            ),
             Some(name) => {
                 let profile = self
                     .registry()
                     .profiles
                     .into_iter()
                     .find(|p| p.name == name)?;
-                let Kind::Login { dir, .. } = profile.kind else {
-                    return None;
-                };
-                Path::new(&dir).join(".claude.json")
+                matches!(profile.kind, Kind::Login { .. })
+                    .then(|| crate::accounts::list::usage_key_of(&profile))
             }
-        };
-        let value: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-        let account = value.get("oauthAccount")?;
-        Some(format!(
-            "{}/{}",
-            account.get("accountUuid")?.as_str()?,
-            account.get("organizationUuid")?.as_str()?
-        ))
+        }
     }
 
     fn registry(&self) -> Registry {
@@ -506,9 +499,7 @@ impl Machine {
                     (login.access_token.clone(), login.expires_at_ms),
                 );
             }
-            let key = account
-                .as_ref()
-                .map(crate::model::registry::Binding::account_key);
+            let key = Some(crate::accounts::list::usage_key_of(&profile));
             let entry = key.as_ref().and_then(|k| usage.accounts.get(k));
             let windows = windows_of(&usage, key.as_deref(), entry);
             let state = key.as_ref().and_then(|k| usage.state(k));

@@ -318,10 +318,11 @@ pub fn usage_key(choice: &Choice, vars: &Vars) -> Option<String> {
             .unwrap_or_else(|| "slot:claude".to_owned()),
         ),
         ChoiceKind::Login(record) if choice.is_zai() => Some(format!("zai:{}", record.name)),
-        ChoiceKind::Login(record) => Some(
-            from_file(&crate::accounts::paths::config_file_in(&record.dir))
-                .unwrap_or_else(|| format!("slot:{}", record.name)),
-        ),
+        ChoiceKind::Login(record) => Some(crate::accounts::identity::filed_under_file(
+            &crate::accounts::paths::config_file_in(&record.dir),
+            record.bound.as_ref(),
+            &record.name,
+        )),
     }
 }
 

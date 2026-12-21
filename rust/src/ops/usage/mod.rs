@@ -37,6 +37,7 @@ fn records(ctx: &Ctx<'_>) -> Vec<Record> {
                 home_dir: home_dir.clone(),
             },
             identity_file: home_dir.join(".claude.json"),
+            bound: None,
         },
     };
     let (registry, _) = Registry::read(&ctx.home.registry(), &base_dir());
@@ -46,6 +47,7 @@ fn records(ctx: &Ctx<'_>) -> Vec<Record> {
         Kind::Login {
             provider: Provider::Anthropic,
             dir,
+            account,
             ..
         } => Some(Record {
             name: p.name.clone(),
@@ -54,6 +56,7 @@ fn records(ctx: &Ctx<'_>) -> Vec<Record> {
                     canonical_dir: dir.clone(),
                 },
                 identity_file: Path::new(dir).join(".claude.json"),
+                bound: account.clone(),
             },
         }),
         Kind::Login {
