@@ -60,6 +60,7 @@ impl Bed {
             log_dir: self.logs(),
             binary: PathBuf::from("/Users/u/.zclaude/bin/zclaude"),
             retry: Duration::ZERO,
+            pin: Vec::new(),
         }
     }
 
@@ -68,11 +69,12 @@ impl Bed {
         self.dir.path().join(".zclaude/logs")
     }
 
+    /// The goldens say the temp directory as a POSIX path; Windows joins it with backslashes.
     fn as_node(&self, text: &str) -> String {
-        text.replace(
-            self.logs().to_string_lossy().as_ref(),
-            "/Users/u/.zclaude/logs",
-        )
+        // The goldens say the temp directory as `/Users/u`; Windows joins it with backslashes.
+        let said = self.dir.path().to_string_lossy().replace('\\', "/");
+        let plain = text.replace('\\', "/");
+        plain.replace(&said, "/Users/u")
     }
 
     fn agent(&self, base: &str) -> PathBuf {
@@ -93,7 +95,8 @@ fn a_launchd_install_writes_nodes_plist_then_reloads_under_the_scoped_label() {
             "/goldens/service/router.scratch.plist"
         ))
     );
-    assert!(path.to_string_lossy().ends_with(&format!(
+    let posix = path.to_string_lossy().replace('\\', "/");
+    assert!(posix.ends_with(&format!(
         "Library/LaunchAgents/com.zclaude.router.{GOLDEN_SCOPE}.plist"
     )));
     let label = format!("com.zclaude.router.{GOLDEN_SCOPE}");
@@ -288,11 +291,118 @@ fn without_a_service_manager_nothing_is_written_and_the_way_by_hand_is_said() {
             .contains("run `zclaude router serve` yourself")
     );
     assert!(!bed.place.unit_path("zclaude-router.service").exists());
+    // Windows without an answering Task Scheduler: the one probe, then nothing.
     let windows = Bed::own();
-    assert!(!windows.manager(Platform::Other).install(&ROUTER).installed);
+    windows
+        .fake
+        .answer(&["schtasks"], Fake::failed(1, "not recognized"));
+    let manager = windows.manager(Platform::Windows);
+    assert!(!manager.install(&ROUTER).installed);
+    assert_eq!(
+        windows.fake.log(),
+        ["whoami /user /fo csv /nh", "schtasks /query /fo csv /nh"],
+        "nothing is registered where there is no Task Scheduler"
+    );
+}
+
+/// A scripted Task Scheduler: every call succeeds, `whoami` names the account, and the task
+/// answers once registered.
+fn windows_bed() -> Bed {
+    let bed = Bed::own();
+    bed.fake.answer(
+        &["whoami"],
+        Fake::ok("\"HOST\\vipin\",\"S-1-5-21-1-2-3-4\"\n"),
+    );
+    bed.fake
+        .answer(&["schtasks /query /fo csv /nh"], Fake::ok("\"TaskName\"\n"));
+    bed.fake.answer(
+        &["schtasks /create"],
+        Fake::ok("SUCCESS: The scheduled task \"zclaude-router\" was successfully created.\n"),
+    );
+    bed.fake.answer(
+        &["schtasks /run"],
+        Fake::ok("SUCCESS: Attempted to run the scheduled task \"zclaude-router\"."),
+    );
+    bed.fake.answer(
+        &["schtasks /query /tn"],
+        Fake::failed(1, "ERROR: The system cannot find the file specified."),
+    );
+    bed
+}
+
+#[test]
+fn a_windows_service_is_a_task_for_this_account_started_at_sign_in() {
+    let bed = windows_bed();
+    let manager = bed.manager(Platform::Windows);
+    let result = manager.install(&ROUTER);
+    assert!(result.installed, "{:?}", result.detail);
+    assert_eq!(result.mechanism, "task scheduler");
+    let path = bed.place.task_path("zclaude-router.service");
+    assert_eq!(result.path.as_deref(), Some(path.as_path()));
+    let xml = std::fs::read_to_string(&path).unwrap();
     assert!(
-        windows.fake.log().is_empty(),
-        "nothing is run where there is no manager"
+        xml.contains("<LogonType>InteractiveToken</LogonType>"),
+        "{xml}"
+    );
+    assert!(xml.contains("<UserId>S-1-5-21-1-2-3-4</UserId>"), "{xml}");
+    assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"), "{xml}");
+    assert!(
+        xml.contains("<Command>/Users/u/.zclaude/bin/zclaude</Command>"),
+        "{xml}"
+    );
+    assert!(xml.contains("<Arguments>router serve</Arguments>"), "{xml}");
+    assert!(
+        xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"),
+        "{xml}"
+    );
+    assert_eq!(
+        bed.fake.log(),
+        [
+            "whoami /user /fo csv /nh".to_owned(),
+            "schtasks /query /fo csv /nh".to_owned(),
+            "schtasks /query /tn zclaude-router /fo csv /nh".to_owned(),
+            format!(
+                "schtasks /create /tn zclaude-router /xml {} /f",
+                path.display()
+            ),
+            "schtasks /run /tn zclaude-router".to_owned(),
+        ]
+    );
+    // Registered again while unchanged: left as it is, started again, never re-registered.
+    bed.fake.answer(
+        &["schtasks /query /tn"],
+        Fake::ok("TaskName: zclaude-router"),
+    );
+    bed.fake.answer(
+        &["schtasks /create"],
+        Fake::failed(1, "should not be called"),
+    );
+    let again = manager.install(&ROUTER);
+    assert!(again.installed && again.unchanged);
+    assert!(manager.restart(&ROUTER));
+    assert_eq!(
+        bed.fake
+            .log()
+            .iter()
+            .skip(5)
+            .filter(|c| !c.starts_with("powershell"))
+            .cloned()
+            .collect::<Vec<_>>(),
+        [
+            "whoami /user /fo csv /nh",
+            "schtasks /query /fo csv /nh",
+            "schtasks /query /tn zclaude-router /fo csv /nh",
+            "schtasks /end /tn zclaude-router",
+            "schtasks /run /tn zclaude-router",
+        ]
+    );
+    assert!(manager.uninstall(&ROUTER));
+    assert!(!path.exists());
+    assert!(
+        bed.fake
+            .log()
+            .iter()
+            .any(|l| l == "schtasks /delete /tn zclaude-router /f")
     );
 }
 
@@ -472,15 +582,51 @@ fn removing_the_schedule_takes_only_our_crontab_line_and_files() {
     );
     let nothing = Bed::own();
     assert_eq!(nothing.manager(Platform::Darwin).remove_renewal().len(), 0);
-    assert_eq!(nothing.manager(Platform::Other).remove_renewal().len(), 0);
-    let windows = Bed::own().manager(Platform::Other).install_renewal();
+    let bare = Bed::own();
+    bare.fake
+        .answer(&["schtasks"], Fake::failed(1, "not found"));
+    assert_eq!(bare.manager(Platform::Windows).remove_renewal().len(), 0);
+    let windows = bare.manager(Platform::Windows).install_renewal();
     assert!(!windows.installed);
+    assert_eq!(windows.mechanism, "task scheduler");
     assert!(
         windows
             .manual
             .unwrap()
             .starts_with("schtasks /create /tn \"zclaude renew\" /tr \"")
     );
+}
+
+#[test]
+fn the_renewal_is_an_hourly_task_on_windows() {
+    let bed = windows_bed();
+    bed.fake.answer(&["schtasks /create"], Fake::ok("SUCCESS"));
+    bed.fake.answer(
+        &["schtasks /query /tn"],
+        Fake::ok("TaskName: zclaude-renew"),
+    );
+    bed.fake.answer(
+        &["schtasks /query /xml"],
+        Fake::ok("<Command>C:\\Users\\u\\.zclaude\\bin\\zclaude.exe</Command>"),
+    );
+    let manager = bed.manager(Platform::Windows);
+    let scheduled = manager.install_renewal();
+    assert!(scheduled.installed, "{:?}", scheduled.detail);
+    assert_eq!(scheduled.mechanism, "task scheduler");
+    assert!(
+        bed.fake.log().iter().any(|l| l.starts_with(
+            "schtasks /create /tn zclaude-renew /tr /Users/u/.zclaude/bin/zclaude self renew /sc hourly /mo 1"
+        )),
+        "{:?}",
+        bed.fake.log()
+    );
+    let status = manager.renewal_status();
+    assert!(status.installed && status.loaded == Some(true));
+    assert!(
+        !status.current,
+        "it runs another program than this installation's"
+    );
+    assert_eq!(manager.remove_renewal(), ["zclaude-renew"]);
 }
 
 #[test]
@@ -497,6 +643,7 @@ fn a_stale_schedule_is_rewritten_by_a_refresh() {
     let _ = &bed.dir;
 }
 
+#[cfg(unix)]
 #[test]
 fn a_launchd_install_makes_the_log_directory_its_plist_names() {
     let bed = Bed::scratch();
@@ -513,4 +660,138 @@ fn a_launchd_install_makes_the_log_directory_its_plist_names() {
     std::fs::remove_dir(bed.logs()).unwrap();
     assert!(bed.manager(Platform::Darwin).install_renewal().installed);
     assert!(bed.logs().is_dir(), "the renewal schedule's log too");
+}
+
+#[test]
+fn a_service_of_a_scratch_home_runs_with_that_home_and_the_account_own_home_needs_nothing() {
+    let own = Bed::own();
+    assert!(
+        own.place.pinned_env().is_empty(),
+        "the live home needs nothing pinned"
+    );
+    let scratch = Bed::scratch();
+    let mut pinned = scratch.place.pinned_env();
+    if cfg!(windows) {
+        assert_eq!(pinned[2].0, "USERPROFILE", "Windows reads it as the home");
+        pinned.retain(|(name, _)| name != "USERPROFILE");
+    }
+    assert_eq!(
+        pinned[0],
+        ("ZCLAUDE_HOME".to_owned(), "/tmp/zc-golden/home".to_owned())
+    );
+    assert_eq!(pinned[1].0, "HOME");
+    let mut manager = scratch.manager(Platform::Linux);
+    manager.pin = pinned.clone();
+    assert_eq!(
+        manager.command(&["router", "serve"]),
+        [
+            "/usr/bin/env".to_owned(),
+            "ZCLAUDE_HOME=/tmp/zc-golden/home".to_owned(),
+            format!("HOME={}", scratch.dir.path().display()),
+            format!(
+                "XDG_CONFIG_HOME={}",
+                scratch.dir.path().join("xdg").display()
+            ),
+            "/Users/u/.zclaude/bin/zclaude".to_owned(),
+            "router".to_owned(),
+            "serve".to_owned(),
+        ],
+        "without it the unit would run on the live home"
+    );
+    manager.platform = Platform::Windows;
+    manager.pin = vec![("ZCLAUDE_HOME".to_owned(), "C:\\Users\\u\\zh".to_owned())];
+    let parts = manager.command(&["router", "serve"]);
+    assert_eq!(&parts[..4], ["cmd.exe", "/d", "/s", "/c"]);
+    assert_eq!(
+        parts[4],
+        "\"set \"ZCLAUDE_HOME=C:\\Users\\u\\zh\" && /Users/u/.zclaude/bin/zclaude router serve\""
+    );
+    let xml = crate::service::text::service_task("d", &parts, None);
+    assert!(xml.contains("<Command>cmd.exe</Command>"), "{xml}");
+    assert!(
+        xml.contains(
+            "<Arguments>/d /s /c \"set \"ZCLAUDE_HOME=C:\\Users\\u\\zh\" &amp;&amp; /Users/u/.zclaude/bin/zclaude router serve\"</Arguments>"
+        ),
+        "{xml}"
+    );
+}
+
+#[test]
+fn a_windows_task_is_running_when_the_scheduler_says_so_and_is_ended_before_it_is_deleted() {
+    let bed = windows_bed();
+    let manager = bed.manager(Platform::Windows);
+    assert!(manager.install(&KEYS).installed);
+    bed.fake.answer(
+        &["schtasks /query /tn"],
+        Fake::ok("\"\\\\zclaude-keys\",\"N/A\",\"Running\"\n"),
+    );
+    let status = manager.status(&KEYS);
+    assert!(
+        status.installed && status.loaded && status.running,
+        "{status:?}"
+    );
+    bed.fake.answer(
+        &["schtasks /query /tn"],
+        Fake::ok("\"\\\\zclaude-keys\",\"N/A\",\"Ready\"\n"),
+    );
+    assert!(!manager.status(&KEYS).running, "registered, not running");
+    assert!(manager.uninstall(&KEYS));
+    let log = bed.fake.log();
+    let end = log
+        .iter()
+        .position(|c| c == "schtasks /end /tn zclaude-keys")
+        .unwrap();
+    let delete = log
+        .iter()
+        .position(|c| c == "schtasks /delete /tn zclaude-keys /f")
+        .unwrap();
+    assert!(
+        end < delete,
+        "deleting a task leaves its instance running: {log:?}"
+    );
+}
+
+#[test]
+fn ending_a_windows_service_ends_the_cmd_wrapper_and_the_service_it_started() {
+    let bed = windows_bed();
+    bed.fake
+        .answer(&["powershell"], Fake::ok("4242\n4300\nnot a pid\n"));
+    let mut manager = bed.manager(Platform::Windows);
+    manager.pin = vec![("ZCLAUDE_HOME".to_owned(), "C:\\zh".to_owned())];
+    assert!(manager.uninstall(&ROUTER) || !manager.installed(&ROUTER));
+    manager.install(&ROUTER);
+    bed.fake.answer(
+        &["schtasks /query /tn"],
+        Fake::ok("\"\\\\zclaude-router\",\"N/A\",\"Running\"\n"),
+    );
+    assert!(manager.uninstall(&ROUTER));
+    let log = bed.fake.log();
+    let script = log
+        .iter()
+        .find(|c| c.starts_with("powershell"))
+        .expect("the tree is looked up");
+    assert!(
+        script.contains("Contains('/Users/u/.zclaude/bin/zclaude')")
+            && script.contains("Contains('router serve')"),
+        "found by this home's binary and the service's own arguments: {script}"
+    );
+    let at = |needle: &str| {
+        log.iter()
+            .position(|c| c == needle)
+            .unwrap_or_else(|| panic!("{needle}: {log:?}"))
+    };
+    let (end, find, kill, delete) = (
+        at("schtasks /end /tn zclaude-router"),
+        log.iter()
+            .position(|c| c.starts_with("powershell"))
+            .unwrap(),
+        at("taskkill /T /F /PID 4242"),
+        at("schtasks /delete /tn zclaude-router /f"),
+    );
+    assert!(end < find && find < kill && kill < delete, "{log:?}");
+    assert!(log.iter().any(|c| c == "taskkill /T /F /PID 4300"));
+    assert!(
+        !log.iter().any(|c| c.contains("not a pid")),
+        "only numbers are pids"
+    );
 }

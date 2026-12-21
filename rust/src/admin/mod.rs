@@ -8,7 +8,7 @@ mod doctor;
 mod editor;
 mod help;
 mod install;
-mod layout;
+pub(crate) mod layout;
 mod logger_view;
 mod ops;
 mod release;

@@ -82,6 +82,30 @@ impl Place {
         }
     }
 
+    /// `zclaude-router`, or `zclaude-router-<scope>`: the Task Scheduler task's name, the unit
+    /// without its extension (Windows).
+    #[must_use]
+    pub fn task(&self, unit: &str) -> String {
+        self.unit(unit)
+            .rsplit_once('.')
+            .map_or_else(|| self.unit(unit), |(stem, _)| stem.to_owned())
+    }
+
+    /// `<home>/services/<task>.xml`: the task definition Windows is registered from, kept beside
+    /// the units and agents other systems keep, so `current` and a rewrite work the same way.
+    #[must_use]
+    pub fn task_path(&self, unit: &str) -> PathBuf {
+        self.zclaude_home
+            .join("services")
+            .join(format!("{}.xml", self.task(unit)))
+    }
+
+    /// The zclaude home these names belong to.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.zclaude_home
+    }
+
     #[must_use]
     pub fn agent_path(&self, label_base: &str) -> PathBuf {
         self.home
@@ -105,6 +129,29 @@ impl Place {
         self.units_dir().join(self.unit(unit_base))
     }
 
+    /// What a service of a home that is not the account's own `~/.zclaude` must run with: the
+    /// launchd job, systemd unit or task gets none of this process's environment, so without it
+    /// a service installed from a scratch home would run on the live one. Empty for the account's
+    /// own home, whose services need nothing.
+    #[must_use]
+    pub fn pinned_env(&self) -> Vec<(String, String)> {
+        if self.scope().is_empty() {
+            return Vec::new();
+        }
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let mut pinned = vec![("ZCLAUDE_HOME".to_owned(), text(&self.zclaude_home))];
+        if resolve(&self.home) != resolve(&self.account_home) {
+            pinned.push(("HOME".to_owned(), text(&self.home)));
+            if cfg!(windows) {
+                pinned.push(("USERPROFILE".to_owned(), text(&self.home)));
+            }
+        }
+        if let Some(xdg) = &self.xdg_config {
+            pinned.push(("XDG_CONFIG_HOME".to_owned(), text(xdg)));
+        }
+        pinned
+    }
+
     /// The crontab marker: a line is ours only when it ends with it.
     #[must_use]
     pub fn cron_marker(&self) -> String {
@@ -117,9 +164,17 @@ impl Place {
 
 /// Node's `path.resolve` for the paths here: absolute, normalised, no trailing separator.
 fn resolve(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    // Windows: a path that starts with a separator and names no drive is kept as written (a
+    // test fixture's, or the current drive's root); joined onto the cwd it would scope a home
+    // by where the command ran from.
+    #[cfg(windows)]
+    if text.starts_with(['/', '\\']) && !path.is_absolute() {
+        return paths::canonical_config_dir(&text.replace('\\', "/"), &Path::new("/"))
+            .unwrap_or_else(|_| text.into_owned());
+    }
     let cwd = std::env::current_dir().unwrap_or_default();
-    paths::canonical_config_dir(&path.to_string_lossy(), &cwd)
-        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
+    paths::canonical_config_dir(&text, &cwd).unwrap_or_else(|_| text.into_owned())
 }
 
 #[cfg(unix)]
@@ -205,24 +260,26 @@ mod tests {
     fn file_locations_follow_node() {
         let names = golden();
         let place = scratch();
+        // The goldens say the paths as POSIX; Windows joins with backslashes.
+        let posix = |p: PathBuf| p.to_string_lossy().replace('\\', "/");
         assert_eq!(
-            place.agent_path("com.zclaude.sync").to_string_lossy(),
+            posix(place.agent_path("com.zclaude.sync")),
             text(&names, "syncAgentPath")
         );
         assert_eq!(
-            place.agent_path("com.zclaude.renew").to_string_lossy(),
+            posix(place.agent_path("com.zclaude.renew")),
             text(&names, "renewAgentPath")
         );
         assert_eq!(
-            place.unit_path("zclaude-sync.service").to_string_lossy(),
+            posix(place.unit_path("zclaude-sync.service")),
             text(&names, "syncUnitPath")
         );
         let paths = names.get("renewTimerPaths").unwrap();
         assert_eq!(
-            place.unit_path("zclaude-renew.timer").to_string_lossy(),
+            posix(place.unit_path("zclaude-renew.timer")),
             text(paths, "timer")
         );
-        assert_eq!(place.units_dir().to_string_lossy(), text(paths, "dir"));
+        assert_eq!(posix(place.units_dir()), text(paths, "dir"));
         let plain = Place::new("/z", "/a", "/Users/u", None);
         assert_eq!(
             plain.units_dir(),

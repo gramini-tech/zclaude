@@ -708,6 +708,7 @@ fn a_machine_joins_what_the_vault_holds_and_its_own_different_file_is_kept_besid
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_symlink_is_synced_as_a_link_and_never_followed() {
     let drive = MemoryDrive::new();

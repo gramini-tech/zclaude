@@ -229,7 +229,11 @@ mod tests {
         assert!(ids.len() > 2, "the golden registry holds profiles");
         assert_eq!(warnings, Vec::<String>::new());
         let named = choices.get(2).unwrap();
-        assert!(named.login().is_some_and(|l| l.dir.starts_with('/')));
+        assert!(
+            named
+                .login()
+                .is_some_and(|l| l.dir.starts_with('/') || l.dir.chars().nth(1) == Some(':'))
+        );
     }
 
     #[test]

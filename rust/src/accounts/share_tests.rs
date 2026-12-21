@@ -57,6 +57,7 @@ fn nothing_is_current_until_every_shared_item_is_a_link() {
     assert!(links_current(&scratch.default_dir(), &config, all));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_to_somewhere_else_is_relinked_and_an_odd_entry_is_left_alone() {
     let scratch = Scratch::new();
@@ -94,6 +95,7 @@ fn a_link_to_somewhere_else_is_relinked_and_an_odd_entry_is_left_alone() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn privacy_on_copies_the_settings_and_starts_history_empty() {
     let scratch = Scratch::new();
@@ -143,6 +145,7 @@ fn privacy_on_copies_the_settings_and_starts_history_empty() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn privacy_off_archives_the_private_items_and_relinks_without_merging() {
     let scratch = Scratch::new();

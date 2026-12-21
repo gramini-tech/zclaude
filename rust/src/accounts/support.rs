@@ -1,5 +1,5 @@
-//! What the handlers share: the registry as the daemon reads it, the real Keychain
-//! runner, and the small JSON builders every reply is shaped with.
+//! What the handlers share: the registry as the daemon reads it, the machine's secure
+//! store, and the small JSON builders every reply is shaped with.
 
 use std::path::PathBuf;
 
@@ -20,7 +20,8 @@ pub fn registry(home: &Home) -> Registry {
     Registry::read(&home.registry(), &cwd()).0
 }
 
-/// The machine's Keychain.
+/// The machine's secure store for zclaude's own secrets (`model::keychain`). Claude Code's
+/// logins are read through `model::credentials::SystemSecurity` where they are Keychain items.
 #[must_use]
 pub fn keychain() -> SystemKeychain {
     SystemKeychain

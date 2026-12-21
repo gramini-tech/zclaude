@@ -1,7 +1,8 @@
 //! The Keychain as renewal uses it: read a login, and write back a refreshed one
 //! into the profile's own item (never the default login's: `model::keychain`'s
-//! `OwnItem` refuses it). The protocol is `model::keychain`'s; this trait is the seam
-//! renewal's tests replace.
+//! `OwnItem` refuses it). Where Claude Code keeps a login in a file (Linux, Windows)
+//! renewal writes that file instead and this store is not enabled. The protocol is
+//! `model::keychain`'s; this trait is the seam renewal's tests replace.
 
 use crate::model::credentials::{self, ReadError};
 use crate::model::env::Env;
@@ -9,7 +10,8 @@ use crate::model::keychain;
 
 /// Where a login can be read and written; injectable so tests never reach a real Keychain.
 pub trait Keychain {
-    /// Whether logins live in a Keychain here (macOS) or only in `.credentials.json` files.
+    /// Whether logins live in a Keychain here (macOS) or only in `.credentials.json` files
+    /// (`keychain::claude_uses_keychain`).
     fn enabled(&self) -> bool;
     fn read(&self, service: &str, account: &str) -> Result<Option<String>, ReadError>;
     fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), String>;
@@ -25,7 +27,7 @@ impl SystemKeychain {
     #[must_use]
     pub fn new(env: &Env) -> Self {
         Self {
-            enabled: cfg!(target_os = "macos") && !env.flag("ZCLAUDE_NO_KEYCHAIN"),
+            enabled: keychain::claude_uses_keychain(env),
         }
     }
 }
@@ -36,7 +38,7 @@ impl Keychain for SystemKeychain {
     }
 
     fn read(&self, service: &str, account: &str) -> Result<Option<String>, ReadError> {
-        credentials::read_keychain(&keychain::SystemKeychain, service, account)
+        credentials::read_keychain(&credentials::SystemSecurity, service, account)
     }
 
     fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {

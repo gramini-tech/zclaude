@@ -107,7 +107,7 @@ pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Result<Value, Api
     let bin = crate::accounts::claude_bin::require(ctx.env).map_err(api_error)?;
     let dir = profile.dir().unwrap_or_default().to_owned();
     cancel(&profile.name);
-    let security = support::keychain();
+    let security = crate::model::credentials::SystemSecurity;
     let now = Now::real();
     let snapshot = snapshot_login(&dir, ctx.env, &security).map_err(|e| io_error(&e))?;
     let handle = hold(snapshot, now);
@@ -253,7 +253,7 @@ fn judge(
         env,
         emit: &emit,
     };
-    let security = support::keychain();
+    let security = crate::model::credentials::SystemSecurity;
     let kc = support::keychain();
     let asked = Call::new("POST", "login", Value::Null);
     match finish(

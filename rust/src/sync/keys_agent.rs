@@ -6,6 +6,10 @@
 //! exits after a minute with nothing to do. It never serves an item that is not
 //! zclaude's: the default login's `Claude Code-credentials` is Claude Code's.
 //!
+//! Only macOS needs it: there, and only there, [`usable`] is true. On Linux and Windows a
+//! process reaches the machine's store (the Secret Service on the user's bus, the
+//! Credential Manager) from any session itself, so nothing asks the agent there.
+//!
 //! Protocol: one line of JSON in, one line out, then the server closes.
 //! Request `{"op":"read"|"write"|"remove","service","account"?,"value"?}`; reply
 //! `{"ok":true,"value"?}` or `{"ok":false,"error"}`.
@@ -21,12 +25,14 @@ use crate::sync::state::sync_dir;
 /// Set in the agent's own process: it uses the Keychain itself, never itself.
 pub const AGENT_FLAG: &str = "ZCLAUDE_KEYS_AGENT";
 
-/// Whether this process should ask the agent when the Keychain refuses it: only from
-/// an SSH session (where the refusal means "no desktop session here"), never in the agent.
+/// Whether this process should ask the agent when the Keychain refuses it: on macOS, only
+/// from an SSH session (where the refusal means "no desktop session here"), never in the agent.
 #[must_use]
 pub fn usable(env: &Env) -> bool {
     let set = |name: &str| env.get(name).is_some_and(|v| !v.is_empty());
-    env.get(AGENT_FLAG).is_none() && (set("SSH_CONNECTION") || set("SSH_CLIENT") || set("SSH_TTY"))
+    cfg!(target_os = "macos")
+        && env.get(AGENT_FLAG).is_none()
+        && (set("SSH_CONNECTION") || set("SSH_CLIENT") || set("SSH_TTY"))
 }
 
 /// One request: `{op, service, account, value?}` to `{ok, value?}` or `{ok: false, error}`.
@@ -170,7 +176,19 @@ pub fn run_keys_agent(home: &Home, env: &Env) -> std::io::Result<()> {
 /// Serve until idle (`zclaude sync keys`, the job's command).
 #[cfg(not(unix))]
 pub fn run_keys_agent(_home: &Home, _env: &Env) -> std::io::Result<()> {
-    Err(std::io::Error::other("the keys agent needs Unix sockets"))
+    Err(std::io::Error::other(
+        "the keys agent serves macOS SSH sessions only; nothing starts it here",
+    ))
+}
+
+/// Where there are no Unix sockets there is no agent to ask; [`usable`] keeps callers off it.
+#[cfg(not(unix))]
+mod socket {
+    use super::{Home, Value};
+
+    pub fn ask(_home: &Home, _request: &Value) -> Result<Value, String> {
+        Err("there is no keys agent on this system".into())
+    }
 }
 
 /// Ask the agent for an item; `Ok(None)` for a read of nothing (and for a write or remove).
@@ -183,19 +201,15 @@ pub fn ask(
     value: Option<&str>,
 ) -> Result<Option<Value>, String> {
     if !usable(env) {
-        return Err("the keys agent cannot reach the Keychain itself".into());
+        return Err(
+            "this process does not ask the keys agent (not macOS, or not an SSH session)".into(),
+        );
     }
     let mut request = json!({ "op": op, "service": service, "account": account });
     if let (Some(value), Some(map)) = (value, request.as_object_mut()) {
         map.insert("value".into(), Value::String(value.to_owned()));
     }
-    #[cfg(unix)]
     let reply = socket::ask(home, &request)?;
-    #[cfg(not(unix))]
-    let reply = {
-        let _ = (home, request);
-        return Err("the keys agent needs Unix sockets".into());
-    };
     if reply.get("ok").and_then(Value::as_bool) == Some(true) {
         return Ok(reply.get("value").filter(|v| !v.is_null()).cloned());
     }

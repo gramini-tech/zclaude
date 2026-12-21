@@ -13,7 +13,7 @@ use crate::model::store;
 use serde_json::{Map, Value, json};
 
 use crate::model::active::{Accounts, real_folder};
-use crate::model::keychain::{self, OwnItem, SystemKeychain};
+use crate::model::keychain::SystemKeychain;
 use crate::model::time::{iso, now_ms};
 use crate::sync::error::{Result, SyncError};
 use crate::sync::local::{DEFAULT_ACCOUNT, Local};
@@ -176,30 +176,19 @@ impl Local<'_> {
         ))
     }
 
-    /// Node's `saveCredential` with source "sync": the key in the Keychain on macOS (never on disk
-    /// there), else in the profile's credentials file; the metadata beside it.
+    /// Node's `saveCredential` with source "sync": the key in the secure store, else in the
+    /// profile's credentials file (`accounts::store::put_key`); the metadata beside it.
     fn save_zai(&self, root: &Path, key: &str, email: &str) -> Result<()> {
         if key.is_empty() {
             return Err(SyncError::local("a synced Z.ai key is empty"));
         }
         let now = iso(now_ms());
-        let location = if self.keychain_in_use() {
-            "keychain"
-        } else {
-            "file"
-        };
-        if location == "keychain" {
-            let item = OwnItem::new("zclaude")?;
-            let account = Local::zai_account(root);
-            keychain::remove(&SystemKeychain, &item, &account)?;
-            keychain::write(&SystemKeychain, &item, &account, key)?;
-        } else {
-            let credentials = json!({
-                "version": 1, "apiKey": key, "email": email, "userId": "", "keyName": "", "createdAt": now,
-            });
-            store::write_json_atomic(&root.join("zai-credentials.json"), &credentials, 0o600)
+        let credentials = json!({
+            "version": 1, "apiKey": key, "email": email, "userId": "", "keyName": "", "createdAt": now,
+        });
+        let location =
+            crate::accounts::store::put_key(root, key, self.env, &SystemKeychain, &credentials)
                 .map_err(|e| SyncError::local(format!("could not store the key: {e}")))?;
-        }
         let meta = json!({
             "version": 1, "email": email, "userId": "", "keyName": "", "source": "sync",
             "location": location, "createdAt": now,
@@ -209,14 +198,8 @@ impl Local<'_> {
     }
 
     fn delete_zai(&self, root: &Path) -> Result<()> {
-        if self.keychain_in_use() {
-            keychain::remove(
-                &SystemKeychain,
-                &OwnItem::new("zclaude")?,
-                &Local::zai_account(root),
-            )?;
-        }
-        let _ = std::fs::remove_file(root.join("zai-credentials.json"));
+        crate::accounts::store::remove_zai_key(root, self.env, &SystemKeychain)
+            .map_err(SyncError::local)?;
         let _ = std::fs::remove_file(root.join("zai-profile.json"));
         Ok(())
     }

@@ -222,6 +222,7 @@ fn a_zai_key_is_stored_in_the_profiles_credentials_file_with_nodes_fields() {
         (meta["source"].as_str(), meta["location"].as_str()),
         (Some("sync"), Some("file"))
     );
+    #[cfg(unix)]
     assert_eq!(
         std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&creds).unwrap().permissions())
             & 0o777,

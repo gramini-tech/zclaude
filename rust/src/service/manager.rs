@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::service::defs::Def;
+use crate::service::defs::{self, Def};
 use crate::service::names::Place;
 use crate::service::text;
 
@@ -16,8 +16,11 @@ use crate::service::text;
 pub enum Platform {
     Darwin,
     Linux,
-    /// No service manager zclaude drives (Windows).
-    Other,
+    /// Windows: the Task Scheduler, a task per service that starts at this user's sign-in.
+    /// Chosen over a Windows user service, which only an administrator can create (its template
+    /// is a machine-wide service); a task registered for the account it runs as needs no
+    /// elevation, and runs in that account's own session, where Claude Code's sessions are.
+    Windows,
 }
 
 impl Platform {
@@ -26,7 +29,7 @@ impl Platform {
         if cfg!(target_os = "macos") {
             Self::Darwin
         } else if cfg!(windows) {
-            Self::Other
+            Self::Windows
         } else {
             Self::Linux
         }
@@ -124,6 +127,19 @@ pub struct Manager<'a> {
     pub binary: PathBuf,
     /// The wait between launchd bootstrap retries.
     pub retry: Duration,
+    /// The environment the services must run with ([`Place::pinned_env`]); empty for the
+    /// account's own home.
+    pub pin: Vec<(String, String)>,
+}
+
+/// What a service manager's failed call said: its stderr, else its stdout.
+pub(crate) fn said(ran: &Ran) -> String {
+    let text = if ran.stderr.trim().is_empty() {
+        &ran.stdout
+    } else {
+        &ran.stderr
+    };
+    text.trim().to_owned()
 }
 
 /// launchd's answer while the job it is booting out is still going: exit 5, or its message.
@@ -136,11 +152,36 @@ impl Manager<'_> {
         format!("gui/{}", self.uid)
     }
 
-    /// The command a service runs: the installed binary, then its arguments.
+    /// The command a service runs: the installed binary, then its arguments. For a home with
+    /// a pinned environment the binary is run through `env` (unix) or `cmd.exe` (Windows),
+    /// which sets it first.
     #[must_use]
     pub fn command(&self, args: &[&str]) -> Vec<String> {
-        std::iter::once(self.binary.to_string_lossy().into_owned())
-            .chain(args.iter().map(|a| (*a).to_owned()))
+        let binary = self.binary.to_string_lossy().into_owned();
+        let plain = || std::iter::once(binary.clone()).chain(args.iter().map(|a| (*a).to_owned()));
+        if self.pin.is_empty() {
+            return plain().collect();
+        }
+        if self.platform == Platform::Windows {
+            let sets = self.pin.iter().fold(String::new(), |sets, (name, value)| {
+                sets + "set \"" + name + "=" + value + "\" && "
+            });
+            let words: Vec<String> = plain().map(|p| text::windows_arg(&p)).collect();
+            // `cmd /s` takes off the outer quotes of the last argument and runs what is inside.
+            let inner = format!("\"{sets}{}\"", words.join(" "));
+            return ["cmd.exe", "/d", "/s", "/c"]
+                .into_iter()
+                .map(str::to_owned)
+                .chain(std::iter::once(inner))
+                .collect();
+        }
+        std::iter::once("/usr/bin/env".to_owned())
+            .chain(
+                self.pin
+                    .iter()
+                    .map(|(name, value)| format!("{name}={value}")),
+            )
+            .chain(plain())
             .collect()
     }
 
@@ -156,6 +197,76 @@ impl Manager<'_> {
 
     pub(crate) fn has_systemd(&self) -> bool {
         self.platform == Platform::Linux && self.systemctl(&["--version"]).ok
+    }
+
+    pub(crate) fn schtasks(&self, args: &[&str]) -> Ran {
+        self.run.run("schtasks", args, None)
+    }
+
+    /// Whether the Task Scheduler answers (`schtasks /query` lists tasks).
+    pub(crate) fn has_tasks(&self) -> bool {
+        self.platform == Platform::Windows && self.schtasks(&["/query", "/fo", "csv", "/nh"]).ok
+    }
+
+    /// The Task Scheduler task's name for a unit.
+    pub(crate) fn task(&self, unit: &str) -> String {
+        self.place.task(unit)
+    }
+
+    /// This account's SID, for the task's sign-in trigger (`whoami /user`); `None` when unknown.
+    fn sid(&self) -> Option<String> {
+        let ran = self
+            .run
+            .run("whoami", &["/user", "/fo", "csv", "/nh"], None);
+        let sid = ran
+            .stdout
+            .split('"')
+            .find(|part| part.starts_with("S-1-"))?;
+        Some(sid.trim().to_owned())
+    }
+
+    /// Whether the Task Scheduler has the task; its answer, for the status.
+    pub(crate) fn task_registered(&self, task: &str) -> Ran {
+        self.schtasks(&["/query", "/tn", task, "/fo", "csv", "/nh"])
+    }
+
+    /// End a task's running instance and everything it started. `schtasks /end` ends only the
+    /// process the task launched: with a pinned environment that is the `cmd.exe` wrapper, and
+    /// the service itself is its child, which would go on holding its port with no task left to
+    /// stop it. The service is found by its command line (this home's binary and the service's
+    /// own arguments, which no other process of this home has) and ended with its tree.
+    /// Whether the scheduler had an instance to end.
+    pub(crate) fn end_task(&self, def: &Def, task: &str) -> bool {
+        let ended = self.schtasks(&["/end", "/tn", task]).ok;
+        let binary = self.binary.to_string_lossy().replace('\'', "''");
+        let args = def.args.join(" ").replace('\'', "''");
+        let script = format!(
+            "Get-CimInstance Win32_Process | Where-Object {{ $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains('{binary}') -and $_.CommandLine.Contains('{args}') }} | ForEach-Object {{ $_.ProcessId }}"
+        );
+        let found = self.run.run(
+            "powershell",
+            &["-NoProfile", "-NonInteractive", "-Command", &script],
+            None,
+        );
+        for pid in found
+            .stdout
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()))
+        {
+            let _ = self.run.run("taskkill", &["/T", "/F", "/PID", pid], None);
+        }
+        ended
+    }
+
+    /// Whether the task is running now: the third column of `schtasks /query /fo csv` says
+    /// `Running` (in the system's language, so on another language this reads as not running).
+    fn task_running(registered: &Ran) -> bool {
+        registered.stdout.lines().any(|line| {
+            line.trim_end()
+                .trim_end_matches('"')
+                .ends_with(",\"Running")
+        })
     }
 
     pub(crate) fn print(&self, label: &str) -> Ran {
@@ -193,7 +304,8 @@ impl Manager<'_> {
     fn path_of(&self, def: &Def) -> PathBuf {
         match self.platform {
             Platform::Darwin => self.place.agent_path(def.label),
-            _ => self.place.unit_path(def.unit),
+            Platform::Windows => self.place.task_path(def.unit),
+            Platform::Linux => self.place.unit_path(def.unit),
         }
     }
 
@@ -207,7 +319,8 @@ impl Manager<'_> {
                 &parts,
                 &self.log_dir.join(def.log_name).to_string_lossy(),
             ),
-            _ => text::service_unit(def.description, &parts),
+            Platform::Windows => text::service_task(def.description, &parts, self.sid().as_deref()),
+            Platform::Linux => text::service_unit(def.description, &parts),
         }
     }
 
@@ -235,6 +348,7 @@ impl Manager<'_> {
         match self.platform {
             Platform::Darwin => self.install_launchd(def, &path, &want),
             Platform::Linux if self.has_systemd() => self.install_systemd(def, &path, &want),
+            Platform::Windows if self.has_tasks() => self.install_task(def, &path, &want),
             _ => Installed {
                 installed: false,
                 mechanism: "none",
@@ -302,6 +416,40 @@ impl Manager<'_> {
         made(started.ok, (!started.ok).then_some(started.stderr), false)
     }
 
+    /// Register the task from its definition file (replacing the one registered before) and
+    /// start it. Idempotent: a registered task whose file is unchanged is left alone, so a
+    /// reload never cuts what the daemon is streaming; a changed command is registered again,
+    /// which ends the instance that ran the old one.
+    fn install_task(&self, def: &Def, path: &Path, want: &str) -> Installed {
+        let task = self.task(def.unit);
+        let registered = self.task_registered(&task).ok;
+        let made = |installed, detail, unchanged| Installed {
+            installed,
+            mechanism: "task scheduler",
+            path: Some(path.to_owned()),
+            detail,
+            unchanged,
+        };
+        let current = std::fs::read_to_string(path).is_ok_and(|have| have == want);
+        if registered && current {
+            return made(true, None, true);
+        }
+        if let Err(error) = write_file(path, want) {
+            return made(false, Some(error.to_string()), false);
+        }
+        if registered {
+            // A changed command is registered again: the instance of the old one goes first.
+            self.end_task(def, &task);
+        }
+        let definition = path.to_string_lossy().into_owned();
+        let created = self.schtasks(&["/create", "/tn", &task, "/xml", definition.as_str(), "/f"]);
+        if !created.ok {
+            return made(false, Some(said(&created)), false);
+        }
+        let started = self.schtasks(&["/run", "/tn", &task]);
+        made(started.ok, (!started.ok).then(|| said(&started)), false)
+    }
+
     /// Stop and start the service if it is running, so it runs the code on disk now.
     /// Whether a running service was restarted.
     pub fn restart(&self, def: &Def) -> bool {
@@ -319,7 +467,10 @@ impl Manager<'_> {
                 self.systemctl(&["try-restart", &self.place.unit(def.unit)])
                     .ok
             }
-            Platform::Other => false,
+            Platform::Windows => {
+                let task = self.task(def.unit);
+                self.end_task(def, &task) && self.schtasks(&["/run", "/tn", &task]).ok
+            }
         }
     }
 
@@ -332,14 +483,14 @@ impl Manager<'_> {
                     .ok
             }
             Platform::Linux => self.systemctl(&["start", &self.place.unit(def.unit)]).ok,
-            Platform::Other => false,
+            Platform::Windows => self.schtasks(&["/run", "/tn", &self.task(def.unit)]).ok,
         }
     }
 
     /// Whether the service's file is on the machine, loaded or not.
     #[must_use]
     pub fn installed(&self, def: &Def) -> bool {
-        self.platform != Platform::Other && self.path_of(def).is_file()
+        self.path_of(def).is_file()
     }
 
     /// Take the service out entirely; whether there was one.
@@ -357,7 +508,19 @@ impl Manager<'_> {
                 let _ = std::fs::remove_file(&path);
                 let _ = self.systemctl(&["daemon-reload"]);
             }
-            _ => {}
+            Platform::Windows => {
+                // The task may outlive its file; deleting it leaves the instance it started
+                // running, so that is ended first.
+                let task = self.task(def.unit);
+                let registered = self.task_registered(&task).ok;
+                if registered {
+                    self.end_task(def, &task);
+                    let _ = self.schtasks(&["/delete", "/tn", &task, "/f"]);
+                }
+                let _ = std::fs::remove_file(&path);
+                return present || registered;
+            }
+            Platform::Linux => {}
         }
         present
     }
@@ -410,7 +573,20 @@ impl Manager<'_> {
                 )
             }
             Platform::Linux => ("systemd", false, false),
-            Platform::Other => ("none", false, false),
+            Platform::Windows if installed => {
+                // The daemon says itself whether it runs; another service's state is the Task
+                // Scheduler's (`schtasks` reports it in the system's language).
+                let registered = self.task_registered(&self.task(def.unit));
+                let running = if def == &defs::ROUTER {
+                    crate::model::router_state::daemon_answers(&crate::model::paths::Home::at(
+                        self.place.root(),
+                    ))
+                } else {
+                    registered.ok && Self::task_running(&registered)
+                };
+                ("task scheduler", registered.ok, running)
+            }
+            Platform::Windows => ("task scheduler", false, false),
         };
         Status {
             name: def.name,

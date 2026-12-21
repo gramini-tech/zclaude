@@ -1,8 +1,9 @@
 //! Asking the system to run the renewal on a timer (Node's renew/schedule.js):
 //! a `LaunchAgent` on macOS (it runs in the logged-in session, the one that
 //! reads the Keychain without a prompt), a systemd user timer on Linux with a
-//! marked crontab line where systemd is not in charge, and on Windows only the
-//! command to run by hand. Everything written is removable by name.
+//! marked crontab line where systemd is not in charge, and a Task Scheduler task
+//! every few hours on Windows (the command to run by hand where the Task Scheduler
+//! does not answer). Everything written is removable by name.
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -10,7 +11,7 @@ use std::time::SystemTime;
 use crate::service::defs::{
     RENEW_ARGS, RENEW_INTERVAL_SECS, RENEW_LABEL, RENEW_SERVICE, RENEW_TIMER,
 };
-use crate::service::manager::{Manager, Platform, write_file};
+use crate::service::manager::{Manager, Platform, said, write_file};
 use crate::service::text;
 
 /// How an install ended.
@@ -104,9 +105,10 @@ impl Manager<'_> {
                     manual: None,
                 }
             }
-            Platform::Other => Scheduled {
+            Platform::Windows if self.has_tasks() => self.install_task_schedule(&command),
+            Platform::Windows => Scheduled {
                 installed: false,
-                mechanism: "schtasks",
+                mechanism: "task scheduler",
                 path: None,
                 detail: None,
                 manual: Some(format!(
@@ -146,6 +148,35 @@ impl Manager<'_> {
         let _ = self.systemctl(&["daemon-reload"]);
         let enabled = self.systemctl(&["enable", "--now", &self.place.unit(RENEW_TIMER)]);
         made(enabled.ok, (!enabled.ok).then_some(enabled.stderr))
+    }
+
+    /// `schtasks /create /sc hourly /mo N`: one task, run in this user's session, however
+    /// long since the last one was missed.
+    fn install_task_schedule(&self, command: &[String]) -> Scheduled {
+        let task = self.task(RENEW_TIMER);
+        let line = command
+            .iter()
+            .map(|p| text::windows_arg(p))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let created = self.schtasks(&[
+            "/create",
+            "/tn",
+            task.as_str(),
+            "/tr",
+            line.as_str(),
+            "/sc",
+            "hourly",
+            "/mo",
+            &((RENEW_INTERVAL_SECS / 3600).to_string()),
+        ]);
+        Scheduled {
+            installed: created.ok,
+            mechanism: "task scheduler",
+            path: None,
+            detail: (!created.ok).then(|| said(&created)),
+            manual: None,
+        }
     }
 
     fn install_cron(&self, command: &[String]) -> Scheduled {
@@ -210,7 +241,14 @@ impl Manager<'_> {
                     removed.push("crontab line".to_owned());
                 }
             }
-            Platform::Other => {}
+            Platform::Windows => {
+                let task = self.task(RENEW_TIMER);
+                if self.task_registered(&task).ok {
+                    let _ = self.schtasks(&["/end", "/tn", &task]);
+                    let _ = self.schtasks(&["/delete", "/tn", &task, "/f"]);
+                    removed.push(task);
+                }
+            }
         }
         removed
     }
@@ -242,7 +280,26 @@ impl Manager<'_> {
                     path: Some(path),
                 }
             }
-            Platform::Other => absent("schtasks"),
+            Platform::Windows => {
+                let task = self.task(RENEW_TIMER);
+                let registered = self.task_registered(&task);
+                if !registered.ok {
+                    return absent("task scheduler");
+                }
+                ScheduleStatus {
+                    installed: true,
+                    mechanism: "task scheduler",
+                    path: None,
+                    loaded: Some(true),
+                    // The stored definition is compared by the program it runs: `schtasks`
+                    // rewrites its own XML, so the text is not zclaude's to compare.
+                    current: self
+                        .schtasks(&["/query", "/xml", "/tn", &task])
+                        .stdout
+                        .contains(&self.binary.to_string_lossy().to_string()),
+                    since: None,
+                }
+            }
             Platform::Linux => {
                 let (service_path, timer_path) = self.renew_unit_paths();
                 if let Ok(timer) = std::fs::read_to_string(&timer_path) {

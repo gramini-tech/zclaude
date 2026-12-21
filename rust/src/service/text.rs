@@ -114,6 +114,59 @@ fn shell_arg(part: &str) -> String {
     }
 }
 
+/// Windows quoting for one argument of a command line (`CommandLineToArgvW`'s rules), for the
+/// simple arguments a service has: a part with whitespace or a quote is put in double quotes.
+#[must_use]
+pub(crate) fn windows_arg(part: &str) -> String {
+    // A part already wrapped in quotes is `cmd /s /c`'s own command: its quotes are cmd's.
+    if part.len() > 1 && part.starts_with('"') && part.ends_with('"') {
+        return part.to_owned();
+    }
+    if part.is_empty() || part.chars().any(|c| c.is_whitespace() || c == '"') {
+        format!("\"{}\"", part.replace('"', "\\\""))
+    } else {
+        part.to_owned()
+    }
+}
+
+/// The command line after the program: every part but the first, Windows-quoted.
+#[must_use]
+pub(crate) fn windows_arguments(parts: &[String]) -> String {
+    parts
+        .iter()
+        .skip(1)
+        .map(|p| windows_arg(p))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A long-running service's task (Windows): started when this user signs in, run in their
+/// session with their own rights, with no time limit, and started again only by hand once it
+/// exits cleanly. `user`, when known, is the account's SID: without it the sign-in trigger
+/// would fire for every account's sign-in while the task can run only in this one's session.
+#[must_use]
+pub fn service_task(description: &str, parts: &[String], user: Option<&str>) -> String {
+    let head = task_head(description, user);
+    format!(
+        "{head}  <Triggers>\n    <LogonTrigger>\n      <Enabled>true</Enabled>\n      <Delay>PT10S</Delay>\n    </LogonTrigger>\n  </Triggers>\n{SETTINGS}  <Actions Context=\"Author\">\n    <Exec>\n      <Command>{}</Command>\n      <Arguments>{}</Arguments>\n    </Exec>\n  </Actions>\n</Task>\n",
+        xml(parts.first().unwrap_or(&String::new())),
+        xml(&windows_arguments(parts))
+    )
+}
+
+/// The settings every zclaude task shares: one instance, however long it takes, on batteries too.
+const SETTINGS: &str = "  <Settings>\n    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n    <AllowHardTerminate>true</AllowHardTerminate>\n    <StartWhenAvailable>true</StartWhenAvailable>\n    <AllowStartOnDemand>true</AllowStartOnDemand>\n    <Enabled>true</Enabled>\n    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n  </Settings>\n";
+
+fn task_head(description: &str, user: Option<&str>) -> String {
+    let user = user
+        .map(|sid| format!("      <UserId>{}</UserId>\n", xml(sid)))
+        .unwrap_or_default();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n  <RegistrationInfo>\n    <Description>{}</Description>\n  </RegistrationInfo>\n  <Principals>\n    <Principal id=\"Author\">\n{user}      <LogonType>InteractiveToken</LogonType>\n      <RunLevel>LeastPrivilege</RunLevel>\n    </Principal>\n  </Principals>\n",
+        xml(description)
+    )
+}
+
 /// The crontab fallback for a machine without systemd; `marker` ends the line so it can be found again.
 #[must_use]
 pub fn cron_line(parts: &[String], interval_secs: u64, marker: &str) -> String {

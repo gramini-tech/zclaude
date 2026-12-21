@@ -266,8 +266,7 @@ fn loop_events(
                 host.stopped(out)?;
                 out.flush()?;
                 raw.take();
-                let suspended = nix::sys::signal::raise(nix::sys::signal::Signal::SIGTSTP);
-                trace(&format!("continued: {suspended:?}"));
+                trace(&format!("continued: {}", stop_self()));
                 *raw = Some(RawMode::enter()?);
                 host.resumed(out, master, rx)?;
             }
@@ -474,6 +473,10 @@ impl Host {
     /// The suspend key: the child stops first (it is in a session of its own, so the shell's
     /// job control would never reach it), then the loop stops this process.
     fn suspend(&mut self) {
+        if !cfg!(unix) {
+            // Windows has no job control: the key does nothing there.
+            return;
+        }
         trace("suspend key");
         self.stop_child();
         let _ = self.tx.send(Event::Stopped);
@@ -482,11 +485,10 @@ impl Host {
     fn stop_child(&mut self) {
         if self.child_pid != 0 {
             self.self_stops.fetch_add(1, Ordering::SeqCst);
-            let stopped = nix::sys::signal::kill(
-                nix::unistd::Pid::from_raw(i32::try_from(self.child_pid).unwrap_or(-1)),
-                nix::sys::signal::Signal::SIGSTOP,
-            );
-            trace(&format!("child stopped by the host: {stopped:?}"));
+            trace(&format!(
+                "child stopped by the host: {}",
+                signal_child(self.child_pid, ChildSignal::Stop)
+            ));
         }
     }
 
@@ -622,11 +624,10 @@ impl Host {
         }
         master.resize(self.pty_size(self.child_rows()))?;
         if self.child_pid != 0 {
-            let child = nix::unistd::Pid::from_raw(i32::try_from(self.child_pid).unwrap_or(-1));
-            let continued = nix::sys::signal::kill(child, nix::sys::signal::Signal::SIGCONT);
-            let repainted = nix::sys::signal::kill(child, nix::sys::signal::Signal::SIGWINCH);
+            let continued = signal_child(self.child_pid, ChildSignal::Continue);
+            let repainted = signal_child(self.child_pid, ChildSignal::Repaint);
             trace(&format!(
-                "continued the child: {continued:?}, asked it to repaint: {repainted:?}"
+                "continued the child: {continued}, asked it to repaint: {repainted}"
             ));
         }
         self.dirty = true;
@@ -784,6 +785,46 @@ impl Host {
     }
 }
 
+/// The job-control signals the host sends its child (unix only; Windows has no job control).
+#[derive(Clone, Copy)]
+enum ChildSignal {
+    Stop,
+    Continue,
+    Repaint,
+}
+
+/// Send the child one of them; what came of it, for the trace.
+#[cfg(unix)]
+fn signal_child(pid: u32, signal: ChildSignal) -> String {
+    use nix::sys::signal::{Signal, kill};
+    let number = match signal {
+        ChildSignal::Stop => Signal::SIGSTOP,
+        ChildSignal::Continue => Signal::SIGCONT,
+        ChildSignal::Repaint => Signal::SIGWINCH,
+    };
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(pid).unwrap_or(-1));
+    format!("{:?}", kill(pid, number))
+}
+
+#[cfg(not(unix))]
+fn signal_child(_pid: u32, _signal: ChildSignal) -> String {
+    "no job control here".to_owned()
+}
+
+/// This process stops until the shell brings it back (`fg`); what came of it, for the trace.
+#[cfg(unix)]
+fn stop_self() -> String {
+    format!(
+        "{:?}",
+        nix::sys::signal::raise(nix::sys::signal::Signal::SIGTSTP)
+    )
+}
+
+#[cfg(not(unix))]
+fn stop_self() -> String {
+    "no job control here".to_owned()
+}
+
 /// The child's exit, stop and continuation, as `waitpid` reports them (the
 /// pseudo-terminal's own `wait` does not look at stops).
 #[cfg(unix)]
@@ -898,14 +939,13 @@ fn spawn_resizes(tx: Sender<Event>) {
 
 /// Without `waitpid`'s view of stops: the child's exit as the pseudo-terminal reports it.
 #[cfg(not(unix))]
-fn spawn_waiter(mut child: Box<dyn portable_pty::Child + Send + Sync>, tx: Sender<Event>) {
+fn spawn_waiter(
+    mut child: Box<dyn portable_pty::Child + Send + Sync>,
+    tx: Sender<Event>,
+    _self_stops: Arc<AtomicUsize>,
+) {
     thread::spawn(move || {
-        let code = child
-            .wait()
-            .ok()
-            .and_then(|status| status.exit_code())
-            .and_then(|code| u32::try_from(code).ok())
-            .unwrap_or(1);
+        let code = child.wait().ok().map_or(1, |status| status.exit_code());
         let _ = tx.send(Event::Exit(code));
     });
 }

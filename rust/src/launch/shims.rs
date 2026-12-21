@@ -165,19 +165,37 @@ pub struct Removed {
 }
 
 fn write_script(path: &Path, text: &str) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
     fs::write(path, text)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+/// The shim directory, owner only where the system has modes.
+fn make_shim_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
 }
 
 /// Write both shims and put the shim directory first on PATH (the shell rc files).
 pub fn install_shims(home: &Home, vars: &Vars, program: &Path) -> io::Result<Installed> {
-    use std::os::unix::fs::DirBuilderExt as _;
+    if cfg!(windows) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the shims are shell scripts; Windows has none (start Claude Code with `zclaude`)",
+        ));
+    }
     let dir = shim_dir(home);
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
+    make_shim_dir(&dir)?;
     let table = home.root().join("launch.env");
     let off = home.off_marker();
     let spec = ShimSpec {
@@ -321,6 +339,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn installs_both_shims_executable_and_one_path_line_that_replaces_itself() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
@@ -355,6 +374,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn the_status_says_whether_the_shim_comes_first_on_the_path() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join(".zclaude"));

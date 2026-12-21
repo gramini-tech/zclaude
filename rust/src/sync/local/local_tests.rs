@@ -88,6 +88,7 @@ fn a_machine_that_never_touched_routing_or_accounts_says_nothing_of_them() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn the_default_account_is_not_synced_and_a_pin_is_written_from_the_home_directory() {
     let m = machine();

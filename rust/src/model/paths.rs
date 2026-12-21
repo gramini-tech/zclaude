@@ -161,6 +161,16 @@ pub fn canonical_config_dir(raw: &str, cwd: &Path) -> Result<String, PathError> 
     } else {
         format!("{}/{raw}", cwd.display())
     };
+    // Windows: separators are `/` here, and a verbatim prefix (`\\?\`, what canonicalising
+    // gives) is not part of the name.
+    let joined = if cfg!(windows) {
+        let slashed = joined.replace('\\', "/");
+        slashed
+            .strip_prefix("//?/")
+            .map_or(slashed.clone(), str::to_owned)
+    } else {
+        joined
+    };
     let mut out = normalize_posix(&joined).nfc().collect::<String>();
     while out.len() > 1 && out.ends_with('/') {
         out.pop();
@@ -180,6 +190,15 @@ fn normalize_posix(path: &str) -> String {
             }
             other => parts.push(other),
         }
+    }
+    // A Windows drive (`C:`) is the root: `C:/Users/u`, not `/C:/Users/u`.
+    if parts.first().is_some_and(|p| {
+        p.len() == 2
+            && p.ends_with(':')
+            && p.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+    }) && cfg!(windows)
+    {
+        return parts.join("/");
     }
     format!("/{}", parts.join("/"))
 }

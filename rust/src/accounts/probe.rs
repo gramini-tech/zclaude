@@ -50,7 +50,7 @@ pub struct Found {
 /// profile's is derived from its directory; [`crate::model::credentials::Login`] names either.
 pub fn read_login(security: &impl Security, login: &Login, env: &Env) -> Found {
     let on_disk = std::fs::symlink_metadata(login.file()).is_ok();
-    if !keychain::available(env) {
+    if !keychain::claude_uses_keychain(env) {
         // No Keychain to read: the file is looked at, never parsed for its text (Node on Linux).
         return Found {
             where_: if on_disk { Where::File } else { Where::None },
@@ -202,7 +202,7 @@ pub fn forget_credential(
     env: &Env,
     keychain: &impl keychain::Keychain,
 ) -> bool {
-    if !keychain::available(env) {
+    if !keychain::claude_uses_keychain(env) {
         return false;
     }
     let service = claude_credential_service(Some(canonical_dir));

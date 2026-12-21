@@ -52,6 +52,14 @@ x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
 [target."cfg(unix)".dependencies]
 nix = { version = "0.32.0", features = ["fs", "poll", "signal", "term", "user"] }
 
+# Linux needs no dependency for the Secret Service: zclaude drives the system's own `secret-tool`
+# and `busctl` (model::keychain/secret_service.rs). The Secret Service crates (zbus underneath)
+# measured +1,145,072 bytes on the static musl binary (9,151,824 against the 8 MiB budget that
+# the build already fills to 8,005,752; srv1, 21 Dec 2026).
+# Windows: the same secrets go to the Credential Manager. (The crate has no store on other targets.)
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+
 [dev-dependencies]
 tempfile = { version = "3.27.0" }
 

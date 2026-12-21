@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 
 use crate::model::active::Accounts;
 use crate::model::api::Client;
-use crate::model::credentials::{SystemSecurity, read_keychain};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Kind, Profile, Provider, Registry};
@@ -23,6 +22,7 @@ use crate::model::store::{self, Read};
 use serde_json::{Map, Value, json};
 
 use crate::model::collate::locale_compare;
+use crate::model::keychain::SystemKeychain;
 
 /// The profile fields that describe it on any machine; `dir` and credential service names are this machine's.
 const PORTABLE: [&str; 9] = [
@@ -148,34 +148,13 @@ impl<'a> Local<'a> {
         Path::new(dir).parent().map(Path::to_path_buf)
     }
 
-    pub(crate) fn zai_account(root: &Path) -> String {
-        let dirname = root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        format!("zai:{dirname}")
-    }
-
-    pub(crate) fn keychain_in_use(&self) -> bool {
-        cfg!(target_os = "macos") && !self.env.flag("ZCLAUDE_NO_KEYCHAIN")
-    }
-
     fn zai_key(&self, name: &str) -> Option<String> {
         let registry = self.registry();
         let root = Self::profile_root(registry.get(name)?)?;
-        let key = if self.keychain_in_use() {
-            read_keychain(&SystemSecurity, "zclaude", &Self::zai_account(&root))
-                .ok()
-                .flatten()
-        } else {
-            let text = std::fs::read_to_string(root.join("zai-credentials.json")).ok()?;
-            let value: Value = serde_json::from_str(&text).ok()?;
-            value
-                .get("apiKey")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
-        key.map(|k| k.trim().to_owned()).filter(|k| !k.is_empty())
+        crate::accounts::store::zai_key_at(&root, self.env, &SystemKeychain)
+            .ok()
+            .flatten()
+            .map(|(key, _)| key)
     }
 
     fn zai_email(&self, name: &str) -> Option<String> {
@@ -185,11 +164,7 @@ impl<'a> Local<'a> {
             Read::Json(v) => v.get("email").and_then(Value::as_str).map(str::to_owned),
             _ => None,
         };
-        let mut email = if self.keychain_in_use() {
-            None
-        } else {
-            from("zai-credentials.json")
-        };
+        let mut email = from("zai-credentials.json");
         if email.is_none() {
             email = from("zai-profile.json");
         }

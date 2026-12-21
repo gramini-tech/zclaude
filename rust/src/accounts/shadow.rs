@@ -6,8 +6,8 @@
 //! whole life (owner, 20 Dec 2026).
 //!
 //! The shadow is the snapshot a refused sign-in is rolled back from. It is kept
-//! where the login itself is kept: a `zclaude-shadow-*` Keychain item on macOS, a
-//! 0600 file in `<home>/shadow` elsewhere. It is written only while the login
+//! in the machine's secure store, a `zclaude-shadow-*` item (`model::keychain`), or,
+//! where there is none, a 0600 file in `<home>/shadow`. It is written only while the login
 //! matches the profile's account, and again whenever that login changes.
 
 use std::io;
@@ -51,23 +51,23 @@ fn is_own(profile: &Profile, identity: Option<&Value>) -> bool {
     })
 }
 
-fn read_shadow(
-    home: &Home,
-    canonical_dir: &str,
-    env: &Env,
-    security: &impl Security,
-) -> Option<Value> {
-    let text = if keychain::available(env) {
-        crate::model::credentials::read_keychain(
-            security,
-            &service(canonical_dir),
-            &crate::model::credentials::credential_account(env),
-        )
-        .ok()
-        .flatten()
-    } else {
-        std::fs::read_to_string(file(home, canonical_dir)).ok()
-    }?;
+/// The shadow's text: the secure store first, then the file a run without a store wrote.
+fn read_shadow(home: &Home, canonical_dir: &str, env: &Env, kc: &impl Keychain) -> Option<Value> {
+    let from_store = || {
+        keychain::available(env).then(|| {
+            keychain::OwnItem::new(&service(canonical_dir))
+                .and_then(|item| {
+                    keychain::read(
+                        kc,
+                        &item,
+                        &crate::model::credentials::credential_account(env),
+                    )
+                })
+                .ok()
+                .flatten()
+        })?
+    };
+    let text = from_store().or_else(|| std::fs::read_to_string(file(home, canonical_dir)).ok())?;
     serde_json::from_str(&text).ok()
 }
 
@@ -79,6 +79,7 @@ fn write_shadow(
     kc: &impl Keychain,
 ) -> Result<(), io::Error> {
     if keychain::available(env) {
+        // The store is the shadow's one home from now on: the file goes.
         keychain::OwnItem::new(&service(canonical_dir))
             .and_then(|item| {
                 keychain::write(
@@ -89,7 +90,9 @@ fn write_shadow(
                 )
             })
             .map_err(|e| e.to_string())
-            .map_err(io::Error::other)
+            .map_err(io::Error::other)?;
+        let _ = std::fs::remove_file(file(home, canonical_dir));
+        Ok(())
     } else {
         crate::model::store::write_text_atomic(&file(home, canonical_dir), text, 0o600)
     }
@@ -131,7 +134,7 @@ pub fn keep(
         return Ok("skipped");
     }
     let kept = kept_json(&snapshot);
-    let before = read_shadow(home, dir, env, security);
+    let before = read_shadow(home, dir, env, kc);
     if before
         .as_ref()
         .and_then(|b| serde_json::to_string(b).ok())
@@ -154,7 +157,7 @@ pub fn restore(
     kc: &impl Keychain,
 ) -> Result<(), &'static str> {
     let dir = profile.dir().ok_or("no copy of its own login was kept")?;
-    let Some(kept) = read_shadow(home, dir, env, security) else {
+    let Some(kept) = read_shadow(home, dir, env, kc) else {
         return Err("no copy of its own login was kept");
     };
     if !is_own(profile, kept.get("identity")) {

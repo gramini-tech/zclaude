@@ -31,6 +31,7 @@ mod start;
 mod table;
 mod table_build;
 #[cfg(test)]
+#[cfg(unix)]
 mod test_support;
 
 pub use envs::{Vars, build_plain_env, build_profile_env, env_of, process_vars};

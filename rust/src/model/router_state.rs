@@ -129,6 +129,21 @@ pub fn router_token(home: &Home) -> io::Result<String> {
     Ok(token)
 }
 
+/// Whether the daemon of this home answers on its recorded port: the one test of "running"
+/// that needs no service manager, so Windows, whose `schtasks` reports a task's state in the
+/// system's language, uses it too.
+#[must_use]
+pub fn daemon_answers(home: &Home) -> bool {
+    let Some(state) = RouterState::read(home).filter(|s| pid_alive(s.pid)) else {
+        return false;
+    };
+    std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], state.port)),
+        std::time::Duration::from_millis(500),
+    )
+    .is_ok()
+}
+
 /// Whether a process exists (signal 0; EPERM means it exists under another user).
 #[cfg(unix)]
 #[must_use]
@@ -145,9 +160,15 @@ pub fn pid_alive(pid: u32) -> bool {
 
 #[cfg(not(unix))]
 #[must_use]
-pub fn pid_alive(_pid: u32) -> bool {
-    // Windows: process probing lands with the Windows phase; until then trust the record.
-    true
+pub fn pid_alive(pid: u32) -> bool {
+    // Windows: `tasklist` lists a process by its pid as `"image","pid",...`; a pid that is not
+    // there prints `INFO: No tasks...`. A probe that cannot run trusts the record.
+    let mut command = std::process::Command::new("tasklist");
+    command.args(["/fi", &format!("PID eq {pid}"), "/fo", "csv", "/nh"]);
+    match crate::model::proc::run(&mut command, None, std::time::Duration::from_secs(5)) {
+        Ok(ran) if ran.ok && !ran.timed_out => ran.stdout.contains(&format!("\"{pid}\"")),
+        _ => true,
+    }
 }
 
 #[cfg(test)]

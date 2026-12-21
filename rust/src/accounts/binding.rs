@@ -145,7 +145,7 @@ pub fn snapshot_login(
         service: claude_credential_service(Some(canonical_dir)),
         file,
         where_: login.where_,
-        has_keychain: cfg!(target_os = "macos"),
+        has_keychain: keychain::claude_uses_keychain(env),
         credential: if login.where_ == Where::Keychain {
             login.secret
         } else {

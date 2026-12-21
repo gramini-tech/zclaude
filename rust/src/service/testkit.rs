@@ -85,7 +85,12 @@ impl Scratch {
     }
 
     fn dir_in(root: &std::path::Path, name: &str) -> String {
-        format!("{}/profiles/{name}/home", root.display())
+        // Spelled as a configuration directory is, on every system (Windows: `C:/...`).
+        crate::model::paths::canonical_config_dir(
+            &format!("{}/profiles/{name}/home", root.display()),
+            std::path::Path::new("/"),
+        )
+        .unwrap_or_default()
     }
 
     /// The canonical config directory of a profile.

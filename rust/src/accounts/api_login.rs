@@ -74,7 +74,7 @@ pub fn login(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
         "GET" => {
             let registry = support::registry(ctx.home);
             let profile = require(&registry, name, None)?;
-            let security = support::keychain();
+            let security = crate::model::credentials::SystemSecurity;
             let probed = probe(&profile, ctx.home, ctx.env, &security, &kc);
             Ok(json!({
                 "name": profile.name,
@@ -137,7 +137,7 @@ fn post(
         (ctx.emit)(json!({ "kind": "profiles", "name": profile.name }));
         return Ok(json!({ "location": location, "name": profile.name }));
     }
-    let security = support::keychain();
+    let security = crate::model::credentials::SystemSecurity;
     match call.field("step") {
         Some("start") if profile.provider() == Some(Provider::Anthropic) => {
             crate::accounts::login_flow::start(ctx, call, &profile)

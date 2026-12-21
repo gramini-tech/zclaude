@@ -1,8 +1,8 @@
 //! What sync keeps in this machine's own secret store (src/sync/secrets.js): the
 //! Google sign-in's refresh token, the vault key, and this machine's device key.
-//! None is ever uploaded. In the macOS Keychain under services of their own, else
-//! in `sync/secrets.json` (0600). A process the Keychain shuts out (an SSH
-//! session) is served by the keys agent.
+//! None is ever uploaded. In the machine's secure store under services of their own
+//! (`model::keychain`), else in `sync/secrets.json` (0600); a read looks in the store, then in
+//! the file. A process the store shuts out (an SSH session) is served by the keys agent.
 
 use crate::model::credentials::credential_account;
 use crate::model::env::Env;
@@ -57,10 +57,6 @@ pub struct Secrets<'a> {
 }
 
 impl Secrets<'_> {
-    fn keychain(&self) -> bool {
-        cfg!(target_os = "macos") && !self.env.flag("ZCLAUDE_NO_KEYCHAIN")
-    }
-
     fn file(&self) -> std::path::PathBuf {
         sync_dir(self.home).join("secrets.json")
     }
@@ -72,6 +68,13 @@ impl Secrets<'_> {
         }
     }
 
+    fn file_value(&self, which: Secret) -> Option<String> {
+        self.stored()
+            .get(which.key())
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }
+
     fn put_file(&self, map: &Map<String, Value>) -> Result<(), SecretError> {
         store::write_json_atomic(&self.file(), map, 0o600).map_err(|e| SecretError::File {
             path: self.file().display().to_string(),
@@ -79,74 +82,103 @@ impl Secrets<'_> {
         })
     }
 
-    pub fn read(&self, which: Secret) -> Result<Option<String>, SecretError> {
-        if !self.keychain() {
-            let stored = self.stored();
-            return Ok(stored
-                .get(which.key())
-                .and_then(Value::as_str)
-                .map(str::to_owned));
+    /// Drop a secret from the file, when a copy is there: the store is its one home now.
+    fn drop_from_file(&self, which: Secret) -> Result<(), SecretError> {
+        let mut map = self.stored();
+        if map.remove(which.key()).is_some() {
+            self.put_file(&map)?;
+        }
+        Ok(())
+    }
+
+    /// Whether this process keeps its secrets in the secure store.
+    fn in_store(&self) -> bool {
+        keychain::available(self.env)
+    }
+
+    /// Ask the keys agent in the store's place (a process the store shuts out, in an SSH session).
+    fn via_agent(
+        &self,
+        which: Secret,
+        op: &str,
+        value: Option<&str>,
+    ) -> Result<Option<String>, SecretError> {
+        keys_agent::ask(
+            self.home,
+            self.env,
+            op,
+            which.service(),
+            &credential_account(self.env),
+            value,
+        )
+        .map(|reply| reply.and_then(|v| v.as_str().map(str::to_owned)))
+        .map_err(SecretError::Agent)
+    }
+
+    /// The store's answer, when this process uses the store; `None` when it does not.
+    fn item<T>(
+        &self,
+        which: Secret,
+        ask: impl FnOnce(&OwnItem, &str) -> Result<T, KeychainError>,
+    ) -> Result<Option<T>, SecretError> {
+        if !self.in_store() {
+            return Ok(None);
         }
         let item = OwnItem::new(which.service())?;
-        let account = credential_account(self.env);
-        match keychain::read(&SystemKeychain, &item, &account) {
-            Err(KeychainError::ShutOut(_)) if keys_agent::usable(self.env) => {
-                let reply =
-                    keys_agent::ask(self.home, self.env, "read", which.service(), &account, None)
-                        .map_err(SecretError::Agent)?;
-                Ok(reply.and_then(|v| v.as_str().map(str::to_owned)))
+        ask(&item, &credential_account(self.env))
+            .map(Some)
+            .map_err(Into::into)
+    }
+
+    pub fn read(&self, which: Secret) -> Result<Option<String>, SecretError> {
+        let found = match self.item(which, |item, account| {
+            keychain::read(&SystemKeychain, item, account)
+        }) {
+            Err(SecretError::Keychain(KeychainError::ShutOut(_)))
+                if keys_agent::usable(self.env) =>
+            {
+                Some(self.via_agent(which, "read", None)?)
             }
-            other => Ok(other?),
-        }
+            found => found?,
+        };
+        Ok(found.flatten().or_else(|| self.file_value(which)))
     }
 
     pub fn write(&self, which: Secret, value: &str) -> Result<(), SecretError> {
-        if !self.keychain() {
-            let mut map = self.stored();
-            map.insert(which.key().to_owned(), Value::String(value.to_owned()));
-            return self.put_file(&map);
+        let stored = match self.item(which, |item, account| {
+            keychain::write(&SystemKeychain, item, account, value)
+        }) {
+            Err(SecretError::Keychain(KeychainError::ShutOut(_)))
+                if keys_agent::usable(self.env) =>
+            {
+                self.via_agent(which, "write", Some(value))
+                    .map(|_| Some(()))?
+            }
+            stored => stored?,
+        };
+        if stored == Some(()) {
+            return self.drop_from_file(which);
         }
-        let item = OwnItem::new(which.service())?;
-        let account = credential_account(self.env);
-        match keychain::write(&SystemKeychain, &item, &account, value) {
-            Err(KeychainError::ShutOut(_)) if keys_agent::usable(self.env) => keys_agent::ask(
-                self.home,
-                self.env,
-                "write",
-                which.service(),
-                &account,
-                Some(value),
-            )
-            .map(|_| ())
-            .map_err(SecretError::Agent),
-            other => Ok(other?),
-        }
+        let mut map = self.stored();
+        map.insert(which.key().to_owned(), Value::String(value.to_owned()));
+        self.put_file(&map)
     }
 
     /// Forget a secret; a missing one is success.
     pub fn remove(&self, which: Secret) -> Result<(), SecretError> {
-        if !self.keychain() {
-            let mut map = self.stored();
-            if map.remove(which.key()).is_some() {
-                self.put_file(&map)?;
+        match self.item(which, |item, account| {
+            keychain::remove(&SystemKeychain, item, account).map(|_| ())
+        }) {
+            Err(SecretError::Keychain(KeychainError::ShutOut(_)))
+                if keys_agent::usable(self.env) =>
+            {
+                self.via_agent(which, "remove", None)?;
             }
-            return Ok(());
+            removed => {
+                removed?;
+            }
         }
-        let item = OwnItem::new(which.service())?;
-        let account = credential_account(self.env);
-        match keychain::remove(&SystemKeychain, &item, &account) {
-            Err(KeychainError::ShutOut(_)) if keys_agent::usable(self.env) => keys_agent::ask(
-                self.home,
-                self.env,
-                "remove",
-                which.service(),
-                &account,
-                None,
-            )
-            .map(|_| ())
-            .map_err(SecretError::Agent),
-            other => other.map(|_| ()).map_err(Into::into),
-        }
+        self.drop_from_file(which)
     }
 }
 

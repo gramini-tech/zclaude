@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::model::env::Env;
+use crate::model::keychain::{self, Health};
 use crate::model::paths::Home;
 use crate::model::router_state::{RouterState, pid_alive};
 use serde_json::{Value, json};
@@ -195,6 +196,38 @@ fn editors(env: &Env) -> Value {
     )
 }
 
+/// Where zclaude's own secrets are kept (Z.ai keys, sync's vault and device keys) and whether
+/// that store can be used from here (`model::keychain`).
+fn secrets(env: &Env, home: &Home) -> Value {
+    match keychain::health(env) {
+        Health::Ready(store) => check(
+            "secrets",
+            "ok",
+            format!("zclaude's own secrets are in the {}", store.name()),
+            None,
+        ),
+        Health::Locked => check(
+            "secrets",
+            "warn",
+            "the Secret Service is running but its default collection is locked",
+            Some(
+                "Unlock the keyring in your desktop session; until then no secret can be read or written.",
+            ),
+        ),
+        Health::Files(why) => check(
+            "secrets",
+            "ok",
+            format!(
+                "{why}: zclaude's own secrets are 0600 files under {}",
+                home.root().display()
+            ),
+            Some(
+                "Fine on a single-user machine. For a keyring, install and unlock GNOME Keyring or KWallet, or clear ZCLAUDE_NO_KEYCHAIN.",
+            ),
+        ),
+    }
+}
+
 fn newer_release(home: &Home, env: &Env, current: &str) -> Value {
     let latest = update::latest_version(home, env, false);
     match latest {
@@ -241,6 +274,7 @@ pub fn run(home: &Home, env: &Env, exe: &Path, version: &str) -> Value {
         on_path(exe, env),
         daemon(home),
         claude_code(env, home),
+        secrets(env, home),
         logs(env),
         editors(env),
         newer_release(home, env, version),

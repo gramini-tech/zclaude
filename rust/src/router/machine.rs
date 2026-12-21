@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::model::credentials::{self, Login, SystemSecurity};
 use crate::model::env::Env;
+use crate::model::keychain::SystemKeychain;
 use crate::model::paths::Home;
 use crate::model::registry::{Kind, Profile, Provider, Registry};
 use crate::model::usage::UsageCache;
@@ -778,7 +779,8 @@ impl Logins for Machine {
             .remove(profile);
     }
 
-    /// Node's `loadCredential` for Z.ai: the Keychain item `zclaude` / `zai:<directory name>` on macOS, else the file.
+    /// Node's `loadCredential` for Z.ai: the secure store's `zclaude` item for the profile's
+    /// directory, else its file (`accounts::store::zai_key_at`).
     fn zai_key(&self, profile: Option<&str>) -> Result<String, String> {
         let record = self
             .zai_profile(profile)
@@ -789,27 +791,8 @@ impl Logins for Machine {
         let root = Path::new(dir)
             .parent()
             .ok_or("a Z.ai profile without a directory")?;
-        let dirname = root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(&record.name);
-        if cfg!(target_os = "macos") && !self.env.flag("ZCLAUDE_NO_KEYCHAIN") {
-            let account = format!("zai:{dirname}");
-            return credentials::read_keychain(&SystemSecurity, "zclaude", &account)
-                .map_err(|e| e.to_string())?
-                .map(|k| k.trim().to_owned())
-                .filter(|k| !k.is_empty())
-                .ok_or_else(|| format!("{} has no Z.ai key", record.name));
-        }
-        let text = std::fs::read_to_string(root.join("zai-credentials.json"))
-            .map_err(|e| e.to_string())?;
-        let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        value
-            .get("apiKey")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .map(str::to_owned)
+        crate::accounts::store::zai_key_at(root, &self.env, &SystemKeychain)?
+            .map(|(key, _)| key)
             .ok_or_else(|| format!("{} has no Z.ai key", record.name))
     }
 
@@ -887,7 +870,7 @@ mod tests {
         .unwrap();
         let registry = format!(
             r#"{{"version":1,"profiles":{{"work":{{"provider":"anthropic","dir":"{}"}}}}}}"#,
-            config.display()
+            config.display().to_string().replace('\\', "/")
         );
         std::fs::write(home.registry(), registry).unwrap();
         let machine = Machine::new(home.clone(), Env::default(), PathBuf::from("/"));

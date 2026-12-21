@@ -327,5 +327,6 @@ fn wanted(
 }
 
 #[cfg(test)]
+#[cfg(unix)]
 #[path = "exec_tests.rs"]
 mod exec_tests;

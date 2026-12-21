@@ -63,7 +63,15 @@ pub struct Machine {
 
 pub fn machine() -> Machine {
     let root = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(root.path()).unwrap();
+    let canonical = std::fs::canonicalize(root.path()).unwrap();
+    // Windows canonicalises to a verbatim `\\?\C:\...` path, which no zclaude path ever is.
+    let base = PathBuf::from(
+        canonical
+            .to_string_lossy()
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&canonical.to_string_lossy())
+            .to_owned(),
+    );
     let user = base.join("user");
     let zhome = user.join(".zclaude");
     std::fs::create_dir_all(&zhome).unwrap();
@@ -104,9 +112,16 @@ fn copy_tree(from: &Path, to: &Path, old: &str, new: &str) {
         if entry.file_type().unwrap().is_dir() {
             copy_tree(&entry.path(), &target, old, new);
         } else {
+            // A Windows path put into JSON text has its backslashes escaped.
+            let is_json = entry.path().extension().is_some_and(|e| e == "json");
+            let new = if cfg!(windows) && is_json {
+                new.replace('\\', "\\\\")
+            } else {
+                new.to_owned()
+            };
             let text = std::fs::read_to_string(entry.path())
                 .unwrap()
-                .replace(old, new);
+                .replace(old, &new);
             std::fs::write(target, text).unwrap();
         }
     }

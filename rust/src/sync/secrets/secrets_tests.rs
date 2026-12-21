@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 
 use super::*;
@@ -25,6 +26,7 @@ fn the_file_store_keeps_an_object_of_strings_private_to_the_user() {
         stored,
         serde_json::json!({ "google": r#"{"refreshToken":"r","email":"e"}"#, "vault": "a2V5" })
     );
+    #[cfg(unix)]
     assert_eq!(
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600

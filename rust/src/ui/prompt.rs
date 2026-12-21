@@ -5,7 +5,6 @@
 //! a recorded script.
 
 use std::io::Write;
-use std::os::fd::AsFd as _;
 use std::time::{Duration, Instant};
 
 use super::keys::{Keypress, Line, Parser, Signal};
@@ -211,8 +210,10 @@ impl Terminal {
     }
 
     /// Read stdin for up to `till`.
+    #[cfg(unix)]
     fn read(till: Option<Duration>) -> Option<String> {
         use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+        use std::os::fd::AsFd as _;
         let stdin = std::io::stdin();
         let mut fd = [PollFd::new(stdin.as_fd(), PollFlags::POLLIN)];
         let timeout = PollTimeout::try_from(till.map_or(i32::MAX, |d| {
@@ -231,6 +232,43 @@ impl Terminal {
         } else {
             String::from_utf8_lossy(bytes.get(..n).unwrap_or_default()).into_owned()
         })
+    }
+
+    /// Read stdin for up to `till`. Windows has no `poll` on the console: a thread reads stdin
+    /// and hands each read over, and this waits for one.
+    #[cfg(not(unix))]
+    fn read(till: Option<Duration>) -> Option<String> {
+        use std::io::Read as _;
+        use std::sync::mpsc::{Receiver, channel};
+        use std::sync::{Mutex, OnceLock};
+        static INPUT: OnceLock<Mutex<Receiver<Vec<u8>>>> = OnceLock::new();
+        let input = INPUT.get_or_init(|| {
+            let (tx, rx) = channel();
+            std::thread::spawn(move || {
+                let mut stdin = std::io::stdin().lock();
+                let mut bytes = [0u8; 1024];
+                loop {
+                    let n = stdin.read(&mut bytes).unwrap_or(0);
+                    if tx
+                        .send(bytes.get(..n).unwrap_or_default().to_vec())
+                        .is_err()
+                        || n == 0
+                    {
+                        break;
+                    }
+                }
+            });
+            Mutex::new(rx)
+        });
+        let input = input
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bytes = match till {
+            Some(wait) => input.recv_timeout(wait).ok()?,
+            None => input.recv().unwrap_or_default(),
+        };
+        // A closed input reads nothing; the engine ends the prompt on it.
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// Run `f` with the terminal's `Io`: raw mode on for the duration, off again after.

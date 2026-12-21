@@ -165,6 +165,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)]
     fn the_reply_bodies_have_nodes_keys() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join(".zclaude"));

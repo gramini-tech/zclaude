@@ -178,6 +178,7 @@ fn a_round_installs_the_login_node_sealed_and_removes_it_from_the_vault() {
         text.ends_with("}\n") && text.contains("test-access-not-real"),
         "{text}"
     );
+    #[cfg(unix)]
     assert_eq!(
         std::os::unix::fs::PermissionsExt::mode(
             &std::fs::metadata(credentials(&m)).unwrap().permissions()

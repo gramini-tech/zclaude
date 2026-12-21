@@ -724,5 +724,6 @@ fn warn_if_busy(ctx: &Ctx<'_>, session: &SessionSeed) {
 }
 
 #[cfg(test)]
+#[cfg(unix)]
 #[path = "start_tests.rs"]
 mod start_tests;

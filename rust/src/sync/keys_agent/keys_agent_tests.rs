@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -41,23 +42,29 @@ fn a_bad_request_is_answered_not_dropped() {
 fn asking_is_for_ssh_sessions_only_and_never_inside_the_agent() {
     let plain = Env::from_pairs([("HOME", "/h")]);
     assert!(!usable(&plain));
-    assert!(usable(&Env::from_pairs([(
-        "SSH_CONNECTION",
-        "1.2.3.4 1 5.6.7.8 22"
-    )])));
-    assert!(usable(&Env::from_pairs([("SSH_TTY", "/dev/ttys001")])));
+    // Only macOS asks the agent: elsewhere an SSH session reaches the store itself.
+    let on_mac = cfg!(target_os = "macos");
+    assert_eq!(
+        usable(&Env::from_pairs([(
+            "SSH_CONNECTION",
+            "1.2.3.4 1 5.6.7.8 22"
+        )])),
+        on_mac
+    );
+    assert_eq!(
+        usable(&Env::from_pairs([("SSH_TTY", "/dev/ttys001")])),
+        on_mac
+    );
     assert!(!usable(&Env::from_pairs([
         ("SSH_TTY", "/dev/ttys001"),
         (AGENT_FLAG, "1")
     ])));
     let m = machine();
     let error = ask(&m.home, &plain, "read", "zclaude-sync-vault", "u", None).unwrap_err();
-    assert!(
-        error.contains("cannot reach the Keychain itself"),
-        "{error}"
-    );
+    assert!(error.contains("does not ask the keys agent"), "{error}");
 }
 
+#[cfg(unix)]
 #[test]
 fn serves_over_a_private_socket_refuses_the_default_login_and_exits_idle() {
     let m = machine();

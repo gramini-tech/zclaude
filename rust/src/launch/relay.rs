@@ -21,9 +21,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
-
 const POLL: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_secs(3);
 const GRACE: Duration = Duration::from_secs(10);
@@ -227,12 +224,27 @@ fn monitor(
             "session idle on the wrong account; ended it at the turn boundary"
         );
         sleep_unless_exited(GRACE, exited);
-        if !exited.load(Ordering::Relaxed)
-            && let Ok(pid) = i32::try_from(pid)
-        {
-            let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
+        if !exited.load(Ordering::Relaxed) {
+            end_process(pid);
         }
         return;
+    }
+}
+
+/// Ask the process to end (SIGTERM; Windows has no such signal, so `taskkill` without `/F`).
+fn end_process(pid: u32) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(pid) {
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGTERM,
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string()])
+            .output();
     }
 }
 

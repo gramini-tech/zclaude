@@ -43,9 +43,13 @@ pub fn real_folder(dir: &str, cwd: &Path) -> String {
     let Ok(canonical) = canonical_config_dir(dir, cwd) else {
         return dir.to_owned();
     };
+    // Spelled as a configuration directory is (on Windows that drops the verbatim `\\?\`).
     std::fs::canonicalize(&canonical)
         .ok()
-        .and_then(|real| real.to_str().map(str::to_owned))
+        .and_then(|real| {
+            real.to_str()
+                .and_then(|real| canonical_config_dir(real, cwd).ok())
+        })
         .unwrap_or(canonical)
 }
 
@@ -249,6 +253,7 @@ mod tests {
         assert_eq!(cleared.pins.len(), 1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_pin_through_a_symlink_is_kept_under_the_real_folder() {
         let (dir, home) = scratch();

@@ -74,6 +74,8 @@ pub struct Ran {
 /// Runs `/usr/bin/security`; injectable so tests never touch a real Keychain.
 pub trait Security {
     fn run(&self, args: &[&str]) -> Ran;
+    /// The same call with a script for `security -i` on its stdin (zclaude's own writes).
+    fn feed(&self, args: &[&str], stdin: Option<&str>) -> Ran;
 }
 
 /// The real one: the pinned binary, a 5 s limit, nothing from PATH.
@@ -83,6 +85,10 @@ pub struct SystemSecurity;
 impl Security for SystemSecurity {
     fn run(&self, args: &[&str]) -> Ran {
         security(args, None)
+    }
+
+    fn feed(&self, args: &[&str], stdin: Option<&str>) -> Ran {
+        security(args, stdin)
     }
 }
 
@@ -124,7 +130,7 @@ pub fn credential_account(env: &Env) -> String {
 }
 
 /// Node's `shutOut`: exit 36, or the Keychain's "interaction is not allowed" (-25308).
-fn shut_out(ran: &Ran) -> bool {
+pub(crate) fn shut_out(ran: &Ran) -> bool {
     ran.code == SHUT_OUT
         || ran.stderr.contains("interaction is not allowed")
         || ran.stderr.contains("-25308")
@@ -160,13 +166,14 @@ pub fn read_keychain(
     Ok((!secret.is_empty()).then(|| secret.to_owned()))
 }
 
-/// The login's text from wherever this platform keeps it.
+/// The login's text from wherever Claude Code keeps it on this platform: the Keychain on
+/// macOS, else `<dir>/.credentials.json` ([`crate::model::keychain::claude_uses_keychain`]).
 pub fn read_login(
     security: &impl Security,
     login: &Login,
     env: &Env,
 ) -> Result<Option<String>, ReadError> {
-    if cfg!(target_os = "macos") && !env.flag("ZCLAUDE_NO_KEYCHAIN") {
+    if crate::model::keychain::claude_uses_keychain(env) {
         return read_keychain(
             security,
             &login.keychain_service(),
@@ -246,6 +253,10 @@ mod tests {
             self.asked
                 .borrow_mut()
                 .push(args.iter().map(|a| (*a).to_owned()).collect());
+            self.answer.clone()
+        }
+
+        fn feed(&self, _args: &[&str], _stdin: Option<&str>) -> Ran {
             self.answer.clone()
         }
     }

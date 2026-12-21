@@ -165,6 +165,7 @@ fn rebuild(home: &Home, vars: &Vars, cwd: &Path, now_ms: u64) -> std::io::Result
 }
 
 #[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 

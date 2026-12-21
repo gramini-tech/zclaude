@@ -1,63 +1,195 @@
-//! zclaude's own Keychain items, read, written and removed through the pinned
-//! `/usr/bin/security` in the shape Claude Code uses itself (Node's
-//! credentials/keychain.js):
+//! zclaude's own secrets, each under a service name of its own, in whatever secure store the
+//! machine has. Which items may be touched is a type: [`OwnItem`] cannot name the default login's
+//! bare `Claude Code-credentials`, which belongs to Claude Code.
 //!
-//!   write   add-generic-password -U -a <user> -s <service> -X <hex>   (over `security -i`)
-//!   delete  delete-generic-password -a <user> -s <service>
+//!   macOS    the login Keychain, through the pinned `/usr/bin/security`, in the shape Claude Code
+//!            uses itself ([`mac`])
+//!   Linux    the Secret Service on the session bus (`org.freedesktop.secrets`: GNOME Keyring,
+//!            `KWallet`) when one is running ([`secret_service`]); else the file fallback
+//!   Windows  the Credential Manager, generic credentials ([`wincred`])
+//!   none     0600 files under `ZCLAUDE_HOME`, each area's own fallback ([`Store::Files`]);
+//!            `zclaude self doctor` names the store in use
 //!
-//! Which items may be touched is a type: [`OwnItem`] cannot name the default
-//! login's bare `Claude Code-credentials`, which belongs to Claude Code. The value
-//! goes as hex (`-X`) so a JSON blob survives the line protocol; `security -i`
-//! reads stdin with a 4096-byte buffer, so a longer command goes in argv; `-i`
-//! exits 0 when its inner command failed, so its stderr counts; every write is
-//! read back before it is reported done.
+//! Claude Code's own logins follow Claude Code, not this choice: on macOS they are Keychain items
+//! too ([`crate::model::credentials`]), elsewhere `.credentials.json` files; [`claude_uses_keychain`]
+//! says which, and nothing here writes a login.
+//!
+//! Every write is read back before it is reported done, on every store: this is a secret.
 
-use crate::model::credentials::{Ran, ReadError, Security, read_keychain};
+pub mod mac;
+#[cfg(target_os = "linux")]
+pub mod secret_service;
+#[cfg(windows)]
+pub mod wincred;
+
 use crate::model::env::Env;
-
-/// `security -i` reads stdin with a 4096-byte buffer; leave headroom.
-const STDIN_LINE_LIMIT: usize = 4096 - 64;
-const NOT_FOUND: i32 = 44;
-const SHUT_OUT: i32 = 36;
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeychainError {
     /// The item is not zclaude's: the default login is never served or written.
     #[error("{0} is not a zclaude item")]
     NotOwn(String),
-    /// This process's session may not use the Keychain (an SSH session).
-    #[error("the Keychain is shut out for {0}")]
+    /// The store refused this process: a locked keyring, or an SSH session with no part in the
+    /// desktop session's Keychain. Never read as "absent".
+    #[error(
+        "the secure store is shut out for {0} (a locked keyring, or an SSH session that cannot reach the desktop session's Keychain)"
+    )]
     ShutOut(String),
     #[error("{0}")]
     Failed(String),
 }
 
-/// A runner that can feed `security -i` its script; injectable so tests never touch a real Keychain.
-pub trait Keychain: Security + Send + Sync {
-    /// The same call with a script for `security -i` on its stdin.
-    fn feed(&self, args: &[&str], stdin: Option<&str>) -> Ran;
+/// A machine's secure store, as the three operations zclaude needs.
+pub trait Keychain: Send + Sync {
+    /// An item's text; `None` when there is none. A refusal is an error, never "absent".
+    fn read(&self, service: &str, account: &str) -> Result<Option<String>, KeychainError>;
+    /// Write an item (replacing any) and read it back.
+    fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), KeychainError>;
+    /// Remove an item; whether there was one (a missing item is not an error).
+    fn remove(&self, service: &str, account: &str) -> Result<bool, KeychainError>;
 }
 
-/// The real one: the pinned binary, a 5 s limit, nothing from `PATH`.
+/// The real store of this machine, never one from a test's script.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemKeychain;
 
-impl Security for SystemKeychain {
-    fn run(&self, args: &[&str]) -> Ran {
-        self.feed(args, None)
-    }
-}
-
 impl Keychain for SystemKeychain {
-    fn feed(&self, args: &[&str], stdin: Option<&str>) -> Ran {
-        crate::model::credentials::security(args, stdin)
+    fn read(&self, service: &str, account: &str) -> Result<Option<String>, KeychainError> {
+        platform::read(service, account)
+    }
+
+    fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), KeychainError> {
+        platform::write(service, account, secret)
+    }
+
+    fn remove(&self, service: &str, account: &str) -> Result<bool, KeychainError> {
+        platform::remove(service, account)
     }
 }
 
-/// Whether this machine keeps zclaude's items in the Keychain (Node's `keychainAvailable`).
+#[cfg(target_os = "linux")]
+use self::secret_service as platform;
+#[cfg(target_os = "macos")]
+use mac as platform;
+#[cfg(windows)]
+use wincred as platform;
+
+/// Where zclaude's own secrets are kept on this machine, for this process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Store {
+    /// The macOS login Keychain.
+    MacKeychain,
+    /// The Secret Service, on the session bus.
+    SecretService,
+    /// The Windows Credential Manager.
+    CredentialManager,
+    /// No secure store here (a headless server, or `ZCLAUDE_NO_KEYCHAIN`): 0600 files under `ZCLAUDE_HOME`.
+    Files,
+}
+
+impl Store {
+    /// The store in use now. On Linux a Secret Service that is not on the bus this process can
+    /// reach counts as none, so the same machine may answer differently from a desktop session and
+    /// from cron; each area's file fallback takes the latter.
+    #[must_use]
+    pub fn now(env: &Env) -> Self {
+        if env.flag("ZCLAUDE_NO_KEYCHAIN") {
+            Self::Files
+        } else {
+            Self::of_this_system()
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn of_this_system() -> Self {
+        Self::MacKeychain
+    }
+
+    #[cfg(target_os = "linux")]
+    fn of_this_system() -> Self {
+        linux_store()
+    }
+
+    #[cfg(windows)]
+    fn of_this_system() -> Self {
+        Self::CredentialManager
+    }
+
+    /// The name a person knows the store by, for lines that say where a key is.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::MacKeychain => "Keychain",
+            Self::SecretService => "Secret Service",
+            Self::CredentialManager => "Credential Manager",
+            Self::Files => "files",
+        }
+    }
+}
+
+/// Whether this process keeps zclaude's own secrets in the machine's secure store (Node's
+/// `keychainAvailable`, which knew only the macOS Keychain).
 #[must_use]
 pub fn available(env: &Env) -> bool {
+    Store::now(env) != Store::Files
+}
+
+/// Whether Claude Code itself reads a login from the Keychain here: macOS only (its
+/// `credentials/keychain.js`; 2.1.220 on Windows and 2.1.353 on Linux read `.credentials.json`).
+#[must_use]
+pub fn claude_uses_keychain(env: &Env) -> bool {
     cfg!(target_os = "macos") && !env.flag("ZCLAUDE_NO_KEYCHAIN")
+}
+
+/// What `self doctor` says about the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Health {
+    /// The store answers, and its collection (where it has one) is unlocked.
+    Ready(Store),
+    /// A Secret Service is on the bus but its default collection is locked.
+    Locked,
+    /// No secure store; why, in a sentence.
+    Files(String),
+}
+
+/// One look at the store for a person: [`available`] with the reason attached.
+#[must_use]
+pub fn health(env: &Env) -> Health {
+    if env.flag("ZCLAUDE_NO_KEYCHAIN") {
+        return Health::Files("ZCLAUDE_NO_KEYCHAIN is set".to_owned());
+    }
+    system_health()
+}
+
+#[cfg(target_os = "linux")]
+fn system_health() -> Health {
+    linux_health()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn system_health() -> Health {
+    Health::Ready(Store::of_this_system())
+}
+
+/// Linux's store: a Secret Service that is on the session bus right now, else none.
+#[cfg(target_os = "linux")]
+fn linux_store() -> Store {
+    if secret_service::running() {
+        Store::SecretService
+    } else {
+        Store::Files
+    }
+}
+
+/// Linux's answer for a person, by what is on the session bus ([`secret_service::status`]).
+#[cfg(target_os = "linux")]
+fn linux_health() -> Health {
+    use secret_service::Status;
+    match secret_service::status() {
+        Status::Running => Health::Ready(Store::SecretService),
+        Status::Locked => Health::Locked,
+        Status::Absent(why) => Health::Files(why),
+    }
 }
 
 /// A Keychain item that is zclaude's own: its Z.ai keys (`zclaude`), its own
@@ -99,21 +231,10 @@ impl OwnItem {
     }
 }
 
-fn shut_out(ran: &Ran) -> bool {
-    ran.code == SHUT_OUT
-        || ran.stderr.contains("interaction is not allowed")
-        || ran.stderr.contains("-25308")
-}
-
-fn quote(value: &str) -> String {
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-fn detail(ran: &Ran) -> String {
-    match ran.stderr.trim() {
-        "" => format!("security exited {}", ran.code),
-        text => text.to_owned(),
-    }
+/// Constant-time equality for a read-back, as Node's uses.
+#[must_use]
+pub fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// An item's text; `None` when there is none. A refusal is an error, never "absent".
@@ -122,14 +243,11 @@ pub fn read(
     item: &OwnItem,
     account: &str,
 ) -> Result<Option<String>, KeychainError> {
-    read_keychain(kc, item.service(), account).map_err(|e| match e {
-        ReadError::ShutOut(service) => KeychainError::ShutOut(service),
-        ReadError::Failed { .. } => KeychainError::Failed(e.to_string()),
-    })
+    kc.read(item.service(), account)
 }
 
-/// Write an item (replacing any) and read it back: `security -i` can truncate a long
-/// line and report nothing, and this is a secret.
+/// Write an item (replacing any) and read it back: a store can lose a long value and
+/// report nothing, and this is a secret.
 pub fn write(
     kc: &impl Keychain,
     item: &OwnItem,
@@ -139,45 +257,8 @@ pub fn write(
     if secret.is_empty() {
         return Err(KeychainError::Failed("a secret is required".to_owned()));
     }
-    let hex = crate::model::paths::hex(secret.as_bytes());
-    let command = format!(
-        "add-generic-password -U -a {} -s {} -X {hex}\n",
-        quote(account),
-        quote(item.service())
-    );
-    let via_stdin = command.len() <= STDIN_LINE_LIMIT;
-    let ran = if via_stdin {
-        kc.feed(&["-i"], Some(&command))
-    } else {
-        kc.feed(
-            &[
-                "add-generic-password",
-                "-U",
-                "-a",
-                account,
-                "-s",
-                item.service(),
-                "-X",
-                &hex,
-            ],
-            None,
-        )
-    };
-    let lowered = ran.stderr.to_lowercase();
-    let failed = ran.code != 0
-        || (via_stdin
-            && (lowered.contains("error") || lowered.contains("failed") || shut_out(&ran)));
-    if failed && shut_out(&ran) {
-        return Err(KeychainError::ShutOut(item.service().to_owned()));
-    }
-    if failed {
-        return Err(KeychainError::Failed(format!(
-            "Could not write the {} item: {}",
-            item.service(),
-            detail(&ran)
-        )));
-    }
-    match read(kc, item, account)? {
+    kc.write(item.service(), account, secret)?;
+    match kc.read(item.service(), account)? {
         Some(stored) if same_secret(stored.as_bytes(), secret.as_bytes()) => Ok(()),
         _ => Err(KeychainError::Failed(format!(
             "The {} item did not read back as written; nothing was changed elsewhere.",
@@ -186,123 +267,91 @@ pub fn write(
     }
 }
 
-/// Constant-time equality for the read-back, as Node's uses.
-fn same_secret(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 /// Remove an item; whether there was one (a missing item is not an error).
 pub fn remove(kc: &impl Keychain, item: &OwnItem, account: &str) -> Result<bool, KeychainError> {
-    let ran = kc.feed(
-        &[
-            "delete-generic-password",
-            "-a",
-            account,
-            "-s",
-            item.service(),
-        ],
-        None,
-    );
-    match ran.code {
-        0 => Ok(true),
-        NOT_FOUND => Ok(false),
-        _ if shut_out(&ran) => Err(KeychainError::ShutOut(item.service().to_owned())),
-        _ => Err(KeychainError::Failed(format!(
-            "Could not remove the {} item: {}",
-            item.service(),
-            detail(&ran)
-        ))),
+    kc.remove(item.service(), account)
+}
+
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    use super::{Keychain, KeychainError};
+
+    /// A store in memory that every test can drive: items by (service, account), a switch that
+    /// makes every call refuse, one that loses writes, and the log of what was asked.
+    #[derive(Default)]
+    pub struct Memory {
+        items: Mutex<BTreeMap<(String, String), String>>,
+        pub shut_out: Mutex<bool>,
+        /// Writes are accepted and then forgotten.
+        pub loses_writes: Mutex<bool>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl Memory {
+        pub fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Keychain for Memory {
+        fn read(&self, service: &str, account: &str) -> Result<Option<String>, KeychainError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("read {service} {account}"));
+            if *self.shut_out.lock().unwrap() {
+                return Err(KeychainError::ShutOut(service.to_owned()));
+            }
+            Ok(self
+                .items
+                .lock()
+                .unwrap()
+                .get(&(service.to_owned(), account.to_owned()))
+                .cloned())
+        }
+
+        fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), KeychainError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("write {service} {account}"));
+            if *self.shut_out.lock().unwrap() {
+                return Err(KeychainError::ShutOut(service.to_owned()));
+            }
+            if !*self.loses_writes.lock().unwrap() {
+                self.items
+                    .lock()
+                    .unwrap()
+                    .insert((service.to_owned(), account.to_owned()), secret.to_owned());
+            }
+            Ok(())
+        }
+
+        fn remove(&self, service: &str, account: &str) -> Result<bool, KeychainError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("remove {service} {account}"));
+            if *self.shut_out.lock().unwrap() {
+                return Err(KeychainError::ShutOut(service.to_owned()));
+            }
+            Ok(self
+                .items
+                .lock()
+                .unwrap()
+                .remove(&(service.to_owned(), account.to_owned()))
+                .is_some())
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    /// A Keychain in memory, speaking the subset of `security` these functions use.
-    #[derive(Default)]
-    struct Fake {
-        items: Mutex<Vec<(String, String, String)>>,
-        stderr: Option<&'static str>,
-    }
-
-    fn unhex(hex: &str) -> String {
-        let bytes: Vec<u8> = (0..hex.len())
-            .step_by(2)
-            .filter_map(|i| {
-                hex.get(i..i + 2)
-                    .and_then(|b| u8::from_str_radix(b, 16).ok())
-            })
-            .collect();
-        String::from_utf8(bytes).unwrap()
-    }
-
-    impl Security for Fake {
-        fn run(&self, args: &[&str]) -> Ran {
-            self.feed(args, None)
-        }
-    }
-
-    impl Keychain for Fake {
-        fn feed(&self, args: &[&str], stdin: Option<&str>) -> Ran {
-            let ok = |stdout: String| Ran {
-                code: 0,
-                stdout,
-                stderr: self.stderr.unwrap_or_default().to_owned(),
-            };
-            let words: Vec<String> = match stdin {
-                Some(line) => line
-                    .trim()
-                    .split(' ')
-                    .map(|w| w.trim_matches('"').to_owned())
-                    .collect(),
-                None => args.iter().map(|w| (*w).to_owned()).collect(),
-            };
-            let at = |flag: &str| {
-                words
-                    .iter()
-                    .position(|w| w == flag)
-                    .and_then(|i| words.get(i + 1))
-                    .cloned()
-                    .unwrap_or_default()
-            };
-            let mut items = self.items.lock().unwrap();
-            match words.first().map(String::as_str) {
-                Some("add-generic-password") if self.stderr.is_none() => {
-                    items.retain(|(s, a, _)| !(*s == at("-s") && *a == at("-a")));
-                    items.push((at("-s"), at("-a"), unhex(&at("-X"))));
-                    ok(String::new())
-                }
-                Some("add-generic-password") => ok(String::new()),
-                Some("find-generic-password") => match items
-                    .iter()
-                    .find(|(s, a, _)| *s == at("-s") && *a == at("-a"))
-                {
-                    Some((_, _, v)) => ok(format!("{v}\n")),
-                    None => Ran {
-                        code: NOT_FOUND,
-                        stdout: String::new(),
-                        stderr: String::new(),
-                    },
-                },
-                Some("delete-generic-password") => {
-                    let before = items.len();
-                    items.retain(|(s, a, _)| !(*s == at("-s") && *a == at("-a")));
-                    Ran {
-                        code: if items.len() < before { 0 } else { NOT_FOUND },
-                        stdout: String::new(),
-                        stderr: String::new(),
-                    }
-                }
-                _ => Ran {
-                    code: 1,
-                    stdout: String::new(),
-                    stderr: "unknown".into(),
-                },
-            }
-        }
-    }
+    use crate::model::env::Env;
 
     #[test]
     fn only_zclaudes_own_items_can_be_named() {
@@ -327,7 +376,7 @@ mod tests {
 
     #[test]
     fn a_write_is_read_back_and_a_remove_says_whether_there_was_one() {
-        let kc = Fake::default();
+        let kc = fake::Memory::default();
         let item = OwnItem::new("zclaude").unwrap();
         write(&kc, &item, "zai:work", "{\"key\":\"x\"}").unwrap();
         assert_eq!(
@@ -336,35 +385,72 @@ mod tests {
         );
         assert!(remove(&kc, &item, "zai:work").unwrap());
         assert!(!remove(&kc, &item, "zai:work").unwrap());
+        assert_eq!(
+            kc.calls(),
+            [
+                "write zclaude zai:work",
+                "read zclaude zai:work",
+                "read zclaude zai:work",
+                "remove zclaude zai:work",
+                "remove zclaude zai:work",
+            ]
+        );
     }
 
     #[test]
-    fn a_write_that_security_rejects_on_stderr_is_an_error_though_it_exits_zero() {
-        let kc = Fake {
-            stderr: Some("security: SecKeychainItemCreateFromContent: error"),
-            ..Fake::default()
-        };
+    fn a_write_the_store_loses_is_an_error_and_an_empty_secret_is_never_written() {
+        let kc = fake::Memory::default();
+        *kc.loses_writes.lock().unwrap() = true;
         let item = OwnItem::new("zclaude").unwrap();
         assert!(matches!(
             write(&kc, &item, "a", "s"),
             Err(KeychainError::Failed(_))
         ));
+        assert_eq!(kc.calls(), ["write zclaude a", "read zclaude a"]);
+        assert!(matches!(
+            write(&kc, &item, "a", ""),
+            Err(KeychainError::Failed(_))
+        ));
     }
 
     #[test]
-    fn a_secret_too_long_for_security_dash_i_goes_in_argv_and_reads_back() {
-        let kc = Fake::default();
-        let item = OwnItem::new("Claude Code-credentials-0a1b2c3d").unwrap();
-        let long = "x".repeat(5000);
-        write(&kc, &item, "vipinr", &long).unwrap();
-        assert_eq!(
-            read(&kc, &item, "vipinr").unwrap().as_deref(),
-            Some(long.as_str())
-        );
+    fn a_refusal_is_never_absence() {
+        let kc = fake::Memory::default();
+        let item = OwnItem::new("zclaude-sync-vault").unwrap();
+        write(&kc, &item, "me", "v").unwrap();
+        *kc.shut_out.lock().unwrap() = true;
+        assert!(matches!(
+            read(&kc, &item, "me"),
+            Err(KeychainError::ShutOut(_))
+        ));
+        assert!(matches!(
+            write(&kc, &item, "me", "v2"),
+            Err(KeychainError::ShutOut(_))
+        ));
+        assert!(matches!(
+            remove(&kc, &item, "me"),
+            Err(KeychainError::ShutOut(_))
+        ));
     }
 
-    /// The one writer: no other source file may hand `security` a write verb, so every
-    /// Keychain change goes through [`OwnItem`], which cannot name the default login's item.
+    #[test]
+    fn the_store_follows_the_platform_and_the_flag() {
+        let on = Env::default();
+        let off = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        assert_eq!(Store::now(&off), Store::Files);
+        assert!(!available(&off));
+        if cfg!(target_os = "macos") {
+            assert_eq!(Store::now(&on), Store::MacKeychain);
+            assert!(claude_uses_keychain(&on));
+        } else {
+            assert!(!claude_uses_keychain(&on), "Claude Code reads a file here");
+        }
+        assert!(!claude_uses_keychain(&off));
+        assert!(matches!(health(&off), Health::Files(_)));
+    }
+
+    /// The one writer: no source file outside `model/keychain` may hand a store a write, so every
+    /// change goes through [`OwnItem`], which cannot name the default login's item.
     #[test]
     fn no_other_source_writes_the_keychain() {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -385,9 +471,14 @@ mod tests {
             "delete-generic-password",
             "add-internet-password",
         ];
+        let inside = |f: &std::path::PathBuf| {
+            f.strip_prefix(&src).is_ok_and(|r| {
+                r == std::path::Path::new("model/keychain.rs") || r.starts_with("model/keychain")
+            })
+        };
         let offenders: Vec<String> = files
             .iter()
-            .filter(|f| !f.ends_with("model/keychain.rs"))
+            .filter(|f| !inside(f))
             .filter(|f| {
                 let text = std::fs::read_to_string(f).unwrap();
                 verbs.iter().any(|v| text.contains(v))
@@ -396,7 +487,7 @@ mod tests {
             .collect();
         assert!(
             offenders.is_empty(),
-            "Keychain written outside model/keychain.rs: {offenders:?}"
+            "Keychain written outside model/keychain: {offenders:?}"
         );
         assert!(files.len() > 100, "the walk found the sources");
     }

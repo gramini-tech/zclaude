@@ -20,6 +20,7 @@ pub struct Parts {
     log_dir: PathBuf,
     binary: PathBuf,
     uid: u32,
+    pin: Vec<(String, String)>,
 }
 
 #[cfg(unix)]
@@ -33,13 +34,15 @@ fn current_uid() -> u32 {
 }
 
 impl Parts {
-    /// The services of this home run `<home>/bin/zclaude`, the installed binary.
+    /// The services of this home run `<home>/bin/zclaude` (`zclaude.exe` on Windows), the installed binary.
     #[must_use]
     pub fn new(home: &Home, env: &Env) -> Self {
+        let place = Place::from_env(home, env);
         Self {
-            place: Place::from_env(home, env),
+            pin: place.pinned_env(),
+            place,
             log_dir: home.root().join("logs"),
-            binary: home.root().join("bin").join("zclaude"),
+            binary: crate::admin::layout::managed_binary(home),
             uid: current_uid(),
         }
     }
@@ -54,6 +57,7 @@ impl Parts {
             log_dir: self.log_dir.clone(),
             binary: self.binary.clone(),
             retry: Duration::from_millis(250),
+            pin: self.pin.clone(),
         }
     }
 

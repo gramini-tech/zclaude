@@ -307,7 +307,7 @@ impl Local<'_> {
                         login.expires_at_ms.is_some_and(|at| at > now as f64)
                     })
         };
-        if cfg!(target_os = "macos") && !self.env.flag("ZCLAUDE_NO_KEYCHAIN") {
+        if keychain::claude_uses_keychain(self.env) {
             let item = OwnItem::new(&claude_credential_service(Some(dir)))?;
             let account = credential_account(self.env);
             if keep(keychain::read(&SystemKeychain, &item, &account)?) {

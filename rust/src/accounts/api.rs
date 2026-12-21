@@ -125,7 +125,7 @@ fn profile_label_class(profile: &Profile) -> Option<String> {
 /// `GET profiles`: every account, the default login first, as `account list --json`.
 #[allow(clippy::unnecessary_wraps)]
 fn list(ctx: &Ctx<'_>) -> Reply {
-    let security = support::keychain();
+    let security = crate::model::credentials::SystemSecurity;
     let kc = support::keychain();
     Ok(Value::Array(
         listing(ctx.home, ctx.env, &security, &kc, Now::real()).json(),
@@ -136,7 +136,7 @@ fn list(ctx: &Ctx<'_>) -> Reply {
 #[allow(clippy::unnecessary_wraps)]
 fn best_call(ctx: &Ctx<'_>, call: &Call) -> Reply {
     let klass = call.query("class").unwrap_or("opus");
-    let security = support::keychain();
+    let security = crate::model::credentials::SystemSecurity;
     let registry = support::registry(ctx.home);
     let accounts = best::inventory(&registry, ctx.home, ctx.env, &security, Now::real());
     let now = Now::real();
@@ -148,7 +148,7 @@ fn best_call(ctx: &Ctx<'_>, call: &Call) -> Reply {
 fn show_call(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let registry = support::registry(ctx.home);
     let profile = require(&registry, name, None)?;
-    let security = support::keychain();
+    let security = crate::model::credentials::SystemSecurity;
     let kc = support::keychain();
     let auth = if profile.provider() == Some(Provider::Anthropic) {
         crate::accounts::claude_bin::find(ctx.env).and_then(|bin| {
@@ -564,7 +564,7 @@ fn check(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
                 .collect()
         })
         .unwrap_or_default();
-    let security = support::keychain();
+    let security = crate::model::credentials::SystemSecurity;
     let kc = support::keychain();
     let problems = if name == "*" {
         doctor::check_all(&registry, ctx.home, ctx.env, &security, &kc, environment)
@@ -609,7 +609,7 @@ fn prepare(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
 fn settle_call(ctx: &Ctx<'_>, name: &str) -> Reply {
     let mut registry = support::registry(ctx.home);
     let profile = require(&registry, name, None)?;
-    let security = support::keychain();
+    let security = crate::model::credentials::SystemSecurity;
     let kc = support::keychain();
     let report = settle::report_account(
         &mut registry,

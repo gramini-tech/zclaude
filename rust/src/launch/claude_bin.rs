@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use crate::model::cli::{CliError, exit};
 use crate::model::env::Env;
 use crate::model::paths::{Home, canonical_config_dir};
-use nix::unistd::{AccessFlags, access};
 
 const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set ZCLAUDE_CLAUDE_BIN=/path/to/claude.";
 
@@ -33,16 +32,34 @@ pub fn is_shim(path: &Path, home: &Home) -> bool {
 #[must_use]
 pub fn path_without_shims(path: &str, home: &Home) -> String {
     let shims = shim_dir(home);
-    path.split(':')
+    path.split(PATH_SEPARATOR)
         .filter(|entry| !entry.is_empty() && canonical(Path::new(entry)) != shims)
         .collect::<Vec<_>>()
-        .join(":")
+        .join(&PATH_SEPARATOR.to_string())
 }
 
 #[must_use]
 pub fn is_executable_file(path: &Path) -> bool {
-    path.is_file() && access(path, AccessFlags::X_OK).is_ok()
+    #[cfg(unix)]
+    {
+        path.is_file() && nix::unistd::access(path, nix::unistd::AccessFlags::X_OK).is_ok()
+    }
+    // Windows has no execute bit: a file with an executable extension is one.
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
 }
+
+/// What separates the directories of PATH.
+const PATH_SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
+
+/// The names `claude` goes by on this system's PATH.
+const CLAUDE_NAMES: &[&str] = if cfg!(windows) {
+    &["claude.exe", "claude.cmd", "claude.bat"]
+} else {
+    &["claude"]
+};
 
 /// The real claude: `ZCLAUDE_CLAUDE_BIN` when set, else the first executable
 /// `claude` on PATH (shims excluded), else the places installers use.
@@ -65,11 +82,11 @@ pub fn find_claude(env: &Env, home: &Home) -> Option<PathBuf> {
         PathBuf::from("/usr/local/bin"),
     ];
     on_path
-        .split(':')
+        .split(PATH_SEPARATOR)
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .chain(fallbacks)
-        .map(|dir| dir.join("claude"))
+        .flat_map(|dir| CLAUDE_NAMES.iter().map(move |name| dir.join(name)))
         .find(|candidate| is_executable_file(candidate))
 }
 
@@ -85,6 +102,7 @@ pub fn require_claude(env: &Env, home: &Home) -> Result<PathBuf, CliError> {
 }
 
 #[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 

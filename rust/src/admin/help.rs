@@ -245,7 +245,7 @@ const SELF: &str = r"zclaude itself
 
   zclaude self info [--json]      versions, paths, config files and every account
   zclaude self log [--path]       the last run's log, for working out what happened
-  zclaude self doctor [--json]    check the installation: binary, PATH, daemon, claude, editors
+  zclaude self doctor [--json]    check the installation: binary, PATH, daemon, claude, where secrets are kept
   zclaude self update [--force]   replace this binary with the latest GitHub release for this
                                   platform, after checking its SHA-256; the daemon restarts onto it.
                                   A private repository needs `gh` signed in, or GH_TOKEN
