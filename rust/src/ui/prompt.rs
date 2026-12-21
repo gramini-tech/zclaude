@@ -299,14 +299,14 @@ impl Terminal {
     /// then not run (the typed text would be echoed into the clear and the scrollback).
     #[must_use]
     pub fn refuses_raw() -> bool {
-        super::terminal::RawMode::is_terminal() && super::terminal::RawMode::enter().is_err()
+        super::terminal::RawMode::is_terminal() && super::terminal::RawMode::for_prompt().is_err()
     }
 
     /// Run `f` with the terminal's `Io`: raw mode on for the duration, off again after
     /// however `f` ends.
     pub fn with_io<R>(&self, f: impl FnOnce(&mut Io<'_>) -> R) -> R {
         let _raw = super::terminal::RawMode::is_terminal()
-            .then(super::terminal::RawMode::enter)
+            .then(super::terminal::RawMode::for_prompt)
             .and_then(Result::ok);
         let stdout = std::io::stdout();
         let mut out = stdout.lock();

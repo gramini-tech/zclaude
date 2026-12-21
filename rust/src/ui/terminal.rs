@@ -37,6 +37,19 @@ impl RawMode {
         Ok(Self(true))
     }
 
+    /// Raw input for a prompt, with output processing left on, as Node's raw mode (libuv)
+    /// leaves it: OPOST and ONLCR, so a written `\n` starts the next line at column 0.
+    /// `cfmakeraw` (crossterm's raw mode, right for the host, which passes a child's bytes
+    /// through) turns them off, and the prompts' Node-identical `\n` then walk down the screen
+    /// in a staircase and break the redraw's line count (owner, 21 Dec: "the cli ui is
+    /// completely broken").
+    pub fn for_prompt() -> std::io::Result<Self> {
+        let raw = Self::enter()?;
+        #[cfg(unix)]
+        keep_output_processing(&std::io::stdin())?;
+        Ok(raw)
+    }
+
     /// Whether stdin is a terminal the mode can be set on.
     #[must_use]
     pub fn is_terminal() -> bool {
@@ -48,6 +61,15 @@ impl Drop for RawMode {
     fn drop(&mut self) {
         let _ = crossterm::terminal::disable_raw_mode();
     }
+}
+
+/// Turn output processing (OPOST) and newline-to-CR-NL (ONLCR) back on for the terminal.
+#[cfg(unix)]
+fn keep_output_processing(fd: &impl std::os::fd::AsFd) -> std::io::Result<()> {
+    use nix::sys::termios::{OutputFlags, SetArg, tcgetattr, tcsetattr};
+    let mut modes = tcgetattr(fd).map_err(std::io::Error::from)?;
+    modes.output_flags |= OutputFlags::OPOST | OutputFlags::ONLCR;
+    tcsetattr(fd, SetArg::TCSANOW, &modes).map_err(std::io::Error::from)
 }
 
 /// The colour a terminal takes: none, the nearest of 256, or truecolor.
@@ -113,6 +135,35 @@ impl Colour {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A newline written by a prompt reaches the screen as CR LF, and input stays raw.
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_s_raw_mode_keeps_newlines_returning_to_the_first_column() {
+        use nix::sys::termios::{LocalFlags, OutputFlags, SetArg, cfmakeraw, tcgetattr, tcsetattr};
+        use std::io::{Read as _, Write as _};
+        let pty = nix::pty::openpty(None, None).unwrap();
+        let mut modes = tcgetattr(&pty.slave).unwrap();
+        cfmakeraw(&mut modes);
+        tcsetattr(&pty.slave, SetArg::TCSANOW, &modes).unwrap();
+        keep_output_processing(&pty.slave).unwrap();
+        let now = tcgetattr(&pty.slave).unwrap();
+        assert!(
+            now.output_flags
+                .contains(OutputFlags::OPOST | OutputFlags::ONLCR)
+        );
+        assert!(
+            !now.local_flags
+                .intersects(LocalFlags::ICANON | LocalFlags::ECHO),
+            "input stays raw"
+        );
+        let mut slave = std::fs::File::from(pty.slave);
+        slave.write_all(b"a\nb").unwrap();
+        let mut master = std::fs::File::from(pty.master);
+        let mut read = [0u8; 8];
+        let n = master.read(&mut read).unwrap();
+        assert_eq!(&read[..n], b"a\r\nb");
+    }
 
     #[test]
     fn one_colour_decision_for_prompts_banner_and_host() {
