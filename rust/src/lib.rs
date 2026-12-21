@@ -8,6 +8,7 @@ pub mod host;
 pub mod launch;
 pub mod model;
 pub mod ops;
+pub mod providers;
 pub mod router;
 pub mod service;
 pub mod sync;

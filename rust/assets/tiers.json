@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "measured": "2026-12-21",
+  "sources": [
+    "Artificial Analysis Intelligence Index v5 (theindexofai.com mirror, 16 Dec 2026)",
+    "Terminal-Bench 4.x (vendor-reported, Vals AI independent)",
+    "SWE-bench Pro (Anthropic system card)"
+  ],
+  "rule": "A model crosses a tier only on two independent sources. Claude anchors: one per tier a Claude Code request can name.",
+  "models": [
+    { "provider": "anthropic", "match": "fable", "tier": "T1", "anchor": true, "aa": 65 },
+    { "provider": "anthropic", "match": "opus", "tier": "T2", "anchor": true, "aa": 59 },
+    { "provider": "anthropic", "match": "sonnet", "tier": "T3", "anchor": true, "aa": 55 },
+    {
+      "provider": "anthropic",
+      "match": "haiku",
+      "tier": "T4",
+      "anchor": true,
+      "aa": 37,
+      "note": "AA 37-43 by effort; Terminal-Bench 4.0 39.2: the floor of the GLM-5.4 / Qwen4 Max band"
+    },
+
+    { "provider": "openai", "match": "gpt-6.3-astra", "tier": "T1", "aa": 64 },
+    { "provider": "openai", "match": "gpt-6.2-astra", "tier": "T2", "aa": 62 },
+    { "provider": "openai", "match": "gpt-6.2-sol", "tier": "T3", "aa": 57 },
+    { "provider": "openai", "match": "gpt-6.1-terra", "tier": "T3", "aa": 51 },
+    { "provider": "openai", "match": "gpt-6-luna", "tier": "T5", "aa": 28 },
+    {
+      "provider": "openai",
+      "match": "gpt-oss",
+      "tier": "T5",
+      "note": "no measurement beyond its family; T5 until measured"
+    },
+
+    { "provider": "google", "match": "gemini-4-neon", "tier": "T2", "aa": 62 },
+    { "provider": "google", "match": "gemini-4-carbon", "tier": "T2", "aa": 60 },
+    { "provider": "google", "match": "gemini-4-hydrogen", "tier": "T3", "aa": 54 },
+
+    {
+      "provider": "moonshot",
+      "match": "kimi-k3.1",
+      "tier": "T4",
+      "aa": 47,
+      "note": "vendor Terminal-Bench 65.7 awaits a second source before T3"
+    },
+    { "provider": "minimax", "match": "minimax-m4", "tier": "T4", "aa": 47 },
+    { "provider": "alibaba", "match": "qwen4-max", "tier": "T4", "aa": 43 },
+    { "provider": "zai", "match": "glm-5.4", "tier": "T4", "aa": 42 },
+    { "provider": "deepseek", "match": "deepseek-v4.1-flash", "tier": "T4", "aa": 41 },
+
+    { "provider": "xai", "match": "grok-4.7", "tier": "T5", "aa": 35 },
+    { "provider": "zai", "match": "glm-5.3", "tier": "T5", "aa": 32 },
+    { "provider": "alibaba", "match": "qwen4-35b", "tier": "T5", "aa": 25 },
+    { "provider": "deepseek", "match": "deepseek-v4-pro", "tier": "T5", "aa": 23 }
+  ],
+  "roles": {
+    "extreme": "T1",
+    "master": "T2",
+    "coding": "T3",
+    "researcher": "T3",
+    "documentation": "T4"
+  }
+}

@@ -1,0 +1,547 @@
+//! Providers: what zclaude needs from each upstream, as one contract.
+//!
+//! A [`Driver`] serves one model call for one provider (Anthropic, Z.ai, a local server,
+//! Google's Gemini API, and reference drivers for `OpenAI` and `xAI`). A
+//! [`harness::Harness`] runs a whole task in another agent's own loop (`agy` over ACP).
+//! Everything provider-specific lives behind these two traits; the router, the ranking,
+//! the usage poller, profile creation, sign-in, renewal and the surfaces read the
+//! declarations and never `match` on a provider.
+//!
+//! The contract was worked back from the operations (docs plan
+//! `tmp/plans/providers-tiers-google.md`): route a request, serve it (passthrough or
+//! translated, streaming), decide after a reply, rank accounts by their windows, add a
+//! profile, keep it signed in, launch Claude Code on it, show it.
+//!
+//! Rules every driver keeps:
+//! - Unsupported input is an explicit [`Unsupported`] error, never a silent drop.
+//! - No hand-off once bytes have reached the client ([`Reply::streamed`]).
+//! - A quota hit on one window or tier never latches the whole account.
+//! - Error bodies from an Anthropic-speaking upstream are forwarded unmodified; a
+//!   translated upstream's errors are re-shaped as Anthropic errors keeping the reason.
+
+pub mod harness;
+
+use std::fmt;
+
+use bytes::Bytes;
+use http::{HeaderMap, Method};
+use serde_json::Value;
+
+use crate::model::tiers::Tier;
+
+/// The contract's version. A driver states the version it was written against, so a
+/// change to the trait is a visible break, not a silent mismatch.
+pub const DRIVER_API: u32 = 1;
+
+/// Which provider. One spelling everywhere, on disk and on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ProviderId {
+    Anthropic,
+    Zai,
+    Local,
+    Google,
+    OpenAi,
+    Xai,
+}
+
+impl ProviderId {
+    pub const ALL: [Self; 6] = [
+        Self::Anthropic,
+        Self::Zai,
+        Self::Local,
+        Self::Google,
+        Self::OpenAi,
+        Self::Xai,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Anthropic => "anthropic",
+            Self::Zai => "zai",
+            Self::Local => "local",
+            Self::Google => "google",
+            Self::OpenAi => "openai",
+            Self::Xai => "xai",
+        }
+    }
+
+    /// A provider by its name. `vllm` is read as `local` only by the registry's one-time
+    /// converter, never here.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|p| p.as_str() == text.trim().to_ascii_lowercase())
+    }
+}
+
+impl fmt::Display for ProviderId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Auth: how a login is made, held, isolated and kept fresh.
+
+/// What kind of credential an account holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthKind {
+    /// An OAuth lineage whose refresh token rotates: Anthropic. Exactly one refresher.
+    OAuthLineage,
+    /// A key minted by an OAuth sign-in: Z.ai's coding plan.
+    MintedKey,
+    /// A static API key the owner pastes or sets in the environment.
+    ApiKey,
+    /// No credential: a local server.
+    NoAuth,
+    /// A subscription's own app login with rotating single-use refresh (Codex's Sign in with
+    /// `ChatGPT`). Modelled for its windows; off until its terms are checked.
+    SubscriptionOAuth,
+}
+
+/// How the owner signs an account in. The CLI and the console render their forms from
+/// these, so adding a provider adds no per-provider UI code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignIn {
+    /// Claude Code's own `claude auth login`, run by zclaude, its URL shown in the console.
+    ClaudeCodeBrowser,
+    /// A browser OAuth flow zclaude runs itself (PKCE), as `sync login` and Z.ai's mint do.
+    BrowserPkce,
+    /// A key pasted into the console or the terminal.
+    PasteKey,
+    /// A key read from this environment variable.
+    EnvKey(&'static str),
+    /// Another program's own terminal sign-in, hosted by zclaude in a pty: the URL it prints
+    /// goes to the console, the code the owner pastes back goes into its terminal. zclaude
+    /// never reads the credential that results (`agy`).
+    HostedTerminal,
+    /// Nothing to sign in.
+    Nothing,
+}
+
+/// How one machine holds more than one login of a kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Isolation {
+    /// Each login lives under its own directory, named by this variable; logins run side by
+    /// side (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `agy`'s config root).
+    PerDir { env: &'static str },
+    /// The secret goes into the child's environment; any number run side by side.
+    PerProcessEnv,
+    /// One login per machine in a global slot. zclaude never writes such a slot.
+    MachineSingleton,
+}
+
+/// Who refreshes a login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refresher {
+    /// zclaude's renewal service, one lineage per machine, and never while a holder runs it.
+    Zclaude,
+    /// The client that owns the login (Claude Code for its default login, `agy` for its own).
+    Client,
+    /// Nothing expires.
+    Nobody,
+}
+
+/// One way a provider's accounts are signed in and kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthScheme {
+    pub kind: AuthKind,
+    pub sign_in: &'static [SignIn],
+    pub isolation: Isolation,
+    pub refresher: Refresher,
+    /// Whether the secret syncs to the owner's other machines. OAuth lineages never do:
+    /// each machine signs in for its own.
+    pub syncs: bool,
+    /// Off schemes are modelled but refused at `account add` (terms unverified, or no
+    /// account to prove them on).
+    pub enabled: bool,
+}
+
+/// A credential as a request is sent with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Credential {
+    /// The session's own login, as the client sent it.
+    Session,
+    /// A bearer token or key, placed by the driver's header policy.
+    Secret(String),
+    None,
+}
+
+// ---------------------------------------------------------------------------------------
+// Quota, billing and models.
+
+/// Where a window's reading came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowSource {
+    /// Headers on a reply (Anthropic's unified ratelimit, Codex's primary/secondary).
+    Header,
+    /// A usage endpoint or command polled (Anthropic's oauth/usage, Z.ai's quota, `agy usage`).
+    Poll,
+    /// Counted from the ledger against limits the owner declared (Gemini API keys).
+    Counted,
+}
+
+/// What the provider says of a window beyond its percentage. Read before the percentage:
+/// a window can be refused at a low utilization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowStatus {
+    Allowed,
+    Warning,
+    Rejected,
+}
+
+/// One quota window of an account.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Window {
+    /// `fiveHour`, `weekly`, `daily`, `monthlyCredits`, or a model-scoped name.
+    pub name: String,
+    pub pct: f64,
+    pub resets_at_ms: Option<f64>,
+    pub critical: bool,
+    pub status: Option<WindowStatus>,
+    /// The tiers a scoped window binds (empty: the whole account). A scoped hit penalises
+    /// only these.
+    pub binds: Vec<Tier>,
+    pub source: WindowSource,
+}
+
+/// How an account is paid for, which decides how ranking spends it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Billing {
+    /// A subscription whose windows reset: unspent room is waste, so it is ranked by
+    /// deadlines. `weight` is the plan's size relative to a Pro plan.
+    Subscription { weight: f64 },
+    /// Pay per token, under a daily budget the owner must declare. Never ahead of
+    /// subscription room.
+    Metered { daily_budget_usd: f64 },
+    /// A monthly credit (a Google AI plan's Gemini API credit) that rolls over for
+    /// `rollover_months`: spent soonest-expiring first.
+    Credits {
+        monthly_usd: f64,
+        rollover_months: u32,
+    },
+    /// A free tier, counted against declared limits. Takes no repository content.
+    Free,
+    /// A machine of the owner's own.
+    Unmetered,
+}
+
+/// A model an account offers, with its tier from the table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelEntry {
+    pub id: String,
+    pub label: Option<String>,
+    /// `None`: the table does not know it, so it is offered to nothing.
+    pub tier: Option<Tier>,
+    pub context_window: Option<u64>,
+    pub max_output: Option<u64>,
+    pub released_at: Option<String>,
+}
+
+/// How a model treats thinking blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Thinking {
+    None,
+    /// Thinking text with no signature to replay.
+    Plain,
+    /// Signed blocks that must be replayed verbatim (Anthropic's, Gemini's thoughtSignature).
+    Signed,
+}
+
+/// What a model can take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // independent capabilities, each checked on its own
+pub struct Caps {
+    /// Speaks Anthropic Messages natively, so the request passes through untranslated.
+    pub messages_native: bool,
+    pub tools: bool,
+    pub thinking: Thinking,
+    pub cache_control: bool,
+    pub images: bool,
+    pub context_window: Option<u64>,
+    pub max_output: Option<u64>,
+}
+
+// ---------------------------------------------------------------------------------------
+// The request path.
+
+/// How a driver treats the client's headers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderPolicy {
+    /// Pass the client's headers, applying the driver's own rewrites (Anthropic: never an
+    /// allowlist, which once dropped `anthropic-beta` and broke thinking binding).
+    Passthrough,
+    /// Drop everything but these (lowercase) names; the driver adds its own auth and agent.
+    Allow(&'static [&'static str]),
+}
+
+/// Headers no upstream ever receives from the client, on any policy.
+pub const ALWAYS_DROPPED: &[&str] = &[
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "host",
+];
+
+/// The request as a driver sees it: the client's Anthropic Messages body and headers, the
+/// account and model the router chose, and the credential to send it with.
+pub struct Outbound<'a> {
+    pub method: &'a Method,
+    /// The client's path and query (`/v1/messages?beta=true`).
+    pub path_and_query: &'a str,
+    pub headers: &'a HeaderMap,
+    /// The parsed body; `None` when it was not JSON (sent as is).
+    pub body: Option<&'a Value>,
+    pub raw_body: &'a Bytes,
+    /// The account's name (its profile), and its endpoint when the profile sets one.
+    pub account: &'a str,
+    pub endpoint: Option<&'a str>,
+    pub model: &'a str,
+    pub credential: &'a Credential,
+    /// Extra headers the profile declares (already checked against the deny-list).
+    pub extra_headers: &'a [(String, String)],
+}
+
+/// What goes upstream.
+#[derive(Debug, Clone)]
+pub struct Upstream {
+    pub method: Method,
+    pub url: String,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+    /// Whether the reply needs the driver's translator on the way back.
+    pub translated: bool,
+}
+
+/// The upstream's reply, as a driver judges it.
+pub struct Reply<'a> {
+    pub status: u16,
+    pub headers: &'a HeaderMap,
+    /// The body when it was read (errors are read; a 2xx stream is not).
+    pub body: Option<&'a [u8]>,
+    /// Bytes have already gone to the client: nothing may be retried or handed off.
+    pub streamed: bool,
+    pub now_ms: f64,
+}
+
+/// What a penalty covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PenaltyScope {
+    Account,
+    /// The tiers one window binds (a model-scoped weekly limit).
+    Tiers(Vec<Tier>),
+}
+
+/// An account sitting out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Penalty {
+    pub scope: PenaltyScope,
+    pub for_ms: u64,
+    pub why: String,
+}
+
+/// The cap on any cooldown a provider asks for, except a window's own known reset.
+pub const COOLDOWN_CAP_MS: u64 = 6 * 3_600_000;
+
+/// What to do after a reply. The attempt loop acts on it; the driver only judges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// Send it to the client.
+    Serve,
+    /// Send this error to the client as it is (a client error; a context-length error,
+    /// so Claude Code can compact).
+    Surface,
+    /// Wait and try the same account again (a burst, an overload), at most once more.
+    RetrySame { after_ms: u64 },
+    /// The token was refused: read the login afresh (a renewal may have rotated it), then
+    /// retry once on the new token.
+    Reauth,
+    /// Move to the next target, the account sitting out when `penalty` says so.
+    Next { penalty: Option<Penalty> },
+}
+
+/// A request the driver cannot express for its provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsupported(pub String);
+
+impl fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unsupported {}
+
+/// Translates an Anthropic Messages exchange to and from a foreign provider's format.
+pub trait Translator: Send + Sync {
+    /// The provider's request body for an Anthropic Messages body.
+    ///
+    /// # Errors
+    ///
+    /// The request uses something the provider cannot express.
+    fn request(&self, body: &Value, model: &str, session: &str) -> Result<Value, Unsupported>;
+
+    /// A non-streamed reply as an Anthropic Messages response.
+    ///
+    /// # Errors
+    ///
+    /// The reply is malformed, or ended on a failure (blocked, malformed call, empty).
+    fn response(&self, body: &Value, session: &str) -> Result<Value, Unsupported>;
+
+    /// A fresh state machine for one streamed reply.
+    fn stream(&self, session: &str) -> Box<dyn StreamTranslator>;
+
+    /// The provider's error as an Anthropic error body, the reason kept in the message.
+    fn error(&self, status: u16, body: &[u8]) -> Value;
+}
+
+/// One streamed reply's translation: bytes in, Anthropic SSE events out. It tracks open
+/// blocks, never closes a `tool_use` on a usage-only chunk, validates tool arguments before
+/// reporting them, and always ends with `message_delta` and `message_stop`.
+pub trait StreamTranslator: Send {
+    /// Anthropic SSE events for the next bytes of the provider's stream.
+    fn feed(&mut self, chunk: &[u8]) -> Vec<Bytes>;
+
+    /// The closing events.
+    ///
+    /// # Errors
+    ///
+    /// The stream ended without the provider's own end (an EOF with no finish reason).
+    fn finish(&mut self) -> Result<Vec<Bytes>, Unsupported>;
+}
+
+/// One provider. Pure where it can be: network calls (`catalog`, `poll`) are the only ones
+/// that leave the process, and they are blocking, made from the poller's and the
+/// cataloguer's own threads, never from the request path.
+pub trait Driver: Send + Sync {
+    fn id(&self) -> ProviderId;
+
+    /// The contract version the driver was written against.
+    fn api(&self) -> u32 {
+        DRIVER_API
+    }
+
+    /// The ways its accounts are signed in; the first enabled one is the default.
+    fn auth(&self) -> &'static [AuthScheme];
+
+    fn header_policy(&self) -> HeaderPolicy;
+
+    /// The upstream request for one call.
+    ///
+    /// # Errors
+    ///
+    /// The request asks for something the provider cannot do.
+    fn prepare(&self, out: &Outbound<'_>) -> Result<Upstream, Unsupported>;
+
+    /// The translator for a foreign format; `None` means byte-for-byte passthrough.
+    fn translator(&self) -> Option<&dyn Translator> {
+        None
+    }
+
+    /// Windows a reply's headers report (passive; every reply).
+    fn observe(&self, _headers: &HeaderMap, _now_ms: f64) -> Vec<Window> {
+        Vec::new()
+    }
+
+    /// What to do after a reply.
+    fn classify(&self, reply: &Reply<'_>) -> Verdict;
+
+    /// How an account of this provider is paid for, given what its profile declares.
+    fn billing(&self, declared: &Value) -> Billing;
+
+    /// What a model of this provider can take.
+    fn caps(&self, model: &ModelEntry) -> Caps;
+
+    /// The models an account offers now, tiers from the table (blocking; the cataloguer's
+    /// thread).
+    ///
+    /// # Errors
+    ///
+    /// The provider could not be asked.
+    fn catalog(
+        &self,
+        _endpoint: Option<&str>,
+        _credential: &Credential,
+    ) -> Result<Vec<ModelEntry>, String> {
+        Err(format!("{} has no model listing", self.id()))
+    }
+
+    /// The account's windows from its usage source (blocking; the poller's thread, under
+    /// the poller's own backoff).
+    ///
+    /// # Errors
+    ///
+    /// The source could not be read.
+    fn poll(
+        &self,
+        _endpoint: Option<&str>,
+        _credential: &Credential,
+    ) -> Result<Vec<Window>, String> {
+        Err(format!("{} has no usage source", self.id()))
+    }
+
+    /// The environment Claude Code runs with when launched directly on such an account;
+    /// `None` for a provider Claude Code cannot talk to itself.
+    fn launch_env(&self, _declared: &Value) -> Option<Vec<(String, String)>> {
+        None
+    }
+}
+
+/// Every header a policy lets through, the always-dropped ones removed.
+#[must_use]
+pub fn filtered(policy: HeaderPolicy, client: &HeaderMap) -> HeaderMap {
+    let mut out = HeaderMap::new();
+    for (name, value) in client {
+        let lower = name.as_str();
+        if ALWAYS_DROPPED.contains(&lower) || lower.starts_with("x-zclaude-") {
+            continue;
+        }
+        let keep = match policy {
+            HeaderPolicy::Passthrough => true,
+            HeaderPolicy::Allow(names) => names.contains(&lower),
+        };
+        if keep {
+            out.append(name.clone(), value.clone());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_provider_has_one_spelling() {
+        for id in ProviderId::ALL {
+            assert_eq!(ProviderId::parse(id.as_str()), Some(id));
+        }
+        assert_eq!(
+            ProviderId::parse("vllm"),
+            None,
+            "only the converter reads the old spelling"
+        );
+    }
+
+    #[test]
+    fn an_allowlist_drops_the_client_s_identity_and_hop_headers_always_go() {
+        let mut client = HeaderMap::new();
+        client.insert("x-stainless-os", "MacOS".parse().unwrap());
+        client.insert("anthropic-beta", "oauth-2025-04-20".parse().unwrap());
+        client.insert("content-type", "application/json".parse().unwrap());
+        client.insert("connection", "keep-alive".parse().unwrap());
+        client.insert("x-zclaude-profile", "work".parse().unwrap());
+        let allowed = filtered(HeaderPolicy::Allow(&["content-type", "accept"]), &client);
+        assert_eq!(allowed.len(), 1);
+        assert!(allowed.contains_key("content-type"));
+        let passed = filtered(HeaderPolicy::Passthrough, &client);
+        assert!(passed.contains_key("x-stainless-os") && passed.contains_key("anthropic-beta"));
+        assert!(!passed.contains_key("connection") && !passed.contains_key("x-zclaude-profile"));
+    }
+}
