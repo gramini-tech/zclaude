@@ -294,10 +294,10 @@ function createActions(api, store, confirm, open) {
     saveRoutes: async (draft) => {
       refusal = null;
       const left = { ...draft };
-      for (const [klass, to] of Object.entries(draft)) {
-        const reply = await write(() => api.put("/router/routes", { class: klass, to }), [], undefined, true);
+      for (const [tier, to] of Object.entries(draft)) {
+        const reply = await write(() => api.put("/router/routes", { tier, to }), [], undefined, true);
         if (!reply) break;
-        delete left[klass];
+        delete left[tier];
       }
       if (Object.keys(left).length === 0) {
         await store.reload(["router", "state"]);

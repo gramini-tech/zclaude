@@ -252,7 +252,7 @@ async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
         .send()
         .await
         .unwrap();
-    assert_eq!(streamed.headers()["x-zclaude-class"], "opus");
+    assert_eq!(streamed.headers()["x-zclaude-tier"], "T2");
     assert_eq!(streamed.headers()["x-zclaude-model"], "claude-opus-5");
     streamed.bytes().await.unwrap();
     let refused = client
@@ -271,7 +271,7 @@ async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
     let rows = crate::router::ledger::read_recent(home.path(), 10);
     assert_eq!(rows.len(), 2, "{rows:?}");
     let (error, turn) = (&rows[0], &rows[1]);
-    assert_eq!(turn["klass"], "opus");
+    assert_eq!(turn["tier"], "T2");
     assert_eq!(turn["model"], "claude-opus-5", "the stream's own model id");
     assert_eq!(turn["session"], "gramini");
     assert_eq!(turn["account"], "gramini");
@@ -283,8 +283,8 @@ async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
     assert_eq!(turn["status"], 200);
     assert_eq!(error["status"], 429);
     assert_eq!(
-        error["klass"], "unknown",
-        "a body that is not JSON classifies as nothing"
+        error["tier"], "T2",
+        "a body that is not JSON is routed as T2, master work"
     );
     assert_eq!(error["error"], "rate_limit_error: slow down");
     assert_eq!(

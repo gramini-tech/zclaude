@@ -322,7 +322,7 @@ ZCLAUDE_PROFILE=work zclaude               # same thing through the environment
 zclaude account shell work                 # a subshell where plain `claude` is that account
 eval "$(zclaude account env work)"         # the same variables for the shell you are in
 zclaude account list [--usage]             # your default login first, then each profile
-zclaude account best [--class c]           # the account the router ranks first for a class, and why
+zclaude account best [--tier T]            # the account the router ranks first for a tier, and why
 zclaude account share work config          # what it borrows: all, config, history or none
 zclaude account show work                  # directory, credential item, identity, shares
 zclaude account login work                 # sign in again, as the account it is for
@@ -603,14 +603,15 @@ permission checks never go to an alternate: they go to Anthropic whatever the ta
 
 ```sh
 zclaude account add ml --provider vllm --url http://ml.gramini.lan:8003
-zclaude account add spark --provider vllm --url http://spark.lan:8000 --model qwen3.6-235b --class opus
+zclaude account add spark --provider vllm --url http://spark.lan:8000 --model qwen3.6-235b --stand-in T2
 ```
 
 A local profile is one model on a server of your own (vLLM on a workstation or a DGX Spark) and the
-class of Claude model it stands in for. Adding one asks the server which models it hosts (`--model`
-names one in a script), checks whether that model parses tool calls, and asks which class it is
-equivalent to: haiku, sonnet, opus or fable (`--class`; sonnet when nobody says). It answers
-requests of that class and every class below it. It has no plan and no limits ("no limits: your own
+tier of work it stands in for (T1 fable, T2 opus, T3 sonnet, T4 haiku, T5 below haiku). Adding one asks
+the server which models it hosts (`--model` names one in a script), checks whether that model parses
+tool calls, and asks which tier it stands in for (`--stand-in`; T3 when nobody says). It answers
+requests of that tier and every weaker one, and never more than one tier above where the tier table
+places its model. It has no plan and no limits ("no limits: your own
 machine" in `zclaude usage` and the VS Code item), is marked local when it is on this machine, your
 LAN or a VPN (a `100.64.0.0/10` address, which Tailscale, Headscale and most mesh VPNs use, or
 Tailscale's IPv6 range), and is never an account a session runs on: launch, `use`, `pin`, sign-in,
@@ -935,7 +936,7 @@ session; for failover in the middle of a session use the
 every turn. Auto is the first row in the launch menu and a row in the editor's hover, and it never
 refuses: when nothing has room it still names the account that comes back first, and when no account
 can be read it launches your default login. `zclaude account best` prints the choice and the reason
-(`--class` for a class other than opus).
+(`--tier` for a tier other than T2).
 
 Room is measured in work, not percent: 3% used on a Max 20x seat is more room than 55% used on a 5x
 seat, so each percentage is multiplied by the plan's size. A profile at 95% is left alone, and a
@@ -1022,7 +1023,7 @@ These matter only when they come **before** a profile name or without one:
 | `--account <name>`                                           | the account to start, for scripts and aliases      | after the profile name, or `--` |
 | `--model <id>`, `--subagent-model <id>`, `--fast-model <id>` | the GLM models of a Z.ai profile                   | after the profile name, or `--` |
 | `--reconfigure`                                              | choose those models again                          | n/a                             |
-| `--class <c>`                                                | the class a local model server stands in for       | n/a                             |
+| `--stand-in <T>`                                             | the tier a local model server stands in for        | n/a                             |
 | `--verbose`, `--quiet`                                       | more, or only warnings and errors, on the terminal | after the profile name, or `--` |
 | `--json`                                                     | machine-readable output for `usage` and friends    | after the profile name, or `--` |
 | `--no-banner`                                                | skip the splash                                    | n/a                             |

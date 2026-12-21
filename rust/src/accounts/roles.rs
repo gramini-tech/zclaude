@@ -28,6 +28,7 @@ pub(crate) fn kind_word(profile: &Profile) -> &'static str {
 pub fn payload(home: &Home) -> Value {
     let registry = support::registry(home);
     let settings = Settings::read(&roles::file(home));
+    let tiers = crate::model::tiers::Tiers::load(home);
     let profiles: Vec<Value> = registry
         .sorted()
         .into_iter()
@@ -45,6 +46,20 @@ pub fn payload(home: &Home) -> Value {
         "mode": settings.mode.as_str(),
         "modes": [Mode::Failover.as_str(), Mode::Balance.as_str()],
         "roles": Role::ALL.iter().map(|r| r.as_str()).collect::<Vec<_>>(),
+        "roleTiers": Role::ALL
+            .iter()
+            .map(|r| {
+                let tier = settings
+                    .tiers
+                    .iter()
+                    .find(|(role, _)| role == r)
+                    .map(|(_, t)| *t)
+                    .or_else(|| tiers.of_role(r.as_str()))
+                    .unwrap_or_else(|| r.default_tier());
+                (r.as_str().to_owned(), Value::from(tier.as_str()))
+            })
+            .collect::<Map<_, _>>(),
+        "overageOk": settings.overage_ok,
         "inUse": registry.profiles.iter().any(|p| !p.roles.is_empty()),
         "agents": settings.agent_map(),
         "ownAgents": settings.agents.iter().map(|(a, r)| (a.clone(), Value::from(r.as_str()))).collect::<Map<_, _>>(),
@@ -83,9 +98,9 @@ pub(crate) fn assign(
 ) -> Result<Vec<Role>, ApiError> {
     let given = roles_given(value)?;
     let profile = crate::accounts::api::require(registry, name, None)?;
-    if profile.provider == ProviderId::Local && given.contains(&Role::Master) {
+    if profile.provider == ProviderId::Local && given.iter().any(|r| r.runs_sessions()) {
         return Err(ApiError::invalid(format!(
-            "\"{name}\" is a local model server, which never runs a main session, so it cannot be a master."
+            "\"{name}\" is a local model server, which never runs a main session, so it cannot be a master or extreme."
         ))
         .with_hint("Give it researcher, coding or documentation."));
     }

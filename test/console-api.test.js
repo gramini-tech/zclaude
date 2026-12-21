@@ -152,9 +152,9 @@ test("a dropped feed reconnects with a pause that doubles, reset once it connect
 
   first.emit("open");
   first.emit("message", { data: '{"kind":"files"}' });
-  first.emit("message", { data: '{"kind":"ranking","classes":{}}' });
+  first.emit("message", { data: '{"kind":"ranking","tiers":{}}' });
   assert.deepEqual(opened, [1], "the first connection is one to re-read after");
-  assert.deepEqual(events, [{ kind: "files" }, { kind: "ranking", classes: {} }]);
+  assert.deepEqual(events, [{ kind: "files" }, { kind: "ranking", tiers: {} }]);
 
   first.emit("error");
   assert.equal(first.closed, true, "the browser's own fixed-pause retry is taken over");

@@ -95,10 +95,10 @@ fn log_line(entry: &Value) -> String {
         String::new()
     };
     format!(
-        "{}  {:<4} {:<7} {place:<18} {:<28} {:>6}ms  {tokens}{tries}",
+        "{}  {:<4} {:<4} {place:<18} {:<28} {:>6}ms  {tokens}{tries}",
         grey(&when),
         number("/status"),
-        text("klass"),
+        text("tier"),
         text("model"),
         number("/ms"),
     )
@@ -159,8 +159,8 @@ fn summary_lines(summary: &Value) -> Vec<String> {
             format!("  ({})", notes.join(", "))
         };
         lines.push(format!(
-            "  {:<7} {:<width$}  {:<24} {:>5}×  {} in / {} out{cached}  {}s{notes}",
-            row.get("klass").and_then(Value::as_str).unwrap_or_default(),
+            "  {:<4} {:<width$}  {:<24} {:>5}×  {} in / {} out{cached}  {}s{notes}",
+            row.get("tier").and_then(Value::as_str).unwrap_or_default(),
             row.get("answeredBy")
                 .and_then(Value::as_str)
                 .unwrap_or_default(),
@@ -182,26 +182,26 @@ mod tests {
 
     #[test]
     fn a_log_line_reads_as_nodes_does() {
-        let entry = json!({"at": 0, "klass": "sonnet", "target": "alternates", "via": "glm.a", "model": "glm-x", "status": 200, "ms": 812, "attempts": 2, "usage": {"input": 10, "output": 3, "cacheRead": 7}});
+        let entry = json!({"at": 0, "tier": "T3", "target": "alternates", "via": "glm.a", "model": "glm-x", "status": 200, "ms": 812, "attempts": 2, "usage": {"input": 10, "output": 3, "cacheRead": 7}});
         let line = log_line(&entry);
-        assert!(line.contains("200  sonnet  alternates→glm.a"), "{line}");
+        assert!(line.contains("200  T3   alternates→glm.a"), "{line}");
         assert!(line.contains("   812ms  10in/3out +7c  2 tries"), "{line}");
-        let bare = log_line(&json!({"at": 0, "klass": "opus", "status": 502, "ms": 5}));
+        let bare = log_line(&json!({"at": 0, "tier": "T2", "status": 502, "ms": 5}));
         assert!(bare.contains("—"), "{bare}");
-        assert!(bare.contains("opus"), "{bare}");
+        assert!(bare.contains("T2"), "{bare}");
     }
 
     #[test]
     fn the_summary_prints_one_line_per_row() {
         let summary = json!({
             "requests": 3, "failed": 1, "answeredBy": ["glm.a"],
-            "rows": [{"klass": "sonnet", "answeredBy": "glm.a", "model": "glm-x", "requests": 3, "failed": 1, "moved": 1, "input": 30, "output": 9, "cacheRead": 4, "ms": 2400}],
+            "rows": [{"tier": "T3", "answeredBy": "glm.a", "model": "glm-x", "requests": 3, "failed": 1, "moved": 1, "input": 30, "output": 9, "cacheRead": 4, "ms": 2400}],
         });
         let lines = summary_lines(&summary);
         assert_eq!(lines[0], "3 requests, answered by glm.a; 1 failed:");
         assert_eq!(
             lines[1],
-            "  sonnet  glm.a     glm-x                        3×  30 in / 9 out / 4 cached  2s  (1 failed, 1 moved on)"
+            "  T3   glm.a     glm-x                        3×  30 in / 9 out / 4 cached  2s  (1 failed, 1 moved on)"
         );
         assert_eq!(
             summary_lines(&json!({"requests": 0})),

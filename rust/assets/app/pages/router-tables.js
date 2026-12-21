@@ -4,7 +4,7 @@
 import { button, el, input, select, table } from "../dom.js";
 import { clock, count, inText, stamp, tokensText } from "../format.js";
 import { notice, section } from "../ui.js";
-import { classesOf } from "../state.js";
+import { tiersOf } from "../state.js";
 
 const ROUTES_NOTE =
   "Each class of model goes to the first target that can take it, then falls back through the rest. A class with one target is pinned: when that target is spent those requests wait and then fail rather than moving somewhere else.";
@@ -44,11 +44,11 @@ export function chainEditor(chain, targetNames, change) {
 /** Every class with its chain to edit. `draft` holds the chains changed since the last save. */
 export function routesEditor(state, draft, changed) {
   const targetNames = Object.keys(state?.targets ?? {});
-  const rows = classesOf({ classes: state?.routes }).map((klass) => {
-    const saved = state?.routes?.[klass]?.to ?? [];
-    const chain = draft[klass] ?? saved;
-    const editor = chainEditor(chain, targetNames, (next) => changed({ ...draft, [klass]: next }));
-    return [klass, editor];
+  const rows = tiersOf({ tiers: state?.routes }).map((tier) => {
+    const saved = state?.routes?.[tier]?.to ?? [];
+    const chain = draft[tier] ?? saved;
+    const editor = chainEditor(chain, targetNames, (next) => changed({ ...draft, [tier]: next }));
+    return [tier, editor];
   });
   return table(["Class", "Chain, first target first"], rows);
 }
@@ -185,7 +185,7 @@ export function sittingOutText(list, now = Date.now()) {
   if (!list || list.length === 0) return "Nobody is sitting out.";
   const names = list.map(
     (one) =>
-      `${one.name}${one.klass ? ` for ${one.klass}` : ""} until ${clock(one.until)} (${inText(one.until, now)}), ${one.why}`,
+      `${one.name}${one.tier ? ` for ${one.tier}` : ""} until ${clock(one.until)} (${inText(one.until, now)}), ${one.why}`,
   );
   return `Sitting out: ${names.join("; ")}.`;
 }
@@ -201,7 +201,7 @@ export function requestRow(entry) {
     entry.via && entry.via !== entry.target ? `${entry.target ?? ""} then ${entry.via}` : (entry.target ?? "");
   const status = el("span", { class: `status ${statusTone(entry.status)}`, text: String(entry.status ?? "") });
   const tokens = entry.usage ? `${entry.usage.input ?? 0} in, ${entry.usage.output ?? 0} out` : "";
-  return [stamp(entry.at), entry.klass ?? "", via, entry.model ?? "", status, String(entry.ms ?? ""), tokens];
+  return [stamp(entry.at), entry.tier ?? "", via, entry.model ?? "", status, String(entry.ms ?? ""), tokens];
 }
 
 export function requestsTable(log) {

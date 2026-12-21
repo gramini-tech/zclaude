@@ -87,11 +87,13 @@ async fn router_with(base: &str, home: &std::path::Path) -> String {
         accounts: vec![
             Account {
                 name: "gramini".into(),
-                eligible: vec!["opus".into()],
+                provider: crate::providers::ProviderId::Anthropic,
+                eligible: vec![crate::model::tiers::Tier::T2],
             },
             Account {
                 name: "roomy".into(),
-                eligible: vec!["opus".into()],
+                provider: crate::providers::ProviderId::Anthropic,
+                eligible: vec![crate::model::tiers::Tier::T2],
             },
         ],
         ..Snapshot::default()
@@ -247,11 +249,13 @@ async fn only_roomy(base: &str, logins: Arc<dyn Logins>) -> (String, Arc<Router>
         accounts: vec![
             Account {
                 name: "gramini".into(),
+                provider: crate::providers::ProviderId::Anthropic,
                 eligible: vec![],
             },
             Account {
                 name: "roomy".into(),
-                eligible: vec!["opus".into()],
+                provider: crate::providers::ProviderId::Anthropic,
+                eligible: vec![crate::model::tiers::Tier::T2],
             },
         ],
         ..Snapshot::default()

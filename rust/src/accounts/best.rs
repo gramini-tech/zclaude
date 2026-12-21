@@ -1,4 +1,4 @@
-//! Which Anthropic account should take a class of work next (`zclaude account best`, the
+//! Which Anthropic account should take a tier of work next (`zclaude account best`, the
 //! extension's `api best`): every account with what ranking needs to know about it, then the
 //! router's own ranking over that snapshot (the one whose room runs out first, else the one
 //! with the most room).
@@ -7,8 +7,9 @@ use crate::model::credentials::Security;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
+use crate::model::tiers::Tier;
 use crate::model::usage::UsageCache;
-use crate::router::machine::{AccountState, AccountWindow};
+use crate::router::machine::AccountState;
 use serde_json::{Value, json};
 
 use crate::accounts::clock::Now;
@@ -44,7 +45,8 @@ fn weight_of(
         .and_then(Value::as_str)
         .or(tier);
     let declared = json!({ "rateLimitTier": named, "subscriptionType": subscription });
-    let weight = match driver(ProviderId::Anthropic).billing(&declared) {
+    let billing = driver(ProviderId::Anthropic).billing(&declared);
+    let weight = match billing {
         Billing::Subscription { weight } => weight,
         _ => 1.0,
     };
@@ -72,6 +74,7 @@ pub fn inventory(
     let renew = crate::model::renew_state::RenewState::read(home);
     let sessions = crate::model::sessions::read_sessions(home);
     let pace = crate::router::pace::Pace::load(&crate::router::pace::file(home));
+    let settings = crate::model::roles::Settings::read(&crate::model::roles::file(home));
     let alive = crate::model::sessions::running(&sessions);
     let live: Vec<&crate::model::sessions::SessionRecord> = sessions
         .iter()
@@ -97,6 +100,7 @@ pub fn inventory(
                     renew: &renew,
                     live: &live,
                     pace: &pace,
+                    settings: &settings,
                 },
                 now,
             ))
@@ -110,6 +114,7 @@ struct Reads<'a> {
     renew: &'a crate::model::renew_state::RenewState,
     live: &'a [&'a crate::model::sessions::SessionRecord],
     pace: &'a crate::router::pace::Pace,
+    settings: &'a crate::model::roles::Settings,
 }
 
 /// One read of a profile's identity block and login.
@@ -199,8 +204,11 @@ fn account_of(
         windows,
         rank: AccountState {
             name: profile.name.clone(),
+            provider: ProviderId::Anthropic,
             account_uuid: read.identity.as_ref().and_then(|i| i.account_uuid.clone()),
-            weight,
+            billing: Billing::Subscription { weight },
+            overage: crate::router::machine::overage_of(entry, reads.settings),
+            serves: None,
             signed_out: read.blob.is_none() || SIGNED_OUT.contains(&state.as_str()),
             refresh_expired,
             refresh_expires_at_ms: oauth
@@ -216,86 +224,52 @@ fn account_of(
             drifted,
             windows_per_week: reads.pace.windows_per_week(&key),
             burn: reads.pace.burn(&key),
-            windows: ranked_windows(reads.usage, &key, entry),
+            windows: entry
+                .and_then(Value::as_object)
+                .map(crate::providers::poll::windows_of)
+                .unwrap_or_default(),
             sessions: count,
         },
     }
 }
 
-/// The account's usage windows as the router ranks by them: fiveHour, weekly, then the scoped ones.
-fn ranked_windows(usage: &UsageCache, key: &str, entry: Option<&Value>) -> Vec<AccountWindow> {
-    let mut ranked = Vec::new();
-    for which in ["fiveHour", "weekly"] {
-        if let Some(window) = usage.window(key, which) {
-            ranked.push(AccountWindow::new(
-                which,
-                window.pct,
-                false,
-                window.resets_at_ms,
-            ));
-        }
-    }
-    for scoped in entry
-        .and_then(|e| e.get("scoped"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        if let (Some(name), Some(pct)) = (
-            scoped.get("name").and_then(Value::as_str),
-            scoped.get("pct").and_then(Value::as_f64),
-        ) {
-            ranked.push(AccountWindow::new(
-                name,
-                pct,
-                scoped.get("severity").and_then(Value::as_str) == Some("critical"),
-                scoped
-                    .get("resetsAt")
-                    .and_then(Value::as_str)
-                    .and_then(crate::model::usage::iso_ms),
-            ));
-        }
-    }
-    ranked
-}
-
-/// Where new work of this class should start. Never refuses: when nothing has
+/// Where new work of this tier should start. Never refuses: when nothing has
 /// room it names the account that comes back first, because the refusal belongs
 /// to the provider rather than to a launcher.
 #[must_use]
 pub fn pick(
     accounts: &[Account],
-    klass: &str,
+    tier: Tier,
     demand: crate::router::rank::Demand,
     now: Now,
 ) -> (Option<String>, String) {
     let states: Vec<AccountState> = accounts.iter().map(|a| a.rank.clone()).collect();
-    let ranked = crate::router::rank::rank(&states, klass, demand, crate::model::time::js(now.ms));
+    let ranked = crate::router::rank::rank(&states, tier, demand, crate::model::time::js(now.ms));
     if let Some(best) = ranked.first() {
         let account = states.iter().find(|a| &a.name == best);
         let used = match account {
             Some(account) => format!(
                 "{}% of its tightest window used",
-                binding_pct(account, klass).round()
+                crate::router::rank::binding(account, tier, crate::model::time::js(now.ms)).round()
             ),
             None => "usage unknown".to_owned(),
         };
         let now_js = crate::model::time::js(now.ms);
-        let why =
-            match account.and_then(|a| crate::router::rank::deadline(a, klass, demand, now_js)) {
-                // Ranked first by when its room lapses: say when it must start being spent.
-                Some(at) => format!(
-                    "its room runs out first if unused (spend by {}; {used})",
-                    crate::model::time::local_clock(
-                        crate::model::time::whole_ms(at),
-                        now.ms.max(0).unsigned_abs()
-                    )
-                ),
-                None => format!("the most room left ({used})"),
-            };
+        let why = match account.and_then(|a| crate::router::rank::deadline(a, tier, demand, now_js))
+        {
+            // Ranked first by when its room lapses: say when it must start being spent.
+            Some(at) => format!(
+                "its room runs out first if unused (spend by {}; {used})",
+                crate::model::time::local_clock(
+                    crate::model::time::whole_ms(at),
+                    now.ms.max(0).unsigned_abs()
+                )
+            ),
+            None => format!("the most room left ({used})"),
+        };
         return (Some(best.clone()), why);
     }
-    if let Some(back) = soonest_back(&states, klass, now) {
+    if let Some(back) = soonest_back(&states, tier, now) {
         return (
             Some(back),
             "every account is spent; this one comes back first".to_owned(),
@@ -304,19 +278,10 @@ pub fn pick(
     (None, "no account can take this work".to_owned())
 }
 
-fn binding_pct(account: &AccountState, klass: &str) -> f64 {
-    account
-        .windows
-        .iter()
-        .filter(|w| w.name == "fiveHour" || w.name == "weekly" || w.name.to_lowercase() == klass)
-        .map(|w| if w.critical { w.pct.max(99.0) } else { w.pct })
-        .fold(0.0, f64::max)
-}
-
 #[allow(clippy::cast_precision_loss)]
 /// When every usable account is spent, the one whose binding window comes back
 /// first. A window with no reset time is not something to wait for.
-fn soonest_back(accounts: &[AccountState], klass: &str, now: Now) -> Option<String> {
+fn soonest_back(accounts: &[AccountState], tier: Tier, now: Now) -> Option<String> {
     let mut waiting: Vec<(f64, u32, String)> = accounts
         .iter()
         .filter(|a| crate::router::rank::usable(a, now.ms as f64))
@@ -324,9 +289,7 @@ fn soonest_back(accounts: &[AccountState], klass: &str, now: Now) -> Option<Stri
             let times: Vec<f64> = account
                 .windows
                 .iter()
-                .filter(|w| {
-                    w.name == "fiveHour" || w.name == "weekly" || w.name.to_lowercase() == klass
-                })
+                .filter(|w| crate::router::rank::binds(w, tier))
                 .filter_map(|w| w.resets_at_ms)
                 .filter(|at| *at > now.ms as f64)
                 .collect();
@@ -349,13 +312,13 @@ fn soonest_back(accounts: &[AccountState], klass: &str, now: Now) -> Option<Stri
     waiting.into_iter().next().map(|w| w.2)
 }
 
-/// `api best`'s body, exactly as Node prints it.
+/// `api best`'s body.
 #[must_use]
-pub fn payload(target: Option<&str>, reason: &str, klass: &str, accounts: &[Account]) -> Value {
+pub fn payload(target: Option<&str>, reason: &str, tier: Tier, accounts: &[Account]) -> Value {
     json!({
         "profile": target,
         "reason": reason,
-        "klass": klass,
+        "tier": tier.as_str(),
         "accounts": accounts
             .iter()
             .map(|a| json!({ "name": a.name, "state": a.state, "tier": a.tier, "weight": a.weight, "windows": a.windows }))

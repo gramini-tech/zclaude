@@ -6,3 +6,4 @@ mod goldens_node;
 mod helpers_route;
 mod relay;
 mod roles;
+mod routing_golden;

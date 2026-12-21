@@ -251,6 +251,6 @@ pub fn server_fields(profile: &Profile) -> Option<Value> {
             "contextWindow": server.model.context_window,
             "tools": server.model.tools,
         },
-        "equivalent": server.equivalent,
+        "standIn": server.stand_in.as_str(),
     }))
 }

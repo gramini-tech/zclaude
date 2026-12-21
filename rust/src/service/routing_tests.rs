@@ -3,7 +3,7 @@
 use super::*;
 
 fn at(n: u64, extra: &Value) -> Value {
-    let mut row = json!({ "at": n, "klass": "sonnet", "status": 200, "kind": "zai", "via": "glm.a", "model": "glm-x", "ms": 100, "attempts": 1 });
+    let mut row = json!({ "at": n, "tier": "T3", "status": 200, "kind": "zai", "via": "glm.a", "model": "glm-x", "ms": 100, "attempts": 1 });
     for (k, v) in extra.as_object().into_iter().flatten() {
         row[k] = v.clone();
     }
@@ -14,16 +14,16 @@ fn at(n: u64, extra: &Value) -> Value {
 fn the_defaults_validate_and_a_broken_table_names_every_problem() {
     let mut table = RouteTable::default();
     assert_eq!(validate(&table, &[]), []);
-    table.routes.retain(|(c, _)| c != "unknown");
+    table.routes.retain(|(t, _)| *t != Tier::T5);
     table.routes.push((
-        "sonnet".into(),
+        Tier::T3,
         vec!["alternates".into(), "alternates".into(), "ghost".into()],
     ));
     let paths: Vec<String> = validate(&table, &[]).into_iter().map(|p| p.path).collect();
-    assert!(paths.contains(&"routes.unknown".to_owned()));
-    assert!(paths.contains(&"routes.sonnet.to[2]".to_owned()));
+    assert!(paths.contains(&"routes.T5".to_owned()));
+    assert!(paths.contains(&"routes.T3.to[2]".to_owned()));
     assert!(
-        paths.iter().filter(|p| *p == "routes.sonnet.to").count() >= 1,
+        paths.iter().filter(|p| *p == "routes.T3.to").count() >= 1,
         "{paths:?}"
     );
     let mut unknown_profile = RouteTable::default();
@@ -47,28 +47,23 @@ fn the_defaults_validate_and_a_broken_table_names_every_problem() {
 }
 
 #[test]
-fn a_class_with_one_candidate_is_pinned_and_a_missing_target_is_said() {
+fn a_tier_with_one_candidate_is_pinned_and_a_missing_target_is_said() {
     let table = RouteTable::default();
-    let (targets, pinned, detail) = candidates_for(&table, "opus");
+    let (targets, pinned, detail) = candidates_for(&table, Tier::T2);
     assert_eq!(targets.len(), 1);
     assert!(pinned && detail.is_none());
-    let (targets, pinned, _) = candidates_for(&table, "sonnet");
+    let (targets, pinned, _) = candidates_for(&table, Tier::T3);
     assert_eq!((targets.len(), pinned), (2, false));
     let mut broken = RouteTable::default();
     broken
         .routes
         .iter_mut()
-        .find(|(c, _)| c == "opus")
+        .find(|(t, _)| *t == Tier::T2)
         .unwrap()
         .1 = vec!["session".into(), "gone".into()];
     assert_eq!(
-        candidates_for(&broken, "opus").2.as_deref(),
+        candidates_for(&broken, Tier::T2).2.as_deref(),
         Some("gone no longer exists")
-    );
-    assert_eq!(
-        candidates_for(&table, "something-new").0.len(),
-        1,
-        "an unrecognised class uses unknown"
     );
 }
 
@@ -108,7 +103,7 @@ fn serving_reads_answered_requests_in_the_window_only() {
 }
 
 #[test]
-fn summarises_per_class_answerer_and_model() {
+fn summarises_per_tier_answerer_and_model() {
     let entries = vec![
         at(
             1,
@@ -117,16 +112,13 @@ fn summarises_per_class_answerer_and_model() {
         at(2, &json!({"status": 500, "attempts": 2})),
         at(
             3,
-            &json!({"klass": "opus", "via": null, "target": "session", "model": null}),
+            &json!({"tier": "T2", "via": null, "target": "session", "model": null}),
         ),
     ];
     let summary = summarise(&entries);
     assert_eq!(summary["requests"], 3);
     assert_eq!(summary["failed"], 1);
-    assert_eq!(
-        summary["rows"][0]["klass"], "opus",
-        "classes in model order"
-    );
+    assert_eq!(summary["rows"][0]["tier"], "T2", "tiers in order");
     assert_eq!(summary["rows"][1]["requests"], 2);
     assert_eq!(summary["rows"][1]["moved"], 1);
     assert_eq!(summary["rows"][1]["cacheRead"], 5);
@@ -137,7 +129,7 @@ fn summarises_per_class_answerer_and_model() {
 fn writes_refuse_a_bad_table_and_change_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let home = Home::at(dir.path());
-    let error = set_route(&home, "sonnet", &["ghost".into()]).unwrap_err();
+    let error = set_route(&home, "T3", &["ghost".into()]).unwrap_err();
     assert!(
         error.message.contains("there is no target named \"ghost\""),
         "{}",
@@ -145,9 +137,9 @@ fn writes_refuse_a_bad_table_and_change_nothing() {
     );
     assert!(!home.route_table().exists(), "nothing was written");
     assert!(set_route(&home, "weird", &["session".into()]).is_err());
-    set_route(&home, "sonnet", &["alternates".into()]).unwrap();
+    set_route(&home, "T3", &["alternates".into()]).unwrap();
     assert_eq!(
-        RouteTable::load(&home.route_table()).table.route("sonnet"),
+        RouteTable::load(&home.route_table()).table.route(Tier::T3),
         ["alternates"]
     );
     let on = turn_on(&home, true).unwrap();
@@ -172,22 +164,19 @@ fn writes_refuse_a_bad_table_and_change_nothing() {
 }
 
 #[test]
-fn groups_classes_that_go_the_same_way() {
+fn groups_tiers_that_go_the_same_way() {
     let routes = json!({
-        "fable": {"to": ["own login"]}, "opus": {"to": ["own login"]},
-        "sonnet": {"to": ["alternates", "own login"]}, "haiku": {"to": ["alternates", "own login"]},
-        "unknown": {"to": ["own login"]},
+        "T1": {"to": ["own login"]}, "T2": {"to": ["own login"]},
+        "T3": {"to": ["alternates", "own login"]}, "T4": {"to": ["alternates", "own login"]},
+        "T5": {"to": ["alternates", "own login"]},
     });
     assert_eq!(
         chains(&routes),
         vec![
-            (
-                "own login".to_owned(),
-                vec!["fable".to_owned(), "opus".into(), "unknown".into()]
-            ),
+            ("own login".to_owned(), vec!["T1".to_owned(), "T2".into()]),
             (
                 "alternates then own login".to_owned(),
-                vec!["sonnet".to_owned(), "haiku".into()]
+                vec!["T3".to_owned(), "T4".into(), "T5".into()]
             ),
         ]
     );

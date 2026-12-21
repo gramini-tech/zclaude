@@ -162,8 +162,8 @@ test("targets, models and accounts as tables", () => {
       { name: "bad", quarantined: true, signedOut: true },
     ],
     sittingOut: [
-      { name: "side", klass: "opus", until: NOW + 5 * MINUTE, why: "rate limited" },
-      { name: "bad", klass: null, until: NOW + 60 * MINUTE, why: "full" },
+      { name: "side", tier: "T2", until: NOW + 5 * MINUTE, why: "rate limited" },
+      { name: "bad", tier: null, until: NOW + 60 * MINUTE, why: "full" },
     ],
   };
   assert.deepEqual(
@@ -175,7 +175,7 @@ test("targets, models and accounts as tables", () => {
   );
   assert.equal(
     sittingOutText(ranking.sittingOut, NOW),
-    "Sitting out: side for opus until 10:05 (in 5m), rate limited; bad until 11:00 (in 1h 0m), full.",
+    "Sitting out: side for T2 until 10:05 (in 5m), rate limited; bad until 11:00 (in 1h 0m), full.",
   );
   assert.equal(sittingOutText([], NOW), "Nobody is sitting out.");
 });
@@ -184,7 +184,7 @@ test("recent requests: who answered, how it went, and the totals", () => {
   const entries = [
     {
       at: NOW,
-      klass: "opus",
+      tier: "T2",
       target: "any",
       via: "work",
       model: "opus-4-8",
@@ -192,8 +192,8 @@ test("recent requests: who answered, how it went, and the totals", () => {
       ms: 812,
       usage: { input: 1200, output: 300 },
     },
-    { at: NOW, klass: "haiku", target: "glm", via: "glm", status: 429, ms: 5, usage: null },
-    { at: NOW, klass: "sonnet", status: 500, ms: 9 },
+    { at: NOW, tier: "T4", target: "glm", via: "glm", status: 429, ms: 5, usage: null },
+    { at: NOW, tier: "T3", status: 500, ms: 9 },
   ];
   const statuses = requestRow(entries[0])[4];
   assert.equal(statuses.className, "status ok");
@@ -203,16 +203,16 @@ test("recent requests: who answered, how it went, and the totals", () => {
     .byTag("tbody")[0]
     .byTag("tr")
     .map((row) => read(row));
-  assert.equal(rows[0], "10:00:00 opus any then work opus-4-8 200 812 1200 in, 300 out");
-  assert.equal(rows[1], "10:00:00 haiku glm 429 5");
-  assert.equal(rows[2], "10:00:00 sonnet 500 9");
+  assert.equal(rows[0], "10:00:00 T2 any then work opus-4-8 200 812 1200 in, 300 out");
+  assert.equal(rows[1], "10:00:00 T4 glm 429 5");
+  assert.equal(rows[2], "10:00:00 T3 500 9");
   assert.match(read(requestsTable(null)), /No request has gone through the router yet\./u);
   assert.equal(totalsLine(null), "");
   assert.equal(totalsLine({ summary: { requests: 1234, tokens: 56_789 } }), "1,234 requests, 56,789 tokens.");
 });
 
 test("the routes block saves only a changed chain and shows a refusal beside the chains", () => {
-  const state = { targets: TARGETS, routes: { opus: { to: ["session"] } } };
+  const state = { targets: TARGETS, routes: { T2: { to: ["session"] } } };
   const changed = [];
   const idle = routesBlock(
     state,
@@ -225,14 +225,14 @@ test("the routes block saves only a changed chain and shows a refusal beside the
     },
   );
   assert.equal(buttonNamed(idle, "Save routes").disabled, true);
-  assert.equal(idle.byClass("chain").length, 4);
+  assert.equal(idle.byClass("chain").length, 5);
 
-  const sonnet = idle.byClass("chain")[2];
-  sonnet.byTag("select")[0].value = "glm";
-  sonnet.byTag("select")[0].dispatch("change");
-  assert.deepEqual(changed, [{ sonnet: ["glm"] }]);
+  const third = idle.byClass("chain")[2];
+  third.byTag("select")[0].value = "glm";
+  third.byTag("select")[0].dispatch("change");
+  assert.deepEqual(changed, [{ T3: ["glm"] }]);
 
-  const dirty = routesBlock(state, { draft: { sonnet: ["glm"] }, error: "not changed" }, { change() {}, save() {} });
+  const dirty = routesBlock(state, { draft: { T3: ["glm"] }, error: "not changed" }, { change() {}, save() {} });
   assert.equal(buttonNamed(dirty, "Save routes").disabled, false);
   assert.deepEqual(
     dirty

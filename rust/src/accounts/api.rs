@@ -9,6 +9,7 @@ use std::io;
 use crate::model::api::{ApiError, Call, Ctx, ErrorKind, Reply};
 use crate::model::paths::{Home, validate_profile_name};
 use crate::model::registry::{Profile, Registry};
+use crate::model::tiers::Tier;
 use crate::providers::ProviderId;
 use serde_json::{Value, json};
 
@@ -18,7 +19,7 @@ use crate::accounts::clock::Now;
 use crate::accounts::create::{create_profile, delete_profile, prepare_launch, save_registry};
 use crate::accounts::doctor;
 use crate::accounts::list::listing;
-use crate::accounts::local::{choose_model, model_json, parse_equivalent, server_url};
+use crate::accounts::local::{choose_model, model_json, parse_stand_in, server_url};
 use crate::accounts::server::{inspect_model, list_models, locate, timeouts};
 use crate::accounts::settle;
 use crate::accounts::share::{Start, apply_change, plan_change};
@@ -111,17 +112,14 @@ pub(crate) fn require(
         return Err(api_error(crate::accounts::local::not_primary(
             &profile.name,
             what,
-            profile_label_class(profile).as_deref(),
+            profile_label_class(profile),
         )));
     }
     Ok(profile.clone())
 }
 
-fn profile_label_class(profile: &Profile) -> Option<String> {
-    profile
-        .server
-        .as_ref()
-        .map(|server| server.equivalent.clone())
+fn profile_label_class(profile: &Profile) -> Option<Tier> {
+    profile.server.as_ref().map(|server| server.stand_in)
 }
 
 /// `GET profiles`: every account, the default login first, as `account list --json`.
@@ -137,13 +135,14 @@ fn list(ctx: &Ctx<'_>) -> Reply {
 /// `GET best`: which profile Auto would start a session on, and the ranking behind it.
 #[allow(clippy::unnecessary_wraps)]
 fn best_call(ctx: &Ctx<'_>, call: &Call) -> Reply {
-    let klass = call.query("class").unwrap_or("opus");
+    let tier = Tier::parse(call.query("tier").unwrap_or("T2"))
+        .ok_or_else(|| ApiError::invalid("A tier is one of T1, T2, T3, T4 or T5."))?;
     let security = crate::model::credentials::SystemSecurity;
     let registry = support::registry(ctx.home);
     let accounts = best::inventory(&registry, ctx.home, ctx.env, &security, Now::real());
     let now = Now::real();
-    let (target, reason) = best::pick(&accounts, klass, best::demand(ctx.home, now), now);
-    Ok(best::payload(target.as_deref(), &reason, klass, &accounts))
+    let (target, reason) = best::pick(&accounts, tier, best::demand(ctx.home, now), now);
+    Ok(best::payload(target.as_deref(), &reason, tier, &accounts))
 }
 
 /// `GET profiles/{name}`: one profile in detail.
@@ -172,7 +171,7 @@ fn show_call(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
 
 /// `POST profiles`: add a profile. The body is what the command line collected:
 /// `name`, `provider`, `share` (`all`, `config`, `history`, `none` or a pair of
-/// booleans), and for a login `mcp` and `trust`; for a local server `url`, `model`, `class`.
+/// booleans), and for a login `mcp` and `trust`; for a local server `url`, `model`, `standIn`.
 fn add(ctx: &Ctx<'_>, call: &Call) -> Reply {
     let name = call.field("name").unwrap_or_default();
     let word = call.field("provider").unwrap_or_default().trim().to_owned();
@@ -289,10 +288,10 @@ fn share_of(value: Option<&Value>) -> Result<(bool, bool), ApiError> {
     }
 }
 
-/// A local model server: one model on a server of your own and the class it stands in for.
+/// A local model server: one model on a server of your own and the tier it stands in for.
 fn add_local(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let url = server_url(call.field("url").unwrap_or_default()).map_err(api_error)?;
-    let (network, model, equivalent) = ask_the_server(call, &url)?;
+    let (network, model, stand_in) = ask_the_server(call, &url)?;
     let mut registry = support::registry(ctx.home);
     let entry = json!({
         "name": name,
@@ -300,7 +299,7 @@ fn add_local(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
         "url": url,
         "network": network,
         "model": model_json(&model.id, model.context_window, model.tools),
-        "equivalent": equivalent,
+        "standIn": stand_in.as_str(),
     });
     let now = Now::real();
     let record = registry
@@ -315,7 +314,7 @@ fn add_local(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
 fn ask_the_server(
     call: &Call,
     url: &str,
-) -> Result<(&'static str, crate::accounts::server::Inspected, String), ApiError> {
+) -> Result<(&'static str, crate::accounts::server::Inspected, Tier), ApiError> {
     let (network, _) = locate(url).map_err(api_error)?;
     let served = list_models(url, &timeouts())
         .map_err(|e| ApiError::invalid(format!("Could not use {url}: {e}")))?;
@@ -333,11 +332,11 @@ fn ask_the_server(
         }
         Err(None) => return Err(ApiError::invalid("The server does not serve that model.")),
     };
-    let equivalent = parse_equivalent(call.field("equivalent"))
+    let stand_in = parse_stand_in(call.field("standIn"))
         .map_err(api_error)?
-        .unwrap_or_else(|| crate::accounts::local::DEFAULT_EQUIVALENT.to_owned());
+        .unwrap_or(crate::accounts::local::DEFAULT_STAND_IN);
     let model = inspect_model(url, chosen, &timeouts()).map_err(api_error)?;
-    Ok((network, model, equivalent))
+    Ok((network, model, stand_in))
 }
 
 /// `PATCH profiles/{name}`: `{to}` renames, `{share}` changes what it shares, `{roles}` sets

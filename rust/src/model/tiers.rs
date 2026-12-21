@@ -12,7 +12,9 @@
 //! request has a tier: fable T1, opus T2, sonnet T3, haiku T4. T5 holds models below
 //! Haiku, which serve haiku work only as a profile's declared stand-in.
 
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Mutex;
 
 use serde_json::Value;
 
@@ -73,6 +75,25 @@ impl Tier {
             Self::T3 => Some("sonnet"),
             Self::T4 => Some("haiku"),
             Self::T5 => None,
+        }
+    }
+
+    /// The tier as a person reads it: `T4 (haiku)`, or `T5` where Claude Code has no word for it.
+    #[must_use]
+    pub fn describe(self) -> String {
+        match self.claude_family() {
+            Some(family) => format!("{self} ({family})"),
+            None => self.to_string(),
+        }
+    }
+
+    /// What a server standing in for this tier answers: `T3 (sonnet) work and below`.
+    #[must_use]
+    pub fn answers_phrase(self) -> String {
+        if self == Self::T5 {
+            format!("{self} work")
+        } else {
+            format!("{} work and below", self.describe())
         }
     }
 
@@ -255,6 +276,39 @@ impl Tiers {
         self.roles.iter().find(|(r, _)| *r == role).map(|(_, t)| *t)
     }
 
+    /// The tier a request is routed as: its model's Claude family; else the tier the table
+    /// gives its model (a request for `glm-5.4` is T4 work); else T2, master work, with one
+    /// line in the log the first time that id is seen.
+    #[must_use]
+    pub fn of_asked(&self, model_id: &str) -> Tier {
+        if let Some(tier) = self.of_request(model_id).or_else(|| self.of(model_id)) {
+            return tier;
+        }
+        let id = model_id.trim().to_ascii_lowercase();
+        // A Claude id of a family the table does not know is master work too, and not news.
+        if !id.starts_with("claude-") {
+            static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+            let mut seen = SEEN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if seen.get_or_insert_with(HashSet::new).insert(id.clone()) {
+                tracing::info!(model = %id, "no tier is listed for this model; routing it as T2");
+            }
+        }
+        Tier::T2
+    }
+
+    /// The tier a server's model serves at: the tier it is declared to stand in for, but at most
+    /// one above the model's own table tier (a stand-in lifts a model one tier, never more). A
+    /// model the table does not know serves as declared.
+    #[must_use]
+    pub fn serving(&self, model_id: &str, stand_in: Tier) -> Tier {
+        match self.of(model_id) {
+            Some(own) => stand_in.max(own.above().unwrap_or(own)),
+            None => stand_in,
+        }
+    }
+
     #[must_use]
     pub fn rows(&self) -> &[Row] {
         &self.rows
@@ -290,6 +344,24 @@ mod tests {
     }
 
     #[test]
+    fn a_request_is_routed_by_its_family_then_its_model_then_t2() {
+        let tiers = Tiers::built_in();
+        assert_eq!(tiers.of_asked("claude-sonnet-5-5[1m]"), Tier::T3);
+        assert_eq!(
+            tiers.of_asked("glm-5.4"),
+            Tier::T4,
+            "a non-Claude id the table knows"
+        );
+        assert_eq!(tiers.of_asked("some-new-model"), Tier::T2);
+        assert_eq!(
+            tiers.of_asked("claude-3-7"),
+            Tier::T2,
+            "a Claude id of no known family"
+        );
+        assert_eq!(tiers.of_asked(""), Tier::T2);
+    }
+
+    #[test]
     fn the_longest_family_word_wins() {
         let tiers = Tiers::built_in();
         assert_eq!(tiers.of("glm-5.4"), Some(Tier::T4));
@@ -306,7 +378,37 @@ mod tests {
         assert!(Tier::T3.serves(Tier::T3));
         assert!(!Tier::T4.serves(Tier::T3));
         assert_eq!(Tier::T5.above(), Some(Tier::T4));
+        assert_eq!(Tier::T4.describe(), "T4 (haiku)");
+        assert_eq!(Tier::T5.describe(), "T5");
+        assert_eq!(Tier::T3.answers_phrase(), "T3 (sonnet) work and below");
+        assert_eq!(Tier::T5.answers_phrase(), "T5 work");
         assert_eq!(Tier::T1.above(), None);
+    }
+
+    #[test]
+    fn a_stand_in_lifts_a_model_one_tier_and_no_more() {
+        let tiers = Tiers::built_in();
+        assert_eq!(
+            tiers.serving("qwen4-35b-a3b", Tier::T4),
+            Tier::T4,
+            "T5 stands in for T4"
+        );
+        assert_eq!(
+            tiers.serving("qwen4-35b-a3b", Tier::T2),
+            Tier::T4,
+            "never two tiers up"
+        );
+        assert_eq!(
+            tiers.serving("qwen4-35b-a3b", Tier::T5),
+            Tier::T5,
+            "a weaker declaration holds"
+        );
+        assert_eq!(tiers.serving("glm-5.4", Tier::T3), Tier::T3);
+        assert_eq!(
+            tiers.serving("my-own-finetune", Tier::T4),
+            Tier::T4,
+            "unknown: as declared"
+        );
     }
 
     #[test]

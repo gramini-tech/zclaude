@@ -417,10 +417,12 @@ pub fn inject(target: &mut Value, results: Value) {
     }
 }
 
-/// The newest model of a class in an Anthropic `/v1/models` listing (newest
-/// first by `created_at`), so no model version is written into zclaude.
+/// The newest model of a tier's Claude family in an Anthropic `/v1/models` listing (newest
+/// first by `created_at`), so no model version is written into zclaude. A tier with no
+/// Claude family (T5) has none.
 #[must_use]
-pub fn newest_of_class(listing: &Value, class: &str) -> Option<String> {
+pub fn newest_of_tier(listing: &Value, tier: crate::model::tiers::Tier) -> Option<String> {
+    let class = tier.claude_family()?;
     let mut models: Vec<(&str, &str)> = listing
         .get("data")?
         .as_array()?
@@ -583,16 +585,23 @@ mod tests {
     }
 
     #[test]
-    fn picks_the_newest_model_of_a_class_without_naming_a_version() {
+    fn picks_the_newest_model_of_a_tier_without_naming_a_version() {
         let listing = json!({"data":[
             {"id":"claude-haiku-old","created_at":"2025-01-01T00:00:00Z"},
             {"id":"claude-opus-new","created_at":"2026-12-01T00:00:00Z"},
             {"id":"claude-haiku-new","created_at":"2026-11-01T00:00:00Z"}
         ]});
         assert_eq!(
-            newest_of_class(&listing, "haiku").as_deref(),
+            newest_of_tier(&listing, crate::model::tiers::Tier::T4).as_deref(),
             Some("claude-haiku-new")
         );
-        assert_eq!(newest_of_class(&listing, "fable"), None);
+        assert_eq!(
+            newest_of_tier(&listing, crate::model::tiers::Tier::T1),
+            None
+        );
+        assert_eq!(
+            newest_of_tier(&listing, crate::model::tiers::Tier::T5),
+            None
+        );
     }
 }

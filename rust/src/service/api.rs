@@ -95,9 +95,10 @@ fn router_log(home: &Home, call: &Call) -> Value {
 }
 
 fn set_route(ctx: &Ctx<'_>, call: &Call) -> Reply {
-    let class = call
-        .field("class")
-        .ok_or_else(|| ApiError::invalid("which class of model?"))?;
+    let tier = call
+        .field("tier")
+        .ok_or_else(|| ApiError::invalid("which tier of work?"))?;
+    let tier = routing::parse_tier(tier)?;
     let to: Vec<String> = call
         .body
         .get("to")
@@ -112,9 +113,9 @@ fn set_route(ctx: &Ctx<'_>, call: &Call) -> Reply {
     if to.is_empty() {
         return Err(ApiError::invalid("`to` names the targets, in order."));
     }
-    routing::set_route(ctx.home, class, &to)?;
-    (ctx.emit)(json!({ "kind": "router", "route": class }));
-    Ok(json!({ "klass": class, "to": to }))
+    routing::set_route(ctx.home, tier.as_str(), &to)?;
+    (ctx.emit)(json!({ "kind": "router", "route": tier.as_str() }));
+    Ok(json!({ "tier": tier.as_str(), "to": to }))
 }
 
 fn router_config(ctx: &Ctx<'_>, call: &Call) -> Reply {

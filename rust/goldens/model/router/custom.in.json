@@ -1,6 +1,6 @@
 {
   "_readme": ["mine, never read back"],
-  "version": 2.0,
+  "version": 3.0,
   "enabled": true,
   "anthropic": "balanced",
   "port": 80,
@@ -13,8 +13,8 @@
     "broken": { "kind": "teleport" }
   },
   "routes": {
-    "haiku": { "to": ["glm", "nowhere", 3] },
-    "sonnet": { "to": ["nowhere"] },
+    "T4": { "to": ["glm", "nowhere", 3] },
+    "T3": { "to": ["nowhere"] },
     "giant": { "to": ["session"] },
     "_c": {}
   },

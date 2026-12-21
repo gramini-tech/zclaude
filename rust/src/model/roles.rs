@@ -14,12 +14,15 @@ use serde_json::{Map, Value, json};
 
 use crate::model::paths::Home;
 use crate::model::store::{self, Read};
+use crate::model::tiers::Tier;
 
 pub const ROLES_VERSION: u64 = 1;
 
-/// What a profile may do. `Master` plays every role and is the only one that runs a main session.
+/// What a profile may do. `Extreme` and `Master` play every role and are the only ones that run
+/// a main session; only `Extreme` takes T1 work (the user picked fable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Role {
+    Extreme,
     Master,
     Researcher,
     Coding,
@@ -27,7 +30,8 @@ pub enum Role {
 }
 
 impl Role {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
+        Self::Extreme,
         Self::Master,
         Self::Researcher,
         Self::Coding,
@@ -37,6 +41,7 @@ impl Role {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Extreme => "extreme",
             Self::Master => "master",
             Self::Researcher => "researcher",
             Self::Coding => "coding",
@@ -44,10 +49,29 @@ impl Role {
         }
     }
 
+    /// The tier a role works at when neither the tier table nor `roles.json` says: the work its
+    /// name stands for (`Extreme` T1, `Master` T2, `Coding` and `Researcher` T3, `Documentation` T4).
+    #[must_use]
+    pub const fn default_tier(self) -> Tier {
+        match self {
+            Self::Extreme => Tier::T1,
+            Self::Master => Tier::T2,
+            Self::Coding | Self::Researcher => Tier::T3,
+            Self::Documentation => Tier::T4,
+        }
+    }
+
+    /// Whether the role runs a main session (and so plays every other role).
+    #[must_use]
+    pub const fn runs_sessions(self) -> bool {
+        matches!(self, Self::Extreme | Self::Master)
+    }
+
     /// A role by its name, any case; `docs` and `research` are accepted too.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         match text.trim().to_ascii_lowercase().as_str() {
+            "extreme" => Some(Self::Extreme),
             "master" => Some(Self::Master),
             "researcher" | "research" => Some(Self::Researcher),
             "coding" | "coder" | "code" => Some(Self::Coding),
@@ -85,7 +109,7 @@ pub fn parse_list<'a>(words: impl IntoIterator<Item = &'a str>) -> Result<Vec<Ro
             continue;
         }
         roles.push(Role::parse(word).ok_or_else(|| {
-            format!("\"{word}\" is not a role (master, researcher, coding, documentation)")
+            format!("\"{word}\" is not a role (extreme, master, researcher, coding, documentation)")
         })?);
     }
     roles.sort();
@@ -147,6 +171,12 @@ pub struct Settings {
     /// Masters in the owner's order: the tie-break among masters the ranking cannot order
     /// (none of their windows running). Urgency decides everywhere else.
     pub chain: Vec<String>,
+    /// Roles the owner moved to another tier (`roles.json` `tiers`); the others follow the tier
+    /// table's `roles`.
+    pub tiers: Vec<(Role, Tier)>,
+    /// The owner lets an Anthropic account that is past its plan spend extra-usage credits and
+    /// stay in the ranking (`overageOk`); off, such an account counts as full.
+    pub overage_ok: bool,
 }
 
 #[must_use]
@@ -188,6 +218,13 @@ impl Settings {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
+        let tiers = value
+            .get("tiers")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(role, tier)| Some((Role::parse(role)?, Tier::parse(tier.as_str()?)?)))
+            .collect();
         Self {
             mode: value
                 .get("mode")
@@ -196,6 +233,8 @@ impl Settings {
                 .unwrap_or_default(),
             agents,
             chain,
+            tiers,
+            overage_ok: value.get("overageOk") == Some(&Value::Bool(true)),
         }
     }
 
@@ -206,11 +245,18 @@ impl Settings {
             .iter()
             .map(|(agent, role)| (agent.clone(), role.as_str().into()))
             .collect();
+        let tiers: Map<String, Value> = self
+            .tiers
+            .iter()
+            .map(|(role, tier)| (role.as_str().to_owned(), tier.as_str().into()))
+            .collect();
         json!({
             "version": ROLES_VERSION,
             "mode": self.mode.as_str(),
             "agents": agents,
             "chain": self.chain,
+            "tiers": tiers,
+            "overageOk": self.overage_ok,
         })
     }
 
@@ -310,5 +356,22 @@ mod tests {
         settings.write(&path).unwrap();
         assert_eq!(Settings::read(&path), settings, "round trip");
         assert_eq!(settings.agent_map().get("Plan"), Some(&json!("researcher")));
+    }
+
+    #[test]
+    fn extreme_is_a_role_with_a_tier_and_roles_json_may_move_a_role() {
+        assert_eq!(Role::parse("Extreme"), Some(Role::Extreme));
+        assert_eq!(
+            from_value(Some(&json!(["master", "extreme"]))),
+            [Role::Extreme, Role::Master]
+        );
+        assert!(Role::Extreme.runs_sessions() && !Role::Coding.runs_sessions());
+        assert_eq!(Role::Extreme.default_tier(), Tier::T1);
+        assert_eq!(Role::Documentation.default_tier(), Tier::T4);
+        let settings = Settings::from_value(&json!({
+            "tiers": { "coding": "T2", "painter": "T1", "master": "T9" }, "overageOk": true }));
+        assert_eq!(settings.tiers, [(Role::Coding, Tier::T2)]);
+        assert!(settings.overage_ok);
+        assert!(!Settings::default().overage_ok);
     }
 }

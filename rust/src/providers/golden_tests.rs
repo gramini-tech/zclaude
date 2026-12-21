@@ -27,7 +27,11 @@ fn upstream_of(case: &WireCase) -> Value {
     let incoming = header_map(&case.headers);
     let parsed: Option<Value> = serde_json::from_str(&case.body).ok();
     let raw = Bytes::from(case.body.clone());
-    let request = Request::read(parsed.as_ref(), &incoming);
+    let request = Request::read(
+        parsed.as_ref(),
+        &incoming,
+        &crate::model::tiers::Tiers::built_in(),
+    );
     let (id, credential, endpoint, model) = match case.kind {
         Kind::Session => (
             ProviderId::Anthropic,

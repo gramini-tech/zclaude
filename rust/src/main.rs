@@ -228,8 +228,8 @@ fn own_names(configured: Option<&str>) -> Vec<String> {
     names
 }
 
-/// What the router's machine layer sees, read only: accounts with the classes each can take,
-/// the ranking per class, Z.ai profiles and local servers. Nothing is written.
+/// What the router's machine layer sees, read only: accounts with the tiers each can take,
+/// the ranking per tier, Z.ai profiles and local servers. Nothing is written.
 fn snapshot() -> Result<()> {
     let env = Env::process();
     let home = Home::from_env(&env)?;
@@ -242,15 +242,20 @@ fn snapshot() -> Result<()> {
             if account.eligible.is_empty() {
                 "nothing".into()
             } else {
-                account.eligible.join(", ")
+                account
+                    .eligible
+                    .iter()
+                    .map(|t| t.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             }
         ));
     }
-    for class in ["fable", "opus", "sonnet", "haiku"] {
+    for tier in zclaude::model::tiers::Tier::ALL {
         cli::out(&format!(
-            "rank     {class:<7} {}",
+            "rank     {tier:<7} {}",
             snap.ranked
-                .get(class)
+                .get(&tier)
                 .map_or_else(String::new, |r| r.join(" > "))
         ));
     }
@@ -258,7 +263,7 @@ fn snapshot() -> Result<()> {
     for server in &snap.local {
         cli::out(&format!(
             "local    {} {} as {} (tools: {})",
-            server.name, server.model, server.equivalent, server.tools
+            server.name, server.model, server.serves, server.tools
         ));
     }
     Ok(())
@@ -320,6 +325,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             std::time::Duration::from_millis(table.upstream_timeout_ms as u64);
     }
     router.home = Some(home.root().to_owned());
+    router.tiers = zclaude::model::tiers::Tiers::load(&home);
     router.names = own_names(settings.get("ZCLAUDE_LISTEN_NAMES"));
     if listen == server::Listen::All {
         tracing::info!(names = ?router.names, "listening on every interface; other machines need the router token");

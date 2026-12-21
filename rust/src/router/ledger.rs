@@ -25,7 +25,8 @@ pub struct Usage {
 pub struct Row {
     /// When the request started, epoch ms.
     pub at: u64,
-    pub klass: String,
+    /// The tier the request was routed as (`T1` to `T5`).
+    pub tier: String,
     /// The table's target name.
     pub target: Option<String>,
     /// Who answered: `own login`, a profile, a Z.ai profile, an endpoint.
@@ -56,7 +57,7 @@ impl Row {
         let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::from);
         let mut out = Map::new();
         out.insert("at".into(), self.at.into());
-        out.insert("klass".into(), self.klass.clone().into());
+        out.insert("tier".into(), self.tier.clone().into());
         out.insert("target".into(), text(&self.target));
         out.insert("via".into(), text(&self.via));
         out.insert("kind".into(), text(&self.kind));
@@ -218,7 +219,7 @@ mod tests {
     fn a_subagents_row_carries_its_type_and_role_and_a_main_row_stays_nodes() {
         let main = Row {
             at: 1,
-            klass: "opus".into(),
+            tier: "T2".into(),
             status: 200,
             ..Row::default()
         };

@@ -1,6 +1,7 @@
 //! The router's classifier and ledger rows against what Node's own code
 //! produced for the same inputs (rust/goldens/node-writers.mjs).
 
+use crate::model::tiers::{Tier, Tiers};
 use crate::router::classify::Request;
 use crate::router::ledger::{self, Row, Usage};
 use http::{HeaderMap, HeaderValue};
@@ -22,8 +23,9 @@ fn classifies_and_keys_requests_as_node_does() {
         "anthropic-beta",
         HeaderValue::from_static("x,oauth-2025-04-20, ,y"),
     );
+    let tiers = Tiers::built_in();
     for case in &cases {
-        let request = Request::read(Some(&case["body"]), &headers);
+        let request = Request::read(Some(&case["body"]), &headers, &tiers);
         let strings = |v: &Value| {
             v.as_array()
                 .unwrap()
@@ -31,12 +33,13 @@ fn classifies_and_keys_requests_as_node_does() {
                 .map(|s| s.as_str().unwrap().to_owned())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            request.klass,
-            case["klass"].as_str().unwrap(),
-            "{}",
-            case["body"]
-        );
+        // Node recorded the Claude family word; the family is the anchor of one tier, and a
+        // model Node called `unknown` is the tier the table gives it, else T2.
+        let expected = match case["klass"].as_str().unwrap() {
+            "unknown" => tiers.of(&request.normalized).unwrap_or(Tier::T2),
+            family => Tier::of_claude_family(family).unwrap(),
+        };
+        assert_eq!(request.tier, expected, "{}", case["body"]);
         assert_eq!(request.normalized, case["normalized"].as_str().unwrap());
         assert_eq!(request.one_million, case["oneMillion"].as_bool().unwrap());
         assert_eq!(request.betas, strings(&case["betas"]));
@@ -62,7 +65,7 @@ fn row_from(entry: &Value) -> Row {
         .round() as u64;
     Row {
         at: entry["at"].as_u64().unwrap(),
-        klass: text("klass").unwrap_or_else(|| "unknown".into()),
+        tier: text("tier").unwrap_or_else(|| "unknown".into()),
         target: text("target"),
         via: text("via"),
         kind: text("kind"),

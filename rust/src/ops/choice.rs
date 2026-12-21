@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use crate::model::active::{self, AUTO_ACCOUNT, Accounts, DEFAULT_ACCOUNT};
 use crate::model::api::{ApiError, Call, Ctx, Reply};
 use crate::model::paths::{Home, folds_case};
-use crate::model::registry::{CLASS_ORDER, Registry};
+use crate::model::registry::Registry;
 use crate::providers::ProviderId;
 use serde_json::{Value, json};
 
@@ -27,23 +27,6 @@ fn overview(ctx: &Ctx<'_>) -> Value {
         fields.insert("shims".into(), shims::status(ctx));
     }
     body
-}
-
-/// The classes a server of this equivalence answers, as a phrase: "haiku-class", "sonnet- and haiku-class".
-fn answered_phrase(equivalent: &str) -> String {
-    let upto = CLASS_ORDER
-        .iter()
-        .position(|c| *c == equivalent)
-        .unwrap_or(1);
-    let answered: Vec<&str> = CLASS_ORDER.iter().take(upto + 1).rev().copied().collect();
-    match answered.as_slice() {
-        [one] => format!("{one}-class"),
-        [init @ .., last] => {
-            let head: Vec<String> = init.iter().map(|c| format!("{c}-")).collect();
-            format!("{} and {last}-class", head.join(", "))
-        }
-        [] => String::new(),
-    }
 }
 
 /// The account a name means, or a usage error listing the ones that exist.
@@ -78,24 +61,15 @@ fn require_account(home: &Home, name: &str, what: &str) -> Result<String, ApiErr
                 .with_hint(format!("One of: {}.", usable.join(", "))),
         );
     };
-    if let Some(equivalent) = registry
+    if let Some(stand_in) = registry
         .get(found)
         .and_then(|p| p.server.as_ref())
-        .map(|server| &server.equivalent)
+        .map(|server| server.stand_in)
     {
-        let class = if CLASS_ORDER.contains(&equivalent.as_str()) {
-            equivalent.as_str()
-        } else {
-            "sonnet"
-        };
-        return Err(
-            ApiError::invalid(format!("\"{found}\" is a local model server, so it cannot {what}.")).with_hint(
-                format!(
-                    "It answers {} work for your sessions through the router (`zclaude router on`); the main agent stays on Claude.",
-                    answered_phrase(class)
-                ),
-            ),
-        );
+        return Err(ApiError::invalid(format!(
+            "\"{found}\" is a local model server, so it cannot {what}."
+        ))
+        .with_hint(crate::accounts::local::not_primary_hint(stand_in)));
     }
     Ok(found.to_owned())
 }
@@ -269,7 +243,7 @@ mod tests {
             error
                 .hint
                 .unwrap()
-                .starts_with("It answers haiku-class work")
+                .starts_with("It answers T4 (haiku) work and below")
         );
     }
 

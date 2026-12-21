@@ -276,7 +276,7 @@ fn undo(client: &Client, name: &str) {
     }
 }
 
-/// `account add <name> --provider local --url <base> [--model id] [--class c]`.
+/// `account add <name> --provider local --url <base> [--model id] [--stand-in T4]`.
 fn add_local(
     parsed: &Parsed,
     env: &Env,
@@ -298,9 +298,9 @@ fn add_local(
     };
     cli::info(&format!("Asking {url} what it serves…"));
     let mut model = parsed.value("model").map(str::to_owned);
-    let mut class = crate::accounts::local::parse_equivalent(parsed.value("class"))?;
+    let mut stand_in = crate::accounts::local::parse_stand_in(parsed.value("stand-in"))?;
     if interactive {
-        // A server hosting several models is asked which, and the class is asked too, sonnet suggested.
+        // A server hosting several models is asked which, and the tier is asked too, T3 suggested.
         let served =
             crate::accounts::server::list_models(&url, &crate::accounts::server::timeouts())
                 .unwrap_or_default();
@@ -319,13 +319,14 @@ fn add_local(
             }
             (None, _) => None,
         };
-        if class.is_none()
+        if stand_in.is_none()
             && let Some(id) = chosen
         {
-            class = Some(wizard::ask(&mut wizard::equivalent(&id))?);
+            let asked = wizard::ask(&mut wizard::stand_in(&id))?;
+            stand_in = crate::model::tiers::Tier::parse(&asked);
         }
     }
-    let body = json!({ "name": name, "provider": "local", "url": url, "model": model, "equivalent": class });
+    let body = json!({ "name": name, "provider": "local", "url": url, "model": model, "standIn": stand_in.map(crate::model::tiers::Tier::as_str) });
     // The tool probe of a slow server can take two minutes.
     let slow = client::connect(env)?.with_timeout(std::time::Duration::from_secs(150));
     let made = slow.post("profiles", &body)?;
@@ -359,10 +360,10 @@ fn add_local(
             "  It is not on this machine, your LAN or a VPN, so requests to it cross the internet.",
         );
     }
-    let equivalent = client::text(&server, "standIn");
-    if equivalent == "opus" || equivalent == "fable" {
+    let stand_in = client::text(&server, "standIn");
+    if stand_in == "T1" || stand_in == "T2" {
         cli::info(&format!(
-            "  The main agent's {equivalent}-class work stays on Claude: it reaches this server only where you route that class to the alternates."
+            "  The main agent's {stand_in} work stays on Claude: it reaches this server only where you route that tier to the alternates."
         ));
     }
     cli::info("  It takes work when the router is on (`zclaude router on`).");

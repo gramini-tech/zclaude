@@ -10,6 +10,7 @@ use crate::model::cli::{self, CliError, Outcome, Parsed, Stream, Style, paint};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::router_state::RouterState;
+use crate::model::tiers::Tier;
 use serde_json::{Value, json};
 
 use crate::model::view::{self, Row};
@@ -127,7 +128,7 @@ fn serving_lines(serving: &Value, now: u64) -> Vec<String> {
         let at = one.get("at").and_then(Value::as_u64).unwrap_or(0);
         lines.push(format!(
             "{whose} {place}, {} {}",
-            text(one, "klass"),
+            text(one, "tier"),
             ago(at, now)
         ));
     }
@@ -141,7 +142,7 @@ fn serving_lines(serving: &Value, now: u64) -> Vec<String> {
         let model = one.get("model").and_then(Value::as_str).unwrap_or("?");
         lines.push(format!(
             "{} work on {}{}, {}",
-            text(one, "klass"),
+            text(one, "tier"),
             text(one, "via"),
             grey(&format!(" ({model})")),
             ago(at, now)
@@ -194,14 +195,14 @@ fn live_ranking(home: &Home) -> Option<Value> {
     state.get("ranking").filter(|r| !r.is_null()).cloned()
 }
 
-/// The ranking as lines: classes in the same order share one, each account with the time
+/// The ranking as lines: tiers in the same order share one, each account with the time
 /// its perishable room must start being spent; then who sits out, and the next re-rank.
 #[must_use]
 pub fn ranking_lines(ranking: &Value, now_ms: u64) -> Vec<String> {
     let mut lines: Vec<(String, Vec<String>)> = Vec::new();
-    for class in ["fable", "opus", "sonnet", "haiku"] {
+    for tier in Tier::ALL {
         let accounts: Vec<String> = ranking
-            .pointer(&format!("/classes/{class}"))
+            .pointer(&format!("/tiers/{tier}"))
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
@@ -225,13 +226,13 @@ pub fn ranking_lines(ranking: &Value, now_ms: u64) -> Vec<String> {
             accounts.join(&format!(" {} ", grey("then")))
         };
         match lines.iter_mut().find(|(o, _)| *o == order) {
-            Some((_, classes)) => classes.push(class.to_owned()),
-            None => lines.push((order, vec![class.to_owned()])),
+            Some((_, tiers)) => tiers.push(tier.as_str().to_owned()),
+            None => lines.push((order, vec![tier.as_str().to_owned()])),
         }
     }
     let mut out: Vec<String> = lines
         .into_iter()
-        .map(|(order, classes)| format!("{} {} {order}", classes.join(", "), grey("→")))
+        .map(|(order, tiers)| format!("rank {} {} {order}", tiers.join(", "), grey("→")))
         .collect();
     // Out of the ranking for a reason other than a sit-out (those follow): a lock or a login problem.
     for account in ranking
@@ -409,10 +410,10 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         }
     }
     let routes = status.get("routes").cloned().unwrap_or(Value::Null);
-    for (i, (chain, classes)) in routing::chains(&routes).into_iter().enumerate() {
+    for (i, (chain, tiers)) in routing::chains(&routes).into_iter().enumerate() {
         rows.push(Row::new(
             if i == 0 { "routes" } else { "" },
-            format!("{} {} {chain}", classes.join(", "), grey("→")),
+            format!("{} {} {chain}", tiers.join(", "), grey("→")),
             None,
         ));
     }
@@ -438,12 +439,12 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         .flatten()
         .filter_map(|w| w.as_str().map(str::to_owned))
         .collect();
-    for class in crate::model::route_table::ROUTE_CLASSES {
+    for tier in Tier::ALL {
         if let Some(detail) = routes
-            .pointer(&format!("/{class}/detail"))
+            .pointer(&format!("/{tier}/detail"))
             .and_then(Value::as_str)
         {
-            notes.push(format!("{class}: {detail}"));
+            notes.push(format!("{tier}: {detail}"));
         }
     }
     let title = if on {
@@ -516,7 +517,7 @@ fn on(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     cli::success(if balanced {
         "Routing is on, balanced: the main agent goes to the account whose room runs out first, and each conversation stays where its cache is until another account's room would lapse much sooner."
     } else {
-        "Routing is on, sticky: each session stays on its own account, and sonnet- and haiku-class work goes to your alternates first."
+        "Routing is on, sticky: each session stays on its own account, and T3 and T4 (sonnet- and haiku-class) work goes to your alternates first."
     });
     cli::info("New sessions use it; open editor sessions move over at their next turn boundary.");
     cli::info(
@@ -542,17 +543,16 @@ fn off(home: &Home, env: &Env) -> Outcome {
 
 fn route(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     let rest = parsed.shifted();
-    let Some(class) = rest.arg(0) else {
-        return Err(CliError::usage("Which class of model?").with_hint(format!(
-            "zclaude router route sonnet glm   (of: {})",
-            crate::model::route_table::ROUTE_CLASSES.join(", ")
-        )));
+    let Some(tier) = rest.arg(0) else {
+        return Err(CliError::usage("Which tier of work?")
+            .with_hint("zclaude router route T3 glm   (of: T1, T2, T3, T4, T5)"));
     };
+    let tier = routing::parse_tier(tier)?;
     let names: Vec<&str> = rest.args.iter().skip(1).map(String::as_str).collect();
     if names.is_empty() {
         let status = ask(home, env, "GET", "router", &[], &Value::Null)?;
         let chain = status
-            .pointer(&format!("/routes/{class}/to"))
+            .pointer(&format!("/routes/{tier}/to"))
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
@@ -562,7 +562,7 @@ fn route(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
             })
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| grey("nowhere"));
-        cli::out(&format!("{class} {} {chain}", grey("→")));
+        cli::out(&format!("{tier} {} {chain}", grey("→")));
         return Ok(cli::exit::OK);
     }
     ask(
@@ -571,16 +571,16 @@ fn route(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         "PUT",
         "router/routes",
         &[],
-        &json!({ "class": class, "to": names }),
+        &json!({ "tier": tier.as_str(), "to": names }),
     )?;
-    cli::success(&format!("{class} now goes to {}.", names.join(", then ")));
+    cli::success(&format!("{tier} now goes to {}.", names.join(", then ")));
     if let [only] = names.as_slice() {
         cli::info(&format!(
-            "That pins {class}: when {only} is spent, those requests wait and then fail rather than move."
+            "That pins {tier}: when {only} is spent, those requests wait and then fail rather than move."
         ));
     }
     if parsed.flag("json") {
-        cli::print_json(&json!({ "klass": class, "to": names }));
+        cli::print_json(&json!({ "tier": tier.as_str(), "to": names }));
     }
     Ok(cli::exit::OK)
 }

@@ -719,7 +719,7 @@ mod tests {
         let mut wide = recorded();
         wide["ranking"]["accounts"][1]["name"] = "日本語日本語".into();
         wide["ranking"]["accounts"][1]["plan"] = "Max 5x".into();
-        wide["ranking"]["classes"]["opus"] = serde_json::json!([{ "name": "work" }]);
+        wide["ranking"]["tiers"]["T2"] = serde_json::json!([{ "name": "work" }]);
         let machine = Live::read(&wide, false);
         for colour in [Colour::None, Colour::Truecolor] {
             let bar = Bar::for_session(&machine, "日本語日本語", None, colour, NOW);

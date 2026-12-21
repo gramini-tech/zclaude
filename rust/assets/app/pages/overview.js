@@ -3,7 +3,7 @@
 
 import { el } from "../dom.js";
 import { clock, dateTime, inText, level, resetsText } from "../format.js";
-import { classesOf } from "../state.js";
+import { tiersOf } from "../state.js";
 import { head, notice, pill, section } from "../ui.js";
 import { createLockUi, PADLOCK } from "./lock.js";
 
@@ -77,24 +77,24 @@ function orderRow(row, now) {
   return el("li", {}, el("span", { text: row.name }), when);
 }
 
-/** One class's order: who goes next on top, the rest below, each with its deadline. */
-export function orderCard(klass, rows, now = Date.now()) {
+/** One tier's order: who goes next on top, the rest below, each with its deadline. */
+export function orderCard(tier, rows, now = Date.now()) {
   const [next, ...rest] = rows ?? [];
   const body = [];
-  if (!next) body.push(el("p", { class: "empty", text: `No account can take ${klass} work right now.` }));
+  if (!next) body.push(el("p", { class: "empty", text: `No account can take ${tier} work right now.` }));
   else {
     const nextName = el("b", { text: next.name });
     const nextWhen = el("span", { class: "muted", text: ` ${deadlineText(next.deadline, now)}` });
     body.push(el("div", { class: "next" }, el("span", { class: "k", text: "Next" }), nextName, nextWhen));
     if (rest.length > 0) body.push(el("ol", { class: "order" }, ...rest.map((row) => orderRow(row, now))));
   }
-  return el("article", { class: "card order-card" }, el("h3", { text: klass }), ...body);
+  return el("article", { class: "card order-card" }, el("h3", { text: tier }), ...body);
 }
 
 export function sittingOutList(list, now = Date.now()) {
   if (!list || list.length === 0) return el("p", { class: "empty", text: "Nobody is sitting out." });
   const rows = list.map((row) => {
-    const until = ` ${row.klass ?? "every class"}, until ${clock(row.until)} (${inText(row.until, now)})`;
+    const until = ` ${row.tier ?? "every tier"}, until ${clock(row.until)} (${inText(row.until, now)})`;
     return el(
       "li",
       {},
@@ -115,10 +115,10 @@ export function rankFoot(ranking, now = Date.now()) {
   return `Ranked at ${clock(ranking.at)}.${next}`;
 }
 
-/** Who goes next, per class, in the page's fixed class order. */
+/** Who goes next, per tier, in the page's fixed tier order. */
 export function orderSection(ranking, now = Date.now()) {
-  const classes = ranking?.classes ?? {};
-  const cards = classesOf(ranking).map((klass) => orderCard(klass, classes[klass], now));
+  const tiers = ranking?.tiers ?? {};
+  const cards = tiersOf(ranking).map((tier) => orderCard(tier, tiers[tier], now));
   return section("Who goes next", el("div", { class: "cards" }, ...cards));
 }
 

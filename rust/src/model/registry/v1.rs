@@ -9,8 +9,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{CLASS_ORDER, DEFAULT_EQUIVALENT, NETWORKS};
+use super::NETWORKS;
 use crate::model::paths::canonical_config_dir;
+use crate::model::tiers::Tier;
 use std::path::Path;
 
 /// The version 1 file as a version 2 one: `{"version": 2, "profiles": {...}}`, every
@@ -126,7 +127,12 @@ fn server(entry: &Map<String, Value>) -> Option<Value> {
             "contextWindow": window.map(|n| n as u64),
             "tools": model.get("tools") == Some(&Value::Bool(true)),
         },
-        "standIn": pick("equivalent", &CLASS_ORDER, DEFAULT_EQUIVALENT),
+        "standIn": entry
+            .get("equivalent")
+            .and_then(Value::as_str)
+            .and_then(Tier::of_claude_family)
+            .unwrap_or(Tier::T3)
+            .as_str(),
     }))
 }
 

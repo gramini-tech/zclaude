@@ -1,15 +1,32 @@
 //! Which account has the most room, and what is said when none does.
 
-use crate::router::machine::{AccountState, AccountWindow};
+use crate::model::tiers::Tier;
+use crate::providers::{Billing, Window, WindowSource};
+use crate::router::machine::AccountState;
 
 use crate::accounts::best::pick;
 use crate::accounts::clock::Now;
 
+fn window(name: &str, pct: f64, resets_at_ms: Option<f64>) -> Window {
+    Window {
+        name: name.to_owned(),
+        pct,
+        resets_at_ms,
+        critical: false,
+        status: None,
+        binds: Vec::new(),
+        source: WindowSource::Poll,
+    }
+}
+
 fn state(name: &str, weight: f64, five: f64, weekly: f64) -> AccountState {
     AccountState {
         name: name.into(),
+        provider: crate::providers::ProviderId::Anthropic,
         account_uuid: None,
-        weight,
+        billing: Billing::Subscription { weight },
+        overage: false,
+        serves: None,
         signed_out: false,
         refresh_expired: false,
         refresh_expires_at_ms: None,
@@ -20,8 +37,8 @@ fn state(name: &str, weight: f64, five: f64, weekly: f64) -> AccountState {
         windows_per_week: None,
         burn: None,
         windows: vec![
-            AccountWindow::new("fiveHour", five, false, None),
-            AccountWindow::new("weekly", weekly, false, None),
+            window("fiveHour", five, None),
+            window("weekly", weekly, None),
         ],
         sessions: 0,
     }
@@ -47,7 +64,7 @@ fn room_is_measured_in_work_not_percent() {
     ];
     let (target, reason) = pick(
         &accounts,
-        "opus",
+        Tier::T2,
         crate::router::rank::Demand::default(),
         Now { ms: 0 },
     );
@@ -66,7 +83,7 @@ fn when_every_account_is_spent_the_one_back_first_is_named() {
     later.rank.windows.first_mut().unwrap().resets_at_ms = Some(5_000.0);
     let (target, reason) = pick(
         &[soon, later],
-        "sonnet",
+        Tier::T3,
         crate::router::rank::Demand::default(),
         Now { ms: 500 },
     );
@@ -82,7 +99,7 @@ fn a_signed_out_or_drifted_account_is_never_picked_and_nothing_is_refused() {
     wrong.rank.drifted = true;
     let (target, reason) = pick(
         &[dead, wrong],
-        "opus",
+        Tier::T2,
         crate::router::rank::Demand::default(),
         Now { ms: 0 },
     );
@@ -93,11 +110,11 @@ fn a_signed_out_or_drifted_account_is_never_picked_and_nothing_is_refused() {
 #[test]
 fn a_lapsing_window_is_named_as_the_reason() {
     let mut lapsing = ranked("pro", 1.0, 50.0, 10.0);
-    lapsing.rank.windows[0] = AccountWindow::new("fiveHour", 50.0, false, Some(3_600_000.0));
+    lapsing.rank.windows[0] = window("fiveHour", 50.0, Some(3_600_000.0));
     let accounts = [ranked("ultra", 20.0, 0.0, 0.0), lapsing];
     let (target, reason) = pick(
         &accounts,
-        "opus",
+        Tier::T2,
         crate::router::rank::Demand::default(),
         Now { ms: 0 },
     );

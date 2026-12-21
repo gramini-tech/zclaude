@@ -1,4 +1,4 @@
-//! `auto`: the account the router ranks first for a class of work. The ranking
+//! `auto`: the account the router ranks first for a tier of work. The ranking
 //! belongs to the accounts area and is served by the daemon (`GET best`); the
 //! launcher only asks. It never refuses: with nothing readable the caller falls
 //! back to the default login.

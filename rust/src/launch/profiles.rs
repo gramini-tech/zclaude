@@ -23,7 +23,7 @@ pub enum ChoiceKind {
     Auto,
     DefaultLogin,
     Login(LoginRecord),
-    Local { equivalent: String },
+    Local { stand_in: crate::model::tiers::Tier },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,10 +97,10 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
                 id: profile.name.clone(),
                 description: format!(
                     "model server {} · {} (stands in for {})",
-                    server.url, server.model.id, server.equivalent
+                    server.url, server.model.id, server.stand_in
                 ),
                 kind: ChoiceKind::Local {
-                    equivalent: server.equivalent.clone(),
+                    stand_in: server.stand_in,
                 },
             });
         }

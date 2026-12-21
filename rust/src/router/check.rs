@@ -10,11 +10,12 @@ use http::{HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc};
 
+use crate::model::tiers::Tier;
 use crate::router::attempt::{self, Logins};
 use crate::router::safeguard::{self, StreamCalls, ToolCall, Unavailable};
 
-/// The classes tried for the check, cheapest first.
-const CHECK_CLASSES: [&str; 2] = ["haiku", "sonnet"];
+/// The tiers tried for the check, cheapest first: T4 (haiku) work, then T3 (sonnet).
+const CHECK_TIERS: [Tier; 2] = [Tier::T4, Tier::T3];
 
 /// Why a check could not be made: the reason Claude Code is given, and the detail the log keeps
 /// (an HTTP status and Anthropic's error type and message, never a header or a token).
@@ -176,7 +177,7 @@ impl Checker {
         out
     }
 
-    /// The newest haiku-class model this login can use (sonnet-class if none), found once.
+    /// The newest T4 (haiku) model this login can use (T3 if none), found once.
     async fn model(&self, login: &HeaderMap) -> Result<String, Failed> {
         let mut held = self.model.lock().await;
         if let Some(model) = held.as_ref() {
@@ -200,11 +201,13 @@ impl Checker {
                 "listing models: ",
             ));
         }
-        let found = CHECK_CLASSES
+        let found = CHECK_TIERS
             .iter()
-            .find_map(|class| safeguard::newest_of_class(&listing, class))
+            .find_map(|tier| safeguard::newest_of_tier(&listing, *tier))
             .ok_or_else(|| {
-                Failed::error("listing models: no haiku- or sonnet-class model offered".to_owned())
+                Failed::error(
+                    "listing models: no T4 or T3 (haiku or sonnet) model offered".to_owned(),
+                )
             })?;
         *held = Some(found.clone());
         Ok(found)

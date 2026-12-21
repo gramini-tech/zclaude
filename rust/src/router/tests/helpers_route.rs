@@ -141,7 +141,7 @@ async fn router(claude: &str, glm: &str, local: &str) -> String {
             model: "qwen-local".into(),
             context_window: Some(131_072),
             tools: true,
-            equivalent: "haiku".into(),
+            serves: crate::model::tiers::Tier::T4,
         }],
         ..Snapshot::default()
     };

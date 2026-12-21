@@ -174,40 +174,38 @@ pub fn served_model(served: &[(String, Option<u64>)]) -> Select {
     )
 }
 
-/// The Claude class a hosted model stands in for: `haiku`, `sonnet`, `opus` or `fable`.
+/// The tier a hosted model stands in for: `T4` (haiku work) to `T1` (fable work).
 #[must_use]
-pub fn equivalent(model: &str) -> Select {
+pub fn stand_in(model: &str) -> Select {
     select(
         &format!(
-            "Which Claude class can {model} stand in for? It answers that class and every class below it."
+            "Which tier can {model} stand in for? It answers that tier and every weaker tier."
         ),
         vec![
             Item::named(
-                "haiku",
-                "haiku",
+                "T4 (haiku)",
+                "T4",
                 Some("quick helpers: summaries, file searches, titles"),
             ),
             Item::named(
-                "sonnet",
-                "sonnet",
+                "T3 (sonnet)",
+                "T3",
                 Some("subagents and helpers too (what most hosted models suit)"),
             ),
             Item::named(
-                "opus",
-                "opus",
+                "T2 (opus)",
+                "T2",
                 Some(
-                    "opus-class work, only where you route opus to the alternates; the main agent stays on Claude",
+                    "opus-class work, only where you route T2 to the alternates; the main agent stays on Claude",
                 ),
             ),
             Item::named(
-                "fable",
-                "fable",
-                Some(
-                    "fable-class work, only where you route fable to the alternates; the main agent stays on Claude",
-                ),
+                "T1 (fable)",
+                "T1",
+                Some("fable-class work, which never leaves your own login or an extreme profile"),
             ),
         ],
-        Some("sonnet"),
+        Some("T3"),
     )
 }
 

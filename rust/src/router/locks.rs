@@ -1,7 +1,7 @@
 //! Who is out of contention and why (owner, 21 Dec 2026: "temporarily lock an account which
 //! takes it out of contention ... this should work anyway if any account has an expired token
 //! or auth expired or errors out/has outage"). A hand lock is the one that changes the
-//! ranking: `rank::eligible` refuses the account for every class. The other reasons already
+//! ranking: `rank::eligible` refuses the account for every tier. The other reasons already
 //! keep an account out (a signed-out or expired login, a quarantine, a refusal's sit-out);
 //! they are reported here in the same shape, so a client shows one `locked` field per account
 //! and one lock button whatever the reason.

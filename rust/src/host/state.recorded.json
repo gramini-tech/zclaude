@@ -13,13 +13,6 @@
       "usage": null
     }
   ],
-  "classes": [
-    "fable",
-    "opus",
-    "sonnet",
-    "haiku",
-    "unknown"
-  ],
   "config": {
     "exists": true,
     "path": "router.json",
@@ -79,50 +72,51 @@
       }
     ],
     "at": 1797825480337,
-    "classes": {
-      "fable": [
-        {
-          "deadline": 1797836276051,
-          "name": "work"
-        },
-        {
-          "deadline": 1797847076051,
-          "name": "side"
-        }
-      ],
-      "haiku": [
-        {
-          "deadline": 1797836276051,
-          "name": "work"
-        },
-        {
-          "deadline": 1797847076051,
-          "name": "side"
-        }
-      ],
-      "opus": [
-        {
-          "deadline": 1797836276051,
-          "name": "work"
-        },
-        {
-          "deadline": 1797847076051,
-          "name": "side"
-        }
-      ],
-      "sonnet": [
-        {
-          "deadline": 1797836276051,
-          "name": "work"
-        },
-        {
-          "deadline": 1797847076051,
-          "name": "side"
-        }
-      ]
-    },
     "nextEvent": 1797836276051,
-    "sittingOut": []
+    "sittingOut": [],
+    "tiers": {
+      "T1": [
+        {
+          "deadline": 1797836276051,
+          "name": "work"
+        },
+        {
+          "deadline": 1797847076051,
+          "name": "side"
+        }
+      ],
+      "T2": [
+        {
+          "deadline": 1797836276051,
+          "name": "work"
+        },
+        {
+          "deadline": 1797847076051,
+          "name": "side"
+        }
+      ],
+      "T3": [
+        {
+          "deadline": 1797836276051,
+          "name": "work"
+        },
+        {
+          "deadline": 1797847076051,
+          "name": "side"
+        }
+      ],
+      "T4": [
+        {
+          "deadline": 1797836276051,
+          "name": "work"
+        },
+        {
+          "deadline": 1797847076051,
+          "name": "side"
+        }
+      ],
+      "T5": []
+    }
   },
   "router": {
     "enabled": true,
@@ -131,29 +125,29 @@
     "port": 53862
   },
   "routes": {
-    "fable": {
+    "T1": {
       "to": [
         "session"
       ]
     },
-    "haiku": {
-      "to": [
-        "alternates",
-        "session"
-      ]
-    },
-    "opus": {
+    "T2": {
       "to": [
         "session"
       ]
     },
-    "sonnet": {
+    "T3": {
       "to": [
         "alternates",
         "session"
       ]
     },
-    "unknown": {
+    "T4": {
+      "to": [
+        "alternates",
+        "session"
+      ]
+    },
+    "T5": {
       "to": [
         "session"
       ]
@@ -161,8 +155,8 @@
   },
   "sittingOut": [],
   "summary": {
-    "byClass": {},
     "byTarget": {},
+    "byTier": {},
     "requests": 0,
     "tokens": 0
   },
@@ -178,5 +172,12 @@
     "session": {
       "kind": "session"
     }
-  }
+  },
+  "tiers": [
+    "T1",
+    "T2",
+    "T3",
+    "T4",
+    "T5"
+  ]
 }

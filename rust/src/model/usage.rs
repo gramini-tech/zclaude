@@ -37,10 +37,13 @@ pub struct Window {
 
 /// One window as the quota headers give it: a percentage and, when the reset
 /// header came, its time as `toISOString()` writes it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ObservedWindow {
     pub pct: f64,
     pub resets_at: Option<String>,
+    /// The provider's own word for the window, read before its percentage: a window can be
+    /// refused at a low utilization.
+    pub status: Option<crate::providers::WindowStatus>,
 }
 
 /// What a response's quota headers said, ready to fold in (Node's `readQuotaHeaders`).
@@ -48,6 +51,8 @@ pub struct ObservedWindow {
 pub struct Observed {
     pub five_hour: Option<ObservedWindow>,
     pub weekly: Option<ObservedWindow>,
+    /// The reply was billed to extra-usage credits (the account is past its plan's limits).
+    pub overage: bool,
     pub fetched_at_ms: f64,
 }
 
@@ -135,7 +140,13 @@ fn merge_window(fresh: Option<&ObservedWindow>, kept: Option<&Value>) -> Value {
                 .cloned()
         })
         .unwrap_or(Value::Null);
-    json!({ "pct": js::number_value(fresh.pct), "resetsAt": resets })
+    let mut window = Map::new();
+    window.insert("pct".into(), js::number_value(fresh.pct));
+    window.insert("resetsAt".into(), resets);
+    if let Some(status) = fresh.status {
+        window.insert("status".into(), status.as_str().into());
+    }
+    Value::Object(window)
 }
 
 /// Node's `mergeObserved`: the previous entry with the header reading folded
@@ -161,6 +172,11 @@ pub fn merge_observed(previous: &Map<String, Value>, observed: &Observed) -> Map
         previous.get("credits").cloned().unwrap_or(Value::Null),
     );
     out.insert("fetchedAt".into(), js::number_value(observed.fetched_at_ms));
+    if observed.overage {
+        out.insert("overage".into(), true.into());
+    } else {
+        out.remove("overage");
+    }
     out.insert("detail".into(), Value::Null);
     out.insert("source".into(), "headers".into());
     out
@@ -254,11 +270,14 @@ mod tests {
             five_hour: Some(ObservedWindow {
                 pct: 42.0,
                 resets_at: Some("2026-12-20T14:00:00.000Z".into()),
+                status: None,
             }),
             weekly: Some(ObservedWindow {
                 pct: 15.0,
                 resets_at: None,
+                status: None,
             }),
+            overage: false,
             fetched_at_ms: at,
         }
     }
@@ -331,5 +350,23 @@ mod tests {
         let cache = UsageCache::read(&home.usage());
         assert_eq!(cache.window("zai:chinese", "fiveHour").unwrap().pct, 42.0);
         assert_eq!(cache.state("zai:chinese"), Some("ok"));
+    }
+
+    #[test]
+    fn a_windows_status_and_an_overage_reply_are_filed_and_the_next_plain_reply_clears_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let mut seen = reading(1_000.0);
+        seen.five_hour.as_mut().unwrap().status = Some(crate::providers::WindowStatus::Rejected);
+        seen.overage = true;
+        let filed = observe(&home, "a/o", &seen).unwrap();
+        assert_eq!(filed["fiveHour"]["status"], "rejected");
+        assert_eq!(filed["overage"], true);
+        assert!(
+            filed["weekly"].get("status").is_none(),
+            "no status said, none filed"
+        );
+        let plain = observe(&home, "a/o", &reading(2_000.0)).unwrap();
+        assert!(plain["fiveHour"].get("status").is_none() && plain.get("overage").is_none());
     }
 }

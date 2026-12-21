@@ -14,8 +14,11 @@ use crate::model::keychain::SystemKeychain;
 use crate::model::lock;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
+use crate::model::tiers::{Tier, Tiers};
 use crate::model::usage::{Observed, ObservedWindow, UsageCache};
-use crate::providers::{self, Billing, Credential, ModelEntry, ProviderId, Window, driver};
+use crate::providers::{
+    self, Billing, Credential, ModelEntry, ProviderId, Window, WindowStatus, driver,
+};
 use crate::router::locks::Hold;
 use serde_json::Value;
 
@@ -24,13 +27,25 @@ use crate::router::select::{Account, LocalServer, Snapshot};
 
 const SIGNED_OUT: [&str; 2] = ["unauthorized", "dead"];
 
-/// One Anthropic account as ranking needs it (Node's inventory row, the fields rank.js reads).
+/// One account as ranking needs it, whatever its provider (Node's inventory row for an Anthropic
+/// login, the fields rank.js reads; a Z.ai, local or key account fills the same row from its
+/// own driver: its windows from the readings usage.json holds, its billing from
+/// `Driver::billing`).
 #[derive(Debug, Clone, Default, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // independent facts, each a field of Node's inventory row
 pub struct AccountState {
     pub name: String,
+    pub provider: ProviderId,
     pub account_uuid: Option<String>,
-    pub weight: f64,
+    /// How the account is paid for, which decides how ranking spends it.
+    pub billing: Billing,
+    /// The account is past its plan and spending extra-usage credits, and the owner has not
+    /// allowed that (`roles.json` `overageOk`): it counts as full.
+    pub overage: bool,
+    /// The strongest tier a model server's model is held to (its stand-in, `Tiers::serving`);
+    /// it takes that tier and weaker. `None`: no tier limit of its own (a login, or a provider
+    /// the route table decides for).
+    pub serves: Option<Tier>,
     pub signed_out: bool,
     pub refresh_expired: bool,
     /// When the login's refresh token stops working: a moment the ranking changes at.
@@ -46,8 +61,19 @@ pub struct AccountState {
     /// Weekly points a minute of work costs on it, learned (`None`: not yet known).
     pub burn: Option<f64>,
     /// fiveHour, weekly, then the scoped ones (a model's own window) by name.
-    pub windows: Vec<AccountWindow>,
+    pub windows: Vec<Window>,
     pub sessions: u64,
+}
+
+impl AccountState {
+    /// The plan's size relative to a Pro plan (1 for an account that is not a subscription).
+    #[must_use]
+    pub const fn weight(&self) -> f64 {
+        match self.billing {
+            Billing::Subscription { weight } => weight,
+            _ => 1.0,
+        }
+    }
 }
 
 impl crate::router::control::App for Machine {
@@ -90,130 +116,88 @@ impl crate::router::control::App for Machine {
     }
 }
 
-/// One usage window of an account, as usage.json holds it.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountWindow {
-    pub name: String,
-    pub pct: f64,
-    /// Anthropic marked the window critical (it binds as if at 99%).
-    pub critical: bool,
-    pub resets_at_ms: Option<f64>,
-}
-
-impl AccountWindow {
-    #[must_use]
-    pub fn new(name: &str, pct: f64, critical: bool, resets_at_ms: Option<f64>) -> Self {
-        Self {
-            name: name.to_owned(),
-            pct,
-            critical,
-            resets_at_ms,
-        }
-    }
-}
-
-/// An account's weight in ranking, from what its login declares of its plan.
-fn weight_of(tier: Option<&str>, subscription: Option<&str>) -> f64 {
+/// An Anthropic account's billing, from what its login declares of its plan.
+fn billing_of(tier: Option<&str>, subscription: Option<&str>) -> Billing {
     let declared = serde_json::json!({ "rateLimitTier": tier, "subscriptionType": subscription });
-    match driver(ProviderId::Anthropic).billing(&declared) {
-        Billing::Subscription { weight } => weight,
-        _ => 1.0,
-    }
+    driver(ProviderId::Anthropic).billing(&declared)
 }
 
-/// An account's usage windows from usage.json: fiveHour, weekly, then the scoped ones.
-fn windows_of(usage: &UsageCache, key: Option<&str>, entry: Option<&Value>) -> Vec<AccountWindow> {
-    let mut windows = Vec::new();
-    for which in ["fiveHour", "weekly"] {
-        if let Some(window) = key.and_then(|k| usage.window(k, which)) {
-            let critical = entry
-                .and_then(|e| e.pointer(&format!("/{which}/severity")))
-                .and_then(Value::as_str)
-                == Some("critical");
-            windows.push(AccountWindow::new(
-                which,
-                window.pct,
-                critical,
-                window.resets_at_ms,
-            ));
-        }
-    }
-    for scoped in entry
-        .and_then(|e| e.get("scoped"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        if let (Some(name), Some(pct)) = (
-            scoped.get("name").and_then(Value::as_str),
-            scoped.get("pct").and_then(Value::as_f64),
-        ) {
-            let critical = scoped.get("severity").and_then(Value::as_str) == Some("critical");
-            windows.push(AccountWindow::new(
-                name,
-                pct,
-                critical,
-                scoped
-                    .get("resetsAt")
-                    .and_then(Value::as_str)
-                    .and_then(crate::model::usage::iso_ms),
-            ));
-        }
-    }
-    windows
+/// Whether an Anthropic account is billing extra usage and the owner has not allowed that: it
+/// counts as full (`AccountState::overage`).
+#[must_use]
+pub fn overage_of(entry: Option<&Value>, settings: &crate::model::roles::Settings) -> bool {
+    !settings.overage_ok && entry.and_then(|e| e.get("overage")) == Some(&Value::Bool(true))
 }
 
-/// Every eligible account's deadline per class, as the snapshot reports them.
+/// An account's usage windows from its usage.json entry: fiveHour, weekly, then the scoped ones.
+fn windows_of(entry: Option<&Value>) -> Vec<Window> {
+    entry
+        .and_then(Value::as_object)
+        .map(providers::poll::windows_of)
+        .unwrap_or_default()
+}
+
+/// A window as the pages show it.
+fn window_view(window: &Window) -> Value {
+    serde_json::json!({
+        "name": window.name,
+        "pct": window.pct,
+        "critical": window.critical,
+        "resetsAtMs": window.resets_at_ms,
+        "status": window.status.map(WindowStatus::as_str),
+        "binds": window.binds.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
+    })
+}
+
+/// Every eligible account's deadline per tier, as the snapshot reports them.
 fn deadlines_of(
     states: &[AccountState],
-    classes: &[&str],
     demand: crate::router::rank::Demand,
     now: f64,
-) -> HashMap<String, HashMap<String, u64>> {
-    classes
-        .iter()
-        .map(|c| {
-            let of_class = states
+) -> HashMap<Tier, HashMap<String, u64>> {
+    Tier::ALL
+        .into_iter()
+        .map(|tier| {
+            let of_tier = states
                 .iter()
                 .filter_map(|a| {
-                    crate::router::rank::deadline(a, c, demand, now)
+                    crate::router::rank::deadline(a, tier, demand, now)
                         .map(|at| (a.name.clone(), crate::model::time::whole_ms(at)))
                 })
                 .collect();
-            ((*c).to_owned(), of_class)
+            (tier, of_tier)
         })
         .collect()
 }
 
-/// The ranking as the CLI and the pages show it: per class, the accounts best first with
+/// The ranking as the CLI and the pages show it: per tier, the accounts best first with
 /// the moment their perishable room must start being spent; every account's windows.
 fn standing(
     home: &Home,
     states: &[AccountState],
-    classes: &[&str],
-    ranked: &HashMap<String, Vec<String>>,
-    deadlines: &HashMap<String, HashMap<String, u64>>,
+    ranked: &HashMap<Tier, Vec<String>>,
+    deadlines: &HashMap<Tier, HashMap<String, u64>>,
     now: f64,
 ) -> Value {
     let by_name: HashMap<&str, &AccountState> =
         states.iter().map(|a| (a.name.as_str(), a)).collect();
-    let order: serde_json::Map<String, Value> = classes
-        .iter()
-        .map(|klass| {
+    let order: serde_json::Map<String, Value> = Tier::ALL
+        .into_iter()
+        .map(|tier| {
             let rows: Vec<Value> = ranked
-                .get(*klass)
+                .get(&tier)
                 .into_iter()
                 .flatten()
                 .filter_map(|name| by_name.get(name.as_str()))
                 .map(|a| {
                     serde_json::json!({
                         "name": a.name,
-                        "deadline": deadlines.get(*klass).and_then(|d| d.get(&a.name)),
+                        "provider": a.provider.as_str(),
+                        "deadline": deadlines.get(&tier).and_then(|d| d.get(&a.name)),
                     })
                 })
                 .collect();
-            ((*klass).to_owned(), Value::Array(rows))
+            (tier.as_str().to_owned(), Value::Array(rows))
         })
         .collect();
     let accounts: Vec<Value> = states
@@ -221,20 +205,22 @@ fn standing(
         .map(|a| {
             serde_json::json!({
                 "name": a.name,
-                "plan": driver(ProviderId::Anthropic).plan(&Billing::Subscription { weight: a.weight }),
+                "provider": a.provider.as_str(),
+                "plan": driver(a.provider).plan(&a.billing),
                 "signedOut": a.signed_out,
                 "refreshExpired": a.refresh_expired,
                 "quarantined": a.quarantined,
                 "drifted": a.drifted,
+                "overage": a.overage,
                 "locked": crate::router::locks::view(a.locked.as_ref(), a.facts_on(home), None, now),
-                "weight": a.weight,
+                "weight": a.weight(),
                 "sessions": a.sessions,
-                "windows": a.windows,
+                "windows": a.windows.iter().map(window_view).collect::<Vec<_>>(),
                 "windowsPerWeek": a.windows_per_week,
             })
         })
         .collect();
-    serde_json::json!({ "classes": order, "accounts": accounts })
+    serde_json::json!({ "tiers": order, "accounts": accounts })
 }
 
 /// The account a config directory's `.claude.json` says it is signed in to.
@@ -272,6 +258,8 @@ pub struct Machine {
     pub home: Home,
     pub env: Env,
     pub cwd: PathBuf,
+    /// The tier table (built in, with `~/.zclaude/tiers.json` over it), read once.
+    pub tiers: Tiers,
     zai_models: Mutex<Vec<ModelEntry>>,
     /// The last reading written per account key: (when, five-hour %, weekly %).
     observed: Mutex<HashMap<String, (u64, f64, f64)>>,
@@ -310,6 +298,7 @@ impl Machine {
         Self {
             env,
             cwd,
+            tiers: Tiers::load(&home),
             zai_models: Mutex::new(Vec::new()),
             observed: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
@@ -400,24 +389,59 @@ impl Machine {
         })
     }
 
-    /// The machine's accounts, logins read, for ranking.
+    /// A Z.ai, local or key account: its billing from its driver, its windows from what usage.json
+    /// holds for it, a model server held to the tier it stands in for.
+    fn other_account(
+        &self,
+        profile: &Profile,
+        state: Option<&str>,
+        entry: Option<&Value>,
+        sessions: u64,
+        now: f64,
+    ) -> AccountState {
+        AccountState {
+            name: profile.name.clone(),
+            provider: profile.provider,
+            billing: driver(profile.provider).billing(&Value::Null),
+            serves: profile
+                .server
+                .as_ref()
+                .map(|server| self.tiers.serving(&server.model.id, server.stand_in)),
+            signed_out: state.is_some_and(|s| SIGNED_OUT.contains(&s)),
+            locked: Hold::of(profile, now),
+            windows: windows_of(entry),
+            sessions,
+            ..AccountState::default()
+        }
+    }
+
+    /// The machine's accounts, whatever their provider, for ranking: an Anthropic login read
+    /// from its store, any other account from the readings usage.json holds for it.
     #[must_use]
     pub fn accounts(&self) -> Vec<AccountState> {
         let usage = UsageCache::read(&self.home.usage());
         let renew = crate::model::renew_state::RenewState::read(&self.home);
         let now = crate::model::time::now_js();
         let sessions = crate::model::sessions::read_sessions(&self.home);
+        let settings = crate::model::roles::Settings::read(&crate::model::roles::file(&self.home));
         let mut out = Vec::new();
         let mut tokens = HashMap::new();
         for profile in self.registry().profiles {
+            let key = crate::accounts::list::usage_key_of(&profile);
+            let entry = usage.accounts.get(&key);
+            let state = usage.state(&key);
+            let live_sessions = sessions
+                .iter()
+                .filter(|s| s.account_key.as_deref() == Some(key.as_str()))
+                .count() as u64;
             if profile.provider != ProviderId::Anthropic {
+                out.push(self.other_account(&profile, state, entry, live_sessions, now));
                 continue;
             }
-            let dir = profile.dir().map(str::to_owned);
-            let account = profile.account().cloned();
-            let Some(dir) = dir else {
+            let Some(dir) = profile.dir().map(str::to_owned) else {
                 continue;
             };
+            let account = profile.account().cloned();
             let login = credentials::read_login(
                 &SystemSecurity,
                 &Login::Profile {
@@ -434,17 +458,13 @@ impl Machine {
                     (login.access_token.clone(), login.expires_at_ms),
                 );
             }
-            let key = Some(crate::accounts::list::usage_key_of(&profile));
-            let entry = key.as_ref().and_then(|k| usage.accounts.get(k));
-            let windows = windows_of(&usage, key.as_deref(), entry);
-            let state = key.as_ref().and_then(|k| usage.state(k));
-            let learned = key.as_deref().map(|k| {
+            let learned = {
                 let pace = self
                     .pace
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (pace.windows_per_week(k), pace.burn(k))
-            });
+                (pace.windows_per_week(&key), pace.burn(&key))
+            };
             let drifted = match (account.as_ref(), signed_in_as(&dir)) {
                 (Some(bound), Some((uuid, org))) => {
                     bound.account_uuid != uuid || bound.organization_uuid != org
@@ -453,11 +473,14 @@ impl Machine {
             };
             out.push(AccountState {
                 name: profile.name.clone(),
+                provider: ProviderId::Anthropic,
                 account_uuid: account.as_ref().map(|a| a.account_uuid.clone()),
-                weight: weight_of(
+                billing: billing_of(
                     login.as_ref().and_then(|l| l.rate_limit_tier.as_deref()),
                     login.as_ref().and_then(|l| l.subscription_type.as_deref()),
                 ),
+                overage: overage_of(entry, &settings),
+                serves: None,
                 signed_out: login.is_none() || state.is_some_and(|s| SIGNED_OUT.contains(&s)),
                 refresh_expired: login
                     .as_ref()
@@ -477,16 +500,10 @@ impl Machine {
                         .as_deref(),
                 ),
                 drifted,
-                windows_per_week: learned.and_then(|(per_week, _)| per_week),
-                burn: learned.and_then(|(_, burn)| burn),
-                windows,
-                sessions: sessions
-                    .iter()
-                    .filter(|s| {
-                        key.as_ref()
-                            .is_some_and(|k| s.account_key.as_deref() == Some(k))
-                    })
-                    .count() as u64,
+                windows_per_week: learned.0,
+                burn: learned.1,
+                windows: windows_of(entry),
+                sessions: live_sessions,
             });
         }
         // Whole, so a removed or signed-out profile leaves the cache too.
@@ -497,32 +514,27 @@ impl Machine {
         out
     }
 
-    /// The selector's snapshot: accounts (with the classes each can take), ranked per class, Z.ai profiles, local servers.
+    /// The selector's snapshot: every account (with the tiers each can take now), ranked per
+    /// tier, Z.ai profiles, local servers.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         let states = self.accounts();
         let now = crate::model::time::now_js();
         let demand = self.demand();
-        let classes = ["fable", "opus", "sonnet", "haiku"];
         let accounts = states
             .iter()
             .map(|a| Account {
                 name: a.name.clone(),
-                eligible: classes
-                    .iter()
-                    .filter(|c| crate::router::rank::eligible(a, c, now))
-                    .map(|c| (*c).to_owned())
+                provider: a.provider,
+                eligible: Tier::ALL
+                    .into_iter()
+                    .filter(|t| crate::router::rank::eligible(a, *t, now))
                     .collect(),
             })
             .collect();
-        let ranked: HashMap<String, Vec<String>> = classes
-            .iter()
-            .map(|c| {
-                (
-                    (*c).to_owned(),
-                    crate::router::rank::rank(&states, c, demand, now),
-                )
-            })
+        let ranked: HashMap<Tier, Vec<String>> = Tier::ALL
+            .into_iter()
+            .map(|t| (t, crate::router::rank::rank(&states, t, demand, now)))
             .collect();
         let registry = self.registry();
         // A hand lock takes any profile out of every target, pinned or ranked.
@@ -550,12 +562,12 @@ impl Machine {
                     model: server.model.id.clone(),
                     context_window: server.model.context_window,
                     tools: server.model.tools,
-                    equivalent: server.equivalent.clone(),
+                    serves: self.tiers.serving(&server.model.id, server.stand_in),
                 })
             })
             .collect();
-        let deadlines = deadlines_of(&states, &classes, demand, now);
-        let standing = standing(&self.home, &states, &classes, &ranked, &deadlines, now);
+        let deadlines = deadlines_of(&states, demand, now);
+        let standing = standing(&self.home, &states, &ranked, &deadlines, now);
         let roles = self.role_view(&registry);
         // A lock on a Z.ai or local profile ends at a moment the alternates change at too.
         let lock_ends = held
@@ -604,6 +616,10 @@ impl Machine {
                 .map(|p| (p.name.clone(), p.roles.clone()))
                 .collect(),
             settings: crate::model::roles::Settings::read(&crate::model::roles::file(&self.home)),
+            tiers: crate::model::roles::Role::ALL
+                .into_iter()
+                .filter_map(|r| self.tiers.of_role(r.as_str()).map(|t| (r, t)))
+                .collect(),
         }
     }
 
@@ -751,8 +767,8 @@ impl Logins for Machine {
     }
 }
 
-/// The five-hour and weekly windows a reply reported, as the usage cache folds them in; `None`
-/// when it reported neither.
+/// The five-hour and weekly windows a reply reported (with their status words), and whether it
+/// was billed as overage, as the usage cache folds them in; `None` when it reported no window.
 fn observed_of(windows: &[Window], fetched_at_ms: f64) -> Option<Observed> {
     let of = |name: &str| {
         windows
@@ -761,12 +777,14 @@ fn observed_of(windows: &[Window], fetched_at_ms: f64) -> Option<Observed> {
             .map(|w| ObservedWindow {
                 pct: w.pct,
                 resets_at: w.resets_at_ms.map(crate::model::time::iso_js),
+                status: w.status,
             })
     };
     let (five_hour, weekly) = (of("fiveHour"), of("weekly"));
     (five_hour.is_some() || weekly.is_some()).then_some(Observed {
         five_hour,
         weekly,
+        overage: windows.iter().any(|w| w.name == "overage"),
         fetched_at_ms,
     })
 }
@@ -874,9 +892,13 @@ mod tests {
                 && !providers::catalog::is_fast_tier("glm-5.4", "")
                 && !providers::catalog::is_fast_tier("flashy", "")
         );
-        assert_eq!(weight_of(Some("default_claude_max_20x"), None), 20.0);
+        let weight = |tier, plan| match billing_of(tier, plan) {
+            Billing::Subscription { weight } => weight,
+            other => panic!("not a subscription: {other:?}"),
+        };
+        assert_eq!(weight(Some("default_claude_max_20x"), None), 20.0);
         assert_eq!(
-            weight_of(None, Some("max")),
+            weight(None, Some("max")),
             5.0,
             "subscription is only a floor"
         );
@@ -935,5 +957,84 @@ mod tests {
         assert_eq!(of("glm")["locked"]["source"], "manual");
         assert!(of("glm2")["locked"].is_null());
         assert!(of("big")["locked"].is_null());
+    }
+
+    #[test]
+    fn every_provider_is_an_account_state_with_its_drivers_billing_and_its_filed_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let registry = serde_json::json!({ "version": 2, "profiles": {
+            "work": { "name": "work", "provider": "anthropic", "login": { "dir": dir.path().join("w").to_str() } },
+            "glm": { "name": "glm", "provider": "zai", "login": { "dir": dir.path().join("g").to_str() } },
+            "ml": { "name": "ml", "provider": "local",
+                    "server": { "url": "http://ml:1", "model": { "id": "qwen4-35b-a3b" }, "standIn": "T4" } },
+        } });
+        std::fs::write(home.registry(), registry.to_string()).unwrap();
+        let ahead = crate::model::time::iso_js(crate::model::time::now_js() + 3_600_000.0);
+        let usage = serde_json::json!({ "version": 2, "backoffUntil": 0, "buckets": {}, "claims": {},
+            "accounts": {
+                "slot:work": { "state": "ok", "overage": true, "fiveHour": { "pct": 10, "resetsAt": ahead, "status": "rejected" },
+                    "scoped": [{ "name": "Opus", "pct": 50, "resetsAt": ahead }, { "name": "Claude Design", "pct": 90, "resetsAt": ahead }] },
+                "zai:glm": { "state": "ok", "fiveHour": { "pct": 20, "resetsAt": ahead } },
+            } });
+        std::fs::write(home.usage(), usage.to_string()).unwrap();
+        let env = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let machine = Machine::new(home.clone(), env, PathBuf::from("/"));
+        let accounts = machine.accounts();
+        let by = |name: &str| accounts.iter().find(|a| a.name == name).unwrap();
+        assert_eq!(by("glm").provider, ProviderId::Zai);
+        assert_eq!(by("glm").billing, Billing::Subscription { weight: 1.0 });
+        assert_eq!(
+            by("glm").windows.len(),
+            1,
+            "its filed window, ranked like any other"
+        );
+        assert_eq!(by("ml").billing, Billing::Unmetered);
+        let work = by("work");
+        assert!(
+            work.overage,
+            "the account is billing extra usage and the owner has not allowed it"
+        );
+        assert_eq!(work.windows[0].status, Some(WindowStatus::Rejected));
+        let scoped: Vec<(&str, &[Tier])> = work.windows[1..]
+            .iter()
+            .map(|w| (w.name.as_str(), w.binds.as_slice()))
+            .collect();
+        assert_eq!(
+            scoped,
+            [("Opus", &[Tier::T2][..])],
+            "a scope the table has no model for binds nothing zclaude can place, and is left out"
+        );
+        // Allowed by the owner, it counts again.
+        std::fs::write(crate::model::roles::file(&home), r#"{"overageOk":true}"#).unwrap();
+        assert!(
+            !machine
+                .accounts()
+                .iter()
+                .find(|a| a.name == "work")
+                .unwrap()
+                .overage
+        );
+        // The snapshot ranks all three, the local server at the tier it was declared and held to.
+        let snapshot = machine.snapshot();
+        assert_eq!(
+            snapshot.local[0].serves,
+            Tier::T4,
+            "a T5 model standing in for T4"
+        );
+        assert!(snapshot.ranked[&Tier::T2].contains(&"glm".to_owned()));
+        assert!(
+            !snapshot.ranked[&Tier::T3].contains(&"ml".to_owned()),
+            "T4 does not answer T3"
+        );
+        assert_eq!(
+            snapshot.ranked[&Tier::T4].last().map(String::as_str),
+            Some("ml"),
+            "own machines last"
+        );
+        assert_eq!(
+            snapshot.standing["tiers"]["T4"].as_array().map(Vec::len),
+            Some(2)
+        );
     }
 }

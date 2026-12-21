@@ -85,41 +85,38 @@ function usageCache(now) {
 describe("the live order as the hover words it", () => {
   const { orderLines } = require("../extension/src/hover.js");
   const now = Date.parse("2026-12-20T10:00:00Z");
-  const ranking = (classes) => ({ at: now, classes });
+  const ranking = (tiers) => ({ at: now, tiers });
 
-  it("names, per class, the account that goes next first and in bold, with when its room must start being spent", () => {
+  it("names, per tier, the account that goes next first and in bold, with when its room must start being spent", () => {
     const soon = now + 2 * HOUR;
     const work = { name: "work", deadline: soon };
-    const lines = orderLines(ranking({ fable: [work], opus: [work], sonnet: [work], haiku: [work] }), now);
+    const lines = orderLines(ranking({ T1: [work], T2: [work], T3: [work], T4: [work] }), now);
     assert.deepEqual(lines, [
-      `$(list-ordered) **Order** fable, opus, sonnet, haiku → **work** (spend by ${clock(soon, now)})`,
+      `$(list-ordered) **Order** rank T1, T2, T3, T4 → **work** (spend by ${clock(soon, now)})`,
     ]);
   });
 
-  it("puts classes that share an order on one line, each other order on its own, and an account with no deadline last as a reserve", () => {
+  it("puts tiers that share an order on one line, each other order on its own, and an account with no deadline last as a reserve", () => {
     const soon = now + 90 * 60_000;
     const nextWeek = now + 4 * DAY;
     const work = { name: "work", deadline: soon };
     const spare = { name: "spare", deadline: null };
-    const lines = orderLines(
-      ranking({ fable: [work, spare], opus: [work, spare], sonnet: [spare], haiku: [spare] }),
-      now,
-    );
+    const lines = orderLines(ranking({ T1: [work, spare], T2: [work, spare], T3: [spare], T4: [spare] }), now);
     assert.deepEqual(lines, [
-      `$(list-ordered) **Order** fable, opus → **work** (spend by ${clock(soon, now)}) then spare`,
-      `$(list-ordered) sonnet, haiku → **spare**`,
+      `$(list-ordered) **Order** rank T1, T2 → **work** (spend by ${clock(soon, now)}) then spare`,
+      `$(list-ordered) rank T3, T4 → **spare**`,
     ]);
-    const [later] = orderLines(ranking({ opus: [{ name: "pro", deadline: nextWeek }] }), now);
-    assert.equal(later, `$(list-ordered) **Order** opus → **pro** (spend by ${clock(nextWeek, now)})`);
+    const [later] = orderLines(ranking({ T2: [{ name: "pro", deadline: nextWeek }] }), now);
+    assert.equal(later, `$(list-ordered) **Order** rank T2 → **pro** (spend by ${clock(nextWeek, now)})`);
     assert.match(later, /spend by \w{3} \d/u, "beyond a day the weekday is said");
   });
 
   it("says when no account has room, and nothing when the daemon gave no ranking", () => {
-    assert.deepEqual(orderLines(ranking({ fable: [], opus: [], sonnet: [], haiku: [] }), now), [
+    assert.deepEqual(orderLines(ranking({ T1: [], T2: [], T3: [], T4: [] }), now), [
       "$(list-ordered) **Order** no account has room",
     ]);
     assert.deepEqual(orderLines(null, now), []);
-    assert.deepEqual(orderLines({ classes: null }, now), []);
+    assert.deepEqual(orderLines({ tiers: null }, now), []);
   });
 });
 
@@ -201,7 +198,7 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     // Written as the usage lookup would: an atomic replace, which the daemon's watcher reports.
     writeUsage(world, usageCache(Date.now()));
     assert.ok(
-      await until(() => (world.ranking?.classes?.opus ?? []).length === ACCOUNTS.length),
+      await until(() => (world.ranking?.tiers?.T2 ?? []).length === ACCOUNTS.length),
       "the daemon ranked the accounts",
     );
   });
@@ -234,11 +231,11 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     assert.notEqual(took, null, "the first render shows the order");
     assert.ok(took < WITHIN_MS, `the first render took ${took} ms`);
 
-    const { classes, accounts } = world.ranking;
-    const deadline = (name) => classes.opus.find((row) => row.name === name).deadline;
+    const { tiers, accounts } = world.ranking;
+    const deadline = (name) => tiers.T2.find((row) => row.name === name).deadline;
     const now = Date.now();
     const expected =
-      `$(list-ordered) **Order** fable, opus, sonnet, haiku → **work** (spend by ${clock(deadline("work"), now)})` +
+      `$(list-ordered) **Order** rank T1, T2, T3, T4, T5 → **work** (spend by ${clock(deadline("work"), now)})` +
       ` then pro (spend by ${clock(deadline("pro"), now)}) then spare`;
     assert.ok(first.includes(expected), `the order line reads: ${expected}`);
     assert.deepEqual(
@@ -308,7 +305,7 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     await until(() => account.text === "zc work $(warning)");
     const announced = { at: null };
     world.onRanking = (event) => {
-      if (event.classes.opus[0]?.name === "spare") announced.at ??= performance.now();
+      if (event.tiers.T2[0]?.name === "spare") announced.at ??= performance.now();
     };
     const written = performance.now();
     writeUsage(world, cache);
@@ -497,7 +494,8 @@ async function seed(world) {
     const login = `profiles/${one.name}/login`;
     const begun = await call(world, "POST", login, { step: "begin" });
     assert.equal(begun.status, 200, JSON.stringify(begun.value));
-    const { dir } = added.value.profile;
+    // The add reply is the registry's version 2 record: a login's facts sit under `login`.
+    const { dir } = added.value.profile.login;
     const account = {
       accountUuid: one.uuid,
       organizationUuid: `org-${one.uuid}`,

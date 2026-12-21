@@ -409,9 +409,7 @@ fn row_base(row: &Value) -> String {
             "load balancing only · {}",
             describe_model(
                 row.get("model").unwrap_or(&Value::Null),
-                row.get("equivalent")
-                    .and_then(Value::as_str)
-                    .unwrap_or("sonnet")
+                row.get("standIn").and_then(Value::as_str).unwrap_or("T3")
             )
         );
     }

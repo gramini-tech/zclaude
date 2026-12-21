@@ -3,6 +3,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::model::tiers::Tier;
 use crate::providers::ProviderId;
 
 /// Written by Node's own registry (putRegistered), by rust/goldens/node-writers.mjs: version 1,
@@ -98,9 +99,9 @@ fn a_v1_file_with_a_binding_roles_and_a_lock_converts() {
         (
             server.url.as_str(),
             server.network.as_str(),
-            server.equivalent.as_str()
+            server.stand_in.as_str()
         ),
-        ("http://big.lan:8000/v1", "lan", "sonnet"),
+        ("http://big.lan:8000/v1", "lan", "T3"),
         "the trailing slash is gone, the rest as written"
     );
     assert_eq!(
@@ -133,7 +134,7 @@ fn a_v1_file_with_a_binding_roles_and_a_lock_converts() {
                 "url": "http://big.lan:8000/v1",
                 "network": "lan",
                 "model": { "id": "qwen3-32b", "contextWindow": 32768, "tools": true },
-                "standIn": "sonnet"
+                "standIn": "T3"
             },
             "createdAt": "2026-12-03T09:00:00.000Z"
         }),
@@ -162,7 +163,7 @@ fn a_v2_file_round_trips_byte_for_byte() {
                 "roles": ["master"] }),
         json!({ "name": "glm", "provider": "zai", "dir": "/p/glm/home" }),
         json!({ "name": "ml", "provider": "local", "url": "http://ml.lan:8003/", "model": { "id": "q", "contextWindow": 1000, "tools": true },
-                "network": "vpn", "equivalent": "haiku" }),
+                "network": "vpn", "standIn": "T4" }),
         json!({ "name": "2", "provider": "anthropic", "dir": "/p/two/home" }),
     ] {
         registry
@@ -276,9 +277,9 @@ fn sanitises_a_v1_file_as_the_converter_does() {
         (
             server.url.as_str(),
             server.network.as_str(),
-            server.equivalent.as_str()
+            server.stand_in.as_str()
         ),
-        ("http://h:1", "internet", "sonnet")
+        ("http://h:1", "internet", "T3")
     );
     assert_eq!(
         server.model,
@@ -502,7 +503,7 @@ fn a_server_record_is_put_from_what_a_client_sends() {
     let mut registry = Registry::default();
     let entry = json!({
         "name": "ml", "provider": "local", "url": "http://ml.lan:8003//", "network": "vpn",
-        "model": { "id": " q ", "contextWindow": 1000, "tools": true }, "equivalent": "Haiku",
+        "model": { "id": " q ", "contextWindow": 1000, "tools": true }, "standIn": "t4",
         "label": "ML"
     });
     let made = registry.put(&entry, "t", cwd(), None).unwrap();
@@ -511,9 +512,9 @@ fn a_server_record_is_put_from_what_a_client_sends() {
         (
             server.url.as_str(),
             server.network.as_str(),
-            server.equivalent.as_str()
+            server.stand_in.as_str()
         ),
-        ("http://ml.lan:8003", "vpn", "haiku")
+        ("http://ml.lan:8003", "vpn", "T4")
     );
     assert_eq!(server.model.id, "q");
     assert!(made.login.is_none() && made.provider == ProviderId::Local);
@@ -523,5 +524,56 @@ fn a_server_record_is_put_from_what_a_client_sends() {
             .put(&json!({ "name": "x", "provider": "zai" }), "t", cwd(), None)
             .unwrap_err(),
         PutError::NoDir
+    );
+}
+
+#[test]
+fn a_v1_servers_class_word_becomes_its_tier() {
+    let raw = json!({
+        "profiles": {
+            "small": { "provider": "vllm", "url": "http://s:1", "model": { "id": "m" }, "equivalent": "haiku" },
+            "mid": { "provider": "vllm", "url": "http://m:1", "model": { "id": "m" }, "equivalent": "sonnet" },
+            "top": { "provider": "vllm", "url": "http://t:1", "model": { "id": "m" }, "equivalent": "opus" },
+            "max": { "provider": "vllm", "url": "http://x:1", "model": { "id": "m" }, "equivalent": "fable" },
+            "none": { "provider": "vllm", "url": "http://n:1", "model": { "id": "m" } }
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profiles.json");
+    store::write_json_atomic(&path, &raw, 0o600).unwrap();
+    let (registry, _) = Registry::read(&path, cwd());
+    let stand_in = |name: &str| {
+        registry
+            .get(name)
+            .unwrap()
+            .server
+            .as_ref()
+            .unwrap()
+            .stand_in
+    };
+    assert_eq!(
+        ["small", "mid", "top", "max", "none"].map(stand_in),
+        [Tier::T4, Tier::T3, Tier::T2, Tier::T1, Tier::T3]
+    );
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(written["profiles"]["small"]["server"]["standIn"], "T4");
+    let (again, warnings) = Registry::read(&path, cwd());
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        again.get("max").unwrap().server.as_ref().unwrap().stand_in,
+        Tier::T1
+    );
+}
+
+#[test]
+fn a_stand_in_that_is_not_a_tier_is_refused() {
+    let mut registry = Registry::default();
+    let entry = json!({ "name": "ml", "provider": "local", "url": "http://ml:1", "model": { "id": "q" },
+                        "standIn": "haiku" });
+    let made = registry.put(&entry, "t", cwd(), None).unwrap();
+    assert_eq!(
+        made.server.as_ref().unwrap().stand_in,
+        Tier::T3,
+        "a class word is no tier: the default, as an unreadable value always was"
     );
 }

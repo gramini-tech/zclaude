@@ -1,7 +1,7 @@
 [
   {
     "at": 1,
-    "klass": "opus",
+    "tier": "T2",
     "target": "session",
     "via": "own login",
     "kind": "session",
@@ -11,7 +11,7 @@
   },
   {
     "at": 2,
-    "klass": "sonnet",
+    "tier": "T3",
     "target": "alternates",
     "via": "chinese",
     "kind": "zai",
@@ -30,7 +30,7 @@
   },
   {
     "at": 3,
-    "klass": "sonnet",
+    "tier": "T3",
     "status": 200,
     "commandCheck": true,
     "moved": true,
@@ -40,7 +40,7 @@
   },
   {
     "at": 4,
-    "klass": "haiku",
+    "tier": "T4",
     "status": 503,
     "ms": 1,
     "error": "every target refused",

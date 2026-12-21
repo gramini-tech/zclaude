@@ -184,7 +184,7 @@ test("a changed chain is saved as one PUT per class; one the daemon refused stay
   const puts = world.writes().filter((call) => call.path === "router/routes");
   assert.deepEqual(
     puts.map((call) => call.body),
-    [{ class: "sonnet", to: ["alternates"] }],
+    [{ tier: "T3", to: ["alternates"] }],
   );
   assert.equal(puts[0].method, "PUT");
   assert.deepEqual(puts[0].headers, { "content-type": "application/json", "x-zclaude-csrf": "csrf-value" });
@@ -193,7 +193,7 @@ test("a changed chain is saved as one PUT per class; one the daemon refused stay
 
   world.refuse["PUT router/routes"] = [
     400,
-    { error: 'The route table was not changed: sonnet: "nope" no longer exists', hint: "Name targets the table has." },
+    { error: 'The route table was not changed: T3: "nope" no longer exists', hint: "Name targets the table has." },
   ];
   main.byClass("chain")[1].byTag("select")[0].value = "nope";
   main.byClass("chain")[1].byTag("select")[0].dispatch("change");
@@ -203,7 +203,7 @@ test("a changed chain is saved as one PUT per class; one the daemon refused stay
   assert.equal(buttonNamed(main, "Save routes").disabled, false, "a refused chain is still a draft");
   assert.match(
     read(main),
-    /The route table was not changed: sonnet: "nope" no longer exists Name targets the table has\./u,
+    /The route table was not changed: T3: "nope" no longer exists Name targets the table has\./u,
   );
 });
 

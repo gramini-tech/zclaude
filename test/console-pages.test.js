@@ -29,15 +29,15 @@ const settled = () =>
 const RANKING = {
   at: NOW,
   nextEvent: at(45),
-  classes: {
-    opus: [
+  tiers: {
+    T2: [
       { name: "work", deadline: at(32) },
       { name: "side", deadline: null },
     ],
-    sonnet: [],
+    T3: [],
   },
   accounts: [],
-  sittingOut: [{ name: "side", klass: "opus", until: at(5), why: "rate limited by Anthropic" }],
+  sittingOut: [{ name: "side", tier: "T2", until: at(5), why: "rate limited by Anthropic" }],
 };
 const OVERVIEW = {
   version: "0.1.0",
@@ -89,7 +89,7 @@ const ROUTER = {
   running: { pid: 42, port: 34_317, live: true, health: { served: 7 } },
   alternates: [{ name: "ml", kind: "local", up: false, detail: "this machine" }],
   serving: { windowMs: 300_000, accounts: [{ session: "a" }], models: [] },
-  routes: { opus: { to: ["session"], pinned: true, detail: null }, unknown: { to: [] } },
+  routes: { T2: { to: ["session"], pinned: true, detail: null }, T5: { to: [] } },
 };
 const MODE = { mode: "claude", text: "left to Claude Code's own settings", modes: ["claude", "auto"], next: "auto" };
 const WRITES = [
@@ -135,8 +135,8 @@ test("overview: pills, who goes next, sitting out and the next re-rank", () => {
   assert.match(text, /Ranked at 10:00\. Next re-rank 10:45 \(in 45m\)\./u);
   assert.match(text, /Next work spend by 10:32 \(in 32m\)/u);
   assert.match(text, /side no deadline/u);
-  assert.match(text, /No account can take fable work right now\./u);
-  assert.match(text, /side opus, until 10:05 \(in 5m\) rate limited by Anthropic/u);
+  assert.match(text, /No account can take T1 work right now\./u);
+  assert.match(text, /side T2, until 10:05 \(in 5m\) rate limited by Anthropic/u);
   assert.match(text, /work Max 5x signed out/u);
   assert.match(text, /5-hour 93% resets in 30m/u);
   assert.match(text, /2 sessions open, 5 windows a week/u);
@@ -149,8 +149,8 @@ test("overview: pills, who goes next, sitting out and the next re-rank", () => {
   assert.equal(node.findAll((n) => n.getAttribute("style") !== null).length, 0);
   assert.deepEqual(
     node.byTag("h3").map((h) => h.textContent),
-    ["fable", "opus", "sonnet", "haiku"],
-    "the page's class order",
+    ["T1", "T2", "T3", "T4", "T5"],
+    "the page's tier order",
   );
   assert.doesNotMatch(text, /null|undefined|false/u, "what a view left out is not on the page");
 });
@@ -158,7 +158,7 @@ test("overview: pills, who goes next, sitting out and the next re-rank", () => {
 test("overview: switched off, with the moment, and nothing ranked yet", () => {
   const data = {
     overview: { ...OVERVIEW, off: true, offSince: "2026-12-20T09:00:00.000Z", accounts: [] },
-    ranking: { at: NOW, nextEvent: null, classes: {}, sittingOut: [] },
+    ranking: { at: NOW, nextEvent: null, tiers: {}, sittingOut: [] },
   };
   const text = read(rendered(createOverviewPage(), data));
   assert.match(text, /zclaude off/u);
@@ -173,14 +173,14 @@ test("overview: deadlines in words", () => {
   assert.equal(deadlineText(at(32), NOW), "spend by 10:32 (in 32m)");
   assert.equal(deadlineText(at(-3), NOW), "spending since 09:57");
   const card = orderCard(
-    "haiku",
+    "T4",
     [
       { name: "a", deadline: at(1) },
       { name: "b", deadline: at(70) },
     ],
     NOW,
   );
-  assert.match(read(card), /^haiku Next a spend by 10:01 \(in 1m\) b spend by 11:10 \(in 1h 10m\)$/u);
+  assert.match(read(card), /^T4 Next a spend by 10:01 \(in 1m\) b spend by 11:10 \(in 1h 10m\)$/u);
 });
 
 test("profiles: one row each, with open and check only where zclaude manages the profile", () => {
@@ -375,7 +375,7 @@ test("router: the risk text is shown and accepted before routing can be turned o
   const page = createRouterPage(actions);
   const table = {
     targets: { session: { kind: "session" }, alternates: { kind: "alternates" } },
-    routes: { opus: { to: ["session"] }, sonnet: { to: ["alternates", "session"] } },
+    routes: { T2: { to: ["session"] }, T3: { to: ["alternates", "session"] } },
   };
   const data = { router: ROUTER, table, overview: { off: false }, ranking: RANKING, mode: MODE };
   const node = rendered(page, data);
@@ -398,8 +398,8 @@ test("router: the risk text is shown and accepted before routing can be turned o
   );
   assert.deepEqual(
     chains,
-    ["", "session > ", "alternates > session > ", ""],
-    "one chain per class, a spare slot to extend each",
+    ["", "session > ", "alternates > session > ", "", ""],
+    "one chain per tier, a spare slot to extend each",
   );
   assert.equal(read(node.find((n) => n.className === "pin")), "pinned");
   assert.match(text, /Reading the model list/u);

@@ -185,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn off_rewrites_the_route_table_to_the_bytes_node_writes() {
+    fn off_rewrites_a_class_keyed_route_table_as_tiers_with_the_bytes_written() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path());
         std::fs::write(

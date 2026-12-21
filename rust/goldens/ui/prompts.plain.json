@@ -304,7 +304,7 @@
       }
     },
     {
-      "name": "equivalent",
+      "name": "stand-in",
       "columns": 80,
       "keys": [
         "\u001b[B",
@@ -312,18 +312,18 @@
       ],
       "steps": [
         {
-          "out": "? Which Claude class can qwen3-coder stand in for? It answers that class and eve\nry class below it.\n  haiku\n❯ sonnet\n  opus\n  fable\n\nsubagents and helpers too (what most hosted models suit)\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? Which tier can qwen3-coder stand in for? It answers that tier and every weaker\n tier.\n  T4 (haiku)\n❯ T3 (sonnet)\n  T2 (opus)\n  T1 (fable)\n\nsubagents and helpers too (what most hosted models suit)\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? Which Claude class can qwen3-coder stand in for? It answers that class and eve\nry class below it.\n  haiku\n  sonnet\n❯ opus\n  fable\n\nopus-class work, only where you route opus to the alternates; the main agent sta\nys on Claude\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? Which tier can qwen3-coder stand in for? It answers that tier and every weaker\n tier.\n  T4 (haiku)\n  T3 (sonnet)\n❯ T2 (opus)\n  T1 (fable)\n\nopus-class work, only where you route T2 to the alternates; the main agent stays\n on Claude\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ Which Claude class can qwen3-coder stand in for? It answers that class and eve\nry class below it. opus\u001b[24G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ Which tier can qwen3-coder stand in for? It answers that tier and every weaker\n tier. T2 (opus)\u001b[17G\n\u001b[G\u001b[?25h"
         }
       ],
-      "answer": "opus"
+      "answer": "T2"
     },
     {
       "name": "confirm",

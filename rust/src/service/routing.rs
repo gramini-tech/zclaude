@@ -11,8 +11,9 @@ use std::time::Duration;
 use crate::model::api::ApiError;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
-use crate::model::route_table::{AnthropicMode, ROUTE_CLASSES, RouteTable, Target};
+use crate::model::route_table::{AnthropicMode, RouteTable, Target};
 use crate::model::router_state::RouterState;
+use crate::model::tiers::Tier;
 use crate::providers::ProviderId;
 use crate::router::ledger;
 use serde_json::{Map, Value, json};
@@ -25,7 +26,7 @@ pub fn passthrough_risk() -> Vec<String> {
     vec![
         "Routing sends your sessions' requests through a small proxy in zclaude's process on this machine. Requests for Anthropic carry your session's own login unchanged; zclaude does not read, store or refresh it.".into(),
         format!("Anthropic's terms say third parties \"may not collect, store, or intermediate Claude.ai credentials or session tokens\": {TERMS_URL}. Whether a proxy of your own Claude Code on your own machine counts is not something zclaude can tell you."),
-        "Sonnet- and haiku-class requests that one of your alternates (your own model servers, Z.ai) answers never reach Anthropic at all.".into(),
+        "T3 and T4 (sonnet- and haiku-class) requests that one of your alternates (your own model servers, Z.ai) answers never reach Anthropic at all.".into(),
         "When a session's own account is full (95% of a window, or its quota spent), or another account's room would lapse unused much sooner, its requests move to the account whose room runs out first: zclaude then reads that account's login and sends them with it, as balancing does, until the session's own account ranks first again.".into(),
     ]
 }
@@ -78,24 +79,15 @@ pub fn describe_target(name: &str, target: &Target, table: &RouteTable) -> Strin
     }
 }
 
-/// A class's candidate targets in order, whether it is pinned (one candidate, nowhere to fall back to) and what is missing.
+/// A tier's candidate targets in order, whether it is pinned (one candidate, nowhere to fall back to) and what is missing.
 #[must_use]
-pub fn candidates_for<'a>(
-    table: &'a RouteTable,
-    class: &str,
-) -> (Vec<(&'a str, &'a Target)>, bool, Option<String>) {
-    let wanted = if ROUTE_CLASSES.contains(&class) {
-        class
-    } else {
-        "unknown"
-    };
-    let names = match table.route(wanted) {
-        [] => table.route("unknown"),
-        found => found,
-    };
+pub fn candidates_for(
+    table: &RouteTable,
+    tier: Tier,
+) -> (Vec<(&str, &Target)>, bool, Option<String>) {
     let mut targets = Vec::new();
     let mut missing = Vec::new();
-    for name in names {
+    for name in table.route(tier) {
         match table.targets.iter().find(|(n, _)| n == name) {
             Some((n, t)) => targets.push((n.as_str(), t)),
             None => missing.push(name.as_str()),
@@ -152,20 +144,10 @@ pub fn validate(table: &RouteTable, profiles: &[String]) -> Vec<Problem> {
             _ => {}
         }
     }
-    for (class, to) in &table.routes {
-        if !ROUTE_CLASSES.contains(&class.as_str()) {
-            at(
-                format!("routes.{class}"),
-                &format!(
-                    "not a class zclaude routes; expected one of {}",
-                    ROUTE_CLASSES.join(", ")
-                ),
-            );
-            continue;
-        }
+    for (tier, to) in &table.routes {
         if to.is_empty() {
             at(
-                format!("routes.{class}.to"),
+                format!("routes.{tier}.to"),
                 "an ordered list of target names is needed",
             );
             continue;
@@ -173,7 +155,7 @@ pub fn validate(table: &RouteTable, profiles: &[String]) -> Vec<Problem> {
         for (index, name) in to.iter().enumerate() {
             if table.target(name).is_none() {
                 at(
-                    format!("routes.{class}.to[{index}]"),
+                    format!("routes.{tier}.to[{index}]"),
                     &format!("there is no target named \"{name}\""),
                 );
             }
@@ -181,16 +163,15 @@ pub fn validate(table: &RouteTable, profiles: &[String]) -> Vec<Problem> {
         let distinct: std::collections::BTreeSet<&String> = to.iter().collect();
         if distinct.len() != to.len() {
             at(
-                format!("routes.{class}.to"),
+                format!("routes.{tier}.to"),
                 "the same target is listed twice",
             );
         }
     }
-    if !table.routes.iter().any(|(c, _)| c == "unknown") {
-        at(
-            "routes.unknown".into(),
-            "a route for unrecognised models is needed",
-        );
+    for tier in Tier::ALL {
+        if !table.routes.iter().any(|(t, _)| *t == tier) {
+            at(format!("routes.{tier}"), "a route is needed for every tier");
+        }
     }
     errors
 }
@@ -257,20 +238,24 @@ pub fn turn_off(home: &Home) -> Result<(), ApiError> {
     table.write(home).map_err(|e| io_error(&e))
 }
 
-/// Point a class at an ordered list of targets. Nothing is applied on a
-/// partial failure: a half-written table routes some classes and strands
+/// The tier a person typed (`T3`), or the refusal that lists the tiers.
+pub fn parse_tier(text: &str) -> Result<Tier, ApiError> {
+    Tier::parse(text).ok_or_else(|| {
+        ApiError::invalid(format!("\"{text}\" is not a tier zclaude routes.")).with_hint(
+            "One of: T1, T2, T3, T4, T5 (T1 is fable work, T2 opus, T3 sonnet, T4 haiku).",
+        )
+    })
+}
+
+/// Point a tier at an ordered list of targets. Nothing is applied on a
+/// partial failure: a half-written table routes some tiers and strands
 /// others, which is harder to diagnose than a refusal.
-pub fn set_route(home: &Home, class: &str, to: &[String]) -> Result<RouteTable, ApiError> {
-    if !ROUTE_CLASSES.contains(&class) {
-        return Err(
-            ApiError::invalid(format!("\"{class}\" is not a class zclaude routes."))
-                .with_hint(format!("One of: {}.", ROUTE_CLASSES.join(", "))),
-        );
-    }
+pub fn set_route(home: &Home, tier: &str, to: &[String]) -> Result<RouteTable, ApiError> {
+    let tier = parse_tier(tier)?;
     let mut table = RouteTable::load(&home.route_table()).table;
-    match table.routes.iter_mut().find(|(c, _)| c == class) {
+    match table.routes.iter_mut().find(|(t, _)| *t == tier) {
         Some(slot) => slot.1 = to.to_vec(),
-        None => table.routes.push((class.to_owned(), to.to_vec())),
+        None => table.routes.push((tier, to.to_vec())),
     }
     let problems = validate(&table, &anthropic_names(&registry(home)));
     if !problems.is_empty() {
@@ -376,12 +361,12 @@ pub fn serving(entries: &[Value], now_ms: u64) -> Value {
         if text(entry, "kind").is_none() {
             continue;
         }
-        let klass = entry.get("klass").cloned().unwrap_or(Value::Null);
+        let tier = entry.get("tier").cloned().unwrap_or(Value::Null);
         let at = entry.get("at").cloned().unwrap_or(Value::Null);
         if let Some(account) = text(entry, "account") {
             let session = text(entry, "session");
             let key = session.map_or_else(|| format!("account:{account}"), str::to_owned);
-            let row = json!({ "session": session, "account": account, "klass": klass, "at": at });
+            let row = json!({ "session": session, "account": account, "tier": tier, "at": at });
             match accounts.iter_mut().find(|(k, _)| *k == key) {
                 Some(slot) => slot.1 = row,
                 None => accounts.push((key, row)),
@@ -389,9 +374,8 @@ pub fn serving(entries: &[Value], now_ms: u64) -> Value {
         } else if matches!(text(entry, "kind"), Some("endpoint" | "zai"))
             && let Some(via) = text(entry, "via")
         {
-            let class = text(entry, "klass").unwrap_or_default().to_owned();
-            let row =
-                json!({ "klass": klass, "via": via, "model": text(entry, "model"), "at": at });
+            let class = text(entry, "tier").unwrap_or_default().to_owned();
+            let row = json!({ "tier": tier, "via": via, "model": text(entry, "model"), "at": at });
             match models.iter_mut().find(|(k, _)| *k == class) {
                 Some(slot) => slot.1 = row,
                 None => models.push((class, row)),
@@ -416,7 +400,7 @@ pub fn cross_org_moves(entries: &[Value]) -> Value {
     json!({ "worked": moved.len() - failed, "failed": failed, "last": moved.last() })
 }
 
-/// Where the requests went, added up: per class, per answerer, per model.
+/// Where the requests went, added up: per tier, per answerer, per model.
 #[must_use]
 pub fn summarise(entries: &[Value]) -> Value {
     #[derive(Default)]
@@ -435,7 +419,7 @@ pub fn summarise(entries: &[Value]) -> Value {
             .or_else(|| text(entry, "target"))
             .unwrap_or("(nobody)");
         let key = (
-            text(entry, "klass").unwrap_or_default().to_owned(),
+            text(entry, "tier").unwrap_or_default().to_owned(),
             by.to_owned(),
             text(entry, "model").unwrap_or_default().to_owned(),
         );
@@ -457,11 +441,7 @@ pub fn summarise(entries: &[Value]) -> Value {
         row.cache_read += count("/usage/cacheRead");
         row.ms += entry.get("ms").and_then(Value::as_u64).unwrap_or(0);
     }
-    let rank = |class: &str| {
-        ["fable", "opus", "sonnet", "haiku", "unknown"]
-            .iter()
-            .position(|c| *c == class)
-    };
+    let rank = |tier: &str| Tier::ALL.iter().position(|t| t.as_str() == tier);
     rows.sort_by(|a, b| {
         let key = |r: &((String, String, String), Row)| {
             (
@@ -481,8 +461,8 @@ pub fn summarise(entries: &[Value]) -> Value {
         "requests": entries.len(),
         "failed": rows.iter().map(|(_, r)| r.failed).sum::<u64>(),
         "answeredBy": answered_by,
-        "rows": rows.iter().map(|((klass, by, model), r)| json!({
-            "klass": klass,
+        "rows": rows.iter().map(|((tier, by, model), r)| json!({
+            "tier": tier,
             "answeredBy": by,
             "model": if model.is_empty() { Value::Null } else { Value::from(model.as_str()) },
             "requests": r.requests,
@@ -511,7 +491,7 @@ pub fn alternates(registry: &Registry) -> Vec<Value> {
                 server.url.clone(),
                 server.network.clone(),
                 server.model.clone(),
-                server.equivalent.clone(),
+                server.stand_in,
             ))
         })
         .collect();
@@ -525,7 +505,7 @@ pub fn alternates(registry: &Registry) -> Vec<Value> {
     let mut out: Vec<Value> = servers
         .iter()
         .zip(probes)
-        .map(|((name, url, network, model, equivalent), probe)| {
+        .map(|((name, url, network, model, stand_in), probe)| {
             let network_text = if network == "internet" {
                 "over the internet".to_owned()
             } else {
@@ -549,7 +529,7 @@ pub fn alternates(registry: &Registry) -> Vec<Value> {
                 "name": name,
                 "kind": "local",
                 "up": probe.join().unwrap_or(false),
-                "detail": format!("{network_text} at {url}: {} as {equivalent} ({notes}) and below", model.id),
+                "detail": format!("{network_text} at {url}: {} as {stand_in} ({notes}) and below", model.id),
             })
         })
         .collect();
@@ -559,7 +539,7 @@ pub fn alternates(registry: &Registry) -> Vec<Value> {
                 "name": format!("glm.{}", profile.name),
                 "kind": "zai",
                 "up": null,
-                "detail": "Z.ai GLM: latest for sonnet, latest:fast for haiku",
+                "detail": "Z.ai GLM: latest for T3, latest:fast for T4 and below",
             }));
         }
     }
@@ -603,16 +583,16 @@ pub fn status(home: &Home) -> Value {
         let health = health(state.port);
         json!({ "pid": state.pid, "port": state.port, "live": health.is_some(), "health": health })
     });
-    let routes: Map<String, Value> = ROUTE_CLASSES
-        .iter()
-        .map(|class| {
-            let (targets, pinned, detail) = candidates_for(table, class);
+    let routes: Map<String, Value> = Tier::ALL
+        .into_iter()
+        .map(|tier| {
+            let (targets, pinned, detail) = candidates_for(table, tier);
             let to: Vec<String> = targets
                 .iter()
                 .map(|(n, t)| describe_target(n, t, table))
                 .collect();
             (
-                (*class).to_owned(),
+                tier.as_str().to_owned(),
                 json!({ "to": to, "pinned": pinned, "detail": detail }),
             )
         })
@@ -635,14 +615,14 @@ pub fn status(home: &Home) -> Value {
     })
 }
 
-/// The class chains grouped as the status prints them: classes that go the same way share a line.
+/// The tier chains grouped as the status prints them: tiers that go the same way share a line.
 #[must_use]
 pub fn chains(routes: &Value) -> Vec<(String, Vec<String>)> {
     let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut order: Vec<String> = Vec::new();
-    for class in ROUTE_CLASSES {
+    for tier in Tier::ALL {
         let to: Vec<&str> = routes
-            .pointer(&format!("/{class}/to"))
+            .pointer(&format!("/{tier}/to"))
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
@@ -654,13 +634,16 @@ pub fn chains(routes: &Value) -> Vec<(String, Vec<String>)> {
         if !grouped.contains_key(&chain) {
             order.push(chain.clone());
         }
-        grouped.entry(chain).or_default().push(class.to_owned());
+        grouped
+            .entry(chain)
+            .or_default()
+            .push(tier.as_str().to_owned());
     }
     order
         .into_iter()
         .map(|c| {
-            let classes = grouped.remove(&c).unwrap_or_default();
-            (c, classes)
+            let tiers = grouped.remove(&c).unwrap_or_default();
+            (c, tiers)
         })
         .collect()
 }

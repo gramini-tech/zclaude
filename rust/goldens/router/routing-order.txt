@@ -1,0 +1,60 @@
+plain/sticky/a1 fable: session:session
+plain/sticky/a1 opus: anthropic:a4 anthropic:a3 anthropic:a1
+plain/sticky/a1 sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/sticky/a1 haiku: endpoint:ml zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a3 anthropic:a1
+plain/sticky/a1 non-claude: anthropic:a4 anthropic:a3 anthropic:a1
+plain/sticky/a1 subagent Explore @haiku: endpoint:ml zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a3 anthropic:a1
+plain/sticky/a1 subagent Explore @sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/sticky/a1 subagent Plan @sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/sticky/a1 subagent general-purpose @sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/sticky/a1 subagent statusline-setup @haiku: endpoint:ml zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a3 anthropic:a1
+plain/sticky/a3 fable: session:session
+plain/sticky/a3 opus: anthropic:a4 anthropic:a3 anthropic:a1
+plain/sticky/a3 sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/sticky/a3 haiku: endpoint:ml zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a3 anthropic:a1
+plain/sticky/a3 non-claude: anthropic:a4 anthropic:a3 anthropic:a1
+plain/sticky/a3 subagent Explore @haiku: endpoint:ml zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a3 anthropic:a1
+plain/sticky/a3 subagent Explore @sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/sticky/a3 subagent Plan @sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/sticky/a3 subagent general-purpose @sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/sticky/a3 subagent statusline-setup @haiku: endpoint:ml zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a3 anthropic:a1
+plain/balanced/a1 fable: session:session
+plain/balanced/a1 opus: anthropic:a4 anthropic:a3 anthropic:a1
+plain/balanced/a1 sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/balanced/a1 haiku: endpoint:ml zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a3 anthropic:a1
+plain/balanced/a1 non-claude: anthropic:a4 anthropic:a3 anthropic:a1
+plain/balanced/a1 subagent Explore @haiku: endpoint:ml zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a3 anthropic:a1
+plain/balanced/a1 subagent Explore @sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/balanced/a1 subagent Plan @sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/balanced/a1 subagent general-purpose @sonnet: zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a1
+plain/balanced/a1 subagent statusline-setup @haiku: endpoint:ml zai:glm.glm anthropic:a4 anthropic:a2 anthropic:a3 anthropic:a1
+roles/sticky/a1 fable: session:session
+roles/sticky/a1 opus: session:session
+roles/sticky/a1 sonnet: anthropic:a2 anthropic:a1
+roles/sticky/a1 haiku: anthropic:a2 anthropic:a1
+roles/sticky/a1 non-claude: session:session
+roles/sticky/a1 subagent Explore @haiku: anthropic:a4 zai:glm.glm anthropic:a2 anthropic:a1
+roles/sticky/a1 subagent Explore @sonnet: anthropic:a4 zai:glm.glm anthropic:a2 anthropic:a1
+roles/sticky/a1 subagent Plan @sonnet: anthropic:a4 zai:glm.glm anthropic:a2 anthropic:a1
+roles/sticky/a1 subagent general-purpose @sonnet: anthropic:a2 anthropic:a1
+roles/sticky/a1 subagent statusline-setup @haiku: anthropic:a3 anthropic:a2 anthropic:a1
+roles/sticky/a2 fable: session:session
+roles/sticky/a2 opus: anthropic:a1
+roles/sticky/a2 sonnet: session:session
+roles/sticky/a2 haiku: session:session
+roles/sticky/a2 non-claude: anthropic:a1
+roles/sticky/a2 subagent Explore @haiku: anthropic:a4 zai:glm.glm session:session
+roles/sticky/a2 subagent Explore @sonnet: anthropic:a4 zai:glm.glm session:session
+roles/sticky/a2 subagent Plan @sonnet: anthropic:a4 zai:glm.glm session:session
+roles/sticky/a2 subagent general-purpose @sonnet: session:session
+roles/sticky/a2 subagent statusline-setup @haiku: anthropic:a3 session:session
+roles/balanced/a1 fable: session:session
+roles/balanced/a1 opus: anthropic:a1
+roles/balanced/a1 sonnet: anthropic:a2 anthropic:a1
+roles/balanced/a1 haiku: anthropic:a2 anthropic:a1
+roles/balanced/a1 non-claude: anthropic:a1
+roles/balanced/a1 subagent Explore @haiku: anthropic:a4 zai:glm.glm anthropic:a2 anthropic:a1
+roles/balanced/a1 subagent Explore @sonnet: anthropic:a4 zai:glm.glm anthropic:a2 anthropic:a1
+roles/balanced/a1 subagent Plan @sonnet: anthropic:a4 zai:glm.glm anthropic:a2 anthropic:a1
+roles/balanced/a1 subagent general-purpose @sonnet: anthropic:a2 anthropic:a1
+roles/balanced/a1 subagent statusline-setup @haiku: anthropic:a3 anthropic:a2 anthropic:a1

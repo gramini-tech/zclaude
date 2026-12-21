@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::registry::CLASS_ORDER;
 use crate::model::router_state::hostname;
 use crate::model::sessions::{read_sessions, running};
 use crate::model::settings::permission_mode;
@@ -180,8 +179,12 @@ fn select_profile(
         return Err(CliError::usage(format!("Unknown profile \"{id}\"."))
             .with_hint(format!("Available: {}", available.join(", "))));
     };
-    if let ChoiceKind::Local { equivalent } = &found.kind {
-        return Err(not_primary(&found.id, equivalent));
+    if let ChoiceKind::Local { stand_in } = &found.kind {
+        return Err(crate::accounts::local::not_primary(
+            &found.id,
+            "run a session",
+            Some(*stand_in),
+        ));
     }
     if matches!(found.kind, ChoiceKind::Auto) {
         return Ok(resolve_auto(ctx.home, ctx.interactive, choices));
@@ -240,29 +243,6 @@ fn busy_by_profile(ctx: &Ctx<'_>, rows: &[&Choice]) -> std::collections::BTreeMa
             Some((row.id.clone(), n))
         })
         .collect()
-}
-
-fn not_primary(name: &str, equivalent: &str) -> CliError {
-    let klass = if CLASS_ORDER.contains(&equivalent) {
-        equivalent
-    } else {
-        "sonnet"
-    };
-    let at = CLASS_ORDER.iter().position(|c| *c == klass).unwrap_or(0);
-    let answered: Vec<&str> = CLASS_ORDER.iter().take(at + 1).rev().copied().collect();
-    let phrase = match answered.as_slice() {
-        [only] => format!("{only}-class"),
-        [rest @ .., last] => format!(
-            "{} and {last}-class",
-            rest.iter()
-                .map(|c| format!("{c}-"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        [] => String::new(),
-    };
-    CliError::usage(format!("\"{name}\" is a local model server, so it cannot run a session."))
-        .with_hint(format!("It answers {phrase} work for your sessions through the router (`zclaude router on`); the main agent stays on Claude."))
 }
 
 /// Turn `auto` into a real profile, or the default login when none can be read.

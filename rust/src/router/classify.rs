@@ -6,9 +6,8 @@ use http::HeaderMap;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-/// The classes the route table has an answer for, in the order a model id is matched.
-const CLASSES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
-pub const UNKNOWN_CLASS: &str = "unknown";
+use crate::model::tiers::{Tier, Tiers};
+
 const DEFAULT_TTL_MS: u64 = 300_000;
 const HOUR_MS: u64 = 3_600_000;
 
@@ -18,7 +17,8 @@ pub struct Request {
     pub model: String,
     /// Trimmed, one trailing `[1m]` removed, lowercased.
     pub normalized: String,
-    pub klass: &'static str,
+    /// What the route table is asked: the tier the model id names ([`Tiers::of_asked`]).
+    pub tier: Tier,
     /// The raw model ends in `[1m]` (one-million context).
     pub one_million: bool,
     pub betas: Vec<String>,
@@ -37,21 +37,6 @@ pub struct Request {
     pub max_tokens: u64,
     /// 1 h when any block asks for a one-hour cache, else 5 min.
     pub cache_ttl_ms: u64,
-}
-
-/// Node's `classOf` on a normalised id: `claude-*` ids by the class word they contain, else opus; other ids none.
-#[must_use]
-pub fn class_of(normalized: &str) -> Option<&'static str> {
-    if !normalized.starts_with("claude-") {
-        return None;
-    }
-    Some(
-        CLASSES
-            .iter()
-            .copied()
-            .find(|class| normalized.contains(class))
-            .unwrap_or("opus"),
-    )
 }
 
 /// Node's `normalizeModelId`.
@@ -167,7 +152,7 @@ fn fallback_check(body: &Value) -> bool {
 impl Request {
     /// Read a request; `body` is `None` when it did not parse as JSON.
     #[must_use]
-    pub fn read(body: Option<&Value>, headers: &HeaderMap) -> Self {
+    pub fn read(body: Option<&Value>, headers: &HeaderMap, tiers: &Tiers) -> Self {
         let empty = Value::Null;
         let body = body.unwrap_or(&empty);
         let model = body
@@ -180,7 +165,7 @@ impl Request {
         let betas = crate::providers::wire::client_betas(headers);
         let system_text = system_text(body.get("system"));
         Self {
-            klass: class_of(&normalized).unwrap_or(UNKNOWN_CLASS),
+            tier: tiers.of_asked(&normalized),
             one_million: strip_one_million(&model).is_some(),
             tool_names: tools
                 .map(|tools| {
@@ -236,5 +221,34 @@ impl Request {
                 let _ = write!(out, "{b:02x}");
                 out
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tier_of(model: &str) -> Tier {
+        let body = json!({ "model": model });
+        Request::read(Some(&body), &HeaderMap::new(), &Tiers::built_in()).tier
+    }
+
+    #[test]
+    fn a_claude_family_is_its_tier_another_model_is_its_table_tier_else_t2() {
+        assert_eq!(tier_of("claude-fable-5-2"), Tier::T1);
+        assert_eq!(tier_of("claude-opus-5-5[1m]"), Tier::T2);
+        assert_eq!(tier_of(" Claude-Sonnet-5-5 "), Tier::T3);
+        assert_eq!(tier_of("claude-haiku-5-5"), Tier::T4);
+        assert_eq!(tier_of("glm-5.4"), Tier::T4);
+        assert_eq!(tier_of("glm-5.3-flash"), Tier::T5);
+        assert_eq!(tier_of("some-new-model"), Tier::T2);
+        assert_eq!(tier_of("claude-3-7-whatever"), Tier::T2);
+        let none = Request::read(None, &HeaderMap::new(), &Tiers::built_in());
+        assert_eq!(
+            none.tier,
+            Tier::T2,
+            "a body that is not JSON is master work"
+        );
     }
 }

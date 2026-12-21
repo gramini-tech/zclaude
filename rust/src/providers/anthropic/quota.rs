@@ -13,6 +13,10 @@ pub const WEEKLY_RESET: &str = "anthropic-ratelimit-unified-7d-reset";
 pub const STATUS: &str = "anthropic-ratelimit-unified-status";
 pub const FIVE_HOUR_STATUS: &str = "anthropic-ratelimit-unified-5h-status";
 pub const WEEKLY_STATUS: &str = "anthropic-ratelimit-unified-7d-status";
+/// Which limit the reply was counted against: `five_hour`, `seven_day`, or `overage` (the plan's
+/// limits are spent and the reply was billed to extra-usage credits). The value is read by its
+/// word, and has not been checked against a live capture.
+pub const REPRESENTATIVE_CLAIM: &str = "anthropic-ratelimit-unified-representative-claim";
 
 pub fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|v| v.to_str().ok())
@@ -64,7 +68,9 @@ fn status_of(headers: &HeaderMap, name: &str) -> Option<WindowStatus> {
 pub fn windows(headers: &HeaderMap) -> Vec<Window> {
     let five = utilization(headers, FIVE_HOUR);
     let week = utilization(headers, WEEKLY);
-    if five.is_none() && week.is_none() {
+    let overage = header(headers, REPRESENTATIVE_CLAIM)
+        .is_some_and(|claim| claim.to_ascii_lowercase().contains("overage"));
+    if five.is_none() && week.is_none() && !overage {
         return Vec::new();
     }
     let window = |name: &str, pct: Option<f64>, reset: &str, status: &str| {
@@ -78,11 +84,62 @@ pub fn windows(headers: &HeaderMap) -> Vec<Window> {
             source: WindowSource::Header,
         })
     };
+    let credits = overage.then(|| Window {
+        name: "overage".to_owned(),
+        pct: 100.0,
+        resets_at_ms: None,
+        critical: false,
+        status: Some(WindowStatus::Allowed),
+        binds: Vec::new(),
+        source: WindowSource::Header,
+    });
     [
         window("fiveHour", five, RESET, FIVE_HOUR_STATUS),
         window("weekly", week, WEEKLY_RESET, WEEKLY_STATUS),
+        credits,
     ]
     .into_iter()
     .flatten()
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut out = HeaderMap::new();
+        for (name, value) in pairs {
+            out.insert(
+                http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                value.parse().unwrap(),
+            );
+        }
+        out
+    }
+
+    #[test]
+    fn a_reply_counted_against_overage_says_so_beside_the_windows_and_their_statuses() {
+        let reply = headers(&[
+            (FIVE_HOUR, "1"),
+            (FIVE_HOUR_STATUS, "rejected"),
+            (WEEKLY, "0.4"),
+            (WEEKLY_STATUS, "allowed"),
+            (REPRESENTATIVE_CLAIM, "overage"),
+        ]);
+        let windows = windows(&reply);
+        let names: Vec<&str> = windows.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["fiveHour", "weekly", "overage"]);
+        assert_eq!(windows[0].status, Some(WindowStatus::Rejected));
+        assert_eq!(windows[1].status, Some(WindowStatus::Allowed));
+        let plain = headers(&[(FIVE_HOUR, "0.2"), (REPRESENTATIVE_CLAIM, "five_hour")]);
+        assert_eq!(windows_named(&plain, "overage"), Vec::<Window>::new());
+    }
+
+    fn windows_named(reply: &HeaderMap, name: &str) -> Vec<Window> {
+        windows(reply)
+            .into_iter()
+            .filter(|w| w.name == name)
+            .collect()
+    }
 }

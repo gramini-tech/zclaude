@@ -11,7 +11,7 @@ import { accountsBlock, modelsBlock, requestsBlock, routesBlock, targetsBlock, T
 const MODES = [
   [
     "sticky",
-    "Sticky: each session stays on its own account; sonnet- and haiku-class work goes to your alternates first.",
+    "Sticky: each session stays on its own account; T3 and T4 (sonnet- and haiku-class) work goes to your alternates first.",
   ],
   [
     "balanced",

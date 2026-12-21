@@ -114,7 +114,7 @@ fn the_listing_carries_what_node_prints_and_the_extension_reads() {
     let ml_line = text.lines().find(|l| l.starts_with("ml")).unwrap();
     assert!(
         ml_line.contains("over the internet model server")
-            && ml_line.ends_with("load balancing only · q as sonnet (1000 tokens, no tools)"),
+            && ml_line.ends_with("load balancing only · q as T3 (1000 tokens, no tools)"),
         "{ml_line}"
     );
 }

@@ -44,33 +44,33 @@ function outdatedText() {
   return "The zclaude on this machine has no daemon API, which is what this build of the extension reads.";
 }
 
-/** The classes of work, in the order `zclaude router status` lists them. */
-const CLASSES = Object.freeze(["fable", "opus", "sonnet", "haiku"]);
+/** The tiers of work, in the order `zclaude router status` lists them. */
+const TIERS = Object.freeze(["T1", "T2", "T3", "T4", "T5"]);
 
 /**
- * The live order, one line per distinct order: which account each class of work
+ * The live order, one line per distinct order: which account each tier of work
  * goes to next (the first account, in bold), then the ones after it, and for an
  * account with a deadline (the latest moment its perishable room must start being
  * spent) when that is. From the daemon's ranking (`GET state`'s `ranking`), which
  * it announces on `api/events` whenever it changes. Nothing when the daemon gave
  * no ranking.
- * @param {{classes?: Record<string, Array<{name: string, deadline: number | null}>>} | null} ranking
+ * @param {{tiers?: Record<string, Array<{name: string, deadline: number | null}>>} | null} ranking
  * @param {number} now
  * @returns {string[]}
  */
 function orderLines(ranking, now = Date.now()) {
-  if (!ranking?.classes || typeof ranking.classes !== "object") return [];
+  if (!ranking?.tiers || typeof ranking.tiers !== "object") return [];
   const groups = new Map();
-  for (const klass of CLASSES) {
-    const accounts = (Array.isArray(ranking.classes[klass]) ? ranking.classes[klass] : []).filter((row) => row?.name);
+  for (const tier of TIERS) {
+    const accounts = (Array.isArray(ranking.tiers[tier]) ? ranking.tiers[tier] : []).filter((row) => row?.name);
     if (accounts.length === 0) continue;
     const key = JSON.stringify(accounts);
-    if (!groups.has(key)) groups.set(key, { classes: [], accounts });
-    groups.get(key).classes.push(klass);
+    if (!groups.has(key)) groups.set(key, { tiers: [], accounts });
+    groups.get(key).tiers.push(tier);
   }
   const lead = (at) => `$(list-ordered) ${at === 0 ? "**Order** " : ""}`;
   if (groups.size === 0) return [`${lead(0)}no account has room`];
-  return [...groups.values()].map(({ classes, accounts }, at) => {
+  return [...groups.values()].map(({ tiers, accounts }, at) => {
     const order = accounts
       .map((row, index) => {
         const name = escapeHtml(row.name);
@@ -78,7 +78,7 @@ function orderLines(ranking, now = Date.now()) {
         return index === 0 ? `**${name}**${by}` : `${name}${by}`;
       })
       .join(" then ");
-    return `${lead(at)}${classes.join(", ")} → ${order}`;
+    return `${lead(at)}rank ${tiers.join(", ")} → ${order}`;
   });
 }
 
@@ -349,9 +349,9 @@ function defaultLoginChange(entries, now) {
 
 /**
  * One line on the router, from `zclaude router status --json`: whether it is
- * on, in which mode, where sonnet- and haiku-class work goes first, and which
+ * on, in which mode, where T3 and T4 (sonnet- and haiku-class) work goes first, and which
  * alternate answered each class lately.
- * @param {{enabled?: boolean, anthropic?: string, alternates?: Array<{name: string, up?: boolean | null}>, serving?: {models?: Array<{klass: string, via: string}>}} | null} router
+ * @param {{enabled?: boolean, anthropic?: string, alternates?: Array<{name: string, up?: boolean | null}>, serving?: {models?: Array<{tier: string, via: string}>}} | null} router
  */
 function routerLine(router) {
   if (!router) return null;

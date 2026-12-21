@@ -27,7 +27,7 @@ const COMMAND_GROUPS: [&str; 11] = [
     "account", "router", "sync", "setup", "self", "use", "pin", "help", "api", "mode", "open",
 ];
 
-const VALUE_FLAGS: [(&str, &str); 18] = [
+const VALUE_FLAGS: [(&str, &str); 19] = [
     ("--callback-port", "callbackPort"),
     ("--account", "profile"),
     ("--provider", "provider"),
@@ -36,7 +36,8 @@ const VALUE_FLAGS: [(&str, &str); 18] = [
     ("--project", "project"),
     ("--limits", "limits"),
     ("--log-level", "logLevel"),
-    ("--class", "class"),
+    ("--stand-in", "stand-in"),
+    ("--tier", "tier"),
     ("--log-file", "logFile"),
     ("--model", "model"),
     ("--subagent-model", "subagentModel"),

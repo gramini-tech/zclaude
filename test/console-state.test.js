@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ApiError } from "../rust/assets/app/api.js";
-import { classesOf, createStore, EVERYTHING } from "../rust/assets/app/state.js";
+import { createStore, EVERYTHING, tiersOf } from "../rust/assets/app/state.js";
 
 const HINT = "One of: auto, claude.";
 const alphabetical = (a, b) => a.localeCompare(b);
@@ -143,15 +143,9 @@ test("a profile renamed or removed just before its read is not an error", async 
   assert.equal(store.current.login, null);
 });
 
-test("the classes keep the page's order and name any other the daemon adds", () => {
-  assert.deepEqual(classesOf(null), ["fable", "opus", "sonnet", "haiku"]);
-  assert.deepEqual(classesOf({ classes: { haiku: [], opus: [], mistral: [] } }), [
-    "fable",
-    "opus",
-    "sonnet",
-    "haiku",
-    "mistral",
-  ]);
+test("the tiers keep the page's order and name any other the daemon adds", () => {
+  assert.deepEqual(tiersOf(null), ["T1", "T2", "T3", "T4", "T5"]);
+  assert.deepEqual(tiersOf({ tiers: { T4: [], T2: [], T9: [] } }), ["T1", "T2", "T3", "T4", "T5", "T9"]);
 });
 
 test("the model list is a fact on the page: where it came from, or why it is missing", async () => {
@@ -175,7 +169,7 @@ test("the model list is a fact on the page: where it came from, or why it is mis
 });
 
 test("the whole state is kept, with the ranking beside it, and the log newest first", async () => {
-  const state = { classes: ["opus"], targets: {}, routes: {}, ranking: { at: 1 }, summary: { requests: 3 } };
+  const state = { tiers: ["T2"], targets: {}, routes: {}, ranking: { at: 1 }, summary: { requests: 3 } };
   const log = { entries: [{ at: 9 }, { at: 8 }] };
   const { api } = fakeApi({ answers: { "/state": state, "/log?n=100": log } });
   const store = createStore(api);

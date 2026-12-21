@@ -245,20 +245,22 @@ fn the_exit_code_of_claude_is_the_launchers() {
 }
 
 #[test]
-fn a_local_model_server_cannot_run_a_session_and_the_error_names_the_classes_it_answers() {
-    let error = not_primary("ml", "sonnet");
+fn a_local_model_server_cannot_run_a_session_and_the_error_names_the_tiers_it_answers() {
+    use crate::accounts::local::not_primary;
+    use crate::model::tiers::Tier;
+    let error = not_primary("ml", "run a session", Some(Tier::T3));
     assert_eq!(error.code, exit::USAGE);
-    assert!(error.hint.unwrap().contains("sonnet- and haiku-class"));
+    assert!(error.hint.unwrap().contains("T3 (sonnet) work and below"));
     assert!(
-        not_primary("ml", "opus")
+        not_primary("ml", "run a session", Some(Tier::T2))
             .hint
             .unwrap()
-            .contains("opus-, sonnet- and haiku-class")
+            .contains("T2 (opus) work and below")
     );
     assert!(
-        not_primary("ml", "haiku")
+        not_primary("ml", "run a session", Some(Tier::T4))
             .hint
             .unwrap()
-            .contains("haiku-class work")
+            .contains("T4 (haiku) work and below")
     );
 }

@@ -355,8 +355,8 @@ fn choice_run(file: &Value, case: &Value, colour: bool) -> Option<Run> {
             colour,
             |id| serde_json::json!({"id": id, "contextWindow": if id == "qwen3-coder" { Value::from(131_072) } else { Value::Null }}),
         ),
-        "equivalent" => run_view(
-            &mut wizard::equivalent("qwen3-coder"),
+        "stand-in" => run_view(
+            &mut wizard::stand_in("qwen3-coder"),
             &keys,
             columns,
             colour,

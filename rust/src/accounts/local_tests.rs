@@ -5,9 +5,10 @@ use serde_json::json;
 
 use crate::accounts::local::Served;
 use crate::accounts::local::{
-    choose_model, describe_model, describe_network, network_of, not_primary, parse_equivalent,
+    choose_model, describe_model, describe_network, network_of, not_primary, parse_stand_in,
     server_url,
 };
+use crate::model::tiers::Tier;
 
 #[test]
 fn an_address_is_located_by_its_ranges() {
@@ -49,13 +50,14 @@ fn a_server_url_is_http_s_without_a_trailing_slash_or_a_path() {
 }
 
 #[test]
-fn a_class_is_one_of_the_four_and_the_model_is_named_or_the_only_one() {
-    assert_eq!(
-        parse_equivalent(Some(" Opus ")).unwrap().as_deref(),
-        Some("opus")
+fn a_stand_in_is_a_tier_and_the_model_is_named_or_the_only_one() {
+    assert_eq!(parse_stand_in(Some(" t2 ")).unwrap(), Some(Tier::T2));
+    assert_eq!(parse_stand_in(None).unwrap(), None);
+    assert!(parse_stand_in(Some("giant")).is_err());
+    assert!(
+        parse_stand_in(Some("opus")).is_err(),
+        "a class word is not a tier"
     );
-    assert_eq!(parse_equivalent(None).unwrap(), None);
-    assert!(parse_equivalent(Some("giant")).is_err());
     let served = [
         Served {
             id: "a".into(),
@@ -79,12 +81,12 @@ fn a_class_is_one_of_the_four_and_the_model_is_named_or_the_only_one() {
 fn the_phrases_read_as_node_wrote_them() {
     let model = json!({ "id": "qwen3.6-35b-a3b", "contextWindow": 131_072, "tools": true });
     assert_eq!(
-        describe_model(&model, "sonnet"),
-        "qwen3.6-35b-a3b as sonnet (131072 tokens, tools)"
+        describe_model(&model, "T3"),
+        "qwen3.6-35b-a3b as T3 (131072 tokens, tools)"
     );
     assert_eq!(describe_network("internet"), "over the internet");
     assert_eq!(describe_network("vpn"), "local (VPN)");
-    let refused = not_primary("ml", "be signed in to; it has no login", Some("haiku"));
+    let refused = not_primary("ml", "be signed in to; it has no login", Some(Tier::T4));
     assert_eq!(refused.code, crate::model::cli::exit::USAGE);
     assert_eq!(
         refused.message,
@@ -92,13 +94,13 @@ fn the_phrases_read_as_node_wrote_them() {
     );
     assert_eq!(
         refused.hint.unwrap(),
-        "It answers haiku-class work for your sessions through the router (`zclaude router on`); the main agent stays on Claude."
+        "It answers T4 (haiku) work and below for your sessions through the router (`zclaude router on`); the main agent stays on Claude."
     );
-    let sonnet = not_primary("ml", "be the account sessions start on", None)
+    let default = not_primary("ml", "be the account sessions start on", None)
         .hint
         .unwrap();
     assert!(
-        sonnet.starts_with("It answers sonnet- and haiku-class work"),
-        "{sonnet}"
+        default.starts_with("It answers T3 (sonnet) work and below"),
+        "{default}"
     );
 }

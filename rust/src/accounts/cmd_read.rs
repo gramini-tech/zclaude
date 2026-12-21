@@ -34,10 +34,10 @@ pub fn show(parsed: &Parsed, env: &Env) -> Outcome {
     Ok(exit::OK)
 }
 
-/// `zclaude account best [--class c]`: which account Auto would start a session on.
+/// `zclaude account best [--tier T2]`: which account Auto would start a session on.
 pub fn best(parsed: &Parsed, env: &Env) -> Outcome {
-    let klass = parsed.value("class").unwrap_or("opus");
-    let payload = client::connect(env)?.get(&format!("best?class={klass}"))?;
+    let tier = parsed.value("tier").unwrap_or("T2");
+    let payload = client::connect(env)?.get(&format!("best?tier={tier}"))?;
     if parsed.flag("json") {
         cli::print_json(&payload);
         return Ok(exit::OK);
@@ -46,7 +46,7 @@ pub fn best(parsed: &Parsed, env: &Env) -> Outcome {
     let reason = client::text(&payload, "reason");
     match target {
         Some(target) => cli::info(&format!("{target}: {reason}.")),
-        None => cli::info(&format!("Nothing can take {klass} work: {reason}.")),
+        None => cli::info(&format!("Nothing can take {tier} work: {reason}.")),
     }
     Ok(exit::OK)
 }

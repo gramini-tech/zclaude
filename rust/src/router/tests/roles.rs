@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::model::roles::{Role, Settings};
+use crate::model::tiers::Tier;
+use crate::providers::ProviderId;
 use crate::router::select::{Account, RoleView, Snapshot};
 use crate::router::server::{self, Router};
 use crate::router::tests::attempts::{Fixed, OK_STREAM, fake};
@@ -49,21 +51,22 @@ fn snapshot() -> Snapshot {
             .iter()
             .map(|n| Account {
                 name: (*n).into(),
-                eligible: vec!["opus".into(), "sonnet".into(), "haiku".into()],
+                provider: ProviderId::Anthropic,
+                eligible: vec![Tier::T2, Tier::T3, Tier::T4],
             })
             .collect(),
-        ranked: ["opus", "sonnet", "haiku"]
+        ranked: [Tier::T2, Tier::T3, Tier::T4]
             .iter()
             .map(|c| {
                 (
-                    (*c).to_owned(),
+                    *c,
                     vec!["spare".to_owned(), "main".to_owned(), "scout".to_owned()],
                 )
             })
             .collect(),
-        deadlines: ["opus", "sonnet", "haiku"]
+        deadlines: [Tier::T2, Tier::T3, Tier::T4]
             .iter()
-            .map(|c| ((*c).to_owned(), deadlines.clone()))
+            .map(|c| (*c, deadlines.clone()))
             .collect(),
         roles: RoleView {
             of: HashMap::from([
@@ -72,6 +75,7 @@ fn snapshot() -> Snapshot {
                 ("spare".to_owned(), vec![Role::Coding]),
             ]),
             settings: Settings::default(),
+            ..RoleView::default()
         },
         ..Snapshot::default()
     }

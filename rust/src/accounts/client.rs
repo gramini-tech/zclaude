@@ -43,7 +43,10 @@ pub fn profile(client: &Client, name: &str, what: Option<&str>) -> Result<Value,
         return Err(crate::accounts::local::not_primary(
             name,
             what,
-            value.get("equivalent").and_then(Value::as_str),
+            value
+                .get("standIn")
+                .and_then(Value::as_str)
+                .and_then(crate::model::tiers::Tier::parse),
         ));
     }
     Ok(value)

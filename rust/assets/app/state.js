@@ -52,8 +52,8 @@ export const EVERYTHING = [
 ];
 
 const LOG_ROWS = 100;
-const CLASSES = ["fable", "opus", "sonnet", "haiku"];
-const CLASS_SET = new Set(CLASSES);
+const TIERS = ["T1", "T2", "T3", "T4", "T5"];
+const TIER_SET = new Set(TIERS);
 
 /**
  * The store over an `api`. `reload(keys)` re-reads those keys and tells the
@@ -74,7 +74,7 @@ export function createStore(api) {
     sessions: null,
     router: null,
     mode: null,
-    /** The whole `api/state`: classes, targets, routes and the summary. */
+    /** The whole `api/state`: tiers, targets, routes and the summary. */
     table: null,
     /** The newest requests, newest first. */
     log: null,
@@ -293,8 +293,8 @@ export function createStore(api) {
   return store;
 }
 
-/** The classes in the order the page shows them, then any other the daemon names. */
-export function classesOf(ranking) {
-  const named = Object.keys(ranking?.classes ?? {});
-  return [...CLASSES, ...named.filter((klass) => !CLASS_SET.has(klass))];
+/** The tiers in the order the page shows them, then any other the daemon names. */
+export function tiersOf(ranking) {
+  const named = Object.keys(ranking?.tiers ?? {});
+  return [...TIERS, ...named.filter((tier) => !TIER_SET.has(tier))];
 }

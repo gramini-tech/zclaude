@@ -98,14 +98,14 @@ const ACCOUNT: &str = r"Manage accounts
                                   all|config|history|none, --no-login to sign in later,
                                   --sso, --console, --email <address> for Claude's sign-in,
                                   --api-key, --no-browser, --paste for a Z.ai key.
-                                  --provider local --url <base> [--model id] [--class c]: a model
-                                  server of your own (vLLM, a DGX Spark) that answers class c
-                                  (haiku, sonnet, opus or fable) and below through the router;
+                                  --provider local --url <base> [--model id] [--stand-in T]: a model
+                                  server of your own (vLLM, a DGX Spark) that answers tier T
+                                  (T4 haiku, T3 sonnet, T2 opus, T1 fable) and below through the router;
                                   never a session's account, and no usage limits
   zclaude account list [--usage]  your default login, then every profile, with the account each
                                   holds; --usage adds what each has left
-  zclaude account best [--class c] which account `auto` would start a session on now, and why
-                                  (c is haiku, sonnet, opus or fable; default opus)
+  zclaude account best [--tier T] which account `auto` would start a session on now, and why
+                                  (T is T1 to T5, T1 fable to T4 haiku; default T2)
   zclaude account share <name> <all|config|history|none>
                                   what the profile borrows from your main Claude Code setup
   zclaude account show <name>     everything about one profile: directory, login, shares
@@ -151,7 +151,7 @@ const USAGE: &str = r"See usage and what is running
                                   one-minute cache
   zclaude sessions [--json]       every Claude Code running here, which account it is on, and
                                   whether it is working or idle
-  zclaude router log --summary    where routed requests went, by class, account and model
+  zclaude router log --summary    where routed requests went, by tier, account and model
 
   Numbers are filed by account, never by profile name: if your default login is signed in to
   another account outside zclaude, the new account starts from its own numbers.
@@ -162,7 +162,7 @@ const ROUTER: &str = r#"Route requests across accounts and models
   zclaude router on               one router for every session on this machine, kept running by
                                   the system. Sticky: each session stays on its own account until
                                   it is full or another account's room would lapse unused much
-                                  sooner, and sonnet- and haiku-class work (subagents, helpers)
+                                  sooner, and T3 and T4 (sonnet- and haiku-class) work (subagents, helpers)
                                   goes to your alternates first. Asks you to accept the risk
                                   first (--yes)
   zclaude router on --balanced    the main agent goes to the account whose room runs out first,
@@ -174,10 +174,10 @@ const ROUTER: &str = r#"Route requests across accounts and models
                                   to the default login
   zclaude router status [--json]  the mode, the alternates and whether each answers
   zclaude router open [--print]   the same link as `zclaude open`
-  zclaude router log [-n 50]      every routed request: class, who answered, model, tokens;
+  zclaude router log [-n 50]      every routed request: tier, who answered, model, tokens;
                                   --summary adds them up
   zclaude router models [--force] what each provider publishes now
-  zclaude router route <class> [target...]   change where a class goes (the table is
+  zclaude router route <tier> [target...]   change where a tier goes (T1 to T5; the table is
                                   ~/.zclaude/router.json; `router config` prints it)
   zclaude router config [--init]  the route table and its file; --init writes the defaults there
   zclaude open [--print|--lan]    the management console served by the router: accounts, usage,

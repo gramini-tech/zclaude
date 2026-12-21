@@ -1,6 +1,6 @@
 //! `zclaude account show <name>`: one profile in detail. Where an Anthropic
 //! profile's login lives and whose it is, what Claude Code itself says about it,
-//! and for a local server where it is and what answers each class.
+//! and for a local server where it is and what tiers it answers.
 
 use crate::model::cli::{self, Stream, Style};
 use crate::model::credentials::Security;
@@ -35,7 +35,7 @@ pub fn payload(
             "network": fields.get("network"),
             "local": fields.get("local"),
             "model": fields.get("model"),
-            "equivalent": fields.get("equivalent"),
+            "standIn": fields.get("standIn"),
             "createdAt": profile.created_at,
             "roles": crate::model::roles::to_value(&profile.roles),
             "locked": crate::accounts::list::lock_view(
@@ -107,9 +107,9 @@ fn text(payload: &serde_json::Value, key: &str) -> String {
         .to_owned()
 }
 
-/// A local model server: where it is and what answers each class.
+/// A local model server: where it is and what tiers it answers.
 fn local_lines(payload: &serde_json::Value) -> Vec<String> {
-    let equivalent = text(payload, "equivalent");
+    let stand_in = text(payload, "standIn");
     let mut lines = vec![
         format!("{}{}", label("profile"), text(payload, "name")),
         format!(
@@ -128,13 +128,13 @@ fn local_lines(payload: &serde_json::Value) -> Vec<String> {
             label("model"),
             describe_model(
                 payload.get("model").unwrap_or(&serde_json::Value::Null),
-                &equivalent
+                &stand_in
             )
         ),
         format!(
-            "{}{}-class requests and every class below, where the route table sends them",
+            "{}{} requests and every weaker tier, where the route table sends them",
             label("answers"),
-            equivalent
+            stand_in
         ),
         roles_line(payload, "local"),
     ];

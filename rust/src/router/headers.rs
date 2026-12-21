@@ -5,6 +5,7 @@
 
 use http::{HeaderMap, HeaderName, HeaderValue};
 
+use crate::model::tiers::Tier;
 use crate::providers::ALWAYS_DROPPED;
 
 /// What the response says about who answered.
@@ -12,7 +13,7 @@ use crate::providers::ALWAYS_DROPPED;
 pub struct Answered<'a> {
     /// `x-zclaude-target`: `<target>` or `<target>/<via>`.
     pub target: String,
-    pub klass: &'a str,
+    pub tier: Tier,
     pub model: &'a str,
     pub attempt: usize,
 }
@@ -35,7 +36,7 @@ pub fn downstream(upstream: &HeaderMap, answered: &Answered<'_>) -> HeaderMap {
         }
     };
     set("x-zclaude-target", &answered.target);
-    set("x-zclaude-class", answered.klass);
+    set("x-zclaude-tier", answered.tier.as_str());
     set("x-zclaude-model", answered.model);
     set("x-zclaude-attempt", &answered.attempt.to_string());
     out
@@ -68,7 +69,7 @@ mod tests {
         ]);
         let answered = Answered {
             target: "session/own login".into(),
-            klass: "opus",
+            tier: Tier::T2,
             model: "claude-opus-5",
             attempt: 1,
         };

@@ -161,8 +161,8 @@ pub struct Attempts<'a> {
 pub trait Selector: Send {
     /// Targets the request may go to now, in order (penalised and tried ones removed).
     fn choose(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved>;
-    /// Sit a target (or one class on it) out.
-    fn penalise(&mut self, key: &str, for_ms: Option<u64>, why: &str, klass: Option<&str>);
+    /// Sit a target (or the tiers of one scoped window on it) out; no tiers, the whole target.
+    fn penalise(&mut self, key: &str, for_ms: Option<u64>, why: &str, tiers: &[Tier]);
 }
 
 /// What to do after one attempt: the driver's verdict, and who a penalty falls on when that is
@@ -221,11 +221,11 @@ impl Attempts<'_> {
             };
             let key = step.subject.as_deref().unwrap_or_else(|| current.key());
             if let Some(penalty) = &penalty {
-                let klass = match &penalty.scope {
-                    PenaltyScope::Tiers(tiers) => tiers.first().and_then(|t| t.claude_family()),
-                    PenaltyScope::Account => None,
+                let tiers: &[Tier] = match &penalty.scope {
+                    PenaltyScope::Tiers(tiers) => tiers,
+                    PenaltyScope::Account => &[],
                 };
-                selector.penalise(key, penalty.for_ms, &penalty.why, klass);
+                selector.penalise(key, penalty.for_ms, &penalty.why, tiers);
             }
             tracing::info!(target = %current.key(), %why, "target refused; moving on");
             refusals.push(format!("{}: {why}", current.key()));
@@ -317,7 +317,7 @@ impl Attempts<'_> {
         }
         let sent = call.send().await;
         let now = crate::model::time::now_js();
-        let tier = Tier::of_claude_family(self.request.klass);
+        let tier = Some(self.request.tier);
         let upstream = match sent {
             Ok(upstream) => upstream,
             Err(error) => {

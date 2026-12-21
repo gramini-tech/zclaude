@@ -19,14 +19,14 @@
 //! "ml": { "name": "ml", "provider": "local",
 //!         "server": { "url": "http://ml.lan:8003", "network": "vpn",
 //!                     "model": { "id": "qwen-local", "contextWindow": 131072, "tools": true },
-//!                     "standIn": "haiku" } }
+//!                     "standIn": "T4" } }
 //! ```
 //!
 //! Which facts a provider holds comes from its driver: one Claude Code runs on directly (its
 //! `launch_env`) holds a [`Login`] with its config directory, a `NoAuth` one holds a [`Server`],
 //! a key provider holds neither and carries `endpoint`, `limits` and `headers` alone. `server.standIn` is the
-//! Claude class word the model stands in for (`haiku`, `sonnet`, `opus`, `fable`); in memory
-//! it is still `equivalent`, and the tier table replaces the value later.
+//! tier the model stands in for (`T1` to `T5`; `T4` is haiku work); a model serves that tier and every
+//! weaker one, and never more than one above its own table tier (`Tiers::serving`).
 //!
 //! A version 1 file (no `version`, a local server spelled `vllm`) is converted by [`v1`] on
 //! its first read and written back at once.
@@ -43,13 +43,11 @@ use crate::model::js;
 use crate::model::paths::canonical_config_dir;
 use crate::model::roles::{self, Role};
 use crate::model::store::{self, Read};
+use crate::model::tiers::Tier;
 use crate::providers::{AuthKind, ProviderId};
 
 pub const REGISTRY_VERSION: u64 = 2;
 
-/// The Claude class a local model stands in for, smallest first.
-pub const CLASS_ORDER: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
-const DEFAULT_EQUIVALENT: &str = "sonnet";
 /// Where a server of the owner's own runs, as a record names it.
 pub const NETWORKS: [&str; 4] = ["machine", "lan", "vpn", "internet"];
 
@@ -161,17 +159,34 @@ pub struct Server {
     #[serde(default = "default_network")]
     pub network: String,
     pub model: LocalModel,
-    /// The Claude class the model stands in for; on disk `standIn`.
-    #[serde(rename = "standIn", default = "default_equivalent")]
-    pub equivalent: String,
+    /// The tier the model stands in for; on disk `standIn`.
+    #[serde(
+        rename = "standIn",
+        default = "default_stand_in",
+        deserialize_with = "stand_in_from"
+    )]
+    pub stand_in: Tier,
+}
+
+fn stand_in_from<'de, D>(deserializer: D) -> Result<Tier, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let text = String::deserialize(deserializer)?;
+    Tier::parse(&text).ok_or_else(|| {
+        serde::de::Error::custom(format!(
+            "a stand-in is one of T1, T2, T3, T4, T5, not \"{text}\""
+        ))
+    })
 }
 
 fn default_network() -> String {
     "internet".to_owned()
 }
 
-fn default_equivalent() -> String {
-    DEFAULT_EQUIVALENT.to_owned()
+/// A server that declares no stand-in serves sonnet work and below.
+const fn default_stand_in() -> Tier {
+    Tier::T3
 }
 
 /// A profile taken out of contention by hand (`zclaude account lock`): the router never
@@ -361,7 +376,7 @@ impl Profile {
                         "contextWindow": server.model.context_window,
                         "tools": server.model.tools,
                     },
-                    "standIn": server.equivalent,
+                    "standIn": server.stand_in.as_str(),
                 }),
             );
         }
@@ -424,13 +439,6 @@ impl Profile {
                         NETWORKS.join(", ")
                     ));
                 }
-                if !CLASS_ORDER.contains(&server.equivalent.as_str()) {
-                    return Err(format!(
-                        "\"{}\" stands in for a class that is not one of {}.",
-                        self.name,
-                        CLASS_ORDER.join(", ")
-                    ));
-                }
             }
             (None, None) if !launches => {}
             (Some(_), Some(_)) => {
@@ -464,10 +472,10 @@ impl Profile {
         Ok(())
     }
 
-    /// Whether it may run a main session: a master, or unassigned (as before roles).
+    /// Whether it may run a main session: a master or extreme profile, or unassigned (as before roles).
     #[must_use]
     pub fn may_run_session(&self) -> bool {
-        self.roles.is_empty() || self.roles.contains(&Role::Master)
+        self.roles.is_empty() || self.roles.iter().any(|r| r.runs_sessions())
     }
 
     /// The canonical config directory of a login.
@@ -600,7 +608,7 @@ impl Registry {
     /// (anthropic when absent), and the provider's facts. A login: `dir` (the existing
     /// profile's, else `default_dir`, else an error), `share` (`{config, history}`; a flag
     /// left out is on), `account` (a binding; absent or null keeps the existing one's). A
-    /// server: `url`, `network`, `model` (`{id, contextWindow, tools}`), `equivalent`. Any:
+    /// server: `url`, `network`, `model` (`{id, contextWindow, tools}`), `standIn`. Any:
     /// `label`, `endpoint`, `limits` (an object), `headers` (an object, under the deny-list),
     /// `roles`, `lock`. `now` is the clock's ISO time for a new profile's `createdAt`;
     /// `cwd` resolves a relative `dir`. Which account, roles and a lock outlive a re-register
@@ -833,7 +841,9 @@ fn put_server(entry: &Value, name: &str) -> Result<Server, PutError> {
             context_window,
             tools: model.and_then(|m| m.get("tools")) == Some(&Value::Bool(true)),
         },
-        equivalent: pick("equivalent", &CLASS_ORDER, DEFAULT_EQUIVALENT),
+        stand_in: text(entry, "standIn")
+            .and_then(|v| Tier::parse(&v))
+            .unwrap_or_else(default_stand_in),
     })
 }
 

@@ -7,10 +7,10 @@ use serde_json::Value;
 
 use super::*;
 
-/// The `opus` deadline of `work` in a ranking event (`None`: nothing running).
+/// The T2 (opus) deadline of `work` in a ranking event (`None`: nothing running).
 fn deadline(event: &Value) -> Option<u64> {
     event
-        .pointer("/classes/opus")
+        .pointer("/tiers/T2")
         .and_then(Value::as_array)
         .and_then(|rows| rows.iter().find(|r| r["name"] == "work"))
         .and_then(|row| row["deadline"].as_u64())

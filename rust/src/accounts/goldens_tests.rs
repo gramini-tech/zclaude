@@ -112,6 +112,14 @@ fn replay(step: &Value, root: &Path, env: &Env, now: Now) -> Result<(), String> 
                 .clone();
             if entry.get("provider").and_then(Value::as_str) == Some("vllm") {
                 entry["provider"] = Value::from("local");
+                // Node's class word is a tier in version 2 (haiku: T4), as the converter reads it.
+                if let Some(tier) = entry
+                    .get("equivalent")
+                    .and_then(Value::as_str)
+                    .and_then(crate::model::tiers::Tier::of_claude_family)
+                {
+                    entry["standIn"] = Value::from(tier.as_str());
+                }
             }
             registry
                 .put(&entry, &now.iso(), cwd, None)

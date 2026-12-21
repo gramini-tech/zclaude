@@ -288,11 +288,14 @@ mod tests {
             five_hour: Some(ObservedWindow {
                 pct: five,
                 resets_at: Some(window.into()),
+                status: None,
             }),
             weekly: Some(ObservedWindow {
                 pct: weekly,
                 resets_at: Some("week".into()),
+                status: None,
             }),
+            overage: false,
             fetched_at_ms: 0.0,
         }
     }

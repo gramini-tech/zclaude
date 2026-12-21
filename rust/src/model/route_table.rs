@@ -1,4 +1,4 @@
-//! `router.json`: which account or provider answers each class of model, read
+//! `router.json`: which account or provider answers each tier of work, read
 //! and written as Node's router/config.js does. Reading never fails: anything
 //! wrong is a warning and a default. Writing gives Node's exact bytes, because
 //! sync, the CLI, the local page and the router all write this one file.
@@ -9,28 +9,33 @@ use serde_json::{Map, Value, json};
 
 use crate::model::js;
 use crate::model::store::{self, Read};
+use crate::model::tiers::Tier;
 
-pub const CONFIG_VERSION: u64 = 2;
+mod v2;
+
+pub const CONFIG_VERSION: u64 = 3;
+/// The version whose routes were keyed by Claude family word, converted on read by [`v2`].
+const CLASS_KEYED_VERSION: u64 = 2;
 /// Claude Code aborts a silent stream after 300 s; a hold past this is a request already given up on.
 pub const MAX_HOLD_MS: f64 = 240_000.0;
-pub const ROUTE_CLASSES: [&str; 5] = ["fable", "opus", "sonnet", "haiku", "unknown"];
 
 /// Node's default `_readme`, which every write puts back (the loaded config never carries the file's own).
 const README: &[&str] = &[
-    "zclaude router \u{2014} which account or provider answers each class of model.",
+    "zclaude router \u{2014} which account or provider answers each tier of work.",
     "",
-    "The default: the main agent (opus, fable) goes to Anthropic with your session's own login, passed",
-    "through untouched. Sonnet- and haiku-class work, which is what subagents and helpers ask for, goes to",
-    "the alternates first: your own model servers (vLLM; `zclaude account add <name> --provider local`), then each",
-    "Z.ai profile's GLM model (latest for sonnet, latest:fast for haiku); and back to your own login when",
-    "none of them can take the request (too large, needs tools they lack, or unreachable).",
+    "Tiers: T1 is fable, T2 opus, T3 sonnet, T4 haiku; T5 is below haiku. The default: the main agent (T1, T2)",
+    "goes to Anthropic with your session's own login, passed through untouched. T3 and T4 work, which is what",
+    "subagents and helpers ask for, goes to the alternates first: your own model servers (`zclaude account add",
+    "<name> --provider local`), then each Z.ai profile's GLM model (latest for T3, latest:fast for T4 and",
+    "below); and back to your own login when none of them can take the request (too large, needs tools they",
+    "lack, or unreachable).",
     "",
     "targets: somewhere a request can go, named once and referenced by the routes below. Kinds: session",
     "(your session's own login), anthropic (a profile's login, read by zclaude; `profile: auto` is the",
     "account whose room runs out first), zai (a Z.ai profile, with a model selector) and alternates (every local",
-    "model server that maps the class, then every Z.ai profile).",
+    "model server that serves the tier, then every Z.ai profile).",
     "",
-    "routes: one ordered list of targets per class; the first that can take a request wins.",
+    "routes: one ordered list of targets per tier; the first that can take a request wins.",
     "",
     "anthropic: sticky (default) or balanced. Sticky keeps each session on its own account. Balanced spreads",
     "the session targets across all your Anthropic accounts by the room each has left, which means zclaude",
@@ -44,7 +49,7 @@ const README: &[&str] = &[
 pub enum Target {
     /// The session's own login, passed through.
     Session,
-    /// Every local server that maps the class, then every Z.ai profile.
+    /// Every local server that serves the tier, then every Z.ai profile.
     Alternates,
     Zai {
         zai_profile: Option<String>,
@@ -143,8 +148,8 @@ pub struct RouteTable {
     pub port: f64,
     /// Defaults first in their order, then the file's own, as an object spread orders them.
     pub targets: Vec<(String, Target)>,
-    /// One ordered list of target names per class, in `ROUTE_CLASSES` order.
-    pub routes: Vec<(String, Vec<String>)>,
+    /// One ordered list of target names per tier, T1 first.
+    pub routes: Vec<(Tier, Vec<String>)>,
     pub affinity_enabled: bool,
     pub affinity_ttl_ms: f64,
     pub hold_enabled: bool,
@@ -166,11 +171,11 @@ impl Default for RouteTable {
             port: 34_317.0,
             targets: default_targets(),
             routes: vec![
-                ("fable".into(), route(&["session"])),
-                ("opus".into(), route(&["session"])),
-                ("sonnet".into(), route(&["alternates", "session"])),
-                ("haiku".into(), route(&["alternates", "session"])),
-                ("unknown".into(), route(&["session"])),
+                (Tier::T1, route(&["session"])),
+                (Tier::T2, route(&["session"])),
+                (Tier::T3, route(&["alternates", "session"])),
+                (Tier::T4, route(&["alternates", "session"])),
+                (Tier::T5, route(&["alternates", "session"])),
             ],
             affinity_enabled: true,
             affinity_ttl_ms: 300_000.0,
@@ -236,7 +241,7 @@ impl RouteTable {
             ok,
             warnings: warning.into_iter().collect(),
         };
-        let raw = match store::read_json(path) {
+        let mut raw = match store::read_json(path) {
             Read::Missing => return defaults(false, true, None),
             Read::Unreadable(why) => {
                 return defaults(
@@ -258,10 +263,11 @@ impl RouteTable {
                 );
             }
         };
-        // `raw.version !== 2`: a JSON 2.0 is the number 2 in JavaScript too.
-        #[allow(clippy::float_cmp, clippy::cast_precision_loss)]
-        let current = raw.get("version").and_then(Value::as_f64) == Some(CONFIG_VERSION as f64);
-        if !current {
+        let converted = version_is(&raw, CLASS_KEYED_VERSION);
+        if converted {
+            v2::convert(&mut raw);
+        }
+        if !(version_is(&raw, CONFIG_VERSION) || converted) {
             let found = match raw.get("version") {
                 None | Some(Value::Null) => "none".to_owned(),
                 Some(Value::String(s)) => s.clone(),
@@ -310,6 +316,9 @@ impl RouteTable {
             _ => AnthropicMode::Sticky,
         };
         read_numbers(&raw, &mut table, &mut warnings);
+        if converted && let Err(error) = store::write_json_atomic(path, &table.to_value(), 0o600) {
+            tracing::warn!(%error, "the converted route table was not written back");
+        }
         let ok = warnings.is_empty();
         Loaded {
             table,
@@ -325,10 +334,10 @@ impl RouteTable {
     }
 
     #[must_use]
-    pub fn route(&self, class: &str) -> &[String] {
+    pub fn route(&self, tier: Tier) -> &[String] {
         self.routes
             .iter()
-            .find(|(c, _)| c == class)
+            .find(|(t, _)| *t == tier)
             .map_or(&[], |(_, to)| to.as_slice())
     }
 
@@ -343,7 +352,7 @@ impl RouteTable {
         let routes: Map<String, Value> = self
             .routes
             .iter()
-            .map(|(c, to)| (c.clone(), json!({ "to": to })))
+            .map(|(t, to)| (t.as_str().to_owned(), json!({ "to": to })))
             .collect();
         let n = js::number_value;
         json!({
@@ -393,6 +402,12 @@ impl RouteTable {
         store::write_json_atomic(&home.route_table(), &self.to_value(), 0o600)?;
         crate::model::launch::invalidate_launch_table(home)
     }
+}
+
+/// `raw.version === n`: a JSON 3.0 is the number 3 in JavaScript too.
+#[allow(clippy::float_cmp, clippy::cast_precision_loss)]
+fn version_is(raw: &Map<String, Value>, version: u64) -> bool {
+    raw.get("version").and_then(Value::as_f64) == Some(version as f64)
 }
 
 /// Node's `readNumbers`: every clamped numeric setting, with a warning per clamp.
@@ -464,11 +479,11 @@ fn read_numbers(raw: &Map<String, Value>, table: &mut RouteTable, warnings: &mut
     );
 }
 
-/// Node's `readRoutes` (config.js:153-176).
+/// Node's `readRoutes` (config.js:153-176), keyed by tier.
 fn read_routes(raw: Option<&Value>, table: &mut RouteTable, warnings: &mut Vec<String>) {
-    for class in ROUTE_CLASSES {
+    for tier in Tier::ALL {
         let Some(listed) = raw
-            .and_then(|r| r.get(class))
+            .and_then(|r| r.get(tier.as_str()))
             .and_then(|r| r.get("to"))
             .and_then(Value::as_array)
         else {
@@ -480,15 +495,15 @@ fn read_routes(raw: Option<&Value>, table: &mut RouteTable, warnings: &mut Vec<S
                 kept.push(name.to_owned());
             } else {
                 warnings.push(format!(
-                    "route \"{class}\" names target \"{name}\", which does not exist."
+                    "route \"{tier}\" names target \"{name}\", which does not exist."
                 ));
             }
         }
         if kept.is_empty() {
             warnings.push(format!(
-                "route \"{class}\" has no usable target left, so the default is used."
+                "route \"{tier}\" has no usable target left, so the default is used."
             ));
-        } else if let Some(slot) = table.routes.iter_mut().find(|(c, _)| c == class) {
+        } else if let Some(slot) = table.routes.iter_mut().find(|(t, _)| *t == tier) {
             slot.1 = kept;
         }
     }
@@ -497,9 +512,9 @@ fn read_routes(raw: Option<&Value>, table: &mut RouteTable, warnings: &mut Vec<S
         .into_iter()
         .flat_map(Map::keys)
     {
-        if !key.starts_with('_') && !ROUTE_CLASSES.contains(&key.as_str()) {
+        if !key.starts_with('_') && Tier::parse(key).is_none_or(|t| t.as_str() != key) {
             warnings.push(format!(
-                "\"{key}\" is not a class of model zclaude routes, so it was ignored."
+                "\"{key}\" is not a tier zclaude routes (T1 to T5), so it was ignored."
             ));
         }
     }
@@ -542,8 +557,10 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    /// Each case: the input file, Node's written file after loadRouterConfig +
-    /// writeRouterConfig, and Node's verdict (rust/goldens/node-writers.mjs).
+    /// Each case: the input file, the written file after load + write, and the verdict. The
+    /// outputs were Node's (rust/goldens/node-writers.mjs) until the routes were keyed by tier
+    /// (version 3); they are re-recorded with `ZC_RECORD=1` and read over against Node's: the
+    /// route keys, the version and the `_readme` wording are what changed.
     fn case(name: &str) -> (Option<&'static str>, &'static str, Value) {
         macro_rules! golden {
             ($n:literal) => {
@@ -568,6 +585,13 @@ mod tests {
                 Some(include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/goldens/model/router/custom.in.json"
+                ))),
+                golden!("custom"),
+            ),
+            "v2-custom" => (
+                Some(include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/goldens/model/router/v2-custom.in.json"
                 ))),
                 golden!("custom"),
             ),
@@ -599,7 +623,7 @@ mod tests {
 
     #[test]
     fn reads_and_rewrites_every_case_as_node_does() {
-        for name in ["custom", "old", "broken", "array", "missing"] {
+        for name in ["custom", "v2-custom", "old", "broken", "array", "missing"] {
             let dir = tempfile::tempdir().unwrap();
             let home = crate::model::paths::Home::at(dir.path());
             let (input, node_out, node) = case(name);
@@ -632,11 +656,83 @@ mod tests {
                 }
             }
             loaded.table.write(&home).unwrap();
-            assert_eq!(
-                std::fs::read_to_string(home.route_table()).unwrap(),
-                node_out,
-                "{name}: bytes"
-            );
+            let written = std::fs::read_to_string(home.route_table()).unwrap();
+            if std::env::var_os("ZC_RECORD").is_some() && name != "v2-custom" {
+                std::fs::write(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/goldens/model/router/").to_owned()
+                        + name
+                        + ".out.json",
+                    &written,
+                )
+                .unwrap();
+            }
+            assert_eq!(written, node_out, "{name}: bytes");
         }
+    }
+
+    /// Today's `router.json` on mbp and mini: version 2, routes keyed by class word.
+    const TODAYS_FILE: &str = r#"{
+      "version": 2, "enabled": true, "anthropic": "sticky", "port": 34317,
+      "targets": { "glm": { "kind": "zai", "zaiProfile": null, "model": "latest" } },
+      "routes": {
+        "fable":   { "to": ["session"] },
+        "opus":    { "to": ["session"] },
+        "sonnet":  { "to": ["glm", "alternates", "session"] },
+        "haiku":   { "to": ["alternates", "session"] },
+        "unknown": { "to": ["alternates"] }
+      }
+    }"#;
+
+    #[test]
+    fn a_class_keyed_file_converts_on_read_is_written_back_and_reads_the_same_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::model::paths::Home::at(dir.path());
+        std::fs::write(home.route_table(), TODAYS_FILE).unwrap();
+        let loaded = RouteTable::load(&home.route_table());
+        assert!(loaded.ok, "{:?}", loaded.warnings);
+        let route = |t| loaded.table.route(t).to_vec();
+        assert_eq!(route(Tier::T1), ["session"]);
+        assert_eq!(
+            route(Tier::T2),
+            ["session"],
+            "opus wins over `unknown`, which also meant T2"
+        );
+        assert_eq!(route(Tier::T3), ["glm", "alternates", "session"]);
+        assert_eq!(route(Tier::T4), ["alternates", "session"]);
+        assert_eq!(
+            route(Tier::T5),
+            ["alternates", "session"],
+            "no class word meant T5: the default"
+        );
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(home.route_table()).unwrap()).unwrap();
+        assert_eq!(written["version"], CONFIG_VERSION);
+        let keys: Vec<&String> = written["routes"].as_object().unwrap().keys().collect();
+        assert_eq!(
+            keys,
+            ["T1", "T2", "T3", "T4", "T5"],
+            "no class word is left in the file"
+        );
+        let again = RouteTable::load(&home.route_table());
+        assert_eq!(
+            again.table.routes, loaded.table.routes,
+            "the written file reads as the converted one"
+        );
+        assert!(again.ok);
+    }
+
+    #[test]
+    fn an_unknown_route_alone_becomes_the_t2_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::model::paths::Home::at(dir.path());
+        std::fs::write(
+            home.route_table(),
+            r#"{ "version": 2, "routes": { "unknown": { "to": ["alternates", "session"] }, "weird": { "to": ["session"] } } }"#,
+        )
+        .unwrap();
+        let loaded = RouteTable::load(&home.route_table());
+        assert_eq!(loaded.table.route(Tier::T2), ["alternates", "session"]);
+        assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+        assert!(loaded.warnings[0].contains("\"weird\""));
     }
 }

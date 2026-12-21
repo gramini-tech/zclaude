@@ -45,7 +45,7 @@ export function profileFacts(profile, row) {
     ["Bound to", binding.boundTo],
     ["Signed in as", binding.signedInAs],
     ["Model", profile.model ? shown(profile.model) : ""],
-    ["Stands in for", profile.equivalent],
+    ["Stands in for", profile.standIn],
     ["Network", profile.network],
     ["Detached shares", shown(profile.detachedShares)],
     ["Claude Code's own view", shown(profile.authStatus)],

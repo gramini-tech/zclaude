@@ -304,7 +304,7 @@
       }
     },
     {
-      "name": "equivalent",
+      "name": "stand-in",
       "columns": 80,
       "keys": [
         "\u001b[B",
@@ -312,18 +312,18 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mWhich Claude class can qwen3-coder stand in for? It answers that class and eve\u001b[22m\n\u001b[1mry class below it.\u001b[22m\n  haiku\n\u001b[36m❯ sonnet\u001b[39m\n  opus\n  fable\n\n\u001b[36msubagents and helpers too (what most hosted models suit)\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhich tier can qwen3-coder stand in for? It answers that tier and every weaker\u001b[22m\n\u001b[1m tier.\u001b[22m\n  T4 (haiku)\n\u001b[36m❯ T3 (sonnet)\u001b[39m\n  T2 (opus)\n  T1 (fable)\n\n\u001b[36msubagents and helpers too (what most hosted models suit)\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhich Claude class can qwen3-coder stand in for? It answers that class and eve\u001b[22m\n\u001b[1mry class below it.\u001b[22m\n  haiku\n  sonnet\n\u001b[36m❯ opus\u001b[39m\n  fable\n\n\u001b[36mopus-class work, only where you route opus to the alternates; the main agent sta\u001b[39m\n\u001b[36mys on Claude\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mWhich tier can qwen3-coder stand in for? It answers that tier and every weaker\u001b[22m\n\u001b[1m tier.\u001b[22m\n  T4 (haiku)\n  T3 (sonnet)\n\u001b[36m❯ T2 (opus)\u001b[39m\n  T1 (fable)\n\n\u001b[36mopus-class work, only where you route T2 to the alternates; the main agent stays\u001b[39m\n\u001b[36m on Claude\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhich Claude class can qwen3-coder stand in for? It answers that class and eve\u001b[22m\n\u001b[1mry class below it.\u001b[22m \u001b[36mopus\u001b[39m\u001b[24G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mWhich tier can qwen3-coder stand in for? It answers that tier and every weaker\u001b[22m\n\u001b[1m tier.\u001b[22m \u001b[36mT2 (opus)\u001b[39m\u001b[17G\n\u001b[G\u001b[?25h"
         }
       ],
-      "answer": "opus"
+      "answer": "T2"
     },
     {
       "name": "confirm",

@@ -73,8 +73,8 @@ pub struct Live {
     /// `sticky` or `balanced` (`router.mode`).
     pub mode: String,
     pub accounts: Vec<Account>,
-    /// Who ranks first for opus-class work (`ranking.classes.opus[0].name`).
-    pub opus_first: Option<String>,
+    /// Who ranks first for T2 (opus) work (`ranking.tiers.T2[0].name`).
+    pub t2_first: Option<String>,
     /// The kill switch is set.
     pub off: bool,
 }
@@ -86,7 +86,7 @@ impl Live {
         routing: false,
         mode: String::new(),
         accounts: Vec::new(),
-        opus_first: None,
+        t2_first: None,
         off: false,
     };
 
@@ -145,8 +145,8 @@ impl Live {
                     },
                 })
                 .collect(),
-            opus_first: state
-                .pointer("/ranking/classes/opus/0/name")
+            t2_first: state
+                .pointer("/ranking/tiers/T2/0/name")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             off,
@@ -165,7 +165,7 @@ impl Live {
         if !self.routing {
             return None;
         }
-        self.opus_first.as_deref().filter(|first| *first != profile)
+        self.t2_first.as_deref().filter(|first| *first != profile)
     }
 }
 
@@ -328,7 +328,7 @@ mod tests {
         let state = |enabled: bool, off: bool, active: &str| {
             let mut value = recorded();
             value["router"]["enabled"] = enabled.into();
-            value["ranking"]["classes"]["opus"] = serde_json::json!([{ "name": active }]);
+            value["ranking"]["tiers"]["T2"] = serde_json::json!([{ "name": active }]);
             Live::read(&value, off)
         };
         let events = [
@@ -476,6 +476,7 @@ mod tests {
         let window = |pct: f64, hours: u64| ObservedWindow {
             pct,
             resets_at: Some(crate::model::time::iso_js(at + (hours * 3_600_000) as f64)),
+            status: None,
         };
         let _ = observe(
             &home,
@@ -483,6 +484,7 @@ mod tests {
             &Observed {
                 five_hour: Some(window(42.0, 3)),
                 weekly: Some(window(18.0, 50)),
+                overage: false,
                 fetched_at_ms: at,
             },
         );
@@ -492,6 +494,7 @@ mod tests {
             &Observed {
                 five_hour: Some(window(7.0, 6)),
                 weekly: Some(window(3.0, 70)),
+                overage: false,
                 fetched_at_ms: at,
             },
         );

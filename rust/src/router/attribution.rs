@@ -246,7 +246,11 @@ mod tests {
     }
 
     fn read(body: &Value) -> Request {
-        Request::read(Some(body), &http::HeaderMap::new())
+        Request::read(
+            Some(body),
+            &http::HeaderMap::new(),
+            &crate::model::tiers::Tiers::built_in(),
+        )
     }
 
     #[test]

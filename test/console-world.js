@@ -18,7 +18,7 @@ export const settled = () =>
     setImmediate(resolve);
   });
 
-export const RANKING = { at: NOW, nextEvent: null, classes: { opus: [] }, accounts: [], sittingOut: [] };
+export const RANKING = { at: NOW, nextEvent: null, tiers: { T2: [] }, accounts: [], sittingOut: [] };
 export const WORK = { name: "work", provider: "anthropic", account: "me@example.com", signedIn: true, dir: "/p/work" };
 
 /** The daemon as the page's fetch sees it: every call recorded, each answered from a table. */
@@ -37,9 +37,9 @@ export function daemon() {
         router: { enabled: false, mode: "sticky" },
       },
       state: {
-        classes: ["opus"],
+        tiers: ["T2"],
         targets: { session: { kind: "session" }, alternates: { kind: "alternates" } },
-        routes: { opus: { to: ["session"] } },
+        routes: { T2: { to: ["session"] } },
         ranking: RANKING,
         summary: { requests: 2, tokens: 12 },
       },

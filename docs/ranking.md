@@ -40,8 +40,14 @@ Until the daemon has learned the pace of work (a day of traffic, below), the ord
 
 ### Earliest deadline first
 
-Each account gets a deadline per class of work (fable, opus, sonnet, haiku): the latest moment it can start being
-spent and still use all of its perishable room. The account with the earliest deadline goes first.
+Each account gets a deadline per tier of work (T1 fable, T2 opus, T3 sonnet, T4 haiku, T5 below haiku): the latest moment
+it can start being spent and still use all of its perishable room. The account with the earliest deadline goes first.
+Every account is ranked, whatever its provider: its windows come from the readings its driver files in usage.json,
+its billing from `Driver::billing`. Subscription accounts (Anthropic, Z.ai) are ordered as described here; an account
+that is pay-per-token or free is never ahead of subscription room, and the owner's own model servers come last. A
+window is read by its status before its percentage (a refused window is full at any percentage), and a model-scoped
+window binds only its tier. An Anthropic account that has run past its plan into extra-usage credits counts as full,
+unless `roles.json` says `"overageOk": true`.
 
 | The account's windows                                                              | Its deadline                                                                        |
 | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
@@ -192,7 +198,7 @@ account's room is lapsing that much sooner. Balanced mode always takes the order
 
 The daemon keeps the order in memory and every client reads that copy:
 
-- `zclaude router status` prints it as `order` rows: `fable, opus → pro (spend by 14:20) then ultra`, who sits out
+- `zclaude router status` prints it as `rank` rows: `rank T1, T2 → pro (spend by 14:20) then ultra`, who sits out
   until when, and when the next re-rank is due.
 - `zclaude account best` names the account the router ranks first and why.
 - `GET /__zclaude/api/state` returns it as `ranking`, and `/__zclaude/api/events` (server-sent events) announces each

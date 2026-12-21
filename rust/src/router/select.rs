@@ -1,15 +1,15 @@
 //! Which concrete targets a request may go to, in order (Node's
-//! router/select.js, port spec 2.3 and 2.4): the class's route from the table,
+//! router/select.js, port spec 2.3 and 2.4): the tier's route from the table,
 //! each entry expanded (a session target, a pinned or best Anthropic account,
-//! the alternates: local servers that answer the class, then GLM per Z.ai
+//! the alternates: local servers that answer the tier, then GLM per Z.ai
 //! profile), anything penalised or already tried removed, and the
 //! conversation's previous target moved to the front when it is still there.
 
 use std::collections::HashMap;
 
-use crate::model::registry::CLASS_ORDER;
 use crate::model::roles::{Mode, Role, Settings};
 use crate::model::route_table::{AnthropicMode, RouteTable, Target};
+use crate::model::tiers::Tier;
 use crate::providers::ProviderId;
 
 /// Where a request can go, resolved.
@@ -83,40 +83,70 @@ pub struct LocalServer {
     pub model: String,
     pub context_window: Option<u64>,
     pub tools: bool,
-    /// The Claude class it stands in for; it answers that class and every one below.
-    pub equivalent: String,
+    /// The tier it serves (its declared stand-in, held to one above its model's table tier,
+    /// `Tiers::serving`): it answers that tier and every weaker one.
+    pub serves: Tier,
 }
 
-/// One Anthropic account from the inventory, in the snapshot's account order.
+/// One account from the inventory, in the snapshot's account order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub name: String,
-    /// The classes it can take now (eligibility by usage and plan).
-    pub eligible: Vec<String>,
+    pub provider: ProviderId,
+    /// The tiers it can take now (eligibility by usage and plan).
+    pub eligible: Vec<Tier>,
 }
 
 /// What the selector knows of the machine, refreshed every 30 s by its owner.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
-    /// The accounts and the classes each can take now.
+    /// The accounts and the tiers each can take now.
     pub accounts: Vec<Account>,
-    /// Per class, the accounts with room, best first (Node's `rank`); absent: `accounts` order.
-    pub ranked: HashMap<String, Vec<String>>,
+    /// Per tier, the accounts of every provider with room, best first (`rank::rank`); absent:
+    /// `accounts` order.
+    pub ranked: HashMap<Tier, Vec<String>>,
     /// Z.ai profiles in registry order, those not locked.
     pub zai: Vec<String>,
     /// Profiles locked by hand (any kind): never a target, whether ranked or pinned.
     pub locked: Vec<String>,
     pub local: Vec<LocalServer>,
-    /// Per class, each ranked account's deadline (wall-clock ms): the latest moment its
+    /// Per tier, each ranked account's deadline (wall-clock ms): the latest moment its
     /// perishable room can start being spent. An account without one is a reserve.
-    pub deadlines: HashMap<String, HashMap<String, u64>>,
+    pub deadlines: HashMap<Tier, HashMap<String, u64>>,
     /// The next moment time alone changes the ranking (a window's reset, a refresh token's expiry).
     pub next_event_ms: Option<u64>,
-    /// The live view the CLI, the console and the extension show: per class the ranked
+    /// The live view the CLI, the console and the extension show: per tier the ranked
     /// accounts with their deadlines, and every account's windows (`api/state`, `api/events`).
     pub standing: serde_json::Value,
     /// The profiles' roles and the routing mode.
     pub roles: RoleView,
+}
+
+impl Snapshot {
+    /// The Anthropic accounts that can take `tier` now, best first: the ranking of every
+    /// provider's accounts narrowed to the logins an Anthropic target spends. An account the
+    /// snapshot does not list is read as Anthropic.
+    #[must_use]
+    pub fn ranked_anthropic(&self, tier: Tier) -> Vec<String> {
+        let order: Vec<String> = match self.ranked.get(&tier) {
+            Some(ranked) => ranked.clone(),
+            None => self
+                .accounts
+                .iter()
+                .filter(|a| a.eligible.contains(&tier))
+                .map(|a| a.name.clone())
+                .collect(),
+        };
+        order
+            .into_iter()
+            .filter(|name| {
+                self.accounts
+                    .iter()
+                    .find(|a| a.name == *name)
+                    .is_none_or(|a| a.provider == ProviderId::Anthropic)
+            })
+            .collect()
+    }
 }
 
 /// Roles as selection needs them: each profile's assigned roles, the mode, and roles.json.
@@ -126,6 +156,9 @@ pub struct RoleView {
     pub of: HashMap<String, Vec<Role>>,
     /// roles.json: the mode, the subagent map, the masters' tie-break order.
     pub settings: Settings,
+    /// The tier table's tier for each role (`roles` of `tiers.json`); a role it leaves out works
+    /// at [`Role::default_tier`].
+    pub tiers: HashMap<Role, Tier>,
 }
 
 impl RoleView {
@@ -147,12 +180,32 @@ impl RoleView {
             .filter(|r| !r.is_empty())
     }
 
-    /// An Anthropic account that may do a main session's work: a master, or unassigned
-    /// (master-equivalent, as before roles).
+    /// The tier a role works at: `roles.json`, else the tier table, else the role's default.
     #[must_use]
-    pub fn master(&self, name: &str) -> bool {
+    pub fn tier_of(&self, role: Role) -> Tier {
+        self.settings
+            .tiers
+            .iter()
+            .find(|(r, _)| *r == role)
+            .map(|(_, t)| *t)
+            .or_else(|| self.tiers.get(&role).copied())
+            .unwrap_or_else(|| role.default_tier())
+    }
+
+    /// An Anthropic account that may do a main session's work: a master or an extreme profile,
+    /// or unassigned (master-equivalent, as before roles).
+    #[must_use]
+    pub fn main_capable(&self, name: &str) -> bool {
         self.assigned(name)
-            .is_none_or(|roles| roles.contains(&Role::Master))
+            .is_none_or(|roles| roles.iter().any(|r| r.runs_sessions()))
+    }
+
+    /// Whether a profile holds the extreme role, the only one T1 work (the user picked fable)
+    /// goes to besides the session's own login.
+    #[must_use]
+    pub fn extreme(&self, name: &str) -> bool {
+        self.assigned(name)
+            .is_some_and(|roles| roles.contains(&Role::Extreme))
     }
 
     /// A Z.ai or local profile taking work that is not a subagent's role: one made a master,
@@ -160,23 +213,24 @@ impl RoleView {
     /// (failover mode has no alternates).
     fn helper_for_main(&self, name: Option<&str>) -> bool {
         match name.and_then(|n| self.assigned(n)) {
-            Some(roles) => roles.contains(&Role::Master),
+            Some(roles) => roles.iter().any(|r| r.runs_sessions()),
             None => self.mode() == Mode::Balance,
         }
     }
 
-    /// Holds `role` itself (a master holding it too counts as a master: it comes last).
+    /// Holds `role` itself (a master or extreme profile holding it too counts as a master: it
+    /// comes last).
     #[must_use]
     pub fn holds(&self, name: &str, role: Role) -> bool {
         self.assigned(name)
-            .is_some_and(|roles| roles.contains(&role) && !roles.contains(&Role::Master))
+            .is_some_and(|roles| roles.contains(&role) && !roles.iter().any(|r| r.runs_sessions()))
     }
 }
 
 /// What selection needs to know about the request.
 #[derive(Debug, Clone, Copy)]
 pub struct Ask<'a> {
-    pub klass: &'a str,
+    pub tier: Tier,
     pub session_profile: Option<&'a str>,
     pub needs_tools: bool,
     /// Prompt tokens an endpoint would be sent (Node's estimate: adapted body bytes / 3.7).
@@ -193,19 +247,19 @@ struct Penalty {
     why: String,
 }
 
-/// Targets sitting out: account-wide (by name) or for one class (name + class).
+/// Targets sitting out: account-wide (by name) or for one tier (name + tier).
 #[derive(Debug, Clone, Default)]
 pub struct Penalties {
     held: HashMap<String, Penalty>,
 }
 
-fn scoped(name: &str, klass: &str) -> String {
-    format!("{name}\0{klass}")
+fn scoped(name: &str, tier: Tier) -> String {
+    format!("{name}\0{tier}")
 }
 
 impl Penalties {
-    /// Node's `penalise`: a class-scoped penalty lasts `for_ms`, else until the
-    /// class window's reset, else 30 min; an account-wide one lasts `for_ms`
+    /// Node's `penalise`: a tier-scoped penalty lasts `for_ms`, else until the
+    /// tier window's reset, else 30 min; an account-wide one lasts `for_ms`
     /// (none at all when that is unknown).
     pub fn penalise(
         &mut self,
@@ -213,16 +267,16 @@ impl Penalties {
         for_ms: Option<u64>,
         why: &str,
         now_ms: u64,
-        klass: Option<&str>,
-        class_reset_ms: Option<u64>,
+        tier: Option<Tier>,
+        tier_reset_ms: Option<u64>,
     ) {
         if name.is_empty() {
             return;
         }
-        let (key, length) = match klass {
-            Some(klass) => (
-                scoped(name, klass),
-                for_ms.or(class_reset_ms).unwrap_or(1_800_000),
+        let (key, length) = match tier {
+            Some(tier) => (
+                scoped(name, tier),
+                for_ms.or(tier_reset_ms).unwrap_or(1_800_000),
             ),
             None => (name.to_owned(), for_ms.unwrap_or(0)),
         };
@@ -235,8 +289,8 @@ impl Penalties {
         );
     }
 
-    /// Whether the target sits out now: account-wide, or for this class.
-    pub fn penalised(&mut self, name: &str, now_ms: u64, klass: Option<&str>) -> bool {
+    /// Whether the target sits out now: account-wide, or for this tier.
+    pub fn penalised(&mut self, name: &str, now_ms: u64, tier: Option<Tier>) -> bool {
         let mut live = |key: &str| match self.held.get(key) {
             Some(p) if p.until_ms > now_ms => true,
             Some(_) => {
@@ -245,20 +299,20 @@ impl Penalties {
             }
             None => false,
         };
-        live(name) || klass.is_some_and(|k| live(&scoped(name, k)))
+        live(name) || tier.is_some_and(|t| live(&scoped(name, t)))
     }
 
-    /// Who sits out now: (name, class or none, until, why), for the page.
+    /// Who sits out now: (name, tier or none, until, why), for the page.
     #[must_use]
-    pub fn sitting_out(&self, now_ms: u64) -> Vec<(String, Option<String>, u64, String)> {
+    pub fn sitting_out(&self, now_ms: u64) -> Vec<(String, Option<Tier>, u64, String)> {
         self.held
             .iter()
             .filter(|(_, p)| p.until_ms > now_ms)
             .map(|(key, p)| {
-                let (name, klass) = key.split_once('\0').map_or((key.clone(), None), |(n, k)| {
-                    (n.to_owned(), Some(k.to_owned()))
-                });
-                (name, klass, p.until_ms, p.why.clone())
+                let (name, tier) = key
+                    .split_once('\0')
+                    .map_or((key.clone(), None), |(n, t)| (n.to_owned(), Tier::parse(t)));
+                (name, tier, p.until_ms, p.why.clone())
             })
             .collect()
     }
@@ -278,14 +332,6 @@ impl Penalties {
     pub fn why(&self, name: &str) -> Option<&str> {
         self.held.get(name).map(|p| p.why.as_str())
     }
-}
-
-/// Node's `answersClass`: a server answers its class and every class below it.
-#[must_use]
-pub fn answers_class(equivalent: &str, klass: &str) -> bool {
-    let own = CLASS_ORDER.iter().position(|c| *c == equivalent);
-    let asked = CLASS_ORDER.iter().position(|c| *c == klass);
-    matches!((own, asked), (Some(own), Some(asked)) if asked <= own)
 }
 
 /// Why an endpoint cannot take a request, or `None` (Node's `endpointRefusal`).
@@ -320,16 +366,11 @@ pub struct Picker<'a> {
 }
 
 impl Picker<'_> {
-    /// The class's route: its targets from the table (Node's `candidatesFor`).
+    /// The tier's route: its targets from the table (Node's `candidatesFor`).
     #[must_use]
-    pub fn candidates(&self, klass: &str) -> Vec<(String, Target)> {
-        let route = self.table.route(klass);
-        let route = if route.is_empty() {
-            self.table.route("unknown")
-        } else {
-            route
-        };
-        route
+    pub fn candidates(&self, tier: Tier) -> Vec<(String, Target)> {
+        self.table
+            .route(tier)
             .iter()
             .filter_map(|name| self.table.target(name).map(|t| (name.clone(), t.clone())))
             .collect()
@@ -339,8 +380,8 @@ impl Picker<'_> {
         let Some(own) = ask.session_profile else {
             return true;
         };
-        if !self.snapshot.roles.master(own)
-            || self.penalties.penalised(own, self.now_ms, Some(ask.klass))
+        if !self.snapshot.roles.main_capable(own)
+            || self.penalties.penalised(own, self.now_ms, Some(ask.tier))
         {
             return false;
         }
@@ -348,18 +389,18 @@ impl Picker<'_> {
             .accounts
             .iter()
             .find(|a| a.name == own)
-            .is_none_or(|a| a.eligible.iter().any(|c| c == ask.klass))
+            .is_none_or(|a| a.eligible.contains(&ask.tier))
     }
 
-    /// Whether a conversation on account `from` must move to `to`, the class's first: `to`'s
+    /// Whether a conversation on account `from` must move to `to`, the tier's first: `to`'s
     /// room lapses sooner by the margin (an account with nothing running always yields to one
     /// whose room is lapsing).
     #[allow(clippy::cast_precision_loss)] // ms spans far below 2^52
-    fn urgent_elsewhere(&self, klass: &str, from: &str, to: &str) -> bool {
+    fn urgent_elsewhere(&self, tier: Tier, from: &str, to: &str) -> bool {
         if from == to {
             return false;
         }
-        let deadlines = self.snapshot.deadlines.get(klass);
+        let deadlines = self.snapshot.deadlines.get(&tier);
         let slack = |name: &str| {
             deadlines
                 .and_then(|d| d.get(name))
@@ -385,30 +426,22 @@ impl Picker<'_> {
         }
     }
 
-    /// The accounts with room for the class, best first, not sitting out or tried.
+    /// The Anthropic accounts with room for the tier, best first, not sitting out or tried.
+    /// A T1 request is offered only to extreme profiles: a ranked account that is not one is
+    /// never a place for it.
     fn ranked(
         &mut self,
         ask: &Ask<'_>,
         excluded: &[String],
         model: Option<&String>,
     ) -> Vec<Resolved> {
-        let order: Vec<String> = match self.snapshot.ranked.get(ask.klass) {
-            Some(ranked) => ranked.clone(),
-            None => self
-                .snapshot
-                .accounts
-                .iter()
-                .filter(|a| a.eligible.iter().any(|c| c == ask.klass))
-                .map(|a| a.name.clone())
-                .collect(),
-        };
         let mut out = Vec::new();
-        for name in order {
-            if !self.snapshot.roles.master(&name)
+        for name in self.snapshot.ranked_anthropic(ask.tier) {
+            let roles = &self.snapshot.roles;
+            if !roles.main_capable(&name)
+                || (ask.tier == Tier::T1 && !roles.extreme(&name))
                 || excluded.contains(&name)
-                || self
-                    .penalties
-                    .penalised(&name, self.now_ms, Some(ask.klass))
+                || self.penalties.penalised(&name, self.now_ms, Some(ask.tier))
             {
                 continue;
             }
@@ -437,7 +470,9 @@ impl Picker<'_> {
         };
         match target {
             Target::Session => {
-                if mode == AnthropicMode::Balanced || !self.own_has_room(ask) {
+                // A T1 request stays on the user's own login even where the main agent is spread.
+                let spread = mode == AnthropicMode::Balanced && ask.tier != Tier::T1;
+                if spread || !self.own_has_room(ask) {
                     return self.ranked(ask, excluded, None);
                 }
                 // Its own login only while no other account's room lapses much sooner.
@@ -445,7 +480,7 @@ impl Picker<'_> {
                     let ranked = self.ranked(ask, excluded, None);
                     if ranked
                         .first()
-                        .is_some_and(|first| self.urgent_elsewhere(ask.klass, own, first.key()))
+                        .is_some_and(|first| self.urgent_elsewhere(ask.tier, own, first.key()))
                     {
                         return ranked;
                     }
@@ -483,7 +518,7 @@ impl Picker<'_> {
                 if self.snapshot.locked.contains(profile)
                     || self
                         .penalties
-                        .penalised(profile, self.now_ms, Some(ask.klass))
+                        .penalised(profile, self.now_ms, Some(ask.tier))
                     || excluded.contains(profile)
                 {
                     Vec::new()
@@ -500,15 +535,15 @@ impl Picker<'_> {
         }
     }
 
-    /// Local servers that answer the class (closest class first), then GLM per Z.ai profile.
+    /// Local servers that answer the tier (the weakest that does first), then GLM per Z.ai profile.
     fn alternates(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
         let mut servers: Vec<&LocalServer> = self
             .snapshot
             .local
             .iter()
-            .filter(|s| answers_class(&s.equivalent, ask.klass))
+            .filter(|s| s.serves.serves(ask.tier))
             .collect();
-        servers.sort_by_key(|s| CLASS_ORDER.iter().position(|c| *c == s.equivalent));
+        servers.sort_by_key(|s| std::cmp::Reverse(s.serves));
         let mut out = Vec::new();
         for server in servers {
             if self.penalties.penalised(&server.name, self.now_ms, None)
@@ -533,7 +568,7 @@ impl Picker<'_> {
             if self.penalties.penalised(&name, self.now_ms, None) || excluded.contains(&name) {
                 continue;
             }
-            let model = if ask.klass == "haiku" {
+            let model = if ask.tier >= Tier::T4 {
                 "latest:fast"
             } else {
                 "latest"
@@ -556,12 +591,12 @@ impl Picker<'_> {
     fn main_ok(&self, target: &Resolved, ask: &Ask<'_>) -> bool {
         let roles = &self.snapshot.roles;
         match target {
-            Resolved::Session { .. } => ask.session_profile.is_none_or(|p| roles.master(p)),
+            Resolved::Session { .. } => ask.session_profile.is_none_or(|p| roles.main_capable(p)),
             Resolved::Account {
                 provider: ProviderId::Anthropic,
                 profile,
                 ..
-            } => profile.as_deref().is_some_and(|p| roles.master(p)),
+            } => profile.as_deref().is_some_and(|p| roles.main_capable(p)),
             Resolved::Account {
                 provider: ProviderId::Local,
                 name,
@@ -573,12 +608,12 @@ impl Picker<'_> {
 
     /// The masters' tie-break: accounts the ranking cannot order by urgency (nothing of theirs
     /// running, no deadline) follow the owner's chain; urgency decides everywhere else.
-    fn chain_ties(&self, klass: &str, out: &mut [Resolved]) {
+    fn chain_ties(&self, tier: Tier, out: &mut [Resolved]) {
         let chain = &self.snapshot.roles.settings.chain;
         if chain.is_empty() {
             return;
         }
-        let deadlines = self.snapshot.deadlines.get(klass);
+        let deadlines = self.snapshot.deadlines.get(&tier);
         let slots: Vec<usize> = out
             .iter()
             .enumerate()
@@ -608,8 +643,8 @@ impl Picker<'_> {
     /// A subagent conversation in load-balancing mode (owner, 21 Dec 2026: "within each role
     /// the placement is decided by the profile/account that is most urgent"). The profiles
     /// holding its role are the candidates: their Anthropic accounts whose room is running,
-    /// earliest deadline first (the ranking over the class, narrowed to the role); then the
-    /// role's Z.ai and local profiles that can serve the class (no deadline we can see, and
+    /// earliest deadline first (the ranking over the tier, narrowed to the role); then the
+    /// role's Z.ai and local profiles that can serve the tier (no deadline we can see, and
     /// spending them lets no Anthropic room lapse). The masters come after them: what the main
     /// agent itself would be given (`main`), so their usage is kept for the main agent. Where
     /// that meets urgency, urgency wins: a master whose room is running comes before the role's
@@ -622,20 +657,13 @@ impl Picker<'_> {
         excluded: &[String],
         main: Vec<Resolved>,
     ) -> Vec<Resolved> {
-        let order: Vec<String> = self
-            .snapshot
-            .ranked
-            .get(ask.klass)
-            .cloned()
-            .unwrap_or_default();
-        let deadlines = self.snapshot.deadlines.get(ask.klass);
+        let order: Vec<String> = self.snapshot.ranked_anthropic(ask.tier);
+        let deadlines = self.snapshot.deadlines.get(&ask.tier);
         let (mut running, mut reserve) = (Vec::new(), Vec::new());
         for name in order {
             if !self.snapshot.roles.holds(&name, role)
                 || excluded.contains(&name)
-                || self
-                    .penalties
-                    .penalised(&name, self.now_ms, Some(ask.klass))
+                || self.penalties.penalised(&name, self.now_ms, Some(ask.tier))
             {
                 continue;
             }
@@ -699,12 +727,26 @@ impl Picker<'_> {
     ) -> Vec<Resolved> {
         let mode = self.table.anthropic;
         let mut out = Vec::new();
-        for (name, target) in self.candidates(ask.klass) {
+        for (name, target) in self.candidates(ask.tier) {
             out.extend(self.expand(&name, &target, ask, excluded, mode));
+        }
+        if ask.tier == Tier::T1 {
+            // The user picked the strongest model: only their own login, or a profile the
+            // owner made extreme, may answer. Never an alternate, never a ranked account.
+            let roles = &self.snapshot.roles;
+            out.retain(|t| match t {
+                Resolved::Session { .. } => true,
+                Resolved::Account {
+                    provider: ProviderId::Anthropic,
+                    profile: Some(profile),
+                    ..
+                } => roles.extreme(profile),
+                Resolved::Account { .. } => false,
+            });
         }
         if self.snapshot.roles.in_use() {
             out.retain(|t| self.main_ok(t, ask));
-            self.chain_ties(ask.klass, &mut out);
+            self.chain_ties(ask.tier, &mut out);
             if let (Mode::Balance, Some(role)) = (self.snapshot.roles.mode(), ask.role) {
                 out = self.place_by_role(role, ask, excluded, out);
             }
@@ -719,7 +761,7 @@ impl Picker<'_> {
             let leave = out.first().zip(out.get(at)).is_some_and(|(first, held)| {
                 Self::account_of(first, ask)
                     .zip(Self::account_of(held, ask))
-                    .is_some_and(|(to, from)| self.urgent_elsewhere(ask.klass, from, to))
+                    .is_some_and(|(to, from)| self.urgent_elsewhere(ask.tier, from, to))
             });
             if !leave {
                 let chosen = out.remove(at);
@@ -746,15 +788,18 @@ mod tests {
             accounts: vec![
                 Account {
                     name: "roomy".into(),
-                    eligible: vec!["opus".into(), "sonnet".into(), "haiku".into()],
+                    provider: ProviderId::Anthropic,
+                    eligible: vec![Tier::T2, Tier::T3, Tier::T4],
                 },
                 Account {
                     name: "spent".into(),
+                    provider: ProviderId::Anthropic,
                     eligible: vec![],
                 },
                 Account {
                     name: "gramini".into(),
-                    eligible: vec!["sonnet".into(), "haiku".into()],
+                    provider: ProviderId::Anthropic,
+                    eligible: vec![Tier::T3, Tier::T4],
                 },
             ],
             ranked: HashMap::new(),
@@ -766,7 +811,7 @@ mod tests {
                     model: "q-big".into(),
                     context_window: Some(131_072),
                     tools: true,
-                    equivalent: "sonnet".into(),
+                    serves: Tier::T3,
                 },
                 LocalServer {
                     name: "small".into(),
@@ -774,16 +819,16 @@ mod tests {
                     model: "q-small".into(),
                     context_window: Some(8_000),
                     tools: false,
-                    equivalent: "haiku".into(),
+                    serves: Tier::T4,
                 },
             ],
             ..Snapshot::default()
         }
     }
 
-    fn ask(klass: &str) -> Ask<'_> {
+    fn ask(tier: Tier) -> Ask<'static> {
         Ask {
-            klass,
+            tier,
             session_profile: Some("gramini"),
             needs_tools: false,
             prompt_tokens: 1_000,
@@ -813,11 +858,11 @@ mod tests {
             now_ms: 1,
         };
         assert_eq!(
-            keys(&picker.choose(&ask("sonnet"), &[], None)),
+            keys(&picker.choose(&ask(Tier::T3), &[], None)),
             ["endpoint:big", "zai:glm.chinese", "session:session"],
-            "sonnet: the sonnet-class server (not the haiku one), then GLM, then the session"
+            "T3: the T3 server (not the T4 one), then GLM, then the session"
         );
-        let haiku = picker.choose(&ask("haiku"), &[], None);
+        let haiku = picker.choose(&ask(Tier::T4), &[], None);
         assert_eq!(
             keys(&haiku),
             [
@@ -826,7 +871,7 @@ mod tests {
                 "zai:glm.chinese",
                 "session:session"
             ],
-            "closest class first"
+            "closest tier first"
         );
         assert_eq!(
             haiku[2],
@@ -840,7 +885,7 @@ mod tests {
         );
         let own = Ask {
             session_profile: Some("roomy"),
-            ..ask("opus")
+            ..ask(Tier::T2)
         };
         assert_eq!(
             keys(&picker.choose(&own, &[], None)),
@@ -848,7 +893,7 @@ mod tests {
             "the main agent stays on its own login while it has room"
         );
         assert_eq!(
-            keys(&picker.choose(&ask("opus"), &[], None)),
+            keys(&picker.choose(&ask(Tier::T2), &[], None)),
             ["anthropic:roomy"],
             "gramini has no opus room: rotated"
         );
@@ -856,7 +901,7 @@ mod tests {
 
     /// A Pro account whose window lapses in an hour, ranked before an Ultra whose deadline is `ultra_in`.
     fn lapsing(now: u64, ultra_in: Option<u64>) -> Snapshot {
-        let opus = || vec!["opus".to_owned()];
+        let opus = || vec![Tier::T2];
         let mut of_class = HashMap::from([("pro".to_owned(), now + 3_600_000)]);
         if let Some(later) = ultra_in {
             of_class.insert("ultra".into(), now + later);
@@ -865,18 +910,17 @@ mod tests {
             accounts: vec![
                 Account {
                     name: "pro".into(),
+                    provider: ProviderId::Anthropic,
                     eligible: opus(),
                 },
                 Account {
                     name: "ultra".into(),
+                    provider: ProviderId::Anthropic,
                     eligible: opus(),
                 },
             ],
-            ranked: HashMap::from([(
-                "opus".to_owned(),
-                vec!["pro".to_owned(), "ultra".to_owned()],
-            )]),
-            deadlines: HashMap::from([("opus".to_owned(), of_class)]),
+            ranked: HashMap::from([(Tier::T2, vec!["pro".to_owned(), "ultra".to_owned()])]),
+            deadlines: HashMap::from([(Tier::T2, of_class)]),
             ..Snapshot::default()
         }
     }
@@ -893,7 +937,7 @@ mod tests {
                 penalties: p,
                 now_ms: now,
             };
-            keys(&picker.choose(&ask("opus"), &[], Some("ultra")))[0].clone()
+            keys(&picker.choose(&ask(Tier::T2), &[], Some("ultra")))[0].clone()
         };
         assert_eq!(
             first(&lapsing(now, Some(5_000_000)), &mut p),
@@ -919,7 +963,7 @@ mod tests {
         let sticky = table(AnthropicMode::Sticky);
         let own = Ask {
             session_profile: Some("ultra"),
-            ..ask("opus")
+            ..ask(Tier::T2)
         };
         let reserve = lapsing(now, None);
         let mut picker = Picker {
@@ -948,7 +992,7 @@ mod tests {
         let mut ultra_first = lapsing(now, Some(600_000));
         ultra_first
             .ranked
-            .insert("opus".into(), vec!["ultra".into(), "pro".into()]);
+            .insert(Tier::T2, vec!["ultra".into(), "pro".into()]);
         let mut picker = Picker {
             table: &sticky,
             snapshot: &ultra_first,
@@ -984,22 +1028,15 @@ mod tests {
                 .iter()
                 .map(|n| Account {
                     name: (*n).into(),
-                    eligible: vec!["sonnet".into(), "opus".into()],
+                    provider: ProviderId::Anthropic,
+                    eligible: vec![Tier::T3, Tier::T2],
                 })
                 .collect(),
-            ranked: ["sonnet", "opus"]
+            ranked: [Tier::T3, Tier::T2]
                 .iter()
-                .map(|c| {
-                    (
-                        (*c).to_owned(),
-                        names.iter().map(|n| (*n).to_owned()).collect(),
-                    )
-                })
+                .map(|c| (*c, names.iter().map(|n| (*n).to_owned()).collect()))
                 .collect(),
-            deadlines: HashMap::from([
-                ("sonnet".to_owned(), deadlines.clone()),
-                ("opus".to_owned(), deadlines),
-            ]),
+            deadlines: HashMap::from([(Tier::T3, deadlines.clone()), (Tier::T2, deadlines)]),
             zai: vec!["chinese".into()],
             local: vec![LocalServer {
                 name: "spark".into(),
@@ -1007,7 +1044,7 @@ mod tests {
                 model: "q".into(),
                 context_window: Some(131_072),
                 tools: true,
-                equivalent: "sonnet".into(),
+                serves: Tier::T3,
             }],
             roles: RoleView {
                 of: of(&[
@@ -1024,6 +1061,7 @@ mod tests {
                     mode,
                     ..Settings::default()
                 },
+                ..RoleView::default()
             },
             ..Snapshot::default()
         }
@@ -1031,7 +1069,7 @@ mod tests {
 
     fn subagent(role: Role) -> Ask<'static> {
         Ask {
-            klass: "sonnet",
+            tier: Tier::T3,
             session_profile: Some("m1"),
             needs_tools: true,
             prompt_tokens: 1_000,
@@ -1097,7 +1135,7 @@ mod tests {
         let t = table(AnthropicMode::Sticky);
         let mut p = Penalties::default();
         for spent in ["r1", "r2", "r3"] {
-            p.penalise(spent, Some(60_000), "quota", now, Some("sonnet"), None);
+            p.penalise(spent, Some(60_000), "quota", now, Some(Tier::T3), None);
         }
         let mut picker = Picker {
             table: &t,
@@ -1115,7 +1153,7 @@ mod tests {
         let own_researcher = Ask {
             session_profile: Some("r1"),
             role: None,
-            klass: "opus",
+            tier: Tier::T2,
             ..subagent(Role::Researcher)
         };
         assert_eq!(
@@ -1163,7 +1201,7 @@ mod tests {
         let t = table(AnthropicMode::Sticky);
         let mut p = Penalties::default();
         let main = Ask {
-            klass: "opus",
+            tier: Tier::T2,
             role: None,
             ..subagent(Role::Researcher)
         };
@@ -1183,9 +1221,14 @@ mod tests {
             ["session:session"],
             "a subagent too: no researcher, no alternate, never a non-master"
         );
-        picker
-            .penalties
-            .penalise("m1", Some(3_600_000), "quota 429", now, Some("opus"), None);
+        picker.penalties.penalise(
+            "m1",
+            Some(3_600_000),
+            "quota 429",
+            now,
+            Some(Tier::T2),
+            None,
+        );
         assert_eq!(
             keys(&picker.choose(&main, &[], None)),
             ["anthropic:m2", "anthropic:m3"],
@@ -1245,7 +1288,7 @@ mod tests {
         };
         let opus = Ask {
             session_profile: Some("spent"),
-            ..ask("opus")
+            ..ask(Tier::T2)
         };
         assert_eq!(
             keys(&picker.choose(&opus, &[], None)),
@@ -1260,7 +1303,7 @@ mod tests {
             now_ms: 1,
         };
         assert_eq!(
-            keys(&picker.choose(&ask("sonnet"), &["roomy".into()], None))
+            keys(&picker.choose(&ask(Tier::T3), &["roomy".into()], None))
                 .last()
                 .unwrap(),
             "anthropic:gramini"
@@ -1283,7 +1326,7 @@ mod tests {
         };
         let tools = Ask {
             needs_tools: true,
-            ..ask("haiku")
+            ..ask(Tier::T4)
         };
         assert_eq!(
             keys(&picker.choose(&tools, &[], None)),
@@ -1292,7 +1335,7 @@ mod tests {
         );
         let long = Ask {
             prompt_tokens: 7_500,
-            ..ask("haiku")
+            ..ask(Tier::T4)
         };
         assert_eq!(
             keys(&picker.choose(&long, &["big".into()], None)),
@@ -1302,39 +1345,40 @@ mod tests {
     }
 
     #[test]
-    fn penalises_account_wide_or_per_class_as_node_does() {
+    fn penalises_account_wide_or_per_tier_as_node_does() {
         let mut p = Penalties::default();
         p.penalise("roomy", None, "no length", 100, None, None);
         assert!(
             !p.penalised("roomy", 100, None),
             "an account penalty of unknown length is none"
         );
-        p.penalise("roomy", None, "fable spent", 100, Some("fable"), None);
-        assert!(p.penalised("roomy", 101, Some("fable")));
+        p.penalise("roomy", None, "fable spent", 100, Some(Tier::T1), None);
+        assert!(p.penalised("roomy", 101, Some(Tier::T1)));
         assert!(
-            !p.penalised("roomy", 101, Some("opus")),
-            "other classes still served"
+            !p.penalised("roomy", 101, Some(Tier::T2)),
+            "other tiers still served"
         );
         assert!(
-            p.penalised("roomy", 100 + 1_799_999, Some("fable")),
+            p.penalised("roomy", 100 + 1_799_999, Some(Tier::T1)),
             "30 min when the reset is unknown"
         );
-        assert!(!p.penalised("roomy", 100 + 1_800_000, Some("fable")));
+        assert!(!p.penalised("roomy", 100 + 1_800_000, Some(Tier::T1)));
         p.penalise(
             "roomy",
             None,
-            "class reset known",
+            "tier reset known",
             0,
-            Some("opus"),
+            Some(Tier::T2),
             Some(5_000),
         );
         assert!(
-            p.penalised("roomy", 4_999, Some("opus")) && !p.penalised("roomy", 5_000, Some("opus"))
+            p.penalised("roomy", 4_999, Some(Tier::T2))
+                && !p.penalised("roomy", 5_000, Some(Tier::T2))
         );
         p.penalise("roomy", Some(10), "quota", 0, None, None);
         assert!(
-            p.penalised("roomy", 5, Some("haiku")),
-            "account-wide covers every class"
+            p.penalised("roomy", 5, Some(Tier::T4)),
+            "account-wide covers every tier"
         );
     }
 
@@ -1352,18 +1396,16 @@ mod tests {
             now_ms: 1,
         };
         assert_eq!(
-            keys(&picker.choose(&ask("haiku"), &[], Some("glm.chinese")))[0],
+            keys(&picker.choose(&ask(Tier::T4), &[], Some("glm.chinese")))[0],
             "zai:glm.chinese"
         );
         assert_eq!(
-            keys(&picker.choose(&ask("haiku"), &[], Some("gone")))[0],
+            keys(&picker.choose(&ask(Tier::T4), &[], Some("gone")))[0],
             "endpoint:small",
             "absent: no change"
         );
         assert!(
-            answers_class("sonnet", "haiku")
-                && !answers_class("haiku", "sonnet")
-                && !answers_class("opus", "unknown")
+            Tier::T3.serves(Tier::T4) && !Tier::T4.serves(Tier::T3) && Tier::T2.serves(Tier::T5)
         );
     }
 }
@@ -1374,7 +1416,7 @@ mod lock_tests {
 
     fn ask() -> Ask<'static> {
         Ask {
-            klass: "haiku",
+            tier: Tier::T4,
             session_profile: None,
             needs_tools: false,
             prompt_tokens: 100,
@@ -1394,7 +1436,7 @@ mod lock_tests {
             model: "m".into(),
             context_window: None,
             tools: true,
-            equivalent: "haiku".into(),
+            serves: Tier::T4,
         };
         let mut table = RouteTable::default();
         table.targets.push((
@@ -1412,8 +1454,8 @@ mod lock_tests {
                 model_key: false,
             },
         ));
-        for (klass, route) in &mut table.routes {
-            if klass == "haiku" {
+        for (tier, route) in &mut table.routes {
+            if *tier == Tier::T4 {
                 *route = vec!["glm".into(), "pin".into(), "alternates".into()];
             }
         }
@@ -1456,5 +1498,201 @@ mod lock_tests {
             now_ms: 1,
         };
         assert_eq!(keys(&picker.choose(&ask(), &[], None)), ["big"]);
+    }
+}
+
+#[cfg(test)]
+mod tier_tests {
+    use super::*;
+
+    fn account(name: &str, provider: ProviderId, eligible: &[Tier]) -> Account {
+        Account {
+            name: name.into(),
+            provider,
+            eligible: eligible.to_vec(),
+        }
+    }
+
+    /// `own` (the session's login), `x1` a master and `x2` an extreme profile, a Z.ai profile
+    /// and a server that stands in for T4; every Anthropic account has room for every tier.
+    fn snapshot(extreme: bool) -> Snapshot {
+        let all = Tier::ALL;
+        let roles = if extreme {
+            RoleView {
+                of: HashMap::from([
+                    ("own".to_owned(), vec![Role::Master]),
+                    ("x1".to_owned(), vec![Role::Master]),
+                    ("x2".to_owned(), vec![Role::Extreme]),
+                ]),
+                ..RoleView::default()
+            }
+        } else {
+            RoleView::default()
+        };
+        Snapshot {
+            accounts: vec![
+                account("own", ProviderId::Anthropic, &all),
+                account("x1", ProviderId::Anthropic, &all),
+                account("x2", ProviderId::Anthropic, &all),
+                account("glm", ProviderId::Zai, &all),
+            ],
+            ranked: all
+                .into_iter()
+                .map(|t| {
+                    let order = ["x1", "glm", "x2", "own"].map(str::to_owned);
+                    (t, order.to_vec())
+                })
+                .collect(),
+            zai: vec!["glm".into()],
+            local: vec![LocalServer {
+                name: "ml".into(),
+                url: "http://ml".into(),
+                model: "q".into(),
+                context_window: None,
+                tools: true,
+                serves: Tier::T4,
+            }],
+            roles,
+            ..Snapshot::default()
+        }
+    }
+
+    fn ask(tier: Tier) -> Ask<'static> {
+        Ask {
+            tier,
+            session_profile: Some("own"),
+            needs_tools: false,
+            prompt_tokens: 100,
+            max_tokens: 100,
+            role: None,
+        }
+    }
+
+    fn order(table: &RouteTable, snapshot: &Snapshot, tier: Tier) -> Vec<String> {
+        let mut penalties = Penalties::default();
+        let mut picker = Picker {
+            table,
+            snapshot,
+            penalties: &mut penalties,
+            now_ms: 1,
+        };
+        picker
+            .choose(&ask(tier), &[], None)
+            .iter()
+            .map(|t| format!("{}:{}", t.kind(), t.key()))
+            .collect()
+    }
+
+    #[test]
+    fn t1_work_stays_on_the_session_even_where_the_table_sends_it_to_the_alternates() {
+        let mut table = RouteTable::default();
+        for (tier, route) in &mut table.routes {
+            if *tier == Tier::T1 {
+                *route = vec!["alternates".into(), "any".into(), "session".into()];
+            }
+        }
+        assert_eq!(
+            order(&table, &snapshot(false), Tier::T1),
+            ["session:session"],
+            "no alternate and no ranked account that is not extreme"
+        );
+        assert_eq!(
+            order(&table, &snapshot(true), Tier::T1),
+            ["anthropic:x2", "session:session"],
+            "an extreme profile may take it; a master may not"
+        );
+        // The same table gives T4 work to everything.
+        assert_eq!(
+            order(&table, &snapshot(false), Tier::T4),
+            ["endpoint:ml", "zai:glm.glm", "session:session"]
+        );
+    }
+
+    #[test]
+    fn a_pinned_profile_that_is_not_extreme_gets_no_t1_work() {
+        let mut table = RouteTable::default();
+        table.targets.push((
+            "pin".into(),
+            Target::Anthropic {
+                profile: "x1".into(),
+                model: None,
+                model_key: false,
+            },
+        ));
+        for (tier, route) in &mut table.routes {
+            if *tier == Tier::T1 {
+                *route = vec!["pin".into(), "session".into()];
+            }
+        }
+        assert_eq!(
+            order(&table, &snapshot(true), Tier::T1),
+            ["session:session"]
+        );
+    }
+
+    #[test]
+    fn a_server_answers_its_stand_in_tier_and_weaker_and_the_weakest_that_does_goes_first() {
+        let mut snapshot = snapshot(false);
+        snapshot.local.push(LocalServer {
+            name: "big".into(),
+            url: "http://big".into(),
+            model: "q2".into(),
+            context_window: None,
+            tools: true,
+            serves: Tier::T2,
+        });
+        let table = RouteTable::default();
+        assert_eq!(
+            order(&table, &snapshot, Tier::T3),
+            ["endpoint:big", "zai:glm.glm", "session:session"],
+            "the T4 server does not answer T3 work"
+        );
+        assert_eq!(
+            order(&table, &snapshot, Tier::T4),
+            [
+                "endpoint:ml",
+                "endpoint:big",
+                "zai:glm.glm",
+                "session:session"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_penalty_binds_the_tiers_of_its_window_and_sitting_out_names_them() {
+        let mut penalties = Penalties::default();
+        penalties.penalise(
+            "x1",
+            Some(1000),
+            "Opus week spent",
+            10,
+            Some(Tier::T2),
+            None,
+        );
+        assert!(penalties.penalised("x1", 20, Some(Tier::T2)));
+        assert!(
+            !penalties.penalised("x1", 20, Some(Tier::T3)),
+            "other tiers still served"
+        );
+        assert!(!penalties.penalised("x1", 20, None), "not the account");
+        let out = penalties.sitting_out(20);
+        assert_eq!(out[0].1, Some(Tier::T2));
+        assert!(!penalties.penalised("x1", 5_000, Some(Tier::T2)), "ended");
+    }
+
+    #[test]
+    fn extreme_runs_a_session_but_a_researcher_does_not() {
+        let roles = RoleView {
+            of: HashMap::from([
+                ("e".to_owned(), vec![Role::Extreme]),
+                ("r".to_owned(), vec![Role::Researcher]),
+            ]),
+            ..RoleView::default()
+        };
+        assert!(roles.main_capable("e") && roles.main_capable("unassigned"));
+        assert!(!roles.main_capable("r"));
+        assert!(roles.extreme("e") && !roles.extreme("r") && !roles.extreme("unassigned"));
+        assert_eq!(roles.tier_of(Role::Extreme), Tier::T1);
+        assert_eq!(roles.tier_of(Role::Documentation), Tier::T4);
     }
 }

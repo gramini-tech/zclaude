@@ -25,6 +25,7 @@ use tokio::net::TcpListener;
 
 use crate::model::roles::Role;
 use crate::model::route_table::RouteTable;
+use crate::model::tiers::{Tier, Tiers};
 use crate::providers::{Burst, ProviderId};
 use crate::router::attempt::{Answer, Attempts, Logins, Selector, Upstream};
 use crate::router::classify::Request as Classified;
@@ -47,6 +48,8 @@ pub struct Router {
     pub upstream_timeout: Duration,
     /// zclaude's home, for the ledger; `None` keeps no ledger (tests that do not look at it).
     pub home: Option<std::path::PathBuf>,
+    /// The tier table: what a request's model id is routed as.
+    pub tiers: Tiers,
     /// The route table, what the selector knows of the machine, and who sits out.
     pub routing: std::sync::Mutex<Routing>,
     /// The logins account targets are sent with (read only).
@@ -82,6 +85,7 @@ impl Router {
             anthropic_base: anthropic_base.trim_end_matches('/').to_owned(),
             upstream_timeout: Duration::from_secs(600),
             home: None,
+            tiers: Tiers::built_in(),
             routing: std::sync::Mutex::new(Routing::default()),
             logins: Arc::new(NoLogins),
             control: Arc::new(crate::router::control::Control::default()),
@@ -554,19 +558,22 @@ impl Selector for Choosing<'_> {
         picker.choose(ask, excluded, self.prefer.as_deref())
     }
 
-    fn penalise(&mut self, key: &str, for_ms: Option<u64>, why: &str, klass: Option<&str>) {
+    fn penalise(&mut self, key: &str, for_ms: Option<u64>, why: &str, tiers: &[Tier]) {
         let mut routing = self
             .routing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        routing.penalties.penalise(
-            key,
-            for_ms,
-            why,
-            crate::model::time::now_ms().unsigned_abs(),
-            klass,
-            None,
-        );
+        let now = crate::model::time::now_ms().unsigned_abs();
+        if tiers.is_empty() {
+            routing
+                .penalties
+                .penalise(key, for_ms, why, now, None, None);
+        }
+        for tier in tiers {
+            routing
+                .penalties
+                .penalise(key, for_ms, why, now, Some(*tier), None);
+        }
         routing.affinity.release(&self.conversation);
         drop(routing);
         self.rerank.notify_one();
@@ -574,7 +581,7 @@ impl Selector for Choosing<'_> {
 }
 
 /// The live ranking as `api/events` carries it (`kind: ranking`) and `api/state` shows it:
-/// per class the accounts best first with their deadlines, every account's windows, who
+/// per tier the accounts best first with their deadlines, every account's windows, who
 /// sits out until when, and the next moment the choice changes by time alone.
 #[must_use]
 pub fn ranking(routing: &Routing, now_ms: u64) -> serde_json::Value {
@@ -582,7 +589,7 @@ pub fn ranking(routing: &Routing, now_ms: u64) -> serde_json::Value {
         .penalties
         .sitting_out(now_ms)
         .into_iter()
-        .map(|(name, klass, until, why)| json!({ "name": name, "klass": klass, "until": until, "why": why }))
+        .map(|(name, tier, until, why)| json!({ "name": name, "tier": tier.map(Tier::as_str), "until": until, "why": why }))
         .collect();
     let next = [
         routing.snapshot.next_event_ms,
@@ -593,7 +600,7 @@ pub fn ranking(routing: &Routing, now_ms: u64) -> serde_json::Value {
     .min();
     json!({
         "at": now_ms,
-        "classes": routing.snapshot.standing.get("classes"),
+        "tiers": routing.snapshot.standing.get("tiers"),
         "accounts": with_sit_outs(routing, now_ms),
         "sittingOut": sitting_out,
         "nextEvent": next,
@@ -618,7 +625,7 @@ fn with_sit_outs(routing: &Routing, now_ms: u64) -> serde_json::Value {
         // Several can hold at once: the one that ends last is what the account waits for.
         let out = sitting
             .iter()
-            .filter(|(who, klass, ..)| klass.is_none() && Some(who.as_str()) == name)
+            .filter(|(who, tier, ..)| tier.is_none() && Some(who.as_str()) == name)
             .max_by_key(|(_, _, until, _)| *until);
         if let Some((_, _, until, why)) = out {
             row["locked"] = crate::router::locks::view(
@@ -654,7 +661,7 @@ fn state_of(router: &Router) -> serde_json::Value {
         .penalties
         .sitting_out(crate::model::time::now_ms().unsigned_abs())
         .into_iter()
-        .map(|(name, klass, until, why)| json!({ "name": name, "klass": klass, "until": until, "why": why }))
+        .map(|(name, tier, until, why)| json!({ "name": name, "tier": tier.map(Tier::as_str), "until": until, "why": why }))
         .collect();
     let recent = router
         .control
@@ -662,7 +669,7 @@ fn state_of(router: &Router) -> serde_json::Value {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut by_target = serde_json::Map::new();
-    let mut by_class = serde_json::Map::new();
+    let mut by_tier = serde_json::Map::new();
     let mut tokens = 0u64;
     for row in recent.iter() {
         let target = row
@@ -671,12 +678,12 @@ fn state_of(router: &Router) -> serde_json::Value {
             .or_else(|| row.get("target").and_then(serde_json::Value::as_str))
             .unwrap_or("(none)")
             .to_owned();
-        let klass = row
-            .get("klass")
+        let tier = row
+            .get("tier")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("unknown")
             .to_owned();
-        for (map, key) in [(&mut by_target, target), (&mut by_class, klass)] {
+        for (map, key) in [(&mut by_target, target), (&mut by_tier, tier)] {
             let count = map
                 .get(&key)
                 .and_then(serde_json::Value::as_u64)
@@ -696,13 +703,13 @@ fn state_of(router: &Router) -> serde_json::Value {
     json!({
         "router": { "port": router.port(), "mode": table.get("anthropic"), "enabled": table.get("enabled"), "pid": std::process::id() },
         "config": { "path": "router.json", "exists": true, "warnings": [] },
-        "classes": crate::model::route_table::ROUTE_CLASSES,
+        "tiers": Tier::ALL.map(Tier::as_str),
         "targets": table.get("targets"),
         "routes": table.get("routes"),
         "accounts": accounts,
         "sittingOut": sitting_out,
         "ranking": live,
-        "summary": { "requests": recent.len(), "tokens": tokens, "byTarget": by_target, "byClass": by_class },
+        "summary": { "requests": recent.len(), "tokens": tokens, "byTarget": by_target, "byTier": by_tier },
     })
 }
 
@@ -744,7 +751,7 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
     let body = collected.to_bytes();
     // A body that is not JSON is forwarded as it came and classified as nothing.
     let parsed: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
-    let request = Classified::read(parsed.as_ref(), &parts.headers);
+    let request = Classified::read(parsed.as_ref(), &parts.headers, &router.tiers);
     let subagent = subagent_of(router, parsed.as_ref(), &request);
     let ask = ask_of(
         &request,
@@ -796,10 +803,10 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
             attempt,
         } => (*upstream, target, attempt),
         Answer::Exhausted { refusals } => {
-            let (why, message) = nothing_to_give(router, request.klass, &refusals);
+            let (why, message) = nothing_to_give(router, request.tier, &refusals);
             let row = Row {
                 at: started_at,
-                klass: request.klass.into(),
+                tier: request.tier.as_str().into(),
                 status: 503,
                 ms: elapsed_ms(clock),
                 error: Some(why),
@@ -874,7 +881,7 @@ impl Hold {
             return false;
         };
         tracing::info!(
-            klass = ask.klass,
+            tier = %ask.tier,
             back_ms = back - started,
             "holding a request"
         );
@@ -890,7 +897,7 @@ impl Hold {
             // Whatever frees a target ends the wait: the event, a login renewed, a lock lifted.
             if !selector.choose(ask, &[]).is_empty() {
                 tracing::info!(
-                    klass = ask.klass,
+                    tier = %ask.tier,
                     held_ms = now.saturating_sub(started),
                     "a target is back"
                 );
@@ -908,10 +915,10 @@ impl Hold {
 
 /// Why no target took the request, for the ledger, and as the client is told it: who sits out,
 /// for how long and why.
-fn nothing_to_give(router: &Router, klass: &str, refusals: &[String]) -> (String, String) {
+fn nothing_to_give(router: &Router, tier: Tier, refusals: &[String]) -> (String, String) {
     if !refusals.is_empty() {
         let why = refusals.join("; ");
-        let message = format!("every target for {klass} refused this request ({why})");
+        let message = format!("every target for {tier} refused this request ({why})");
         return (why, message);
     }
     let now = crate::model::time::now_ms().unsigned_abs();
@@ -922,7 +929,7 @@ fn nothing_to_give(router: &Router, klass: &str, refusals: &[String]) -> (String
         .penalties
         .sitting_out(now)
         .into_iter()
-        .filter(|(_, class, ..)| class.as_deref().is_none_or(|c| c == klass))
+        .filter(|(_, scope, ..)| scope.is_none_or(|t| t == tier))
         .map(|(name, _, until, why)| {
             let minutes = until.saturating_sub(now).div_ceil(60_000);
             (until, format!("{name} sits out for {minutes} min: {why}"))
@@ -936,7 +943,7 @@ fn nothing_to_give(router: &Router, klass: &str, refusals: &[String]) -> (String
         format!("{}; no other account has room", each.join("; "))
     };
     let message = format!(
-        "nothing can take {klass} work now ({why}). `zclaude router status` shows when that changes"
+        "nothing can take {tier} work now ({why}). `zclaude router status` shows when that changes"
     );
     (why, message)
 }
@@ -969,10 +976,10 @@ struct Committing<'a> {
     clock: Instant,
 }
 
-/// What selection is asked: the request's class and needs, and a subagent's role.
+/// What selection is asked: the request's tier and needs, and a subagent's role.
 fn ask_of(request: &Classified, body_bytes: usize, role: Option<Role>) -> Ask<'_> {
     Ask {
-        klass: request.klass,
+        tier: request.tier,
         session_profile: request.session_profile.as_deref(),
         needs_tools: request.needs_tools,
         #[allow(
@@ -1024,7 +1031,7 @@ fn subagent_row(subagent: Option<&(String, Role)>) -> Row {
 /// What a ledger row says about the request and where it went.
 fn request_row(request: &Classified, target: &Resolved, subagent: Option<&(String, Role)>) -> Row {
     Row {
-        klass: request.klass.into(),
+        tier: request.tier.as_str().into(),
         kind: Some(target.kind().into()),
         session: request.session_profile.clone(),
         account: match target {
@@ -1051,7 +1058,7 @@ fn check_logins(
     incoming: &http::HeaderMap,
 ) -> crate::router::check::CheckLogins {
     // The session's own login first; then (a session started outside a profile, an editor's,
-    // or a login refused or rate-limited) the accounts ranked for haiku-class work, in order.
+    // or a login refused or rate-limited) the accounts ranked for T4 (haiku) work, in order.
     // Never the router's own token, which Anthropic refuses: the incoming headers only when
     // no account has a login.
     let ranked: Vec<String> = router
@@ -1059,10 +1066,7 @@ fn check_logins(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .snapshot
-        .ranked
-        .get("haiku")
-        .cloned()
-        .unwrap_or_default();
+        .ranked_anthropic(Tier::T4);
     let mut names: Vec<&str> = session_profile.into_iter().collect();
     for name in &ranked {
         if !names.contains(&name.as_str()) {
@@ -1136,7 +1140,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
     };
     let answered = Answered {
         target: shown,
-        klass: request.klass,
+        tier: request.tier,
         model: &request.normalized,
         attempt,
     };
@@ -1397,10 +1401,10 @@ mod tests {
             ["Bearer zcr_router"],
             "no login anywhere: what the session sent"
         );
-        // An editor's session has no profile: the accounts ranked for haiku-class work, in
+        // An editor's session has no profile: the accounts ranked for T4 (haiku) work, in
         // order, without repeats and without accounts that have no login.
         router.routing.lock().unwrap().snapshot.ranked.insert(
-            "haiku".into(),
+            Tier::T4,
             vec![
                 "spare".into(),
                 "gone".into(),
@@ -1467,7 +1471,7 @@ mod lock_tests {
 
     fn routing_with(accounts: &serde_json::Value) -> Routing {
         let mut routing = Routing::default();
-        routing.snapshot.standing = json!({ "classes": {}, "accounts": accounts });
+        routing.snapshot.standing = json!({ "tiers": {}, "accounts": accounts });
         routing
     }
 
@@ -1488,9 +1492,14 @@ mod lock_tests {
         routing
             .penalties
             .penalise("mine", Some(5_000), "rate limited", now, None, None);
-        routing
-            .penalties
-            .penalise("other", Some(5_000), "opus spent", now, Some("opus"), None);
+        routing.penalties.penalise(
+            "other",
+            Some(5_000),
+            "opus spent",
+            now,
+            Some(Tier::T2),
+            None,
+        );
         let accounts = ranking(&routing, now)["accounts"].clone();
         assert_eq!(
             accounts[0]["locked"],
@@ -1504,7 +1513,7 @@ mod lock_tests {
         assert_eq!(
             accounts[2]["locked"],
             serde_json::Value::Null,
-            "one class sitting out is not the account"
+            "one tier sitting out is not the account"
         );
         assert_eq!(
             ranking(&routing, 20_000)["accounts"][0]["locked"],

@@ -1,15 +1,15 @@
 //! Your own model servers as profiles: anything that answers Anthropic's Messages
 //! API. A local profile is never an account a session runs on: it cannot be
 //! launched, made the active account, pinned to a folder or chosen by Auto. It is
-//! one model on one server, and the class of Claude model it stands in for.
+//! one model on one server, and the tier of work it stands in for.
 
 use std::net::IpAddr;
 
-use crate::model::registry::CLASS_ORDER;
+use crate::model::tiers::Tier;
 use serde_json::Value;
 
-/// What a server stands in for when nobody chose: the work subagents ask for.
-pub const DEFAULT_EQUIVALENT: &str = "sonnet";
+/// What a server stands in for when nobody chose: the work subagents ask for (sonnet's tier).
+pub const DEFAULT_STAND_IN: Tier = Tier::T3;
 pub const NETWORKS: [(&str, &str); 4] = [
     ("machine", "this machine"),
     ("lan", "LAN"),
@@ -17,22 +17,19 @@ pub const NETWORKS: [(&str, &str); 4] = [
     ("internet", "internet"),
 ];
 
-/// The class a person typed, or a usage error naming the four.
-pub fn parse_equivalent(
-    value: Option<&str>,
-) -> Result<Option<String>, crate::model::cli::CliError> {
+/// The tier a person typed (`T4`), or a usage error naming the five.
+pub fn parse_stand_in(value: Option<&str>) -> Result<Option<Tier>, crate::model::cli::CliError> {
     let Some(value) = value else {
         return Ok(None);
     };
-    let key = value.trim().to_lowercase();
-    if !CLASS_ORDER.contains(&key.as_str()) {
-        return Err(
-            crate::model::cli::CliError::usage(format!("\"{value}\" is not a class.")).with_hint(
-                format!("One of: {} (lowest to highest).", CLASS_ORDER.join(", ")),
+    match Tier::parse(value) {
+        Some(tier) => Ok(Some(tier)),
+        None => Err(
+            crate::model::cli::CliError::usage(format!("\"{value}\" is not a tier.")).with_hint(
+                "One of: T1 (fable work), T2 (opus), T3 (sonnet), T4 (haiku), T5 (below haiku); a server answers its tier and every weaker one.",
             ),
-        );
+        ),
     }
-    Ok(Some(key))
 }
 
 /// The URL a server is reached at: http(s), no trailing slashes, no path past the base.
@@ -131,9 +128,9 @@ pub fn describe_network(network: &str) -> String {
     format!("local ({label})")
 }
 
-/// "qwen3.6-35b-a3b as sonnet (131072 tokens, tools)", for a listing.
+/// "qwen3.6-35b-a3b as T3 (131072 tokens, tools)", for a listing.
 #[must_use]
-pub fn describe_model(model: &Value, equivalent: &str) -> String {
+pub fn describe_model(model: &Value, stand_in: &str) -> String {
     let Some(id) = model.get("id").and_then(Value::as_str) else {
         return "no model".to_owned();
     };
@@ -150,57 +147,25 @@ pub fn describe_model(model: &Value, equivalent: &str) -> String {
     .into_iter()
     .flatten()
     .collect();
-    format!("{id} as {equivalent} ({})", notes.join(", "))
-}
-
-/// The classes a server of this equivalence answers, as a phrase.
-fn answered_phrase(equivalent: &str) -> String {
-    let klass = CLASS_ORDER
-        .iter()
-        .find(|c| **c == equivalent)
-        .copied()
-        .unwrap_or(DEFAULT_EQUIVALENT);
-    let answered: Vec<&str> = CLASS_ORDER
-        .iter()
-        .take(
-            CLASS_ORDER
-                .iter()
-                .position(|c| *c == klass)
-                .map_or(1, |p| p + 1),
-        )
-        .copied()
-        .collect();
-    let mut answered = answered;
-    answered.reverse();
-    if answered.len() == 1 {
-        return format!("{}-class", answered.first().copied().unwrap_or_default());
-    }
-    let last = answered.last().copied().unwrap_or_default();
-    let head: Vec<String> = answered
-        .iter()
-        .take(answered.len().saturating_sub(1))
-        .map(|c| format!("{c}-"))
-        .collect();
-    format!("{} and {last}-class", head.join(", "))
+    format!("{id} as {stand_in} ({})", notes.join(", "))
 }
 
 /// Why a local profile cannot be used the way someone asked, said the same way everywhere.
 #[must_use]
-pub fn not_primary(
-    name: &str,
-    what: &str,
-    equivalent: Option<&str>,
-) -> crate::model::cli::CliError {
-    let klass = equivalent
-        .filter(|e| CLASS_ORDER.contains(e))
-        .unwrap_or(DEFAULT_EQUIVALENT);
+pub fn not_primary(name: &str, what: &str, stand_in: Option<Tier>) -> crate::model::cli::CliError {
     crate::model::cli::CliError::usage(format!(
         "\"{name}\" is a local model server, so it cannot {what}."
     ))
-    .with_hint(format!(
-        "It answers {} work for your sessions through the router (`zclaude router on`); the main agent stays on Claude.",
-        answered_phrase(klass)
-    ))
+    .with_hint(not_primary_hint(stand_in.unwrap_or(DEFAULT_STAND_IN)))
+}
+
+/// What a local server is for, as the hint of every refusal to run a session on it.
+#[must_use]
+pub fn not_primary_hint(stand_in: Tier) -> String {
+    format!(
+        "It answers {} for your sessions through the router (`zclaude router on`); the main agent stays on Claude.",
+        stand_in.answers_phrase()
+    )
 }
 
 /// A model the server serves, as `/v1/models` lists it.

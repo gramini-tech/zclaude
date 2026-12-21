@@ -1,12 +1,16 @@
 //! What every usage poll shares: the HTTP client, a reset time read as epoch milliseconds, and
 //! the windows ranking reads out of the normalised entry usage.json files.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use super::{Window, WindowSource};
+use super::{Window, WindowSource, WindowStatus};
 use crate::model::js;
+use crate::model::tiers::{Tier, Tiers};
+
+static TABLE: OnceLock<Tiers> = OnceLock::new();
 
 #[must_use]
 pub fn client(timeout: Duration) -> Option<reqwest::blocking::Client> {
@@ -51,23 +55,28 @@ pub fn finite(value: Option<&Value>) -> Option<f64> {
 }
 
 /// The windows of a normalised entry (`fiveHour`, `weekly`, then the scoped ones by name).
+/// A scoped window binds the tier its model name belongs to; one whose scope names no model
+/// the tier table knows is left out, for it binds no work zclaude can place.
 #[must_use]
 pub fn windows_of(entry: &Map<String, Value>) -> Vec<Window> {
-    let window = |name: &str, value: &Value| {
+    let window = |name: &str, value: &Value, binds: Vec<Tier>| {
         let pct = value.get("pct").and_then(Value::as_f64)?;
         Some(Window {
             name: name.to_owned(),
             pct,
-            resets_at_ms: value.get("resetsAt").and_then(Value::as_f64),
+            resets_at_ms: reset_time(value.get("resetsAt")),
             critical: value.get("severity").and_then(Value::as_str) == Some("critical"),
-            status: None,
-            binds: Vec::new(),
+            status: value
+                .get("status")
+                .and_then(Value::as_str)
+                .and_then(WindowStatus::parse),
+            binds,
             source: WindowSource::Poll,
         })
     };
     let mut out: Vec<Window> = ["fiveHour", "weekly"]
         .into_iter()
-        .filter_map(|name| window(name, entry.get(name)?))
+        .filter_map(|name| window(name, entry.get(name)?, Vec::new()))
         .collect();
     for scoped in entry
         .get("scoped")
@@ -75,9 +84,49 @@ pub fn windows_of(entry: &Map<String, Value>) -> Vec<Window> {
         .into_iter()
         .flatten()
     {
-        if let Some(name) = scoped.get("name").and_then(Value::as_str) {
-            out.extend(window(name, scoped));
+        let Some(name) = scoped.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(tier) = TABLE.get_or_init(Tiers::built_in).of(name) {
+            out.extend(window(name, scoped, vec![tier]));
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_entry_gives_its_windows_with_status_and_a_scoped_window_binds_its_tier() {
+        let entry = json!({
+            "fiveHour": { "pct": 10, "resetsAt": "2026-12-21T10:00:00.000Z", "status": "rejected" },
+            "weekly": { "pct": 20, "resetsAt": 1_800_000_000_000_u64, "severity": "critical" },
+            "scoped": [
+                { "name": "Opus", "pct": 30, "resetsAt": null },
+                { "name": "Claude Design", "pct": 40, "resetsAt": null },
+            ],
+        });
+        let windows = windows_of(entry.as_object().unwrap());
+        let names: Vec<&str> = windows.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["fiveHour", "weekly", "Opus"],
+            "a scope with no model in the table is left out"
+        );
+        assert_eq!(windows[0].status, Some(WindowStatus::Rejected));
+        assert_eq!(
+            windows[0].resets_at_ms,
+            crate::model::usage::iso_ms("2026-12-21T10:00:00.000Z")
+        );
+        assert_eq!(
+            windows[1].resets_at_ms,
+            Some(1_800_000_000_000.0),
+            "epoch ms as the endpoint files it"
+        );
+        assert!(windows[1].critical && windows[1].binds.is_empty());
+        assert_eq!(windows[2].binds, [Tier::T2]);
+    }
 }

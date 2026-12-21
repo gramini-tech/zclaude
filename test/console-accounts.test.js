@@ -339,13 +339,13 @@ test("a server of your own is added with its address and class from the drivers'
     provider: "local",
     url: SERVER,
     model: { id: "qwen", tools: true },
-    equivalent: "sonnet",
+    standIn: "T3",
     network: "lan",
   };
   const record = {
     name: "ml",
     provider: "local",
-    server: { url: SERVER, network: "lan", model: { id: "qwen", tools: true }, standIn: "sonnet" },
+    server: { url: SERVER, network: "lan", model: { id: "qwen", tools: true }, standIn: "T3" },
   };
   world.answers.profiles = [WORK, ml];
   world.refuse["POST profiles"] = [400, { error: '"claude" is reserved.', hint: "Reserved names: claude, auto." }];
@@ -381,7 +381,7 @@ test("a server of your own is added with its address and class from the drivers'
     provider: "local",
     url: SERVER,
     model: null,
-    equivalent: "sonnet",
+    standIn: "T3",
   });
   assert.match(read(main), /"claude" is reserved\. Reserved names: claude, auto\./u);
   assert.equal(main.byClass("active")[0].textContent, "2. Details");
@@ -393,11 +393,11 @@ test("a server of your own is added with its address and class from the drivers'
   main.byTag("form")[0].dispatch("submit");
   await settled();
   assert.equal(main.byClass("active")[0].textContent, "5. Done");
-  assert.match(read(main), /Added "ml"\. Server http:\/\/ml\.lan:8003 Network lan Model qwen Stands in for sonnet/u);
+  assert.match(read(main), /Added "ml"\. Server http:\/\/ml\.lan:8003 Network lan Model qwen Stands in for T3/u);
 });
 
 test("the request and the step come from what is typed and what the daemon says of the profile", () => {
-  const draft = { name: " acme ", share: "config", url: "", model: "", klass: "opus" };
+  const draft = { name: " acme ", share: "config", url: "", model: "", tier: "T2" };
   assert.deepEqual(addBody("zai", draft), {
     name: "acme",
     provider: "zai",

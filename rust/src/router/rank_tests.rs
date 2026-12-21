@@ -3,19 +3,34 @@ use super::*;
 const HOUR: f64 = MS_PER_HOUR;
 const NOW: f64 = 1_000.0 * HOUR;
 
-fn window(name: &str, pct: f64, resets_in_hours: Option<f64>) -> AccountWindow {
-    AccountWindow::new(name, pct, false, resets_in_hours.map(|h| NOW + h * HOUR))
+/// A window as usage readings give it: a model-named one binds that model's tier only.
+fn win(name: &str, pct: f64, critical: bool, resets_at: Option<f64>) -> Window {
+    Window {
+        name: name.to_owned(),
+        pct,
+        resets_at_ms: resets_at,
+        critical,
+        status: None,
+        binds: Tier::of_claude_family(&name.to_ascii_lowercase())
+            .into_iter()
+            .collect(),
+        source: crate::providers::WindowSource::Poll,
+    }
+}
+
+fn window(name: &str, pct: f64, resets_in_hours: Option<f64>) -> Window {
+    win(name, pct, false, resets_in_hours.map(|h| NOW + h * HOUR))
 }
 
 /// The order with nothing learned about the pace of work: earliest deadline first throughout.
-fn deadline_order(accounts: &[AccountState], klass: &str, now: f64) -> Vec<String> {
-    rank(accounts, klass, Demand::default(), now)
+fn deadline_order(accounts: &[AccountState], tier: Tier, now: f64) -> Vec<String> {
+    rank(accounts, tier, Demand::default(), now)
 }
 
-fn account(name: &str, weight: f64, windows: Vec<AccountWindow>) -> AccountState {
+fn account(name: &str, weight: f64, windows: Vec<Window>) -> AccountState {
     AccountState {
         name: name.into(),
-        weight,
+        billing: Billing::Subscription { weight },
         windows,
         ..AccountState::default()
     }
@@ -40,7 +55,7 @@ fn full_signed_out_and_drifted_accounts_drop_out_and_a_passed_reset_counts_as_re
         ),
     ];
     assert_eq!(
-        rank(&accounts, "opus", Demand::default(), NOW),
+        rank(&accounts, Tier::T2, Demand::default(), NOW),
         ["came-back"]
     );
 }
@@ -48,13 +63,9 @@ fn full_signed_out_and_drifted_accounts_drop_out_and_a_passed_reset_counts_as_re
 #[test]
 fn a_models_own_window_binds_that_class_only_and_a_critical_window_binds_as_99() {
     let fable_spent = account("roomy", 5.0, vec![window("Fable", 99.0, Some(30.0))]);
-    assert!(!eligible(&fable_spent, "fable", NOW) && eligible(&fable_spent, "opus", NOW));
-    let critical = account(
-        "c",
-        5.0,
-        vec![AccountWindow::new("weekly", 10.0, true, Some(NOW + HOUR))],
-    );
-    assert!(!eligible(&critical, "haiku", NOW));
+    assert!(!eligible(&fable_spent, Tier::T1, NOW) && eligible(&fable_spent, Tier::T2, NOW));
+    let critical = account("c", 5.0, vec![win("weekly", 10.0, true, Some(NOW + HOUR))]);
+    assert!(!eligible(&critical, Tier::T4, NOW));
 }
 
 #[test]
@@ -71,7 +82,7 @@ fn room_that_lapses_soon_is_spent_before_fresh_room() {
         ),
     ];
     assert_eq!(
-        rank(&accounts, "opus", Demand::default(), NOW),
+        rank(&accounts, Tier::T2, Demand::default(), NOW),
         ["open-half", "fresh-big"],
         "a five-hour window resetting in an hour with room left is used before a fresh account opens one"
     );
@@ -84,7 +95,7 @@ fn a_weekly_budget_that_resets_soon_is_drained_first() {
         account("soon", 5.0, vec![window("weekly", 60.0, Some(10.0))]),
     ];
     assert_eq!(
-        rank(&accounts, "opus", Demand::default(), NOW),
+        rank(&accounts, Tier::T2, Demand::default(), NOW),
         ["soon", "late"]
     );
 }
@@ -97,17 +108,17 @@ fn with_nothing_running_the_most_room_goes_first() {
         account("five", 5.0, vec![]),
     ];
     assert_eq!(
-        rank(&accounts, "opus", Demand::default(), NOW),
+        rank(&accounts, Tier::T2, Demand::default(), NOW),
         ["max", "five", "pro"]
     );
 }
 
 /// Node's order (rank.js), the baseline the simulation measures against: most
 /// room first, a window not yet opened ahead, then a lower weekly figure.
-fn node_rank(accounts: &[AccountState], klass: &str, now_ms: f64) -> Vec<String> {
+fn node_rank(accounts: &[AccountState], tier: Tier, now_ms: f64) -> Vec<String> {
     let mut eligible: Vec<&AccountState> = accounts
         .iter()
-        .filter(|a| eligible(a, klass, now_ms))
+        .filter(|a| eligible(a, tier, now_ms))
         .collect();
     let closed = |a: &AccountState| {
         a.windows
@@ -122,8 +133,8 @@ fn node_rank(accounts: &[AccountState], klass: &str, now_ms: f64) -> Vec<String>
             .map_or(0.0, |w| live(w, now_ms).0)
     };
     eligible.sort_by(|a, b| {
-        capacity(b, klass, now_ms)
-            .total_cmp(&capacity(a, klass, now_ms))
+        capacity(b, tier, now_ms)
+            .total_cmp(&capacity(a, tier, now_ms))
             .then_with(|| closed(b).cmp(&closed(a)))
             .then_with(|| weekly(a).total_cmp(&weekly(b)))
     });
@@ -140,7 +151,7 @@ fn stalled_minutes(
     burn: f64,
     weekly_ratio: f64,
     working_hours: f64,
-    ranker: fn(&[AccountState], &str, f64) -> Vec<String>,
+    ranker: fn(&[AccountState], Tier, f64) -> Vec<String>,
 ) -> u32 {
     let mut stalled = 0;
     for minute in 0..7 * 24 * 60 {
@@ -156,12 +167,12 @@ fn stalled_minutes(
         if f64::from(minute % (24 * 60)) >= working_hours * 60.0 {
             continue;
         }
-        let Some(first) = ranker(&accounts, "opus", now).into_iter().next() else {
+        let Some(first) = ranker(&accounts, Tier::T2, now).into_iter().next() else {
             stalled += 1;
             continue;
         };
         let account = accounts.iter_mut().find(|a| a.name == first).unwrap();
-        let cost = burn / account.weight;
+        let cost = burn / account.weight();
         for (name, spent, hours) in [
             ("fiveHour", cost, 5.0),
             ("weekly", cost / weekly_ratio, 168.0),
@@ -240,7 +251,7 @@ fn a_weekly_budget_its_five_hour_windows_can_only_just_deliver_starts_first() {
         ],
     );
     assert_eq!(
-        rank(&[relaxed, tight], "opus", Demand::default(), NOW),
+        rank(&[relaxed, tight], Tier::T2, Demand::default(), NOW),
         ["tight", "relaxed"]
     );
 }
@@ -259,7 +270,7 @@ fn a_plan_without_a_five_hour_limit_is_base_load_while_pro_windows_lapse() {
         ],
     );
     assert_eq!(
-        rank(&[ultra, pro], "opus", Demand::default(), NOW),
+        rank(&[ultra, pro], Tier::T2, Demand::default(), NOW),
         ["pro", "ultra"]
     );
 }
@@ -299,7 +310,7 @@ fn the_next_event_is_the_earliest_reset_or_refresh_expiry() {
 
 /// Weekly capacity lost at reset across the Pro accounts over a week (percent of a
 /// Pro weekly budget), for the order `ranker` gives.
-fn lapsed_pro_weekly(ranker: fn(&[AccountState], &str, f64) -> Vec<String>) -> f64 {
+fn lapsed_pro_weekly(ranker: fn(&[AccountState], Tier, f64) -> Vec<String>) -> f64 {
     let mut accounts = vec![
         account("ultra", 20.0, vec![window("weekly", 0.0, None)]),
         account(
@@ -336,11 +347,11 @@ fn lapsed_pro_weekly(ranker: fn(&[AccountState], &str, f64) -> Vec<String>) -> f
         if minute % (24 * 60) >= 12 * 60 {
             continue;
         }
-        let Some(first) = ranker(&accounts, "opus", now).into_iter().next() else {
+        let Some(first) = ranker(&accounts, Tier::T2, now).into_iter().next() else {
             continue;
         };
         let account = accounts.iter_mut().find(|a| a.name == first).unwrap();
-        let cost = 1.0 / account.weight;
+        let cost = 1.0 / account.weight();
         for (name, spent, hours) in [("fiveHour", cost, 5.0), ("weekly", cost / 8.0, 168.0)] {
             if let Some(w) = account.windows.iter_mut().find(|w| w.name == name) {
                 w.pct += spent;
@@ -376,13 +387,13 @@ fn a_learned_pace_moves_the_weekly_deadline() {
         windows_per_week: Some(4.0),
         ..account("learned", 1.0, windows)
     };
-    let at = |a: &AccountState| deadline(a, "opus", Demand::default(), NOW).unwrap();
+    let at = |a: &AccountState| deadline(a, Tier::T2, Demand::default(), NOW).unwrap();
     assert!((at(&prior) - (NOW + 72.0 * HOUR - 0.45 * 8.0 * 5.0 * HOUR)).abs() < 1.0);
     assert!((at(&learned) - (NOW + 72.0 * HOUR - 0.45 * 4.0 * 5.0 * HOUR)).abs() < 1.0);
     assert_eq!(
         rank(
             &[learned.clone(), prior.clone()],
-            "opus",
+            Tier::T2,
             Demand::default(),
             NOW
         ),
@@ -418,7 +429,7 @@ fn conversation_week(
         if f64::from(minute % (24 * 60)) >= working_hours * 60.0 {
             continue;
         }
-        let order = rank(&accounts, "opus", Demand::default(), now);
+        let order = rank(&accounts, Tier::T2, Demand::default(), now);
         let Some(first) = order.first().cloned() else {
             stalled += 1;
             continue;
@@ -427,7 +438,7 @@ fn conversation_week(
             accounts
                 .iter()
                 .find(|a| a.name == name)
-                .and_then(|a| deadline(a, "opus", Demand::default(), now))
+                .and_then(|a| deadline(a, Tier::T2, Demand::default(), now))
                 .map(|at| (at - now).max(0.0))
         };
         let stay = match (&on, margin) {
@@ -446,7 +457,7 @@ fn conversation_week(
         }
         on = Some(pick.clone());
         let account = accounts.iter_mut().find(|a| a.name == pick).unwrap();
-        let cost = burn / account.weight;
+        let cost = burn / account.weight();
         for (name, spent, hours) in [
             ("fiveHour", cost, 5.0),
             ("weekly", cost / weekly_ratio, 168.0),
@@ -511,7 +522,7 @@ fn staying_on_the_cache_until_urgent_costs_no_coverage_and_saves_switches() {
 }
 
 /// A plan with the learned pace: windows per week and weekly points per minute of work.
-fn paced(name: &str, weight: f64, windows: Vec<AccountWindow>, burn: f64) -> AccountState {
+fn paced(name: &str, weight: f64, windows: Vec<Window>, burn: f64) -> AccountState {
     AccountState {
         windows_per_week: Some(8.0),
         burn: Some(burn),
@@ -550,9 +561,9 @@ fn calm() -> Vec<AccountState> {
 #[test]
 fn with_the_pace_of_work_unknown_the_order_is_earliest_deadline_first() {
     let accounts = calm();
-    assert!(urgent(&accounts, "opus", Demand::default(), NOW));
+    assert!(urgent(&accounts, Tier::T2, Demand::default(), NOW));
     assert_eq!(
-        rank(&accounts, "opus", Demand::default(), NOW)[0],
+        rank(&accounts, Tier::T2, Demand::default(), NOW)[0],
         "running",
         "a running five-hour window lapses first"
     );
@@ -561,9 +572,9 @@ fn with_the_pace_of_work_unknown_the_order_is_earliest_deadline_first() {
 #[test]
 fn with_no_room_due_the_least_used_five_hour_window_goes_first_and_a_plan_without_one_last() {
     let accounts = calm();
-    assert!(!urgent(&accounts, "opus", WORKING, NOW));
+    assert!(!urgent(&accounts, Tier::T2, WORKING, NOW));
     assert_eq!(
-        rank(&accounts, "opus", WORKING, NOW),
+        rank(&accounts, Tier::T2, WORKING, NOW),
         ["fresh", "running", "ultra"]
     );
 }
@@ -573,14 +584,14 @@ fn room_due_within_a_day_makes_the_order_earliest_deadline_first() {
     let mut accounts = calm();
     // The running Pro's weekly room resets in 40 h; its windows need 34 h to deliver it.
     accounts[0].windows[1] = window("weekly", 10.0, Some(40.0));
-    let start = latest_start(&accounts[0], "opus", WORKING, NOW).unwrap();
+    let start = latest_start(&accounts[0], Tier::T2, WORKING, NOW).unwrap();
     assert!(
         (start - (NOW + 6.0 * HOUR)).abs() < 0.1 * HOUR,
         "{}",
         (start - NOW) / HOUR
     );
-    assert!(urgent(&accounts, "opus", WORKING, NOW));
-    assert_eq!(rank(&accounts, "opus", WORKING, NOW)[0], "running");
+    assert!(urgent(&accounts, Tier::T2, WORKING, NOW));
+    assert_eq!(rank(&accounts, Tier::T2, WORKING, NOW)[0], "running");
 }
 
 #[test]
@@ -590,20 +601,20 @@ fn rooms_that_fit_alone_but_not_together_make_the_order_urgent() {
     let demand = Demand { duty: Some(0.5) };
     let one = paced("one", 20.0, vec![window("weekly", 0.0, Some(45.0))], burn);
     let two = paced("two", 20.0, vec![window("weekly", 0.0, Some(45.0))], burn);
-    let alone = latest_start(&one, "opus", demand, NOW).unwrap();
+    let alone = latest_start(&one, Tier::T2, demand, NOW).unwrap();
     assert!((alone - (NOW + 25.0 * HOUR)).abs() < 0.1 * HOUR);
     assert!(
-        !urgent(std::slice::from_ref(&one), "opus", demand, NOW),
+        !urgent(std::slice::from_ref(&one), Tier::T2, demand, NOW),
         "25 h of slack on its own"
     );
     let both = [one, two];
-    let pool = pool_latest_start(&both, "opus", demand, NOW).unwrap();
+    let pool = pool_latest_start(&both, Tier::T2, demand, NOW).unwrap();
     assert!(
         (pool - (NOW + 5.0 * HOUR)).abs() < 0.1 * HOUR,
         "{}",
         (pool - NOW) / HOUR
     );
-    assert!(urgent(&both, "opus", demand, NOW));
+    assert!(urgent(&both, Tier::T2, demand, NOW));
 }
 
 #[test]
@@ -620,11 +631,11 @@ fn a_plan_paced_by_the_work_has_no_five_hour_deadline() {
     );
     let demand = Demand { duty: Some(0.5) };
     assert_eq!(
-        deadline(&big, "opus", Demand::default(), NOW),
+        deadline(&big, Tier::T2, Demand::default(), NOW),
         Some(NOW + 3.0 * HOUR)
     );
     let weekly = NOW + 100.0 * HOUR - 0.55 * 8.0 * 5.0 * HOUR;
-    let due = deadline(&big, "opus", demand, NOW).unwrap();
+    let due = deadline(&big, Tier::T2, demand, NOW).unwrap();
     assert!((due - weekly).abs() < 1.0, "{}", (due - NOW) / HOUR);
     // A Pro under the same work is bound by its windows: its five-hour reset still counts.
     let pro = paced(
@@ -636,13 +647,16 @@ fn a_plan_paced_by_the_work_has_no_five_hour_deadline() {
         ],
         0.4,
     );
-    assert_eq!(deadline(&pro, "opus", demand, NOW), Some(NOW + 3.0 * HOUR));
+    assert_eq!(
+        deadline(&pro, Tier::T2, demand, NOW),
+        Some(NOW + 3.0 * HOUR)
+    );
 }
 
 #[test]
 fn the_moment_room_becomes_due_is_a_moment_the_order_changes() {
     let accounts: Vec<AccountState> = calm().into_iter().skip(1).collect();
-    let flip = pool_latest_start(&accounts, "opus", WORKING, NOW).unwrap() - URGENT_WITHIN_MS;
+    let flip = pool_latest_start(&accounts, Tier::T2, WORKING, NOW).unwrap() - URGENT_WITHIN_MS;
     assert!(flip > NOW && flip < NOW + 150.0 * HOUR);
     assert_eq!(next_event_ms(&accounts, WORKING, NOW), Some(flip));
     assert_eq!(
@@ -755,10 +769,11 @@ fn minute_ms(minute: usize) -> f64 {
 
 fn reset_windows(accounts: &mut [AccountState], now: f64, lapsed: &mut f64) {
     for account in accounts {
+        let weight = account.weight();
         for w in &mut account.windows {
             if w.resets_at_ms.is_some_and(|at| at <= now) {
                 if w.name == "weekly" {
-                    *lapsed += (CEILING - w.pct).max(0.0) * account.weight;
+                    *lapsed += (CEILING - w.pct).max(0.0) * weight;
                 }
                 w.pct = 0.0;
                 w.resets_at_ms = None;
@@ -769,7 +784,7 @@ fn reset_windows(accounts: &mut [AccountState], now: f64, lapsed: &mut f64) {
 
 fn spend(accounts: &mut [AccountState], name: &str, now: f64, burn: f64, ratio: f64) {
     let account = accounts.iter_mut().find(|a| a.name == name).unwrap();
-    let cost = burn / account.weight;
+    let cost = burn / account.weight();
     for (window, spent, hours) in [("fiveHour", cost, 5.0), ("weekly", cost / ratio, 168.0)] {
         if let Some(w) = account.windows.iter_mut().find(|w| w.name == window) {
             w.pct += spent;
@@ -812,7 +827,7 @@ fn learned(week: &BenchWeek, burn_off: f64, duty_off: f64) -> (Vec<AccountState>
         .cloned()
         .map(|mut a| {
             a.windows_per_week = Some(week.ratio);
-            a.burn = Some(week.burn / a.weight / week.ratio * burn_off);
+            a.burn = Some(week.burn / a.weight() / week.ratio * burn_off);
             a
         })
         .collect();
@@ -835,7 +850,7 @@ fn rollout(
     horizon: usize,
 ) -> impl FnMut(&[AccountState], f64, usize) -> Option<String> + '_ {
     move |accounts, now, minute| {
-        let candidates = rank(accounts, "opus", demand, now);
+        let candidates = rank(accounts, Tier::T2, demand, now);
         let end = (minute + horizon).min(WEEK_MINUTES);
         candidates
             .iter()
@@ -843,7 +858,7 @@ fn rollout(
                 let mut future = accounts.to_vec();
                 spend(&mut future, candidate, now, week.burn, week.ratio);
                 let outcome = play(week, minute + 1, end, &mut future, &mut |a, t, _| {
-                    rank(a, "opus", demand, t).into_iter().next()
+                    rank(a, Tier::T2, demand, t).into_iter().next()
                 });
                 (outcome.stalled, outcome.lapsed, candidate)
             })
@@ -896,20 +911,20 @@ fn tournament(
                 play(&week, 0, WEEK_MINUTES, &mut accounts, &mut counted)
             };
             let outcome = match index {
-                0..=4 => decide(&mut |a, t, _| rank(a, "opus", demand, t).into_iter().next()),
-                5 => {
-                    decide(&mut |a, t, _| rank(a, "opus", Demand::default(), t).into_iter().next())
-                }
-                6 => decide(&mut |a, t, _| node_rank(a, "opus", t).into_iter().next()),
+                0..=4 => decide(&mut |a, t, _| rank(a, Tier::T2, demand, t).into_iter().next()),
+                5 => decide(&mut |a, t, _| {
+                    rank(a, Tier::T2, Demand::default(), t).into_iter().next()
+                }),
+                6 => decide(&mut |a, t, _| node_rank(a, Tier::T2, t).into_iter().next()),
                 7 => decide(&mut |a, t, _| {
-                    let mut names = rank(a, "opus", Demand::default(), t);
+                    let mut names = rank(a, Tier::T2, Demand::default(), t);
                     names.sort();
                     let pick = names.get(rr_next % names.len().max(1)).cloned();
                     rr_next += 1;
                     pick
                 }),
                 8 => decide(&mut |a, t, _| {
-                    let eligible = rank(a, "opus", Demand::default(), t);
+                    let eligible = rank(a, Tier::T2, Demand::default(), t);
                     a.iter()
                         .filter(|x| eligible.contains(&x.name))
                         .min_by(|x, y| {
@@ -923,7 +938,7 @@ fn tournament(
                         })
                         .map(|x| x.name.clone())
                 }),
-                9 => decide(&mut |a, t, _| order(a, "opus", demand, t, false).into_iter().next()),
+                9 => decide(&mut |a, t, _| order(a, Tier::T2, demand, t, false).into_iter().next()),
                 _ => decide(&mut rollout(&week, demand, 360)),
             };
             total.0.stalled += outcome.stalled;
@@ -1003,27 +1018,27 @@ fn held(until_ms: Option<f64>) -> crate::router::locks::Hold {
 fn a_locked_account_is_never_ranked_and_ranks_again_once_unlocked() {
     let room = || vec![window("fiveHour", 10.0, Some(2.0))];
     let mut accounts = vec![account("work", 20.0, room()), account("side", 20.0, room())];
-    assert_eq!(rank(&accounts, "opus", Demand::default(), NOW).len(), 2);
+    assert_eq!(rank(&accounts, Tier::T2, Demand::default(), NOW).len(), 2);
     accounts[0].locked = Some(held(None));
-    for klass in ["fable", "opus", "sonnet", "haiku"] {
+    for tier in [Tier::T1, Tier::T2, Tier::T3, Tier::T4] {
         assert_eq!(
-            rank(&accounts, klass, Demand::default(), NOW),
+            rank(&accounts, tier, Demand::default(), NOW),
             ["side"],
-            "{klass}"
+            "{tier}"
         );
-        assert!(!eligible(&accounts[0], klass, NOW));
+        assert!(!eligible(&accounts[0], tier, NOW));
     }
     accounts[0].locked = None;
-    assert_eq!(rank(&accounts, "opus", Demand::default(), NOW).len(), 2);
+    assert_eq!(rank(&accounts, Tier::T2, Demand::default(), NOW).len(), 2);
 }
 
 #[test]
 fn a_lock_that_ends_leaves_the_ranking_alone_after_its_end() {
     let mut a = account("work", 20.0, vec![window("fiveHour", 10.0, Some(2.0))]);
     a.locked = Some(held(Some(NOW + HOUR / 2.0)));
-    assert!(!eligible(&a, "opus", NOW));
+    assert!(!eligible(&a, Tier::T2, NOW));
     assert!(
-        eligible(&a, "opus", NOW + HOUR),
+        eligible(&a, Tier::T2, NOW + HOUR),
         "the ranker may be a moment late; the lock still does not outlive its end"
     );
 }
@@ -1059,13 +1074,149 @@ fn an_account_whose_access_token_expired_is_not_ranked_until_it_is_renewed() {
         ..account("expired", 1.0, vec![window("fiveHour", 10.0, Some(0.5))])
     };
     let accounts = [expired.clone(), fresh.clone()];
-    assert_eq!(rank(&accounts, "opus", Demand::default(), NOW), ["fresh"]);
+    assert_eq!(rank(&accounts, Tier::T2, Demand::default(), NOW), ["fresh"]);
     let renewed = AccountState {
         access_expired: false,
         ..expired
     };
     assert_eq!(
-        rank(&[renewed, fresh], "opus", Demand::default(), NOW),
+        rank(&[renewed, fresh], Tier::T2, Demand::default(), NOW),
         ["expired", "fresh"]
+    );
+}
+
+fn billed(name: &str, billing: Billing, windows: Vec<Window>) -> AccountState {
+    AccountState {
+        name: name.into(),
+        billing,
+        windows,
+        ..AccountState::default()
+    }
+}
+
+#[test]
+fn a_refused_window_is_full_whatever_its_percentage() {
+    let mut refused = window("fiveHour", 10.0, Some(2.0));
+    refused.status = Some(WindowStatus::Rejected);
+    let a = account("refused", 5.0, vec![refused]);
+    assert!(
+        !eligible(&a, Tier::T2, NOW),
+        "status is read before utilization"
+    );
+    // A refusal past its reset is over, like any window.
+    let mut over = window("fiveHour", 10.0, Some(-1.0));
+    over.status = Some(WindowStatus::Rejected);
+    assert!(eligible(&account("over", 5.0, vec![over]), Tier::T2, NOW));
+}
+
+#[test]
+fn a_scoped_window_binds_only_its_tier() {
+    let opus_week = window("Opus", 99.0, Some(30.0));
+    assert_eq!(opus_week.binds, [Tier::T2]);
+    let a = account(
+        "pro",
+        1.0,
+        vec![window("weekly", 10.0, Some(100.0)), opus_week],
+    );
+    assert!(!eligible(&a, Tier::T2, NOW));
+    for tier in [Tier::T1, Tier::T3, Tier::T4, Tier::T5] {
+        assert!(eligible(&a, tier, NOW), "{tier}");
+    }
+}
+
+#[test]
+fn subscription_room_is_spent_before_metered_free_and_own_machines() {
+    let sub = billed(
+        "sub",
+        Billing::Subscription { weight: 1.0 },
+        vec![window("fiveHour", 50.0, Some(3.0))],
+    );
+    let metered = billed(
+        "metered",
+        Billing::Metered {
+            daily_budget_usd: 5.0,
+        },
+        vec![],
+    );
+    let free = billed(
+        "free",
+        Billing::Free,
+        vec![window("daily", 0.0, Some(10.0))],
+    );
+    let local = billed("local", Billing::Unmetered, vec![]);
+    let credits = billed(
+        "credits",
+        Billing::Credits {
+            monthly_usd: 20.0,
+            rollover_months: 1,
+        },
+        vec![],
+    );
+    // Even where the others have a deadline running and the subscription has none.
+    let idle_sub = billed("idle-sub", Billing::Subscription { weight: 1.0 }, vec![]);
+    let order = rank(
+        &[
+            local,
+            metered.clone(),
+            free,
+            idle_sub,
+            credits,
+            metered,
+            sub,
+        ],
+        Tier::T3,
+        Demand::default(),
+        NOW,
+    );
+    assert_eq!(
+        order[..2],
+        ["sub", "idle-sub"],
+        "subscription accounts first, the running window ahead of the idle one: {order:?}"
+    );
+    assert_eq!(order[2], "credits");
+    assert_eq!(order[3], "free");
+    assert_eq!(order[4..], ["metered", "metered", "local"]);
+}
+
+#[test]
+fn an_account_billing_overage_counts_as_full() {
+    let mut a = account("over", 5.0, vec![window("fiveHour", 10.0, Some(2.0))]);
+    assert!(eligible(&a, Tier::T2, NOW));
+    a.overage = true;
+    assert!(!eligible(&a, Tier::T2, NOW) && !usable(&a, NOW));
+}
+
+#[test]
+fn a_tier_costs_what_its_work_costs() {
+    let a = account("a", 1.0, vec![window("fiveHour", 50.0, Some(2.0))]);
+    let room = |tier| capacity(&a, tier, NOW);
+    assert!(room(Tier::T1) < room(Tier::T2) && room(Tier::T2) < room(Tier::T3));
+    assert!(room(Tier::T3) < room(Tier::T4) && room(Tier::T4) < room(Tier::T5));
+}
+
+#[test]
+fn an_account_with_no_reading_is_unknown_and_ranks_after_every_account_with_room() {
+    let roomy = account("roomy", 1.0, vec![window("fiveHour", 40.0, Some(3.0))]);
+    let full = account("full", 20.0, vec![window("fiveHour", 99.0, Some(3.0))]);
+    // A big plan whose entry holds no window: it must not pass for an empty account.
+    let unread = account("unread", 20.0, vec![]);
+    for demand in [Demand::default(), WORKING] {
+        assert_eq!(
+            rank(
+                &[unread.clone(), full.clone(), roomy.clone()],
+                Tier::T2,
+                demand,
+                NOW
+            ),
+            ["roomy", "unread"],
+            "the full one is out, the unknown one comes after the one with room"
+        );
+    }
+    let mut read = unread;
+    read.windows = vec![window("fiveHour", 10.0, Some(1.0))];
+    assert_eq!(
+        rank(&[read, roomy], Tier::T2, Demand::default(), NOW)[0],
+        "unread",
+        "once a reading arrives it ranks normally"
     );
 }

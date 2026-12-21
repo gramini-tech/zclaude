@@ -52,9 +52,9 @@ fn router_on_and_off_switch_routing_in_the_table_and_announce_it() {
         "no daemon on a scratch home"
     );
     assert_eq!(status["risk"]["balanced"].as_array().map(Vec::len), Some(4));
-    assert_eq!(status["routes"]["opus"]["pinned"], true);
+    assert_eq!(status["routes"]["T2"]["pinned"], true);
     assert_eq!(
-        status["routes"]["sonnet"]["to"],
+        status["routes"]["T3"]["to"],
         json!(["alternates", "your accounts (balanced)"])
     );
     let (off, events) = call(&scratch, "POST", "router/off", Value::Null);
@@ -100,7 +100,7 @@ fn a_bad_route_is_refused_with_every_problem_and_changes_nothing() {
         &scratch,
         "PUT",
         "router/routes",
-        json!({"class": "sonnet", "to": ["ghost", "ghost"]}),
+        json!({"tier": "T3", "to": ["ghost", "ghost"]}),
     );
     let error = reply.unwrap().unwrap_err();
     assert_eq!(error.kind, ErrorKind::Invalid);
@@ -111,20 +111,20 @@ fn a_bad_route_is_refused_with_every_problem_and_changes_nothing() {
     );
     assert!(error.message.contains("listed twice"), "{}", error.message);
     assert!(events.is_empty() && !scratch.home.route_table().exists());
-    let (no_class, _) = call(&scratch, "PUT", "router/routes", json!({"to": ["session"]}));
-    assert_eq!(no_class.unwrap().unwrap_err().kind, ErrorKind::Invalid);
+    let (no_tier, _) = call(&scratch, "PUT", "router/routes", json!({"to": ["session"]}));
+    assert_eq!(no_tier.unwrap().unwrap_err().kind, ErrorKind::Invalid);
     let (empty, _) = call(
         &scratch,
         "PUT",
         "router/routes",
-        json!({"class": "opus", "to": []}),
+        json!({"tier": "T2", "to": []}),
     );
     assert!(empty.unwrap().is_err());
     let (ok, events) = call(
         &scratch,
         "PUT",
         "router/routes",
-        json!({"class": "sonnet", "to": ["alternates"]}),
+        json!({"tier": "T3", "to": ["alternates"]}),
     );
     assert_eq!(ok.unwrap().unwrap()["to"], json!(["alternates"]));
     assert_eq!(events.len(), 1);
@@ -216,7 +216,7 @@ fn the_config_is_read_and_initialised_without_overwriting_a_file() {
     let (read, _) = call(&scratch, "GET", "router/config", Value::Null);
     let read = read.unwrap().unwrap();
     assert_eq!(read["exists"], false);
-    assert_eq!(read["config"]["version"], 2);
+    assert_eq!(read["config"]["version"], 3);
     let (init, events) = call(&scratch, "POST", "router/config", json!({}));
     assert_eq!(init.unwrap().unwrap()["written"], true);
     assert_eq!(events.len(), 1);

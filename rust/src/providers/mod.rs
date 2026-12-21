@@ -51,8 +51,9 @@ use crate::model::tiers::Tier;
 pub const DRIVER_API: u32 = 1;
 
 /// Which provider. One spelling everywhere, on disk and on the wire.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum ProviderId {
+    #[default]
     Anthropic,
     Zai,
     Local,
@@ -273,6 +274,25 @@ pub enum WindowStatus {
     Rejected,
 }
 
+impl WindowStatus {
+    /// The state word usage.json files (`allowed`, `warning`, `rejected`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allowed => "allowed",
+            Self::Warning => "warning",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Allowed, Self::Warning, Self::Rejected]
+            .into_iter()
+            .find(|s| s.as_str() == text)
+    }
+}
+
 /// One quota window of an account.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Window {
@@ -315,6 +335,13 @@ pub enum Billing {
     Free,
     /// A machine of the owner's own.
     Unmetered,
+}
+
+/// A Pro plan, the unit a plan's weight is measured in.
+impl Default for Billing {
+    fn default() -> Self {
+        Self::Subscription { weight: 1.0 }
+    }
 }
 
 /// A model an account offers, with its tier from the table.

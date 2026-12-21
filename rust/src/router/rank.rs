@@ -1,4 +1,4 @@
-//! Which account takes the next conversation of a class: the order that keeps
+//! Which account takes the next conversation of a tier, whatever its provider: the order that keeps
 //! the pool working longest (owner, 20 Dec 2026: "take into account where the
 //! usage reset times so as to prolong available usage ... the goal of optimized
 //! switching is to minimize downtime, if not completely eliminate it").
@@ -10,7 +10,7 @@
 //! taken earliest deadline first, the deadline being the latest moment an account
 //! can start being spent and still spend all its perishable room:
 //! - a running five-hour window with room: its reset;
-//! - a running weekly (or the class's own) budget: its reset, less the hours its
+//! - a running weekly (or the tier's own) budget: its reset, less the hours its
 //!   five-hour windows need to deliver what is left (a Pro budget must start early;
 //!   a plan with no five-hour limit, Ultra-class, can wait for its reset);
 //! - nothing running: no deadline, it waits as reserve.
@@ -41,15 +41,20 @@
 //!
 //! A window whose reset time has passed counts as reset at once.
 
-use crate::router::machine::{AccountState, AccountWindow};
+use crate::model::tiers::Tier;
+use crate::providers::{Billing, Window, WindowStatus};
+use crate::router::machine::AccountState;
 
-/// How much of an account one request of each class costs, relative to opus.
-const CLASS_WEIGHTS: [(&str, f64); 4] = [
-    ("fable", 2.0),
-    ("opus", 1.0),
-    ("sonnet", 0.2),
-    ("haiku", 0.04),
-];
+/// How much of an account one request of a tier costs, relative to T2 (opus).
+const fn tier_weight(tier: Tier) -> f64 {
+    match tier {
+        Tier::T1 => 2.0,
+        Tier::T2 => 1.0,
+        Tier::T3 => 0.2,
+        Tier::T4 => 0.04,
+        Tier::T5 => 0.01,
+    }
+}
 /// A window at or past this is too full to send to.
 pub const CEILING: f64 = 95.0;
 const MS_PER_HOUR: f64 = 3_600_000.0;
@@ -71,12 +76,15 @@ pub const WINDOWS_PER_WEEK: f64 = 8.0;
 
 /// A window's state at `now`: its percentage, and its reset when it is running (a
 /// reading with a reset time; an unopened window has none). A window past its reset
-/// is empty and not running; a critical one binds as 99%.
-fn live(window: &AccountWindow, now_ms: f64) -> (f64, Option<f64>) {
+/// is empty and not running. Its status is read before its percentage (a window can be
+/// refused at a low utilization): a refused one binds as full, a critical one as 99%.
+fn live(window: &Window, now_ms: f64) -> (f64, Option<f64>) {
     match window.resets_at_ms {
         Some(at) if at <= now_ms => (0.0, None),
         resets => {
-            let pct = if window.critical {
+            let pct = if window.status == Some(WindowStatus::Rejected) {
+                100.0
+            } else if window.critical {
                 window.pct.max(99.0)
             } else {
                 window.pct
@@ -86,24 +94,42 @@ fn live(window: &AccountWindow, now_ms: f64) -> (f64, Option<f64>) {
     }
 }
 
-/// The windows that bind a class: the five-hour, the weekly, and the class's own.
-fn binds(window: &AccountWindow, klass: &str) -> bool {
-    window.name == "fiveHour" || window.name == "weekly" || window.name.eq_ignore_ascii_case(klass)
+/// Whether a window binds a tier: an unscoped one binds every tier, a model-scoped one
+/// only its own.
+#[must_use]
+pub fn binds(window: &Window, tier: Tier) -> bool {
+    window.binds.is_empty() || window.binds.contains(&tier)
 }
 
-fn class_weight(klass: &str) -> f64 {
-    CLASS_WEIGHTS
-        .iter()
-        .find(|(c, _)| *c == klass)
-        .map_or(1.0, |(_, w)| *w)
+/// An account with no window reading at all (throttled after a usage 429, unauthorized,
+/// offline, never polled) has an unknown state, not an empty one: it is tried only after every
+/// account with a reading, and never first by deadline. A server of the owner's own has no
+/// windows by nature and is not unknown.
+fn unknown(account: &AccountState) -> bool {
+    account.windows.is_empty() && !matches!(account.billing, Billing::Unmetered)
 }
 
-/// Whether the account may be spent at all: a login that works, and no hand lock holding.
+/// Where an account sits in the order before any deadline is read: subscription room is
+/// spent first (it lapses), then credits, then free tiers, then pay-per-token accounts,
+/// and the owner's own machines last, as alternates.
+const fn billing_rank(billing: Billing) -> u8 {
+    match billing {
+        Billing::Subscription { .. } => 0,
+        Billing::Credits { .. } => 1,
+        Billing::Free => 2,
+        Billing::Metered { .. } => 3,
+        Billing::Unmetered => 4,
+    }
+}
+
+/// Whether the account may be spent at all: a login that works, no hand lock holding, and
+/// not billing extra usage (`AccountState::overage`).
 #[must_use]
 pub fn usable(account: &AccountState, now_ms: f64) -> bool {
     // An expired access token is refused by the router itself until the renewal replaces it
     // (the credential change re-ranks); ranking it would cost every request a wasted attempt.
     !account.signed_out
+        && !account.overage
         && !account.access_expired
         && !account.refresh_expired
         && !account.quarantined
@@ -111,37 +137,40 @@ pub fn usable(account: &AccountState, now_ms: f64) -> bool {
         && !account.locked.as_ref().is_some_and(|l| l.holds(now_ms))
 }
 
-/// The fullest window that binds this class, at `now`.
-fn binding(account: &AccountState, klass: &str, now_ms: f64) -> f64 {
+/// The fullest window that binds this tier, at `now`.
+pub fn binding(account: &AccountState, tier: Tier, now_ms: f64) -> f64 {
     account
         .windows
         .iter()
-        .filter(|w| binds(w, klass))
+        .filter(|w| binds(w, tier))
         .map(|w| live(w, now_ms).0)
         .fold(0.0, f64::max)
 }
 
-/// Whether the account may take work of this class now.
+/// Whether the account may take work of this tier now: it is usable, its model (a model
+/// server's) serves the tier, and no window that binds the tier is full.
 #[must_use]
-pub fn eligible(account: &AccountState, klass: &str, now_ms: f64) -> bool {
-    usable(account, now_ms) && binding(account, klass, now_ms) < CEILING
+pub fn eligible(account: &AccountState, tier: Tier, now_ms: f64) -> bool {
+    usable(account, now_ms)
+        && account.serves.is_none_or(|own| own.serves(tier))
+        && binding(account, tier, now_ms) < CEILING
 }
 
-/// Room left below the ceiling in requests of this class (a plan's weight scales it).
-fn room(account: &AccountState, pct: f64, klass: &str) -> f64 {
-    account.weight * (CEILING - pct).max(0.0) / 100.0 / class_weight(klass)
+/// Room left below the ceiling in requests of this tier (a plan's weight scales it).
+fn room(account: &AccountState, pct: f64, tier: Tier) -> f64 {
+    account.weight() * (CEILING - pct).max(0.0) / 100.0 / tier_weight(tier)
 }
 
 /// The latest moment this account can start being spent and still spend all of
-/// its perishable room for this class; `None` when nothing of it is running.
-/// The latest moment the account's perishable room for `klass` can start being spent
+/// its perishable room for this tier; `None` when nothing of it is running.
+/// The latest moment the account's perishable room for `tier` can start being spent
 /// (`None`: nothing running, a reserve).
 #[must_use]
-pub fn deadline(account: &AccountState, klass: &str, demand: Demand, now_ms: f64) -> Option<f64> {
+pub fn deadline(account: &AccountState, tier: Tier, demand: Demand, now_ms: f64) -> Option<f64> {
     let windows: Vec<(&str, f64, Option<f64>)> = account
         .windows
         .iter()
-        .filter(|w| binds(w, klass))
+        .filter(|w| binds(w, tier))
         .map(|w| {
             let (pct, resets) = live(w, now_ms);
             (w.name.as_str(), (CEILING - pct).max(0.0) / 100.0, resets)
@@ -152,7 +181,7 @@ pub fn deadline(account: &AccountState, klass: &str, demand: Demand, now_ms: f64
     // the account's weekly room is bound by its five-hour windows. A plan whose weekly room
     // takes longer to spend at the person's pace than its windows need (a Max 20x under one
     // person's work) loses nothing when a window resets unfilled.
-    let paced = budgets(account, klass, demand, now_ms)
+    let paced = budgets(account, tier, demand, now_ms)
         .iter()
         .any(|(_, windows, working)| working.is_some_and(|w| w > *windows));
     let lapse = short
@@ -186,7 +215,7 @@ pub fn deadline(account: &AccountState, klass: &str, demand: Demand, now_ms: f64
 /// working time). The working time is `None` until burn and duty are known.
 fn budgets(
     account: &AccountState,
-    klass: &str,
+    tier: Tier,
     demand: Demand,
     now_ms: f64,
 ) -> Vec<(f64, f64, Option<f64>)> {
@@ -199,7 +228,7 @@ fn budgets(
     account
         .windows
         .iter()
-        .filter(|w| w.name != "fiveHour" && binds(w, klass))
+        .filter(|w| w.name != "fiveHour" && binds(w, tier))
         .filter_map(|w| {
             let (pct, resets) = live(w, now_ms);
             let at = resets?;
@@ -226,11 +255,11 @@ fn budgets(
 #[must_use]
 pub fn latest_start(
     account: &AccountState,
-    klass: &str,
+    tier: Tier,
     demand: Demand,
     now_ms: f64,
 ) -> Option<f64> {
-    budgets(account, klass, demand, now_ms)
+    budgets(account, tier, demand, now_ms)
         .into_iter()
         .map(|(at, windows, working)| at - windows.max(working.unwrap_or(0.0)))
         .min_by(f64::total_cmp)
@@ -243,14 +272,14 @@ pub fn latest_start(
 #[must_use]
 pub fn pool_latest_start(
     accounts: &[AccountState],
-    klass: &str,
+    tier: Tier,
     demand: Demand,
     now_ms: f64,
 ) -> Option<f64> {
     let mut all: Vec<(f64, f64, Option<f64>)> = accounts
         .iter()
-        .filter(|a| eligible(a, klass, now_ms))
-        .flat_map(|a| budgets(a, klass, demand, now_ms))
+        .filter(|a| eligible(a, tier, now_ms) && matches!(a.billing, Billing::Subscription { .. }))
+        .flat_map(|a| budgets(a, tier, demand, now_ms))
         .collect();
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut working = 0.0;
@@ -262,12 +291,12 @@ pub fn pool_latest_start(
         .min_by(f64::total_cmp)
 }
 
-/// Whether some room of the accounts that may take this class is due within
+/// Whether some room of the accounts that may take this tier is due within
 /// `URGENT_WITHIN_MS` (always, until the pace of work is known).
 #[must_use]
-pub fn urgent(accounts: &[AccountState], klass: &str, demand: Demand, now_ms: f64) -> bool {
+pub fn urgent(accounts: &[AccountState], tier: Tier, demand: Demand, now_ms: f64) -> bool {
     demand.duty.is_none()
-        || pool_latest_start(accounts, klass, demand, now_ms)
+        || pool_latest_start(accounts, tier, demand, now_ms)
             .is_some_and(|at| at - now_ms < URGENT_WITHIN_MS)
 }
 
@@ -280,9 +309,9 @@ fn five_hour_used(account: &AccountState, now_ms: f64) -> Option<f64> {
         .map(|w| live(w, now_ms).0)
 }
 
-/// Room left in the class's tightest window: the tie-break among accounts with nothing running.
-fn capacity(account: &AccountState, klass: &str, now_ms: f64) -> f64 {
-    room(account, binding(account, klass, now_ms), klass)
+/// Room left in the tier's tightest window: the tie-break among accounts with nothing running.
+fn capacity(account: &AccountState, tier: Tier, now_ms: f64) -> f64 {
+    room(account, binding(account, tier, now_ms), tier)
 }
 
 /// FNV-1a over the account uuid (or name): a stable last tie-break.
@@ -294,32 +323,33 @@ pub fn tiebreak(account: &AccountState) -> u32 {
     })
 }
 
-/// The accounts that may take work of this class. Urgent (`urgent`): earliest deadline
+/// The accounts that may take work of this tier, whatever their provider, subscription room
+/// first (a pay-per-token, free or own-machine account never ahead of it). Urgent (`urgent`): earliest deadline
 /// first, those with nothing running after, most room first. Otherwise: least-used five-hour
 /// window first, plans without one last, then by deadline and room. Ties: fewer live
 /// sessions, then the stable tie-break.
 #[must_use]
-pub fn rank(accounts: &[AccountState], klass: &str, demand: Demand, now_ms: f64) -> Vec<String> {
-    let turning = !urgent(accounts, klass, demand, now_ms);
-    order(accounts, klass, demand, now_ms, turning)
+pub fn rank(accounts: &[AccountState], tier: Tier, demand: Demand, now_ms: f64) -> Vec<String> {
+    let turning = !urgent(accounts, tier, demand, now_ms);
+    order(accounts, tier, demand, now_ms, turning)
 }
 
 /// The order itself: `turning` keeps the five-hour clocks turning, else earliest deadline first.
 fn order(
     accounts: &[AccountState],
-    klass: &str,
+    tier: Tier,
     demand: Demand,
     now_ms: f64,
     turning: bool,
 ) -> Vec<String> {
     let mut scored: Vec<(&AccountState, f64, f64, f64)> = accounts
         .iter()
-        .filter(|a| eligible(a, klass, now_ms))
+        .filter(|a| eligible(a, tier, now_ms))
         .map(|a| {
-            let due = deadline(a, klass, demand, now_ms).unwrap_or(f64::INFINITY);
+            let due = deadline(a, tier, demand, now_ms).unwrap_or(f64::INFINITY);
             // A plan without a five-hour limit sorts after every five-hour window.
             let used = five_hour_used(a, now_ms).unwrap_or(f64::INFINITY);
-            (a, due, capacity(a, klass, now_ms), used)
+            (a, due, capacity(a, tier, now_ms), used)
         })
         .collect();
     scored.sort_by(|(a, due_a, room_a, used_a), (b, due_b, room_b, used_b)| {
@@ -328,7 +358,10 @@ fn order(
         } else {
             std::cmp::Ordering::Equal
         };
-        first
+        billing_rank(a.billing)
+            .cmp(&billing_rank(b.billing))
+            .then(unknown(a).cmp(&unknown(b)))
+            .then(first)
             .then_with(|| due_a.total_cmp(due_b))
             .then_with(|| room_b.total_cmp(room_a))
             .then_with(|| a.sessions.cmp(&b.sessions))
@@ -344,7 +377,7 @@ fn order(
 /// about (owner, 20 Dec: reset timers, not polling).
 #[must_use]
 pub fn next_event_ms(accounts: &[AccountState], demand: Demand, now_ms: f64) -> Option<f64> {
-    let turning_ends = pool_latest_start(accounts, "opus", demand, now_ms)
+    let turning_ends = pool_latest_start(accounts, Tier::T2, demand, now_ms)
         .filter(|_| demand.duty.is_some())
         .map(|at| at - URGENT_WITHIN_MS);
     accounts

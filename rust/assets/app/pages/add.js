@@ -17,7 +17,12 @@ const SHARES = [
   ["none", "Nothing: its own settings and its own history"],
 ];
 
-const CLASSES = ["haiku", "sonnet", "opus", "fable"].map((klass) => [klass, klass]);
+const TIERS = [
+  ["T4", "T4 (haiku)"],
+  ["T3", "T3 (sonnet)"],
+  ["T2", "T2 (opus)"],
+  ["T1", "T1 (fable)"],
+];
 
 // A server of your own is usually plain HTTP on the LAN, so an address typed without a scheme gets http.
 const withScheme = (address) => (/^https?:\/\//iu.test(address) ? address : `http://${address}`);
@@ -32,7 +37,7 @@ export function addBody(provider, draft) {
       provider: "local",
       url: withScheme(draft.url.trim()),
       model: model || null,
-      equivalent: draft.klass,
+      standIn: draft.tier,
     };
   }
   const both = draft.share === "all";
@@ -68,7 +73,7 @@ export function createAddPage(actions) {
       error: "",
       finished: false,
       added: null,
-      draft: { name: "", share: "all", url: "", model: "", klass: "sonnet" },
+      draft: { name: "", share: "all", url: "", model: "", tier: "T3" },
       ...newLoginView(),
     };
   }
@@ -110,11 +115,11 @@ export function createAddPage(actions) {
       const address = bind(input(draft.url, { placeholder: "ml.lan:8003", required: true }), "url");
       const model = bind(input(draft.model, { placeholder: "the one it serves (optional)" }), "model");
       fields.push(labelled("Server address", address), labelled("Model", model));
-      const klass = select(CLASSES, draft.klass);
-      klass.addEventListener("change", () => {
-        draft.klass = klass.value;
+      const tier = select(TIERS, draft.tier);
+      tier.addEventListener("change", () => {
+        draft.tier = tier.value;
       });
-      fields.push(labelled("Stands in for", klass));
+      fields.push(labelled("Stands in for", tier));
     } else {
       const share = select(SHARES, draft.share);
       share.addEventListener("change", () => {
