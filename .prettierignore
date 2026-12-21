@@ -8,3 +8,6 @@ tmp/
 # Byte-exact files written by the Node version, which the Rust crates are tested against.
 rust/goldens/*/
 rust/goldens/**/*.json
+
+# Recorded fixtures stay byte for byte as recorded.
+rust/src/host/state.recorded.json
