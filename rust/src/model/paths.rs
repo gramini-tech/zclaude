@@ -44,7 +44,7 @@ pub fn zclaude_home(env: &Env) -> Result<PathBuf, PathError> {
         .pick("HOME")
         .or_else(|| env.pick("USERPROFILE"))
         .map(PathBuf::from)
-        .or_else(std::env::home_dir)
+        .or_else(real_home)
         .ok_or(PathError::NoHome)?;
     Ok(home.join(".zclaude"))
 }
@@ -151,6 +151,24 @@ pub fn validate_profile_name<'a>(
 }
 
 /// Absolute, lexically normalised, Unicode NFC, no trailing separator (paths.js:126-132).
+/// The account's home directory from the system, when the environment names none. The one
+/// fallback for every path under the user's home (zclaude's own, an editor's settings, the
+/// shell rc). In a test build it panics: a test that reaches it would read or write the real
+/// home (21 Dec 2026: the shell rc and both editors' wrapper settings on the owner's machine were
+/// rewritten at 10:20:53 by a run with a scratch zclaude home).
+///
+/// # Panics
+///
+/// In a test build, always: a test must name its home.
+#[must_use]
+#[allow(clippy::panic)] // test builds only: the guard that keeps tests off the real home
+pub fn real_home() -> Option<PathBuf> {
+    #[cfg(test)]
+    panic!("a test reached the real home directory: give it HOME");
+    #[cfg(not(test))]
+    std::env::home_dir()
+}
+
 /// Pure string work: the filesystem is never consulted, so links are not followed.
 pub fn canonical_config_dir(raw: &str, cwd: &Path) -> Result<String, PathError> {
     if raw.trim().is_empty() {

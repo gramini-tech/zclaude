@@ -60,7 +60,7 @@ fn settings_path(vars: &Vars, data_dir: &str) -> PathBuf {
         .get("HOME")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
-        .or_else(std::env::home_dir)
+        .or_else(crate::model::paths::real_home)
         .unwrap_or_default();
     if cfg!(target_os = "macos") {
         return home

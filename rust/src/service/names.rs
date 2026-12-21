@@ -183,13 +183,13 @@ fn account_home() -> PathBuf {
         .ok()
         .flatten()
         .map(|user| user.dir)
-        .or_else(std::env::home_dir)
+        .or_else(crate::model::paths::real_home)
         .unwrap_or_default()
 }
 
 #[cfg(not(unix))]
 fn account_home() -> PathBuf {
-    std::env::home_dir().unwrap_or_default()
+    crate::model::paths::real_home().unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -82,7 +82,7 @@ fn config_dir(vars: &Vars) -> PathBuf {
             .get("HOME")
             .filter(|h| !h.is_empty())
             .map(PathBuf::from)
-            .or_else(std::env::home_dir)
+            .or_else(crate::model::paths::real_home)
             .unwrap_or_default()
             .join(".claude"),
     }
