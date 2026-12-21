@@ -110,7 +110,7 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
         // The renewal schedule runs this with the daemon possibly down: in process, under the lock.
         "self" if parsed.arg(0) == Some("renew") => zclaude::service::renew_now(parsed, env),
         "self" | "help" | "version" => zclaude::admin::command(parsed, env),
-        "open" => open_app(parsed.flag("print"), parsed.flag("lan"))
+        "open" => zclaude::host::open_app(parsed.flag("print"), parsed.flag("lan"))
             .map(|()| cli::exit::OK)
             .map_err(|e| CliError::internal(format!("{e:#}"))),
         "api" => legacy_api(parsed, env),
@@ -220,81 +220,7 @@ fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
     Ok(cli::exit::OK)
 }
 
-/// The management app: ask the running daemon for a one-time link (the router
-/// token proves this is the command line), print it, and open it in the browser
-/// unless `print_only`. The page itself lives in the daemon, never in this process.
-fn open_app(print_only: bool, lan: bool) -> Result<()> {
-    let env = Env::process();
-    let home = Home::from_env(&env)?;
-    let Some(state) = zclaude::model::router_state::RouterState::read(&home)
-        .filter(|s| zclaude::model::router_state::pid_alive(s.pid))
-    else {
-        bail!(
-            "the zclaude daemon is not running (start it with `zclaude setup services`, or `zclaude router serve` in a terminal)"
-        );
-    };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    if lan {
-        // One link per address (each is one use): the daemon names the address it was asked on.
-        let addresses = network_addresses();
-        if addresses.is_empty() {
-            bail!("this machine has no LAN or VPN address");
-        }
-        for ip in addresses {
-            match runtime.block_on(mint(&format!("{ip}:{}", state.port), &state.token)) {
-                Ok(url) => cli::out(&url),
-                Err(error) => cli::out(&format!("{ip}: {error:#}")),
-            }
-        }
-        cli::out(
-            "(each link: one use, valid for 60 seconds; ZCLAUDE_LISTEN=local in ~/.zclaude/settings keeps the daemon on this machine)",
-        );
-        return Ok(());
-    }
-    let url = runtime.block_on(mint(&format!("127.0.0.1:{}", state.port), &state.token))?;
-    cli::out(&url);
-    cli::out("(one use, valid for 60 seconds)");
-    if !print_only {
-        let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
-            ("open", &[])
-        } else if cfg!(windows) {
-            ("cmd", &["/C", "start", ""])
-        } else {
-            ("xdg-open", &[])
-        };
-        let _ = std::process::Command::new(program)
-            .args(args)
-            .arg(&url)
-            .status();
-    }
-    Ok(())
-}
-
-/// A one-time console link from the daemon at `host`, proving the command line with the router token.
-async fn mint(host: &str, token: &str) -> Result<String> {
-    let response = reqwest::Client::new()
-        .post(format!("http://{host}/__zclaude/ticket"))
-        .bearer_auth(token)
-        .timeout(std::time::Duration::from_secs(5))
-        .send()
-        .await?;
-    let status = response.status();
-    let body: serde_json::Value = response.json().await?;
-    if !status.is_success() {
-        bail!(
-            "the daemon refused a link: {}",
-            body.get("error")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("unknown")
-        );
-    }
-    body.get("url")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| anyhow::anyhow!("the daemon's reply had no link"))
-}
+// `zclaude open` (the console's one-time link) lives with the host: host/console.rs.
 
 /// The names a peer from the network may call this machine: its host name,
 /// `<host>.local` (Bonjour), and any listed in `ZCLAUDE_LISTEN_NAMES` (comma
@@ -313,18 +239,6 @@ fn own_names(configured: Option<&str>) -> Vec<String> {
     names.sort();
     names.dedup();
     names
-}
-
-/// This machine's IPv4 addresses other than loopback (LAN, VPN), for `open --lan`.
-fn network_addresses() -> Vec<std::net::Ipv4Addr> {
-    if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|i| match i.ip() {
-            std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => Some(ip),
-            _ => None,
-        })
-        .collect()
 }
 
 /// What the router's machine layer sees, read only: accounts with the classes each can take,

@@ -1,6 +1,8 @@
 //! Running claude (claude.js `runClaude`): the child inherits the terminal,
 //! the parent waits and passes the exit code through, and the session is
-//! recorded for the router and the console for as long as it runs.
+//! recorded for the router and the console for as long as it runs. A person's
+//! terminal session runs under the bar instead ([`host_seed`], the host), with
+//! everything the plain launch gives the child.
 //!
 //! The parent ignores SIGINT and SIGTERM while the child runs: the terminal
 //! delivers those to the whole foreground process group, so claude handles
@@ -15,7 +17,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
-use crate::model::cli::{CliError, exit};
+use crate::model::cli::{self, CliError, exit};
 use crate::model::paths::Home;
 use crate::model::router_state::hostname;
 use crate::model::sessions::{SessionRecord, start_token};
@@ -24,7 +26,7 @@ use nix::unistd::Pid;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
-use crate::launch::envs::Vars;
+use crate::launch::envs::{Vars, env_of};
 use crate::launch::relay::{self, Wanted};
 
 const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set ZCLAUDE_CLAUDE_BIN=/path/to/claude.";
@@ -46,6 +48,9 @@ pub struct RunOptions {
     pub forward_signals: bool,
     /// Stand between claude and the editor, to move the session at a turn boundary.
     pub relay: Option<Wanted>,
+    /// The launch is a person's session, never an editor's wrapper: claude may
+    /// run under the bar (see [`host_seed`]).
+    pub host: bool,
 }
 
 /// A random version 4 UUID, as the session id.
@@ -232,9 +237,37 @@ pub fn run_claude(
     let relayed = options.relay.is_some();
     let exited = Arc::new(AtomicBool::new(false));
     let guard = SignalGuard::new(options.forward_signals, &exited);
+    let mut on_spawn = Some(on_spawn);
+    if let Some(seed) = host_seed(&options, env, crate::host::terminals())
+        && let Some(session) = options.session.clone()
+    {
+        tracing::info!(profile = %seed.profile, "claude under the bar");
+        let spawned = Arc::new(AtomicBool::new(false));
+        let started = Arc::clone(&spawned);
+        let ran = run_hosted(home, &session, bin, args, env, |pid| {
+            started.store(true, Ordering::Relaxed);
+            guard.spawned(pid);
+            if let Some(on_spawn) = on_spawn.take() {
+                on_spawn();
+            }
+        });
+        match ran {
+            Ok(code) => return Ok(code),
+            Err(error) if spawned.load(Ordering::Relaxed) => return Err(error),
+            Err(error) => {
+                tracing::warn!(%error, "the bar could not start; claude runs on the terminal as it is");
+                cli::warn(&format!(
+                    "zclaude: {}. Claude Code starts without the bar.",
+                    error.message
+                ));
+            }
+        }
+    }
     let mut child = spawn(bin, args, env, relayed)?;
     guard.spawned(child.id());
-    on_spawn();
+    if let Some(on_spawn) = on_spawn.take() {
+        on_spawn();
+    }
     if let Some(wanted) = options.relay {
         relay::start(&mut child, wanted, &exited);
     }
@@ -255,6 +288,68 @@ pub fn run_claude(
         )
     })?;
     tracing::info!(code, "claude exited");
+    Ok(code)
+}
+
+/// The seed for a launch under the bar: none unless the launch is a person's
+/// session (`host`), `ZCLAUDE_NO_BAR` is not set, there is a terminal on both
+/// ends, and the session's account is known (the bar never guesses one).
+fn host_seed(options: &RunOptions, env: &Vars, terminals: bool) -> Option<crate::host::Seed> {
+    if !crate::host::wanted(options.host, env_of(env).flag("ZCLAUDE_NO_BAR"), terminals) {
+        return None;
+    }
+    options.session.as_ref().map(|session| crate::host::Seed {
+        profile: session.profile.clone(),
+        routed: session.routed,
+    })
+}
+
+/// Claude under the bar (the host): started by the host in a pseudo-terminal with
+/// the same environment plus `ZCLAUDE_HOST=1`, recorded for as long as it runs,
+/// its exit code passed through. The signal handling is the plain launch's:
+/// handlers before the spawn, SIGINT and SIGTERM left to claude.
+fn run_hosted(
+    home: &Home,
+    session: &SessionSeed,
+    bin: &Path,
+    args: &[String],
+    env: &Vars,
+    mut on_spawn: impl FnMut(u32),
+) -> Result<i32, CliError> {
+    let mut child_env = env.clone();
+    child_env.insert("ZCLAUDE_HOST".to_owned(), "1".to_owned());
+    let command: Vec<String> = std::iter::once(bin.to_string_lossy().into_owned())
+        .chain(args.iter().cloned())
+        .collect();
+    let recorded = Arc::new(std::sync::Mutex::new(None));
+    let into = Arc::clone(&recorded);
+    let (home, session) = (home.clone(), session.clone());
+    let kept = home.clone();
+    let code = crate::host::session::run(
+        crate::host::session::Launch {
+            command: &command,
+            env: &child_env,
+            seed: crate::host::Seed {
+                profile: session.profile.clone(),
+                routed: session.routed,
+            },
+            home: home.clone(),
+        },
+        move |pid| {
+            *into
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = track(&home, &session, pid);
+            on_spawn(pid);
+        },
+    )
+    .map_err(|error| CliError::internal(format!("the bar could not start: {error:#}")))?;
+    if let Some(id) = recorded
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
+        let _ = SessionRecord::forget(&kept, &id);
+    }
     Ok(code)
 }
 
@@ -413,6 +508,70 @@ mod tests {
         assert_eq!(error.code, exit::NO_CLAUDE);
         assert!(error.hint.is_some());
         assert!(!spawned);
+    }
+
+    fn options(host: bool, session: Option<SessionSeed>) -> RunOptions {
+        RunOptions {
+            session,
+            host,
+            ..RunOptions::default()
+        }
+    }
+
+    #[test]
+    fn the_bar_runs_for_a_terminal_session_that_may_have_it_and_knows_its_account() {
+        let handed = crate::host::Seed {
+            profile: "work".into(),
+            routed: true,
+        };
+        assert_eq!(
+            host_seed(&options(true, Some(seed(true))), &Vars::new(), true),
+            Some(handed.clone()),
+            "the profile and the routing the session started with are handed to the bar"
+        );
+        assert_eq!(
+            host_seed(&options(false, Some(seed(true))), &Vars::new(), true),
+            None,
+            "an editor's wrapper never runs under the bar"
+        );
+        assert_eq!(
+            host_seed(&options(true, Some(seed(true))), &Vars::new(), false),
+            None,
+            "no terminal on both ends: the plain launch"
+        );
+        assert_eq!(
+            host_seed(&options(true, None), &Vars::new(), true),
+            None,
+            "no account known (claude as the environment has it): the bar would guess"
+        );
+        for opted_out in ["1", "true", "yes", " on "] {
+            let env: Vars = [("ZCLAUDE_NO_BAR".to_owned(), opted_out.to_owned())]
+                .into_iter()
+                .collect();
+            assert_eq!(
+                host_seed(&options(true, Some(seed(true))), &env, true),
+                None,
+                "ZCLAUDE_NO_BAR={opted_out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_terminal_claude_runs_on_the_terminal_as_before_even_when_the_launch_allows_the_bar()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("home"));
+        let bin = script(dir.path(), "exit 7");
+        let code = run_claude(
+            &home,
+            &bin,
+            &[],
+            &Vars::new(),
+            options(true, Some(seed(false))),
+            || {},
+        )
+        .unwrap();
+        assert_eq!(code, 7, "a test has no terminal: the plain path, untouched");
     }
 
     #[test]

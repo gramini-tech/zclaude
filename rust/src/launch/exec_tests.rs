@@ -20,6 +20,7 @@ fn run_in(w: &World, vars: &Vars, cwd: &Path, args: &[&str]) -> (Outcome, bool) 
         args: &args,
         forward_signals: false,
         wrapper: false,
+        host: false,
     };
     let spawned = std::cell::Cell::new(false);
     let outcome = exec_on_account(&exec, || spawned.set(true));

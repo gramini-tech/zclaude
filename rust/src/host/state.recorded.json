@@ -1,0 +1,182 @@
+{
+  "accounts": [
+    {
+      "label": "work",
+      "name": "work",
+      "state": "ok",
+      "usage": null
+    },
+    {
+      "label": "side",
+      "name": "side",
+      "state": "ok",
+      "usage": null
+    }
+  ],
+  "classes": [
+    "fable",
+    "opus",
+    "sonnet",
+    "haiku",
+    "unknown"
+  ],
+  "config": {
+    "exists": true,
+    "path": "router.json",
+    "warnings": []
+  },
+  "ranking": {
+    "accounts": [
+      {
+        "drifted": false,
+        "name": "work",
+        "plan": "Max 5x",
+        "quarantined": false,
+        "refreshExpired": false,
+        "sessions": 0,
+        "signedOut": false,
+        "weight": 5.0,
+        "windows": [
+          {
+            "critical": false,
+            "name": "fiveHour",
+            "pct": 42.0,
+            "resetsAtMs": 1797836276051.0
+          },
+          {
+            "critical": false,
+            "name": "weekly",
+            "pct": 18.0,
+            "resetsAtMs": 1798005476051.0
+          }
+        ],
+        "windowsPerWeek": null
+      },
+      {
+        "drifted": false,
+        "name": "side",
+        "plan": "Pro",
+        "quarantined": false,
+        "refreshExpired": false,
+        "sessions": 0,
+        "signedOut": false,
+        "weight": 1.0,
+        "windows": [
+          {
+            "critical": false,
+            "name": "fiveHour",
+            "pct": 7.0,
+            "resetsAtMs": 1797847076051.0
+          },
+          {
+            "critical": false,
+            "name": "weekly",
+            "pct": 3.0,
+            "resetsAtMs": 1798077476051.0
+          }
+        ],
+        "windowsPerWeek": null
+      }
+    ],
+    "at": 1797825480337,
+    "classes": {
+      "fable": [
+        {
+          "deadline": 1797836276051,
+          "name": "work"
+        },
+        {
+          "deadline": 1797847076051,
+          "name": "side"
+        }
+      ],
+      "haiku": [
+        {
+          "deadline": 1797836276051,
+          "name": "work"
+        },
+        {
+          "deadline": 1797847076051,
+          "name": "side"
+        }
+      ],
+      "opus": [
+        {
+          "deadline": 1797836276051,
+          "name": "work"
+        },
+        {
+          "deadline": 1797847076051,
+          "name": "side"
+        }
+      ],
+      "sonnet": [
+        {
+          "deadline": 1797836276051,
+          "name": "work"
+        },
+        {
+          "deadline": 1797847076051,
+          "name": "side"
+        }
+      ]
+    },
+    "nextEvent": 1797836276051,
+    "sittingOut": []
+  },
+  "router": {
+    "enabled": true,
+    "mode": "balanced",
+    "pid": 48703,
+    "port": 53862
+  },
+  "routes": {
+    "fable": {
+      "to": [
+        "session"
+      ]
+    },
+    "haiku": {
+      "to": [
+        "alternates",
+        "session"
+      ]
+    },
+    "opus": {
+      "to": [
+        "session"
+      ]
+    },
+    "sonnet": {
+      "to": [
+        "alternates",
+        "session"
+      ]
+    },
+    "unknown": {
+      "to": [
+        "session"
+      ]
+    }
+  },
+  "sittingOut": [],
+  "summary": {
+    "byClass": {},
+    "byTarget": {},
+    "requests": 0,
+    "tokens": 0
+  },
+  "targets": {
+    "alternates": {
+      "kind": "alternates"
+    },
+    "any": {
+      "kind": "anthropic",
+      "model": null,
+      "profile": "auto"
+    },
+    "session": {
+      "kind": "session"
+    }
+  }
+}

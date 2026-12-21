@@ -1,11 +1,11 @@
 //! The host: the child in a pseudo-terminal one row shorter than the real one,
 //! its output passed straight through (filter.rs), a shadow screen following
-//! it, the bar on the bottom row, and a menu on the menu key.
+//! it, the bar on the bottom row showing the machine as the daemon sees it
+//! (live.rs), and a menu on the menu key (menu.rs).
 //!
 //! Every write to the real terminal happens on this loop's thread, so the
 //! child's bytes and the bar's never interleave mid-sequence.
 
-use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -17,13 +17,25 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use crate::host::bar::Bar;
 use crate::host::filter::Filter;
 use crate::host::keys::find_menu_key;
+use crate::host::live::{self, Live};
+use crate::host::menu::{Menu, Picked};
+use crate::host::{Seed, actions::Action};
+use crate::launch::envs::Vars;
+use crate::model::paths::Home;
 
-enum Event {
+/// What the loop reacts to, from the threads around it.
+pub(crate) enum Event {
     Output(Vec<u8>),
     OutputDone,
     Input(Vec<u8>),
     Resize,
     Tick,
+    /// The machine as the daemon last said it is (live.rs).
+    Live(Live),
+    /// What a menu action came to, for the bar.
+    Notice(String),
+    /// The child stopped itself (Ctrl-Z): the host stops with it.
+    Stopped,
     Exit(u32),
 }
 
@@ -84,11 +96,27 @@ fn size() -> (u16, u16) {
     crossterm::terminal::size().unwrap_or((80, 24))
 }
 
-/// Run `command` under the host; returns its exit code.
+/// Everything the host starts the child with, as the launcher worked it out.
+pub(crate) struct Launch<'a> {
+    pub command: &'a [String],
+    /// The child's environment, exactly.
+    pub env: &'a Vars,
+    pub seed: Seed,
+    /// The home whose daemon the bar reads.
+    pub home: Home,
+}
+
+/// Run the command under the host for a session on `seed`'s profile; returns its
+/// exit code. `on_spawn` gets the child's pid once it runs (the session record).
 ///
 /// # Errors
-/// When the pseudo-terminal or the child cannot be started.
-pub fn run(command: &[String]) -> Result<i32> {
+/// When the pseudo-terminal or the child cannot be started, or the terminal cannot be written.
+pub fn run(launch: Launch<'_>, on_spawn: impl FnOnce(u32)) -> Result<i32> {
+    // Raw mode, and where the cursor is, before anything else reads the keyboard (the terminal's
+    // answer to the position query arrives on stdin) and before the child exists: a failure here
+    // leaves nothing running, and the launcher starts the program as it always did.
+    let mut raw = Some(RawMode::enter()?);
+    let position = crossterm::cursor::position();
     let (cols, rows) = size();
     let child_rows = rows.saturating_sub(1).max(1);
     let pty = native_pty_system()
@@ -99,17 +127,20 @@ pub fn run(command: &[String]) -> Result<i32> {
             pixel_height: 0,
         })
         .context("opening a pseudo-terminal")?;
-    let Some((program, args)) = command.split_first() else {
+    let Some((program, args)) = launch.command.split_first() else {
         anyhow::bail!("no program to run");
     };
     let mut builder = CommandBuilder::new(program);
     builder.args(args);
     builder.cwd(std::env::current_dir()?);
-    builder.env("ZCLAUDE_HOST", "1");
-    let mut child = pty
-        .slave
-        .spawn_command(builder)
-        .with_context(|| format!("starting {program}"))?;
+    builder.env_clear();
+    for (key, value) in launch.env {
+        builder.env(key, value);
+    }
+    let child = pty.slave.spawn_command(builder).with_context(|| {
+        raw.take();
+        format!("starting {program}")
+    })?;
     drop(pty.slave);
     let mut reader = pty.master.try_clone_reader()?;
     let mut writer = pty.master.take_writer()?;
@@ -133,11 +164,12 @@ pub fn run(command: &[String]) -> Result<i32> {
             let _ = tx.send(Event::OutputDone);
         });
     }
-    // Raw mode, and where the cursor is, before anything else reads the keyboard: the
-    // terminal's answer to the position query arrives on stdin.
-    let _raw = RawMode::enter()?;
-    let position = crossterm::cursor::position();
-    trace(&format!("start: size {cols}x{rows}, cursor {position:?}"));
+    let pid = child.process_id().unwrap_or(0);
+    on_spawn(pid);
+    spawn_waiter(child, tx.clone());
+    trace(&format!(
+        "start: size {cols}x{rows}, cursor {position:?}, pid {pid}"
+    ));
     // A terminal that does not answer: take the cursor to be on the last row, so the whole screen
     // goes up into scrollback (a few blank lines at worst) rather than under the child's output.
     let (_, cursor_row) = position.unwrap_or((0, rows.saturating_sub(1)));
@@ -146,20 +178,21 @@ pub fn run(command: &[String]) -> Result<i32> {
     spawn_input(tx.clone());
     spawn_ticks(tx.clone());
     spawn_resizes(tx.clone());
-    {
-        let tx = tx.clone();
-        thread::spawn(move || {
-            let code = child.wait().map_or(1, |status| status.exit_code());
-            let _ = tx.send(Event::Exit(code));
-        });
-    }
+    live::follow(launch.home.clone(), tx.clone());
 
-    let mut host = Host::new(cols, rows);
+    let mut host = Host::new(launch.seed, launch.home, tx, cols, rows, pid);
     out.write_all(&host.filter.region())?;
     host.dirty = true;
     host.flush_bar(&mut out)?;
 
-    let code = loop_events(&rx, &mut host, &mut out, &mut writer, pty.master.as_ref())?;
+    let code = loop_events(
+        &rx,
+        &mut host,
+        &mut out,
+        &mut writer,
+        pty.master.as_ref(),
+        &mut raw,
+    )?;
     // Back as it was: the full screen as the region, the bar row cleared, the cursor below the output.
     out.write_all(format!("\x1b[r\x1b[{rows};1H\x1b[0m\x1b[2K").as_bytes())?;
     out.flush()?;
@@ -172,6 +205,7 @@ fn loop_events(
     out: &mut impl Write,
     writer: &mut Box<dyn Write + Send>,
     master: &dyn portable_pty::MasterPty,
+    raw: &mut Option<RawMode>,
 ) -> Result<i32> {
     let mut exit = None;
     let mut output_done = false;
@@ -196,18 +230,22 @@ fn loop_events(
             Event::Output(bytes) => host.output(&bytes, out)?,
             Event::OutputDone => output_done = true,
             Event::Input(bytes) => host.input(&bytes, out, writer)?,
-            Event::Resize => {
-                let (cols, rows) = size();
-                trace(&format!("resize: {cols}x{rows}"));
-                host.resize(cols, rows, out)?;
-                master.resize(PtySize {
-                    rows: host.child_rows(),
-                    cols,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                })?;
-            }
+            Event::Resize => host.resized(out, master)?,
             Event::Tick => host.tick(),
+            Event::Live(live) => host.live_changed(live, out)?,
+            Event::Notice(text) => host.noticed(text),
+            Event::Stopped => {
+                // The child stopped itself (Ctrl-Z): put the terminal back, stop with it, and
+                // when the shell brings this process back, bring the child back on a clean top row.
+                trace("stopped");
+                out.write_all(bar_off(host.rows).as_bytes())?;
+                out.flush()?;
+                raw.take();
+                let _ = signal_hook::low_level::raise(signal_hook::consts::SIGTSTP);
+                trace("continued");
+                *raw = Some(RawMode::enter()?);
+                host.resumed(out, master)?;
+            }
             Event::Exit(code) => exit = Some(code),
         }
         if exit.is_some() && output_done {
@@ -216,6 +254,11 @@ fn loop_events(
         host.flush_bar(out)?;
     }
     Ok(exit.map_or(1, |code| i32::try_from(code).unwrap_or(1)))
+}
+
+/// The terminal without its bar: the full screen as the region, the bar row cleared.
+fn bar_off(rows: u16) -> String {
+    format!("\x1b[r\x1b[{rows};1H\x1b[0m\x1b[2K")
 }
 
 struct Host {
@@ -228,29 +271,33 @@ struct Host {
     menu: Option<Menu>,
     /// The child's output held while the menu is open.
     held: Vec<u8>,
-    started: Instant,
-    last_pick: Option<&'static str>,
+    /// The machine as the daemon last said it is.
+    live: Live,
+    seed: Seed,
+    home: Home,
+    tx: Sender<Event>,
+    /// The child's pid, for the SIGCONT after a stop (0: unknown).
+    child_pid: u32,
+    /// The last action's result, and when it came: it shows for a moment.
+    notice: Option<(String, Instant)>,
     /// When the child last wrote: the bar waits for a quiet moment.
     last_output: Instant,
 }
 
 /// How long the child's output must pause before the bar is drawn in between.
 const QUIET: Duration = Duration::from_millis(25);
-
-struct Menu {
-    /// The child was on the alternate screen, which a second switch cannot nest in:
-    /// the screen is painted back from the shadow on close.
-    repaint: bool,
-}
-
-const MENU_ITEMS: [(&str, &str); 3] = [
-    ("1", "Switch account"),
-    ("2", "Router on/off"),
-    ("3", "Kill switch"),
-];
+/// How long an action's result stays in the bar.
+const NOTICE_FOR: Duration = Duration::from_secs(5);
 
 impl Host {
-    fn new(cols: u16, rows: u16) -> Self {
+    fn new(
+        seed: Seed,
+        home: Home,
+        tx: Sender<Event>,
+        cols: u16,
+        rows: u16,
+        child_pid: u32,
+    ) -> Self {
         let child_rows = rows.saturating_sub(1).max(1);
         Self {
             cols,
@@ -261,14 +308,27 @@ impl Host {
             dirty: true,
             menu: None,
             held: Vec::new(),
-            started: Instant::now(),
-            last_pick: None,
+            live: Live::AWAY,
+            seed,
+            home,
+            tx,
+            child_pid,
+            notice: None,
             last_output: Instant::now(),
         }
     }
 
     fn child_rows(&self) -> u16 {
         self.rows.saturating_sub(1).max(1)
+    }
+
+    fn pty_size(&self, rows: u16) -> PtySize {
+        PtySize {
+            rows,
+            cols: self.cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        }
     }
 
     fn output(&mut self, bytes: &[u8], out: &mut impl Write) -> Result<()> {
@@ -287,16 +347,30 @@ impl Host {
 
     fn input(&mut self, bytes: &[u8], out: &mut impl Write, writer: &mut impl Write) -> Result<()> {
         if self.menu.is_some() {
-            return self.menu_input(bytes, out);
+            // The menu key closes the menu, in whatever shape it arrives (its digits and
+            // letters must not be read as menu lines).
+            let Some(key) = find_menu_key(bytes) else {
+                return self.menu_input(bytes, out, writer);
+            };
+            let (before, rest) = bytes.split_at(key.at.min(bytes.len()));
+            self.menu_input(before, out, writer)?;
+            if self.menu.is_some() && !key.release {
+                self.close_menu(out)?;
+            }
+            return self.input(rest.get(key.len..).unwrap_or_default(), out, writer);
         }
-        if let Some((at, len)) = find_menu_key(bytes) {
-            let (before, rest) = bytes.split_at(at.min(bytes.len()));
+        if let Some(key) = find_menu_key(bytes) {
+            let (before, rest) = bytes.split_at(key.at.min(bytes.len()));
             writer.write_all(before)?;
             writer.flush()?;
+            let after = rest.get(key.len..).unwrap_or_default();
+            if key.release {
+                // The child never saw this key's press, so it does not see its release.
+                return self.input(after, out, writer);
+            }
             self.open_menu(out)?;
-            let after = rest.get(len..).unwrap_or_default();
             if !after.is_empty() {
-                self.menu_input(after, out)?;
+                self.menu_input(after, out, writer)?;
             }
         } else {
             writer.write_all(bytes)?;
@@ -305,7 +379,20 @@ impl Host {
         Ok(())
     }
 
-    fn resize(&mut self, cols: u16, rows: u16, out: &mut impl Write) -> Result<()> {
+    fn resized(
+        &mut self,
+        out: &mut impl Write,
+        master: &dyn portable_pty::MasterPty,
+    ) -> Result<()> {
+        let (cols, rows) = size();
+        trace(&format!("resize: {cols}x{rows}"));
+        self.set_size(cols, rows, out)?;
+        master.resize(self.pty_size(self.child_rows()))?;
+        Ok(())
+    }
+
+    /// The size as the terminal now has it: the region follows, the bar is redrawn.
+    fn set_size(&mut self, cols: u16, rows: u16, out: &mut impl Write) -> Result<()> {
         self.cols = cols;
         self.rows = rows;
         self.filter.set_rows(self.child_rows());
@@ -316,24 +403,71 @@ impl Host {
         Ok(())
     }
 
+    /// Back from a stop: raw mode again, the child on a clean top row (the shell's lines go up
+    /// into scrollback), a resize either way so a child that repaints on SIGWINCH repaints, then
+    /// the child continued (it is in a session of its own, so the shell's SIGCONT never reached it).
+    fn resumed(
+        &mut self,
+        out: &mut impl Write,
+        master: &dyn portable_pty::MasterPty,
+    ) -> Result<()> {
+        let (cols, rows) = size();
+        let position = crossterm::cursor::position();
+        trace(&format!("resumed: size {cols}x{rows}, cursor {position:?}"));
+        let (_, cursor_row) = position.unwrap_or((0, rows.saturating_sub(1)));
+        out.write_all(&clean_top(rows, cursor_row))?;
+        self.set_size(cols, rows, out)?;
+        master.resize(self.pty_size(self.child_rows()))?;
+        if self.child_rows() > 2 {
+            master.resize(self.pty_size(self.child_rows() - 1))?;
+            master.resize(self.pty_size(self.child_rows()))?;
+        }
+        if self.child_pid != 0 {
+            let continued = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(i32::try_from(self.child_pid).unwrap_or(-1)),
+                nix::sys::signal::Signal::SIGCONT,
+            );
+            trace(&format!("continued the child: {continued:?}"));
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
     fn tick(&mut self) {
-        let next = self.bar_now();
-        if next != self.bar {
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() >= NOTICE_FOR)
+        {
+            self.notice = None;
             self.dirty = true;
         }
     }
 
     fn bar_now(&self) -> Bar {
-        let elapsed = self.started.elapsed().as_secs();
-        let mut segments = vec![
-            "● zclaude host (prototype)".to_string(),
-            format!("up {}:{:02}", elapsed / 60, elapsed % 60),
-            "⌥Z or Ctrl-] menu".to_string(),
-        ];
-        if let Some(pick) = self.last_pick {
-            segments.insert(2, format!("picked: {pick}"));
+        let notice = self
+            .notice
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < NOTICE_FOR)
+            .map(|(text, _)| text.as_str());
+        Bar {
+            segments: self.live.segments(&self.seed.profile, notice, live::now()),
         }
-        Bar { segments }
+    }
+
+    fn live_changed(&mut self, live: Live, out: &mut impl Write) -> Result<()> {
+        self.live = live;
+        self.dirty = true;
+        if self.menu.is_some() {
+            self.draw_menu(out)?;
+        }
+        Ok(())
+    }
+
+    fn noticed(&mut self, text: String) {
+        trace(&format!("notice: {text}"));
+        self.notice = Some((text, Instant::now()));
+        self.dirty = true;
     }
 
     fn flush_bar(&mut self, out: &mut impl Write) -> Result<()> {
@@ -360,40 +494,78 @@ impl Host {
     }
 
     fn open_menu(&mut self, out: &mut impl Write) -> Result<()> {
-        let repaint = self.shadow.screen().alternate_screen();
-        if !repaint {
-            out.write_all(b"\x1b[?1049h")?;
-        }
-        self.menu = Some(Menu { repaint });
-        Self::draw_menu(out)
+        self.menu = Some(Menu::new(
+            self.shadow.screen().alternate_screen(),
+            self.consented(),
+        ));
+        self.draw_menu(out)
     }
 
-    fn draw_menu(out: &mut impl Write) -> Result<()> {
-        let mut text =
-            String::from("\x1b[?2026h\x1b[0m\x1b[H\x1b[2J\r\n  \x1b[1mzclaude\x1b[0m\r\n\r\n");
-        for (key, label) in MENU_ITEMS {
-            let _ = write!(text, "   {key}  {label}\r\n");
+    /// Routing may be turned on from the menu when it was on before: this session
+    /// started routed, or routing is on now.
+    fn consented(&self) -> bool {
+        self.seed.routed || self.live.routing
+    }
+
+    fn draw_menu(&self, out: &mut impl Write) -> Result<()> {
+        let Some(menu) = &self.menu else {
+            return Ok(());
+        };
+        if !menu.repaint {
+            out.write_all(b"\x1b[?1049h")?;
         }
-        text.push_str("\r\n   q  close\r\n\x1b[?2026l");
-        out.write_all(text.as_bytes())?;
+        out.write_all(menu.draw(&self.live, &self.seed.profile).as_bytes())?;
         out.flush()?;
         Ok(())
     }
 
-    fn menu_input(&mut self, bytes: &[u8], out: &mut impl Write) -> Result<()> {
-        for &byte in bytes {
-            if let Some((_, label)) = MENU_ITEMS
-                .iter()
-                .find(|(key, _)| key.as_bytes().first() == Some(&byte))
-            {
-                self.last_pick = Some(label);
-                return self.close_menu(out);
+    fn menu_input(
+        &mut self,
+        bytes: &[u8],
+        out: &mut impl Write,
+        writer: &mut impl Write,
+    ) -> Result<()> {
+        for (at, &byte) in bytes.iter().enumerate() {
+            let picked = self
+                .menu
+                .as_mut()
+                .map_or(Picked::Nothing, |menu| menu.key(byte, &self.live));
+            match picked {
+                Picked::Nothing => {}
+                Picked::Redraw => self.draw_menu(out)?,
+                Picked::Close => {
+                    self.close_menu(out)?;
+                    let rest = bytes.get(at + 1..).unwrap_or_default();
+                    if !rest.is_empty() {
+                        writer.write_all(rest)?;
+                        writer.flush()?;
+                    }
+                    return Ok(());
+                }
+                Picked::Say(text) => {
+                    self.close_menu(out)?;
+                    self.noticed(text);
+                    return Ok(());
+                }
+                Picked::Run(action) => {
+                    self.close_menu(out)?;
+                    self.run(action);
+                    return Ok(());
+                }
             }
-            if matches!(byte, b'q' | 0x1b | 0x1d | 0x03) {
-                return self.close_menu(out);
+            if picked == Picked::Redraw {
+                self.draw_menu(out)?;
             }
         }
         Ok(())
+    }
+
+    /// The action on its own thread; its result reaches the bar as a notice.
+    fn run(&self, action: Action) {
+        let tx = self.tx.clone();
+        action.run_off_thread(self.home.clone(), move |text| {
+            let _ = tx.send(Event::Notice(text));
+        });
     }
 
     fn close_menu(&mut self, out: &mut impl Write) -> Result<()> {
@@ -416,6 +588,42 @@ impl Host {
         self.dirty = true;
         Ok(())
     }
+}
+
+/// The child's exit, stop and continuation, as `waitpid` reports them (the
+/// pseudo-terminal's own `wait` does not look at stops).
+#[cfg(unix)]
+fn spawn_waiter(child: Box<dyn portable_pty::Child + Send + Sync>, tx: Sender<Event>) {
+    use nix::sys::wait::WaitPidFlag;
+    thread::spawn(move || {
+        let pid = nix::unistd::Pid::from_raw(
+            i32::try_from(child.process_id().unwrap_or(0)).unwrap_or(-1),
+        );
+        loop {
+            match nix::sys::wait::waitpid(pid, Some(WaitPidFlag::WUNTRACED)) {
+                Ok(nix::sys::wait::WaitStatus::Exited(_, code)) => {
+                    drop(child);
+                    let _ = tx.send(Event::Exit(u32::try_from(code).unwrap_or(1)));
+                    return;
+                }
+                Ok(nix::sys::wait::WaitStatus::Signaled(_, signal, _)) => {
+                    // As the shell reports it: 128 plus the signal.
+                    #[allow(clippy::cast_possible_wrap)]
+                    let code = 128i32.saturating_add(signal as i32);
+                    let _ = tx.send(Event::Exit(u32::try_from(code).unwrap_or(1)));
+                    return;
+                }
+                Ok(nix::sys::wait::WaitStatus::Stopped(_, _)) => {
+                    let _ = tx.send(Event::Stopped);
+                }
+                Ok(_) | Err(nix::errno::Errno::EINTR) => {}
+                Err(_) => {
+                    let _ = tx.send(Event::Exit(1));
+                    return;
+                }
+            }
+        }
+    });
 }
 
 fn spawn_input(tx: Sender<Event>) {
@@ -474,6 +682,20 @@ fn spawn_resizes(tx: Sender<Event>) {
                 }
             }
         }
+    });
+}
+
+/// Without `waitpid`'s view of stops: the child's exit as the pseudo-terminal reports it.
+#[cfg(not(unix))]
+fn spawn_waiter(mut child: Box<dyn portable_pty::Child + Send + Sync>, tx: Sender<Event>) {
+    thread::spawn(move || {
+        let code = child
+            .wait()
+            .ok()
+            .and_then(|status| status.exit_code())
+            .and_then(|code| u32::try_from(code).ok())
+            .unwrap_or(1);
+        let _ = tx.send(Event::Exit(code));
     });
 }
 

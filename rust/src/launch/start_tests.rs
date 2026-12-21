@@ -28,6 +28,7 @@ fn launch(world: &World, id: &str, input: &[&str], routing: RoutingPlan, lenient
         lenient,
         forward_signals: false,
         relay: None,
+        host: false,
     };
     launch_profile(&ctx, request, routing, || {})
 }

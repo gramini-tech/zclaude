@@ -148,6 +148,7 @@ pub fn cmd_exec(parsed: &Parsed, env: &Env) -> Outcome {
             args: &args,
             forward_signals,
             wrapper: parsed.flag("wrapper"),
+            host: !parsed.flag("wrapper"),
         },
         on_spawn,
     );
@@ -196,6 +197,8 @@ struct Exec<'a> {
     args: &'a [String],
     forward_signals: bool,
     wrapper: bool,
+    /// A terminal session of a person's (not the editor's wrapper): claude may run under the bar.
+    host: bool,
 }
 
 fn exec_on_account(exec: &Exec<'_>, on_spawn: impl FnOnce()) -> Outcome {
@@ -257,6 +260,7 @@ fn exec_on_account(exec: &Exec<'_>, on_spawn: impl FnOnce()) -> Outcome {
         lenient: true,
         forward_signals: exec.forward_signals,
         relay,
+        host: exec.host,
     };
     launch_profile(&ctx, request, RoutingPlan::Given(routing), on_spawn)
 }

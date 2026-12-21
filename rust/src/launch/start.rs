@@ -59,6 +59,8 @@ pub struct Request<'a> {
     pub lenient: bool,
     pub forward_signals: bool,
     pub relay: Option<Wanted>,
+    /// A person's session (never an editor's wrapper): claude may run under the bar.
+    pub host: bool,
 }
 
 const PROFILE_SOURCES: [(&str, &str); 3] = [
@@ -121,6 +123,7 @@ pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
         lenient: false,
         forward_signals: false,
         relay: None,
+        host: true,
     };
     launch_profile(&ctx, request, RoutingPlan::Decide, || {})
 }
@@ -487,6 +490,7 @@ fn launch_anthropic(
         session: Some(session),
         forward_signals: request.forward_signals,
         relay: request.relay,
+        host: request.host,
     };
     run_claude(ctx.home, &request.bin, &args, &child, options, on_spawn)
 }
@@ -566,6 +570,7 @@ fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl Fn
         session: Some(session),
         forward_signals: request.forward_signals,
         relay: request.relay,
+        host: request.host,
     };
     run_claude(ctx.home, &request.bin, &args, &child, options, on_spawn)
 }
