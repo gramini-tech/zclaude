@@ -11,11 +11,33 @@ use serde_json::{Value, json};
 
 use crate::accounts::client;
 
+/// A Google profile's sign-in is its key: replaced with the one in `GEMINI_API_KEY` or typed.
+fn sign_in_google(name: &str, parsed: &Parsed, env: &Env, client: &Client) -> Outcome {
+    let key = crate::accounts::cmd_add::gemini_key(parsed, env, cli::interactive())?;
+    let stored = client.post(
+        &format!("profiles/{name}/login"),
+        &json!({ "key": {
+            "apiKey": key,
+            "email": parsed.value("email").unwrap_or_default(),
+            "source": "manual",
+        }}),
+    )?;
+    cli::success(&format!(
+        "Key {} stored in {} for \"{name}\".",
+        cli::mask(&key),
+        client::text(&stored, "location")
+    ));
+    Ok(exit::OK)
+}
+
 /// Sign a profile in, given its record as the daemon keeps it.
 pub fn sign_in(record: &Value, parsed: &Parsed, env: &Env, client: &Client) -> Outcome {
     let name = client::text(record, "name");
     if client::text(record, "provider") == "zai" {
         return crate::accounts::zai::sign_in(&name, parsed, env, client);
+    }
+    if client::text(record, "provider") == "google" {
+        return sign_in_google(&name, parsed, env, client);
     }
     let bin = crate::accounts::claude_bin::require(env)?;
     let dir = client::text(record, "dir");
@@ -112,6 +134,29 @@ pub fn logout(parsed: &Parsed, env: &Env) -> Outcome {
     let client = client::connect(env)?;
     let name = parsed.arg(1).unwrap_or_default();
     let record = client::profile(&client, name, Some("be signed out; it has no login"))?;
+    if client::text(&record, "provider") == "google" {
+        let done = client.post(
+            &format!("profiles/{name}/login"),
+            &json!({ "step": "forget" }),
+        )?;
+        let from: Vec<&str> = done
+            .get("removed")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        if from.is_empty() {
+            cli::info(&format!("\"{name}\" had no stored Gemini key."));
+        } else {
+            cli::success(&format!(
+                "Removed the Gemini key for \"{name}\" from: {}.",
+                from.join(", ")
+            ));
+        }
+        cli::info(
+            "The key still exists in your Google project. Delete it at https://aistudio.google.com/apikey if you no longer need it.",
+        );
+        return Ok(exit::OK);
+    }
     if client::text(&record, "provider") == "zai" {
         let done = client.post(
             &format!("profiles/{name}/login"),

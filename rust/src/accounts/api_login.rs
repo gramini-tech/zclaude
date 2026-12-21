@@ -110,13 +110,23 @@ fn post(
     let registry = support::registry(ctx.home);
     let profile = require(&registry, name, Some("be signed in to; it has no login"))?;
     let now = Now::real();
-    if let Some(key) = call.body.get("zaiKey").filter(|k| k.is_object()) {
-        if call.flag("check") {
+    // `zaiKey` is Z.ai's (the sign-in mints it); `key` is any other key provider's (Google).
+    if let Some(key) = ["zaiKey", "key"]
+        .iter()
+        .find_map(|field| call.body.get(*field).filter(|k| k.is_object()))
+    {
+        if call.flag("check") && profile.provider == crate::providers::ProviderId::Zai {
             reject_bad_key(ctx, &text(key, "apiKey"))?;
+        }
+        let mut email = text(key, "email");
+        if email.is_empty() && profile.provider == crate::providers::ProviderId::Google {
+            // Replacing a key keeps the Google account it was stated under.
+            email = crate::accounts::google::email_of(ctx.home, &registry, &profile.name)
+                .unwrap_or_default();
         }
         let given = crate::accounts::store::GivenKey {
             api_key: text(key, "apiKey"),
-            email: text(key, "email"),
+            email,
             user_id: text(key, "userId"),
             key_name: text(key, "keyName"),
             source: key

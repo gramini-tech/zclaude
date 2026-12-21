@@ -22,6 +22,7 @@ pub mod create;
 pub mod doctor;
 pub mod follow;
 pub mod fsx;
+pub mod google;
 pub mod http;
 pub mod identity;
 pub mod list;
@@ -95,6 +96,9 @@ mod best_tests;
 #[cfg(test)]
 #[path = "goldens_tests.rs"]
 mod goldens_tests;
+#[cfg(test)]
+#[path = "google_tests.rs"]
+mod google_tests;
 #[cfg(test)]
 #[path = "local_tests.rs"]
 mod local_tests;

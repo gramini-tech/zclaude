@@ -1,0 +1,6 @@
+{
+  "models": [
+    {"name": "models/gemini-9-unlisted", "displayName": "Gemini 9", "inputTokenLimit": 500000, "outputTokenLimit": 8192, "supportedGenerationMethods": ["generateContent"]},
+    {"displayName": "no name"}
+  ]
+}

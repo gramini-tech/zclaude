@@ -264,6 +264,10 @@ pub struct Profile {
     pub endpoint: Option<String>,
     /// Quotas the owner declared, for a provider with no usage source (an object, kept verbatim).
     pub limits: Option<Map<String, Value>>,
+    /// Which account the credential is, when the credential cannot say: Google's key does not
+    /// name its project, so the owner states it (`google:<project>`; keys of one project share
+    /// their limits and are one account).
+    pub identity: Option<String>,
     /// Extra upstream headers, under the drivers' deny-list ([`crate::providers::refused_header`]).
     #[serde(default, deserialize_with = "deserialize_headers")]
     pub headers: BTreeMap<String, String>,
@@ -301,6 +305,7 @@ impl Default for Profile {
             server: None,
             endpoint: None,
             limits: None,
+            identity: None,
             headers: BTreeMap::new(),
             roles: Vec::new(),
             lock: None,
@@ -365,6 +370,9 @@ impl Profile {
         }
         if let Some(limits) = &self.limits {
             out.insert("limits".into(), Value::Object(limits.clone()));
+        }
+        if let Some(identity) = &self.identity {
+            out.insert("identity".into(), identity.clone().into());
         }
         if !self.headers.is_empty() {
             let headers: Map<String, Value> = self
@@ -633,6 +641,7 @@ impl Registry {
             server,
             endpoint: text(entry, "endpoint"),
             limits,
+            identity: text(entry, "identity").or_else(|| existing.and_then(|p| p.identity.clone())),
             headers,
             roles: match entry.get("roles") {
                 Some(given) => roles::from_value(Some(given)),
@@ -669,7 +678,8 @@ impl Registry {
                             }
                         }
                     }
-                    "label" | "server" | "endpoint" | "limits" | "headers" | "roles" | "lock" => {
+                    "label" | "server" | "endpoint" | "limits" | "identity" | "headers"
+                    | "roles" | "lock" => {
                         out.insert(key.clone(), value.clone());
                     }
                     _ => {}

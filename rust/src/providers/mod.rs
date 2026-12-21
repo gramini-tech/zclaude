@@ -22,11 +22,11 @@
 pub mod anthropic;
 pub mod catalog;
 mod chat;
+pub mod google;
 pub mod harness;
 pub mod local;
 mod messages;
 pub mod openai;
-mod pending;
 pub mod poll;
 pub mod translate;
 pub mod wire;
@@ -670,7 +670,7 @@ pub fn driver(id: ProviderId) -> &'static dyn Driver {
     static ANTHROPIC: anthropic::Anthropic = anthropic::Anthropic;
     static ZAI: zai::Zai = zai::Zai;
     static LOCAL: local::Local = local::Local;
-    static GOOGLE: pending::Pending = pending::Pending(ProviderId::Google);
+    static GOOGLE: google::Google = google::Google::new();
     static OPENAI: openai::OpenAi = openai::OpenAi;
     static XAI: xai::Xai = xai::Xai;
     match id {
@@ -833,7 +833,10 @@ mod tests {
         );
         assert!(flag("zai", |e| e.syncs));
         assert!(!flag("local", |e| e.launches_claude_code));
-        for off in ["google", "openai", "xai"] {
+        assert!(flag("google", |e| e.enabled
+            && e.syncs
+            && !e.launches_claude_code));
+        for off in ["openai", "xai"] {
             assert!(!flag(off, |e| e.enabled), "{off}: not offered yet");
         }
         let wire = serde_json::to_value(&listing).unwrap();

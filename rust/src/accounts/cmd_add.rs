@@ -77,7 +77,7 @@ pub(crate) fn name_hint(error: &PathError) -> String {
         _ => String::new(),
     }
 }
-/// `--provider` as one the drivers take (`Google`, `OpenAI` and `xAI` are listed as disabled until
+/// `--provider` as one the drivers take (`OpenAI` and `xAI` are listed as disabled until
 /// theirs land), or a usage error.
 pub(crate) fn parse_provider(value: Option<&str>) -> Result<Option<ProviderId>, CliError> {
     let Some(value) = value else {
@@ -164,6 +164,9 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
     let provider = ask_provider(provider_flag, interactive)?;
     if provider == ProviderId::Local {
         return add_local(parsed, env, &client, &name, interactive);
+    }
+    if provider == ProviderId::Google {
+        return add_google(parsed, env, &client, &name, interactive);
     }
     let share = ask_share(parsed.value("share"), interactive)?;
     // Trusted folders come along whenever settings are shared; MCP servers are
@@ -363,6 +366,87 @@ fn add_local(
         ));
     }
     cli::info("  It takes work when the router is on (`zclaude router on`).");
+    Ok(exit::OK)
+}
+
+/// The Gemini key: `GEMINI_API_KEY` where there is no terminal (or `--api-key` was not given),
+/// else typed without echo.
+pub(crate) fn gemini_key(
+    parsed: &Parsed,
+    env: &Env,
+    interactive: bool,
+) -> Result<String, CliError> {
+    if let Some(key) = env.pick(crate::providers::google::KEY_ENV)
+        && (!interactive || !parsed.flag("apiKey"))
+    {
+        return Ok(key.to_owned());
+    }
+    if !interactive {
+        return Err(CliError::usage(
+            "A Google profile needs its Gemini key: set GEMINI_API_KEY, or run this in a terminal.",
+        ));
+    }
+    Ok(
+        wizard::ask_secret(&mut wizard::gemini_key(), "The Gemini key")?
+            .trim()
+            .to_owned(),
+    )
+}
+
+/// `account add <name> --provider google --project <id> [--limits <json>] [--email <address>]`:
+/// the key (`GEMINI_API_KEY` or typed), the project it belongs to and the limits declared for it.
+fn add_google(
+    parsed: &Parsed,
+    env: &Env,
+    client: &Client,
+    name: &str,
+    interactive: bool,
+) -> Outcome {
+    let Some(project) = parsed.value("project") else {
+        return Err(CliError::usage(
+            "A Google profile needs the GCP project its key belongs to: --project <id>.",
+        )
+        .with_hint(
+            r#"Example: zclaude account add research --provider google --project my-research-1234 --limits '{"plan":"free"}'"#,
+        ));
+    };
+    let limits: Value = match parsed.value("limits") {
+        None => Value::Null,
+        Some(text) => serde_json::from_str(text).map_err(|e| {
+            CliError::usage(format!("--limits is not JSON ({e})")).with_hint(
+                r#"Examples: '{"plan":"free"}', '{"plan":"metered","dailyBudgetUsd":5}', '{"plan":"credits","monthlyUsd":10,"rolloverMonths":12}'"#,
+            )
+        })?,
+    };
+    let key = gemini_key(parsed, env, interactive)?;
+    let body = json!({
+        "name": name,
+        "provider": "google",
+        "project": project,
+        "limits": limits,
+        "apiKey": key,
+        "email": parsed.value("email").unwrap_or_default(),
+    });
+    let made = client.post("profiles", &body)?;
+    let record = made.get("profile").cloned().unwrap_or(Value::Null);
+    cli::success(&format!(
+        "Added \"{}\" ({}, {}), key {} stored in {}.",
+        client::text(&record, "name"),
+        driver(ProviderId::Google).label(),
+        client::text(&record, "identity"),
+        cli::mask(&key),
+        client::text(&made, "location")
+    ));
+    for warning in made
+        .get("warnings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        cli::warn(&format!("  {warning}"));
+    }
+    cli::info("  It takes research work when the router is on (`zclaude router on`).");
     Ok(exit::OK)
 }
 

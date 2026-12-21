@@ -269,6 +269,9 @@ pub fn delete_key(
         }
     }
     let _ = fs::remove_file(&profile_file);
+    // A profile that holds only a key (Google) has no other file in its directory; one with a
+    // login keeps its config directory, and the removal of a non-empty directory just fails.
+    let _ = fs::remove_dir(&root);
     removed
 }
 

@@ -260,6 +260,20 @@ pub fn api_key() -> Password<'static> {
         })
 }
 
+/// A Gemini API key, shown as asterisks while it is typed.
+#[must_use]
+pub fn gemini_key() -> Password<'static> {
+    Password::new("Paste your Gemini API key:")
+        .masked('*')
+        .validated(&|text: &str| {
+            if text.trim().chars().count() >= 20 {
+                Ok(())
+            } else {
+                Err("That does not look like a Gemini API key.".to_owned())
+            }
+        })
+}
+
 /// The launch picker without usage: the profiles by label, the highlighted
 /// one's description beneath (Node's ui/menu.js).
 #[must_use]

@@ -149,6 +149,11 @@ pub fn usage_key(profile: &Profile, identity: Option<&Identity>) -> String {
         ProviderId::Anthropic => {
             crate::accounts::identity::filed_under(identity, profile.account(), &profile.name)
         }
+        // Google's limits belong to the project, so every key of one project is one pool.
+        ProviderId::Google => profile
+            .identity
+            .clone()
+            .unwrap_or_else(|| format!("google:{}", profile.name)),
         // A key provider the drivers do not serve yet: its own pool, named by profile.
         _ => format!("{}:{}", profile.provider, profile.name),
     }
@@ -184,6 +189,14 @@ pub fn signed_in_text(probe: &Probe, profile: &Profile, home: &Home) -> String {
             "z.ai coding plan".to_owned()
         } else {
             "z.ai coding plan, no key stored".to_owned()
+        };
+    }
+    if profile.provider == ProviderId::Google {
+        let project = profile.identity.as_deref().unwrap_or("google");
+        return if probe.signed_in == Some(SignedIn::Yes(true)) {
+            format!("gemini api key, {project}")
+        } else {
+            format!("gemini api key, {project}, no key stored")
         };
     }
     match probe.signed_in {

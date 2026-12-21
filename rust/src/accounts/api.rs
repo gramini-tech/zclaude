@@ -184,6 +184,9 @@ fn add(ctx: &Ctx<'_>, call: &Call) -> Reply {
     if provider == ProviderId::Local {
         return add_local(ctx, call, name);
     }
+    if provider == ProviderId::Google {
+        return add_google(ctx, call, name);
+    }
     let share = share_of(call.body.get("share"))?;
     let asked = crate::accounts::create::NewProfile {
         name: name.to_owned(),
@@ -206,8 +209,41 @@ fn add(ctx: &Ctx<'_>, call: &Call) -> Reply {
     )
 }
 
+/// `POST profiles` for Google: `project`, `apiKey`, `limits` (an object) and `email`. The key is
+/// stored and the profile registered in one call; neither is kept without the other.
+fn add_google(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
+    use crate::accounts::google::{AddError, NewGoogle};
+    let asked = NewGoogle {
+        name: name.to_owned(),
+        project: call.field("project").unwrap_or_default().to_owned(),
+        limits: call.body.get("limits").cloned().unwrap_or(Value::Null),
+        api_key: call.field("apiKey").unwrap_or_default().to_owned(),
+        email: call.field("email").unwrap_or_default().to_owned(),
+    };
+    let mut registry = support::registry(ctx.home);
+    let added = crate::accounts::google::add(
+        ctx.home,
+        ctx.env,
+        &support::keychain(),
+        &mut registry,
+        &asked,
+        Now::real(),
+    )
+    .map_err(|e| match e {
+        AddError::Name(p) => path_error(&p),
+        AddError::Store(message) => ApiError::internal(message),
+        other => ApiError::invalid(other.to_string()),
+    })?;
+    (ctx.emit)(json!({ "kind": "profiles", "name": added.profile.name }));
+    Ok(json!({
+        "profile": added.profile.to_value(),
+        "location": added.location,
+        "warnings": added.warnings,
+    }))
+}
+
 /// A provider `POST profiles` takes: one the drivers name, with an enabled auth scheme.
-/// The others (`Google`, `OpenAI`, `xAI`) are listed by `GET providers` as disabled until their
+/// The others (`OpenAI`, `xAI`) are listed by `GET providers` as disabled until their
 /// drivers land.
 fn addable_provider(word: &str) -> Result<ProviderId, ApiError> {
     let known: Vec<&str> = crate::providers::listing()

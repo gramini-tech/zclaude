@@ -118,27 +118,27 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n❯ A model server of your own (vLLM)\n\non your LAN or VPN; takes sonnet- and haiku-class work through the router, never\n the main agent\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n❯ A model server of your own (vLLM)\n  A Google Gemini API key\n\non your LAN or VPN; takes sonnet- and haiku-class work through the router, never\n the main agent\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n❯ A Google Gemini API key\n\nGemini through the Gemini API for research work, under limits you declare; a fre\ne key takes no repository content\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[A",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n❯ A model server of your own (vLLM)\n\non your LAN or VPN; takes sonnet- and haiku-class work through the router, never\n the main agent\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n❯ A model server of your own (vLLM)\n  A Google Gemini API key\n\non your LAN or VPN; takes sonnet- and haiku-class work through the router, never\n the main agent\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A model server of your own (vLLM)\u001b[58G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A model server of your own (vLLM)\u001b[58G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "local"
@@ -152,15 +152,15 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "2",
-          "out": "\u001b[24G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[24G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[22G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM Coding Plan\u001b[47G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[22G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM Coding Plan\u001b[47G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "zai"
@@ -174,15 +174,15 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "a z",
-          "out": "\u001b[24G\u001b[25G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G\u001b[24G"
+          "out": "\u001b[24G\u001b[25G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G\u001b[24G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[21G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM Coding Plan\u001b[47G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[21G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM Coding Plan\u001b[47G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "zai"
@@ -196,15 +196,15 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nClaude subscription or Console billi\nng, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nClaude subscription or Console billi\nng, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nGLM models through api.z.ai, signed\nin through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nGLM models through api.z.ai, signed\nin through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM C\noding Plan\u001b[11G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM C\noding Plan\u001b[11G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "zai"
@@ -720,11 +720,11 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u0003",

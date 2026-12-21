@@ -1,0 +1,8 @@
+{
+  "models": [
+    {"name": "models/gemini-4-neon", "version": "4", "displayName": "Gemini 4 Neon", "description": "synthetic", "inputTokenLimit": 1048576, "outputTokenLimit": 65536, "supportedGenerationMethods": ["generateContent", "countTokens"]},
+    {"name": "models/gemini-4-hydrogen", "displayName": "Gemini 4 Hydrogen", "inputTokenLimit": 1048576, "outputTokenLimit": 32768, "supportedGenerationMethods": ["generateContent", "countTokens", "batchGenerateContent"]},
+    {"name": "models/text-embedding-9", "displayName": "Text Embedding 9", "inputTokenLimit": 2048, "outputTokenLimit": 1, "supportedGenerationMethods": ["embedContent"]}
+  ],
+  "nextPageToken": "page 2/=="
+}

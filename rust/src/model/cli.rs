@@ -27,12 +27,14 @@ const COMMAND_GROUPS: [&str; 11] = [
     "account", "router", "sync", "setup", "self", "use", "pin", "help", "api", "mode", "open",
 ];
 
-const VALUE_FLAGS: [(&str, &str); 16] = [
+const VALUE_FLAGS: [(&str, &str); 18] = [
     ("--callback-port", "callbackPort"),
     ("--account", "profile"),
     ("--provider", "provider"),
     ("--share", "share"),
     ("--email", "email"),
+    ("--project", "project"),
+    ("--limits", "limits"),
     ("--log-level", "logLevel"),
     ("--class", "class"),
     ("--log-file", "logFile"),
