@@ -343,11 +343,7 @@ fn listen(ctx: &Ctx<'_>, call: &Call) -> Reply {
 
 /// `POST setup/restart`: restart the daemon a moment after this reply is sent (the page's session ends with it).
 fn restart(ctx: &Ctx<'_>) -> Value {
-    let (home, env) = (ctx.home.clone(), ctx.env.clone());
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(1500));
-        let _ = crate::service::system::restart_daemon(&home, &env);
-    });
+    crate::service::system::restart_daemon_soon(ctx.home, ctx.env);
     json!({ "restart": "scheduled" })
 }
 

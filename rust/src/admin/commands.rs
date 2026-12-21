@@ -271,12 +271,17 @@ fn self_update(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
                 report.to,
                 report.path.display()
             ));
-            match crate::service::system::restart_daemon(home, env) {
+            let after = crate::service::system::restart_after_update(home, env);
+            for name in &after.services {
+                info(&format!("The {name} service restarted on the new version."));
+            }
+            match after.daemon {
                 Restart::NotRunning => {}
                 Restart::Restarted => info("The daemon restarted on the new version."),
-                Restart::NotAService => info(
-                    "The daemon was started by hand and still runs the old version: stop it and run `zclaude router serve` again, or `zclaude setup services`.",
-                ),
+                Restart::NotAService => info(&format!(
+                    "The daemon was started by hand and still runs {}: stop it, then run `zclaude router serve` again (or `zclaude setup services`, which runs it for you).",
+                    report.from
+                )),
             }
             mention_stale_extension(env);
         }

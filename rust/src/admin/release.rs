@@ -22,6 +22,12 @@ pub const REPO: &str = "gramini-tech/zclaude";
 /// The checksum file every release carries.
 pub const SUMS_ASSET: &str = "SHA256SUMS";
 const DEFAULT_API: &str = "https://api.github.com";
+/// The latest-release lookup: a stale cache must not hold a command or a page for long.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
+/// A binary download (the release binary is some 6 MB; a slow link gets ten minutes).
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// `gh auth status` and `gh api` are lookups too; a download through `gh` gets the download's limit.
+const GH_TIMEOUT: Duration = Duration::from_secs(15);
 /// A binary larger than this is refused (the release binary is about 6 MB).
 const MAX_BINARY_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_SUMS_BYTES: u64 = 1024 * 1024;
@@ -78,27 +84,66 @@ pub fn this_asset() -> Result<String, ReleaseError> {
     })
 }
 
-/// The numeric parts of a version (`v1.2.3-rc1` is `[1, 2, 3]`).
-fn parts(version: &str) -> Vec<u64> {
-    version
-        .trim()
-        .trim_start_matches('v')
-        .split(['-', '+'])
-        .next()
-        .unwrap_or_default()
-        .split('.')
-        .map(|p| p.parse().unwrap_or(0))
-        .collect()
+/// A version as `compare_versions` reads it: the numeric parts (`v1.2.3` is `[1, 2, 3]`) and
+/// the pre-release identifiers (`1.2.3-rc.2+build` is `["rc", "2"]`; build metadata is ignored).
+struct Version<'a> {
+    numbers: Vec<u64>,
+    pre: Vec<&'a str>,
 }
 
-/// `Greater` when `a` is the newer version.
+fn version(text: &str) -> Version<'_> {
+    let text = text.trim().trim_start_matches('v');
+    let (core, rest) = text.split_once(['-', '+']).unwrap_or((text, ""));
+    // The separator is not in `rest`: a `-` in the text starts a pre-release (up to any `+`),
+    // a `+` alone starts build metadata.
+    let pre = if text.as_bytes().get(core.len()) == Some(&b'-') {
+        rest.split('+').next().unwrap_or("")
+    } else {
+        ""
+    };
+    Version {
+        numbers: core.split('.').map(|p| p.parse().unwrap_or(0)).collect(),
+        pre: pre.split('.').filter(|p| !p.is_empty()).collect(),
+    }
+}
+
+fn identifier(a: &str, b: &str) -> Ordering {
+    match (a.parse::<u64>(), b.parse::<u64>()) {
+        // Numeric identifiers compare as numbers and rank below alphanumeric ones (semver 11.4).
+        (Ok(x), Ok(y)) => x.cmp(&y),
+        (Ok(_), Err(_)) => Ordering::Less,
+        (Err(_), Ok(_)) => Ordering::Greater,
+        (Err(_), Err(_)) => a.cmp(b),
+    }
+}
+
+/// `Greater` when `a` is the newer version, in semver order: numbers first, then a
+/// pre-release, which is older than the release of the same numbers (`0.7.0-rc.1` is older
+/// than `0.7.0`, and `0.8.0-rc.1` than `0.8.0`, but newer than `0.7.9`).
 #[must_use]
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    let (x, y) = (parts(a), parts(b));
-    (0..x.len().max(y.len()))
-        .map(|i| x.get(i).unwrap_or(&0).cmp(y.get(i).unwrap_or(&0)))
+    let (x, y) = (version(a), version(b));
+    (0..x.numbers.len().max(y.numbers.len()))
+        .map(|i| {
+            x.numbers
+                .get(i)
+                .unwrap_or(&0)
+                .cmp(y.numbers.get(i).unwrap_or(&0))
+        })
         .find(|o| o.is_ne())
         .unwrap_or(Ordering::Equal)
+        .then_with(|| match (x.pre.is_empty(), y.pre.is_empty()) {
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => x
+                .pre
+                .iter()
+                .zip(&y.pre)
+                .map(|(a, b)| identifier(a, b))
+                .find(|o| o.is_ne())
+                .unwrap_or_else(|| x.pre.len().cmp(&y.pre.len())),
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,7 +216,7 @@ impl Source {
         if let Some(base) = env.pick("ZCLAUDE_RELEASES_URL") {
             return Self::Http {
                 base: base.trim_end_matches('/').to_owned(),
-                token: token(env),
+                token: token(env, base),
             };
         }
         if let Some(gh) = find_on_path("gh", env.get("PATH").unwrap_or_default())
@@ -181,7 +226,7 @@ impl Source {
         }
         Self::Http {
             base: DEFAULT_API.to_owned(),
-            token: token(env),
+            token: token(env, DEFAULT_API),
         }
     }
 
@@ -190,9 +235,9 @@ impl Source {
         let path = format!("repos/{REPO}/releases/latest");
         let body = match self {
             Self::Gh(gh) => {
-                let out = run_gh(gh, &["api", &path])?;
-                if !out.status.success() {
-                    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+                let out = run_gh(gh, &["api", &path], GH_TIMEOUT)?;
+                if !out.ok {
+                    let text = out.stderr;
                     return Err(if text.contains("404") {
                         ReleaseError::NoRelease
                     } else {
@@ -202,7 +247,7 @@ impl Source {
                 out.stdout
             }
             Self::Http { base, token } => {
-                let response = http_client(Duration::from_secs(10))?
+                let response = http_client(LOOKUP_TIMEOUT)?
                     .get(format!("{base}/{path}"))
                     .header("Accept", "application/vnd.github+json")
                     .headers(auth(token.as_deref()))
@@ -255,14 +300,21 @@ impl Source {
                         &scratch.to_string_lossy(),
                         "--clobber",
                     ],
+                    DOWNLOAD_TIMEOUT,
                 );
-                let moved = out.and_then(|o| {
-                    if o.status.success() {
-                        std::fs::rename(scratch.join(name), dest).map_err(ReleaseError::from)
+                let moved = out.and_then(|out| {
+                    if out.ok {
+                        let file = scratch.join(name);
+                        if !file.is_file() {
+                            return Err(ReleaseError::Network(format!(
+                                "gh release download did not produce {name}"
+                            )));
+                        }
+                        std::fs::rename(&file, dest).map_err(ReleaseError::from)
                     } else {
                         Err(ReleaseError::Network(format!(
                             "gh release download failed: {}",
-                            String::from_utf8_lossy(&o.stderr).trim()
+                            out.stderr.trim()
                         )))
                     }
                 });
@@ -292,7 +344,7 @@ impl Source {
                             tag: release.tag.clone(),
                             name: name.to_owned(),
                         })?;
-                let response = http_client(Duration::from_secs(600))?
+                let response = http_client(DOWNLOAD_TIMEOUT)?
                     .get(url)
                     .header("Accept", "application/octet-stream")
                     .headers(auth(token.as_deref()))
@@ -306,20 +358,28 @@ impl Source {
     }
 }
 
-fn token(env: &Env) -> Option<String> {
-    env.pick("GH_TOKEN")
-        .or_else(|| env.pick("GITHUB_TOKEN"))
+/// `GH_TOKEN` or `GITHUB_TOKEN`, for the GitHub API only: a mirror named by
+/// `ZCLAUDE_RELEASES_URL` is asked without it, so the token never reaches another host.
+fn token(env: &Env, base: &str) -> Option<String> {
+    (base == DEFAULT_API)
+        .then(|| env.pick("GH_TOKEN").or_else(|| env.pick("GITHUB_TOKEN")))
+        .flatten()
         .map(str::to_owned)
 }
 
+/// The error as a person reads it: reqwest's builder errors name no cause in their `Display`
+/// (`builder error` alone for a relative asset address), so the cause is added here.
 fn network(error: &reqwest::Error) -> ReleaseError {
-    ReleaseError::Network(format!("could not reach GitHub: {error}"))
+    let cause = std::error::Error::source(error)
+        .map(|source| format!(" ({source})"))
+        .unwrap_or_default();
+    ReleaseError::Network(format!("could not reach GitHub: {error}{cause}"))
 }
 
 fn http_client(timeout: Duration) -> Result<reqwest::blocking::Client, ReleaseError> {
     reqwest::blocking::Client::builder()
         .user_agent(concat!("zclaude/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(10))
+        .connect_timeout(timeout.min(Duration::from_secs(10)))
         .timeout(timeout)
         .build()
         .map_err(|e| network(&e))
@@ -343,16 +403,42 @@ pub fn find_on_path(name: &str, path: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-fn run_gh(gh: &Path, args: &[&str]) -> Result<std::process::Output, ReleaseError> {
-    Command::new(gh)
-        .args(args)
-        .env("GH_PROMPT_DISABLED", "1")
-        .output()
-        .map_err(|e| ReleaseError::Network(format!("could not run gh: {e}")))
+/// What one `gh` run said; a service manager's answer is data, so a failure carries `ok: false`.
+#[derive(Debug)]
+struct GhRan {
+    ok: bool,
+    stdout: Vec<u8>,
+    stderr: String,
+}
+
+/// Run `gh` with `args`, killed when it outlives `limit`.
+fn run_gh(gh: &Path, args: &[&str], limit: Duration) -> Result<GhRan, ReleaseError> {
+    let mut command = Command::new(gh);
+    command.args(args).env("GH_PROMPT_DISABLED", "1");
+    // Its own process group, so the limit ends anything gh started as well as gh.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let ran = crate::model::proc::run(&mut command, None, limit)
+        .map_err(|e| ReleaseError::Network(format!("could not run gh: {e}")))?;
+    if ran.timed_out {
+        return Err(ReleaseError::Network(format!(
+            "gh {} did not answer in {} seconds",
+            args.first().copied().unwrap_or_default(),
+            limit.as_secs()
+        )));
+    }
+    Ok(GhRan {
+        ok: ran.ok,
+        stdout: ran.stdout.into_bytes(),
+        stderr: ran.stderr,
+    })
 }
 
 fn gh_signed_in(gh: &Path) -> bool {
-    run_gh(gh, &["auth", "status"]).is_ok_and(|o| o.status.success())
+    run_gh(gh, &["auth", "status"], GH_TIMEOUT).is_ok_and(|ran| ran.ok)
 }
 
 /// Writes through to a file while hashing and counting.
@@ -396,12 +482,16 @@ fn save_hashed(
             limit,
         });
     }
-    sink.inner.sync_all()?;
+    // The file on disk is either whole or gone: a failed flush leaves nothing to verify against later.
+    if let Err(error) = sink.inner.sync_all() {
+        let _ = std::fs::remove_file(dest);
+        return Err(error.into());
+    }
     Ok(hex(&sink.hasher.finalize()))
 }
 
 /// The SHA-256 of a file, as lowercase hex.
-pub fn sha256_file(path: &Path) -> io::Result<String> {
+fn sha256_file(path: &Path) -> io::Result<String> {
     let mut sink = Hashing {
         inner: io::sink(),
         hasher: Sha256::new(),
@@ -475,8 +565,32 @@ mod tests {
         assert_eq!(compare_versions("0.7.0", "0.6.9"), Ordering::Greater);
         assert_eq!(compare_versions("v1.0", "1.0.0"), Ordering::Equal);
         assert_eq!(compare_versions("0.10.0", "0.9.0"), Ordering::Greater);
-        assert_eq!(compare_versions("1.0.0-rc1", "1.0.0"), Ordering::Equal);
         assert_eq!(compare_versions("0.1.0", "0.2.0"), Ordering::Less);
+    }
+
+    #[test]
+    fn a_prerelease_is_older_than_its_release_and_ordered_among_its_own() {
+        assert_eq!(compare_versions("0.7.0", "0.7.0-rc.1"), Ordering::Greater);
+        assert_eq!(
+            compare_versions("0.7.0-rc.2", "0.7.0-rc.1"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_versions("0.7.0-rc.1", "0.7.0-rc.1+build.5"),
+            Ordering::Equal
+        );
+        assert_eq!(compare_versions("0.7.0+build.5", "0.7.0"), Ordering::Equal);
+        assert_eq!(compare_versions("0.8.0-rc.1", "0.7.9"), Ordering::Greater);
+        assert_eq!(
+            compare_versions("1.0.0-alpha", "1.0.0-alpha.1"),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_versions("1.0.0-alpha.1", "1.0.0-beta.2"),
+            Ordering::Less
+        );
+        assert_eq!(compare_versions("1.0.0-1", "1.0.0-alpha"), Ordering::Less);
+        assert_eq!(compare_versions("v0.7.0-rc.1", "0.7.0"), Ordering::Less);
     }
 
     #[test]
@@ -507,12 +621,34 @@ mod tests {
         assert!(Release::from_json(&serde_json::json!({"assets": []})).is_none());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_gh_that_does_not_answer_within_its_limit_is_a_network_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let gh = dir.path().join("gh");
+        std::fs::write(&gh, "#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        let error = run_gh(&gh, &["api", "x"], Duration::from_millis(300)).unwrap_err();
+        assert!(matches!(error, ReleaseError::Network(_)), "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "gh was killed at its limit"
+        );
+    }
+
     #[test]
     fn the_source_follows_the_environment() {
         let mirror = Env::from_pairs([("ZCLAUDE_RELEASES_URL", "http://h:1/"), ("GH_TOKEN", "t")]);
         assert!(matches!(
             Source::pick(&mirror),
-            Source::Http { ref base, token: Some(_) } if base == "http://h:1"
+            Source::Http { ref base, ref token } if base == "http://h:1" && token.is_none()
+        ));
+        let github = Env::from_pairs([("PATH", "/nonexistent"), ("GITHUB_TOKEN", "t")]);
+        assert!(matches!(
+            Source::pick(&github),
+            Source::Http { ref base, token: Some(_) } if base == DEFAULT_API
         ));
         let none = Env::from_pairs([("PATH", "/nonexistent")]);
         assert!(matches!(

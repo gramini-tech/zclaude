@@ -23,6 +23,11 @@ pub enum UpdateError {
     Checkout,
     #[error("the downloaded binary does not run: {0}")]
     NotRunnable(String),
+    #[error("{path} was not replaced: {source}")]
+    NotWritable {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }
@@ -36,6 +41,11 @@ impl From<UpdateError> for ApiError {
             UpdateError::Release(ReleaseError::UnsupportedPlatform { .. })
             | UpdateError::Checkout => Self::invalid(message)
                 .with_hint("Update a source build with `git pull` and `cargo build --release`."),
+            UpdateError::NotWritable { .. } => {
+                Self::new(crate::model::api::ErrorKind::Conflict, message).with_hint(
+                    "Its folder must be writable by this account. `zclaude self install` keeps zclaude in ~/.zclaude/bin; a copy elsewhere is replaced as the account that owns it.",
+                )
+            }
             UpdateError::Release(ReleaseError::Io(_)) | UpdateError::Io(_) => {
                 Self::internal(message)
             }
@@ -81,14 +91,15 @@ pub fn replace_binary(new: &Path, target: &Path) -> std::io::Result<()> {
     std::fs::rename(new, target)
 }
 
+/// Mode 0755, for a binary about to be run and installed (`self update`'s download, `self install`'s copy).
 #[cfg(unix)]
-fn make_executable(path: &Path) -> std::io::Result<()> {
+pub(crate) fn make_executable(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }
 
 #[cfg(not(unix))]
-fn make_executable(_path: &Path) -> std::io::Result<()> {
+pub(crate) fn make_executable(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
@@ -135,19 +146,71 @@ pub fn update_binary(
         return Ok(report(Outcome::UpToDate));
     }
     let dir = target.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir)?;
+    // Every file error from here on is about the folder the binary lives in (staging beside
+    // it, the rename onto it): named as such, with the way on.
+    let in_target_folder = |error: UpdateError| match error {
+        UpdateError::Release(ReleaseError::Io(source)) | UpdateError::Io(source) => {
+            UpdateError::NotWritable {
+                path: target.to_path_buf(),
+                source,
+            }
+        }
+        other => other,
+    };
     let staged = dir.join(format!(".zclaude-update-{}.tmp", std::process::id()));
-    let done = (|| {
-        fetch_verified(source, &release, asset, &staged)?;
-        make_executable(&staged)?;
-        smoke_test(&staged).map_err(UpdateError::NotRunnable)?;
-        replace_binary(&staged, target)?;
-        Ok(report(Outcome::Updated))
-    })();
+    let done: Result<Report, UpdateError> = std::fs::create_dir_all(dir)
+        .map_err(UpdateError::from)
+        .and_then(|()| {
+            remove_stale_staging(dir);
+            (|| {
+                fetch_verified(source, &release, asset, &staged)?;
+                make_executable(&staged)?;
+                smoke_test(&staged).map_err(UpdateError::NotRunnable)?;
+                replace_binary(&staged, target)?;
+                Ok(report(Outcome::Updated))
+            })()
+        })
+        .map_err(in_target_folder);
     if done.is_err() {
         let _ = std::fs::remove_file(&staged);
     }
     done
+}
+
+/// Take out what an update that was killed left in `dir`: its staged download
+/// (`.zclaude-update-<pid>.tmp`, the sums beside it) or a `gh` download's directory
+/// (`.gh-<pid>-<asset>/`), for a pid that no longer runs. A live pid's files are another
+/// update in flight and stay.
+fn remove_stale_staging(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let pid = [".zclaude-update-", ".gh-"]
+            .into_iter()
+            .find_map(|prefix| name.strip_prefix(prefix))
+            .map(|rest| {
+                rest.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+            })
+            .and_then(|digits| digits.parse::<u32>().ok());
+        let stale = pid.is_some_and(|pid| {
+            pid != std::process::id() && !crate::model::router_state::pid_alive(pid)
+        });
+        if stale {
+            let path = entry.path();
+            let gone = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            if let Err(error) = gone {
+                tracing::debug!(target: "update", path = %path.display(), %error, "a leftover of an earlier update stayed");
+            }
+        }
+    }
 }
 
 /// What the last lookup of the latest version found.
@@ -203,7 +266,8 @@ pub fn latest_version(home: &Home, env: &Env, refresh: bool) -> Option<String> {
         } else {
             RETRY_FAILED_MS
         };
-        now.saturating_sub(last.at_ms) < every
+        // A check dated ahead of now (the clock went back) is stale, not fresh.
+        last.at_ms <= now && now - last.at_ms < every
     });
     let known = cached.and_then(|last| last.latest);
     if (fresh || env.flag("ZCLAUDE_NO_UPDATE_CHECK")) && !refresh {

@@ -39,7 +39,29 @@ fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<String
     })
 }
 
+/// End the child; when it leads a process group of its own, the group (what it started goes too).
+#[cfg(unix)]
+fn kill(child: &mut std::process::Child) {
+    use nix::sys::signal::{Signal, kill as signal};
+    use nix::unistd::Pid;
+    // `-pid` names the group the child leads; a child in another group has none, and this is refused.
+    let _ = signal(
+        Pid::from_raw(-i32::try_from(child.id()).unwrap_or(i32::MAX)),
+        Signal::SIGKILL,
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(not(unix))]
+fn kill(child: &mut std::process::Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Run `command`, `input` on its stdin (none: no stdin); kill it when it outlives `limit`.
+/// A command given its own process group (unix, `process_group(0)`) has that whole group
+/// killed, so a grandchild holding the pipes does not hold the caller past the limit.
 pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::io::Result<Ran> {
     let mut child = command
         .stdin(if input.is_some() {
@@ -60,8 +82,7 @@ pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::
         match child.try_wait()? {
             Some(status) => break (status.success(), status.code(), false),
             None if started.elapsed() >= limit => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill(&mut child);
                 break (false, None, true);
             }
             None => std::thread::sleep(Duration::from_millis(20)),

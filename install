@@ -15,7 +15,8 @@
 #   5. Offers the VS Code status bar item and the background token renewal when
 #      there is a terminal to ask on, and installs them without asking when
 #      there is not.
-#   6. Runs `zclaude setup services`: the daemon, kept running by launchd or systemd.
+#   6. Runs `zclaude setup services --restart`: the daemon, kept running by launchd or systemd,
+#      restarted onto the binary just installed when it was running.
 #
 # Where the release comes from, first match wins:
 #   ZCLAUDE_INSTALL_SOURCE    a local directory holding the binary and SHA256SUMS (offline
@@ -227,11 +228,12 @@ fi
 # ----------------------------------------------------------------- services
 # The daemon serves the API every client reads (the CLI, the editor item and the
 # web console) and routes when routing is on. On a machine that already had it,
-# this rewrites its service file for the binary just installed.
+# the service file is the same (the binary lives at the same path), so --restart
+# is what puts a running daemon onto the binary just installed.
 if [ -n "${ZCLAUDE_INSTALL_NO_SERVICES:-}" ]; then
   info "Skipping the daemon (ZCLAUDE_INSTALL_NO_SERVICES is set). Start it later with: zclaude setup services"
 else
-  "$BIN" setup services || warn "The daemon's service did not install. Try: zclaude setup services"
+  "$BIN" setup services --restart || warn "The daemon's service did not install. Try: zclaude setup services"
 fi
 
 # ------------------------------------------------------------------- verify

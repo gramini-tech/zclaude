@@ -745,3 +745,45 @@ fn ending_a_windows_service_ends_the_cmd_wrapper_and_the_service_it_started() {
         "only numbers are pids"
     );
 }
+
+#[test]
+fn a_restart_touches_a_service_only_when_the_manager_runs_it() {
+    // Linux: `try-restart` on a loaded, inactive unit exits 0 and does nothing, so a daemon
+    // started by hand must not be reported as restarted.
+    let bed = Bed::own();
+    let manager = bed.manager(Platform::Linux);
+    bed.fake.answer(&["is-active"], Fake::failed(3, "inactive"));
+    assert!(!manager.running(&ROUTER));
+    assert!(!manager.restart(&ROUTER));
+    assert!(
+        bed.fake.log().iter().all(|c| !c.contains("try-restart")),
+        "{:?}",
+        bed.fake.log()
+    );
+    bed.fake.answer(&["is-active"], Fake::ok("active"));
+    assert!(manager.running(&ROUTER));
+    assert!(manager.restart(&ROUTER));
+    assert!(
+        bed.fake
+            .log()
+            .contains(&"systemctl --user try-restart zclaude-router.service".to_owned())
+    );
+
+    // macOS: a job launchd does not have running (the daemon was started by hand) is left alone.
+    let mac = Bed::own();
+    let manager = mac.manager(Platform::Darwin);
+    mac.fake.answer(
+        &["launchctl print"],
+        Fake::failed(113, "Could not find service"),
+    );
+    assert!(!manager.running(&ROUTER));
+    assert!(!manager.restart(&ROUTER));
+    assert!(
+        mac.fake.log().iter().all(|c| !c.contains("kickstart")),
+        "{:?}",
+        mac.fake.log()
+    );
+    mac.fake
+        .answer(&["launchctl print"], Fake::ok("state = running"));
+    assert!(manager.running(&ROUTER));
+}

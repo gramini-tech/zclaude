@@ -260,9 +260,11 @@ function createActions(api, store, confirm, open) {
         () => api.post("/self/update", {}),
         ["self"],
         (done) =>
-          done.outcome === "updated"
-            ? `Updated ${done.from} to ${done.to}. The daemon is restarting: open this page again with \`zclaude open\`.`
-            : `Already on the latest release (${done.to}).`,
+          done.outcome !== "updated"
+            ? `Already on the latest release (${done.to}).`
+            : done.restart === "scheduled"
+              ? `Updated ${done.from} to ${done.to}. The daemon is restarting: open this page again with \`zclaude open\`.`
+              : `Updated ${done.from} to ${done.to}. The daemon was started by hand and still runs ${done.from}: stop it and run \`zclaude router serve\` again.`,
       ),
     use: (name) =>
       write(

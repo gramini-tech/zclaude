@@ -1,5 +1,5 @@
 //! `zclaude setup` (the status of every part), `setup services [name]
-//! [--remove]` and `setup renewal [--remove] [--force]` (Node's
+//! [--remove] [--restart]` and `setup renewal [--remove] [--force]` (Node's
 //! command-groups.js `setup` and renew-commands.js). Shims and the editor item
 //! belong to other areas; their status lines come from their own endpoints.
 //!
@@ -224,6 +224,9 @@ fn services(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         }
         return Ok(cli::exit::OK);
     }
+    // `--restart`: a service left running (its file unchanged) is restarted onto the binary
+    // installed now, as after an update put there by hand.
+    let restart = parsed.flag("restart");
     for def in which {
         let result = system::install(home, env, def);
         if !result.installed {
@@ -237,15 +240,16 @@ fn services(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
             .path
             .map(|p| format!(" ({})", p.display()))
             .unwrap_or_default();
+        let state = if !result.unchanged {
+            "installed and started"
+        } else if restart && manager.restart(def) {
+            "installed and restarted onto the binary on disk"
+        } else {
+            "installed and left running"
+        };
         cli::success(&format!(
-            "The {} service is {} with {}{at}.",
-            def.name,
-            if result.unchanged {
-                "installed and left running"
-            } else {
-                "installed and started"
-            },
-            result.mechanism
+            "The {} service is {state} with {}{at}.",
+            def.name, result.mechanism
         ));
     }
     Ok(cli::exit::OK)

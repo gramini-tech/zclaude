@@ -169,16 +169,20 @@ daemon's service). A private repository needs `gh` signed in, or `GH_TOKEN`.
 zclaude self update [--force]            # the latest release's binary for this platform
 zclaude self uninstall [--keep-config]   # remove zclaude, its profiles and their logins; or keep ~/.zclaude
 zclaude setup services all               # rewrite every service for the binary installed now
+zclaude setup services router --restart  # restart a running service onto the binary installed now
 zclaude setup renewal                    # rewrite the renewal schedule the same way
 ```
 
 `zclaude self update` looks up the latest release on GitHub, downloads this platform's binary,
 checks it against the release's `SHA256SUMS`, runs it once to see that it answers `--version`, and
-only then replaces the installed binary, in one rename. A daemon running as a service is restarted
-onto the new version, which cuts any reply it is streaming at that moment, so update while nothing
-is streaming. A daemon started by hand (`zclaude router serve`) keeps the old version until you
-restart it. A source checkout is told to `git pull` and `cargo build --release` instead. A private
-repository needs `gh` signed in or `GH_TOKEN`, and `ZCLAUDE_RELEASES_URL` points at a mirror.
+only then replaces the installed binary, in one rename. The daemon and the other services that run
+as services (sync, keys) are restarted onto the new version, which cuts any reply the daemon is
+streaming at that moment, so update while nothing is streaming. A daemon started by hand
+(`zclaude router serve`) keeps the old version until you restart it, and `self update` says so. A
+source checkout is told to `git pull` and `cargo build --release` instead. A private repository needs
+`gh` signed in or `GH_TOKEN`, which is sent to the GitHub API alone, and `ZCLAUDE_RELEASES_URL`
+points at a mirror. After `zclaude self install` from a new binary, `zclaude setup services
+[router|all] --restart` puts running services onto it (the installer does this for you).
 `zclaude setup services all` and `zclaude setup renewal` rewrite the router, sync and keys services
 and the renewal schedule where they no longer match this installation. `zclaude self uninstall` signs
 every profile out through the running daemon (without one it refuses; `--force` leaves the profiles

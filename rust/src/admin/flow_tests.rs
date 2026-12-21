@@ -368,3 +368,210 @@ fn replacing_a_binary_is_one_rename_that_leaves_no_partial_file() {
         "a failed replace leaves the old file"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_release_is_installed_over_a_release_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = scratch_target(dir.path());
+    let server = honest_release("v0.7.0", GOOD);
+    let asset = this_asset().unwrap();
+    let report = update_binary(&http(&server), &asset, &target, "0.7.0-rc.1", false).unwrap();
+    assert_eq!(
+        report.outcome,
+        Outcome::Updated,
+        "0.7.0 is newer than 0.7.0-rc.1"
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), GOOD);
+}
+
+#[test]
+fn a_token_is_not_sent_to_a_mirror() {
+    let server = honest_release("v3.2.1", GOOD);
+    let env = Env::from_pairs([
+        ("ZCLAUDE_RELEASES_URL", server.base.as_str()),
+        ("GH_TOKEN", "ghp_secret"),
+        ("PATH", "/nonexistent"),
+    ]);
+    assert_eq!(Source::pick(&env).latest().unwrap().version(), "3.2.1");
+    let sent = server
+        .hits
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|seen| seen.path().contains("releases/latest"))
+        .flat_map(|seen| seen.headers.iter())
+        .any(|(name, _)| name.eq_ignore_ascii_case("authorization"));
+    assert!(!sent, "the mirror is asked without the GitHub token");
+}
+
+#[test]
+fn a_token_does_not_follow_a_redirect_to_another_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = scratch_target(dir.path());
+    let asset = this_asset().unwrap();
+    // The asset host: serves the files by name and records what reaches it.
+    let files = [
+        (asset.clone(), GOOD.as_bytes().to_vec()),
+        (
+            SUMS_ASSET.to_owned(),
+            format!("{}  {asset}\n", sum_of(GOOD.as_bytes())).into_bytes(),
+        ),
+    ];
+    let (asset_host, asset_hits) = http_server(move |seen| {
+        let name = seen.path().trim_start_matches('/');
+        match files.iter().find(|(n, _)| n == name) {
+            Some((_, bytes)) => Answer::bytes(200, bytes.clone())
+                .with_header("content-type", "application/octet-stream"),
+            None => Answer::status(404, ""),
+        }
+    });
+    let asset_host_api = asset_host.clone();
+    // The API host: a token makes the asset's API address the one used, and that redirects to the asset host.
+    let asset_in_api = asset.clone();
+    let (api, _) = http_server(move |seen| {
+        let path = seen.path();
+        let asset = &asset_in_api;
+        let here = format!("http://{}", seen.header("host").unwrap_or_default());
+        if path.ends_with("releases/latest") {
+            return Answer::ok(&serde_json::json!({
+                "tag_name": "v9.9.9",
+                "assets": [
+                    {"name": asset, "url": format!("{here}/assets/{asset}")},
+                    {"name": SUMS_ASSET, "url": format!("{here}/assets/{SUMS_ASSET}")}
+                ]
+            }));
+        }
+        let name = path.rsplit('/').next().unwrap_or_default();
+        Answer::status(302, "").with_header("location", &format!("{asset_host_api}/{name}"))
+    });
+    let source = Source::Http {
+        base: api,
+        token: Some("ghp_secret".into()),
+    };
+    update_binary(&source, &asset, &target, "0.1.0", false).unwrap();
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), GOOD);
+    let authorised = asset_hits
+        .lock()
+        .unwrap()
+        .iter()
+        .flat_map(|seen| seen.headers.iter())
+        .any(|(name, _)| name.eq_ignore_ascii_case("authorization"));
+    assert!(!authorised, "the token stays on the API host");
+}
+
+/// A server that reads the request and never answers it.
+fn silent_server() -> FakeServer {
+    let (base, hits) = http_server(|_| {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        Answer::status(500, "")
+    });
+    FakeServer { base, hits }
+}
+
+#[test]
+fn a_lookup_that_gets_no_answer_gives_up_in_seconds() {
+    let server = silent_server();
+    let started = std::time::Instant::now();
+    let error = http(&server).latest().unwrap_err();
+    assert!(matches!(error, ReleaseError::Network(_)), "{error}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(8),
+        "the lookup waited {:?}; a stale cache must not hold a command or a page for ten seconds",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_check_dated_ahead_is_looked_up_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::at(dir.path().join("z"));
+    let server = honest_release("v3.2.1", GOOD);
+    let env = Env::from_pairs([
+        ("ZCLAUDE_RELEASES_URL", server.base.as_str()),
+        ("PATH", "/nonexistent"),
+    ]);
+    let ahead = crate::model::time::now_ms().unsigned_abs() + 24 * 60 * 60 * 1000;
+    std::fs::create_dir_all(home.root()).unwrap();
+    crate::model::store::write_json_atomic(
+        &home.root().join("update-check.json"),
+        &serde_json::json!({ "latest": "1.0.0", "checkedAt": ahead, "found": true }),
+        0o600,
+    )
+    .unwrap();
+    assert_eq!(
+        latest_version(&home, &env, false).as_deref(),
+        Some("3.2.1"),
+        "the clock went back: a check from the future is not fresh"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_binary_that_cannot_be_replaced_says_where_and_what_to_do() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let target = scratch_target(dir.path());
+    let server = honest_release("v9.9.9", GOOD);
+    let asset = this_asset().unwrap();
+    let bin = target.parent().unwrap();
+    let mode = std::fs::metadata(bin).unwrap().permissions();
+    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let error = update_binary(&http(&server), &asset, &target, "0.1.0", false).unwrap_err();
+    std::fs::set_permissions(bin, mode).unwrap();
+    let message = error.to_string();
+    assert!(message.contains(&target.display().to_string()), "{message}");
+    let api = crate::model::api::ApiError::from(error);
+    assert!(api.hint.is_some(), "the person is told a way on: {api}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "old binary");
+    assert_eq!(
+        staged_leftovers(&target),
+        0,
+        "the staged file went with the failure"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn staging_left_by_a_dead_update_is_removed_and_a_live_one_is_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = scratch_target(dir.path());
+    let bin = target.parent().unwrap();
+    let dead = 999_999;
+    assert!(!crate::model::router_state::pid_alive(dead));
+    for name in [
+        format!(".zclaude-update-{dead}.tmp"),
+        format!(".zclaude-update-{dead}.sums.tmp"),
+        ".zclaude-update-1.tmp".to_owned(),
+        "zclaude.sums.tmp".to_owned(),
+    ] {
+        std::fs::write(bin.join(name), "left over").unwrap();
+    }
+    std::fs::create_dir_all(bin.join(format!(".gh-{dead}-{}/", this_asset().unwrap()))).unwrap();
+    std::fs::create_dir_all(bin.join(format!(".gh-1-{}", this_asset().unwrap()))).unwrap();
+    let server = honest_release("v9.9.9", GOOD);
+    let asset = this_asset().unwrap();
+    update_binary(&http(&server), &asset, &target, "0.1.0", false).unwrap();
+    let mut left: Vec<String> = std::fs::read_dir(bin)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            n.starts_with('.')
+                || std::path::Path::new(n)
+                    .extension()
+                    .is_some_and(|e| e == "tmp")
+        })
+        .collect();
+    left.sort();
+    let mut expected = vec![
+        ".gh-1-".to_owned() + &asset,
+        ".zclaude-update-1.tmp".to_owned(),
+        "zclaude.sums.tmp".to_owned(),
+    ];
+    expected.sort();
+    assert_eq!(
+        left, expected,
+        "the dead update's files went; a live pid's and what is not staging stayed"
+    );
+}

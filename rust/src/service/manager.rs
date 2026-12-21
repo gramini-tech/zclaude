@@ -250,7 +250,7 @@ impl Manager<'_> {
 
     /// Whether the task is running now: the third column of `schtasks /query /fo csv` says
     /// `Running` (in the system's language, so on another language this reads as not running).
-    fn task_running(registered: &Ran) -> bool {
+    pub(crate) fn task_running(registered: &Ran) -> bool {
         registered.stdout.lines().any(|line| {
             line.trim_end()
                 .trim_end_matches('"')
@@ -440,7 +440,8 @@ impl Manager<'_> {
     }
 
     /// Stop and start the service if it is running, so it runs the code on disk now.
-    /// Whether a running service was restarted.
+    /// Whether a running service was restarted (one that does not run under the manager
+    /// answers false: `try-restart` on a loaded but inactive unit exits 0 without doing anything).
     pub fn restart(&self, def: &Def) -> bool {
         match self.platform {
             Platform::Darwin => {
@@ -453,12 +454,35 @@ impl Manager<'_> {
                         .ok
             }
             Platform::Linux => {
-                self.systemctl(&["try-restart", &self.place.unit(def.unit)])
-                    .ok
+                self.running(def)
+                    && self
+                        .systemctl(&["try-restart", &self.place.unit(def.unit)])
+                        .ok
             }
             Platform::Windows => {
                 let task = self.task(def.unit);
                 self.end_task(def, &task) && self.schtasks(&["/run", "/tn", &task]).ok
+            }
+        }
+    }
+
+    /// Whether the manager has the service running now: the daemon that answers may be one
+    /// started by hand, which the manager does not know about.
+    pub fn running(&self, def: &Def) -> bool {
+        match self.platform {
+            Platform::Darwin => {
+                let label = self.place.label(def.label);
+                let printed = self.print(&label);
+                printed.ok && printed.stdout.contains("state = running")
+            }
+            Platform::Linux => {
+                self.systemctl(&["is-active", &self.place.unit(def.unit)])
+                    .ok
+            }
+            Platform::Windows => {
+                let task = self.task(def.unit);
+                let registered = self.task_registered(&task);
+                registered.ok && Self::task_running(&registered)
             }
         }
     }

@@ -248,7 +248,9 @@ const SETUP: &str = r"Connect zclaude to this machine
                                   which have it and at what version; --remove takes it out
   zclaude setup services [name|all]
                                   the daemon (and sync, keys) kept running by launchd or systemd;
-                                  installing again rewrites a unit that is out of date
+                                  installing again rewrites a unit that is out of date;
+                                  --restart also restarts a running service onto the binary
+                                  installed now (after `self install` from a new binary)
   zclaude setup renewal           a job that keeps rarely used logins from expiring
   zclaude setup <part> --remove   take that part out again
 ";

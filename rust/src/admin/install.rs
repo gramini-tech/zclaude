@@ -58,14 +58,9 @@ fn copy_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     let staged = to.with_file_name(format!(".zclaude-install-{}.tmp", std::process::id()));
-    let result = fs::copy(from, &staged).and_then(|_| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
-        }
-        crate::admin::update::replace_binary(&staged, to)
-    });
+    let result = fs::copy(from, &staged)
+        .and_then(|_| crate::admin::update::make_executable(&staged))
+        .and_then(|()| crate::admin::update::replace_binary(&staged, to));
     if result.is_err() {
         let _ = fs::remove_file(&staged);
     }

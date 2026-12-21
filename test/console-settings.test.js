@@ -276,6 +276,30 @@ test("updates shows the version and the doctor after the page; an update asks fi
   );
 });
 
+test("an update that leaves a hand-started daemon on the old version says so, promising no restart", async () => {
+  const world = daemon();
+  world.answers.self = {
+    version: "0.7.0",
+    latest: "0.8.0",
+    updateAvailable: true,
+    install: { kind: "managed", path: "/z/bin/zclaude" },
+    platform: "macos-aarch64",
+    home: "/z",
+  };
+  world.answers["self/doctor"] = { checks: [] };
+  world.answers["POST self/update"] = { outcome: "updated", from: "0.7.0", to: "0.8.0", restart: "manual" };
+  const { app, main } = boot(world, { hash: "#updates", confirm: () => true });
+  await app.start();
+  await settled();
+  buttonNamed(main, "Update now").click();
+  await settled();
+  assert.doesNotMatch(read(main), /is restarting/u);
+  assert.match(
+    read(main),
+    /Updated 0\.7\.0 to 0\.8\.0\. The daemon was started by hand and still runs 0\.7\.0: stop it and run `zclaude router serve` again\./u,
+  );
+});
+
 test("update now is off when nothing is newer, and a routed request does not re-read a page that shows no traffic", async () => {
   const world = daemon();
   world.answers.self = { version: "0.7.0", latest: "0.7.0", updateAvailable: false, install: { kind: "checkout" } };
