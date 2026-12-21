@@ -2,6 +2,7 @@
 
 pub mod affinity;
 pub mod attempt;
+pub mod attribution;
 pub mod check;
 pub mod classify;
 pub mod control;

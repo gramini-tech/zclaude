@@ -18,6 +18,7 @@ pub mod paths;
 pub mod proc;
 pub mod registry;
 pub mod renew_state;
+pub mod roles;
 pub mod route_table;
 pub mod router_state;
 pub mod sessions;

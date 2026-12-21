@@ -44,6 +44,10 @@ pub struct Row {
     pub dropped: u64,
     pub command_check: bool,
     pub unchecked: bool,
+    /// A subagent's request: its type, as the main agent's Agent call named it.
+    pub agent: Option<String>,
+    /// The role that type works in (roles.json's map).
+    pub role: Option<String>,
 }
 
 impl Row {
@@ -84,6 +88,13 @@ impl Row {
         }
         if self.unchecked {
             out.insert("unchecked".into(), true.into());
+        }
+        // Rust's marks, after Node's fields and only where set, so a main agent's row is Node's.
+        if let Some(agent) = &self.agent {
+            out.insert("agent".into(), agent.clone().into());
+        }
+        if let Some(role) = &self.role {
+            out.insert("role".into(), role.clone().into());
         }
         Value::Object(out)
     }
@@ -197,4 +208,33 @@ fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
         .create(true)
         .append(true)
         .open(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_subagents_row_carries_its_type_and_role_and_a_main_row_stays_nodes() {
+        let main = Row {
+            at: 1,
+            klass: "opus".into(),
+            status: 200,
+            ..Row::default()
+        };
+        let line = main.line();
+        assert!(!line.contains("\"role\"") && !line.contains("\"agent\""));
+        let sub = Row {
+            agent: Some("Explore".into()),
+            role: Some("researcher".into()),
+            ..main
+        };
+        let value = sub.to_value();
+        let keys: Vec<&String> = value.as_object().unwrap().keys().collect();
+        assert_eq!(keys[keys.len() - 2..], ["agent", "role"]);
+        assert_eq!(value["role"], "researcher");
+        let dir = tempfile::tempdir().unwrap();
+        append(dir.path(), &sub);
+        assert_eq!(read_recent(dir.path(), 1)[0]["agent"], "Explore");
+    }
 }

@@ -75,6 +75,7 @@ impl Scratch {
                     },
                     created_at: None,
                     label: None,
+                    roles: Vec::new(),
                 })
                 .collect(),
         };

@@ -23,6 +23,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::json;
 use tokio::net::TcpListener;
 
+use crate::model::roles::Role;
 use crate::model::route_table::RouteTable;
 use crate::router::attempt::{Answer, Attempts, Logins, Selector, Upstream};
 use crate::router::classify::Request as Classified;
@@ -58,6 +59,8 @@ pub struct Router {
     pub names: Vec<String>,
     /// Wakes the daemon's ranker: a penalty started (the files it watches wake it too).
     pub rerank: Arc<tokio::sync::Notify>,
+    /// The subagents the main agents started, and the conversations tagged as theirs.
+    pub attribution: Arc<crate::router::attribution::Attribution>,
     client: reqwest::Client,
     started: Instant,
     port: AtomicU64,
@@ -88,6 +91,7 @@ impl Router {
             )),
             names: Vec::new(),
             rerank: Arc::new(tokio::sync::Notify::new()),
+            attribution: Arc::default(),
             client,
             started: Instant::now(),
             port: AtomicU64::new(0),
@@ -661,18 +665,12 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
     // A body that is not JSON is forwarded as it came and classified as nothing.
     let parsed: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
     let request = Classified::read(parsed.as_ref(), &parts.headers);
-    let ask = Ask {
-        klass: request.klass,
-        session_profile: request.session_profile.as_deref(),
-        needs_tools: request.needs_tools,
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            clippy::cast_precision_loss
-        )]
-        prompt_tokens: (body.len() as f64 / 3.7).ceil() as u64,
-        max_tokens: request.max_tokens,
-    };
+    let subagent = subagent_of(router, parsed.as_ref(), &request);
+    let ask = ask_of(
+        &request,
+        body.len(),
+        subagent.as_ref().map(|(_, role)| *role),
+    );
     let conversation = request.conversation_key();
     let prefer = router
         .routing
@@ -725,7 +723,7 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
                 ms: elapsed_ms(clock),
                 error: Some(why),
                 attempts: 1,
-                ..Row::default()
+                ..subagent_row(subagent.as_ref())
             };
             router.record(&row);
             return fail(StatusCode::SERVICE_UNAVAILABLE, "api_error", &message);
@@ -738,6 +736,7 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
             target: &target,
             attempt,
             request: &request,
+            subagent: subagent.as_ref(),
             login: &parts.headers,
             parsed: parsed.as_ref(),
             started_at,
@@ -766,6 +765,8 @@ struct Committing<'a> {
     target: &'a Resolved,
     attempt: usize,
     request: &'a Classified,
+    /// The subagent the request belongs to, and its role.
+    subagent: Option<&'a (String, Role)>,
     /// The session's login and the parsed request, for the command check on a helper's reply.
     login: &'a http::HeaderMap,
     parsed: Option<&'a serde_json::Value>,
@@ -773,8 +774,60 @@ struct Committing<'a> {
     clock: Instant,
 }
 
+/// What selection is asked: the request's class and needs, and a subagent's role.
+fn ask_of(request: &Classified, body_bytes: usize, role: Option<Role>) -> Ask<'_> {
+    Ask {
+        klass: request.klass,
+        session_profile: request.session_profile.as_deref(),
+        needs_tools: request.needs_tools,
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        prompt_tokens: (body_bytes as f64 / 3.7).ceil() as u64,
+        max_tokens: request.max_tokens,
+        role,
+    }
+}
+
+/// The subagent a request belongs to, by the main agent's Agent call, and the role its type
+/// works in (roles.json's map, as the last ranking pass read it). `None` for the main agent,
+/// its helpers and Claude Code's own command check.
+fn subagent_of(
+    router: &Router,
+    parsed: Option<&serde_json::Value>,
+    request: &Classified,
+) -> Option<(String, Role)> {
+    if request.command_check {
+        return None;
+    }
+    let agent = router.attribution.agent_of(
+        parsed?,
+        request,
+        crate::model::time::now_ms().unsigned_abs(),
+    )?;
+    let role = router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .snapshot
+        .roles
+        .settings
+        .role_of_agent(&agent);
+    Some((agent, role))
+}
+
+fn subagent_row(subagent: Option<&(String, Role)>) -> Row {
+    Row {
+        agent: subagent.map(|(agent, _)| agent.clone()),
+        role: subagent.map(|(_, role)| role.as_str().to_owned()),
+        ..Row::default()
+    }
+}
+
 /// What a ledger row says about the request and where it went.
-fn request_row(request: &Classified, target: &Resolved) -> Row {
+fn request_row(request: &Classified, target: &Resolved, subagent: Option<&(String, Role)>) -> Row {
     Row {
         klass: request.klass.into(),
         kind: Some(target.kind().into()),
@@ -785,7 +838,7 @@ fn request_row(request: &Classified, target: &Resolved) -> Row {
             _ => None,
         },
         command_check: request.command_check,
-        ..Row::default()
+        ..subagent_row(subagent)
     }
 }
 
@@ -816,6 +869,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
         target,
         attempt,
         request,
+        subagent,
         login,
         parsed,
         started_at,
@@ -859,7 +913,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
         via: Some(via),
         attempts: attempt as u64,
         status: status.as_u16(),
-        ..request_row(request, target)
+        ..request_row(request, target, subagent)
     };
     match upstream {
         Upstream::Whole { body, .. } => {
@@ -899,6 +953,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
                     .clone()
                     .map(|home| (home, row, clock, request.normalized.clone())),
                 control: Arc::clone(&router.control),
+                attribution: Arc::clone(&router.attribution),
             };
             *response.body_mut() =
                 BodyExt::boxed_unsync(StreamBody::new(tapped.map(|chunk| chunk.map(Frame::data))));
@@ -917,6 +972,14 @@ fn commit_whole(
     mut response: Response<Body>,
 ) -> Response<Body> {
     let read = crate::router::sse::whole_usage(text);
+    if row.status < 300
+        && let Ok(reply) = serde_json::from_slice::<serde_json::Value>(text)
+    {
+        router.attribution.expect(
+            crate::router::attribution::agent_calls_in(&reply),
+            crate::model::time::now_ms().unsigned_abs(),
+        );
+    }
     row.ms = elapsed_ms(clock);
     row.model = read
         .as_ref()
@@ -968,6 +1031,8 @@ struct Tapped {
     ledger: Option<(std::path::PathBuf, Row, Instant, String)>,
     /// The page's ring of recent rows, which a finished stream's row joins too.
     control: Arc<crate::router::control::Control>,
+    /// Where an Agent call the stream carries is announced, as soon as its block ends.
+    attribution: Arc<crate::router::attribution::Attribution>,
 }
 
 impl Stream for Tapped {
@@ -975,8 +1040,13 @@ impl Stream for Tapped {
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         match self.inner.as_mut().poll_next(cx) {
             Poll::Ready(Some(Ok(chunk))) => {
-                if let Some(tap) = self.tap.as_mut() {
+                let calls = self.tap.as_mut().map(|tap| {
                     tap.read(&chunk);
+                    tap.take_agent_calls()
+                });
+                if let Some(calls) = calls.filter(|c| !c.is_empty()) {
+                    self.attribution
+                        .expect(calls, crate::model::time::now_ms().unsigned_abs());
                 }
                 Poll::Ready(Some(Ok(chunk)))
             }

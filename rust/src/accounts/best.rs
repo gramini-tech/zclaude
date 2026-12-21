@@ -88,6 +88,8 @@ pub fn inventory(
     registry
         .sorted()
         .into_iter()
+        // Only a master (or an unassigned profile, as before roles) starts a main session.
+        .filter(|profile| profile.may_run_session())
         .filter_map(|profile| match &profile.kind {
             Kind::Login { dir, account, .. } if profile.provider() == Some(Provider::Anthropic) => {
                 let read = read_login_of(dir, env, security);

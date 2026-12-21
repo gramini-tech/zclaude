@@ -214,6 +214,7 @@ pub fn summary(row: &Row, shared: &Shared) -> Value {
         "account": signed_in_text(probe, profile),
         "sameAccountAs": shared.get(&profile.name).cloned().unwrap_or_default(),
         "binding": binding_summary(profile, probe.identity.as_ref()),
+        "roles": crate::model::roles::to_value(&profile.roles),
     });
     if let Some(fields) = local_fields(profile)
         && let (Some(out), Some(fields)) = (out.as_object_mut(), fields.as_object())
@@ -308,8 +309,23 @@ fn provider_word(row: &Value) -> String {
     }
 }
 
-/// What a listing row says after the account: sharing, the default login, or a local server's model.
+/// What a listing row says after the account: sharing, the default login, or a local server's
+/// model; then the roles, when it has any.
 fn row_tail(row: &Value) -> String {
+    let tail = row_base(row);
+    let roles: Vec<&str> = row
+        .get("roles")
+        .and_then(Value::as_array)
+        .map(|r| r.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if roles.is_empty() {
+        tail
+    } else {
+        format!("{tail} · roles {}", roles.join(", "))
+    }
+}
+
+fn row_base(row: &Value) -> String {
     if row.get("builtin") == Some(&Value::Bool(true)) {
         return "your default login, never changed by zclaude".to_owned();
     }

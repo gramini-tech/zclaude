@@ -13,7 +13,7 @@ Switch accounts for every session                                  zclaude help 
   zclaude pin [account]           give this folder an account of its own
 
 Manage accounts                                                    zclaude help account
-  zclaude account add|list|show|login|logout|rename|remove|check|shell|env
+  zclaude account add|list|show|login|logout|rename|remove|check|shell|env|roles
 
 See usage and what is running                                      zclaude help usage
   zclaude usage                   each account's five-hour and weekly windows, and when they reset
@@ -112,6 +112,23 @@ const ACCOUNT: &str = r"Manage accounts
   zclaude account check [--fix]   check every profile and this shell; --fix relinks shares
   zclaude account shell <name>    a terminal where plain `claude` is that account, until you exit
   zclaude account env <name>      the same variables, printed for a script to evaluate
+  zclaude account roles           each profile's roles, the routing mode and the subagent map
+  zclaude account roles <name> <role>[,<role>...]
+                                  what the router may give it: master (a main session and any
+                                  work), researcher, coding, documentation; `none` clears them.
+                                  A profile without roles works as it did before roles
+  zclaude account roles mode failover|balance
+                                  failover: one master does all of a session's work, and the
+                                  session moves to the next most urgent master when it is spent;
+                                  balance (the default): the main agent stays on masters and each
+                                  subagent goes to the most urgent profile holding its role, a
+                                  master only when none of those can take it
+  zclaude account roles agent <type> <role>|none
+                                  the role a subagent type works in (Explore and Plan:
+                                  researcher; general-purpose and any other type: coding)
+  zclaude account roles chain <name>...
+                                  the order masters with nothing running are taken in; urgency
+                                  decides before it
 
   Most commands take --json for scripts.
 ";

@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use crate::model::registry::CLASS_ORDER;
+use crate::model::roles::{Mode, Role, Settings};
 use crate::model::route_table::{AnthropicMode, RouteTable, Target};
 
 /// Where a request can go, resolved.
@@ -96,6 +97,62 @@ pub struct Snapshot {
     /// The live view the CLI, the console and the extension show: per class the ranked
     /// accounts with their deadlines, and every account's windows (`api/state`, `api/events`).
     pub standing: serde_json::Value,
+    /// The profiles' roles and the routing mode.
+    pub roles: RoleView,
+}
+
+/// Roles as selection needs them: each profile's assigned roles, the mode, and roles.json.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoleView {
+    /// Assigned roles by profile; an unassigned profile is absent.
+    pub of: HashMap<String, Vec<Role>>,
+    /// roles.json: the mode, the subagent map, the masters' tie-break order.
+    pub settings: Settings,
+}
+
+impl RoleView {
+    /// Whether any profile holds a role. Without one, routing is exactly as before roles.
+    #[must_use]
+    pub fn in_use(&self) -> bool {
+        !self.of.is_empty()
+    }
+
+    #[must_use]
+    pub fn mode(&self) -> Mode {
+        self.settings.mode
+    }
+
+    fn assigned(&self, name: &str) -> Option<&[Role]> {
+        self.of
+            .get(name)
+            .map(Vec::as_slice)
+            .filter(|r| !r.is_empty())
+    }
+
+    /// An Anthropic account that may do a main session's work: a master, or unassigned
+    /// (master-equivalent, as before roles).
+    #[must_use]
+    pub fn master(&self, name: &str) -> bool {
+        self.assigned(name)
+            .is_none_or(|roles| roles.contains(&Role::Master))
+    }
+
+    /// A Z.ai or local profile taking work that is not a subagent's role: one made a master,
+    /// or an unassigned one where the route table sends it, in load-balancing mode only
+    /// (failover mode has no alternates).
+    fn helper_for_main(&self, name: Option<&str>) -> bool {
+        match name.and_then(|n| self.assigned(n)) {
+            Some(roles) => roles.contains(&Role::Master),
+            None => self.mode() == Mode::Balance,
+        }
+    }
+
+    /// Holds `role` itself (a master holding it too counts as a master: it comes last).
+    #[must_use]
+    pub fn holds(&self, name: &str, role: Role) -> bool {
+        self.assigned(name)
+            .is_some_and(|roles| roles.contains(&role) && !roles.contains(&Role::Master))
+    }
 }
 
 /// What selection needs to know about the request.
@@ -107,6 +164,9 @@ pub struct Ask<'a> {
     /// Prompt tokens an endpoint would be sent (Node's estimate: adapted body bytes / 3.7).
     pub prompt_tokens: u64,
     pub max_tokens: u64,
+    /// A subagent conversation's role (attributed from the main agent's Agent call); `None`
+    /// for the main agent and its helpers.
+    pub role: Option<Role>,
 }
 
 #[derive(Debug, Clone)]
@@ -261,7 +321,9 @@ impl Picker<'_> {
         let Some(own) = ask.session_profile else {
             return true;
         };
-        if self.penalties.penalised(own, self.now_ms, Some(ask.klass)) {
+        if !self.snapshot.roles.master(own)
+            || self.penalties.penalised(own, self.now_ms, Some(ask.klass))
+        {
             return false;
         }
         self.snapshot
@@ -320,7 +382,8 @@ impl Picker<'_> {
         };
         let mut out = Vec::new();
         for name in order {
-            if excluded.contains(&name)
+            if !self.snapshot.roles.master(&name)
+                || excluded.contains(&name)
                 || self
                     .penalties
                     .penalised(&name, self.now_ms, Some(ask.klass))
@@ -452,6 +515,128 @@ impl Picker<'_> {
         out
     }
 
+    /// Whether a target may take the main agent's work (and, in failover mode, everything a
+    /// session does): an Anthropic account or the session's own login that is a master or
+    /// unassigned, a Z.ai or local profile made a master, or an unassigned one in
+    /// load-balancing mode.
+    fn main_ok(&self, target: &Resolved, ask: &Ask<'_>) -> bool {
+        let roles = &self.snapshot.roles;
+        match target {
+            Resolved::Session { .. } => ask.session_profile.is_none_or(|p| roles.master(p)),
+            Resolved::Anthropic { profile, .. } => roles.master(profile),
+            Resolved::Zai { profile, .. } => roles.helper_for_main(profile.as_deref()),
+            Resolved::Endpoint { name, .. } => roles.helper_for_main(Some(name)),
+        }
+    }
+
+    /// The masters' tie-break: accounts the ranking cannot order by urgency (nothing of theirs
+    /// running, no deadline) follow the owner's chain; urgency decides everywhere else.
+    fn chain_ties(&self, klass: &str, out: &mut [Resolved]) {
+        let chain = &self.snapshot.roles.settings.chain;
+        if chain.is_empty() {
+            return;
+        }
+        let deadlines = self.snapshot.deadlines.get(klass);
+        let slots: Vec<usize> = out
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                matches!(t, Resolved::Anthropic { profile, .. }
+                    if deadlines.is_none_or(|d| !d.contains_key(profile)))
+            })
+            .map(|(at, _)| at)
+            .collect();
+        let mut reserves: Vec<Resolved> = slots
+            .iter()
+            .filter_map(|at| out.get(*at).cloned())
+            .collect();
+        reserves.sort_by_key(|t| {
+            chain
+                .iter()
+                .position(|c| c == t.key())
+                .unwrap_or(usize::MAX)
+        });
+        for (at, target) in slots.into_iter().zip(reserves) {
+            if let Some(slot) = out.get_mut(at) {
+                *slot = target;
+            }
+        }
+    }
+
+    /// A subagent conversation in load-balancing mode (owner, 21 Dec 2026: "within each role
+    /// the placement is decided by the profile/account that is most urgent"). The profiles
+    /// holding its role are the candidates: their Anthropic accounts whose room is running,
+    /// earliest deadline first (the ranking over the class, narrowed to the role); then the
+    /// role's Z.ai and local profiles that can serve the class (no deadline we can see, and
+    /// spending them lets no Anthropic room lapse). The masters come after them: what the main
+    /// agent itself would be given (`main`), so their usage is kept for the main agent. Where
+    /// that meets urgency, urgency wins: a master whose room is running comes before the role's
+    /// accounts with nothing running (reserve, which a new window would open), and the rest of
+    /// the main agent's targets (alternates, masters in reserve) come last.
+    fn place_by_role(
+        &mut self,
+        role: Role,
+        ask: &Ask<'_>,
+        excluded: &[String],
+        main: Vec<Resolved>,
+    ) -> Vec<Resolved> {
+        let order: Vec<String> = self
+            .snapshot
+            .ranked
+            .get(ask.klass)
+            .cloned()
+            .unwrap_or_default();
+        let deadlines = self.snapshot.deadlines.get(ask.klass);
+        let (mut running, mut reserve) = (Vec::new(), Vec::new());
+        for name in order {
+            if !self.snapshot.roles.holds(&name, role)
+                || excluded.contains(&name)
+                || self
+                    .penalties
+                    .penalised(&name, self.now_ms, Some(ask.klass))
+            {
+                continue;
+            }
+            let lapsing = deadlines.is_some_and(|d| d.contains_key(&name));
+            let target = Resolved::Anthropic {
+                name: "any".into(),
+                profile: name,
+                model: None,
+            };
+            if lapsing {
+                running.push(target);
+            } else {
+                reserve.push(target);
+            }
+        }
+        let helpers: Vec<Resolved> = self
+            .alternates(ask, excluded)
+            .into_iter()
+            .filter(|t| {
+                let profile = match t {
+                    Resolved::Zai { profile, .. } => profile.as_deref(),
+                    Resolved::Endpoint { name, .. } => Some(name.as_str()),
+                    _ => None,
+                };
+                profile.is_some_and(|p| self.snapshot.roles.holds(p, role))
+            })
+            .collect();
+        // Urgency wins over "master last" where they meet: a master whose room is running (it
+        // lapses at a deadline) is spent before a role holder with nothing running opens a new
+        // window, and before an alternate that loses nothing by waiting.
+        let (lapsing, rest): (Vec<Resolved>, Vec<Resolved>) = main.into_iter().partition(|t| {
+            Self::account_of(t, ask).is_some_and(|a| deadlines.is_some_and(|d| d.contains_key(a)))
+        });
+        let mut out = running;
+        out.extend(helpers);
+        for target in lapsing.into_iter().chain(reserve).chain(rest) {
+            if !out.iter().any(|t| t.key() == target.key()) {
+                out.push(target);
+            }
+        }
+        out
+    }
+
     /// Every target the request may go to, in order; `prefer` (the
     /// conversation's last target) moves to the front when it is still there.
     pub fn choose(
@@ -464,6 +649,13 @@ impl Picker<'_> {
         let mut out = Vec::new();
         for (name, target) in self.candidates(ask.klass) {
             out.extend(self.expand(&name, &target, ask, excluded, mode));
+        }
+        if self.snapshot.roles.in_use() {
+            out.retain(|t| self.main_ok(t, ask));
+            self.chain_ties(ask.klass, &mut out);
+            if let (Mode::Balance, Some(role)) = (self.snapshot.roles.mode(), ask.role) {
+                out = self.place_by_role(role, ask, excluded, out);
+            }
         }
         if let Some(prefer) = prefer
             && let Some(at) = out
@@ -544,6 +736,7 @@ mod tests {
             needs_tools: false,
             prompt_tokens: 1_000,
             max_tokens: 1_000,
+            role: None,
         }
     }
 
@@ -712,6 +905,274 @@ mod tests {
             keys(&picker.choose(&own, &[], None)),
             ["session:session"],
             "its own account ranks first: its own login"
+        );
+    }
+
+    /// Masters m1 (its window lapses in an hour), m2 and m3 (nothing running); researchers r1,
+    /// r2 (running) and r3 (reserve); a coder; a local server holding researcher and an
+    /// unassigned Z.ai profile. Every account can take sonnet work.
+    fn with_roles(now: u64, mode: Mode) -> Snapshot {
+        let names = ["m1", "r2", "r1", "c1", "r3", "m3", "m2"];
+        let hour = 3_600_000;
+        let deadlines = HashMap::from([
+            ("m1".to_owned(), now + hour),
+            ("r2".to_owned(), now + 2 * hour),
+            ("r1".to_owned(), now + 3 * hour),
+            ("c1".to_owned(), now + 4 * hour),
+        ]);
+        let of = |list: &[(&str, &[Role])]| {
+            list.iter()
+                .map(|(n, r)| ((*n).to_owned(), r.to_vec()))
+                .collect::<HashMap<_, _>>()
+        };
+        Snapshot {
+            accounts: names
+                .iter()
+                .map(|n| Account {
+                    name: (*n).into(),
+                    eligible: vec!["sonnet".into(), "opus".into()],
+                })
+                .collect(),
+            ranked: ["sonnet", "opus"]
+                .iter()
+                .map(|c| {
+                    (
+                        (*c).to_owned(),
+                        names.iter().map(|n| (*n).to_owned()).collect(),
+                    )
+                })
+                .collect(),
+            deadlines: HashMap::from([
+                ("sonnet".to_owned(), deadlines.clone()),
+                ("opus".to_owned(), deadlines),
+            ]),
+            zai: vec!["chinese".into()],
+            local: vec![LocalServer {
+                name: "spark".into(),
+                url: "http://spark".into(),
+                model: "q".into(),
+                context_window: Some(131_072),
+                tools: true,
+                equivalent: "sonnet".into(),
+            }],
+            roles: RoleView {
+                of: of(&[
+                    ("m1", &[Role::Master]),
+                    ("m2", &[Role::Master]),
+                    ("m3", &[Role::Master, Role::Researcher]),
+                    ("r1", &[Role::Researcher]),
+                    ("r2", &[Role::Researcher, Role::Documentation]),
+                    ("r3", &[Role::Researcher]),
+                    ("c1", &[Role::Coding]),
+                    ("spark", &[Role::Researcher]),
+                ]),
+                settings: Settings {
+                    mode,
+                    ..Settings::default()
+                },
+            },
+            ..Snapshot::default()
+        }
+    }
+
+    fn subagent(role: Role) -> Ask<'static> {
+        Ask {
+            klass: "sonnet",
+            session_profile: Some("m1"),
+            needs_tools: true,
+            prompt_tokens: 1_000,
+            max_tokens: 1_000,
+            role: Some(role),
+        }
+    }
+
+    #[test]
+    fn a_subagent_goes_to_the_most_urgent_profile_holding_its_role_and_a_master_last() {
+        let now = 10_000_000_000;
+        let s = with_roles(now, Mode::Balance);
+        let t = table(AnthropicMode::Balanced);
+        let mut p = Penalties::default();
+        let mut picker = Picker {
+            table: &t,
+            snapshot: &s,
+            penalties: &mut p,
+            now_ms: now,
+        };
+        assert_eq!(
+            keys(&picker.choose(&subagent(Role::Researcher), &[], None)),
+            [
+                "anthropic:r2",
+                "anthropic:r1",
+                "endpoint:spark",
+                "anthropic:m1",
+                "anthropic:r3",
+                "zai:glm.chinese",
+                "anthropic:m3",
+                "anthropic:m2"
+            ],
+            "three researchers with room: earliest deadline first (r2), then the local server \
+             holding the role; the masters after them, except that m1's running room is spent \
+             before the reserve r3 opens a new window (urgency wins)"
+        );
+        assert_eq!(
+            keys(&picker.choose(&subagent(Role::Coding), &[], None))[0],
+            "anthropic:c1"
+        );
+        let docs = picker.choose(&subagent(Role::Documentation), &[], None);
+        assert_eq!(keys(&docs)[0], "anthropic:r2", "r2 also documents");
+        let main = Ask {
+            role: None,
+            ..subagent(Role::Researcher)
+        };
+        assert_eq!(
+            keys(&picker.choose(&main, &[], None)),
+            [
+                "zai:glm.chinese",
+                "anthropic:m1",
+                "anthropic:m3",
+                "anthropic:m2"
+            ],
+            "the main agent and its helpers: masters and unassigned alternates only"
+        );
+    }
+
+    #[test]
+    fn a_role_with_nothing_left_falls_back_to_the_master() {
+        let now = 10_000_000_000;
+        let s = with_roles(now, Mode::Balance);
+        let t = table(AnthropicMode::Sticky);
+        let mut p = Penalties::default();
+        for spent in ["r1", "r2", "r3"] {
+            p.penalise(spent, Some(60_000), "quota", now, Some("sonnet"), None);
+        }
+        let mut picker = Picker {
+            table: &t,
+            snapshot: &s,
+            penalties: &mut p,
+            now_ms: now,
+        };
+        let placed = picker.choose(&subagent(Role::Researcher), &["spark".into()], None);
+        assert_eq!(
+            keys(&placed),
+            ["session:session", "zai:glm.chinese"],
+            "every researcher sits out: the master, its own login first because its room is \
+             running, then the unassigned alternate"
+        );
+        let own_researcher = Ask {
+            session_profile: Some("r1"),
+            role: None,
+            klass: "opus",
+            ..subagent(Role::Researcher)
+        };
+        assert_eq!(
+            keys(&picker.choose(&own_researcher, &[], None)),
+            ["anthropic:m1", "anthropic:m3", "anthropic:m2"],
+            "a session started on a researcher runs its main agent on the masters"
+        );
+    }
+
+    #[test]
+    fn a_cached_subagent_conversation_stays_until_another_holder_is_urgent() {
+        let now = 10_000_000_000;
+        let t = table(AnthropicMode::Balanced);
+        let mut p = Penalties::default();
+        let mut s = with_roles(now, Mode::Balance);
+        let mut first = |s: &Snapshot| {
+            let mut picker = Picker {
+                table: &t,
+                snapshot: s,
+                penalties: &mut p,
+                now_ms: now,
+            };
+            keys(&picker.choose(&subagent(Role::Researcher), &[], Some("r1")))[0].clone()
+        };
+        assert_eq!(
+            first(&s),
+            "anthropic:r1",
+            "r2 ranks first, but two hours against three is not urgent: the cache stays"
+        );
+        for of_class in s.deadlines.values_mut() {
+            of_class.insert("r2".into(), now + 6_800_000);
+        }
+        assert_eq!(
+            first(&s),
+            "anthropic:r2",
+            "r2's room lapses in under 1/1.5 of r1's time: it moves at once"
+        );
+    }
+
+    #[test]
+    fn failover_keeps_a_session_on_masters_and_steps_to_the_next_most_urgent() {
+        let now = 10_000_000_000;
+        let mut s = with_roles(now, Mode::Failover);
+        s.roles.settings.chain = vec!["m2".into(), "m3".into()];
+        let t = table(AnthropicMode::Sticky);
+        let mut p = Penalties::default();
+        let main = Ask {
+            klass: "opus",
+            role: None,
+            ..subagent(Role::Researcher)
+        };
+        let mut picker = Picker {
+            table: &t,
+            snapshot: &s,
+            penalties: &mut p,
+            now_ms: now,
+        };
+        assert_eq!(
+            keys(&picker.choose(&main, &[], None)),
+            ["session:session"],
+            "the active master's own login"
+        );
+        assert_eq!(
+            keys(&picker.choose(&subagent(Role::Researcher), &[], None)),
+            ["session:session"],
+            "a subagent too: no researcher, no alternate, never a non-master"
+        );
+        picker
+            .penalties
+            .penalise("m1", Some(3_600_000), "quota 429", now, Some("opus"), None);
+        assert_eq!(
+            keys(&picker.choose(&main, &[], None)),
+            ["anthropic:m2", "anthropic:m3"],
+            "m1 refused with a quota 429: the next masters, the chain ordering the two with \
+             nothing running"
+        );
+        let mut lapsing = with_roles(now, Mode::Failover);
+        lapsing.roles.settings.chain = vec!["m2".into(), "m3".into()];
+        for of_class in lapsing.deadlines.values_mut() {
+            of_class.insert("m3".into(), now + 7_200_000);
+        }
+        let mut picker = Picker {
+            table: &t,
+            snapshot: &lapsing,
+            penalties: &mut p,
+            now_ms: now,
+        };
+        assert_eq!(
+            keys(&picker.choose(&main, &[], None)),
+            ["anthropic:m3", "anthropic:m2"],
+            "m3's room is running: urgency decides before the chain"
+        );
+    }
+
+    #[test]
+    fn without_roles_nothing_changes() {
+        let now = 10_000_000_000;
+        let mut s = with_roles(now, Mode::Failover);
+        s.roles = RoleView::default();
+        let t = table(AnthropicMode::Balanced);
+        let mut p = Penalties::default();
+        let mut picker = Picker {
+            table: &t,
+            snapshot: &s,
+            penalties: &mut p,
+            now_ms: now,
+        };
+        assert_eq!(
+            keys(&picker.choose(&subagent(Role::Researcher), &[], None))[..3],
+            ["endpoint:spark", "zai:glm.chinese", "anthropic:m1"],
+            "an attributed subagent follows the route table as before"
         );
     }
 

@@ -17,12 +17,12 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
-const OK_STREAM: &str = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5\",\"usage\":{\"input_tokens\":1}}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+pub(super) const OK_STREAM: &str = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5\",\"usage\":{\"input_tokens\":1}}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
 
 /// What the fake says to a login on its nth request (0-based).
-type Script = fn(&str, usize) -> (u16, Vec<(&'static str, &'static str)>, &'static str);
+pub(super) type Script = fn(&str, usize) -> (u16, Vec<(&'static str, &'static str)>, &'static str);
 
-async fn fake(script: Script) -> (String, Arc<Mutex<Vec<String>>>) {
+pub(super) async fn fake(script: Script) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -66,7 +66,7 @@ async fn fake(script: Script) -> (String, Arc<Mutex<Vec<String>>>) {
     (base, seen)
 }
 
-struct Fixed;
+pub(super) struct Fixed;
 
 impl Logins for Fixed {
     fn token(&self, profile: &str) -> Result<String, String> {

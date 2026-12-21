@@ -314,3 +314,161 @@ fn a_missing_profile_is_named_with_the_ones_that_exist() {
         "another area's path is left to it"
     );
 }
+
+/// Two Anthropic profiles and a local model server, none with a role.
+fn roles_scratch() -> Scratch {
+    let scratch = Scratch::new();
+    add(&scratch, "main", "anthropic", &json!({}));
+    add(&scratch, "scout", "anthropic", &json!({}));
+    let mut reg = registry(&scratch);
+    reg.put(
+        &json!({ "name": "spark", "provider": "vllm", "url": "http://spark.lan:8000", "model": { "id": "q", "contextWindow": 131_072, "tools": true }, "equivalent": "sonnet" }),
+        "2026-12-21T09:00:00.000Z",
+        std::path::Path::new("/"),
+        None,
+    )
+    .unwrap();
+    crate::accounts::create::save_registry(&scratch.home, &reg).unwrap();
+    scratch
+}
+
+#[test]
+fn roles_round_trip_through_the_api() {
+    let scratch = roles_scratch();
+    let (before, _) = call(&scratch, "GET", "roles", json!(null));
+    let before = before.unwrap();
+    assert_eq!(before["inUse"], json!(false), "nothing assigned yet");
+    assert_eq!(before["mode"], json!("balance"));
+    assert_eq!(before["agents"]["Explore"], json!("researcher"));
+
+    let (patched, events) = call(
+        &scratch,
+        "PATCH",
+        "profiles/scout",
+        json!({ "roles": ["researcher", "coding"] }),
+    );
+    let patched = patched.unwrap();
+    assert_eq!(patched["roles"], json!(["researcher", "coding"]));
+    assert_eq!(patched["kind"], json!("anthropic"));
+    assert!(events.contains(&json!({ "kind": "roles" })));
+    let (refused, _) = call(
+        &scratch,
+        "PATCH",
+        "profiles/spark",
+        json!({ "roles": ["master"] }),
+    );
+    assert!(
+        refused
+            .unwrap_err()
+            .message
+            .contains("never runs a main session"),
+        "a local model server is never a master"
+    );
+    let (bad, _) = call(
+        &scratch,
+        "PATCH",
+        "profiles/scout",
+        json!({ "roles": ["imagen"] }),
+    );
+    assert!(bad.is_err(), "imagen was dropped (owner, 21 Dec)");
+
+    let (put, _) = call(
+        &scratch,
+        "PUT",
+        "roles",
+        json!({
+            "mode": "failover",
+            "agents": { "docs-writer": "documentation" },
+            "chain": ["main"],
+            "profiles": { "main": ["master"], "spark": "researcher" }
+        }),
+    );
+    let put = put.unwrap();
+    assert_eq!(put["mode"], json!("failover"));
+    assert_eq!(put["inUse"], json!(true));
+    assert_eq!(put["ownAgents"], json!({ "docs-writer": "documentation" }));
+    assert_eq!(put["chain"], json!(["main"]));
+    let (again, _) = call(&scratch, "GET", "roles", json!(null));
+    assert_eq!(
+        again.unwrap(),
+        put,
+        "what PUT answered is what GET reads back"
+    );
+    let reg = registry(&scratch);
+    assert_eq!(
+        reg.get("spark").unwrap().roles,
+        [crate::model::roles::Role::Researcher]
+    );
+    let (unknown, _) = call(
+        &scratch,
+        "PUT",
+        "roles",
+        json!({ "profiles": { "ghost": ["coding"] } }),
+    );
+    assert!(unknown.is_err());
+    let (wrong_mode, _) = call(&scratch, "PUT", "roles", json!({ "mode": "round-robin" }));
+    assert!(wrong_mode.is_err());
+    let (dropped, _) = call(
+        &scratch,
+        "PUT",
+        "roles",
+        json!({ "agents": { "docs-writer": null } }),
+    );
+    assert_eq!(dropped.unwrap()["ownAgents"], json!({}));
+    let (cleared, _) = call(
+        &scratch,
+        "PATCH",
+        "profiles/scout",
+        json!({ "roles": null }),
+    );
+    assert_eq!(cleared.unwrap()["roles"], json!([]));
+}
+
+#[test]
+fn roles_show_in_list_show_and_the_cli_text() {
+    let scratch = roles_scratch();
+    let (put, _) = call(
+        &scratch,
+        "PUT",
+        "roles",
+        json!({ "mode": "failover", "profiles": { "main": ["master"], "scout": "researcher,coding", "spark": ["researcher"] } }),
+    );
+    put.unwrap();
+    let (rows, _) = call(&scratch, "GET", "profiles", json!(null));
+    let rows = rows.unwrap().as_array().unwrap().clone();
+    assert_eq!(
+        row_of(&rows, "scout")["roles"],
+        json!(["researcher", "coding"])
+    );
+    assert_eq!(row_of(&rows, "main")["roles"], json!(["master"]));
+    let listed = crate::accounts::list::print_json_string(&rows);
+    assert!(
+        listed.contains("roles researcher, coding"),
+        "account list shows them: {listed}"
+    );
+    let (shown, _) = call(&scratch, "GET", "profiles/spark", json!(null));
+    assert_eq!(shown.unwrap()["roles"], json!(["researcher"]));
+
+    let (now, _) = call(&scratch, "GET", "roles", json!(null));
+    let text = crate::accounts::roles::print_string(&now.unwrap());
+    assert!(text.contains("failover"), "{text}");
+    assert!(
+        text.contains("scout") && text.contains("researcher, coding"),
+        "{text}"
+    );
+    assert!(text.contains("Explore \u{2192} researcher"), "{text}");
+}
+
+#[test]
+fn the_roles_command_line_is_parsed_into_api_calls() {
+    let parse = |line: &str| {
+        let argv: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        crate::model::cli::parse(&argv).unwrap()
+    };
+    let parsed = parse("account roles scout researcher,coding");
+    assert_eq!(parsed.command, "account");
+    assert_eq!(parsed.args, ["roles", "scout", "researcher,coding"]);
+    let parsed = parse("account roles mode failover --json");
+    assert_eq!(parsed.args, ["roles", "mode", "failover"]);
+    assert!(parsed.flag("json"));
+}

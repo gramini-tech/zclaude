@@ -33,6 +33,8 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
         ("GET", ["profiles"]) => Some(list(ctx)),
         ("POST", ["profiles"]) => Some(add(ctx, call)),
         ("GET", ["best"]) => Some(best_call(ctx, call)),
+        ("GET", ["roles"]) => Some(Ok(crate::accounts::roles::payload(ctx.home))),
+        ("PUT", ["roles"]) => Some(crate::accounts::roles::put(ctx, call)),
         ("GET", ["profiles", _]) => Some(show_call(ctx, call, name.unwrap_or_default())),
         ("PATCH", ["profiles", _]) => Some(rename(ctx, call, name.unwrap_or_default())),
         ("DELETE", ["profiles", _]) => Some(remove(ctx, call, name.unwrap_or_default())),
@@ -275,12 +277,33 @@ fn ask_the_server(
     Ok((network, model, equivalent))
 }
 
-/// `PATCH profiles/{name}`: `{to}` renames, `{share}` changes what it shares.
+/// `PATCH profiles/{name}`: `{to}` renames, `{share}` changes what it shares, `{roles}` sets
+/// its roles (a list of names; empty or null for none).
 /// A rename keeps the directory's path, because Claude Code names the profile's
 /// Keychain item after it: moving it would sign the profile out.
 fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
     let to = call.field("to").unwrap_or_default();
     let share_given = call.body.get("share").filter(|s| !s.is_null());
+    if let Some(given) = call.body.get("roles") {
+        let mut registry = support::registry(ctx.home);
+        let roles = crate::accounts::roles::assign(&mut registry, from, given)?;
+        save_registry(ctx.home, &registry).map_err(|e| io_error(&e))?;
+        (ctx.emit)(json!({ "kind": "profiles", "name": from }));
+        (ctx.emit)(json!({ "kind": "roles" }));
+        if to.is_empty() && share_given.is_none() {
+            let kind = registry
+                .get(from)
+                .map_or("anthropic", crate::accounts::roles::kind_word);
+            return Ok(json!({
+                "renamed": false,
+                "name": from,
+                "kind": kind,
+                "local": kind == "local",
+                "roles": crate::model::roles::to_value(&roles),
+                "routes": [],
+            }));
+        }
+    }
     if to.is_empty() && share_given.is_none() {
         return Err(
             ApiError::invalid("Rename needs the current name and the new one.")

@@ -589,7 +589,17 @@ impl Machine {
             })
             .collect();
         let standing = standing(&states, &classes, &ranked, &deadlines);
+        let roles = crate::router::select::RoleView {
+            of: registry
+                .profiles
+                .iter()
+                .filter(|p| !p.roles.is_empty())
+                .map(|p| (p.name.clone(), p.roles.clone()))
+                .collect(),
+            settings: crate::model::roles::Settings::read(&crate::model::roles::file(&self.home)),
+        };
         Snapshot {
+            roles,
             accounts,
             ranked,
             zai,

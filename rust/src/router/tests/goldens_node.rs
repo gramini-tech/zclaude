@@ -84,6 +84,8 @@ fn row_from(entry: &Value) -> Row {
         dropped: entry.get("dropped").and_then(Value::as_u64).unwrap_or(0),
         command_check: entry.get("commandCheck") == Some(&Value::Bool(true)),
         unchecked: entry.get("unchecked") == Some(&Value::Bool(true)),
+        agent: text("agent"),
+        role: text("role"),
     }
 }
 

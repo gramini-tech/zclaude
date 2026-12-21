@@ -9,6 +9,8 @@
 
 use serde_json::Value;
 
+use crate::router::attribution::{AGENT_TOOLS, AgentCall, agent_call};
+
 /// Token counts as the API reports them. `message_start` carries the input
 /// side; `message_delta` carries cumulative output (and, on some models, the
 /// final input counts too), so later values replace earlier ones.
@@ -66,6 +68,10 @@ pub struct Tap {
     event: Option<String>,
     data: String,
     seen: Seen,
+    /// Agent (or Task) tool calls still streaming: the block's index and its input so far.
+    agent_blocks: Vec<(u64, String)>,
+    /// Agent calls whose input is complete, until the router takes them.
+    agent_calls: Vec<AgentCall>,
 }
 
 impl Tap {
@@ -168,6 +174,9 @@ impl Tap {
                     self.seen.safeguard_results = true;
                 }
             }
+            "content_block_start" | "content_block_delta" | "content_block_stop" => {
+                self.agent_event(&kind, &value);
+            }
             "error" => {
                 let text = |field: &str| {
                     value
@@ -180,6 +189,62 @@ impl Tap {
             }
             _ => {}
         }
+    }
+
+    /// Follow an Agent tool call's block: its start (by name), its input's JSON fragments, its
+    /// end, when the call is complete and the subagent it starts can be expected. Claude Code
+    /// may start the subagent before the message ends, so the call is ready at the block's end.
+    fn agent_event(&mut self, kind: &str, value: &Value) {
+        let Some(index) = value.get("index").and_then(Value::as_u64) else {
+            return;
+        };
+        match kind {
+            "content_block_start" => {
+                let block = value.get("content_block");
+                let named = block
+                    .and_then(|b| b.get("name"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| AGENT_TOOLS.contains(&n));
+                if named
+                    && block.and_then(|b| b.get("type")).and_then(Value::as_str) == Some("tool_use")
+                {
+                    let given = block
+                        .and_then(|b| b.get("input"))
+                        .filter(|i| i.as_object().is_some_and(|o| !o.is_empty()))
+                        .map(Value::to_string)
+                        .unwrap_or_default();
+                    self.agent_blocks.push((index, given));
+                }
+            }
+            "content_block_delta" => {
+                let Some(fragment) = value.pointer("/delta/partial_json").and_then(Value::as_str)
+                else {
+                    return;
+                };
+                if let Some((_, json)) = self.agent_blocks.iter_mut().find(|(at, _)| *at == index)
+                    && json.len() + fragment.len() <= LINE_CAP
+                {
+                    json.push_str(fragment);
+                }
+            }
+            _ => {
+                if let Some(at) = self.agent_blocks.iter().position(|(i, _)| *i == index) {
+                    let (_, json) = self.agent_blocks.remove(at);
+                    if let Some(call) = serde_json::from_str::<Value>(&json)
+                        .ok()
+                        .as_ref()
+                        .and_then(agent_call)
+                    {
+                        self.agent_calls.push(call);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The Agent calls completed since the last take.
+    pub fn take_agent_calls(&mut self) -> Vec<AgentCall> {
+        std::mem::take(&mut self.agent_calls)
     }
 
     fn usage(&mut self, usage: Option<&Value>) {
@@ -279,6 +344,48 @@ mod tests {
         assert_eq!(whole.unreadable, 0);
         for size in [1, 2, 3, 7, 64] {
             assert_eq!(seen_in_chunks(size), whole, "chunks of {size} bytes");
+        }
+    }
+
+    /// The shape Claude Code's main agent streams when it starts a subagent: a text block, then
+    /// the Agent `tool_use` block with an empty input whose JSON arrives in fragments.
+    const AGENT_STREAM: &str = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-4-1\",\"usage\":{\"input_tokens\":5}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_stop\n",
+        "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01\",\"name\":\"Agent\",\"input\":{}}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"description\\\": \\\"Find callers\\\", \\\"subagent_type\\\": \\\"Ex\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"plore\\\", \\\"prompt\\\": \\\"List every caller of rank::rank\\\"}\"}}\n\n",
+        "event: content_block_stop\n",
+        "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":40}}\n\n",
+    );
+
+    #[test]
+    fn hands_over_an_agent_call_when_its_block_ends_whatever_the_chunking() {
+        for size in [1, 5, 64, usize::MAX] {
+            let mut tap = Tap::new();
+            let mut calls = Vec::new();
+            for chunk in AGENT_STREAM.as_bytes().chunks(size) {
+                tap.read(chunk);
+                calls.extend(tap.take_agent_calls());
+            }
+            assert_eq!(
+                calls,
+                [AgentCall {
+                    agent: "Explore".into(),
+                    prompt: "List every caller of rank::rank".into()
+                }],
+                "chunks of {size} bytes"
+            );
+            assert_eq!(tap.finish().stop_reason.as_deref(), Some("tool_use"));
         }
     }
 

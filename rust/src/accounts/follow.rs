@@ -121,9 +121,11 @@ fn settle(home: &Home, global_dir: &str) {
 
 /// Files in zclaude's home whose change wakes the ranker: its inputs, and the state files the
 /// pages show (announced on `api/events` when written outside the API).
-const RANKING_FILES: [&str; 6] = [
+const RANKING_FILES: [&str; 7] = [
     "profiles.json",
     "router.json",
+    // The routing mode, the subagent map and the masters' tie-break.
+    "roles.json",
     "usage.json",
     "renew.json",
     "off",

@@ -37,6 +37,7 @@ pub fn payload(
             "model": fields.get("model"),
             "equivalent": fields.get("equivalent"),
             "createdAt": profile.created_at,
+            "roles": crate::model::roles::to_value(&profile.roles),
         });
     }
     let probed = probe(profile, home, env, security, kc);
@@ -63,6 +64,7 @@ pub fn payload(
         "zaiKey": zai,
         "authStatus": auth.cloned().unwrap_or(serde_json::Value::Null),
         "accountKey": usage_key(profile, probed.identity.as_ref()),
+        "roles": crate::model::roles::to_value(&profile.roles),
     })
 }
 
@@ -121,6 +123,7 @@ fn local_lines(payload: &serde_json::Value) -> Vec<String> {
             label("answers"),
             equivalent
         ),
+        roles_line(payload, "local"),
     ]
 }
 
@@ -148,6 +151,7 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
     ];
     let identity = payload.get("identity");
     let mut lines = lines;
+    lines.push(roles_line(payload, &text(payload, "provider")));
     if text(payload, "provider") != "zai" {
         lines.extend(anthropic_login_lines(payload, identity));
     }
@@ -207,6 +211,15 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
         ));
     }
     lines
+}
+
+/// What the router may give it.
+fn roles_line(payload: &serde_json::Value, kind: &str) -> String {
+    format!(
+        "{}{}",
+        label("roles"),
+        crate::accounts::roles::describe(payload.get("roles"), kind)
+    )
 }
 
 /// Where an Anthropic profile's login lives, and whose it is.

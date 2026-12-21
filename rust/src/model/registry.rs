@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::model::js;
 use crate::model::paths::canonical_config_dir;
+use crate::model::roles::{self, Role};
 use crate::model::store::{self, Read};
 
 pub const REGISTRY_VERSION: u64 = 1;
@@ -125,6 +126,10 @@ pub struct Profile {
     pub kind: Kind,
     pub created_at: Option<String>,
     pub label: Option<String>,
+    /// What the router may give it (empty: unassigned, as before roles). Written only when
+    /// set, after Node's fields, so a file without roles stays byte for byte Node's; Node
+    /// 0.6.7 reads past it (its sanitiser keeps known fields) and drops it when it writes.
+    pub roles: Vec<Role>,
 }
 
 impl Profile {
@@ -160,6 +165,7 @@ impl Profile {
             kind,
             created_at: text("createdAt"),
             label: text("label"),
+            roles: roles::from_value(entry.get("roles")),
         })
     }
 
@@ -208,7 +214,16 @@ impl Profile {
                 out.insert("account".into(), Value::Null);
             }
         }
+        if !self.roles.is_empty() {
+            out.insert("roles".into(), roles::to_value(&self.roles));
+        }
         Value::Object(out)
+    }
+
+    /// Whether it may run a main session: a master, or unassigned (as before roles).
+    #[must_use]
+    pub fn may_run_session(&self) -> bool {
+        self.roles.is_empty() || self.roles.contains(&Role::Master)
     }
 
     fn dates_and_label(&self, out: &mut Map<String, Value>) {
@@ -455,6 +470,12 @@ impl Registry {
                 let _ = object.shift_remove("model");
                 let _ = object.shift_remove("equivalent");
             }
+            // Roles outlive a re-register that does not name them, as the account does.
+            if !object.contains_key("roles")
+                && let Some(held) = existing.filter(|p| !p.roles.is_empty())
+            {
+                object.insert("roles".into(), roles::to_value(&held.roles));
+            }
         }
         let profile = Profile::from_value(&name, &record, cwd).ok_or_else(|| {
             PutError::Invalid(format!("\"{name}\" needs a server URL and a model."))
@@ -554,6 +575,69 @@ mod tests {
         assert_eq!(registry.profiles.len(), 4);
         registry.write(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), NODE_FILE);
+    }
+
+    #[test]
+    fn roles_are_kept_written_after_nodes_fields_and_outlive_a_re_register() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.json");
+        std::fs::write(&path, NODE_FILE).unwrap();
+        let (mut registry, _) = Registry::read(&path, cwd());
+        assert!(
+            registry
+                .profiles
+                .iter()
+                .all(|p| p.roles.is_empty() && p.may_run_session()),
+            "a Node file has no roles: every profile as before"
+        );
+        let patched = registry
+            .patch(
+                "gramini",
+                &json!({ "roles": ["coding", "researcher"] }),
+                cwd(),
+            )
+            .unwrap();
+        assert_eq!(patched.roles, [Role::Researcher, Role::Coding]);
+        assert!(
+            !patched.may_run_session(),
+            "no master role: never a main session"
+        );
+        let written = registry.to_value();
+        let keys: Vec<&String> = written["profiles"]["gramini"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
+        assert_eq!(
+            keys.last().map(|k| k.as_str()),
+            Some("roles"),
+            "after Node's fields"
+        );
+        let mut copy = registry.clone();
+        let cleared = registry
+            .patch("gramini", &json!({ "roles": [] }), cwd())
+            .unwrap();
+        assert_eq!(cleared.roles, []);
+        registry.write(&path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            NODE_FILE,
+            "cleared: Node's bytes again"
+        );
+        let dir_of = copy.get("gramini").unwrap().dir().unwrap().to_owned();
+        let again = copy
+            .put(
+                &json!({ "name": "gramini", "dir": dir_of }),
+                "t",
+                cwd(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            again.roles,
+            [Role::Researcher, Role::Coding],
+            "kept across a re-register"
+        );
     }
 
     #[test]

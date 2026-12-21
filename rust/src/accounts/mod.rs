@@ -27,6 +27,7 @@ pub mod local;
 pub mod paths;
 pub mod probe;
 pub mod prompt;
+pub mod roles;
 pub mod seed;
 pub mod server;
 pub mod settings_sync;
@@ -47,9 +48,9 @@ pub fn api(
     api::api(ctx, call)
 }
 
-const SUBCOMMANDS: [&str; 12] = [
+const SUBCOMMANDS: [&str; 13] = [
     "add", "list", "show", "login", "logout", "rename", "remove", "check", "shell", "env", "best",
-    "share",
+    "share", "roles",
 ];
 
 /// The `zclaude account` commands this area owns.
@@ -69,6 +70,7 @@ pub fn command(
         Some("remove") => cmd_manage::remove(parsed, env),
         Some("rename") => cmd_manage::rename(parsed, env),
         Some("share") => cmd_manage::share(parsed, env),
+        Some("roles") => roles::command(parsed, env),
         Some("login") => cmd_login::login(parsed, env),
         Some("logout") => cmd_login::logout(parsed, env),
         Some("shell") => cmd_shell::shell(parsed, env),
