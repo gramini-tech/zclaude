@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.0: zclaude in Rust
+
+zclaude is one Rust binary of about 7 MB with a daemon of its own; the Node.js version ends at 0.6.7 (tagged
+`node-0.6.7`). It reads every file 0.6.7 wrote, so a machine moves to it and back without losing a profile, a
+setting or a login.
+
+- One daemon serves one HTTP API (`/__zclaude/api`) to the command line, the VS Code item and a web console
+  (`zclaude open`), with a server-sent event stream (`api/events`) instead of polling.
+- Accounts are chosen earliest deadline first: the account whose room would lapse unused first goes first, at every
+  turn, re-ranked when something changes (a reset, a quota reading, a login, a penalty, a wake from sleep), never on a
+  timer ([docs/ranking.md](docs/ranking.md)). Each account's five-hour windows per week are learned from its own
+  readings.
+- Settings and history are shared by every profile unless a profile is made private; Claude Code's settings, rules,
+  instructions, skills and auto-memory sync to every machine (transcripts never).
+- Z.ai context windows come from Z.ai's published model table and can be set per model in the console.
+- Measured on an Apple-silicon MacBook Pro: +0.038 ms to the first byte (median), 8.8 MB resident idle, 6.6 ms to
+  start ([docs/performance.md](docs/performance.md)).
+- The installer downloads the release binary and checks it against `SHA256SUMS`; Node is no longer needed.
+
 ## VS Code extension 0.17.0
 
 - The extension talks to the Rust daemon's HTTP API (`/__zclaude/api`) and follows its change feed
