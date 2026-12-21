@@ -8,6 +8,15 @@ use crate::model::js;
 
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 
+/// The agent a driver that drops the client's identity headers announces itself as: the
+/// router, never Claude Code (no version, so a release does not re-record the goldens).
+/// The first system block of Claude Code's request (its attribution, `cc_version=...`):
+/// Anthropic strips it when it arrives unchanged in first place; every other upstream would read
+/// it as prompt text, so their drivers and translators remove it.
+pub const BILLING_PREFIX: &str = "x-anthropic-billing-header:";
+
+pub const USER_AGENT: &str = "zclaude-router";
+
 /// Headers the router sets itself, so a client's never goes through.
 const REWRITTEN: [&str; 7] = [
     "authorization",

@@ -26,7 +26,7 @@ use super::Unsupported;
 
 /// Claude Code's first system block: `x-anthropic-billing-header: cc_version=...`. Anthropic
 /// strips it when unchanged; any other provider would read it as prompt text.
-const BILLING_PREFIX: &str = "x-anthropic-billing-header:";
+use crate::providers::wire::BILLING_PREFIX;
 
 // ---------------------------------------------------------------------------------------
 // Anthropic SSE.

@@ -21,13 +21,16 @@
 
 pub mod anthropic;
 pub mod catalog;
+mod chat;
 pub mod harness;
 pub mod local;
 mod messages;
+pub mod openai;
 mod pending;
 pub mod poll;
 pub mod translate;
 pub mod wire;
+pub mod xai;
 pub mod zai;
 
 #[cfg(test)]
@@ -668,8 +671,8 @@ pub fn driver(id: ProviderId) -> &'static dyn Driver {
     static ZAI: zai::Zai = zai::Zai;
     static LOCAL: local::Local = local::Local;
     static GOOGLE: pending::Pending = pending::Pending(ProviderId::Google);
-    static OPENAI: pending::Pending = pending::Pending(ProviderId::OpenAi);
-    static XAI: pending::Pending = pending::Pending(ProviderId::Xai);
+    static OPENAI: openai::OpenAi = openai::OpenAi;
+    static XAI: xai::Xai = xai::Xai;
     match id {
         ProviderId::Anthropic => &ANTHROPIC,
         ProviderId::Zai => &ZAI,
@@ -830,8 +833,8 @@ mod tests {
         );
         assert!(flag("zai", |e| e.syncs));
         assert!(!flag("local", |e| e.launches_claude_code));
-        for pending in ["google", "openai", "xai"] {
-            assert!(!flag(pending, |e| e.enabled), "{pending}: no driver yet");
+        for off in ["google", "openai", "xai"] {
+            assert!(!flag(off, |e| e.enabled), "{off}: not offered yet");
         }
         let wire = serde_json::to_value(&listing).unwrap();
         assert_eq!(

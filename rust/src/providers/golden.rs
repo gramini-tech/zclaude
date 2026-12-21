@@ -91,6 +91,22 @@ fn helper_body() -> String {
     .to_string()
 }
 
+/// Claude Code's attribution block first, and thinking switched off (Z.ai's GLM-5.3 and later
+/// answer that with a 400).
+fn zai_rules_body() -> String {
+    json!({
+        "model": "claude-sonnet-5",
+        "max_tokens": 64,
+        "thinking": {"type": "disabled"},
+        "system": [
+            {"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.0"},
+            {"type": "text", "text": "You are Claude Code"}
+        ],
+        "messages": [{"role": "user", "content": "hi"}]
+    })
+    .to_string()
+}
+
 fn adapt_body() -> String {
     json!({
         "model": "claude-haiku-5",
@@ -170,6 +186,22 @@ pub fn wire_cases() -> Vec<WireCase> {
         WireCase {
             resolved: "glm-5.4",
             ..case("zai, body is not JSON", Kind::Zai, "not json".into())
+        },
+        WireCase {
+            resolved: "glm-5.4",
+            ..case(
+                "zai, attribution block and disabled thinking",
+                Kind::Zai,
+                zai_rules_body(),
+            )
+        },
+        WireCase {
+            resolved: "glm-5.2",
+            ..case(
+                "zai, disabled thinking on a model that accepts it",
+                Kind::Zai,
+                zai_rules_body(),
+            )
         },
         WireCase {
             resolved: "qwen-local",

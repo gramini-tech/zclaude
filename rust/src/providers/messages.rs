@@ -3,6 +3,7 @@
 //! understands removed, and for a local server the plain Messages subset.
 
 use bytes::Bytes;
+use http::HeaderValue;
 use serde_json::{Map, Value, json};
 
 use super::wire;
@@ -151,11 +152,34 @@ pub fn prepare(
     default_base: &str,
     out: &Outbound<'_>,
 ) -> Upstream {
+    prepare_with(policy, dialect, default_base, out, None, |_| {})
+}
+
+/// [`prepare`] for a provider with rules of its own: `tweak` reshapes the parsed body last
+/// (it is not called for a body that was not JSON), and `user_agent` is sent when the driver
+/// announces itself instead of passing the client's identity.
+pub fn prepare_with(
+    policy: HeaderPolicy,
+    dialect: Dialect,
+    default_base: &str,
+    out: &Outbound<'_>,
+    user_agent: Option<&'static str>,
+    tweak: impl FnOnce(&mut Value),
+) -> Upstream {
     let body = out
         .body
         .and_then(|p| body_for(p, dialect, out.model))
-        .map_or_else(|| out.raw_body.clone(), |b| Bytes::from(b.to_string()));
-    let headers = wire::upstream_headers(policy, out.headers, out.credential, &[], body.len());
+        .map_or_else(
+            || out.raw_body.clone(),
+            |mut b| {
+                tweak(&mut b);
+                Bytes::from(b.to_string())
+            },
+        );
+    let mut headers = wire::upstream_headers(policy, out.headers, out.credential, &[], body.len());
+    if let Some(agent) = user_agent {
+        headers.insert(http::header::USER_AGENT, HeaderValue::from_static(agent));
+    }
     let base = out.endpoint.unwrap_or(default_base);
     Upstream {
         method: out.method.clone(),

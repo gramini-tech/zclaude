@@ -465,6 +465,7 @@
   },
   {
     "case": "zai sonnet selector",
+    "rerecorded": "zai header allowlist and body rules (refs lane, 21 Dec 2026; plan providers-tiers-google.md, Header mapping per driver)",
     "upstream": {
       "url": "https://api.z.ai/api/anthropic/v1/messages?beta=true",
       "headers": [
@@ -475,10 +476,6 @@
         [
           "accept-encoding",
           "identity"
-        ],
-        [
-          "anthropic-dangerous-direct-browser-access",
-          "true"
         ],
         [
           "anthropic-version",
@@ -498,19 +495,7 @@
         ],
         [
           "user-agent",
-          "claude-cli/2.1.0 (external, cli)"
-        ],
-        [
-          "x-app",
-          "cli"
-        ],
-        [
-          "x-claude-code-session-id",
-          "s-1"
-        ],
-        [
-          "x-stainless-os",
-          "MacOS"
+          "zclaude-router"
         ]
       ],
       "body": "{\"model\":\"glm-5.4\",\"max_tokens\":64,\"thinking\":{\"type\":\"adaptive\"},\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}],\"tools\":[{\"name\":\"Bash\",\"input_schema\":{\"type\":\"object\"}}],\"system\":[{\"type\":\"text\",\"text\":\"sys\"}]}"
@@ -518,6 +503,7 @@
   },
   {
     "case": "zai haiku selector",
+    "rerecorded": "zai header allowlist and body rules (refs lane, 21 Dec 2026; plan providers-tiers-google.md, Header mapping per driver)",
     "upstream": {
       "url": "https://api.z.ai/api/anthropic/v1/messages?beta=true",
       "headers": [
@@ -528,10 +514,6 @@
         [
           "accept-encoding",
           "identity"
-        ],
-        [
-          "anthropic-dangerous-direct-browser-access",
-          "true"
         ],
         [
           "anthropic-version",
@@ -551,19 +533,7 @@
         ],
         [
           "user-agent",
-          "claude-cli/2.1.0 (external, cli)"
-        ],
-        [
-          "x-app",
-          "cli"
-        ],
-        [
-          "x-claude-code-session-id",
-          "s-1"
-        ],
-        [
-          "x-stainless-os",
-          "MacOS"
+          "zclaude-router"
         ]
       ],
       "body": "{\"model\":\"glm-5.3-flash\",\"max_tokens\":64,\"thinking\":{\"type\":\"adaptive\"},\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}],\"tools\":[{\"name\":\"Bash\",\"input_schema\":{\"type\":\"object\"}}],\"system\":[{\"type\":\"text\",\"text\":\"sys\"}]}"
@@ -571,6 +541,7 @@
   },
   {
     "case": "zai, body is not JSON",
+    "rerecorded": "zai header allowlist and body rules (refs lane, 21 Dec 2026; plan providers-tiers-google.md, Header mapping per driver)",
     "upstream": {
       "url": "https://api.z.ai/api/anthropic/v1/messages?beta=true",
       "headers": [
@@ -581,10 +552,6 @@
         [
           "accept-encoding",
           "identity"
-        ],
-        [
-          "anthropic-dangerous-direct-browser-access",
-          "true"
         ],
         [
           "anthropic-version",
@@ -604,22 +571,86 @@
         ],
         [
           "user-agent",
-          "claude-cli/2.1.0 (external, cli)"
-        ],
-        [
-          "x-app",
-          "cli"
-        ],
-        [
-          "x-claude-code-session-id",
-          "s-1"
-        ],
-        [
-          "x-stainless-os",
-          "MacOS"
+          "zclaude-router"
         ]
       ],
       "body": "not json"
+    }
+  },
+  {
+    "case": "zai, attribution block and disabled thinking",
+    "rerecorded": "zai header allowlist and body rules (refs lane, 21 Dec 2026; plan providers-tiers-google.md, Header mapping per driver)",
+    "upstream": {
+      "url": "https://api.z.ai/api/anthropic/v1/messages?beta=true",
+      "headers": [
+        [
+          "accept",
+          "application/json"
+        ],
+        [
+          "accept-encoding",
+          "identity"
+        ],
+        [
+          "anthropic-version",
+          "2023-06-01"
+        ],
+        [
+          "authorization",
+          "Bearer zai-key-1"
+        ],
+        [
+          "content-length",
+          "135"
+        ],
+        [
+          "content-type",
+          "application/json"
+        ],
+        [
+          "user-agent",
+          "zclaude-router"
+        ]
+      ],
+      "body": "{\"model\":\"glm-5.4\",\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"system\":[{\"type\":\"text\",\"text\":\"You are Claude Code\"}]}"
+    }
+  },
+  {
+    "case": "zai, disabled thinking on a model that accepts it",
+    "rerecorded": "zai header allowlist and body rules (refs lane, 21 Dec 2026; plan providers-tiers-google.md, Header mapping per driver)",
+    "upstream": {
+      "url": "https://api.z.ai/api/anthropic/v1/messages?beta=true",
+      "headers": [
+        [
+          "accept",
+          "application/json"
+        ],
+        [
+          "accept-encoding",
+          "identity"
+        ],
+        [
+          "anthropic-version",
+          "2023-06-01"
+        ],
+        [
+          "authorization",
+          "Bearer zai-key-1"
+        ],
+        [
+          "content-length",
+          "166"
+        ],
+        [
+          "content-type",
+          "application/json"
+        ],
+        [
+          "user-agent",
+          "zclaude-router"
+        ]
+      ],
+      "body": "{\"model\":\"glm-5.2\",\"max_tokens\":64,\"thinking\":{\"type\":\"disabled\"},\"system\":[{\"type\":\"text\",\"text\":\"You are Claude Code\"}],\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
     }
   },
   {

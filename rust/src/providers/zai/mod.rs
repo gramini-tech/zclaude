@@ -1,16 +1,19 @@
 //! Z.ai's coding plan: the Messages API behind `api.z.ai/api/anthropic`, a key minted by the
 //! owner's sign-in. The key goes upstream as a bearer token; GLM models are chosen by selector
-//! (`latest`, `latest:fast`) from the catalogue.
+//! (`latest`, `latest:fast`) from the catalogue. Headers are an allowlist; the body loses the
+//! attribution block and a `thinking: disabled` the newer models answer with a 400.
 
 mod catalog;
 mod launch;
+mod prepare;
 mod usage;
 
 pub use catalog::{parse_published_contexts, published_contexts};
+pub use prepare::ALLOWED_HEADERS;
 
 use serde_json::Value;
 
-use super::messages::{self, Dialect};
+use super::messages;
 use super::{
     AuthKind, AuthScheme, Billing, Caps, Credential, Driver, HeaderPolicy, Isolation, ModelEntry,
     Outbound, PollFailure, ProviderId, Reading, Refresher, Reply, SignIn, Thinking, Unsupported,
@@ -75,19 +78,14 @@ impl Driver for Zai {
         )
     }
 
-    /// The client's headers pass as they do today (the key replaces its login). An allowlist
-    /// is the plan's later step; it changes what Z.ai receives.
+    /// An allowlist: Claude Code's identity headers mean nothing to Z.ai and only fingerprint
+    /// the client.
     fn header_policy(&self) -> HeaderPolicy {
-        HeaderPolicy::Passthrough
+        HeaderPolicy::Allow(ALLOWED_HEADERS)
     }
 
     fn prepare(&self, out: &Outbound<'_>) -> Result<Upstream, Unsupported> {
-        Ok(messages::prepare(
-            self.header_policy(),
-            Dialect::Anthropic,
-            API_BASE,
-            out,
-        ))
+        Ok(prepare::prepare(self.header_policy(), API_BASE, out))
     }
 
     /// Anything but an answer or a quota refusal moves on; a 429 follows Anthropic's rules,
@@ -151,5 +149,52 @@ mod tests {
         );
         let env = Env::from_pairs([("ZCLAUDE_BASE_URL", "http://h:1//")]);
         assert_eq!(anthropic_base(&env), "http://h:1/api/anthropic");
+    }
+
+    #[test]
+    fn z_ai_receives_only_what_the_allowlist_and_its_rules_leave() {
+        use crate::providers::chat::testkit::{deliver, prepared};
+        let body = serde_json::json!({
+            "model": "claude-opus-5", "max_tokens": 8, "stream": true,
+            "thinking": {"type": "disabled"},
+            "system": [
+                {"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.0"},
+                {"type": "text", "text": "You are Claude Code"}],
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+        let up = prepared(&Zai, &body, "glm-5.4", &[]).unwrap();
+        assert_eq!(
+            up.url,
+            "https://api.z.ai/api/anthropic/v1/messages?beta=true"
+        );
+        let got = deliver(&up);
+        let names: Vec<&str> = got.headers.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "accept",
+                "accept-encoding",
+                "anthropic-version",
+                "authorization",
+                "content-type",
+                "user-agent"
+            ],
+            "{:?}",
+            got.headers
+        );
+        let value = |k: &str| got.seen.header(k).unwrap().to_owned();
+        assert_eq!(value("authorization"), "Bearer sk-test-key");
+        assert_eq!(value("user-agent"), "zclaude-router");
+        assert_eq!(value("anthropic-version"), "2023-06-01");
+        assert_eq!(got.body["model"], "glm-5.4");
+        assert!(
+            got.body.get("thinking").is_none(),
+            "a disabled thinking is a 400 on glm-5.4"
+        );
+        assert_eq!(got.body["system"].as_array().unwrap().len(), 1);
+        assert_eq!(got.body["system"][0]["text"], "You are Claude Code");
+        // An older model keeps the field it accepts.
+        let old = prepared(&Zai, &body, "glm-5.2", &[]).unwrap();
+        assert_eq!(deliver(&old).body["thinking"]["type"], "disabled");
     }
 }
