@@ -613,3 +613,55 @@ h2 {
   color: var(--hot);
   font-size: 12.5px;
 }
+
+.steps {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+}
+
+.steps li {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.steps li.active {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.steps li.done {
+  color: var(--ok);
+}
+
+.kind h3 {
+  margin: 0 0 6px;
+}
+
+.lock {
+  margin: 8px 0 0;
+  color: var(--warn);
+}
+
+.lock.manual {
+  color: var(--accent);
+}
+
+.lock.auth,
+.lock.quarantine {
+  color: var(--hot);
+}
+
+.lock-controls {
+  margin-top: 8px;
+}
+
+.lock-form {
+  margin-top: 8px;
+}

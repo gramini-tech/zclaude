@@ -6,10 +6,11 @@
 
 const vscode = require("vscode");
 const { DEFAULT_LOGIN, profilesOf } = require("./accounts.js");
-const { change, readEntries } = require("./calls.js");
+const { ask, change, readEntries } = require("./calls.js");
 const { refreshAll } = require("./bar.js");
 const { zclaudeTerminal } = require("./terminal.js");
 const { folder, tell } = require("./host.js");
+const { durations, isManual, lockBody, lockedLine, unlockQuestion } = require("./lock.js");
 
 /** Pin the open folder to an account, asked for when not given. */
 async function pinHere(name) {
@@ -94,4 +95,69 @@ async function removeProfile(entries) {
   await refreshAll();
 }
 
-module.exports = { addProfile, installShims, offerRestart, pinHere, removeProfile, signInNamed, unpin };
+/**
+ * Lock an account (the name when a hover link gave one, else asked for): the duration and an
+ * optional note, then the daemon takes it out of contention. `entries` is what the menu already read.
+ */
+async function lockAccount(name, entries) {
+  let chosen = name;
+  if (!chosen) {
+    const free = profilesAndDefault(entries ?? (await readEntries()).entries).filter((entry) => !entry.locked);
+    chosen = await vscode.window.showQuickPick(
+      free.map((entry) => entry.name),
+      { placeHolder: "Lock which account? It takes no new work until you unlock it." },
+    );
+    if (!chosen) return;
+  }
+  const duration = await vscode.window.showQuickPick(durations(), { placeHolder: `Lock ${chosen} for how long?` });
+  if (!duration) return;
+  const why = await vscode.window.showInputBox({
+    prompt: `Why is ${chosen} locked? (optional)`,
+    placeHolder: "for example: Claude Desktop work",
+  });
+  // Escape on the note is a cancel; an empty note is not.
+  if (why === undefined) return;
+  const path = `profiles/${encodeURIComponent(chosen)}/lock`;
+  const body = lockBody(duration.forMs, why);
+  const locked = await ask("POST", path, body, `lock ${chosen}`);
+  if (!locked.ok) return;
+  await refreshAll();
+  tell(lockedLine(chosen, locked.reply));
+}
+
+/** Unlock an account the person locked, after a question naming it. */
+async function unlockAccount(name, entries) {
+  let chosen = name;
+  if (!chosen) {
+    const mine = profilesAndDefault(entries ?? (await readEntries()).entries).filter((entry) => isManual(entry.locked));
+    chosen = await vscode.window.showQuickPick(
+      mine.map((entry) => entry.name),
+      { placeHolder: "Unlock which account?" },
+    );
+    if (!chosen) return;
+  }
+  const confirm = await vscode.window.showWarningMessage(unlockQuestion(chosen), { modal: true }, "Unlock");
+  const unlocked =
+    confirm === "Unlock" &&
+    (await change("DELETE", `profiles/${encodeURIComponent(chosen)}/lock`, null, `unlock ${chosen}`));
+  if (!unlocked) return;
+  await refreshAll();
+  tell(`${chosen} is unlocked.`);
+}
+
+/** The accounts a lock applies to: the default login and every profile that is not a server of your own. */
+function profilesAndDefault(entries) {
+  return entries.filter((entry) => entry.primary !== false);
+}
+
+module.exports = {
+  addProfile,
+  installShims,
+  lockAccount,
+  offerRestart,
+  pinHere,
+  removeProfile,
+  signInNamed,
+  unlockAccount,
+  unpin,
+};

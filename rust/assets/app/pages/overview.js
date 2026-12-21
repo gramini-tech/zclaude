@@ -5,6 +5,7 @@ import { el } from "../dom.js";
 import { clock, dateTime, inText, level, resetsText } from "../format.js";
 import { classesOf } from "../state.js";
 import { head, notice, pill, section } from "../ui.js";
+import { createLockUi, PADLOCK } from "./lock.js";
 
 const WINDOW_NAMES = { fiveHour: "5-hour", weekly: "Weekly" };
 
@@ -39,8 +40,10 @@ export function windowRow(win, now = Date.now()) {
   return el("div", { class: "window" }, label, el("div", { class: "bar" }, fill));
 }
 
-export function accountCard(account, now = Date.now()) {
+/** `lock` is the page's lock toggle (lock.js); without one the card only shows the padlock. */
+export function accountCard(account, now = Date.now(), lock = null) {
   const flags = [
+    account.locked && `${PADLOCK} locked`,
     account.signedOut && "signed out",
     account.refreshExpired && "login expired",
     account.quarantined && "quarantined",
@@ -49,16 +52,16 @@ export function accountCard(account, now = Date.now()) {
   const title = el("div", { class: "card-head" }, el("span", { class: "name", text: account.name }));
   title.append(el("span", { class: "plan", text: account.plan ?? "" }));
   const card = el("article", { class: "card" }, title);
-  card.append(
-    flags.length > 0
-      ? el("div", { class: "flags" }, ...flags.map((flag) => el("span", { class: "flag", text: flag })))
-      : null,
-  );
+  // A card with no flag has no flag row (append(null) would write the word "null" into a real page).
+  if (flags.length > 0) {
+    card.append(el("div", { class: "flags" }, ...flags.map((flag) => el("span", { class: "flag", text: flag }))));
+  }
   if (account.windows?.length > 0) for (const win of account.windows) card.append(windowRow(win, now));
   else card.append(el("p", { class: "empty", text: "No usage seen yet." }));
   const sessions = account.sessions === 1 ? "1 session open" : `${account.sessions ?? 0} sessions open`;
   const perWeek = account.windowsPerWeek ? `, ${account.windowsPerWeek} windows a week` : "";
   card.append(el("div", { class: "card-foot", text: `${sessions}${perWeek}` }));
+  if (lock) card.append(lock.controls(account, now));
   return card;
 }
 
@@ -128,12 +131,13 @@ export function otherProfiles(profiles) {
   return section("Other profiles", el("ul", { class: "rows" }, ...rows));
 }
 
-export function createOverviewPage() {
+export function createOverviewPage(actions = null) {
+  const lock = actions ? createLockUi(actions) : null;
   return {
     render(data, { now = Date.now() } = {}) {
       const { overview, ranking } = data;
       const accounts = overview?.accounts ?? [];
-      const cards = accounts.map((account) => accountCard(account, now));
+      const cards = accounts.map((account) => accountCard(account, now, lock));
       const title = head("Overview", el("div", { class: "pills" }, ...pills(overview)));
       const rank = el("footer", { class: "foot", text: rankFoot(ranking, now) });
       return el(

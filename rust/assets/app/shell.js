@@ -5,18 +5,29 @@ import { enc } from "./api.js";
 import { el } from "./dom.js";
 import { createStore } from "./state.js";
 import { notice } from "./ui.js";
+import { createAddPage } from "./pages/add.js";
 import { createOverviewPage } from "./pages/overview.js";
 import { createProfileDetailPage } from "./pages/profile-detail.js";
 import { createProfilesPage } from "./pages/profiles.js";
 import { createRouterPage } from "./pages/router.js";
 import { createSessionsPage } from "./pages/sessions.js";
+import { createSettingsPage } from "./pages/settings.js";
+import { createSyncPage } from "./pages/sync.js";
+import { createUpdatesPage } from "./pages/updates.js";
+import { clock } from "./format.js";
 
 export const NAV = [
   ["overview", "Overview"],
   ["profiles", "Profiles"],
   ["sessions", "Sessions"],
   ["router", "Router"],
+  ["sync", "Sync"],
+  ["settings", "Settings"],
+  ["updates", "Updates"],
 ];
+
+/** Pages the hash can name that the nav does not list: one profile, and the add stepper (with the profile it is adding once it exists). */
+const NAMED = new Set(["profile", "add"]);
 
 /** The page and profile a hash names; anything else is the overview. */
 export function parseHash(hash) {
@@ -24,11 +35,38 @@ export function parseHash(hash) {
     .replace(/^#\/?/u, "")
     .split("/");
   if (page === "profile" && rest.length > 0) return { page, name: decodeURIComponent(rest.join("/")) };
+  if (page === "add") return { page, name: rest.length > 0 ? decodeURIComponent(rest.join("/")) : "" };
   return { page: NAV.some(([id]) => id === page) ? page : "overview", name: "" };
 }
 
 export function hashFor(page, name = "") {
-  return page === "profile" ? `#profile/${encodeURIComponent(name)}` : `#${page}`;
+  if (!NAMED.has(page)) return `#${page}`;
+  return name ? `#${page}/${encodeURIComponent(name)}` : `#${page}`;
+}
+
+/** The mode whose switch asks first: nothing asks and nothing is checked. */
+export const BYPASS_QUESTION =
+  "Set the permission mode to bypass? Nothing asks and nothing is checked in any session zclaude starts, for any model.";
+
+/** What the lock call answered, as a line. */
+export function lockLine(name, locked) {
+  if (!locked?.until) return `${name} is locked until you unlock it.`;
+  return `${name} is locked until ${clock(locked.until)}.`;
+}
+
+/** What approving a join request came to, in words. */
+export function approvalLine(done, request) {
+  const who = request.label ?? request.machine;
+  const words = {
+    granted: `Approved ${who}: it now has the vault key.`,
+    already: `${who} was already approved.`,
+    gone: `${who}'s request is gone.`,
+    changed: `${who}'s request changed while it waited: look at the code again.`,
+    expired: `${who}'s request expired: it has to ask again.`,
+    nobody: "No machine is waiting to join.",
+    several: "Several machines are waiting: approve one by name.",
+  };
+  return words[done.result] ?? `Approval answered ${done.result}.`;
 }
 
 /**
@@ -53,6 +91,13 @@ function createActions(api, store, confirm, open) {
       if (!quiet) store.report(refusal, "error");
     }
     return reply;
+  }
+
+  /** A write whose refusal is shown beside its own form: `{ok, error, reply}`. */
+  async function form(run, reads, line) {
+    refusal = null;
+    const reply = await write(run, reads, line, true);
+    return { ok: reply !== undefined, error: refusal, reply };
   }
 
   return {
@@ -82,6 +127,139 @@ function createActions(api, store, confirm, open) {
       if (reply) await open("profiles");
       return reply;
     },
+    /** A profile, as the stepper's form collected it. */
+    addProfile: (body) =>
+      form(
+        () => api.post("/profiles", body),
+        ["profiles"],
+        (made) => `Added ${made.profile.name}.`,
+      ),
+    startLogin: (name, options) =>
+      write(() => api.post(`/profiles/${enc(name)}/login`, { step: "start", ...options }), ["login"]),
+    pasteCode: (name, code) => form(() => api.post(`/profiles/${enc(name)}/login`, { step: "code", code }), ["login"]),
+    cancelLogin: (name) =>
+      write(
+        () => api.post(`/profiles/${enc(name)}/login`, { step: "cancel" }),
+        ["login"],
+        () => "The sign-in was cancelled.",
+      ),
+    /** A Z.ai key, checked with Z.ai by the daemon before it is stored. */
+    saveZaiKey: (name, apiKey) =>
+      form(
+        () => api.post(`/profiles/${enc(name)}/login`, { zaiKey: { apiKey, source: "console" }, check: true }),
+        ["login", "profiles", "profile"],
+        () => `The key was stored for ${name}.`,
+      ),
+    logout: (name, provider) =>
+      write(
+        () => api.post(`/profiles/${enc(name)}/login`, { step: provider === "zai" ? "forget" : "logout" }),
+        ["login", "profiles", "profile"],
+        () => `${name} is signed out.`,
+      ),
+    lock: (name, body) =>
+      write(
+        () => api.post(`/profiles/${enc(name)}/lock`, body),
+        store.pageKeys(),
+        (locked) => lockLine(name, locked),
+      ),
+    unlock: (name) =>
+      write(
+        () => api.remove(`/profiles/${enc(name)}/lock`),
+        store.pageKeys(),
+        () => `Unlocked ${name}.`,
+      ),
+    setListen: (listen) =>
+      write(
+        () => api.put("/setup/listen", { listen }),
+        ["listen"],
+        () => `Listening on ${listen === "all" ? "every interface" : "this machine only"} from the next restart.`,
+      ),
+    restartDaemon: () =>
+      write(
+        () => api.post("/setup/restart"),
+        [],
+        () => "The daemon is restarting. Open this page again with `zclaude open`.",
+      ),
+    renewalOn: () =>
+      write(
+        () => api.post("/setup/renewal", {}),
+        ["setup"],
+        (done) =>
+          done.skipped ? "No Claude account yet, so there is nothing to renew." : "The renewal schedule is installed.",
+      ),
+    renewalOff: () =>
+      write(
+        () => api.remove("/setup/renewal"),
+        ["setup"],
+        () => "The renewal schedule is removed.",
+      ),
+    renewNow: () =>
+      write(
+        () => api.post("/renew", {}),
+        ["setup"],
+        () => "Renewal ran.",
+      ),
+    shimsOn: () =>
+      write(
+        () => api.post("/setup/shims", {}),
+        ["shims"],
+        () => "The shims are installed. Open a new terminal to pick them up.",
+      ),
+    shimsOff: () =>
+      write(
+        () => api.remove("/setup/shims"),
+        ["shims"],
+        () => "The shims are removed.",
+      ),
+    editorOn: () =>
+      write(
+        () => api.post("/setup/editor", {}),
+        ["editor"],
+        () => "The editor item is installed.",
+      ),
+    editorOff: () =>
+      write(
+        () => api.remove("/setup/editor"),
+        ["editor"],
+        () => "The editor item is removed.",
+      ),
+    syncNow: () =>
+      write(
+        () => api.post("/sync/now", {}),
+        ["sync"],
+        (round) => `Synced: ${round.applied ?? 0} applied, ${round.pushed ?? 0} sent.`,
+      ),
+    syncOff: () =>
+      write(
+        () => api.post("/sync/off", { yes: true }),
+        ["sync"],
+        () => "Sync is off on this machine.",
+      ),
+    approve: (request) =>
+      write(
+        () => api.post("/sync/approve", { name: request.machine, requestId: request.requestId }),
+        ["sync"],
+        (done) => approvalLine(done, request),
+      ),
+    deny: (request) =>
+      write(
+        () => api.post("/sync/deny", { name: request.machine }),
+        ["sync"],
+        () => `Denied ${request.label ?? request.machine}.`,
+      ),
+    checkUpdates: async () => {
+      await store.reload(["selfCheck"]);
+      store.report("Asked the release feed.");
+    },
+    updateNow: () =>
+      write(
+        () => api.post("/self/update", {}),
+        ["self"],
+        (done) =>
+          done.outcome === "updated"
+            ? `Updated ${done.from} to ${done.to}. The daemon is restarting: open this page again with \`zclaude open\`.`
+            : `Already on the latest release (${done.to}).`,
+      ),
     use: (name) =>
       write(
         () => api.post("/use", { name }),
@@ -137,11 +315,13 @@ function createActions(api, store, confirm, open) {
         () => "Routing is off.",
       ),
     setMode: (mode) =>
-      write(
-        () => api.put("/mode", { mode }),
-        ["mode", "overview"],
-        () => `Permission mode set to ${mode}.`,
-      ),
+      mode === "bypass" && !confirm(BYPASS_QUESTION)
+        ? Promise.resolve()
+        : write(
+            () => api.put("/mode", { mode }),
+            ["mode", "overview"],
+            () => `Permission mode set to ${mode}.`,
+          ),
     off: () =>
       write(
         () => api.post("/off"),
@@ -166,11 +346,15 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
   const route = { page: "", name: "" };
   const actions = createActions(api, store, confirm, navigate);
   const pages = {
-    overview: createOverviewPage(),
+    overview: createOverviewPage(actions),
     profiles: createProfilesPage(actions),
     profile: createProfileDetailPage(actions),
     sessions: createSessionsPage(actions),
     router: createRouterPage(actions),
+    add: createAddPage(actions),
+    sync: createSyncPage(actions),
+    settings: createSettingsPage(actions),
+    updates: createUpdatesPage(actions),
   };
   let view = null;
 

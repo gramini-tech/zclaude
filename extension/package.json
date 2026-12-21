@@ -103,6 +103,18 @@
       {
         "command": "zclaude.cycleMode",
         "title": "zclaude: Switch the permission mode new sessions start in"
+      },
+      {
+        "command": "zclaude.lock",
+        "title": "zclaude: Lock an account (take it out of contention)"
+      },
+      {
+        "command": "zclaude.unlock",
+        "title": "zclaude: Unlock an account"
+      },
+      {
+        "command": "zclaude.openConsole",
+        "title": "zclaude: Open the console"
       }
     ],
     "configuration": {

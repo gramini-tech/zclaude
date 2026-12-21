@@ -1,0 +1,302 @@
+// The extension's lock and console pieces, without a daemon or an editor: the words of each
+// kind of lock, the menu and hover that carry them, the lock and unlock commands (what they
+// ask and what they send), and the console panel's page and policy.
+//
+//   node --test test/extension-console.test.js
+
+import assert from "node:assert/strict";
+import Module, { createRequire } from "node:module";
+import { beforeEach, describe, it } from "node:test";
+
+const require = createRequire(import.meta.url);
+
+/** What the stub editor was asked, and what its prompts answer next. */
+const editor = { quickPicks: [], inputs: [], warnings: [], messages: [], panels: [], answers: {} };
+const disposable = () => ({ dispose() {} });
+
+const vscode = {
+  ViewColumn: { Active: -1 },
+  extensions: { getExtension: () => null },
+  MarkdownString: class {
+    constructor(value) {
+      this.value = value;
+    }
+  },
+  workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }), workspaceFolders: [] },
+  commands: { registerCommand: () => disposable(), executeCommand: async () => {} },
+  window: {
+    showQuickPick: async (choices, options) => {
+      editor.quickPicks.push({ choices, options });
+      return editor.answers.pick?.(choices) ?? null;
+    },
+    showInputBox: async (options) => {
+      editor.inputs.push(options);
+      return editor.answers.input;
+    },
+    showWarningMessage: async (text, options, ...actions) => {
+      editor.warnings.push({ text, options, actions });
+      return editor.answers.warning ?? null;
+    },
+    showInformationMessage: async (text) => {
+      editor.messages.push(text);
+      return null;
+    },
+    showErrorMessage: async (text) => {
+      editor.messages.push(text);
+      return null;
+    },
+    createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
+    createWebviewPanel: (type, title, column, options) => {
+      const panel = {
+        type,
+        title,
+        column,
+        options,
+        webview: { html: "" },
+        revealed: 0,
+        disposed: false,
+        reveal() {
+          panel.revealed += 1;
+        },
+        onDidDispose(listener) {
+          panel.dispose = () => {
+            panel.disposed = true;
+            listener();
+          };
+          return disposable();
+        },
+      };
+      editor.panels.push(panel);
+      return panel;
+    },
+  },
+};
+
+const original = Module._load;
+Module._load = (request, parent, isMain) => (request === "vscode" ? vscode : original(request, parent, isMain));
+
+const {
+  durations,
+  isManual,
+  lockBody,
+  lockText,
+  lockedLine,
+  unlockQuestion,
+  untilTomorrow,
+} = require("../extension/src/lock.js");
+const { ACTIONS, quickPickItems } = require("../extension/src/menu.js");
+const { hoverPanel } = require("../extension/src/hover.js");
+const { lockAccount, unlockAccount } = require("../extension/src/profiles.js");
+const { consoleHtml, openConsole, originOf } = require("../extension/src/panel.js");
+const { state } = require("../extension/src/host.js");
+const { clock } = require("../extension/src/usage.js");
+
+const NOW = new Date(2026, 11, 20, 10, 0).getTime();
+const HOUR = 3_600_000;
+const at = `${clock(NOW + HOUR, NOW)} (in 1h)`;
+
+describe("what each lock says", () => {
+  it("names who set it, why, and when it ends", () => {
+    assert.equal(lockText(null, NOW), "");
+    assert.equal(
+      lockText({ source: "manual", until: NOW + HOUR, why: "Claude Desktop work" }, NOW),
+      `Locked by you (Claude Desktop work), until ${at}.`,
+    );
+    assert.equal(lockText({ source: "manual", until: null, why: null }, NOW), "Locked by you, until you unlock it.");
+    assert.equal(
+      lockText({ source: "auth", until: null, why: null }, NOW),
+      "Locked: login expired. It comes back when it is signed in again.",
+    );
+    assert.equal(
+      lockText({ source: "penalty", until: NOW + HOUR, why: "rate limited by Anthropic" }, NOW),
+      `Sitting out after errors until ${at}: rate limited by Anthropic.`,
+    );
+    assert.equal(
+      lockText({ source: "quarantine", until: null, why: null }, NOW),
+      "Quarantined: the renewal found this login unusable. It comes back when it is signed in again.",
+    );
+  });
+
+  it("lets the person lift only the lock the person set", () => {
+    assert.equal(isManual({ source: "manual" }), true);
+    assert.equal(isManual({}), true);
+    assert.equal(isManual({ source: "penalty" }), false);
+    assert.equal(isManual(null), false);
+  });
+
+  it("offers four durations, the last ending tomorrow at six, and sends no note that is blank", () => {
+    const offered = durations(NOW);
+    assert.deepEqual(
+      offered.map((one) => one.forMs),
+      [null, HOUR, 4 * HOUR, untilTomorrow(NOW)],
+    );
+    const morning = new Date(NOW + untilTomorrow(NOW));
+    assert.deepEqual([morning.getDate(), morning.getHours()], [21, 6]);
+    assert.match(offered[3].label, /^Until tomorrow \(/u);
+    assert.deepEqual(lockBody(null, "  "), {});
+    assert.deepEqual(lockBody(4 * HOUR, " desktop "), { forMs: 4 * HOUR, why: "desktop" });
+    assert.equal(lockedLine("work", { until: null }, NOW), "work is locked until you unlock it.");
+    assert.equal(lockedLine("work", { until: NOW + HOUR }, NOW), `work is locked until ${clock(NOW + HOUR, NOW)}.`);
+    assert.equal(
+      unlockQuestion("work"),
+      'Unlock "work"? It goes back into contention, and new work can be placed on it.',
+    );
+  });
+});
+
+const ENTRIES = [
+  { name: "claude", signedIn: true, locked: null },
+  { name: "work", signedIn: true, locked: { source: "manual", until: null, why: "web" } },
+  { name: "side", signedIn: true, locked: { source: "penalty", until: NOW + HOUR, why: "rate limited" } },
+  { name: "ml", primary: false },
+];
+
+describe("the menu and the hover carry the padlock", () => {
+  it("marks a locked account in the menu and offers lock and unlock rows only when one applies", () => {
+    const items = quickPickItems({ entries: ENTRIES });
+    const work = items.find((one) => one.name === "work");
+    assert.match(work.description, /^\$\(lock\) locked/u);
+    assert.doesNotMatch(items.find((one) => one.name === "claude").description, /lock/u);
+    const actions = new Set(items.map((one) => one.action));
+    assert.ok(actions.has(ACTIONS.lock));
+    assert.ok(actions.has(ACTIONS.unlock));
+    assert.ok(actions.has(ACTIONS.console));
+    const locked = [{ name: "work", locked: { source: "auth" } }];
+    const nothing = new Set(quickPickItems({ entries: locked }).map((one) => one.action));
+    assert.ok(!nothing.has(ACTIONS.lock), "every account is locked already");
+    assert.ok(!nothing.has(ACTIONS.unlock), "and none by the person");
+  });
+
+  it("puts a lock column in the hover: a padlock and Unlock for the person's lock, Lock for a free account, and a line saying why", () => {
+    const hover = hoverPanel({ entries: ENTRIES, now: NOW });
+    assert.match(hover, /<a href="command:zclaude\.lock\?%5B%22claude%22%5D">Lock<\/a>/u);
+    assert.match(hover, /codicon-lock[^]*<a href="command:zclaude\.unlock\?%5B%22work%22%5D">Unlock<\/a>/u);
+    assert.doesNotMatch(hover, /zclaude\.unlock\?%5B%22side%22%5D/u, "zclaude's own lock is not the person's to lift");
+    assert.doesNotMatch(hover, /zclaude\.lock\?%5B%22ml%22%5D/u, "a server of your own has no account to lock");
+    assert.match(hover, /\$\(lock\) \*\*work\*\* Locked by you \(web\), until you unlock it\./u);
+    assert.match(hover, /\$\(lock\) \*\*side\*\* Sitting out after errors until .+ \(in 1h\): rate limited\./u);
+    assert.match(hover, /\$\(browser\) Console\]\(command:zclaude\.openConsole\)/u);
+  });
+});
+
+/** A daemon that records each call and answers from a table. */
+function fakeDaemon(answers = {}) {
+  const calls = [];
+  const daemon = {
+    calls,
+    lacksApi: async () => false,
+    get: async (path) => answers[path] ?? (path === "profiles" ? ENTRIES : {}),
+    call: async (method, path, body) => {
+      calls.push({ method, path, body });
+      const reply = answers[`${method} ${path}`];
+      if (reply instanceof Error) throw reply;
+      return reply ?? {};
+    },
+    mintLink: async () => answers.link,
+  };
+  return daemon;
+}
+
+beforeEach(() => {
+  Object.assign(editor, { quickPicks: [], inputs: [], warnings: [], messages: [], panels: [], answers: {} });
+  state.panel = undefined;
+  state.daemon = fakeDaemon();
+});
+
+describe("locking from the editor", () => {
+  it("asks which account (when no link named one), for how long and why, then sends one write and says when it ends", async () => {
+    state.daemon = fakeDaemon({ "POST profiles/claude/lock": { name: "claude", locked: true, until: NOW + 4 * HOUR } });
+    const picks = [];
+    editor.answers.pick = (choices) => {
+      picks.push(choices);
+      return picks.length === 1 ? "claude" : choices.find((one) => one.forMs === 4 * HOUR);
+    };
+    editor.answers.input = "Claude Desktop";
+    await lockAccount(undefined, ENTRIES);
+    assert.deepEqual(picks[0], ["claude"], "only accounts that are not locked are offered; no server of your own");
+    assert.deepEqual(state.daemon.calls, [
+      { method: "POST", path: "profiles/claude/lock", body: { forMs: 4 * HOUR, why: "Claude Desktop" } },
+    ]);
+    assert.equal(editor.messages.at(-1), `claude is locked until ${clock(NOW + 4 * HOUR, NOW)}.`);
+  });
+
+  it("takes the name a hover link gave, and a cancel at any prompt sends nothing", async () => {
+    editor.answers.pick = () => null;
+    await lockAccount("work");
+    assert.equal(editor.quickPicks.length, 1, "the duration is asked, not the account");
+    assert.deepEqual(state.daemon.calls, []);
+    editor.answers.pick = (choices) => choices[0];
+    editor.answers.input = undefined;
+    await lockAccount("work");
+    assert.deepEqual(state.daemon.calls, [], "escape on the note is a cancel");
+    editor.answers.input = "";
+    await lockAccount("work");
+    assert.deepEqual(state.daemon.calls, [{ method: "POST", path: "profiles/work/lock", body: {} }]);
+  });
+
+  it("unlocks only after a modal question naming the account, and says nothing was sent when it is declined", async () => {
+    await unlockAccount("work");
+    assert.equal(editor.warnings[0].text, unlockQuestion("work"));
+    assert.equal(editor.warnings[0].options.modal, true);
+    assert.deepEqual(state.daemon.calls, []);
+    editor.answers.warning = "Unlock";
+    await unlockAccount("work");
+    assert.deepEqual(state.daemon.calls, [{ method: "DELETE", path: "profiles/work/lock", body: undefined }]);
+    assert.equal(editor.messages.at(-1), "work is unlocked.");
+  });
+
+  it("offers only the locks the person set when it has to ask which account to unlock", async () => {
+    editor.answers.pick = () => null;
+    await unlockAccount(undefined, ENTRIES);
+    assert.deepEqual(editor.quickPicks[0].choices, ["work"]);
+  });
+});
+
+describe("the console panel", () => {
+  const link = "http://127.0.0.1:34317/__zclaude/app?ticket=abc_DEF-123";
+
+  it("frames the daemon's link under a policy that allows that origin's frame, one styling rule and nothing else", () => {
+    assert.equal(originOf(link), "http://127.0.0.1:34317");
+    const html = consoleHtml(link, "N0nce");
+    const policy = /Content-Security-Policy" content="([^"]+)"/u.exec(html)[1];
+    assert.equal(policy, "default-src 'none'; frame-src http://127.0.0.1:34317; style-src 'nonce-N0nce'");
+    assert.match(html, /<style nonce="N0nce">/u);
+    assert.match(html, /<iframe src="http:\/\/127\.0\.0\.1:34317\/__zclaude\/app\?ticket=abc_DEF-123"/u);
+    assert.doesNotMatch(html, /<script|style="/u, "no script and no inline style attribute");
+    assert.doesNotMatch(
+      consoleHtml('http://127.0.0.1:1/x?"><script>', "n"),
+      /<script>/u,
+      "a link cannot break out of the attribute",
+    );
+  });
+
+  it("opens one script-free panel on a freshly minted link, and the command again reloads the same panel", async () => {
+    state.daemon = fakeDaemon({ link });
+    await openConsole();
+    const [panel] = editor.panels;
+    assert.equal(panel.type, "zclaude.console");
+    assert.equal(panel.options.enableScripts, false);
+    assert.equal(panel.options.retainContextWhenHidden, true);
+    assert.match(panel.webview.html, /ticket=abc_DEF-123/u);
+    state.daemon = fakeDaemon({ link: link.replace("abc", "xyz") });
+    await openConsole();
+    assert.equal(editor.panels.length, 1, "one panel");
+    assert.match(panel.webview.html, /ticket=xyz_DEF-123/u, "on a new link");
+    assert.equal(panel.revealed, 2);
+    panel.dispose();
+    await openConsole();
+    assert.equal(editor.panels.length, 2, "a closed panel is opened again");
+  });
+
+  it("says why when the daemon gives no link, and opens nothing", async () => {
+    state.daemon = fakeDaemon();
+    state.daemon.mintLink = async () => {
+      throw Object.assign(new Error("the zclaude daemon is not running"), {
+        hint: "Start it with `zclaude setup services`.",
+      });
+    };
+    await openConsole();
+    assert.equal(editor.panels.length, 0);
+    assert.match(editor.messages.at(-1), /Could not open the console: the zclaude daemon is not running Start it/u);
+  });
+});

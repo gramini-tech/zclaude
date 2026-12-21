@@ -29,6 +29,7 @@ const {
 } = require("./accounts.js");
 const { GUTTER, anchor, escapeHtml, icon, link, twoLines } = require("./html.js");
 const { ago, clock, columnTitle, creditsText, localTime, windowCell, windowNames, windowOf } = require("./usage.js");
+const { isManual, lockText } = require("./lock.js");
 
 /**
  * What keeps the bar from showing an account: null (nothing does), "down" (no
@@ -162,6 +163,7 @@ function hoverPanel({
   const footer = [
     link("$(refresh) Refresh", "zclaude.refresh"),
     link("$(add) Add account", "zclaude.add"),
+    link("$(browser) Console", "zclaude.openConsole"),
     link("$(list-unordered) Menu", "zclaude.pick"),
   ].join("&nbsp;&nbsp;·&nbsp;&nbsp;");
   const blocks = [
@@ -180,7 +182,18 @@ function hoverPanel({
 
 /** What changes the reading of the numbers: a default login signed in elsewhere, a profile on the wrong account, two names for one account. */
 function notes({ entries, now }) {
-  return [defaultLoginChange(entries, now), ...sharedAccountLines(profilesOf(entries)).map(escapeHtml)].filter(Boolean);
+  return [
+    defaultLoginChange(entries, now),
+    ...lockLines(entries, now),
+    ...sharedAccountLines(profilesOf(entries)).map(escapeHtml),
+  ].filter(Boolean);
+}
+
+/** One line per locked account, with what the lock says. */
+function lockLines(entries, now) {
+  return entries
+    .filter((entry) => entry.locked)
+    .map((entry) => `$(lock) **${escapeHtml(entry.name)}** ${escapeHtml(lockText(entry.locked, now))}`);
 }
 
 /**
@@ -211,7 +224,9 @@ function headline({ entries, chosen }) {
 /** The table itself, as HTML, because a hover renders one and nothing else does. */
 function accountTable({ entries, usage, busy, current, pinned, now, router = null }) {
   const names = windowNames(entries, usage);
-  const head = ["", ...names.map(columnTitle), "", ""].map((name) => `<th>${escapeHtml(name)}${GUTTER}</th>`).join("");
+  const head = ["", ...names.map(columnTitle), "", "", ""]
+    .map((name) => `<th>${escapeHtml(name)}${GUTTER}</th>`)
+    .join("");
   const routing = { inUse: inUseBy(router), movedTo: servedOn(router).get(current) ?? null };
   const rows = entries.map((entry) => profileRow({ entry, usage, busy, current, pinned, names, now, routing }));
   return `<table><tr>${head}</tr>${rows.join("")}</table>`;
@@ -238,6 +253,7 @@ function profileRow({ entry, usage, busy, current, pinned, names, now, routing }
     cells,
     twoLines(sessionsCell(busy[entry.name]), ""),
     actionCell({ entry, here, pinned, usage: own, routing }),
+    lockCell(entry),
     "</tr>",
   ].join("");
 }
@@ -246,6 +262,17 @@ function profileRow({ entry, usage, busy, current, pinned, names, now, routing }
 function sessionsCell(counts) {
   if (!counts?.total) return "";
   return `${icon(counts.working > 0 ? "circle-filled" : "circle-outline")}&nbsp;${counts.total}`;
+}
+
+/**
+ * The lock column: a padlock on a locked account, with the way to lift a lock the
+ * person set; a link to lock one that is not. A server of your own has no account to lock.
+ */
+function lockCell(entry) {
+  if (entry.primary === false) return twoLines("", "");
+  if (!entry.locked) return twoLines("", anchor("Lock", "zclaude.lock", entry.name));
+  const lift = isManual(entry.locked) ? anchor("Unlock", "zclaude.unlock", entry.name) : "";
+  return twoLines(icon("lock"), lift);
 }
 
 /** What the last column offers for one row. */

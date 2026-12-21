@@ -47,8 +47,12 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
         ["setup", "services"] => services(ctx, call, None),
         ["setup", "services", name] => services(ctx, call, Some(name)),
         ["setup", "renewal"] => renewal(ctx, call),
+        ["setup", "listen"] => listen(ctx, call),
+        ["setup", "restart"] if call.method == "POST" => Ok(restart(ctx)),
         ["renew"] if call.method == "POST" => run_renewal(ctx, call),
-        ["router" | "renew", ..] | ["setup", "services" | "renewal", ..] => wrong_method(call),
+        ["router" | "renew", ..] | ["setup", "services" | "renewal" | "listen" | "restart", ..] => {
+            wrong_method(call)
+        }
         _ => return None,
     };
     Some(reply)
@@ -304,6 +308,51 @@ fn renewal(ctx: &Ctx<'_>, call: &Call) -> Reply {
         }
         _ => wrong_method(call),
     }
+}
+
+/// `GET setup/listen`: whether the daemon listens on every interface (the default) or this machine only.
+/// `PUT setup/listen {listen: "all" | "local"}` writes `ZCLAUDE_LISTEN`; the daemon binds once, so a
+/// change applies when it restarts (`POST setup/restart`).
+fn listen(ctx: &Ctx<'_>, call: &Call) -> Reply {
+    let current = |home: &Home| {
+        let settings = crate::model::settings::read(home);
+        match crate::router::server::Listen::from_setting(settings.get("ZCLAUDE_LISTEN")) {
+            crate::router::server::Listen::All => "all",
+            crate::router::server::Listen::Local => "local",
+        }
+    };
+    match call.method.as_str() {
+        "GET" => Ok(json!({ "listen": current(ctx.home) })),
+        "PUT" => {
+            let wanted = call.field("listen").unwrap_or_default();
+            let value = match wanted {
+                "all" => None,
+                "local" => Some("local"),
+                _ => {
+                    return Err(
+                        ApiError::invalid(format!("\"{wanted}\" is not a listen mode."))
+                            .with_hint("One of: all, local."),
+                    );
+                }
+            };
+            crate::model::settings::set_value(ctx.home, "ZCLAUDE_LISTEN", value).map_err(|e| {
+                ApiError::internal(format!("could not write the settings file: {e}"))
+            })?;
+            (ctx.emit)(json!({ "kind": "setup", "listen": wanted }));
+            Ok(json!({ "listen": current(ctx.home), "applies": "when the daemon restarts" }))
+        }
+        _ => wrong_method(call),
+    }
+}
+
+/// `POST setup/restart`: restart the daemon a moment after this reply is sent (the page's session ends with it).
+fn restart(ctx: &Ctx<'_>) -> Value {
+    let (home, env) = (ctx.home.clone(), ctx.env.clone());
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        let _ = crate::service::system::restart_daemon(&home, &env);
+    });
+    json!({ "restart": "scheduled" })
 }
 
 fn run_renewal(ctx: &Ctx<'_>, call: &Call) -> Reply {

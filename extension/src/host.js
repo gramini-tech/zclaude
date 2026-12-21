@@ -19,6 +19,8 @@ const state = {
   binary: null,
   /** The zclaude output channel, made on the first line logged. */
   output: undefined,
+  /** The console's editor tab, while it is open. */
+  panel: undefined,
   /** The daemon every read and write goes to. */
   daemon: null,
   /** The follower of `api/events`; stopped when the window goes. */

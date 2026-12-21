@@ -3,12 +3,19 @@
 
 import { button, el, facts, input, labelled, shown } from "../dom.js";
 import { dateTime } from "../format.js";
-import { buttonRow, head, link, notice } from "../ui.js";
+import { buttonRow, head, link, notice, section } from "../ui.js";
+import { createLockUi } from "./lock.js";
+import { loginPanel, newLoginView } from "./login-panel.js";
 import { checkReport, providerText, shareText } from "./profiles.js";
 
 /** What the removal asks, naming the profile. */
 export function removeQuestion(name) {
   return `Remove profile "${name}"? Its login, its folder and its registry entry go with it.`;
+}
+
+/** What signing out asks, naming the profile. */
+export function signOutQuestion(name) {
+  return `Sign "${name}" out? Its login is removed from this machine, so it cannot take work until it is signed in again. Your other profiles and your default login are untouched.`;
 }
 
 /** The facts of one profile, from its detail and its row in the list. */
@@ -38,7 +45,8 @@ export function profileFacts(profile, row) {
 }
 
 export function createProfileDetailPage(actions) {
-  const view = { renaming: false, draft: "", report: null };
+  const view = { renaming: false, draft: "", report: null, pinFolder: "", login: newLoginView() };
+  const lock = createLockUi(actions);
 
   async function check(name) {
     const problems = await actions.check(name);
@@ -84,6 +92,48 @@ export function createProfileDetailPage(actions) {
     );
   }
 
+  function loginBlock(profile, data) {
+    const { login } = data;
+    const signedIn = Boolean(login?.signedIn);
+    const status = signedIn ? "Signed in." : "Not signed in.";
+    const out = button(
+      "Sign out",
+      () => {
+        if (actions.confirm(signOutQuestion(profile.name))) actions.logout(profile.name, profile.provider);
+      },
+      "danger",
+    );
+    const panel = loginPanel({
+      profile,
+      login,
+      actions,
+      view: view.login,
+      label: signedIn ? "Sign in again" : "Sign in",
+    });
+    return section("Login", el("p", { class: "muted", text: status }), panel, signedIn ? buttonRow(out) : null);
+  }
+
+  function pinBlock(name) {
+    const folder = input(view.pinFolder, { placeholder: "/absolute/path/to/project", required: true });
+    folder.addEventListener("input", () => {
+      view.pinFolder = folder.value;
+    });
+    const submit = (event) => {
+      event.preventDefault();
+      if (!folder.value.trim()) return;
+      const dir = folder.value.trim();
+      view.pinFolder = "";
+      actions.pin(name, dir);
+    };
+    const pin = button("Pin folder", null, "primary");
+    pin.type = "submit";
+    return section(
+      "Pin a folder",
+      el("p", { class: "muted", text: "Sessions started in that folder always use this profile." }),
+      el("form", { class: "form", on: { submit } }, labelled("Folder", folder), buttonRow(pin)),
+    );
+  }
+
   function removeButton(name) {
     return button(
       "Remove",
@@ -95,13 +145,15 @@ export function createProfileDetailPage(actions) {
   }
 
   return {
-    render(data) {
+    render(data, { now = Date.now() } = {}) {
       const { profile } = data;
       const profiles = data.profiles ?? [];
       if (!profile) return el("section", {}, head("Profile"), el("p", { class: "empty", text: "No profile is open." }));
       const { name } = profile;
       const row = profiles.find((candidate) => candidate.name === name);
       const report = view.report && view.report.name === name ? checkReport(view.report) : null;
+      const managed = profile.provider !== "vllm";
+      const account = { name, locked: row?.locked ?? profile.locked ?? null };
       const buttons = [
         button("Check", () => check(name)),
         view.renaming
@@ -118,8 +170,11 @@ export function createProfileDetailPage(actions) {
         head(name, link("All profiles", "profiles")),
         report,
         profileFacts(profile, row),
+        profile.provider === "anthropic" ? lock.controls(account, now) : null,
         buttonRow(...buttons),
         view.renaming ? renameForm(name) : null,
+        managed ? loginBlock(profile, data) : null,
+        managed ? pinBlock(name) : null,
       );
     },
   };

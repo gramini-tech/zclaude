@@ -187,6 +187,30 @@ pub struct Ctx<'a> {
     pub emit: &'a (dyn Fn(Value) + Send + Sync),
 }
 
+type Announcer = std::sync::Arc<dyn Fn(Value) + Send + Sync>;
+
+static ANNOUNCER: std::sync::Mutex<Option<Announcer>> = std::sync::Mutex::new(None);
+
+/// The daemon's change feed for work that outlives a call (a sign-in that
+/// waits for a browser): the daemon sets it once, a background thread uses it
+/// where a handler would use `Ctx::emit`.
+pub fn set_announcer(announcer: impl Fn(Value) + Send + Sync + 'static) {
+    *ANNOUNCER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::sync::Arc::new(announcer));
+}
+
+/// Announce a change from a background thread; nobody following (or no daemon) is not an error.
+pub fn announce(event: Value) {
+    let announcer = ANNOUNCER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    if let Some(announce) = announcer {
+        announce(event);
+    }
+}
+
 /// The command line's connection to the running daemon.
 pub struct Client {
     address: SocketAddr,

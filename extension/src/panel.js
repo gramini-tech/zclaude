@@ -1,0 +1,65 @@
+// The console in an editor tab: a webview that frames the page the daemon serves.
+//
+// The daemon mints a one-time link for it (the same call `zclaude open --print` makes,
+// marked for a frame), and the webview holds nothing but an iframe on that link. The
+// webview's own policy lets the frame reach the daemon's origin and nothing else, runs
+// no script and styles the frame with one nonce'd rule; the page inside is the daemon's
+// and talks to the daemon only. One panel at a time: the command again mints a fresh
+// link and reloads it, which is also how a daemon that restarted is picked up.
+
+"use strict";
+
+const vscode = require("vscode");
+const { randomBytes } = require("node:crypto");
+const { log, state, tell } = require("./host.js");
+const { escapeHtml } = require("./html.js");
+
+const VIEW_TYPE = "zclaude.console";
+
+/** The origin of a link: where the frame may connect, which is all the policy lets it. */
+function originOf(link) {
+  return new URL(link).origin;
+}
+
+/**
+ * The webview's page for a link. The policy forbids everything but the one frame source and
+ * the one style rule; `nonce` ties that rule to this page.
+ * @param {string} link the daemon's one-time link
+ * @param {string} nonce
+ */
+function consoleHtml(link, nonce) {
+  const policy = `default-src 'none'; frame-src ${originOf(link)}; style-src 'nonce-${nonce}'`;
+  const fill = "html, body, iframe { margin: 0; padding: 0; width: 100%; height: 100%; border: 0; overflow: hidden; }";
+  return [
+    "<!doctype html>",
+    '<html lang="en"><head><meta charset="utf-8">',
+    `<meta http-equiv="Content-Security-Policy" content="${policy}">`,
+    `<style nonce="${nonce}">${fill}</style></head>`,
+    `<body><iframe src="${escapeHtml(link)}" title="zclaude console"></iframe></body></html>`,
+  ].join("\n");
+}
+
+/** Show the console, in the panel already open or a new one, on a fresh link. */
+async function openConsole() {
+  let link;
+  try {
+    link = await state.daemon.mintLink();
+  } catch (error) {
+    log(`console link: ${error.message}`);
+    tell(`Could not open the console: ${error.message}${error.hint ? ` ${error.hint}` : ""}`, "error");
+    return;
+  }
+  if (!state.panel) {
+    state.panel = vscode.window.createWebviewPanel(VIEW_TYPE, "zclaude", vscode.ViewColumn.Active, {
+      enableScripts: false,
+      retainContextWhenHidden: true,
+    });
+    state.panel.onDidDispose(() => {
+      state.panel = undefined;
+    });
+  }
+  state.panel.webview.html = consoleHtml(link, randomBytes(16).toString("base64"));
+  state.panel.reveal(vscode.ViewColumn.Active);
+}
+
+module.exports = { consoleHtml, openConsole, originOf };

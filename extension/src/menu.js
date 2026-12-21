@@ -14,6 +14,7 @@
 
 const { AUTO, DEFAULT_LOGIN, NEEDS_SIGN_IN, STATES, accountOf, usageByName } = require("./accounts.js");
 const { usageText } = require("./usage.js");
+const { isManual } = require("./lock.js");
 
 const ACTIONS = Object.freeze({
   use: "zclaude.action.use",
@@ -28,6 +29,9 @@ const ACTIONS = Object.freeze({
   unpin: "zclaude.action.unpin",
   refresh: "zclaude.action.refresh",
   add: "zclaude.action.add",
+  lock: "zclaude.action.lock",
+  unlock: "zclaude.action.unlock",
+  console: "zclaude.action.console",
   remove: "zclaude.action.remove",
 });
 /** The router's rows in the menu: its three states, the current one ticked. */
@@ -79,6 +83,21 @@ function shortAccount(entry) {
   return account.replace(/@[^ ]+/u, "");
 }
 
+/** "Lock an account…" when one is free to lock, "Unlock an account…" when the person locked one. */
+function lockRows(entries) {
+  const accounts = entries.filter((entry) => entry.primary !== false);
+  const lock = {
+    label: "$(lock) Lock an account…",
+    description: "take it out of contention while you use it elsewhere",
+    action: ACTIONS.lock,
+  };
+  const unlock = { label: "$(unlock) Unlock an account…", action: ACTIONS.unlock };
+  return [
+    accounts.some((entry) => !entry.locked) ? lock : null,
+    accounts.some((entry) => isManual(entry.locked)) ? unlock : null,
+  ].filter(Boolean);
+}
+
 /** "Sign in another machine…", once sync is on and another machine syncs. */
 function signInMachineRow(sync) {
   if (!sync?.enabled || (sync.machines ?? []).length === 0) return [];
@@ -115,11 +134,12 @@ function quickPickItems({
     .map((entry) => {
       const needsSignIn = NEEDS_SIGN_IN.has(usage[entry.name]?.state);
       const drifted = entry.binding?.state === "drifted" ? `$(warning) signed in as ${entry.binding.signedInAs}` : null;
+      const detail =
+        drifted ??
+        (needsSignIn ? "$(key) sign in needed" : accountDescription(entry, usage[entry.name], busy[entry.name]));
       return {
         label: `${mark(entry.name === current)} ${entry.name === DEFAULT_LOGIN ? "Default login" : entry.name}`,
-        description:
-          drifted ??
-          (needsSignIn ? "$(key) sign in needed" : accountDescription(entry, usage[entry.name], busy[entry.name])),
+        description: entry.locked ? `$(lock) locked${" ".repeat(3)}${detail}` : detail,
         action: ACTIONS.use,
         name: entry.name,
         here: entry.name === current,
@@ -153,6 +173,12 @@ function quickPickItems({
     ...(sync ? [syncRow] : []),
     ...signInMachineRow(sync),
     { label: "$(add) Add account…", action: ACTIONS.add },
+    ...lockRows(entries),
+    {
+      label: "$(browser) Open the console",
+      description: "the management page, in an editor tab",
+      action: ACTIONS.console,
+    },
     { label: "$(trash) Remove account…", action: ACTIONS.remove },
     { label: "$(refresh) Refresh usage", action: ACTIONS.refresh },
     {

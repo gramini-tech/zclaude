@@ -114,7 +114,7 @@ function connectionFailed(error) {
   return NOT_RUNNING();
 }
 
-/** One HTTP exchange, settled with the status and the JSON body (null when there is none). */
+/** One HTTP exchange, settled with the status and the JSON body (null when there is none). `path` is the whole path. */
 function send(daemon, method, path, body) {
   const payload = body === undefined ? "" : JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -124,27 +124,24 @@ function send(daemon, method, path, body) {
       headers["Content-Type"] = "application/json";
       headers["Content-Length"] = Buffer.byteLength(payload);
     }
-    const request = http.request(
-      { host: HOST, port: daemon.port, agent: AGENT, method, path: `${PREFIX}${path}`, headers },
-      (response) => {
-        const chunks = [];
-        response.on("data", (chunk) => {
-          chunks.push(chunk);
-        });
-        response.on("error", fail);
-        response.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
-          let value;
-          try {
-            value = text ? JSON.parse(text) : null;
-          } catch {
-            // Not JSON: the status says what happened, and the raw text is kept.
-            value = { error: text };
-          }
-          resolve({ status: response.statusCode, value });
-        });
-      },
-    );
+    const request = http.request({ host: HOST, port: daemon.port, agent: AGENT, method, path, headers }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => {
+        chunks.push(chunk);
+      });
+      response.on("error", fail);
+      response.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        let value;
+        try {
+          value = text ? JSON.parse(text) : null;
+        } catch {
+          // Not JSON: the status says what happened, and the raw text is kept.
+          value = { error: text };
+        }
+        resolve({ status: response.statusCode, value });
+      });
+    });
     request.on("error", fail);
     request.setTimeout(CALL_MS, () => request.destroy(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })));
     request.end(payload || undefined);
@@ -188,10 +185,10 @@ class Daemon {
    */
   async call(method, path, body) {
     let daemon = this.find();
-    let reply = await send(daemon, method, path, body);
+    let reply = await send(daemon, method, `${PREFIX}${path}`, body);
     if (reply.status === 401) {
       daemon = this.find();
-      reply = await send(daemon, method, path, body);
+      reply = await send(daemon, method, `${PREFIX}${path}`, body);
     }
     if (reply.status === 404 && (await this.noApi(daemon))) throw NO_API();
     if (reply.status < 200 || reply.status >= 300) throw refused(reply.status, reply.value);
@@ -206,7 +203,7 @@ class Daemon {
   async noApi(daemon) {
     const key = `${daemon.pid}:${daemon.startedAt}:${daemon.port}`;
     if (!this.described.has(key)) {
-      const reply = await send(daemon, "GET", "self");
+      const reply = await send(daemon, "GET", `${PREFIX}self`);
       this.described.set(key, reply.status === 404);
     }
     return this.described.get(key);
@@ -215,6 +212,17 @@ class Daemon {
   /** Whether this daemon has the API (false), has none (true) or is not running (rejects). */
   lacksApi() {
     return this.noApi(this.find());
+  }
+
+  /**
+   * A one-time link to the console, which a framed page may use: the daemon's own
+   * `POST /__zclaude/ticket?embed=1`, proved with the token, the same call `zclaude open` makes.
+   * @returns {Promise<string>} the link, good for one use within a minute
+   */
+  async mintLink() {
+    const reply = await send(this.find(), "POST", "/__zclaude/ticket?embed=1", {});
+    if (reply.status !== 200 || typeof reply.value?.url !== "string") throw refused(reply.status, reply.value);
+    return reply.value.url;
   }
 
   get(path) {

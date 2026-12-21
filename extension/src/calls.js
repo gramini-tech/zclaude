@@ -80,20 +80,25 @@ function isDown(error) {
   return error.kind === "notRunning" || error.kind === "unreachable";
 }
 
-/** Ask the daemon to change something, and say so, in its own words, when it does not. */
-async function change(method, path, body, what) {
+/** Ask the daemon to change something, and say so, in its own words, when it does not: `{ok, reply}`. */
+async function ask(method, path, body, what) {
   try {
-    await state.daemon.call(method, path, body ?? undefined);
-    return true;
+    const reply = await state.daemon.call(method, path, body ?? undefined);
+    return { ok: true, reply };
   } catch (error) {
     if (isDown(error)) {
       sayOutage(error);
-      return false;
+      return { ok: false, reply: null };
     }
     log(`could not ${what}: ${error.message}`);
     tell(`Could not ${what}: ${error.message}`, "error");
-    return false;
+    return { ok: false, reply: null };
   }
+}
+
+/** [`ask`] for a caller that only needs to know whether it was taken. */
+async function change(method, path, body, what) {
+  return (await ask(method, path, body, what)).ok;
 }
 
 /** `GET sync`: on or off, as whom, the last round, the machines; null from a daemon without sync. */
@@ -102,6 +107,7 @@ function readSync() {
 }
 
 module.exports = {
+  ask,
   change,
   isDown,
   optional,

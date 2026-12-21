@@ -185,8 +185,16 @@ pub fn update_dotenv(existing: &str, key: &str, value: Option<&str>) -> String {
     format!("{}\n", out.join("\n"))
 }
 
+/// Set (`Some`) or remove (`None`) one line of `~/.zclaude/settings`, keeping every other
+/// line; the file is written 0644 as Node writes it.
+pub fn set_value(home: &Home, key: &str, value: Option<&str>) -> std::io::Result<()> {
+    let path = home.root().join("settings");
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    crate::model::store::write_text_atomic(&path, &update_dotenv(&existing, key, value), 0o644)
+}
+
 /// Set the permission mode new sessions start in (`claude` removes the line,
-/// leaving it to Claude Code); the file is written 0644 as Node writes it.
+/// leaving it to Claude Code).
 pub fn set_permission_mode(home: &Home, mode: &str) -> std::io::Result<()> {
     if !PERMISSION_MODES.contains(&mode) {
         return Err(std::io::Error::other(format!(
@@ -194,10 +202,7 @@ pub fn set_permission_mode(home: &Home, mode: &str) -> std::io::Result<()> {
             PERMISSION_MODES.join(", ")
         )));
     }
-    let path = home.root().join("settings");
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let value = (mode != "claude").then_some(mode);
-    crate::model::store::write_text_atomic(&path, &update_dotenv(&existing, MODE_KEY, value), 0o644)
+    set_value(home, MODE_KEY, (mode != "claude").then_some(mode))
 }
 
 #[cfg(test)]

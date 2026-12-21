@@ -26,6 +26,7 @@ pub mod http;
 pub mod identity;
 pub mod list;
 pub mod local;
+mod login_flow;
 pub mod paths;
 pub mod probe;
 pub mod prompt;

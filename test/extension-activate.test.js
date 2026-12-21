@@ -327,6 +327,41 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     assert.ok(took < WITHIN_MS, `the re-render took ${took} ms`);
   });
 
+  it("opens the console in an editor tab on a link the daemon minted for a frame, which opens a framed session once", async () => {
+    const { recorded } = world;
+    await recorded.commands.get("zclaude.openConsole")();
+    const [panel] = recorded.panels;
+    assert.equal(panel.options.enableScripts, false);
+    const link = /<iframe src="([^"]+)"/u.exec(panel.webview.html)[1];
+    assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/__zclaude\/app\?ticket=/u);
+    assert.notEqual(new URL(link).port, String(REAL_DAEMON_PORT));
+    assert.ok(
+      panel.webview.html.includes(`frame-src ${new URL(link).origin};`),
+      "the webview's policy lets the frame reach the daemon and nothing else",
+    );
+
+    const opened = await fetch(link, { redirect: "manual" });
+    assert.equal(opened.status, 303);
+    const cookies = opened.headers.getSetCookie();
+    assert.equal(cookies.length, 2);
+    assert.ok(
+      cookies.every((cookie) => cookie.includes("SameSite=None; Secure; Partitioned")),
+      "a frame is cross-site, so the cookies are partitioned ones",
+    );
+    const sent = cookies.map((cookie) => cookie.split(";", 1)[0]).join("; ");
+    const page = await fetch(new URL("/__zclaude/app", link), { headers: { cookie: sent } });
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-security-policy"), /frame-ancestors vscode-webview:/u);
+    const script = await fetch(new URL("/__zclaude/app/pages/add.js", link), { headers: { cookie: sent } });
+    assert.equal(script.status, 200, "the stepper's module is served");
+    assert.match(script.headers.get("content-security-policy"), /frame-ancestors 'none'/u);
+    const again = await fetch(link, { redirect: "manual" });
+    assert.equal(again.status, 403, "a link opens once");
+    world.log.push(
+      `console link ${new URL(link).origin}: framed session opened, page ${page.status}, add.js ${script.status}`,
+    );
+  });
+
   it("registered every command the manifest declares, and only those", () => {
     const { recorded, manifest } = world;
     assert.deepEqual(
@@ -524,13 +559,23 @@ function statusItem(name) {
 
 /** Just enough VS Code, recording what the extension did with it. */
 function stubVscode(world) {
-  const recorded = { messages: [], warnings: [], errors: [], terminals: [], commands: new Map(), picks: [], logs: [] };
+  const recorded = {
+    messages: [],
+    warnings: [],
+    errors: [],
+    terminals: [],
+    commands: new Map(),
+    picks: [],
+    logs: [],
+    panels: [],
+  };
   const disposable = () => ({ dispose() {} });
   const account = statusItem("account");
   const mode = statusItem("mode");
   let made = 0;
   const vscode = {
     StatusBarAlignment: { Left: 1, Right: 2 },
+    ViewColumn: { Active: -1 },
     extensions: { getExtension: (id) => (id === "anthropic.claude-code" ? { id } : null) },
     MarkdownString: class {
       constructor(value) {
@@ -585,6 +630,19 @@ function stubVscode(world) {
         return null;
       },
       onDidChangeWindowState: () => disposable(),
+      createWebviewPanel: (type, title, column, options) => {
+        const panel = {
+          type,
+          title,
+          options,
+          webview: { html: "" },
+          reveal() {},
+          onDidDispose: () => disposable(),
+          dispose() {},
+        };
+        recorded.panels.push(panel);
+        return panel;
+      },
     },
     commands: {
       registerCommand: (name, handler) => {

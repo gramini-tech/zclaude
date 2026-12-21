@@ -2,7 +2,8 @@
 // for each, and the list of what a check found.
 
 import { button, el, table } from "../dom.js";
-import { head, notice } from "../ui.js";
+import { head, link, notice } from "../ui.js";
+import { PADLOCK } from "./lock.js";
 
 /** `config + history` for what a profile shares. */
 export function shareText(share) {
@@ -39,7 +40,8 @@ function rowCells(row, actions) {
     ? button(row.name, () => actions.open("profile", row.name), "link")
     : el("span", {}, el("b", { text: row.name }), el("span", { class: "muted", text: " (the default login)" }));
   const check = managed ? button("Check", () => actions.check(row.name)) : null;
-  return [name, providerText(row), row.account ?? "", row.signedIn ? "yes" : "no", shareText(row.share), check];
+  const label = row.locked ? el("span", {}, name, ` ${PADLOCK}`) : name;
+  return [label, providerText(row), row.account ?? "", row.signedIn ? "yes" : "no", shareText(row.share), check];
 }
 
 /** One row per profile; "Open" and "Check" for the ones zclaude manages. */
@@ -60,14 +62,18 @@ export function createProfilesPage(actions) {
     render(data) {
       const { profiles } = data;
       const count = el("span", { class: "muted", text: `${profiles.length} on this machine` });
+      const add = link("Add a profile", "add");
       const body =
         profiles.length === 0
-          ? el("p", { class: "empty", text: "No profiles yet. Add one from a terminal with `zclaude account add`." })
+          ? el("p", {
+              class: "empty",
+              text: "No profiles yet. Add one with the button above, or from a terminal with `zclaude account add`.",
+            })
           : table(
               ["Name", "Provider", "Account", "Signed in", "Shares", ""],
               profileRows(profiles, { ...actions, check }),
             );
-      return el("section", {}, head("Profiles", count), checkReport(view.report), body);
+      return el("section", {}, head("Profiles", count, add), checkReport(view.report), body);
     },
   };
 }

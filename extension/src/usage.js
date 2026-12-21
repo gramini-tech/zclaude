@@ -191,6 +191,7 @@ module.exports = {
   bar,
   clock,
   columnTitle,
+  countdown,
   creditsText,
   localTime,
   usageText,

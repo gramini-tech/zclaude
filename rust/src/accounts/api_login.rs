@@ -38,7 +38,7 @@ struct Held {
 static HELD: Mutex<Option<HashMap<String, Held>>> = Mutex::new(None);
 const HELD_FOR_MS: i64 = 60 * 60 * 1000;
 
-fn hold(snapshot: Snapshot, now: Now) -> String {
+pub(crate) fn hold(snapshot: Snapshot, now: Now) -> String {
     let mut bytes = [0u8; 16];
     let _ = fill(&mut bytes);
     let handle: String = crate::model::paths::hex(&bytes);
@@ -57,7 +57,7 @@ fn hold(snapshot: Snapshot, now: Now) -> String {
     handle
 }
 
-fn take(handle: &str) -> Option<Snapshot> {
+pub(crate) fn take(handle: &str) -> Option<Snapshot> {
     let mut guard = HELD
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -84,6 +84,7 @@ pub fn login(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
                 "service": probed.service,
                 "key": probed.key.as_ref().map(|k| json!({ "source": k.source, "email": k.email })),
                 "binding": crate::accounts::list::binding_summary(&profile, probed.identity.as_ref()),
+                "flow": crate::accounts::login_flow::view(&profile.name),
             }))
         }
         "POST" => post(ctx, call, name, &kc),
@@ -109,6 +110,9 @@ fn post(
     let profile = require(&registry, name, Some("be signed in to; it has no login"))?;
     let now = Now::real();
     if let Some(key) = call.body.get("zaiKey").filter(|k| k.is_object()) {
+        if call.flag("check") {
+            reject_bad_key(ctx, &text(key, "apiKey"))?;
+        }
         let given = crate::accounts::store::GivenKey {
             api_key: text(key, "apiKey"),
             email: text(key, "email"),
@@ -135,6 +139,14 @@ fn post(
     }
     let security = support::keychain();
     match call.field("step") {
+        Some("start") if profile.provider() == Some(Provider::Anthropic) => {
+            crate::accounts::login_flow::start(ctx, call, &profile)
+        }
+        Some("code") => crate::accounts::login_flow::paste(&profile.name, call),
+        Some("cancel") => Ok(crate::accounts::login_flow::cancel(&profile.name)),
+        Some("logout") if profile.provider() == Some(Provider::Anthropic) => {
+            crate::accounts::login_flow::logout(ctx, &profile)
+        }
         Some("begin") => {
             let dir = profile.dir().unwrap_or_default().to_owned();
             let snapshot = snapshot_login(&dir, ctx.env, &security).map_err(|e| io_error(&e))?;
@@ -167,6 +179,25 @@ fn post(
     }
 }
 
+/// A key Z.ai refuses is not stored (the command line checks the same way before it stores).
+fn reject_bad_key(ctx: &Ctx<'_>, key: &str) -> Result<(), ApiError> {
+    let config = crate::accounts::zai::Config::from_env(ctx.env);
+    let check =
+        crate::accounts::zai::api::check_key(key, &config).map_err(super::api::api_error)?;
+    if check.status == crate::accounts::zai::api::KeyStatus::Rejected {
+        let detail = check.detail.map(|d| format!(": {d}")).unwrap_or_default();
+        return Err(ApiError::invalid(format!(
+            "Z.ai rejected that key (HTTP {}{detail}).",
+            check.http_status
+        ))
+        .with_hint(format!(
+            "Copy a coding-plan key from {}.",
+            crate::accounts::zai::CONSOLE_KEYS_URL
+        )));
+    }
+    Ok(())
+}
+
 fn text(value: &Value, key: &str) -> String {
     value
         .get(key)
@@ -176,7 +207,7 @@ fn text(value: &Value, key: &str) -> String {
 }
 
 /// Judge the login the sign-in left behind.
-fn finish(
+pub(crate) fn finish(
     ctx: &Ctx<'_>,
     call: &Call,
     profile: &crate::model::registry::Profile,

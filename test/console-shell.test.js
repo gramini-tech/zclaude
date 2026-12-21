@@ -1,112 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createApi } from "../rust/assets/app/api.js";
-import { hashFor, NAV, parseHash, createApp } from "../rust/assets/app/shell.js";
-import { buttonNamed, fakeDocument, read } from "./console-dom.js";
+import { hashFor, NAV, parseHash } from "../rust/assets/app/shell.js";
+import { buttonNamed, read } from "./console-dom.js";
+import { alphabetical, boot, daemon, installFakeDocument, settled, WORK } from "./console-world.js";
 
-Object.defineProperty(globalThis, "document", { value: fakeDocument(), configurable: true });
-
-const NOW = new Date(2026, 11, 20, 10, 0).getTime();
-const alphabetical = (a, b) => a.localeCompare(b);
-const settled = () =>
-  new Promise((resolve) => {
-    setImmediate(resolve);
-  });
-
-const RANKING = { at: NOW, nextEvent: null, classes: { opus: [] }, accounts: [], sittingOut: [] };
-const WORK = { name: "work", provider: "anthropic", account: "me@example.com", signedIn: true, dir: "/p/work" };
-
-/** The daemon as the page's fetch sees it: every call recorded, each answered from a table. */
-function daemon() {
-  const world = {
-    calls: [],
-    refuse: {},
-    ended: false,
-    answers: {
-      overview: {
-        version: "0.1.0",
-        off: false,
-        permissionMode: "claude",
-        accounts: [],
-        profiles: [],
-        router: { enabled: false, mode: "sticky" },
-      },
-      state: {
-        classes: ["opus"],
-        targets: { session: { kind: "session" }, alternates: { kind: "alternates" } },
-        routes: { opus: { to: ["session"] } },
-        ranking: RANKING,
-        summary: { requests: 2, tokens: 12 },
-      },
-      "log?n=100": { entries: [] },
-      "router/models": {
-        zai: {
-          provider: "zai",
-          models: [
-            { id: "glm-5", fast: false, contextWindow: 200_000, contextFrom: "published" },
-            { id: "glm-5-air", fast: true, contextWindow: 128_000, contextFrom: "override" },
-          ],
-          source: "cached",
-          detail: "an hour old",
-        },
-      },
-      profiles: [WORK],
-      "profiles/work": { ...WORK, binding: { state: "unbound" } },
-      use: { active: "claude", since: null, pins: {} },
-      sessions: { sessions: [], byProfile: {} },
-      router: {
-        enabled: false,
-        anthropic: "sticky",
-        risk: { sticky: ["a risk"], balanced: ["another"] },
-        running: null,
-        routes: {},
-        alternates: [],
-      },
-      mode: { mode: "claude", text: "", modes: ["claude", "auto"], next: "auto" },
-    },
-  };
-  world.fetchFn = async (url, init = {}) => {
-    const path = url.split("/__zclaude/api/", 2)[1];
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    world.calls.push({ method: init.method, path, headers: init.headers, body });
-    if (world.ended) return { ok: false, status: 401, text: async () => '{"error":"open this page"}' };
-    const named = `${init.method} ${path}`;
-    if (Object.hasOwn(world.refuse, named)) {
-      const [status, reply] = world.refuse[named];
-      return { ok: false, status, text: async () => JSON.stringify(reply) };
-    }
-    const reply = world.answers[named] ?? world.answers[path] ?? { ok: true, echo: body };
-    return { ok: true, status: 200, text: async () => JSON.stringify(reply) };
-  };
-  world.reads = () => world.calls.filter((call) => call.method === "GET").map((call) => `/${call.path}`);
-  world.writes = () => world.calls.filter((call) => call.method !== "GET");
-  return world;
-}
-
-/** An app over a fake daemon, drawn into a fake page, its hash kept on a fake location. */
-function boot(world, { confirm = () => true, hash = "" } = {}) {
-  const location = { hash };
-  const questions = [];
-  const app = createApp({
-    api: createApi({ fetchFn: world.fetchFn, csrf: "csrf-value" }),
-    confirm: (question) => {
-      questions.push(question);
-      return confirm(question);
-    },
-    now: () => NOW,
-    location,
-  });
-  const main = fakeDocument().createElement("main");
-  const nav = fakeDocument().createElement("nav");
-  app.mount({ main, nav });
-  return { app, main, nav, location, questions };
-}
+installFakeDocument();
 
 test("the hash names a page, and a page names its hash", () => {
   assert.deepEqual(
     NAV.map(([id]) => id),
-    ["overview", "profiles", "sessions", "router"],
+    ["overview", "profiles", "sessions", "router", "sync", "settings", "updates"],
   );
   assert.deepEqual(parseHash(""), { page: "overview", name: "" });
   assert.deepEqual(parseHash("#router"), { page: "router", name: "" });
@@ -127,7 +31,7 @@ test("each page reads only what it shows, and a change on the feed re-reads exac
   assert.deepEqual(world.reads().toSorted(alphabetical), ["/overview", "/state"]);
   assert.deepEqual(
     nav.byTag("a").map((a) => `${a.textContent}${a.className === "active" ? "*" : ""}`),
-    ["Overview*", "Profiles", "Sessions", "Router"],
+    ["Overview*", "Profiles", "Sessions", "Router", "Sync", "Settings", "Updates"],
   );
 
   await app.followHash("#router");

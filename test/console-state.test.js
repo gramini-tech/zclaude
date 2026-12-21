@@ -71,7 +71,7 @@ test("whatever kind of change the daemon announces, the open page is re-read", a
   await after({ kind: "files" }, "profiles", ["/profiles"]);
 
   await store.open("profile", "work");
-  await after({ kind: "profiles", name: "work" }, "profile", ["/profiles", "/profiles/work"]);
+  await after({ kind: "profiles", name: "work" }, "profile", ["/profiles", "/profiles/work", "/profiles/work/login"]);
 
   await store.open("sessions");
   await after({ kind: "session" }, "sessions", ["/profiles", "/sessions", "/use"]);
@@ -134,6 +134,13 @@ test("a profile renamed or removed just before its read is not an error", async 
   await store.handle({ kind: "profiles" });
   assert.equal(store.current.failure, "", "a 404 on an open profile is a page being left");
   assert.deepEqual(store.current.profile, { name: "old" });
+
+  // The daemon words an unknown name as a 400 ("There is no profile named ..."), the same page being left.
+  refuse["/profiles/old"] = new ApiError(400, 'There is no profile named "old".');
+  refuse["/profiles/old/login"] = new ApiError(400, 'There is no profile named "old".');
+  await store.handle({ kind: "profiles" });
+  assert.equal(store.current.failure, "");
+  assert.equal(store.current.login, null);
 });
 
 test("the classes keep the page's order and name any other the daemon adds", () => {

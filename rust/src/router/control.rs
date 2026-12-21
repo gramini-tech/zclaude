@@ -19,6 +19,10 @@ const TICKET_MS: u64 = 60_000;
 const SESSION_MS: u64 = 12 * 60 * 60 * 1000;
 const RECENT_CAP: usize = 500;
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+/// The app's own page may be framed by the editor's webview (and the workbench that hosts it, which
+/// frame-ancestors checks too) and by nothing else. A frame is
+/// cross-site, so only a session minted for it (`ticket?embed=1`) has cookies a frame can send.
+const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; frame-ancestors vscode-webview: vscode-file:; base-uri 'none'";
 
 /// Who is asking.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +59,8 @@ pub const OWN_API: [&str; 3] = ["/api/state", "/api/overview", "/api/log"];
 /// The control plane's own state.
 #[derive(Default)]
 pub struct Control {
-    tickets: Mutex<HashMap<String, u64>>,
+    /// Ticket to (expiry, whether the page it opens is framed by the editor).
+    tickets: Mutex<HashMap<String, (u64, bool)>>,
     /// Session id to (expiry, CSRF value).
     sessions: Mutex<HashMap<String, (u64, String)>>,
     /// The ledger rows this router recorded, newest last (Node's in-memory ring).
@@ -156,7 +161,7 @@ const HTML: &str = "text/html; charset=utf-8";
 /// management app (assets/app: the shell and, under `pages/`, one module per
 /// page). The favicon is drawn once by Node's logo code
 /// (rust/goldens/node-writers.mjs).
-const PAGE: [(&str, &str, &[u8]); 16] = [
+const PAGE: &[(&str, &str, &[u8])] = &[
     page!("/app", "/assets/app/index.html", HTML),
     page!("/app/app.js", "/assets/app/app.js", JS),
     page!("/app/app.css", "/assets/app/app.css", CSS),
@@ -192,6 +197,20 @@ const PAGE: [(&str, &str, &[u8]); 16] = [
         "/assets/app/pages/sessions.js",
         JS
     ),
+    page!("/app/pages/add.js", "/assets/app/pages/add.js", JS),
+    page!("/app/pages/lock.js", "/assets/app/pages/lock.js", JS),
+    page!(
+        "/app/pages/login-panel.js",
+        "/assets/app/pages/login-panel.js",
+        JS
+    ),
+    page!(
+        "/app/pages/settings.js",
+        "/assets/app/pages/settings.js",
+        JS
+    ),
+    page!("/app/pages/sync.js", "/assets/app/pages/sync.js", JS),
+    page!("/app/pages/updates.js", "/assets/app/pages/updates.js", JS),
     page!("/app/favicon.svg", "/assets/favicon.svg", "image/svg+xml"),
 ];
 
@@ -406,10 +425,13 @@ impl Control {
                     );
                 }
                 let ticket = random_id();
+                let embed = asked
+                    .query
+                    .is_some_and(|q| q.split('&').any(|p| p == "embed=1"));
                 self.tickets
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(ticket.clone(), now + TICKET_MS);
+                    .insert(ticket.clone(), (now + TICKET_MS, embed));
                 let url = format!("http://{}/__zclaude/app?ticket={ticket}", context.host);
                 send(
                     StatusCode::OK,
@@ -417,12 +439,16 @@ impl Control {
                 )
             }
             ("GET", page) if PAGE.iter().any(|(path, ..)| *path == page) => {
-                let (_, kind, bytes) = PAGE
-                    .iter()
-                    .find(|(path, ..)| *path == page)
-                    .copied()
-                    .unwrap_or(PAGE[0]);
-                reply(StatusCode::OK, kind, Bytes::from_static(bytes))
+                let Some((_, kind, bytes)) = PAGE.iter().find(|(path, ..)| *path == page) else {
+                    return error(StatusCode::NOT_FOUND, "no such endpoint");
+                };
+                let mut served = reply(StatusCode::OK, kind, Bytes::from_static(bytes));
+                if page == "/app"
+                    && let Ok(csp) = HeaderValue::from_str(APP_CSP)
+                {
+                    served.headers_mut().insert("content-security-policy", csp);
+                }
+                served
             }
             ("GET", "/api/state") => send(StatusCode::OK, &(context.state)()),
             ("GET", "/api/overview") => {
@@ -478,13 +504,13 @@ impl Control {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(ticket)
-            .is_some_and(|until| until > now);
-        if !valid {
+            .filter(|(until, _)| *until > now);
+        let Some((_, embed)) = valid else {
             return error(
                 StatusCode::FORBIDDEN,
                 "that link has been used or has expired",
             );
-        }
+        };
         let (id, csrf) = (random_id(), random_id());
         self.sessions
             .lock()
@@ -496,13 +522,17 @@ impl Control {
             Bytes::new(),
         );
         let age = SESSION_MS / 1000;
+        // Framed by the editor: a cross-site context, where only a partitioned cookie is sent back.
+        let site = if embed {
+            "SameSite=None; Secure; Partitioned"
+        } else {
+            "SameSite=Strict"
+        };
         let headers = response.headers_mut();
         headers.insert("location", HeaderValue::from_static("/__zclaude/app"));
         for cookie in [
-            format!(
-                "zclaude_router_ui={id}; Path=/__zclaude/; HttpOnly; SameSite=Strict; Max-Age={age}"
-            ),
-            format!("zclaude_router_csrf={csrf}; Path=/__zclaude/; SameSite=Strict; Max-Age={age}"),
+            format!("zclaude_router_ui={id}; Path=/__zclaude/; HttpOnly; {site}; Max-Age={age}"),
+            format!("zclaude_router_csrf={csrf}; Path=/__zclaude/; {site}; Max-Age={age}"),
         ] {
             if let Ok(value) = HeaderValue::from_str(&cookie) {
                 headers.append("set-cookie", value);
@@ -567,6 +597,61 @@ mod tests {
             .unwrap()
             .to_bytes();
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn a_link_minted_for_the_editor_sets_cookies_a_frame_sends_and_only_the_app_page_may_be_framed()
+    {
+        let control = Control::default();
+        let state = || json!({ "router": { "port": 1 } });
+        let context = Context {
+            token: TOKEN,
+            port: 34_317,
+            host: "127.0.0.1:34317",
+            now_ms: 1_000,
+            state: &state,
+        };
+        let (post, get) = (Method::POST, Method::GET);
+        let mut cli = HeaderMap::new();
+        cli.insert(
+            "authorization",
+            HeaderValue::from_str(&format!("Bearer {TOKEN}")).unwrap(),
+        );
+        let cookies_of = |embed: Option<&str>| {
+            let minted =
+                body(control.handle(&ask(&post, "/__zclaude/ticket", embed, &cli), &context));
+            let query = format!("ticket={}", minted["ticket"].as_str().unwrap());
+            let opened = control.handle(&ask(&get, "/__zclaude/app", Some(&query), &cli), &context);
+            opened
+                .headers()
+                .get_all("set-cookie")
+                .iter()
+                .map(|v| v.to_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let plain = cookies_of(None);
+        assert!(
+            plain
+                .iter()
+                .all(|c| c.contains("SameSite=Strict") && !c.contains("None"))
+        );
+        let framed = cookies_of(Some("embed=1"));
+        assert_eq!(framed.len(), 2);
+        assert!(
+            framed
+                .iter()
+                .all(|c| c.contains("SameSite=None; Secure; Partitioned"))
+        );
+        assert!(
+            framed[0].contains("HttpOnly"),
+            "the session stays out of the page's reach"
+        );
+        let page = control.handle(&ask(&get, "/__zclaude/app", None, &cli), &context);
+        assert_eq!(page.headers()["content-security-policy"], APP_CSP);
+        assert!(APP_CSP.contains("frame-ancestors vscode-webview:"));
+        let script = control.handle(&ask(&get, "/__zclaude/app/app.js", None, &cli), &context);
+        assert_eq!(script.headers()["content-security-policy"], CSP);
+        assert!(CSP.contains("frame-ancestors 'none'"));
     }
 
     #[test]

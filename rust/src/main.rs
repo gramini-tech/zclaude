@@ -350,6 +350,8 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             env: Env::process(),
         },
     )));
+    let feed = Arc::clone(&router.control);
+    zclaude::model::api::set_announcer(move |event| feed.events.emit(event));
     let state = RouterState {
         pid: std::process::id(),
         port: bound,

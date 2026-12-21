@@ -207,12 +207,15 @@ test("profiles: a check's findings stay on the page until the next check", async
   const problems = [{ what: "its login expired" }, { what: "two profiles share a login", fix: "sign one out" }];
   const { actions, calls } = fakeActions({ check: problems });
   const page = createProfilesPage(actions);
-  assert.match(read(rendered(page, { profiles: PROFILES })), /^Profiles 3 on this machine Name Provider/u);
+  assert.match(
+    read(rendered(page, { profiles: PROFILES })),
+    /^Profiles 3 on this machine Add a profile Name Provider/u,
+  );
 
   buttonNamed(rendered(page, { profiles: PROFILES }), "Check").click();
   await settled();
   const text = read(rendered(page, { profiles: PROFILES }));
-  assert.match(text, /^Profiles 3 on this machine 2 problems on work:/u);
+  assert.match(text, /^Profiles 3 on this machine Add a profile 2 problems on work:/u);
   assert.match(text, /its login expired/u);
   assert.match(text, /two profiles share a login Fix: sign one out/u);
   assert.ok(
@@ -256,7 +259,7 @@ test("profile detail: facts, a removal that names the profile, a rename that kee
   await settled();
   assert.deepEqual(calls.at(-1), ["changed"]);
   assert.deepEqual(calls.at(-2), ["rename", "work", "acme"], "the draft, trimmed");
-  assert.equal(rendered(page, data).byTag("form").length, 0, "a rename that took closes the form");
+  assert.doesNotMatch(read(rendered(page, data)), /A rename keeps the folder/u, "a rename that took closes the form");
 });
 
 test("profile detail: a removal refused, a rename cancelled, no profile open", async () => {
@@ -269,7 +272,7 @@ test("profile detail: a removal refused, a rename cancelled, no profile open", a
   const page = createProfileDetailPage(cancelled.actions);
   buttonNamed(rendered(page, { profile: PROFILE }), "Rename").click();
   buttonNamed(rendered(page, { profile: PROFILE }), "Cancel").click();
-  assert.equal(rendered(page, { profile: PROFILE }).byTag("form").length, 0);
+  assert.doesNotMatch(read(rendered(page, { profile: PROFILE })), /A rename keeps the folder/u);
   assert.deepEqual(cancelled.calls, [["changed"], ["changed"]]);
 
   assert.match(read(page.render({ profile: null }, { now: NOW })), /No profile is open\./u);

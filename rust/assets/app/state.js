@@ -12,13 +12,20 @@ import { enc } from "./api.js";
 const PAGE_READS = {
   overview: ["overview", "state"],
   profiles: ["profiles"],
-  profile: ["profile", "profiles"],
+  profile: ["profile", "profiles", "login"],
+  add: ["profiles", "login"],
   sessions: ["use", "sessions", "profiles"],
   router: ["router", "overview", "mode", "state", "log"],
+  sync: ["sync"],
+  settings: ["overview", "mode", "setup", "shims", "listen"],
+  updates: ["self"],
 };
 
-/** Reads too slow to hold a page's first drawing (the model list asks the providers): drawn when they answer. */
-const SLOW_READS = { router: ["models"] };
+/** Reads too slow to hold a page's first drawing (the model list asks the providers, the editor check runs the editor's own command): drawn when they answer. */
+const SLOW_READS = { router: ["models"], settings: ["editor"], updates: ["doctor"] };
+
+/** The pages that show traffic as it happens; the others ignore the once-a-second announcement of a routed request. */
+const LIVE_PAGES = new Set(["overview", "router", "sessions"]);
 
 export const EVERYTHING = [
   "overview",
@@ -31,6 +38,14 @@ export const EVERYTHING = [
   "mode",
   "log",
   "models",
+  "login",
+  "setup",
+  "shims",
+  "editor",
+  "listen",
+  "sync",
+  "self",
+  "doctor",
 ];
 
 const LOG_ROWS = 100;
@@ -60,6 +75,18 @@ export function createStore(api) {
     log: null,
     /** The model list per provider, or `{ unavailable }` when it could not be read. */
     models: null,
+    /** The open profile's login: signed in or not, the account it is bound to, and the sign-in in flight, if any. */
+    login: null,
+    /** `GET setup`: the services and the renewal schedule. */
+    setup: null,
+    shims: null,
+    editor: null,
+    listen: null,
+    /** `GET sync`, with the join requests under `requests` when sync is on (`requestsError` when they could not be read). */
+    sync: null,
+    /** `GET self`: the version, the latest release and how this daemon was installed. */
+    self: null,
+    doctor: null,
   };
   const route = { page: "overview", name: "" };
   const listeners = new Set();
@@ -80,8 +107,8 @@ export function createStore(api) {
       try {
         data.profile = await api.get(`/profiles/${enc(route.name)}`);
       } catch (error) {
-        // A rename or a removal announced just before this read: the page that named it is being left.
-        if (error.status !== 404) throw error;
+        // A rename or a removal announced just before this read (the daemon answers 400 or 404 to a name it no longer has): the page that named it is being left.
+        if (error.status !== 404 && error.status !== 400) throw error;
       }
     },
     use: async () => {
@@ -98,6 +125,49 @@ export function createStore(api) {
     },
     log: async () => {
       data.log = await api.get(`/log?n=${LOG_ROWS}`);
+    },
+    login: async () => {
+      if (!route.name) return;
+      try {
+        data.login = await api.get(`/profiles/${enc(route.name)}/login`);
+      } catch (error) {
+        // The profile is not there (yet, or any more): the page that named it says so.
+        if (error.status !== 400 && error.status !== 404) throw error;
+        data.login = null;
+      }
+    },
+    setup: async () => {
+      data.setup = await api.get("/setup");
+    },
+    shims: async () => {
+      data.shims = await api.get("/setup/shims");
+    },
+    editor: async () => {
+      data.editor = await api.get("/setup/editor");
+    },
+    listen: async () => {
+      data.listen = await api.get("/setup/listen");
+    },
+    sync: async () => {
+      const record = await api.get("/sync");
+      data.sync = { ...record, requests: [], requestsError: "" };
+      if (!record?.enabled) return;
+      try {
+        data.sync.requests = (await api.get("/sync/requests")) ?? [];
+      } catch (error) {
+        if (error.status === 401) throw error;
+        data.sync.requestsError = error.message;
+      }
+    },
+    self: async () => {
+      data.self = await api.get("/self");
+    },
+    /** `GET self?check=1`: asks the release feed now instead of using the daemon's last answer. */
+    selfCheck: async () => {
+      data.self = await api.get("/self?check=1");
+    },
+    doctor: async () => {
+      data.doctor = await api.get("/self/doctor");
     },
     models: async () => {
       try {
@@ -160,7 +230,7 @@ export function createStore(api) {
   const store = {
     /** The page's data, with the daemon's own status beside it. */
     get current() {
-      return { ...data, ...status, page: route.page };
+      return { ...data, ...status, page: route.page, name: route.name };
     },
 
     /** The keys the open page reads. */
@@ -169,8 +239,9 @@ export function createStore(api) {
     /** Show another page (`profile` names the profile) and read what it shows. */
     open(page, name = "") {
       route.page = page;
-      route.name = page === "profile" ? name : "";
+      route.name = page === "profile" || page === "add" ? name : "";
       if (page !== "profile") data.profile = null;
+      data.login = null;
       const shown = store.reload(store.pageKeys());
       // The slow reads start once the page is drawn, and draw again when they answer.
       const slow = async () => {
@@ -203,8 +274,8 @@ export function createStore(api) {
       return flush();
     },
 
-    /** One announced change from `api/events`, of any kind: re-read the open page. */
-    handle: () => store.reload(),
+    /** One announced change from `api/events`, of any kind: re-read the open page (a routed request only on a page that shows traffic). */
+    handle: (event) => (event?.kind === "request" && !LIVE_PAGES.has(route.page) ? Promise.resolve() : store.reload()),
   };
   return store;
 }

@@ -10,7 +10,17 @@ const { refreshAll, refreshStatusBar } = require("./bar.js");
 const { reportTooOld } = require("./terminal.js");
 const { killSwitchOff, routerOff, routerOn } = require("./router.js");
 const { syncLogin, syncNow, syncOn } = require("./sync.js");
-const { addProfile, offerRestart, pinHere, removeProfile, signInNamed, unpin } = require("./profiles.js");
+const {
+  addProfile,
+  lockAccount,
+  offerRestart,
+  pinHere,
+  removeProfile,
+  signInNamed,
+  unlockAccount,
+  unpin,
+} = require("./profiles.js");
+const { openConsole } = require("./panel.js");
 const { folder, state } = require("./host.js");
 
 /**
@@ -97,6 +107,18 @@ async function act(chosen, { entries }) {
     }
     case ACTIONS.remove: {
       await removeProfile(entries);
+      return;
+    }
+    case ACTIONS.lock: {
+      await lockAccount(undefined, entries);
+      return;
+    }
+    case ACTIONS.unlock: {
+      await unlockAccount(undefined, entries);
+      return;
+    }
+    case ACTIONS.console: {
+      await openConsole();
       return;
     }
     case ACTIONS.use: {

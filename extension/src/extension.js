@@ -22,7 +22,17 @@ const { state } = require("./host.js");
 const { ENV_SETTING, WRAPPER_SETTING } = require("./migrate.js");
 const { command, cycleMode, problemOf, refreshAll, refreshSoon, showProblem } = require("./bar.js");
 const { pick, use } = require("./pick.js");
-const { addProfile, installShims, pinHere, removeProfile, signInNamed, unpin } = require("./profiles.js");
+const {
+  addProfile,
+  installShims,
+  lockAccount,
+  pinHere,
+  removeProfile,
+  signInNamed,
+  unlockAccount,
+  unpin,
+} = require("./profiles.js");
+const { openConsole } = require("./panel.js");
 const { killSwitchOff, killSwitchOn, routerOff, routerOn } = require("./router.js");
 const { syncLogin, syncNow, syncOff, syncOn } = require("./sync.js");
 const { readEntries } = require("./calls.js");
@@ -70,6 +80,9 @@ function activate(context) {
     command("zclaude.signIn", (name) => signInNamed(name)),
     command("zclaude.add", () => addProfile()),
     command("zclaude.remove", async () => removeProfile((await readEntries()).entries)),
+    command("zclaude.lock", (name) => lockAccount(name)),
+    command("zclaude.unlock", (name) => unlockAccount(name)),
+    command("zclaude.openConsole", () => openConsole()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (
         event.affectsConfiguration(`claudeCode.${ENV_SETTING}`) ||
@@ -105,6 +118,7 @@ function activate(context) {
 function stop() {
   state.events?.stop();
   state.events = null;
+  state.panel?.dispose();
   clearTimeout(state.refreshTimer);
   state.refreshTimer = null;
 }
