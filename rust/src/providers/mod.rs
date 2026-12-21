@@ -207,6 +207,14 @@ pub struct Window {
     pub source: WindowSource,
 }
 
+/// What a usage source reported: the windows ranking reads, and the entry the usage store
+/// files as it was normalised (credits, scoped windows, the source's own state words).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    pub windows: Vec<Window>,
+    pub entry: Value,
+}
+
 /// How an account is paid for, which decides how ranking spends it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Billing {
@@ -478,11 +486,7 @@ pub trait Driver: Send + Sync {
     /// # Errors
     ///
     /// The source could not be read.
-    fn poll(
-        &self,
-        _endpoint: Option<&str>,
-        _credential: &Credential,
-    ) -> Result<Vec<Window>, String> {
+    fn poll(&self, _endpoint: Option<&str>, _credential: &Credential) -> Result<Reading, String> {
         Err(format!("{} has no usage source", self.id()))
     }
 
