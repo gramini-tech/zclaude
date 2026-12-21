@@ -886,7 +886,22 @@ fn check_login(
     session_profile: Option<&str>,
     incoming: &http::HeaderMap,
 ) -> http::HeaderMap {
-    let token = session_profile.and_then(|profile| router.logins.token(profile).ok());
+    // A session started outside a profile (an editor's, say) has no login of its own: the check
+    // goes with the account the router ranks first for haiku-class work, never with the
+    // router's own token, which Anthropic refuses.
+    let ranked_first = || {
+        router
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot
+            .ranked
+            .get("haiku")
+            .and_then(|names| names.first().cloned())
+    };
+    let token = session_profile
+        .and_then(|profile| router.logins.token(profile).ok())
+        .or_else(|| ranked_first().and_then(|profile| router.logins.token(&profile).ok()));
     let Some(value) = token.and_then(|t| http::HeaderValue::from_str(&format!("Bearer {t}")).ok())
     else {
         return incoming.clone();
@@ -1159,9 +1174,26 @@ mod tests {
         assert_eq!(
             check_login(&router, Some("gone"), &incoming)[http::header::AUTHORIZATION],
             "Bearer zcr_router",
-            "no login for the profile: what the session sent"
+            "no login for the profile and nothing ranked: what the session sent"
         );
         assert_eq!(check_login(&router, None, &incoming), incoming);
+        // An editor's session has no profile: the account ranked first for haiku-class work.
+        router
+            .routing
+            .lock()
+            .unwrap()
+            .snapshot
+            .ranked
+            .insert("haiku".into(), vec!["work".into(), "other".into()]);
+        assert_eq!(
+            check_login(&router, None, &incoming)[http::header::AUTHORIZATION],
+            "Bearer oauth-of-work"
+        );
+        assert_eq!(
+            check_login(&router, Some("gone"), &incoming)[http::header::AUTHORIZATION],
+            "Bearer oauth-of-work",
+            "a profile without a login falls back the same way"
+        );
     }
 
     use super::*;

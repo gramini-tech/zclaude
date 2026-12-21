@@ -15,6 +15,56 @@ use crate::router::safeguard::{self, StreamCalls, ToolCall, Unavailable};
 /// The classes tried for the check, cheapest first.
 const CHECK_CLASSES: [&str; 2] = ["haiku", "sonnet"];
 
+/// Why a check could not be made: the reason Claude Code is given, and the detail the log keeps
+/// (an HTTP status and Anthropic's error type and message, never a header or a token).
+#[derive(Debug)]
+struct Failed {
+    kind: Unavailable,
+    detail: String,
+}
+
+impl Failed {
+    const fn new(kind: Unavailable, detail: String) -> Self {
+        Self { kind, detail }
+    }
+
+    const fn error(detail: String) -> Self {
+        Self::new(Unavailable::Error, detail)
+    }
+}
+
+/// A transport failure in words (connect, timeout, body), without the URL's query.
+fn sent_error(error: &reqwest::Error) -> String {
+    let kind = if error.is_timeout() {
+        "timed out"
+    } else if error.is_connect() {
+        "could not connect"
+    } else {
+        "request failed"
+    };
+    // The error's own text names the URL; the check's URL holds nothing secret, but its query is
+    // dropped all the same.
+    let text = error.to_string();
+    let text = text.split('?').next().unwrap_or(&text);
+    format!("{kind}: {text}")
+}
+
+/// An error answer in words: its status, and Anthropic's error type and message when it gave them.
+fn answered(status: u16, body: &Value) -> String {
+    let kind = body
+        .pointer("/error/type")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let message: String = body
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .take(160)
+        .collect();
+    format!("{status} {kind} {message}").trim().to_owned()
+}
+
 /// Makes the check calls; one per router, the model found once and kept.
 pub struct Checker {
     client: reqwest::Client,
@@ -63,25 +113,35 @@ impl Checker {
     }
 
     /// The newest haiku-class model this login can use (sonnet-class if none), found once.
-    async fn model(&self, login: &HeaderMap) -> Option<String> {
+    async fn model(&self, login: &HeaderMap) -> Result<String, Failed> {
         let mut held = self.model.lock().await;
-        if held.is_none() {
-            let listing: Value = self
-                .client
-                .get(format!("{}/v1/models?limit=100", self.base))
-                .headers(Self::headers(login))
-                .timeout(Duration::from_secs(10))
-                .send()
-                .await
-                .ok()?
-                .json()
-                .await
-                .ok()?;
-            *held = CHECK_CLASSES
-                .iter()
-                .find_map(|class| safeguard::newest_of_class(&listing, class));
+        if let Some(model) = held.as_ref() {
+            return Ok(model.clone());
         }
-        held.clone()
+        let reply = self
+            .client
+            .get(format!("{}/v1/models?limit=100", self.base))
+            .headers(Self::headers(login))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| Failed::error(format!("listing models: {}", sent_error(&e))))?;
+        let status = reply.status().as_u16();
+        let listing: Value = reply.json().await.unwrap_or(Value::Null);
+        if !(200..300).contains(&status) {
+            return Err(Failed::error(format!(
+                "listing models: {}",
+                answered(status, &listing)
+            )));
+        }
+        let found = CHECK_CLASSES
+            .iter()
+            .find_map(|class| safeguard::newest_of_class(&listing, class))
+            .ok_or_else(|| {
+                Failed::error("listing models: no haiku- or sonnet-class model offered".to_owned())
+            })?;
+        *held = Some(found.clone());
+        Ok(found)
     }
 
     /// Judge a reply's tool calls; the `safeguard_results` to give back.
@@ -91,14 +151,15 @@ impl Checker {
             return safeguard::results(calls, Ok(&std::collections::BTreeMap::new()));
         }
         let outcome = self.judge(login, calls, request).await;
-        if let Err(why) = &outcome {
+        if let Err(failed) = &outcome {
             tracing::warn!(
-                ?why,
+                why = failed.kind.reason(),
+                detail = %failed.detail,
                 calls = calls.len(),
                 "the command check could not judge a helper's tool calls"
             );
         }
-        safeguard::results(calls, outcome.as_ref().map_err(|e| *e))
+        safeguard::results(calls, outcome.as_ref().map_err(|e| e.kind))
     }
 
     async fn judge(
@@ -106,8 +167,8 @@ impl Checker {
         login: &HeaderMap,
         calls: &[ToolCall],
         request: &Value,
-    ) -> Result<std::collections::BTreeMap<String, safeguard::Verdict>, Unavailable> {
-        let model = self.model(login).await.ok_or(Unavailable::Error)?;
+    ) -> Result<std::collections::BTreeMap<String, safeguard::Verdict>, Failed> {
+        let model = self.model(login).await?;
         let messages = request
             .get("messages")
             .and_then(Value::as_array)
@@ -126,19 +187,36 @@ impl Checker {
             .await;
         let reply = match sent {
             Ok(reply) => reply,
-            Err(error) if error.is_timeout() => return Err(Unavailable::Timeout),
-            Err(_) => return Err(Unavailable::Error),
+            Err(error) if error.is_timeout() => {
+                return Err(Failed::new(Unavailable::Timeout, sent_error(&error)));
+            }
+            Err(error) => return Err(Failed::error(sent_error(&error))),
         };
-        match reply.status().as_u16() {
+        let status = reply.status().as_u16();
+        let reply: Value = reply.json().await.unwrap_or(Value::Null);
+        match status {
             200..=299 => {}
-            413 => return Err(Unavailable::InputTooLong),
-            _ => return Err(Unavailable::Error),
+            413 => {
+                return Err(Failed::new(
+                    Unavailable::InputTooLong,
+                    answered(status, &reply),
+                ));
+            }
+            _ => return Err(Failed::error(answered(status, &reply))),
         }
-        let reply: Value = reply.json().await.map_err(|_| Unavailable::Error)?;
+        if reply.is_null() {
+            return Err(Failed::error(format!(
+                "{status} with a body that is not JSON"
+            )));
+        }
         if reply.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
-            return Err(Unavailable::Refused);
+            return Err(Failed::new(
+                Unavailable::Refused,
+                "the check model refused".to_owned(),
+            ));
         }
-        safeguard::verdicts_in(&reply).ok_or(Unavailable::Error)
+        safeguard::verdicts_in(&reply)
+            .ok_or_else(|| Failed::error("an answer with no verdicts in it".to_owned()))
     }
 }
 

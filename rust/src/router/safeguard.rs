@@ -351,7 +351,7 @@ pub enum Unavailable {
 }
 
 impl Unavailable {
-    const fn reason(self) -> &'static str {
+    pub(crate) const fn reason(self) -> &'static str {
         match self {
             Self::Timeout => "timeout",
             Self::InputTooLong => "input_too_long",
