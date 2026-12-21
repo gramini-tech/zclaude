@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use super::ansi::{ESC, char_width, strip_vt, width};
+use super::ansi::{ESC, char_width, strip_vt};
 
 /// What a key is, as readline names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,8 +236,10 @@ fn parse(chars: &[char]) -> Parsed {
                 code.push('[');
                 ch = read!();
             }
-            // Buffer just enough for a complete sequence: "\x1b[24;5~" or "\x1b[1;5H".
-            let cmd_start = sequence.len() - 1;
+            // Buffer just enough for a complete sequence: "\x1b[24;5~" or "\x1b[1;5H". It
+            // starts at the bracket: back over the character just read, which may be more
+            // than one byte (a paste, or Alt-[ then a wide character).
+            let cmd_start = sequence.len() - ch.len_utf8();
             if ch.is_ascii_digit() {
                 ch = read!();
                 if ch.is_ascii_digit() {
@@ -736,12 +738,6 @@ fn word_forward(after: &[char]) -> usize {
     taken + trailing
 }
 
-/// The width of a text in cells (re-exported for the prompts' measures).
-#[must_use]
-pub fn cells(text: &str) -> usize {
-    width(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -869,5 +865,20 @@ mod tests {
         assert_eq!(line.cursor, 4, "punctuation is a word of its own");
         line.write(&keys("\x1bd")[0], now);
         assert_eq!(line.line, "one -");
+    }
+}
+
+#[cfg(test)]
+mod wide_tests {
+    use super::*;
+
+    /// `ESC [` followed by a character of more than one byte (Alt-[ then é, or a paste
+    /// carrying it): no panic, in any prompt.
+    #[test]
+    fn an_escape_bracket_and_a_wide_character_do_not_panic() {
+        let r = std::panic::catch_unwind(|| Parser::default().feed("\u{1b}[é"));
+        assert!(r.is_ok(), "Parser::feed panicked");
+        let r = std::panic::catch_unwind(|| Parser::default().feed("a\u{1b}[Ωz"));
+        assert!(r.is_ok());
     }
 }

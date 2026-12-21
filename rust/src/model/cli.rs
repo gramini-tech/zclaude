@@ -315,8 +315,11 @@ pub fn color_enabled_on(is_terminal: bool, env: &Env) -> bool {
     if env.get("NO_COLOR").is_some_and(|v| !v.is_empty()) {
         return false;
     }
-    if env.get("FORCE_COLOR").is_some_and(|v| v != "0") {
-        return true;
+    // `FORCE_COLOR`: 0 off, anything else on (the one rule, for the prompts, the banner and the log).
+    match env.get("FORCE_COLOR") {
+        Some("0") => return false,
+        Some(_) => return true,
+        None => {}
     }
     if env.get("TERM") == Some("dumb") {
         return false;
@@ -485,5 +488,34 @@ mod tests {
         assert_eq!(mask(""), "(none)");
         assert_eq!(mask("short"), "****");
         assert_eq!(mask("sk-0123456789abcd"), "****abcd");
+    }
+}
+
+#[cfg(test)]
+mod colour_tests {
+    use super::*;
+
+    /// The one colour rule, for every word the command line writes.
+    #[test]
+    fn no_color_wins_then_force_color_then_the_terminal() {
+        for (env, terminal, colour) in [
+            (
+                Env::from_pairs([("FORCE_COLOR", "1"), ("NO_COLOR", "1")]),
+                true,
+                false,
+            ),
+            (Env::from_pairs([("FORCE_COLOR", "0")]), true, false),
+            (Env::from_pairs([("FORCE_COLOR", "false")]), false, true),
+            (Env::from_pairs([("FORCE_COLOR", "3")]), false, true),
+            (Env::default(), true, true),
+            (Env::default(), false, false),
+            (Env::from_pairs([("TERM", "dumb")]), true, false),
+        ] {
+            assert_eq!(
+                color_enabled_on(terminal, &env),
+                colour,
+                "{env:?} terminal={terminal}"
+            );
+        }
     }
 }

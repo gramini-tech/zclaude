@@ -12,6 +12,16 @@ const LABEL: usize = 9;
 /// The width assumed when neither the terminal nor the environment says.
 const DEFAULT_COLUMNS: usize = 80;
 
+/// The terminal's size as (columns, rows), as stdout's terminal reports it; none for a pipe,
+/// or a tty with no window size set (`docker -t`, some ssh), which reports 0 by 0. The one
+/// reader of the terminal's size: the screens, the prompts and the host all come here.
+#[must_use]
+pub fn terminal_dimensions() -> Option<(u16, u16)> {
+    terminal_size::terminal_size()
+        .map(|(width, height)| (width.0, height.0))
+        .filter(|(cols, rows)| *cols > 0 && *rows > 0)
+}
+
 /// How wide the terminal is: `CLI_WIDTH` when set (the screens' own knob), else
 /// the terminal when stdout is one, else `COLUMNS` (a pipe, a pager), else the
 /// conventional 80. The one home of the terminal's width.
@@ -25,9 +35,9 @@ pub fn columns(env: &Env) -> usize {
     stated("CLI_WIDTH")
         .or_else(|| {
             std::io::IsTerminal::is_terminal(&std::io::stdout())
-                .then_some(terminal_size::terminal_size())
+                .then(terminal_dimensions)
                 .flatten()
-                .map(|(width, _)| usize::from(width.0))
+                .map(|(width, _)| usize::from(width))
         })
         .or_else(|| stated("COLUMNS"))
         .unwrap_or(DEFAULT_COLUMNS)

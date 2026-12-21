@@ -12,6 +12,19 @@ pub fn ask<V: View>(view: &mut V) -> Result<V::Answer, CliError> {
     super::prompt::ask(view).map_err(|Interrupted| CliError::new(exit::INTERRUPTED, "Cancelled."))
 }
 
+/// A secret typed on the terminal. Refused when the terminal would echo it (raw mode
+/// could not be set): the key would end up in the clear and in the scrollback.
+pub fn ask_secret(view: &mut Password<'_>, secret: &str) -> Result<String, CliError> {
+    if super::prompt::Terminal::refuses_raw() {
+        return Err(CliError::new(
+            exit::INTERRUPTED,
+            format!("{secret} cannot be typed without echo here."),
+        )
+        .with_hint("Run this in a terminal that allows raw mode, or pipe the value in."));
+    }
+    ask(view)
+}
+
 /// A question with named answers, asked on the terminal; the answer is the chosen value.
 pub fn choose(message: &str, choices: &[(&str, &str)], default: &str) -> Result<String, CliError> {
     ask(&mut confirm_choice(message, choices, default))

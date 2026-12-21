@@ -13,6 +13,7 @@ pub mod menu;
 pub mod prompt;
 pub mod screen;
 pub mod select;
+pub mod terminal;
 pub mod theme;
 pub mod wizard;
 

@@ -51,9 +51,12 @@ pub fn terminals() -> bool {
 /// The program is `claude` when none is named; the profile names the account
 /// the bar shows (the launcher passes the one it started the session with).
 pub fn main(args: &[String]) -> ExitCode {
-    let Some((profile, command)) = parse(args) else {
-        eprintln!("zclaude host: no program to run");
-        return ExitCode::from(2);
+    let (profile, command) = match parse(args) {
+        Ok(parsed) => parsed,
+        Err(why) => {
+            eprintln!("zclaude host: {why}");
+            return ExitCode::from(2);
+        }
     };
     if !terminals() {
         return plain(&command);
@@ -87,20 +90,33 @@ pub fn main(args: &[String]) -> ExitCode {
     }
 }
 
-/// The debugging entry's arguments: the profile the bar is for (none: no account
-/// segments) and the program after `--` (`claude` when there is none). `None`
-/// when a `--` names no program.
-fn parse(args: &[String]) -> Option<(Option<String>, Vec<String>)> {
-    let (profile, args) = match args.first().map(String::as_str) {
-        Some("--profile") => (args.get(1).cloned(), args.get(2..).unwrap_or_default()),
+/// The debugging entry's arguments: the profile the bar is for (none: no account segments)
+/// and the program after `--` (`claude` when there is none). Anything else before the `--` is
+/// refused, not dropped.
+fn parse(args: &[String]) -> Result<(Option<String>, Vec<String>), String> {
+    let (profile, rest) = match args.first().map(String::as_str) {
+        Some("--profile") => match args.get(1) {
+            Some(name) => (Some(name.clone()), args.get(2..).unwrap_or_default()),
+            None => return Err("--profile needs a name".to_owned()),
+        },
         _ => (None, args),
     };
-    let command = match args.iter().position(|arg| arg == "--") {
-        Some(at) => args.get(at + 1..).unwrap_or_default().to_vec(),
-        None if args.is_empty() => vec!["claude".to_string()],
-        None => args.to_vec(),
+    let command = match rest.iter().position(|arg| arg == "--") {
+        Some(0) => rest.get(1..).unwrap_or_default().to_vec(),
+        Some(_) => {
+            return Err(format!(
+                "`{}` before `--`: the program goes after it (`zclaude host -- {} ...`)",
+                rest.first().map_or("", String::as_str),
+                rest.first().map_or("", String::as_str)
+            ));
+        }
+        None if rest.is_empty() => vec!["claude".to_string()],
+        None => rest.to_vec(),
     };
-    (!command.is_empty()).then_some((profile, command))
+    if command.is_empty() {
+        return Err("no program to run".to_owned());
+    }
+    Ok((profile, command))
 }
 
 /// The program on the terminal as it is.
@@ -112,7 +128,7 @@ fn plain(command: &[String]) -> ExitCode {
         .args(rest)
         .status()
         .ok()
-        .and_then(|status| status.code())
+        .map(crate::launch::exit_code)
         .and_then(|code| u8::try_from(code).ok())
         .map_or(ExitCode::FAILURE, ExitCode::from)
 }
@@ -140,14 +156,39 @@ mod tests {
     fn the_debugging_entry_takes_a_profile_then_the_command() {
         assert_eq!(
             parse(&words(&["--profile", "work", "--", "claude", "-c"])),
-            Some((Some("work".into()), words(&["claude", "-c"])))
+            Ok((Some("work".into()), words(&["claude", "-c"])))
         );
-        assert_eq!(parse(&[]), Some((None, words(&["claude"]))));
-        assert_eq!(parse(&words(&["--", "sh"])), Some((None, words(&["sh"]))));
+        assert_eq!(parse(&[]), Ok((None, words(&["claude"]))));
+        assert_eq!(parse(&words(&["--", "sh"])), Ok((None, words(&["sh"]))));
         assert_eq!(
             parse(&words(&["--profile", "work", "--"])),
-            None,
-            "no program"
+            Err("no program to run".to_owned())
+        );
+        assert_eq!(
+            parse(&words(&["sh", "-c", "x"])),
+            Ok((None, words(&["sh", "-c", "x"])))
+        );
+    }
+
+    /// `zclaude host claude -- foo` is refused, not run as `foo` with `claude` dropped.
+    #[test]
+    fn a_word_before_the_double_dash_is_refused_not_dropped() {
+        let refused = parse(&words(&["claude", "--", "foo"])).unwrap_err();
+        assert!(refused.contains("before `--`"), "{refused}");
+        assert!(parse(&words(&["--profile"])).is_err());
+    }
+
+    /// The program run plainly passes its exit code through, and a signal as a shell does
+    /// (128 plus it).
+    #[test]
+    fn the_plain_run_passes_the_exit_code_and_a_signal_as_a_shell_does() {
+        assert_eq!(
+            format!("{:?}", plain(&words(&["sh", "-c", "exit 7"]))),
+            format!("{:?}", ExitCode::from(7))
+        );
+        assert_eq!(
+            format!("{:?}", plain(&words(&["sh", "-c", "kill -TERM $$"]))),
+            format!("{:?}", ExitCode::from(143))
         );
     }
 }

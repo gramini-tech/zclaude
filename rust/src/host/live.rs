@@ -4,12 +4,13 @@
 //! the daemon goes away. Nothing is polled: the daemon announces every change
 //! its clients show, including a window reset (the ranker's timed event).
 
-use std::sync::mpsc::Sender;
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::host::session::Event;
+use crate::host::session::{Event, Tx};
 use crate::model::api::Client;
 use crate::model::kill_switch::is_off;
 use crate::model::paths::Home;
@@ -163,9 +164,9 @@ impl Live {
         self.opus_first.as_deref().filter(|first| *first != profile)
     }
 
-    /// The bar's segments for a session on `profile`: the account and its plan, the
-    /// kill switch, the last action's result, the daemon, the account's windows,
-    /// routing, who ranks next, and the menu key.
+    /// What the bar says for a session on `profile`: the account and its plan, the kill
+    /// switch, the last action's result, the daemon, the account's windows, routing, who ranks
+    /// next, and last the menu key's hint (the menu's heading leaves that last one out).
     #[must_use]
     pub fn segments(&self, profile: &str, notice: Option<&str>, now: u64) -> Vec<String> {
         let me = self.account(profile);
@@ -201,10 +202,13 @@ impl Live {
                 out.push(format!("next: {next}"));
             }
         }
-        out.push("⌥Z or Ctrl-] menu".into());
+        out.push(HINT.into());
         out
     }
 }
+
+/// The bar's last segment: how to open the menu.
+pub const HINT: &str = "⌥Z or Ctrl-] menu";
 
 impl Window {
     /// `5h 42% · resets 14:20`, `week 18% · resets Tue 09:00`; a window the bar has no short name
@@ -237,45 +241,81 @@ const STEADY: Duration = Duration::from_secs(10);
 /// How long one call of the feed may take.
 const CALL: Duration = Duration::from_secs(5);
 
-/// Keep `tx` told of the machine as the daemon sees it: a reading at connect,
-/// then one after every event, then again when the daemon comes back. The thread
-/// lives as long as the process, which is the session's own life.
-pub fn follow(home: Home, tx: Sender<Event>) {
-    let _ = std::thread::Builder::new()
+/// Events that arrive within this of each other are one reading.
+const SETTLE: Duration = Duration::from_millis(100);
+/// A burst of events is read at the latest this long after it starts.
+const BURST: Duration = Duration::from_secs(1);
+
+/// Keep `tx` told of the machine as the daemon sees it: a reading at connect, then one per
+/// burst of events (of any kind: every routed request is one, and a hundred in a second
+/// cost one reading, not a hundred), then again when the daemon comes back. The daemon being
+/// away is announced once per absence, and asked for again with a backoff (1 to 8 s). The
+/// threads end when the host does (`tx` closed).
+pub fn follow(home: Home, tx: Tx) {
+    let (wake, woken) = mpsc::channel::<()>();
+    let reading = home.clone();
+    let readings = tx.clone();
+    let _ = thread::Builder::new()
+        .name("zclaude-bar-read".into())
+        .spawn(move || {
+            while woken.recv().is_ok() {
+                settle(&woken);
+                let live = Client::connect(&reading)
+                    .and_then(|client| client.with_timeout(CALL).get("state"))
+                    .map(|state| Live::read(&state, is_off(&reading)));
+                // A daemon that does not answer here is announced by the follower below.
+                if let Ok(live) = live
+                    && readings.send(Event::Live(live)).is_err()
+                {
+                    return;
+                }
+            }
+        });
+    let _ = thread::Builder::new()
         .name("zclaude-bar-feed".into())
         .spawn(move || {
             let mut wait = BACKOFF.0;
+            // Whether the host was last told the daemon is away.
+            let mut away = false;
             loop {
                 let started = Instant::now();
-                let told = if let Ok(client) = Client::connect(&home) {
-                    let client = client.with_timeout(CALL);
-                    read(&client, &home, &tx);
-                    // Every event, of any kind, is a reason to read the state again.
-                    let _ = client.follow("events", |_| {
-                        read(&client, &home, &tx);
-                        true
-                    });
-                    started.elapsed() >= STEADY
-                } else {
-                    let _ = tx.send(Event::Live(Live::AWAY));
-                    true
+                let connected = match Client::connect(&home) {
+                    Ok(client) => {
+                        away = false;
+                        let client = client.with_timeout(CALL);
+                        // Every event, of any kind, is a reason to read the state again.
+                        let following = wake
+                            .send(())
+                            .map(|()| client.follow("events", |_| wake.send(()).is_ok()));
+                        let Ok(following) = following else { return };
+                        started.elapsed() >= STEADY && following.is_ok()
+                    }
+                    Err(_) => false,
                 };
-                wait = if told {
+                if !connected && !away {
+                    away = true;
+                    if tx.send(Event::Live(Live::AWAY)).is_err() {
+                        return;
+                    }
+                }
+                wait = if connected {
                     BACKOFF.0
                 } else {
                     wait.saturating_mul(2).min(BACKOFF.1)
                 };
-                std::thread::sleep(wait);
+                thread::sleep(wait);
             }
         });
 }
 
-/// One reading of the state, sent to the host loop; a daemon that cannot answer is one that is away.
-fn read(client: &Client, home: &Home, tx: &Sender<Event>) {
-    let live = client
-        .get("state")
-        .map_or(Live::AWAY, |state| Live::read(&state, is_off(home)));
-    let _ = tx.send(Event::Live(live));
+/// Let a burst of wake-ups finish: until none came for `SETTLE`, or `BURST` has passed.
+fn settle(woken: &mpsc::Receiver<()>) {
+    let started = Instant::now();
+    while started.elapsed() < BURST {
+        if woken.recv_timeout(SETTLE).is_err() {
+            return;
+        }
+    }
 }
 
 /// The bar text helper the loop shares: `now` as epoch ms.
@@ -403,6 +443,32 @@ mod tests {
         );
         assert!(bars[5].contains("next: side"), "{}", bars[5]);
         assert!(!bars[6].contains("next:"), "{}", bars[6]);
+    }
+
+    /// The daemon being absent is announced once per absence and asked for again with a
+    /// backoff, not every second (a redraw each time would flicker an open menu).
+    #[test]
+    fn an_absent_daemon_is_not_announced_every_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::sync_channel(16);
+        follow(Home::at(dir.path()), tx);
+        thread::sleep(Duration::from_millis(3500));
+        let n = rx
+            .try_iter()
+            .filter(|e| matches!(e, Event::Live(_)))
+            .count();
+        assert!(n <= 1, "{n} Live events in 3.5 s with no daemon");
+    }
+
+    #[test]
+    fn the_feed_ends_with_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::sync_channel(16);
+        follow(Home::at(dir.path()), tx);
+        thread::sleep(Duration::from_millis(300));
+        drop(rx);
+        // The feed's next send fails and it returns; nothing to assert but that it ends.
+        thread::sleep(Duration::from_millis(1500));
     }
 
     #[test]

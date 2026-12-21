@@ -58,16 +58,23 @@ pub(crate) struct Menu {
     /// The child was on the alternate screen, which a second switch cannot nest in: the screen
     /// is painted back from the shadow on close.
     pub repaint: bool,
+    /// The menu's screen is up already (the alternate screen is entered once, not at each draw).
+    pub entered: bool,
     /// Routing was on before this session (it started routed, or routing is on
     /// now): the consent to route was given, so the menu may turn routing back on.
     consented: bool,
+    /// The lines as they were last drawn: a digit means what the person saw, even when a
+    /// live update changes the page between the drawing and the key.
+    shown: Option<Vec<(String, Choice)>>,
 }
 
 impl Menu {
     pub(crate) fn new(repaint: bool, consented: bool) -> Self {
         Self {
             page: Page::Main,
+            shown: None,
             repaint,
+            entered: false,
             consented,
         }
     }
@@ -159,18 +166,16 @@ impl Menu {
     }
 
     /// The page as the terminal shows it: the title, the bar as it stands, the lines, how to leave.
-    pub(crate) fn draw(&self, live: &Live, profile: &str) -> String {
+    pub(crate) fn draw(&mut self, live: &Live, profile: &str) -> String {
         let mut text =
             String::from("\x1b[?2026h\x1b[0m\x1b[H\x1b[2J\r\n  \x1b[1mzclaude\x1b[0m\r\n  ");
-        let bar: Vec<String> = live
-            .segments(profile, None, super::live::now())
-            .iter()
-            .filter(|segment| !segment.contains("menu"))
-            .cloned()
-            .collect();
-        text.push_str(&bar.join("   "));
+        // The bar as it stands, without its last segment (the menu key's hint: the menu is open).
+        let bar = live.segments(profile, None, super::live::now());
+        let heading = bar.get(..bar.len().saturating_sub(1)).unwrap_or_default();
+        text.push_str(&heading.join("   "));
         text.push_str("\r\n\r\n");
         let lines = self.lines(live);
+        self.shown = Some(lines.clone());
         if lines.is_empty() {
             text.push_str(DOWN);
         }
@@ -198,13 +203,17 @@ impl Menu {
                 } else {
                     Page::Main
                 };
+                self.shown = None;
                 Picked::Redraw
             };
         }
         let Some((_, choice)) = (b'1'..=b'9')
             .contains(&byte)
             .then(|| usize::from(byte - b'1'))
-            .and_then(|at| self.lines(live).get(at).cloned())
+            .and_then(|at| {
+                let lines = self.shown.clone().unwrap_or_else(|| self.lines(live));
+                lines.get(at).cloned()
+            })
         else {
             return Picked::Nothing;
         };
@@ -212,6 +221,7 @@ impl Menu {
             Choice::Run(action) => Picked::Run(action),
             Choice::Page(page) => {
                 self.page = page;
+                self.shown = None;
                 Picked::Redraw
             }
             Choice::Say(text) => Picked::Say(text.to_owned()),
@@ -492,6 +502,52 @@ mod tests {
             Choice::Run(Action::Use {
                 name: AUTO_ACCOUNT.to_owned()
             })
+        );
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn live(routing: bool) -> Live {
+        Live::read(
+            &json!({
+                "router": { "mode": "balanced", "enabled": routing },
+                "ranking": { "accounts": [{ "name": "work", "plan": "Max 5x", "windows": [] }] }
+            }),
+            false,
+        )
+    }
+
+    /// A profile whose name contains "menu" still heads the menu: the hint is dropped by
+    /// position, not by what a segment says.
+    #[test]
+    fn a_profile_called_menu_still_heads_the_menu() {
+        for name in ["menu", "gourmenu", "work"] {
+            let drawn = Menu::new(false, true).draw(&Live::AWAY, name);
+            assert!(drawn.contains(&format!("● {name}")), "{name}: {drawn:?}");
+            assert!(
+                !drawn.contains("⌥Z or Ctrl-] menu"),
+                "the hint is the bar's, not the menu's: {drawn:?}"
+            );
+        }
+    }
+
+    /// A digit means the line the person saw: routing turns on while the menu is open (a
+    /// live update inserts the mode line), and `2` still opens the accounts it was drawn as.
+    #[test]
+    fn a_digit_means_the_line_that_was_drawn() {
+        let mut menu = Menu::new(false, true);
+        let _ = menu.draw(&live(false), "work");
+        // Routing off: 1 routing, 2 accounts, 3 kill switch, 4 console, 5 locks.
+        // The daemon now says routing is on: the mode line would move everything down by one.
+        assert_eq!(menu.key(b'2', &live(true)), Picked::Redraw);
+        assert_eq!(
+            menu.page,
+            Page::Pick,
+            "2 was the accounts when it was drawn"
         );
     }
 }

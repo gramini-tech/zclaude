@@ -12,7 +12,7 @@ use crate::model::api::ApiError;
 use crate::model::paths::Home;
 use crate::model::registry::{Kind, Provider, Registry};
 use crate::model::route_table::{AnthropicMode, ROUTE_CLASSES, RouteTable, Target};
-use crate::model::router_state::{RouterState, pid_alive};
+use crate::model::router_state::RouterState;
 use crate::router::ledger;
 use serde_json::{Map, Value, json};
 
@@ -617,7 +617,7 @@ pub fn status(home: &Home) -> Value {
     let loaded = RouteTable::load(&home.route_table());
     let table = &loaded.table;
     let registry = registry(home);
-    let running = RouterState::read(home).filter(|s| pid_alive(s.pid)).map(|state| {
+    let running = RouterState::read(home).map(|state| {
         let health = health(state.port);
         json!({ "pid": state.pid, "port": state.port, "live": health.is_some(), "health": health })
     });

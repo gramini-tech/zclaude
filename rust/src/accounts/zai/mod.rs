@@ -191,7 +191,9 @@ pub fn sign_in(name: &str, parsed: &Parsed, env: &Env, client: &Client) -> Outco
 
 /// A pasted key, checked against the coding-plan API and stored like a given one.
 fn manual_key(client: &Client, name: &str, config: &Config) -> Outcome {
-    let api_key = wizard::ask(&mut wizard::api_key())?.trim().to_owned();
+    let api_key = wizard::ask_secret(&mut wizard::api_key(), "The Z.ai key")?
+        .trim()
+        .to_owned();
     let given = GivenKey {
         api_key: api_key.clone(),
         email: String::new(),

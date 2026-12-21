@@ -201,27 +201,13 @@ pub fn min_columns() -> usize {
     banner_width() + 2
 }
 
-/// How much colour the banner draws with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    None,
-    /// The nearest of the terminal's 256 colours.
-    Palette256,
-    Truecolor,
-}
+/// How much colour the banner draws with (the one colour decision, `ui::terminal::Colour`).
+pub use super::terminal::Colour as Mode;
 
-/// Node's `colorMode`: none when colour is off; truecolor when `COLORTERM`
-/// says so or `FORCE_COLOR=3`; else 256.
+/// Node's `colorMode` for a stdout that is (or is not) a terminal.
 #[must_use]
 pub fn color_mode(env: &Env, stdout_is_terminal: bool) -> Mode {
-    if !crate::model::cli::color_enabled_on(stdout_is_terminal, env) {
-        return Mode::None;
-    }
-    let colorterm = env.get("COLORTERM").unwrap_or_default().to_lowercase();
-    if colorterm == "truecolor" || colorterm == "24bit" || env.get("FORCE_COLOR") == Some("3") {
-        return Mode::Truecolor;
-    }
-    Mode::Palette256
+    super::terminal::Colour::for_terminal(env, stdout_is_terminal)
 }
 
 /// Nearest xterm-256 palette index for an RGB triple.

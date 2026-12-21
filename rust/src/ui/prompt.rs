@@ -185,11 +185,10 @@ impl Terminal {
     /// The terminal the process is attached to.
     #[must_use]
     pub fn detect(env: &crate::model::env::Env) -> Self {
-        let size = terminal_size::terminal_size();
         let stdout_is_terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
         Self {
             columns: crate::model::view::columns(env),
-            line_columns: size.map(|(w, _)| usize::from(w.0)),
+            line_columns: super::terminal::columns(),
             theme: Theme::detect(env, stdout_is_terminal),
         }
     }
@@ -204,9 +203,12 @@ impl Terminal {
         }
     }
 
-    /// Read stdin for up to `till`.
+    /// Read stdin for up to `till`, carrying an incomplete character to the next read.
+    /// `None`: nothing arrived, or a signal cut the wait. `Some("")`: the input is closed or
+    /// gone (a tty after a hangup reads EIO, and is ended the same way); the engine ends
+    /// the prompt on it.
     #[cfg(unix)]
-    fn read(till: Option<Duration>) -> Option<String> {
+    fn read(till: Option<Duration>, tail: &mut Vec<u8>) -> Option<String> {
         use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
         use std::os::fd::AsFd as _;
         let stdin = std::io::stdin();
@@ -215,24 +217,35 @@ impl Terminal {
             i32::try_from(d.as_millis()).unwrap_or(i32::MAX)
         }))
         .unwrap_or(PollTimeout::MAX);
-        let ready = poll(&mut fd, timeout).ok()?;
+        // A signal in the middle of the wait (SIGWINCH) is a moment with no key; a poll that
+        // cannot be done at all means the input is gone, which ends the prompt.
+        let ready = match poll(&mut fd, timeout) {
+            Ok(ready) => ready,
+            Err(nix::errno::Errno::EINTR) => return None,
+            Err(_) => return Some(String::new()),
+        };
         if ready == 0 {
             return None;
         }
         let mut bytes = [0u8; 1024];
-        let n = nix::unistd::read(stdin.as_fd(), &mut bytes).ok()?;
-        // A closed input reads nothing; the engine ends the prompt on it.
-        Some(if n == 0 {
-            String::new()
-        } else {
-            String::from_utf8_lossy(bytes.get(..n).unwrap_or_default()).into_owned()
-        })
+        let read = match nix::unistd::read(stdin.as_fd(), &mut bytes) {
+            Ok(read) => read,
+            Err(nix::errno::Errno::EINTR) => return None,
+            // A closed input (EBADF), or a terminal that went away (EIO): ended.
+            Err(_) => return Some(String::new()),
+        };
+        if read == 0 {
+            // A closed input reads nothing; the engine ends the prompt on it.
+            return Some(String::new());
+        }
+        Self::take(tail, bytes.get(..read).unwrap_or_default())
     }
 
     /// Read stdin for up to `till`. Windows has no `poll` on the console: a thread reads stdin
-    /// and hands each read over, and this waits for one.
+    /// and hands each read over, and this waits for one. An incomplete character waits for
+    /// the next read, and a closed input is the end, as above.
     #[cfg(not(unix))]
-    fn read(till: Option<Duration>) -> Option<String> {
+    fn read(till: Option<Duration>, tail: &mut Vec<u8>) -> Option<String> {
         use std::io::Read as _;
         use std::sync::mpsc::{Receiver, channel};
         use std::sync::{Mutex, OnceLock};
@@ -263,24 +276,42 @@ impl Terminal {
             None => input.recv().unwrap_or_default(),
         };
         // A closed input reads nothing; the engine ends the prompt on it.
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+        if bytes.is_empty() {
+            return Some(String::new());
+        }
+        Self::take(tail, &bytes)
     }
 
-    /// Run `f` with the terminal's `Io`: raw mode on for the duration, off again after.
+    /// What one read's bytes spell, whole characters only: an incomplete character at the
+    /// end stays in `tail` for the next read. `None` when the read only carried such a tail.
+    fn take(tail: &mut Vec<u8>, read: &[u8]) -> Option<String> {
+        tail.extend_from_slice(read);
+        let whole = match std::str::from_utf8(tail) {
+            Ok(_) => tail.len(),
+            Err(error) => error.valid_up_to(),
+        };
+        let text = String::from_utf8_lossy(tail.get(..whole).unwrap_or_default()).into_owned();
+        tail.drain(..whole);
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Whether raw mode cannot be set on this terminal: a prompt that reads a secret must
+    /// then not run (the typed text would be echoed into the clear and the scrollback).
+    #[must_use]
+    pub fn refuses_raw() -> bool {
+        super::terminal::RawMode::is_terminal() && super::terminal::RawMode::enter().is_err()
+    }
+
+    /// Run `f` with the terminal's `Io`: raw mode on for the duration, off again after
+    /// however `f` ends.
     pub fn with_io<R>(&self, f: impl FnOnce(&mut Io<'_>) -> R) -> R {
-        struct RawMode(bool);
-        impl Drop for RawMode {
-            fn drop(&mut self) {
-                if self.0 {
-                    let _ = crossterm::terminal::disable_raw_mode();
-                }
-            }
-        }
-        let on = std::io::IsTerminal::is_terminal(&std::io::stdin());
-        let _raw = RawMode(on && crossterm::terminal::enable_raw_mode().is_ok());
+        let _raw = super::terminal::RawMode::is_terminal()
+            .then(super::terminal::RawMode::enter)
+            .and_then(Result::ok);
         let stdout = std::io::stdout();
         let mut out = stdout.lock();
-        let mut read = Self::read;
+        let mut tail = Vec::new();
+        let mut read = |till: Option<Duration>| Self::read(till, &mut tail);
         let mut io = Io {
             read: &mut read,
             out: &mut out,
@@ -297,4 +328,71 @@ impl Terminal {
 /// Read a prompt's answer on the terminal: `Err(Interrupted)` is exit 130.
 pub fn ask<V: View>(view: &mut V) -> Result<V::Answer, Interrupted> {
     Terminal::detect(&crate::model::env::Env::process()).with_io(|io| run(view, io))
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    use super::*;
+
+    /// The child half of the closed-stdin test: fd 0 closed, then reads. It reports on
+    /// stdout, which the parent reads.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run by the parent test below"]
+    #[allow(clippy::print_stdout)]
+    fn child_reads_a_closed_stdin() {
+        nix::unistd::close(0).unwrap();
+        let started = Instant::now();
+        let mut tail = Vec::new();
+        while started.elapsed() < Duration::from_secs(1) {
+            if Terminal::read(None, &mut tail).is_some_and(|text| text.is_empty()) {
+                println!("READ-ENDED");
+                return;
+            }
+        }
+        println!("STILL-ASKING");
+    }
+
+    /// A stdin that is closed or gone ends the prompt instead of making it spin forever.
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_stdin_ends_the_prompt() {
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args([
+                "--ignored",
+                "--exact",
+                "ui::prompt::terminal_tests::child_reads_a_closed_stdin",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains("READ-ENDED"),
+            "the read never reported the closed input: {text}"
+        );
+    }
+
+    /// A character split across two reads comes out whole (a paste over 1 KiB with a wide
+    /// character on the boundary).
+    #[test]
+    fn a_character_split_across_reads_is_not_corrupted() {
+        let mut tail = Vec::new();
+        assert_eq!(
+            Terminal::take(&mut tail, &[0x61, 0xce]),
+            Some("a".to_owned())
+        );
+        assert_eq!(tail, vec![0xce]);
+        assert_eq!(
+            Terminal::take(&mut tail, &[0xa9, 0x7a, 0xf0, 0x9f]),
+            Some("Ωz".to_owned())
+        );
+        assert_eq!(tail, vec![0xf0, 0x9f], "the emoji's first bytes wait");
+        assert_eq!(
+            Terminal::take(&mut tail, &[0x98, 0x80]),
+            Some("😀".to_owned())
+        );
+        assert_eq!(tail, Vec::<u8>::new());
+    }
 }

@@ -203,7 +203,8 @@ impl Select {
         };
         splice(&mut page, position, active_item.len(), &active_item);
         let mut visited = std::collections::BTreeSet::from([active]);
-        let bound = |n: isize| unsigned(n.rem_euclid(signed(items.len())));
+        // A list with nothing in it has no index arithmetic (a zero length would divide by zero).
+        let bound = |n: isize| unsigned(n.rem_euclid(signed(items.len().max(1))));
         let wrapping = self.loop_ && rendered_length > page_size;
         let mut below = position + active_item.len();
         let mut item = bound(signed(active) + 1);
@@ -288,11 +289,16 @@ impl super::prompt::View for Select {
         } else if key.name == Name::Up || key.name == Name::Down {
             rl.clear();
             let up = key.name == Name::Up;
-            if self.loop_ || (up && self.active != first) || (!up && self.active != last) {
+            // Nothing navigable in the list: no key moves, and the walk below is bounded.
+            let choiceless = !self.items.iter().any(Item::navigable);
+            if !choiceless
+                && (self.loop_ || (up && self.active != first) || (!up && self.active != last))
+            {
                 let offset = if up { -1isize } else { 1 };
                 let len = signed(self.items.len());
                 let mut next = signed(self.active);
-                loop {
+                // At most `len` steps (every item looked at once).
+                for _ in 0..self.items.len() {
                     next = (next + offset + len) % len;
                     if self.items.get(unsigned(next)).is_some_and(Item::navigable) {
                         break;
@@ -500,6 +506,40 @@ mod tests {
             select.page(theme(), 80),
             "  7\n  8\n  9\n❯ 10\n  11\n  12\n  1",
             "the pointer stays at the middle of the page and the list wraps"
+        );
+    }
+}
+
+#[cfg(test)]
+mod empty_tests {
+    use super::*;
+    use crate::ui::prompt::View as _;
+
+    /// A select with nothing to choose: it draws its question and no key moves it.
+    #[test]
+    fn an_empty_select_draws_nothing_instead_of_panicking() {
+        let mut s = Select::new("m", vec![]);
+        s.start();
+        let frame = s.frame(&mut Line::default(), &Theme::plain(), 80);
+        assert!(frame.content.contains('m'), "the question is still asked");
+    }
+
+    #[test]
+    fn a_select_with_nothing_to_choose_does_not_spin_on_down() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut s = Select::new("m", vec![Item::Separator]);
+            s.start();
+            s.key(
+                &crate::ui::keys::named(Name::Down),
+                &mut Line::default(),
+                Instant::now(),
+            );
+            let _ = tx.send(());
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_secs(2)).is_ok(),
+            "key() never returned"
         );
     }
 }

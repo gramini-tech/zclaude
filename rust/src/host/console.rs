@@ -6,23 +6,15 @@
 use anyhow::{Result, bail};
 use serde_json::Value;
 
+use crate::model::api::Client;
 use crate::model::cli;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::router_state::{RouterState, pid_alive};
 
 /// `zclaude open [--print] [--lan]`.
 pub fn open_app(print_only: bool, lan: bool) -> Result<()> {
-    let env = Env::process();
-    let home = Home::from_env(&env)?;
-    let Some(state) = RouterState::read(&home).filter(|s| pid_alive(s.pid)) else {
-        bail!(
-            "the zclaude daemon is not running (start it with `zclaude setup services`, or `zclaude router serve` in a terminal)"
-        );
-    };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
+    let client = daemon()?;
+    let runtime = runtime()?;
     if lan {
         // One link per address (each is one use): the daemon names the address it was asked on.
         let addresses = network_addresses();
@@ -30,7 +22,7 @@ pub fn open_app(print_only: bool, lan: bool) -> Result<()> {
             bail!("this machine has no LAN or VPN address");
         }
         for ip in addresses {
-            match runtime.block_on(mint(&format!("{ip}:{}", state.port), &state.token)) {
+            match runtime.block_on(mint(&format!("{ip}:{}", client.port()), client.token())) {
                 Ok(url) => cli::out(&url),
                 Err(error) => cli::out(&format!("{ip}: {error:#}")),
             }
@@ -40,7 +32,7 @@ pub fn open_app(print_only: bool, lan: bool) -> Result<()> {
         );
         return Ok(());
     }
-    let url = runtime.block_on(mint(&format!("127.0.0.1:{}", state.port), &state.token))?;
+    let url = link(&runtime, &client)?;
     cli::out(&url);
     cli::out("(one use, valid for 60 seconds)");
     if !print_only {
@@ -51,17 +43,30 @@ pub fn open_app(print_only: bool, lan: bool) -> Result<()> {
 
 /// Open the console and print nothing: the host's menu does this over a child's screen.
 pub fn open_quietly() -> Result<()> {
-    let env = Env::process();
-    let home = Home::from_env(&env)?;
-    let Some(state) = RouterState::read(&home).filter(|s| pid_alive(s.pid)) else {
-        bail!("the zclaude daemon is not running");
-    };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let url = runtime.block_on(mint(&format!("127.0.0.1:{}", state.port), &state.token))?;
+    let client = daemon()?;
+    let url = link(&runtime()?, &client)?;
     open_browser(&url);
     Ok(())
+}
+
+/// The running daemon of this home, by the one way every client finds it (`Client::connect`).
+fn daemon() -> Result<Client> {
+    let home = Home::from_env(&Env::process())?;
+    Client::connect(&home).map_err(|error| anyhow::anyhow!("{}", error.message))
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?)
+}
+
+/// A one-time link on this machine's loopback.
+fn link(runtime: &tokio::runtime::Runtime, client: &Client) -> Result<String> {
+    runtime.block_on(mint(
+        &format!("127.0.0.1:{}", client.port()),
+        client.token(),
+    ))
 }
 
 /// A one-time console link from the daemon at `host`, proving the command line with the router token.
@@ -88,7 +93,10 @@ pub async fn mint(host: &str, token: &str) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("the daemon's reply had no link"))
 }
 
-/// The default browser, with nothing said when there is none.
+/// The default browser, with nothing said when there is none and nothing shared with this
+/// terminal: no stdin, stdout or stderr (a failing opener must not print into the screen of
+/// the program under the host, and a text browser must not take the keyboard), and no wait
+/// for the opener to finish.
 fn open_browser(url: &str) {
     let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
         ("open", &[])
@@ -100,7 +108,10 @@ fn open_browser(url: &str) {
     let _ = std::process::Command::new(program)
         .args(args)
         .arg(url)
-        .status();
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
 
 /// This machine's IPv4 addresses other than loopback (LAN, VPN), for `open --lan`.

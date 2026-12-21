@@ -39,23 +39,13 @@ pub struct Theme {
 
 impl Theme {
     /// Whether `styleText` colours its text for a stdout that is (or is not) a
-    /// terminal: `FORCE_COLOR` decides when set (0 and false turn colour off, any
-    /// other value on), else a terminal does unless `NO_COLOR`,
-    /// `NODE_DISABLE_COLORS` or `TERM=dumb` say no.
+    /// terminal: the one colour decision of the command line (`NO_COLOR` first,
+    /// then `FORCE_COLOR`, then the terminal and `TERM=dumb`), as the banner and the
+    /// log take it.
     #[must_use]
     pub fn detect(env: &crate::model::env::Env, stdout_is_terminal: bool) -> Self {
-        if let Some(forced) = env.get("FORCE_COLOR") {
-            return Self {
-                colour: !matches!(forced, "0" | "false"),
-            };
-        }
-        let said_no = env
-            .get("NODE_DISABLE_COLORS")
-            .is_some_and(|v| !v.is_empty())
-            || env.get("NO_COLOR").is_some_and(|v| !v.is_empty())
-            || env.get("TERM") == Some("dumb");
         Self {
-            colour: stdout_is_terminal && !said_no,
+            colour: super::terminal::Colour::for_terminal(env, stdout_is_terminal).on(),
         }
     }
 
@@ -187,19 +177,23 @@ mod tests {
     }
 
     #[test]
-    fn colour_follows_force_color_then_the_terminal() {
-        assert!(Theme::detect(&Env::from_pairs([("FORCE_COLOR", "1")]), false).colour);
+    fn colour_is_the_one_decision_every_word_takes() {
         assert!(!Theme::detect(&Env::from_pairs([("FORCE_COLOR", "0")]), true).colour);
         assert!(Theme::detect(&Env::default(), true).colour);
         assert!(!Theme::detect(&Env::default(), false).colour);
         assert!(!Theme::detect(&Env::from_pairs([("NO_COLOR", "1")]), true).colour);
         assert!(!Theme::detect(&Env::from_pairs([("TERM", "dumb")]), true).colour);
         assert!(
-            Theme::detect(
+            !Theme::detect(
                 &Env::from_pairs([("FORCE_COLOR", "1"), ("NO_COLOR", "1")]),
-                false
+                true
             )
-            .colour
+            .colour,
+            "NO_COLOR wins over FORCE_COLOR, as for the banner and the log"
+        );
+        assert!(
+            Theme::detect(&Env::from_pairs([("FORCE_COLOR", "false")]), true).colour,
+            "only 0 turns colour off"
         );
     }
 }

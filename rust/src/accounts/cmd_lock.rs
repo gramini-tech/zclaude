@@ -4,7 +4,7 @@
 
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::accounts::client;
 
@@ -38,10 +38,9 @@ pub fn parse_span(text: &str) -> Result<u64, CliError> {
 pub fn lock(parsed: &Parsed, env: &Env) -> Outcome {
     let name = parsed.arg(1).unwrap_or_default();
     let for_ms = parsed.value("for").map(parse_span).transpose()?;
-    let body = json!({ "forMs": for_ms, "why": parsed.value("why") });
     let client = client::connect(env)?;
     client::profile(&client, name, None)?;
-    let done = client.post(&format!("profiles/{name}/lock"), &body)?;
+    let done = client.lock(name, for_ms, parsed.value("why"))?;
     if parsed.flag("json") {
         cli::print_json(&done);
         return Ok(exit::OK);
@@ -94,6 +93,7 @@ pub fn unlock(parsed: &Parsed, env: &Env) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn argv(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()

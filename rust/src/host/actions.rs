@@ -4,20 +4,7 @@
 
 use std::time::Duration;
 
-use serde_json::{Value, json};
-
-use crate::model::api::{Client, Reply};
-
-/// The daemon's API as the actions reach it (the blocking client in the host, a stand-in server in tests).
-pub trait Api {
-    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Reply;
-}
-
-impl Api for Client {
-    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Reply {
-        Client::call(self, method, path, body)
-    }
-}
+use crate::model::api::Client;
 
 /// One line of the menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,48 +29,38 @@ pub enum Action {
 
 impl Action {
     /// Do it, and say how it came out; `Err` is the daemon's message, for the bar.
-    pub fn run(&self, api: &dyn Api) -> Result<String, String> {
-        let yes = |balanced: bool| Some(json!({ "balanced": balanced, "yes": true }));
-        match self {
-            Self::RoutingOn { balanced } => said(
-                api.call("POST", "router/on", yes(*balanced).as_ref()),
+    pub fn run(&self, client: &Client) -> Result<String, String> {
+        let (done, said) = match self {
+            Self::RoutingOn { balanced } => (
+                client.routing_on(*balanced),
                 if *balanced {
-                    "routing on, balanced".into()
+                    "routing on, balanced".to_owned()
                 } else {
-                    "routing on, sticky".into()
+                    "routing on, sticky".to_owned()
                 },
             ),
-            Self::RoutingOff => said(api.call("POST", "router/off", None), "routing off".into()),
-            Self::Off => said(api.call("POST", "off", None), "zclaude is off".into()),
-            Self::On => said(api.call("POST", "on", None), "zclaude is on".into()),
-            Self::Use { name } => said(
-                api.call("POST", "use", Some(&json!({ "name": name }))),
+            Self::RoutingOff => (client.routing_off(), "routing off".to_owned()),
+            Self::Off => (client.kill_switch_off(), "zclaude is off".to_owned()),
+            Self::On => (client.kill_switch_on(), "zclaude is on".to_owned()),
+            Self::Use { name } => (
+                client.use_account(name),
                 format!("new sessions start on {name}"),
             ),
-            Self::Lock { name, for_ms } => said(
-                api.call(
-                    "POST",
-                    &format!("profiles/{name}/lock"),
-                    Some(&match for_ms {
-                        Some(for_ms) => {
-                            json!({ "forMs": for_ms, "why": "locked from the zclaude bar" })
-                        }
-                        None => json!({ "why": "locked from the zclaude bar" }),
-                    }),
-                ),
+            Self::Lock { name, for_ms } => (
+                client.lock(name, *for_ms, Some(LOCK_WHY)),
                 match for_ms {
                     Some(_) => format!("{name} locked for a while"),
                     None => format!("{name} locked until unlocked"),
                 },
             ),
-            Self::Unlock { name } => said(
-                api.call("DELETE", &format!("profiles/{name}/lock"), None),
-                format!("{name} unlocked"),
-            ),
-            Self::Console => super::console::open_quietly()
-                .map(|()| "console opened".to_owned())
-                .map_err(|e| format!("{e:#}")),
-        }
+            Self::Unlock { name } => (client.unlock(name), format!("{name} unlocked")),
+            Self::Console => {
+                return super::console::open_quietly()
+                    .map(|()| "console opened".to_owned())
+                    .map_err(|e| format!("{e:#}"));
+            }
+        };
+        done.map(|_| said).map_err(|e| e.message)
     }
 
     /// The action on a thread of its own, so the child's output flows while the daemon
@@ -110,10 +87,8 @@ impl Action {
     }
 }
 
-/// One call's result as the bar says it.
-fn said(done: Reply, text: String) -> Result<String, String> {
-    done.map(|_| text).map_err(|e| e.message)
-}
+/// What a lock from the bar says for itself.
+const LOCK_WHY: &str = "locked from the zclaude bar";
 
 /// How long an action waits for the daemon.
 const CALL: Duration = Duration::from_secs(10);
@@ -122,6 +97,7 @@ const CALL: Duration = Duration::from_secs(10);
 mod tests {
     use super::*;
     use crate::model::testkit::{Answer, Requests, http_server};
+    use serde_json::{Value, json};
 
     /// A stand-in daemon: answers 200 `{ok:true}` and records each call as (method, path, body).
     fn fake() -> (Client, Requests) {
@@ -148,7 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn routing_on_posts_the_mode_with_the_consent_flag() {
+    fn routing_on_posts_the_mode_and_no_consent_flag() {
         let (client, seen) = fake();
         assert_eq!(
             Action::RoutingOn { balanced: true }.run(&client).unwrap(),
@@ -164,12 +140,12 @@ mod tests {
                 (
                     "POST".to_owned(),
                     "/__zclaude/api/router/on".to_owned(),
-                    json!({"balanced": true, "yes": true})
+                    json!({"balanced": true})
                 ),
                 (
                     "POST".to_owned(),
                     "/__zclaude/api/router/on".to_owned(),
-                    json!({"balanced": false, "yes": true})
+                    json!({"balanced": false})
                 ),
             ]
         );
@@ -261,7 +237,7 @@ mod tests {
                 (
                     "POST".to_owned(),
                     "/__zclaude/api/profiles/side/lock".to_owned(),
-                    json!({ "why": "locked from the zclaude bar" })
+                    json!({ "forMs": null, "why": "locked from the zclaude bar" })
                 ),
             ]
         );
@@ -281,6 +257,37 @@ mod tests {
         .run(&client)
         .unwrap_err();
         assert_eq!(said, "no such endpoint");
+    }
+
+    /// The consent to route is the menu's question, never a field on the wire: the daemon's
+    /// `router/on` reads only `balanced`, so a flag there would be a consent nobody checks.
+    #[test]
+    fn no_call_carries_a_field_the_daemon_does_not_read() {
+        let (client, seen) = fake();
+        for action in [
+            Action::RoutingOn { balanced: true },
+            Action::RoutingOff,
+            Action::Off,
+            Action::On,
+            Action::Use {
+                name: "work".into(),
+            },
+            Action::Lock {
+                name: "work".into(),
+                for_ms: None,
+            },
+            Action::Unlock {
+                name: "work".into(),
+            },
+        ] {
+            let _ = action.run(&client);
+        }
+        for (_, _, body) in calls(&seen) {
+            assert!(
+                body.get("yes").is_none(),
+                "a consent flag on the wire: {body}"
+            );
+        }
     }
 
     #[test]

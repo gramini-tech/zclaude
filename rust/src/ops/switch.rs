@@ -101,11 +101,8 @@ pub(crate) fn on(ctx: &Ctx<'_>) -> Reply {
         .map_err(|e| io_error("could not drop the launch table", &e))?;
     if let Some(r) = record.as_ref().filter(|r| r.routing) {
         let balanced = r.anthropic == "balanced";
-        let turn_on = Call::new(
-            "POST",
-            "router/on",
-            json!({ "balanced": balanced, "yes": true }),
-        );
+        // The record of an `off` is the consent: routing was on before the switch.
+        let turn_on = Call::new("POST", "router/on", json!({ "balanced": balanced }));
         if let Some(Err(error)) = crate::service::api(ctx, &turn_on) {
             return Err(error);
         }

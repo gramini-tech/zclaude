@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::model::paths::Home;
-use crate::model::router_state::{RouterState, pid_alive};
+use crate::model::router_state::RouterState;
 
 /// One call, after the control plane admitted it.
 #[derive(Debug, Clone)]
@@ -289,9 +289,7 @@ pub struct Client {
 impl Client {
     /// The daemon this home's `router.json` names, if its process is alive.
     pub fn connect(home: &Home) -> Result<Self, ApiError> {
-        let state = RouterState::read(home)
-            .filter(|s| pid_alive(s.pid))
-            .ok_or_else(|| {
+        let state = RouterState::read(home).ok_or_else(|| {
                 ApiError::new(ErrorKind::Upstream, "the zclaude daemon is not running")
                     .with_hint("Start it with `zclaude setup services`, or run `zclaude router serve` in a terminal.")
             })?;
@@ -310,6 +308,59 @@ impl Client {
             token: token.to_owned(),
             timeout: Duration::from_secs(30),
         }
+    }
+
+    /// The daemon's port (for a console link minted from it).
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.address.port()
+    }
+
+    /// The router token that proves this is the command line (a console link is minted with it).
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// `POST use {name}`: the account new sessions start on.
+    pub fn use_account(&self, name: &str) -> Reply {
+        self.post("use", &serde_json::json!({ "name": name }))
+    }
+
+    /// `POST router/on {balanced}`: routing on, in a mode. The consent to the risk is the
+    /// caller's (the command line asks before it calls this); the daemon takes the write
+    /// and reads only `balanced`, so no consent flag is sent.
+    pub fn routing_on(&self, balanced: bool) -> Reply {
+        self.post("router/on", &serde_json::json!({ "balanced": balanced }))
+    }
+
+    /// `POST router/off`: new sessions start unrouted; the daemon keeps running.
+    pub fn routing_off(&self) -> Reply {
+        self.post("router/off", &Value::Null)
+    }
+
+    /// `POST off`: the kill switch (every claude on the default login).
+    pub fn kill_switch_off(&self) -> Reply {
+        self.post("off", &Value::Null)
+    }
+
+    /// `POST on`: the kill switch back on, restoring what `off` recorded.
+    pub fn kill_switch_on(&self) -> Reply {
+        self.post("on", &Value::Null)
+    }
+
+    /// `POST profiles/{name}/lock {forMs?, why?}`: an account out of contention until
+    /// unlocked (`for_ms` none) or for a while.
+    pub fn lock(&self, name: &str, for_ms: Option<u64>, why: Option<&str>) -> Reply {
+        self.post(
+            &format!("profiles/{name}/lock"),
+            &serde_json::json!({ "forMs": for_ms, "why": why }),
+        )
+    }
+
+    /// `DELETE profiles/{name}/lock`.
+    pub fn unlock(&self, name: &str) -> Reply {
+        self.delete(&format!("profiles/{name}/lock"))
     }
 
     /// The same client with a longer or shorter wait for the reply.
@@ -491,6 +542,58 @@ mod tests {
             stream.write_all(reply.as_bytes()).unwrap();
         });
         address
+    }
+
+    /// The typed calls, as the daemon reads them: no consent flag on `router/on` (the daemon
+    /// takes the write; the caller asked), `{name}` on `use`, and the lock's two fields.
+    #[test]
+    fn the_typed_calls_carry_the_bodies_the_daemon_reads() {
+        use crate::model::testkit::{Answer, http_server};
+        let (url, seen) = http_server(|_| Answer::ok(&serde_json::json!({})));
+        let address: SocketAddr = url.trim_start_matches("http://").parse().unwrap();
+        let client = Client::at(address, "t");
+        client.routing_on(true).unwrap();
+        client.routing_off().unwrap();
+        client.kill_switch_off().unwrap();
+        client.kill_switch_on().unwrap();
+        client.use_account("work").unwrap();
+        client.lock("side", Some(3_600_000), Some("busy")).unwrap();
+        client.lock("side", None, None).unwrap();
+        client.unlock("side").unwrap();
+        let seen = seen.lock().unwrap();
+        let call = |n: usize| {
+            let request = &seen[n];
+            (
+                format!("{} {}", request.method, request.path()),
+                request.body.clone(),
+            )
+        };
+        assert_eq!(
+            call(0),
+            (
+                "POST /__zclaude/api/router/on".into(),
+                r#"{"balanced":true}"#.into()
+            )
+        );
+        assert_eq!(call(1).0, "POST /__zclaude/api/router/off");
+        assert_eq!(call(2).0, "POST /__zclaude/api/off");
+        assert_eq!(call(3).0, "POST /__zclaude/api/on");
+        assert_eq!(
+            call(4),
+            (
+                "POST /__zclaude/api/use".into(),
+                r#"{"name":"work"}"#.into()
+            )
+        );
+        assert_eq!(
+            call(5),
+            (
+                "POST /__zclaude/api/profiles/side/lock".into(),
+                r#"{"forMs":3600000,"why":"busy"}"#.into()
+            )
+        );
+        assert_eq!(call(6).1, r#"{"forMs":null,"why":null}"#);
+        assert_eq!(call(7).0, "DELETE /__zclaude/api/profiles/side/lock");
     }
 
     #[test]

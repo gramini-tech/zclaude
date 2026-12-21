@@ -35,6 +35,7 @@ mod table_build;
 mod test_support;
 
 pub use envs::{Vars, build_plain_env, build_profile_env, env_of, process_vars};
+pub use run::exit_code;
 
 /// The environment a profile's Claude Code runs with: `base` plus the profile's
 /// `extra` lines, the config directory last. The one home of that environment;

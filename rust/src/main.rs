@@ -149,6 +149,14 @@ impl zclaude::router::control::App for Daemon {
     }
 }
 
+/// One typed call of the daemon's API, its reply printed as JSON.
+fn typed(env: &Env, call: impl FnOnce(&Client) -> zclaude::model::api::Reply) -> Outcome {
+    let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
+    let value = call(&Client::connect(&home)?)?;
+    cli::print_json(&value);
+    Ok(cli::exit::OK)
+}
+
 /// `zclaude api <verb>`: the verbs the editor extension spoke to Node, each now
 /// one call of the daemon's API, printed as JSON. Kept until the extension
 /// calls the API itself (sync's editor channel stays a local command).
@@ -166,7 +174,7 @@ fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
         "sessions" => ("GET", "sessions".into(), None),
         "state" => ("GET", "use".into(), None),
         "router" => ("GET", "router".into(), None),
-        "use" => ("POST", "use".into(), Some(named)),
+        "use" => return typed(env, |client| client.use_account(name)),
         // A pin is for a folder: the caller's, never the daemon's working directory.
         "pin" => (
             "POST",
@@ -175,12 +183,8 @@ fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
         ),
         "unpin" => ("DELETE", format!("pin?dir={}", query_value(&here)), None),
         "shims" => ("POST", "setup/shims".into(), None),
-        "router-on" => (
-            "POST",
-            "router/on".into(),
-            Some(json!({ "balanced": parsed.flag("balanced") })),
-        ),
-        "router-off" => ("POST", "router/off".into(), None),
+        "router-on" => return typed(env, |client| client.routing_on(parsed.flag("balanced"))),
+        "router-off" => return typed(env, Client::routing_off),
         "sync" => ("GET", "sync".into(), None),
         "sync-now" => ("POST", "sync/now".into(), None),
         "sync-off" => ("POST", "sync/off".into(), None),
@@ -188,8 +192,8 @@ fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
         "sync-deny" => ("POST", "sync/deny".into(), Some(named)),
         "sync-on" | "sync-login" => return zclaude::sync::command(parsed, env),
         "remove" => ("DELETE", format!("profiles/{name}"), None),
-        "off" => ("POST", "off".into(), None),
-        "on" => ("POST", "on".into(), None),
+        "off" => return typed(env, Client::kill_switch_off),
+        "on" => return typed(env, Client::kill_switch_on),
         "mode" => ("GET", "mode".into(), None),
         "mode-set" => (
             "PUT",
