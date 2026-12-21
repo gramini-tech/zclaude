@@ -4,7 +4,7 @@
 //! router/catalogue.js for Z.ai). Refreshed every 30 s by the router; a
 //! request reads only what the last refresh found.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -12,6 +12,7 @@ use std::time::Duration;
 use crate::model::credentials::{self, Login, SystemSecurity};
 use crate::model::env::Env;
 use crate::model::keychain::SystemKeychain;
+use crate::model::lock;
 use crate::model::paths::Home;
 use crate::model::registry::{Kind, Profile, Provider, Registry};
 use crate::model::usage::UsageCache;
@@ -352,6 +353,8 @@ pub struct Machine {
     /// every `accounts()` pass (the 30 s snapshot), so a routed turn reads
     /// memory instead of the registry file and a `security` subprocess.
     tokens: Mutex<HashMap<String, (String, Option<f64>)>>,
+    /// Tokens Anthropic refused: whatever a pass put in `tokens`, these are read afresh.
+    refused: Mutex<HashSet<String>>,
     /// Each account's learned five-hour windows per week (`router/pace.json`).
     pace: Mutex<crate::router::pace::Pace>,
 }
@@ -384,6 +387,7 @@ impl Machine {
             zai_models: Mutex::new(Vec::new()),
             observed: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
+            refused: Mutex::new(HashSet::new()),
             pace: Mutex::new(crate::router::pace::Pace::load(&crate::router::pace::file(
                 &home,
             ))),
@@ -743,7 +747,14 @@ impl Logins for Machine {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(profile)
             .filter(|(_, expires)| expires.is_none_or(|at| at - TOKEN_MARGIN_MS > now))
-            .map(|(token, _)| token.clone());
+            .map(|(token, _)| token.clone())
+            .filter(|token| {
+                !self
+                    .refused
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(token)
+            });
         if let Some(token) = cached {
             return Ok(token);
         }
@@ -760,11 +771,15 @@ impl Logins for Machine {
         Ok(token)
     }
 
-    fn forget(&self, profile: &str) {
-        self.tokens
+    fn refuse(&self, token: &str) {
+        self.refused
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(profile);
+            .insert(token.to_owned());
+    }
+
+    fn renewing(&self) -> bool {
+        lock::held(&self.home.credentials_lock(), lock::Policy::CREDENTIALS)
     }
 
     /// Node's `loadCredential` for Z.ai: the secure store's `zclaude` item for the profile's
@@ -887,6 +902,34 @@ mod tests {
         );
         machine.observe(Some("work"), &headers("0.42"));
         assert_eq!(pct(), Some(42.0), "a point or more: written");
+    }
+
+    #[test]
+    fn a_refused_token_is_never_answered_from_memory_and_a_renewal_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let config = dir.path().join("profiles/work/home");
+        std::fs::create_dir_all(&config).unwrap();
+        let store = |token: &str| {
+            let login = serde_json::json!({ "claudeAiOauth": { "accessToken": token, "refreshToken": "r" } });
+            std::fs::write(config.join(".credentials.json"), login.to_string()).unwrap();
+        };
+        let registry = serde_json::json!({ "version": 1, "profiles": {
+            "work": { "provider": "anthropic", "dir": config.to_str() } } });
+        std::fs::write(home.registry(), registry.to_string()).unwrap();
+        let env = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let machine = Machine::new(home.clone(), env, PathBuf::from("/"));
+        store("one");
+        assert_eq!(machine.accounts().len(), 1);
+        store("two");
+        assert_eq!(machine.token("work").unwrap(), "one", "from memory");
+        machine.refuse("one");
+        assert_eq!(machine.token("work").unwrap(), "two", "read afresh");
+        assert!(!machine.renewing());
+        let held = lock::Lock::acquire(&home.credentials_lock(), lock::Policy::CREDENTIALS);
+        assert!(machine.renewing());
+        drop(held);
+        assert!(!machine.renewing());
     }
 
     #[test]

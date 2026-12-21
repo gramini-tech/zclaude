@@ -178,7 +178,7 @@ struct Penalty {
 }
 
 /// Targets sitting out: account-wide (by name) or for one class (name + class).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Penalties {
     held: HashMap<String, Penalty>,
 }

@@ -10,6 +10,7 @@ use http::{HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc};
 
+use crate::router::attempt::{self, Logins};
 use crate::router::safeguard::{self, StreamCalls, ToolCall, Unavailable};
 
 /// The classes tried for the check, cheapest first.
@@ -23,6 +24,35 @@ struct Failed {
     detail: String,
     /// The login was refused or rate-limited: another account's login may get an answer.
     elsewhere: bool,
+    /// The token was refused (a 401): the account may have a newer one.
+    refused: bool,
+}
+
+/// The logins a check may go with, in order: each account's name, when it is one, and the
+/// headers it is sent with.
+pub struct CheckLogins {
+    pub source: std::sync::Arc<dyn Logins>,
+    pub each: Vec<(Option<String>, HeaderMap)>,
+}
+
+/// `login` on the token that replaced its refused one, if there is one.
+async fn renewed(
+    source: &dyn Logins,
+    profile: Option<&str>,
+    login: &HeaderMap,
+) -> Option<HeaderMap> {
+    let sent = login
+        .get(http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")?;
+    let token = attempt::renewed(source, profile?, sent).await?;
+    let mut next = login.clone();
+    next.insert(
+        http::header::AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {token}")).ok()?,
+    );
+    Some(next)
 }
 
 impl Failed {
@@ -31,6 +61,7 @@ impl Failed {
             kind,
             detail,
             elsewhere: false,
+            refused: false,
         }
     }
 
@@ -44,6 +75,7 @@ impl Failed {
             kind,
             detail: format!("{what}{}", answered(status, body)),
             elsewhere: matches!(status, 401 | 403 | 429 | 529),
+            refused: status == 401,
         }
     }
 }
@@ -179,7 +211,7 @@ impl Checker {
     }
 
     /// Judge a reply's tool calls; the `safeguard_results` to give back.
-    pub async fn check(&self, logins: &[HeaderMap], calls: &[ToolCall], request: &Value) -> Value {
+    pub async fn check(&self, logins: &CheckLogins, calls: &[ToolCall], request: &Value) -> Value {
         // No calls: an empty verdict set, which still counts as server review.
         if calls.iter().all(|c| c.truncated) {
             return safeguard::results(calls, Ok(&std::collections::BTreeMap::new()));
@@ -187,10 +219,17 @@ impl Checker {
         // A login refused or rate-limited hands the check to the next one (a burst of helper
         // replies can outrun one account's request rate).
         let mut outcome = Err(Failed::error("no login to check with".to_owned()));
-        for (tried, login) in logins.iter().enumerate() {
+        for (tried, (profile, login)) in logins.each.iter().enumerate() {
             outcome = self.judge(login, calls, request).await;
+            // The reply streamed for a while before its check: the login may have been renewed since.
+            if matches!(&outcome, Err(failed) if failed.refused)
+                && let Some(login) =
+                    renewed(logins.source.as_ref(), profile.as_deref(), login).await
+            {
+                outcome = self.judge(&login, calls, request).await;
+            }
             match &outcome {
-                Err(failed) if failed.elsewhere && tried + 1 < logins.len() => {
+                Err(failed) if failed.elsewhere && tried + 1 < logins.each.len() => {
                     tracing::debug!(detail = %failed.detail, "the command check moves to the next login");
                 }
                 _ => break,
@@ -200,7 +239,7 @@ impl Checker {
             tracing::warn!(
                 why = failed.kind.reason(),
                 detail = %failed.detail,
-                logins = logins.len(),
+                logins = logins.each.len(),
                 calls = calls.len(),
                 "the command check could not judge a helper's tool calls"
             );
@@ -296,7 +335,7 @@ fn data_of(event: &[u8]) -> Option<Value> {
 pub fn checked_stream<S, E>(
     upstream: S,
     checker: std::sync::Arc<Checker>,
-    logins: Vec<HeaderMap>,
+    logins: CheckLogins,
     request: Value,
 ) -> impl Stream<Item = std::io::Result<Bytes>>
 where
@@ -370,7 +409,7 @@ where
 pub async fn checked_whole(
     reply: &[u8],
     checker: &Checker,
-    logins: &[HeaderMap],
+    logins: &CheckLogins,
     request: &Value,
 ) -> Option<Vec<u8>> {
     let mut message: Value = serde_json::from_slice(reply).ok()?;

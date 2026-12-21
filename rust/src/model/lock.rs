@@ -107,6 +107,12 @@ impl Lock {
     }
 }
 
+/// Whether someone holds the lock at `dir` now (one gone stale is nobody's).
+#[must_use]
+pub fn held(dir: &Path, policy: Policy) -> bool {
+    age(dir).is_some_and(|age| age <= policy.stale)
+}
+
 impl Drop for Lock {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);

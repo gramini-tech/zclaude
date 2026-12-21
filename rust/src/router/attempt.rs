@@ -5,7 +5,7 @@
 //! most four distinct targets; nothing is committed to the client until the
 //! loop has an answer to give.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderMap, Method};
@@ -46,13 +46,51 @@ pub trait Logins: Send + Sync {
         "https://api.z.ai/api/anthropic".into()
     }
 
-    /// The login a profile's token came from was refused (a 401): read it
-    /// afresh next time rather than from what was cached.
-    fn forget(&self, _profile: &str) {}
+    /// Anthropic refused this token (a 401): it is never answered from memory again, so
+    /// `token` reads the profile's login afresh until a newer one is there. No default: an
+    /// implementation that dropped this resent the dead token (21 Dec 2026).
+    fn refuse(&self, token: &str);
+
+    /// Whether a login is being renewed right now: the server retires the old token before the
+    /// new one is stored, and the credentials lock is held across both.
+    fn renewing(&self) -> bool;
 
     /// File the quota a reply reported under the account that answered (a
     /// profile, or `None` for the default login). Never blocks the request.
     fn observe(&self, _owner: Option<&str>, _headers: &HeaderMap) {}
+}
+
+/// How long a renewal under way is waited for: its request's own timeout, and the store's write.
+const RENEWAL_WAIT: Duration = Duration::from_secs(15);
+/// How long a new token is waited for when nothing of zclaude's is renewing: Claude Code
+/// refreshes a profile it runs on itself, and stores the token a moment after the server's answer.
+const STORE_WAIT: Duration = Duration::from_secs(1);
+const LOGIN_POLL: Duration = Duration::from_millis(250);
+/// Newer tokens one request tries on one account.
+const MAX_RENEWED: u64 = 3;
+/// How long an account whose login was refused sits out. Only a newer token brings it back, and
+/// looking for one costs a local read and at most one refused request, so it is looked for often.
+const REFUSED_LOGIN_MS: u64 = 30_000;
+
+/// The token that replaced a refused one, once it is stored; `None` when there is no newer one.
+pub async fn renewed(logins: &dyn Logins, profile: &str, refused: &str) -> Option<String> {
+    logins.refuse(refused);
+    let started = Instant::now();
+    loop {
+        // Asked before the read: a renewal that had ended by then has stored its token.
+        let renewing = logins.renewing();
+        if let Ok(token) = logins.token(profile)
+            && token != refused
+        {
+            tracing::info!(profile, "a refused token had been renewed");
+            return Some(token);
+        }
+        let limit = if renewing { RENEWAL_WAIT } else { STORE_WAIT };
+        if started.elapsed() >= limit {
+            return None;
+        }
+        tokio::time::sleep(LOGIN_POLL).await;
+    }
 }
 
 /// The body a target is sent (Node's `rewriteBody` for session and account
@@ -231,7 +269,7 @@ impl Attempts<'_> {
         target: &Resolved,
         same_target_attempts: u64,
     ) -> (Option<Upstream>, Decision) {
-        let credential_token;
+        let mut credential_token = String::new();
         let credential = match target {
             Resolved::Session { .. } => Credential::Session,
             Resolved::Anthropic { profile, .. } => match self.logins.token(profile) {
@@ -301,10 +339,16 @@ impl Attempts<'_> {
         };
         self.logins.observe(owner, upstream.headers());
         let status = upstream.status();
+        // A 401 is about the token, not the account: go again on the token that replaced it, and
+        // sit the account out only when there is none.
         if status == http::StatusCode::UNAUTHORIZED
             && let Resolved::Anthropic { profile, .. } = target
         {
-            self.logins.forget(profile);
+            let replaced = same_target_attempts < MAX_RENEWED
+                && renewed(self.logins, profile, &credential_token)
+                    .await
+                    .is_some();
+            return (None, refused_login(replaced));
         }
         let upstream = read_if_json(upstream).await;
         let text = match &upstream {
@@ -458,6 +502,29 @@ fn decision_subject(target: &Resolved, decision: &Decision, ask: &Ask<'_>) -> St
             own.to_owned()
         }
         _ => target.key().to_owned(),
+    }
+}
+
+/// What a 401 on an account's login comes to.
+fn refused_login(replaced: bool) -> Decision {
+    if replaced {
+        Decision {
+            action: Action::RetrySame,
+            wait_ms: 0,
+            penalise: false,
+            penalty_ms: None,
+            scope: None,
+            why: "its login had just been renewed".into(),
+        }
+    } else {
+        Decision {
+            action: Action::NextTarget,
+            wait_ms: 0,
+            penalise: true,
+            penalty_ms: Some(REFUSED_LOGIN_MS),
+            scope: Some(Scope::Account),
+            why: "its login was refused and there is no newer one".into(),
+        }
     }
 }
 

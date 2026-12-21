@@ -50,7 +50,7 @@ pub struct Router {
     /// The route table, what the selector knows of the machine, and who sits out.
     pub routing: std::sync::Mutex<Routing>,
     /// The logins account targets are sent with (read only).
-    pub logins: Box<dyn Logins>,
+    pub logins: Arc<dyn Logins>,
     /// The control plane: tickets, page sessions, the ring of recent rows.
     pub control: Arc<crate::router::control::Control>,
     /// Auto mode's command check for helper replies, run on Claude.
@@ -83,7 +83,7 @@ impl Router {
             upstream_timeout: Duration::from_secs(600),
             home: None,
             routing: std::sync::Mutex::new(Routing::default()),
-            logins: Box::new(NoLogins),
+            logins: Arc::new(NoLogins),
             control: Arc::new(crate::router::control::Control::default()),
             checker: Arc::new(crate::router::check::Checker::new(
                 client.clone(),
@@ -469,6 +469,12 @@ impl Logins for NoLogins {
             "{profile}: no logins are configured for this router"
         ))
     }
+
+    fn refuse(&self, _token: &str) {}
+
+    fn renewing(&self) -> bool {
+        false
+    }
 }
 
 /// The selector for one request: the whole table when admitted, the session's
@@ -480,6 +486,41 @@ struct Choosing<'a> {
     /// The conversation, and where its cache was (looked up once, before the first pick, as Node does).
     conversation: String,
     prefer: Option<String>,
+}
+
+impl Choosing<'_> {
+    /// The first moment from now to `until_ms` at which this request may have a target: a sit-out
+    /// ending that gives it one, or the ranking's next event (a window's reset). A sit-out that
+    /// ends without helping this request is no reason to wait.
+    fn back_at(&self, ask: &Ask<'_>, now_ms: u64, until_ms: u64) -> Option<u64> {
+        let routing = self
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut ends: Vec<u64> = routing
+            .penalties
+            .sitting_out(now_ms)
+            .into_iter()
+            .map(|(_, _, until, _)| until)
+            .filter(|at| at + HOLD_PAST_MS <= until_ms)
+            .collect();
+        ends.sort_unstable();
+        let freed = ends.into_iter().find(|at| {
+            let mut penalties = routing.penalties.clone();
+            let mut picker = Picker {
+                table: &routing.table,
+                snapshot: &routing.snapshot,
+                penalties: &mut penalties,
+                now_ms: *at,
+            };
+            !picker.choose(ask, &[], None).is_empty()
+        });
+        let event = routing
+            .snapshot
+            .next_event_ms
+            .filter(|at| *at > now_ms && at + HOLD_PAST_MS <= until_ms);
+        freed.into_iter().chain(event).min()
+    }
 }
 
 impl Selector for Choosing<'_> {
@@ -735,22 +776,23 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
         parsed: parsed.as_ref(),
         request: &request,
     };
-    let (upstream, target, attempt) = match attempts.run(&mut selector, &ask).await {
+    let hold = Hold::of(router, started_at);
+    let answer = loop {
+        let answer = attempts.run(&mut selector, &ask).await;
+        if matches!(answer, Answer::Commit { .. })
+            || !hold.until_a_target(&mut selector, &ask).await
+        {
+            break answer;
+        }
+    };
+    let (upstream, target, attempt) = match answer {
         Answer::Commit {
             upstream,
             target,
             attempt,
         } => (*upstream, target, attempt),
         Answer::Exhausted { refusals } => {
-            let why = if refusals.is_empty() {
-                "no target in this class's chain could be reached".to_owned()
-            } else {
-                refusals.join("; ")
-            };
-            let message = format!(
-                "every target for {} refused this request ({why})",
-                request.klass
-            );
+            let (why, message) = nothing_to_give(router, request.klass, &refusals);
             let row = Row {
                 at: started_at,
                 klass: request.klass.into(),
@@ -779,6 +821,120 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
         },
     )
     .await
+}
+
+/// Waiting for a target instead of failing a request. A client retries an error for a few
+/// minutes and then ends its turn, so a sit-out that ends within the ceiling is waited out here,
+/// to the moment it ends. What will not end in time is said at once: a silent wait that is going
+/// to fail looks like a hung session.
+struct Hold {
+    /// The last moment to wait to (wall-clock ms); the request's arrival when holding is off.
+    until_ms: u64,
+    poll_ms: u64,
+}
+
+/// Past a timed event by this much, so it has happened.
+const HOLD_PAST_MS: u64 = 50;
+/// How long the ranker is given to re-rank after an event, and how often it is looked at then.
+const HOLD_SETTLE_MS: u64 = 3_000;
+const HOLD_SETTLE_POLL_MS: u64 = 250;
+
+impl Hold {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the table's bounds are small and positive
+    fn of(router: &Router, arrived_ms: u64) -> Self {
+        let routing = router
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = &routing.table;
+        let ceiling = if table.hold_enabled {
+            table.hold_ceiling_ms as u64
+        } else {
+            0
+        };
+        Self {
+            until_ms: arrived_ms + ceiling,
+            poll_ms: (table.hold_poll_ms as u64).max(HOLD_SETTLE_POLL_MS),
+        }
+    }
+
+    /// Wait until some target can take the request. `false` at once when one could already (the
+    /// chain was tried and failed, which waiting does not mend) or none will be back in time.
+    async fn until_a_target(&self, selector: &mut Choosing<'_>, ask: &Ask<'_>) -> bool {
+        let clock = || crate::model::time::now_ms().unsigned_abs();
+        if !selector.choose(ask, &[]).is_empty() {
+            return false;
+        }
+        let started = clock();
+        let Some(mut back) = selector.back_at(ask, started, self.until_ms) else {
+            return false;
+        };
+        tracing::info!(
+            klass = ask.klass,
+            back_ms = back - started,
+            "holding a request"
+        );
+        loop {
+            let now = clock();
+            let wait = if now < back {
+                (back - now + HOLD_PAST_MS).min(self.poll_ms)
+            } else {
+                HOLD_SETTLE_POLL_MS
+            };
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let now = clock();
+            // Whatever frees a target ends the wait: the event, a login renewed, a lock lifted.
+            if !selector.choose(ask, &[]).is_empty() {
+                tracing::info!(
+                    klass = ask.klass,
+                    held_ms = now.saturating_sub(started),
+                    "a target is back"
+                );
+                return true;
+            }
+            if now > back + HOLD_SETTLE_MS {
+                match selector.back_at(ask, now, self.until_ms) {
+                    Some(next) => back = next,
+                    None => return false,
+                }
+            }
+        }
+    }
+}
+
+/// Why no target took the request, for the ledger, and as the client is told it: who sits out,
+/// for how long and why.
+fn nothing_to_give(router: &Router, klass: &str, refusals: &[String]) -> (String, String) {
+    if !refusals.is_empty() {
+        let why = refusals.join("; ");
+        let message = format!("every target for {klass} refused this request ({why})");
+        return (why, message);
+    }
+    let now = crate::model::time::now_ms().unsigned_abs();
+    let mut out: Vec<(u64, String)> = router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .penalties
+        .sitting_out(now)
+        .into_iter()
+        .filter(|(_, class, ..)| class.as_deref().is_none_or(|c| c == klass))
+        .map(|(name, _, until, why)| {
+            let minutes = until.saturating_sub(now).div_ceil(60_000);
+            (until, format!("{name} sits out for {minutes} min: {why}"))
+        })
+        .collect();
+    out.sort();
+    let why = if out.is_empty() {
+        "no account has room for it".to_owned()
+    } else {
+        let each: Vec<String> = out.into_iter().map(|(_, text)| text).collect();
+        format!("{}; no other account has room", each.join("; "))
+    };
+    let message = format!(
+        "nothing can take {klass} work now ({why}). `zclaude router status` shows when that changes"
+    );
+    (why, message)
 }
 
 /// The router's burst settings, from the table.
@@ -885,7 +1041,7 @@ fn check_logins(
     router: &Router,
     session_profile: Option<&str>,
     incoming: &http::HeaderMap,
-) -> Vec<http::HeaderMap> {
+) -> crate::router::check::CheckLogins {
     // The session's own login first; then (a session started outside a profile, an editor's,
     // or a login refused or rate-limited) the accounts ranked for haiku-class work, in order.
     // Never the router's own token, which Anthropic refuses: the incoming headers only when
@@ -905,12 +1061,15 @@ fn check_logins(
             names.push(name);
         }
     }
-    let logins: Vec<http::HeaderMap> = names
+    let mut each: Vec<(Option<String>, http::HeaderMap)> = names
         .into_iter()
-        .filter_map(|profile| router.logins.token(profile).ok())
-        .filter_map(|token| http::HeaderValue::from_str(&format!("Bearer {token}")).ok())
+        .filter_map(|profile| Some((profile, router.logins.token(profile).ok()?)))
+        .filter_map(|(profile, token)| {
+            let value = http::HeaderValue::from_str(&format!("Bearer {token}")).ok()?;
+            Some((profile, value))
+        })
         .take(crate::router::check::CHECK_LOGINS)
-        .map(|value| {
+        .map(|(profile, value)| {
             // The session's identity goes with every login (crate::router::check::IDENTITY).
             let mut login = http::HeaderMap::new();
             for name in crate::router::check::IDENTITY {
@@ -919,13 +1078,15 @@ fn check_logins(
                 }
             }
             login.insert(http::header::AUTHORIZATION, value);
-            login
+            (Some(profile.to_owned()), login)
         })
         .collect();
-    if logins.is_empty() {
-        vec![incoming.clone()]
-    } else {
-        logins
+    if each.is_empty() {
+        each.push((None, incoming.clone()));
+    }
+    crate::router::check::CheckLogins {
+        source: Arc::clone(&router.logins),
+        each,
     }
 }
 
@@ -1177,12 +1338,18 @@ mod tests {
                 .then(|| format!("oauth-of-{profile}"))
                 .ok_or_else(|| "no login".to_owned())
         }
+
+        fn refuse(&self, _token: &str) {}
+
+        fn renewing(&self) -> bool {
+            false
+        }
     }
 
     #[test]
     fn the_command_check_goes_with_real_logins_the_sessions_first_never_the_routers_token() {
         let mut router = Router::new("zcr_router".into(), "http://127.0.0.1:9");
-        router.logins = Box::new(OneLogin);
+        router.logins = Arc::new(OneLogin);
         let mut incoming = http::HeaderMap::new();
         incoming.insert(
             http::header::AUTHORIZATION,
@@ -1197,7 +1364,7 @@ mod tests {
             http::HeaderValue::from_static("claude-code-20250219"),
         );
         incoming.insert("x-stainless-os", http::HeaderValue::from_static("MacOS"));
-        let own = &check_logins(&router, Some("work"), &incoming)[0];
+        let own = &check_logins(&router, Some("work"), &incoming).each[0].1;
         assert_eq!(
             own["user-agent"], "claude-cli/2.1 (external, cli)",
             "the session's identity goes along"
@@ -1207,10 +1374,11 @@ mod tests {
             own.get("x-stainless-os").is_none(),
             "nothing else of the session's"
         );
-        let auth = |logins: Vec<http::HeaderMap>| -> Vec<String> {
+        let auth = |logins: crate::router::check::CheckLogins| -> Vec<String> {
             logins
+                .each
                 .iter()
-                .map(|l| l[http::header::AUTHORIZATION].to_str().unwrap().to_owned())
+                .map(|(_, l)| l[http::header::AUTHORIZATION].to_str().unwrap().to_owned())
                 .collect()
         };
         assert_eq!(

@@ -17,30 +17,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 use zclaude::model::paths::Home;
 use zclaude::model::route_table::RouteTable;
 use zclaude::model::router_state::{self, RouterState};
-use zclaude::router::attempt::Logins;
 use zclaude::router::machine::Machine;
 use zclaude::router::server::{self, ANTHROPIC_BASE, Router};
-
-/// The machine's logins shared between the router's requests and its refresher.
-struct Shared(Arc<Machine>);
-
-impl Logins for Shared {
-    fn token(&self, profile: &str) -> Result<String, String> {
-        self.0.token(profile)
-    }
-    fn zai_key(&self, profile: Option<&str>) -> Result<String, String> {
-        self.0.zai_key(profile)
-    }
-    fn zai_model(&self, selector: &str) -> Option<String> {
-        self.0.zai_model(selector)
-    }
-    fn zai_base(&self) -> String {
-        self.0.zai_base()
-    }
-    fn observe(&self, owner: Option<&str>, headers: &reqwest::header::HeaderMap) {
-        self.0.observe(owner, headers);
-    }
-}
 
 fn main() -> std::process::ExitCode {
     // On Windows a `claude.exe` or `claude-vscode-wrapper.exe` in the shim directory is this
@@ -343,7 +321,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         Env::process(),
         std::env::current_dir().unwrap_or_default(),
     ));
-    router.logins = Box::new(Shared(Arc::clone(&machine)));
+    router.logins = Arc::<Machine>::clone(&machine);
     router.control = Arc::new(zclaude::router::control::Control::with_app(Arc::new(
         Daemon {
             machine: Arc::clone(&machine),

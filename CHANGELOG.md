@@ -22,6 +22,10 @@ setting or a login.
 - Locks: `zclaude account lock <name> [--for 2h] [--why ...]` takes an account out of contention while you use it
   elsewhere; the toolbar, the console and the VS Code item lock and unlock too. An account the router cannot use (a
   login that is signed out or expired, a quarantine, a sit-out after errors) shows the same way, with its reason.
+- A login renewed while requests are under way costs a retry, never the account: a refused token is read again (waiting
+  for a renewal that is still storing the new one), and an account sits out only when there is no newer token, for 30
+  seconds at a time. A request with no account to go to waits when one is back within four minutes, and otherwise fails
+  at once with who sits out, for how long and why.
 - The toolbar: `zclaude <profile>` runs Claude Code under a status row with the account, its plan, the five-hour and
   weekly use with their resets, the router's mode and the next account, live from the daemon. Ctrl-] or Alt-Z opens a
   menu (routing, mode, the account new sessions start on, the kill switch, the console, locks). Ctrl-Z suspends the

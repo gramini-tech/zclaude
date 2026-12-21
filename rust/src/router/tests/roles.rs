@@ -120,7 +120,7 @@ async fn a_subagents_requests_go_to_the_profile_holding_its_role() {
     let home = tempfile::tempdir().unwrap();
     let mut router = Router::new(TOKEN.into(), &base);
     router.home = Some(home.path().to_owned());
-    router.logins = Box::new(Fixed);
+    router.logins = Arc::new(Fixed);
     router.routing.lock().unwrap().snapshot = snapshot();
     let listener = server::bind(0, server::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());

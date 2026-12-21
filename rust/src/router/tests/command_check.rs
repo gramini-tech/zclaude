@@ -5,7 +5,7 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
-use crate::router::check::{Checker, checked_stream};
+use crate::router::check::{CheckLogins, Checker, checked_stream};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use http::{HeaderMap, HeaderValue, Request, Response};
@@ -66,7 +66,12 @@ async fn fake_claude() -> (String, Arc<Mutex<Vec<(String, String, Value)>>>) {
                         let identified = parsed["system"][0]["text"]
                             .as_str()
                             .is_some_and(|t| t.starts_with("You are Claude Code"));
-                        let reply = if auth == "Bearer broken" {
+                        let reply = if auth == "Bearer revoked" {
+                            Response::builder()
+                                .status(401)
+                                .body(Full::new(Bytes::from_static(b"{}")))
+                                .unwrap()
+                        } else if auth == "Bearer broken" {
                             Response::builder()
                                 .status(500)
                                 .body(Full::new(Bytes::from_static(b"{}")))
@@ -158,11 +163,39 @@ async fn run_with(checker: Arc<Checker>, tokens: &[&str]) -> String {
     let out = checked_stream(
         futures_util::stream::iter(chunks),
         checker,
-        tokens.iter().map(|t| login(t)).collect(),
+        CheckLogins {
+            source: Arc::new(super::attempts::Fixed),
+            each: tokens.iter().map(|t| (None, login(t))).collect(),
+        },
         request,
     );
     let parts: Vec<Bytes> = out.map(|r| r.unwrap()).collect().await;
     String::from_utf8(parts.concat()).unwrap()
+}
+
+#[tokio::test]
+async fn a_login_renewed_while_the_reply_streamed_checks_on_its_new_token() {
+    let (base, asked) = fake_claude().await;
+    let checker = Arc::new(Checker::new(reqwest::Client::new(), &base));
+    let all = format!("{HELPER}{DELTA}{STOP}");
+    let request =
+        json!({"model":"claude-sonnet-5","messages":[{"role":"user","content":"run the tests"}]});
+    let out: Vec<Bytes> = checked_stream(
+        futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Bytes::from(all))]),
+        checker,
+        CheckLogins {
+            source: Arc::new(super::attempts::Fixed),
+            each: vec![(Some("work".into()), login("revoked"))],
+        },
+        request,
+    )
+    .map(|r| r.unwrap())
+    .collect()
+    .await;
+    let out = String::from_utf8(out.concat()).unwrap();
+    let uses = delta_of(&out)["delta"]["safeguard_results"][0]["status"]["tool_uses"].clone();
+    assert_eq!(uses["t2"]["outcome"], "flagged", "judged, not unavailable");
+    assert_eq!(asked.lock().unwrap().last().unwrap().1, "Bearer oat-work");
 }
 
 fn delta_of(stream: &str) -> Value {
@@ -264,7 +297,10 @@ async fn a_check_without_the_sessions_identity_is_refused_as_the_subscription_do
     let out: Vec<Bytes> = checked_stream(
         futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Bytes::from(all))]),
         checker,
-        vec![token_only],
+        CheckLogins {
+            source: Arc::new(super::attempts::Fixed),
+            each: vec![(None, token_only)],
+        },
         request,
     )
     .map(|r| r.unwrap())

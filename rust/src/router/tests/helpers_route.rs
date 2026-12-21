@@ -102,6 +102,11 @@ impl Logins for Keys {
     fn token(&self, profile: &str) -> Result<String, String> {
         Err(format!("{profile}: none"))
     }
+
+    fn refuse(&self, _: &str) {}
+    fn renewing(&self) -> bool {
+        false
+    }
     fn zai_key(&self, _: Option<&str>) -> Result<String, String> {
         Ok("zai-key".into())
     }
@@ -122,7 +127,7 @@ impl Logins for Keys {
 
 async fn router(claude: &str, glm: &str, local: &str) -> String {
     let mut router = Router::new("zcr_test-token-0123456789abcdef".into(), claude);
-    router.logins = Box::new(Keys {
+    router.logins = Arc::new(Keys {
         glm: glm.to_owned(),
     });
     router.routing.lock().unwrap().snapshot = Snapshot {
