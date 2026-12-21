@@ -38,13 +38,13 @@ const environment = {
 delete environment.CLAUDE_CONFIG_DIR;
 delete environment.ZAI_API_KEY;
 
-const registry = await import("../../src/profiles/registry.js");
-const launch = await import("../../src/profiles/launch.js");
-const store = await import("../../src/store.js");
-const renew = await import("../../src/renew/state.js");
-const identity = await import("../../src/credentials/identity.js");
-const sync = await import("../../src/profiles/settings-sync.js");
-const shadow = await import("../../src/profiles/shadow.js");
+const registry = await import("../../legacy/node/src/profiles/registry.js");
+const launch = await import("../../legacy/node/src/profiles/launch.js");
+const store = await import("../../legacy/node/src/store.js");
+const renew = await import("../../legacy/node/src/renew/state.js");
+const identity = await import("../../legacy/node/src/credentials/identity.js");
+const sync = await import("../../legacy/node/src/profiles/settings-sync.js");
+const shadow = await import("../../legacy/node/src/profiles/shadow.js");
 
 /**
 Everything under the root: text files by relative path, links by relative path.
@@ -346,7 +346,7 @@ await step({ op: "deleteCredential", profile: "zai" }, async () => {
 // A profile that shares an item but holds a real copy of it (a detached link,
 // after Claude Code replaced the link by a rename) has the copy folded into the
 // shared one and the link restored, conflicts set aside, as Node does.
-const share = await import("../../src/profiles/share.js");
+const share = await import("../../legacy/node/src/profiles/share.js");
 const relinkZai = async () => {
   const record = await registry.getRegistered("zai", environment);
   const linked = await share.linkShares({

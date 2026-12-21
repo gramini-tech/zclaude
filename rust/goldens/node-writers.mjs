@@ -22,7 +22,7 @@ globalThis.Date = class extends RealDate {
 const out = new URL("model/", import.meta.url).pathname;
 const home = await mkdtemp(path.join(tmpdir(), "zclaude-goldens-"));
 const environment = { ...process.env, ZCLAUDE_HOME: home };
-const { putRegistered } = await import("../../src/profiles/registry.js");
+const { putRegistered } = await import("../../legacy/node/src/profiles/registry.js");
 
 try {
   await putRegistered(
@@ -64,7 +64,7 @@ try {
 
   // router.json: each input read by loadRouterConfig and written back by
   // writeRouterConfig; the warnings beside it, with the scratch path as <path>.
-  const { loadRouterConfig, writeRouterConfig } = await import("../../src/router/config.js");
+  const { loadRouterConfig, writeRouterConfig } = await import("../../legacy/node/src/router/config.js");
   const tables = path.join(out, "router");
   const table = path.join(home, "router.json");
   for (const name of ["custom", "old", "broken", "array", "missing"]) {
@@ -82,7 +82,7 @@ try {
   // usage.json: a reading folded in by observeUsage (a Z.ai record, so no
   // identity file is read), a reading older than the cached one, and a cache
   // of another version.
-  const { observeUsage } = await import("../../src/usage/index.js");
+  const { observeUsage } = await import("../../legacy/node/src/usage/index.js");
   const usageDirectory = path.join(out, "usage");
   const usage = path.join(home, "usage.json");
   const record = { provider: "zai", name: "chinese" };
@@ -108,7 +108,7 @@ try {
 
   // sessions/<id>.json: a record as Node's launcher writes it (describeSession's
   // fields, then the child's pid and start token).
-  const { recordSession } = await import("../../src/sessions/store.js");
+  const { recordSession } = await import("../../legacy/node/src/sessions/store.js");
   const fields = {
     profile: "gramini",
     account: "me@example.com",
@@ -128,8 +128,8 @@ try {
   // edges: a [1m] model, a non-Claude id, a surrogate pair split at the
   // 8192-unit cut, a one-hour cache marker nested in a tool result, repeated betas.
   const routerGoldens = new URL("router/", import.meta.url).pathname;
-  const { classifyRequest } = await import("../../src/router/classify.js");
-  const { cacheTtlOf, conversationKey } = await import("../../src/router/affinity.js");
+  const { classifyRequest } = await import("../../legacy/node/src/router/classify.js");
+  const { cacheTtlOf, conversationKey } = await import("../../legacy/node/src/router/affinity.js");
   const longSystem = `${"x".repeat(8191)}\u{1F600}tail`;
   const bodies = [
     { model: " Claude-Opus-5[1M] ", system: "s", messages: [{ role: "user", content: "hi" }] },
@@ -166,8 +166,8 @@ try {
   await writeFile(path.join(routerGoldens, "classify.json"), `${JSON.stringify(classified, undefined, 2)}\n`);
 
   // Ledger rows as record() keeps them and appendLedgerEntry() writes them.
-  const { createLedger } = await import("../../src/router/ledger.js");
-  const { appendLedgerEntry } = await import("../../src/router/ledger-file.js");
+  const { createLedger } = await import("../../legacy/node/src/router/ledger.js");
+  const { appendLedgerEntry } = await import("../../legacy/node/src/router/ledger-file.js");
   const ledger = createLedger();
   const entries = [
     {
@@ -205,7 +205,7 @@ try {
   await writeFile(path.join(routerGoldens, "ledger-input.json"), `${JSON.stringify(entries, undefined, 2)}\n`);
   // classifyFailure and readQuotaHeaders over every row of the decision table,
   // on a fixed clock with Math.random pinned at 0.5.
-  const { classifyFailure, readQuotaHeaders } = await import("../../src/router/retry.js");
+  const { classifyFailure, readQuotaHeaders } = await import("../../legacy/node/src/router/retry.js");
   const realRandom = Math.random;
   Math.random = () => 0.5;
   const now = 1_797_760_000_000;
@@ -270,7 +270,7 @@ try {
 
   // The local page's favicon, drawn by Node's logo code (its one writer), for the
   // Rust router to embed (it has no Node at run time).
-  const { faviconSvg } = await import("../../src/ui/logo.js");
+  const { faviconSvg } = await import("../../legacy/node/src/ui/logo.js");
   await writeFile(new URL("../assets/favicon.svg", import.meta.url).pathname, faviconSvg());
   const retryGolden = { now, decided, observed };
   await writeFile(path.join(routerGoldens, "retry.json"), `${JSON.stringify(retryGolden, undefined, 2)}\n`);

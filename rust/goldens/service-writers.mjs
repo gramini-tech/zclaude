@@ -10,11 +10,11 @@ import path from "node:path";
 const out = new URL("service/", import.meta.url).pathname;
 await mkdir(out, { recursive: true });
 
-const { plistFor, unitFor, LABEL: routerLabel } = await import("../../src/router/daemon.js");
-const { SYNC_SERVICE } = await import("../../src/sync/service.js");
-const { KEYS_SERVICE } = await import("../../src/sync/keys-agent.js");
-const schedule = await import("../../src/renew/schedule.js");
-const { scopedLabel, scopedUnit, serviceScope } = await import("../../src/os-service.js");
+const { plistFor, unitFor, LABEL: routerLabel } = await import("../../legacy/node/src/router/daemon.js");
+const { SYNC_SERVICE } = await import("../../legacy/node/src/sync/service.js");
+const { KEYS_SERVICE } = await import("../../legacy/node/src/sync/keys-agent.js");
+const schedule = await import("../../legacy/node/src/renew/schedule.js");
+const { scopedLabel, scopedUnit, serviceScope } = await import("../../legacy/node/src/os-service.js");
 
 // A scratch zclaude home gets a scope; the account's own ~/.zclaude gets none.
 // eslint-disable-next-line sonarjs/publicly-writable-directories -- a path string the name writers put into their texts; nothing is written there
@@ -82,7 +82,7 @@ await writeFile(path.join(out, "names.json"), `${JSON.stringify(names, undefined
 process.stdout.write(`wrote ${Object.keys(files).length + 1} goldens into ${out}\n`);
 
 // renew.json, through Node's own writer into a scratch home.
-const { writeRenewState } = await import("../../src/renew/state.js");
+const { writeRenewState } = await import("../../legacy/node/src/renew/state.js");
 const scratchHome = await mkdtemp(path.join(tmpdir(), "zclaude-service-goldens-"));
 try {
   await writeRenewState(

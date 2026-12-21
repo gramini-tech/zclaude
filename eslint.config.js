@@ -85,7 +85,7 @@ const strictCore = {
       ignores: ["fetch", "Response", "Headers", "test", "test.describe", "test.it", "test.before", "test.after"],
     },
   ],
-  "n/hashbang": "off", // bin/zclaude.js is declared in package.json bin
+  "n/hashbang": "off", // scripts carry a hashbang without a package.json bin
   "unicorn/prevent-abbreviations": "off",
   "unicorn/name-replacements": "off", // env, args, dir are idiomatic in a CLI
   "unicorn/consistent-boolean-name": "off",
@@ -141,7 +141,7 @@ const strictCore = {
 
 export default [
   {
-    ignores: ["node_modules/**", "coverage/**", "tmp/**", "*.tgz"],
+    ignores: ["node_modules/**", "coverage/**", "tmp/**", "*.tgz", "legacy/**"],
   },
   js.configs.recommended,
   n.configs["flat/recommended-module"],
@@ -173,7 +173,7 @@ export default [
     // Browser code: the marketing site, the router's local page and the Rust
     // daemon's management app. None runs in Node, so the Node feature floor
     // does not apply to them.
-    files: ["site/**/*.js", "src/router/ui/**/*.js", "rust/assets/**/*.js"],
+    files: ["site/**/*.js", "rust/assets/**/*.js"],
     languageOptions: { globals: { ...globals.browser } },
     rules: {
       "n/no-unsupported-features/node-builtins": "off",

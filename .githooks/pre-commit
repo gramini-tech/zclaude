@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# The static rules before every commit: the version bump, then lint (eslint, prettier, knip, tsc and the
+# The static rules before every commit: lint (eslint, prettier, knip, tsc and the
 # shell lint). No test runs here: tests run once, on the finished batch (`npm run test:coverage`), before a
 # push. Skip with ZCLAUDE_SKIP_HOOKS=1.
 set -euo pipefail
 [ -n "${ZCLAUDE_SKIP_HOOKS:-}" ] && exit 0
 cd "$(git rev-parse --show-toplevel)"
-node scripts/bump-version.js
 # The static rules on the staged paths only (owner's rule): eslint on staged scripts, prettier on every staged
 # file it knows, and the tree-wide JS rules (knip, tsc) or the shell lint only when files of their kind are
 # staged. Unstaged work elsewhere in the tree (a parallel lane's draft) never blocks a commit.

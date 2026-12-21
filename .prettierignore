@@ -3,7 +3,7 @@ coverage/
 package-lock.json
 CHANGELOG.md
 install
-install.sh
+legacy/
 tmp/
 # Byte-exact files written by the Node version, which the Rust crates are tested against.
 rust/goldens/*/

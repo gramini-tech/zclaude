@@ -3,8 +3,8 @@
 // Run from the repository root: node rust/goldens/launch-writers.mjs
 import { mkdir, writeFile } from "node:fs/promises";
 
-import { shimScript } from "../../src/global.js";
-import { shellTable } from "../../src/launch-table.js";
+import { shimScript } from "../../legacy/node/src/global.js";
+import { shellTable } from "../../legacy/node/src/launch-table.js";
 
 const out = new URL("launch/", import.meta.url).pathname;
 await mkdir(out, { recursive: true });

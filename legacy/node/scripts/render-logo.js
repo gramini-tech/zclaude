@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 
 import { faviconSvg, iconPng, logoSvg } from "../src/ui/logo.js";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+// The page and the extension live at the repository root, three levels up from legacy/node/scripts.
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 writeFileSync(join(root, "site", "logo.svg"), logoSvg());
 writeFileSync(join(root, "site", "favicon.svg"), faviconSvg());
 writeFileSync(join(root, "extension", "icon.png"), iconPng());

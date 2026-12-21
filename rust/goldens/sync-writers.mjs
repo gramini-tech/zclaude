@@ -35,12 +35,12 @@ process.env.ZCLAUDE_LOG_DIR = path.join(base, "logs");
 process.env.ZCLAUDE_NO_KEYCHAIN = "1";
 
 const sync = {
-  crypto: await import("../../src/sync/crypto.js"),
-  journal: await import("../../src/sync/journal.js"),
-  devices: await import("../../src/sync/devices.js"),
-  engine: await import("../../src/sync/engine.js"),
-  login: await import("../../src/sync/remote-login.js"),
-  vault: await import("../../src/sync/vault.js"),
+  crypto: await import("../../legacy/node/src/sync/crypto.js"),
+  journal: await import("../../legacy/node/src/sync/journal.js"),
+  devices: await import("../../legacy/node/src/sync/devices.js"),
+  engine: await import("../../legacy/node/src/sync/engine.js"),
+  login: await import("../../legacy/node/src/sync/remote-login.js"),
+  vault: await import("../../legacy/node/src/sync/vault.js"),
 };
 
 /**
@@ -177,7 +177,7 @@ async function verifyRound({ meta, drive, vaultKey, names, check }) {
     vaultKey,
     now: () => FIXED_NOW + 5000,
   });
-  const { getRegistered } = await import("../../src/profiles/registry.js");
+  const { getRegistered } = await import("../../legacy/node/src/profiles/registry.js");
   for (const name of meta.round.profiles) {
     const record = await getRegistered(name, node.env);
     check(record, `Node applied profile ${name}`);
@@ -251,10 +251,10 @@ const out = new URL("sync/", import.meta.url).pathname;
 await rm(out, { recursive: true, force: true });
 await mkdir(path.join(out, "drive"), { recursive: true });
 
-const { putRegistered, getRegistered } = await import("../../src/profiles/registry.js");
-const { saveCredential } = await import("../../src/store.js");
-const { setActive, setPin } = await import("../../src/active.js");
-const { writeRouterConfig } = await import("../../src/router/config.js");
+const { putRegistered, getRegistered } = await import("../../legacy/node/src/profiles/registry.js");
+const { saveCredential } = await import("../../legacy/node/src/store.js");
+const { setActive, setPin } = await import("../../legacy/node/src/active.js");
+const { writeRouterConfig } = await import("../../legacy/node/src/router/config.js");
 
 const { keyring, vaultKey } = await sync.crypto.createKeyring(passphrase);
 const drive = fakeDrive({ "keyring.json": JSON.stringify(keyring) });

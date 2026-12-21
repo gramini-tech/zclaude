@@ -868,7 +868,7 @@ the result is written into every copy that held the old token in one pass: the K
 where one already exists, the plaintext `.credentials.json` fallback (Claude Code reads both and
 prefers whichever is unexpired); zclaude never creates that file. Removing the last Anthropic
 profile removes the schedule with it, and every uninstall path (`zclaude self uninstall`,
-`install.sh --uninstall`) takes the plist, timer or crontab line away; `--keep-config` keeps the
+the installer's `--uninstall`) takes the plist, timer or crontab line away; `--keep-config` keeps the
 profiles, so it keeps the schedule.
 
 ## Auto: the account the router ranks first
@@ -1274,9 +1274,19 @@ The budget each number is held to, and the gates every change passes, are in
 
 ## Development
 
-One crate in `rust/` (`rust/src/lib.rs` holds every module and `rust/src/main.rs` is the binary),
-plus the VS Code extension in `extension/`, whose packaged `extension/zclaude.vsix` is embedded in
-the binary.
+| Path                             | What it is                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `rust/`                          | the product: one crate (`src/lib.rs` every module, `src/main.rs` the binary), its goldens, bench |
+| `rust/assets/app/`               | the web console, embedded in the binary                                                          |
+| `extension/`                     | the VS Code extension; its packaged `zclaude.vsix` is embedded in the binary                     |
+| `test/`                          | the console's and the extension's JavaScript tests (`npm test`)                                  |
+| `docs/`                          | how accounts are chosen, performance and the gates                                               |
+| `scripts/`                       | the cut-over and its rehearsal, release builds, the hook installer, the extension build          |
+| `index.html`, `install`, `site/` | the project page and the installer it serves                                                     |
+| `legacy/node/`                   | the Node.js zclaude (0.6.7, tagged `node-0.6.7`), kept to record the compatibility goldens       |
+
+The root `package.json` holds only the JavaScript tooling (lint, the extension's packaging, the tests); the Node.js
+version is an npm workspace under `legacy/node` so one `node_modules` serves both.
 
 ```sh
 cargo build --manifest-path rust/Cargo.toml     # rust/target/debug/zclaude

@@ -6,7 +6,7 @@
 # distribution story.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 vsix="$root/extension/zclaude.vsix"
 
 [ -f "$vsix" ] || {

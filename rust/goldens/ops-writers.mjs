@@ -32,7 +32,7 @@ const copy = (from, to) => copyFile(from, path.join(out, to));
 
 try {
   // accounts.json: `use`, two pins, then one pin cleared.
-  const { setActive, setPin } = await import("../../src/active.js");
+  const { setActive, setPin } = await import("../../legacy/node/src/active.js");
   const accounts = await freshHome("accounts");
   await setActive("gramini", accounts.env);
   await setPin("/work/alpha", "gramini", accounts.env);
@@ -43,7 +43,7 @@ try {
   await copy(path.join(accounts.env.ZCLAUDE_HOME, "accounts.json"), "accounts.cleared.json");
 
   // settings: the mode line on an empty home, and on a file that has other lines (kept) and an old mode line (replaced in place).
-  const { setPermissionMode } = await import("../../src/settings.js");
+  const { setPermissionMode } = await import("../../legacy/node/src/settings.js");
   const empty = await freshHome("settings-empty");
   await setPermissionMode("edits", empty.env);
   await copy(path.join(empty.env.ZCLAUDE_HOME, "settings"), "settings");
@@ -59,8 +59,8 @@ try {
   await copy(settings, "settings.filled.claude");
 
   // off: routing on and balanced, shims never installed; the marker and the route table before and after.
-  const { cmdOff } = await import("../../src/kill-switch.js");
-  const { loadRouterConfig, writeRouterConfig } = await import("../../src/router/config.js");
+  const { cmdOff } = await import("../../legacy/node/src/kill-switch.js");
+  const { loadRouterConfig, writeRouterConfig } = await import("../../legacy/node/src/router/config.js");
   const off = await freshHome("off");
   const loaded = await loadRouterConfig({ env: off.env });
   await writeRouterConfig({ ...loaded.config, enabled: true, anthropic: "balanced" }, { env: off.env });
@@ -73,7 +73,7 @@ try {
   await copy(path.join(off.env.ZCLAUDE_HOME, "router.json"), "router.after-off.json");
 
   // usage.json: one Anthropic account looked up (answered 200), and one throttled (429, Retry-After 90).
-  const { usageForAll } = await import("../../src/usage/index.js");
+  const { usageForAll } = await import("../../legacy/node/src/usage/index.js");
   const identity = { accountUuid: "a-1", organizationUuid: "o-1", email: "me@example.com" };
   const payload = {
     five_hour: { utilization: 42.5, resets_at: "2026-12-20T12:00:00.123456+00:00" },
@@ -119,7 +119,7 @@ try {
     ["twin", "a-1", "o-1"],
     ["other", "a-2", "o-2"],
   ];
-  const { putRegistered } = await import("../../src/profiles/registry.js");
+  const { putRegistered } = await import("../../legacy/node/src/profiles/registry.js");
   for (const [name, account, organization] of names) {
     const profileHome = path.join(table.root, "profiles", name, "home");
     await mkdir(profileHome, { recursive: true });
@@ -163,7 +163,9 @@ try {
     fetchImpl: async () => Response.json(busy, { status: 200 }),
   });
   const cli = (...arguments_) =>
-    promisify(execFile)("node", ["bin/zclaude.js", ...arguments_], { env: { ...table.env, NO_COLOR: "1" } });
+    promisify(execFile)("node", ["legacy/node/bin/zclaude.js", ...arguments_], {
+      env: { ...table.env, NO_COLOR: "1" },
+    });
   await cli("use", "work");
   const listing = await cli("account", "list", "--usage", "--json");
   const listed = JSON.parse(listing.stdout);
