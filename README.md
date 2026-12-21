@@ -368,6 +368,15 @@ too. The kill switch bypasses them: `zclaude off` takes them out with everything
 so updates leave them out until `zclaude setup shims` is run again. The shims name the
 zclaude that wrote them, and every install or update rewrites them for the new copy.
 
+### The status row under Claude Code
+
+`zclaude <profile>` in a terminal runs Claude Code under one status row at the bottom: the account and
+its plan, the five-hour and weekly use with their resets, the router's mode, the account the router
+would use next and anything that keeps an account out, live from the daemon. Ctrl-] or Alt-Z opens a
+menu: routing on or off, sticky or balanced, the account new sessions start on, zclaude off and on,
+the web console, and locks. Ctrl-Z suspends Claude Code and the row together and `fg` brings both
+back. `ZCLAUDE_NO_BAR=1` starts Claude Code without it; an editor's wrapper never shows it.
+
 ### How a launch picks its account
 
 The account is decided in this order: a `CLAUDE_CONFIG_DIR` already in the environment, left exactly
@@ -492,7 +501,7 @@ model with a window of its own (Fable has a weekly one) is also bound by that. S
 moves between the accounts whose Fable window has room, skipping one whose Fable limit is spent even
 when its other windows are nearly empty, while Opus, Sonnet and Haiku work keeps using that account.
 
-### The order: earliest deadline first
+### The order: least waste first, then least downtime
 
 Every usage window holds room that is lost when the window resets. Whichever account does a piece of
 work, the same work gets done, so the order the accounts are used in decides one thing: which room is
@@ -504,12 +513,12 @@ So each account gets a deadline per class of work (fable, opus, sonnet, haiku): 
 can start being spent and still use all of its perishable room. The account with the earliest
 deadline goes first.
 
-| The account's windows                                                        | Its deadline                                                                        |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| A five-hour window is running and has room                                   | that window's reset                                                                 |
-| A weekly budget is running and the plan has five-hour windows                | the weekly reset, less the time its five-hour windows need to deliver the room left |
-| A weekly budget is running and the plan has no five-hour limit (Ultra-class) | the weekly reset                                                                    |
-| Nothing is running                                                           | none: the account waits in reserve, most room first                                 |
+| The account's windows                                                         | Its deadline                                                                        |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| A five-hour window is running with room, and the plan is bound by its windows | that window's reset                                                                 |
+| A weekly budget is running and the plan has five-hour windows                 | the weekly reset, less the time its five-hour windows need to deliver the room left |
+| A weekly budget is running and the plan has no five-hour limit (Ultra-class)  | the weekly reset                                                                    |
+| Nothing is running                                                            | none: the account waits in reserve, most room first                                 |
 
 The second row matters most. A weekly budget can only be spent through five-hour windows, so 45% of
 a week on a plan whose week holds eight windows needs 18 hours of windows. If the week resets in 20
@@ -517,16 +526,29 @@ hours, that account must start now. A plan without five-hour limits can spend it
 stretch, so it has no such pressure and becomes base load while the Pro windows are spent as they
 come round.
 
+Earliest deadline first wastes least, but on its own it leaves the five-hour clocks of plans whose
+weekly room is not yet at risk standing still, and a five-hour window that never opens is capacity
+the account can never deliver later. So the order has two states. When some account's room is due
+within a day (its latest start, at the slower of its five-hour windows and your own pace of work,
+falls inside 24 hours; the working times of all accounts add up, since you work on one at a time),
+it is earliest deadline first. Otherwise the least-used five-hour window goes first, so every clock
+keeps turning, and plans without a five-hour limit go last because they can catch up at any pace. A
+Max 20x's five-hour window holds more than one person works in five hours, so its reset is not
+counted as a deadline at all.
+
 A window at 95% or more takes no more work, and a window whose reset time has passed counts as reset
 at once. How many five-hour windows a week holds is not published: zclaude starts from 8 and learns
-each account's own ratio from the quota headers on its responses, and keeps it in
-`~/.zclaude/router/pace.json`. Ties are broken by room left, then by fewer open sessions, then by a
+each account's own ratio from the quota headers on its responses; it also learns how many weekly
+points a minute of your work costs on each account and what share of the week you work. All of it is
+kept in `~/.zclaude/router/pace.json`; until a day has been watched the order is earliest deadline
+first throughout. Ties are broken by room left, then by fewer open sessions, then by a
 stable hash of the account, so two machines rank the same accounts the same way.
 
-Replayed against most-room-first on the same demand (`rust/src/router/rank_tests.rs`): with weekly
-budgets binding, the minutes with no account able to work fell from 1254 to 935; with one Ultra and
-two Pro accounts, the Pro weekly room left to lapse fell from 190% to 24%. When only five-hour windows
-bind, both orders stall equally, since there is no reset-time information to exploit.
+On 120 simulated weeks (`bench_the_order_against_the_alternatives` in `rust/src/router/rank_tests.rs`)
+it lets less weekly room lapse than earliest deadline alone, most room first (0.6.7), round robin and
+least loaded in every set of weeks, and as little as a planner that knows the next six hours of
+demand; it stalls least in two sets of weeks and within 0.3% of round robin in the third, where round
+robin lapses 27% more.
 
 The order is applied at every turn, even while the current account still has room, because room that
 lapses unused is money spent for nothing. It is recomputed only when something changes, never on a
@@ -538,6 +560,29 @@ the daemon does no work. `zclaude router status` prints the order as `order` row
 re-rank is due. `zclaude account best` names the account ranked first for a class and why, and
 `zclaude auto` and `zclaude use auto` start new sessions on it. The whole mechanism, with its
 tables, is in [docs/ranking.md](docs/ranking.md).
+
+### Locking an account
+
+`zclaude account lock <name>` takes an account out of the order while you use it somewhere zclaude
+does not see (claude.ai, Claude Desktop), so the router does not spend it under you.
+`--for 2h` (or `30m`, `1d`) ends the lock by itself and `--why <text>` says why;
+`zclaude account unlock <name>` lifts it. The lock lives in `profiles.json`, so it holds on every
+machine that syncs, and its end re-ranks the accounts like a reset does. The status row, the web
+console and the VS Code item lock and unlock too. An account the router cannot use (signed out, a
+login that expired, a quarantine, a sit-out after errors) is shown the same way, with its reason.
+
+### Roles: which profile takes which work
+
+A profile can hold roles: `master` (main sessions), `researcher`, `coding` and `documentation`.
+zclaude recognises a subagent as Claude Code starts it (Explore and Plan are researchers,
+general-purpose is coding, a type named after a role is that role) and sends its requests to the
+profile holding its role whose room is most urgent, so a role narrows the candidates and the order
+still decides among them. Two modes: **balance** (the default) spreads subagents over their role's
+profiles and keeps the main session on the masters; **failover** keeps everything a session sends on
+the masters, moving to the next master only when one is spent. With no roles set, nothing changes.
+`zclaude account roles` shows them; `zclaude account roles <name> coding,researcher`,
+`zclaude account roles mode failover`, `zclaude account roles agent <type> <role>` and
+`zclaude account roles chain <names...>` set them, and the console has a Roles page.
 
 ### The alternates
 
