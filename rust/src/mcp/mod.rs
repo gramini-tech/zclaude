@@ -4,7 +4,7 @@
 //! and `JetBrains` at `agy acp`.
 
 mod acp_editor;
-mod logins;
+pub mod logins;
 mod register;
 mod server;
 mod task;

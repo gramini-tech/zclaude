@@ -146,6 +146,10 @@ async fn keep(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
     loop {
         if tick.is_multiple_of(720) {
             machine.refresh_zai_models();
+            machine.refresh_google_models();
+        }
+        if tick.is_multiple_of(10) {
+            machine.refresh_harness_usage();
         }
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         // Serialized under the routing lock every request takes; written outside it, off the runtime.

@@ -18,9 +18,6 @@ use crate::providers::{
     Credential, HeaderPolicy, Outbound, Translator, Unsupported, Upstream, filtered,
 };
 
-/// Claude Code's session id, the one header the driver reads before dropping it.
-const SESSION_HEADER: &str = "x-claude-code-session-id";
-
 /// The agent the driver announces. Its own, never Claude Code's.
 fn user_agent() -> String {
     format!("zclaude/{} (gemini-driver)", env!("CARGO_PKG_VERSION"))
@@ -54,12 +51,7 @@ pub fn prepare(
         ));
     };
     let model = model_segment(out.model)?;
-    let session = out
-        .headers
-        .get(SESSION_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(out.account);
+    let session = crate::providers::session_key(out.headers, out.account);
     let stream = body.get("stream").and_then(serde_json::Value::as_bool) == Some(true);
     let translated = translator.request(body, model, session)?;
     let payload = Bytes::from(translated.to_string());

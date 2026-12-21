@@ -53,11 +53,7 @@ pub fn prepare(
             "the Responses API has no translator yet; only Chat Completions is built".into(),
         ));
     }
-    let session = out
-        .headers
-        .get("x-claude-code-session-id")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
+    let session = crate::providers::session_key(out.headers, out.account);
     let translated = OpenAiChat.request(parsed, out.model, session)?;
     let stream = parsed.get("stream").and_then(Value::as_bool) == Some(true);
     let mut body = Map::new();

@@ -23,7 +23,7 @@ use crate::router::locks::Hold;
 use serde_json::Value;
 
 use crate::router::attempt::Logins;
-use crate::router::select::{Account, LocalServer, Snapshot};
+use crate::router::select::{Account, GoogleProfile, LocalServer, Snapshot};
 
 const SIGNED_OUT: [&str; 2] = ["unauthorized", "dead"];
 
@@ -253,6 +253,14 @@ pub fn resolve_zai(models: &[ModelEntry], selector: &str) -> Option<String> {
     }
 }
 
+/// What a Google profile's calls are filed under in the ledger: its project's identity.
+fn google_identity(profile: &Profile) -> String {
+    profile
+        .identity
+        .clone()
+        .unwrap_or_else(|| providers::google::identity(&profile.name))
+}
+
 /// The machine's logins and Z.ai catalogue, read only.
 pub struct Machine {
     pub home: Home,
@@ -261,6 +269,11 @@ pub struct Machine {
     /// The tier table (built in, with `~/.zclaude/tiers.json` over it), read once.
     pub tiers: Tiers,
     zai_models: Mutex<Vec<ModelEntry>>,
+    /// Each Google profile's models as its key lists them (`refresh_google_models`).
+    google_models: Mutex<HashMap<String, Vec<ModelEntry>>>,
+    /// Whether each harness login has room in its usage windows (`refresh_harness_usage`); a
+    /// login nothing is known of has room.
+    harness_room: Mutex<HashMap<String, bool>>,
     /// The last reading written per account key: (when, five-hour %, weekly %).
     observed: Mutex<HashMap<String, (u64, f64, f64)>>,
     /// Each Anthropic profile's access token and its expiry, refilled whole by
@@ -300,6 +313,8 @@ impl Machine {
             cwd,
             tiers: Tiers::load(&home),
             zai_models: Mutex::new(Vec::new()),
+            google_models: Mutex::new(HashMap::new()),
+            harness_room: Mutex::new(HashMap::new()),
             observed: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
             refused: Mutex::new(HashSet::new()),
@@ -377,6 +392,27 @@ impl Machine {
             .ok_or_else(|| format!("{} has no Z.ai key", record.name))
     }
 
+    /// A Google profile's API key, from the store Z.ai's keys are read from
+    /// ([`crate::accounts::store::load_key`]: the secure store, then the profile's own file).
+    pub fn google_key(&self, profile: Option<&str>) -> Result<String, String> {
+        let name = profile.ok_or("a Google target names its profile")?;
+        crate::accounts::store::load_key(&self.home, name, &self.env, &SystemKeychain)?
+            .map(|key| key.api_key)
+            .ok_or_else(|| format!("{name} has no Google key"))
+    }
+
+    /// The tiers of a Google profile's models, for the ones the table knows.
+    fn google_tiers(&self, name: &str) -> Vec<(String, Tier)> {
+        self.google_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| Some((m.id.clone(), m.tier?)))
+            .collect()
+    }
+
     /// The Z.ai profile a target names, or the first one that is not locked.
     fn zai_profile(&self, name: Option<&str>) -> Option<Profile> {
         let now = crate::model::time::now_js();
@@ -390,7 +426,8 @@ impl Machine {
     }
 
     /// A Z.ai, local or key account: its billing from its driver, its windows from what usage.json
-    /// holds for it, a model server held to the tier it stands in for.
+    /// holds for it (a Google account's counted from the ledger against its declared limits), a
+    /// model server held to the tier it stands in for.
     fn other_account(
         &self,
         profile: &Profile,
@@ -399,17 +436,40 @@ impl Machine {
         sessions: u64,
         now: f64,
     ) -> AccountState {
+        let (billing, windows, serves) = if profile.provider == ProviderId::Google {
+            let limits = profile.limits.clone().map_or(Value::Null, Value::Object);
+            let account = google_identity(profile);
+            let ledger = crate::router::ledger::ledger_path(self.home.root());
+            // Its strongest model's tier: the account takes that tier and weaker.
+            let best = self
+                .google_tiers(&profile.name)
+                .into_iter()
+                .map(|(_, t)| t)
+                .min();
+            (
+                driver(ProviderId::Google).billing(&limits),
+                providers::google::counted_windows(&ledger, &account, &limits, now),
+                // No model known yet: it takes nothing until the catalogue is read.
+                Some(best.unwrap_or(Tier::T5)),
+            )
+        } else {
+            (
+                driver(profile.provider).billing(&Value::Null),
+                windows_of(entry),
+                profile
+                    .server
+                    .as_ref()
+                    .map(|server| self.tiers.serving(&server.model.id, server.stand_in)),
+            )
+        };
         AccountState {
             name: profile.name.clone(),
             provider: profile.provider,
-            billing: driver(profile.provider).billing(&Value::Null),
-            serves: profile
-                .server
-                .as_ref()
-                .map(|server| self.tiers.serving(&server.model.id, server.stand_in)),
+            billing,
+            serves,
             signed_out: state.is_some_and(|s| SIGNED_OUT.contains(&s)),
             locked: Hold::of(profile, now),
-            windows: windows_of(entry),
+            windows,
             sessions,
             ..AccountState::default()
         }
@@ -550,6 +610,20 @@ impl Machine {
             .filter(|p| p.provider == ProviderId::Zai && !is_held(p))
             .map(|p| p.name.clone())
             .collect();
+        let google = registry
+            .profiles
+            .iter()
+            .filter(|p| p.provider == ProviderId::Google && !is_held(p))
+            .map(|p| GoogleProfile {
+                name: p.name.clone(),
+                identity: google_identity(p),
+                billing: driver(ProviderId::Google)
+                    .billing(&p.limits.clone().map_or(Value::Null, Value::Object)),
+                endpoint: p.endpoint.clone(),
+                models: self.google_tiers(&p.name),
+            })
+            .collect();
+        let harness = self.harness_with_room();
         let local = registry
             .profiles
             .iter()
@@ -584,6 +658,8 @@ impl Machine {
             accounts,
             ranked,
             zai,
+            google,
+            harness,
             local,
             next_event_ms: next_event.map(|at| crate::model::time::whole_ms(at.max(0.0))),
             locked,
@@ -645,6 +721,97 @@ impl Machine {
     }
 }
 
+impl Machine {
+    /// Each Google profile's models from its key (blocking; the router calls it every 6 h and at
+    /// start). A profile whose key does not answer keeps the list it had.
+    pub fn refresh_google_models(&self) {
+        let profiles: Vec<Profile> = self
+            .registry()
+            .profiles
+            .into_iter()
+            .filter(|p| p.provider == ProviderId::Google)
+            .collect();
+        for profile in profiles {
+            let Ok(key) = self.google_key(Some(&profile.name)) else {
+                continue;
+            };
+            let listed = blocking(|| {
+                driver(ProviderId::Google)
+                    .catalog(profile.endpoint.as_deref(), &Credential::Secret(key))
+            });
+            match listed {
+                Ok(mut models) => {
+                    for model in &mut models {
+                        model.tier = model.tier.or_else(|| self.tiers.of(&model.id));
+                    }
+                    self.google_models
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(profile.name.clone(), models);
+                }
+                Err(error) => {
+                    tracing::warn!(profile = %profile.name, %error, "the Google model list was not read");
+                }
+            }
+        }
+    }
+
+    /// The harness logins on this machine, and whether each has room (blocking: `agy usage` per
+    /// login; the router calls it every few minutes). A reading that fails leaves room.
+    pub fn refresh_harness_usage(&self) {
+        use crate::providers::harness::Harness as _;
+        let harness = providers::harness::antigravity::Antigravity::new(self.tiers.clone());
+        let machine = crate::model::router_state::hostname();
+        let room: HashMap<String, bool> = crate::mcp::logins::read(&self.home, &machine)
+            .into_iter()
+            .map(|login| {
+                let has = blocking(|| harness.usage(&login)).map_or(true, |windows| {
+                    windows
+                        .iter()
+                        .all(|w| !w.critical && w.pct < crate::router::rank::CEILING)
+                });
+                (login.profile, has)
+            })
+            .collect();
+        *self
+            .harness_room
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = room;
+    }
+
+    /// A Google profile's models, as a test sets them in place of a catalogue read.
+    #[cfg(test)]
+    pub(crate) fn set_google_models(&self, name: &str, models: Vec<ModelEntry>) {
+        self.google_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(name.to_owned(), models);
+    }
+
+    /// Whether a harness login has room, as a test sets it in place of a usage read.
+    #[cfg(test)]
+    pub(crate) fn set_harness_room(&self, login: &str, room: bool) {
+        self.harness_room
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(login.to_owned(), room);
+    }
+
+    /// This machine's harness logins that have room, in file order.
+    fn harness_with_room(&self) -> Vec<String> {
+        let machine = crate::model::router_state::hostname();
+        let room = self
+            .harness_room
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::mcp::logins::read(&self.home, &machine)
+            .into_iter()
+            .map(|login| login.profile)
+            .filter(|name| room.get(name).copied().unwrap_or(true))
+            .collect()
+    }
+}
+
 impl Logins for Machine {
     /// A profile's access token: from the cache the snapshot fills, else read
     /// now (off the runtime's workers). An expired one is refused (the renewal
@@ -701,6 +868,7 @@ impl Logins for Machine {
     ) -> Result<Credential, String> {
         match provider {
             ProviderId::Zai => self.zai_key(profile).map(Credential::Secret),
+            ProviderId::Google => self.google_key(profile).map(Credential::Secret),
             ProviderId::Anthropic => self
                 .token(profile.unwrap_or_default())
                 .map(Credential::Secret),

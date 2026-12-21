@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::model::roles::{Mode, Role, Settings};
 use crate::model::route_table::{AnthropicMode, RouteTable, Target};
 use crate::model::tiers::Tier;
-use crate::providers::ProviderId;
+use crate::providers::{Billing, ProviderId};
 
 /// Where a request can go, resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +31,14 @@ pub enum Resolved {
         /// Where a local server is.
         endpoint: Option<String>,
     },
+    /// A harness login that runs the request's whole task in its own agent loop (`agy`
+    /// over ACP): the router does not forward the request, it hands over the subagent's task.
+    Harness {
+        /// The table-style name: `agy.<login>`.
+        name: String,
+        /// The login's profile (an entry of `harness/logins.json`).
+        login: String,
+    },
 }
 
 impl Resolved {
@@ -44,7 +52,9 @@ impl Resolved {
                 profile: Some(profile),
                 ..
             } => profile,
-            Self::Session { name } | Self::Account { name, .. } => name,
+            Self::Session { name } | Self::Account { name, .. } | Self::Harness { name, .. } => {
+                name
+            }
         }
     }
 
@@ -53,6 +63,7 @@ impl Resolved {
     pub const fn kind(&self) -> &'static str {
         match self {
             Self::Session { .. } => "session",
+            Self::Harness { .. } => "harness",
             Self::Account {
                 provider: ProviderId::Local,
                 ..
@@ -97,8 +108,39 @@ pub struct Account {
     pub eligible: Vec<Tier>,
 }
 
+/// A Google profile, as research placement needs it: what it is paid by, where its API is
+/// when it is not Google's own, and the models its key lists with their tiers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GoogleProfile {
+    pub name: String,
+    /// `google:<project>`: what the ledger files its calls under, so keys of one project
+    /// share their counted windows.
+    pub identity: String,
+    pub billing: Billing,
+    pub endpoint: Option<String>,
+    /// Model id and tier, for the models the table knows.
+    pub models: Vec<(String, Tier)>,
+}
+
+impl GoogleProfile {
+    /// The model for a request of `tier`: among those whose tier serves it, the cheapest by the
+    /// price table (the id breaks a tie, so the choice is stable).
+    #[must_use]
+    pub fn model_for(&self, tier: Tier) -> Option<&str> {
+        let cost = |id: &str| {
+            let price = crate::providers::google::prices::of(id);
+            price.input + price.output
+        };
+        self.models
+            .iter()
+            .filter(|(_, own)| own.serves(tier))
+            .min_by(|(a, _), (b, _)| cost(a).total_cmp(&cost(b)).then_with(|| a.cmp(b)))
+            .map(|(id, _)| id.as_str())
+    }
+}
+
 /// What the selector knows of the machine, refreshed every 30 s by its owner.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     /// The accounts and the tiers each can take now.
     pub accounts: Vec<Account>,
@@ -107,6 +149,11 @@ pub struct Snapshot {
     pub ranked: HashMap<Tier, Vec<String>>,
     /// Z.ai profiles in registry order, those not locked.
     pub zai: Vec<String>,
+    /// Google profiles not locked, in registry order. They take research work only.
+    pub google: Vec<GoogleProfile>,
+    /// Harness logins (`harness/logins.json`) with room in their usage windows, in file order.
+    /// They take research subagents' whole tasks only.
+    pub harness: Vec<String>,
     /// Profiles locked by hand (any kind): never a target, whether ranked or pinned.
     pub locked: Vec<String>,
     pub local: Vec<LocalServer>,
@@ -123,12 +170,10 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// The Anthropic accounts that can take `tier` now, best first: the ranking of every
-    /// provider's accounts narrowed to the logins an Anthropic target spends. An account the
-    /// snapshot does not list is read as Anthropic.
-    #[must_use]
-    pub fn ranked_anthropic(&self, tier: Tier) -> Vec<String> {
-        let order: Vec<String> = match self.ranked.get(&tier) {
+    /// The accounts of every provider that can take `tier` now, best first: the ranking when
+    /// it has one, else the accounts in order.
+    fn ranked_names(&self, tier: Tier) -> Vec<String> {
+        match self.ranked.get(&tier) {
             Some(ranked) => ranked.clone(),
             None => self
                 .accounts
@@ -136,8 +181,15 @@ impl Snapshot {
                 .filter(|a| a.eligible.contains(&tier))
                 .map(|a| a.name.clone())
                 .collect(),
-        };
-        order
+        }
+    }
+
+    /// The Anthropic accounts that can take `tier` now, best first: the ranking of every
+    /// provider's accounts narrowed to the logins an Anthropic target spends. An account the
+    /// snapshot does not list is read as Anthropic.
+    #[must_use]
+    pub fn ranked_anthropic(&self, tier: Tier) -> Vec<String> {
+        self.ranked_names(tier)
             .into_iter()
             .filter(|name| {
                 self.accounts
@@ -239,6 +291,9 @@ pub struct Ask<'a> {
     /// A subagent conversation's role (attributed from the main agent's Agent call); `None`
     /// for the main agent and its helpers.
     pub role: Option<Role>,
+    /// The parsed request, shared with the drivers and the ledger: Google's data rule reads
+    /// it to see whether the request carries repository content.
+    pub body: Option<&'a serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -251,6 +306,8 @@ struct Penalty {
 #[derive(Debug, Clone, Default)]
 pub struct Penalties {
     held: HashMap<String, Penalty>,
+    /// Things already said once (a skipped profile is logged once per session, not per pick).
+    noted: std::collections::HashSet<String>,
 }
 
 fn scoped(name: &str, tier: Tier) -> String {
@@ -300,6 +357,11 @@ impl Penalties {
             None => false,
         };
         live(name) || tier.is_some_and(|t| live(&scoped(name, t)))
+    }
+
+    /// Whether `what` is being noted for the first time; later asks answer `false`.
+    pub fn first_note(&mut self, what: &str) -> bool {
+        self.noted.insert(what.to_owned())
     }
 
     /// Who sits out now: (name, tier or none, until, why), for the page.
@@ -422,7 +484,7 @@ impl Picker<'_> {
                 ..
             } => profile.as_deref(),
             Resolved::Session { .. } => ask.session_profile,
-            Resolved::Account { .. } => None,
+            Resolved::Account { .. } | Resolved::Harness { .. } => None,
         }
     }
 
@@ -584,6 +646,69 @@ impl Picker<'_> {
         out
     }
 
+    /// Harness logins with room that may take a research subagent's whole task, in file order.
+    fn harness_targets(&mut self, excluded: &[String]) -> Vec<Resolved> {
+        let mut out = Vec::new();
+        for login in &self.snapshot.harness {
+            let name = format!("agy.{login}");
+            if excluded.contains(&name)
+                || self.snapshot.locked.contains(login)
+                || self.penalties.penalised(&name, self.now_ms, None)
+            {
+                continue;
+            }
+            out.push(Resolved::Harness {
+                name,
+                login: login.clone(),
+            });
+        }
+        out
+    }
+
+    /// Google profiles that may take this research request, in ranking order: holding the
+    /// researcher role, with room at the tier, a model whose tier serves it, and a billing the
+    /// data rule allows for the request (a free key takes no repository content).
+    fn google_targets(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
+        let mut out = Vec::new();
+        for name in self.snapshot.ranked_names(ask.tier) {
+            let Some(profile) = self.snapshot.google.iter().find(|g| g.name == name) else {
+                continue;
+            };
+            let key = format!("google.{name}");
+            if excluded.contains(&key)
+                || self.snapshot.locked.contains(&name)
+                || !self.snapshot.roles.holds(&name, Role::Researcher)
+                || self.penalties.penalised(&key, self.now_ms, Some(ask.tier))
+            {
+                continue;
+            }
+            let Some(model) = profile.model_for(ask.tier) else {
+                continue;
+            };
+            if !ask
+                .body
+                .is_some_and(|body| crate::providers::google::takes(body, &profile.billing))
+            {
+                let said = format!("{key}\0{}", ask.session_profile.unwrap_or_default());
+                if self.penalties.first_note(&said) {
+                    tracing::info!(
+                        profile = %name,
+                        "a free Google key takes no repository content: skipped for this session's research"
+                    );
+                }
+                continue;
+            }
+            out.push(Resolved::Account {
+                name: key,
+                provider: ProviderId::Google,
+                profile: Some(name),
+                model: Some(model.to_owned()),
+                endpoint: profile.endpoint.clone(),
+            });
+        }
+        out
+    }
+
     /// Whether a target may take the main agent's work (and, in failover mode, everything a
     /// session does): an Anthropic account or the session's own login that is a master or
     /// unassigned, a Z.ai or local profile made a master, or an unassigned one in
@@ -603,6 +728,8 @@ impl Picker<'_> {
                 ..
             } => roles.helper_for_main(Some(name)),
             Resolved::Account { profile, .. } => roles.helper_for_main(profile.as_deref()),
+            // A harness login runs research subagents' tasks, never the main agent.
+            Resolved::Harness { .. } => false,
         }
     }
 
@@ -681,7 +808,7 @@ impl Picker<'_> {
                 reserve.push(target);
             }
         }
-        let helpers: Vec<Resolved> = self
+        let mut helpers: Vec<Resolved> = self
             .alternates(ask, excluded)
             .into_iter()
             .filter(|t| {
@@ -701,6 +828,9 @@ impl Picker<'_> {
                 profile.is_some_and(|p| self.snapshot.roles.holds(p, role))
             })
             .collect();
+        if role == Role::Researcher {
+            helpers.extend(self.google_targets(ask, excluded));
+        }
         // Urgency wins over "master last" where they meet: a master whose room is running (it
         // lapses at a deadline) is spent before a role holder with nothing running opens a new
         // window, and before an alternate that loses nothing by waiting.
@@ -741,7 +871,7 @@ impl Picker<'_> {
                     profile: Some(profile),
                     ..
                 } => roles.extreme(profile),
-                Resolved::Account { .. } => false,
+                Resolved::Account { .. } | Resolved::Harness { .. } => false,
             });
         }
         if self.snapshot.roles.in_use() {
@@ -750,6 +880,15 @@ impl Picker<'_> {
             if let (Mode::Balance, Some(role)) = (self.snapshot.roles.mode(), ask.role) {
                 out = self.place_by_role(role, ask, excluded, out);
             }
+        }
+        if ask.role == Some(Role::Researcher)
+            && ask.tier != Tier::T1
+            && self.snapshot.roles.mode() == Mode::Balance
+        {
+            // A harness login's plan room lapses like a subscription's: the task goes there first.
+            let mut first = self.harness_targets(excluded);
+            first.append(&mut out);
+            out = first;
         }
         if let Some(prefer) = prefer
             && let Some(at) = out
@@ -834,6 +973,7 @@ mod tests {
             prompt_tokens: 1_000,
             max_tokens: 1_000,
             role: None,
+            body: None,
         }
     }
 
@@ -1075,6 +1215,7 @@ mod tests {
             prompt_tokens: 1_000,
             max_tokens: 1_000,
             role: Some(role),
+            body: None,
         }
     }
 
@@ -1422,6 +1563,7 @@ mod lock_tests {
             prompt_tokens: 100,
             max_tokens: 100,
             role: None,
+            body: None,
         }
     }
 
@@ -1565,6 +1707,7 @@ mod tier_tests {
             prompt_tokens: 100,
             max_tokens: 100,
             role: None,
+            body: None,
         }
     }
 
@@ -1694,5 +1837,279 @@ mod tier_tests {
         assert!(roles.extreme("e") && !roles.extreme("r") && !roles.extreme("unassigned"));
         assert_eq!(roles.tier_of(Role::Extreme), Tier::T1);
         assert_eq!(roles.tier_of(Role::Documentation), Tier::T4);
+    }
+}
+
+#[cfg(test)]
+mod research_tests {
+    use super::*;
+
+    fn table(anthropic: AnthropicMode) -> RouteTable {
+        RouteTable {
+            anthropic,
+            ..RouteTable::default()
+        }
+    }
+
+    fn ask(tier: Tier) -> Ask<'static> {
+        Ask {
+            tier,
+            session_profile: Some("main"),
+            needs_tools: false,
+            prompt_tokens: 1_000,
+            max_tokens: 1_000,
+            role: None,
+            body: None,
+        }
+    }
+
+    fn keys(targets: &[Resolved]) -> Vec<String> {
+        targets
+            .iter()
+            .map(|t| format!("{}:{}", t.kind(), t.key()))
+            .collect()
+    }
+
+    /// Research placement: a harness login, a Google profile, and an Anthropic researcher.
+    fn research_snapshot(billing: Billing) -> Snapshot {
+        let account = |name: &str, provider, eligible: &[Tier]| Account {
+            name: name.into(),
+            provider,
+            eligible: eligible.to_vec(),
+        };
+        let tiers = [Tier::T2, Tier::T3, Tier::T4];
+        Snapshot {
+            accounts: vec![
+                account("main", ProviderId::Anthropic, &tiers),
+                account("scout", ProviderId::Anthropic, &tiers),
+                account("gem", ProviderId::Google, &[Tier::T3, Tier::T4]),
+            ],
+            ranked: tiers
+                .iter()
+                .map(|t| {
+                    (
+                        *t,
+                        vec!["gem".to_owned(), "main".to_owned(), "scout".to_owned()],
+                    )
+                })
+                .collect(),
+            google: vec![GoogleProfile {
+                name: "gem".into(),
+                identity: "google:gem-proj".into(),
+                billing,
+                endpoint: None,
+                models: vec![
+                    ("gemini-4-neon".into(), Tier::T2),
+                    ("gemini-4-hydrogen".into(), Tier::T3),
+                ],
+            }],
+            harness: vec!["agy1".into()],
+            roles: RoleView {
+                of: HashMap::from([
+                    ("main".to_owned(), vec![Role::Master]),
+                    ("scout".to_owned(), vec![Role::Researcher]),
+                    ("gem".to_owned(), vec![Role::Researcher]),
+                ]),
+                ..RoleView::default()
+            },
+            ..Snapshot::default()
+        }
+    }
+
+    fn research(tier: Tier, body: Option<&serde_json::Value>) -> Ask<'_> {
+        Ask {
+            role: Some(Role::Researcher),
+            session_profile: Some("main"),
+            body,
+            ..ask(tier)
+        }
+    }
+
+    fn plain_question() -> serde_json::Value {
+        serde_json::json!({ "messages": [{ "role": "user", "content": "What changed in Rust 2024?" }] })
+    }
+
+    fn repository_work() -> serde_json::Value {
+        serde_json::json!({ "messages": [
+            { "role": "assistant", "content": [{ "type": "tool_use", "id": "t", "name": "Read", "input": {} }] },
+            { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t", "content": "fn main() {}" }] },
+        ] })
+    }
+
+    fn research_order(
+        snapshot: &Snapshot,
+        ask: &Ask<'_>,
+        penalties: &mut Penalties,
+    ) -> Vec<String> {
+        let table = table(AnthropicMode::Sticky);
+        let mut picker = Picker {
+            table: &table,
+            snapshot,
+            penalties,
+            now_ms: 1,
+        };
+        keys(&picker.choose(ask, &[], None))
+    }
+
+    #[test]
+    fn a_research_subagent_goes_to_the_harness_first_then_google_then_its_role_holder() {
+        let snapshot = research_snapshot(Billing::Metered {
+            daily_budget_usd: 5.0,
+        });
+        let body = plain_question();
+        let order = research_order(
+            &snapshot,
+            &research(Tier::T4, Some(&body)),
+            &mut Penalties::default(),
+        );
+        assert_eq!(
+            order,
+            [
+                "harness:agy.agy1",
+                "google:google.gem",
+                "anthropic:scout",
+                "session:session"
+            ],
+            "the main agent's own login stays behind the research targets, never ahead"
+        );
+        // The same request from the main agent (no role) sees none of them.
+        let main = Ask {
+            role: None,
+            ..research(Tier::T4, Some(&body))
+        };
+        assert_eq!(
+            research_order(&snapshot, &main, &mut Penalties::default()),
+            ["session:session"]
+        );
+    }
+
+    #[test]
+    fn google_is_offered_the_cheapest_model_that_serves_the_tier_and_never_t1_work() {
+        let snapshot = research_snapshot(Billing::Metered {
+            daily_budget_usd: 5.0,
+        });
+        let profile = snapshot.google.first().unwrap();
+        assert_eq!(
+            profile.model_for(Tier::T2),
+            Some("gemini-4-neon"),
+            "only Neon serves T2"
+        );
+        assert_eq!(
+            profile.model_for(Tier::T3),
+            Some("gemini-4-hydrogen"),
+            "Hydrogen serves T3 and costs less than Neon"
+        );
+        assert_eq!(profile.model_for(Tier::T4), Some("gemini-4-hydrogen"));
+        assert_eq!(profile.model_for(Tier::T1), None, "nothing here is T1");
+        let body = plain_question();
+        let table = table(AnthropicMode::Sticky);
+        let mut penalties = Penalties::default();
+        let mut picker = Picker {
+            table: &table,
+            snapshot: &snapshot,
+            penalties: &mut penalties,
+            now_ms: 1,
+        };
+        let for_t3 = picker.choose(&research(Tier::T3, Some(&body)), &[], None);
+        assert!(for_t3.iter().any(|t| matches!(t, Resolved::Account {
+            provider: ProviderId::Google, model: Some(m), .. } if m == "gemini-4-hydrogen")));
+        let t1 = picker.choose(&research(Tier::T1, Some(&body)), &[], None);
+        assert!(
+            t1.iter().all(|t| matches!(t, Resolved::Session { .. })),
+            "fable work stays on the owner's own login: {t1:?}"
+        );
+    }
+
+    #[test]
+    fn a_free_google_profile_is_skipped_for_repository_content_and_the_skip_is_noted_once() {
+        let snapshot = research_snapshot(Billing::Free);
+        let (plain, repo) = (plain_question(), repository_work());
+        let mut penalties = Penalties::default();
+        assert!(
+            research_order(&snapshot, &research(Tier::T3, Some(&plain)), &mut penalties)
+                .contains(&"google:google.gem".to_owned()),
+            "a documentation question is not repository content"
+        );
+        for _ in 0..3 {
+            let order = research_order(&snapshot, &research(Tier::T3, Some(&repo)), &mut penalties);
+            assert!(
+                !order.contains(&"google:google.gem".to_owned()),
+                "{order:?}"
+            );
+        }
+        assert!(
+            !penalties.first_note("google.gem\0main"),
+            "noted the first time it was skipped, so not again"
+        );
+        let paid = research_snapshot(Billing::Credits {
+            monthly_usd: 10.0,
+            rollover_months: 12,
+        });
+        assert!(
+            research_order(
+                &paid,
+                &research(Tier::T3, Some(&repo)),
+                &mut Penalties::default()
+            )
+            .contains(&"google:google.gem".to_owned()),
+            "a billing-enabled key may see repository content"
+        );
+    }
+
+    #[test]
+    fn a_harness_login_with_no_room_a_tried_one_and_a_sitting_out_one_are_not_offered() {
+        let body = plain_question();
+        let mut snapshot = research_snapshot(Billing::Free);
+        snapshot.harness.clear();
+        let mut penalties = Penalties::default();
+        assert!(
+            !research_order(&snapshot, &research(Tier::T4, Some(&body)), &mut penalties)
+                .iter()
+                .any(|k| k.starts_with("harness:")),
+            "no login with room"
+        );
+        snapshot.harness = vec!["agy1".into()];
+        penalties.penalise("agy.agy1", Some(60_000), "needs a sign-in", 1, None, None);
+        assert!(
+            !research_order(&snapshot, &research(Tier::T4, Some(&body)), &mut penalties)
+                .iter()
+                .any(|k| k.starts_with("harness:")),
+            "sitting out"
+        );
+        let table = table(AnthropicMode::Sticky);
+        let mut fresh = Penalties::default();
+        let mut picker = Picker {
+            table: &table,
+            snapshot: &snapshot,
+            penalties: &mut fresh,
+            now_ms: 1,
+        };
+        let tried = picker.choose(
+            &research(Tier::T4, Some(&body)),
+            &["agy.agy1".to_owned()],
+            None,
+        );
+        assert!(
+            !keys(&tried).iter().any(|k| k.starts_with("harness:")),
+            "already tried"
+        );
+    }
+
+    #[test]
+    fn research_placement_is_part_of_load_balancing_only() {
+        let mut snapshot = research_snapshot(Billing::Free);
+        snapshot.roles.settings.mode = Mode::Failover;
+        let body = plain_question();
+        let order = research_order(
+            &snapshot,
+            &research(Tier::T4, Some(&body)),
+            &mut Penalties::default(),
+        );
+        assert!(
+            !order
+                .iter()
+                .any(|k| k.starts_with("harness:") || k.starts_with("google:")),
+            "failover mode has no role placement: {order:?}"
+        );
     }
 }

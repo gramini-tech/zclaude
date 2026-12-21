@@ -167,7 +167,7 @@ async fn run_with(checker: Arc<Checker>, tokens: &[&str]) -> String {
             source: Arc::new(super::attempts::Fixed),
             each: tokens.iter().map(|t| (None, login(t))).collect(),
         },
-        request,
+        request.into(),
     );
     let parts: Vec<Bytes> = out.map(|r| r.unwrap()).collect().await;
     String::from_utf8(parts.concat()).unwrap()
@@ -187,7 +187,7 @@ async fn a_login_renewed_while_the_reply_streamed_checks_on_its_new_token() {
             source: Arc::new(super::attempts::Fixed),
             each: vec![(Some("work".into()), login("revoked"))],
         },
-        request,
+        request.into(),
     )
     .map(|r| r.unwrap())
     .collect()
@@ -301,7 +301,7 @@ async fn a_check_without_the_sessions_identity_is_refused_as_the_subscription_do
             source: Arc::new(super::attempts::Fixed),
             each: vec![(None, token_only)],
         },
-        request,
+        request.into(),
     )
     .map(|r| r.unwrap())
     .collect()

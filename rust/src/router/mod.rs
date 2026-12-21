@@ -6,6 +6,7 @@ pub mod attribution;
 pub mod check;
 pub mod classify;
 pub mod control;
+pub mod harness;
 pub mod headers;
 pub mod ledger;
 pub mod locks;
@@ -17,6 +18,7 @@ pub mod safeguard;
 pub mod select;
 pub mod server;
 pub mod sse;
+pub mod translated;
 
 #[cfg(test)]
 mod tests;

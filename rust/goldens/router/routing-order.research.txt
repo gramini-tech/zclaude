@@ -1,0 +1,39 @@
+research/balanced/a1 fable: session:session
+research/balanced/a1 opus: anthropic:a1
+research/balanced/a1 sonnet: anthropic:a2 anthropic:a1
+research/balanced/a1 haiku: anthropic:a2 anthropic:a1
+research/balanced/a1 non-claude: anthropic:a1
+research/balanced/a1 subagent Explore @haiku documentation: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gfree google:google.gpaid anthropic:a2 anthropic:a1
+research/balanced/a1 subagent Explore @haiku repository: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gpaid anthropic:a2 anthropic:a1
+research/balanced/a1 subagent Explore @sonnet documentation: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gfree google:google.gpaid anthropic:a2 anthropic:a1
+research/balanced/a1 subagent Explore @sonnet repository: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gpaid anthropic:a2 anthropic:a1
+research/balanced/a1 subagent Plan @sonnet documentation: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gfree google:google.gpaid anthropic:a2 anthropic:a1
+research/balanced/a1 subagent Plan @sonnet repository: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gpaid anthropic:a2 anthropic:a1
+research/balanced/a1 subagent general-purpose @sonnet documentation: anthropic:a2 anthropic:a1
+research/balanced/a1 subagent general-purpose @sonnet repository: anthropic:a2 anthropic:a1
+research/sticky/a1 fable: session:session
+research/sticky/a1 opus: session:session
+research/sticky/a1 sonnet: anthropic:a2 anthropic:a1
+research/sticky/a1 haiku: anthropic:a2 anthropic:a1
+research/sticky/a1 non-claude: session:session
+research/sticky/a1 subagent Explore @haiku documentation: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gfree google:google.gpaid anthropic:a2 anthropic:a1
+research/sticky/a1 subagent Explore @haiku repository: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gpaid anthropic:a2 anthropic:a1
+research/sticky/a1 subagent Explore @sonnet documentation: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gfree google:google.gpaid anthropic:a2 anthropic:a1
+research/sticky/a1 subagent Explore @sonnet repository: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gpaid anthropic:a2 anthropic:a1
+research/sticky/a1 subagent Plan @sonnet documentation: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gfree google:google.gpaid anthropic:a2 anthropic:a1
+research/sticky/a1 subagent Plan @sonnet repository: harness:agy.agy1 anthropic:a4 zai:glm.glm google:google.gpaid anthropic:a2 anthropic:a1
+research/sticky/a1 subagent general-purpose @sonnet documentation: anthropic:a2 anthropic:a1
+research/sticky/a1 subagent general-purpose @sonnet repository: anthropic:a2 anthropic:a1
+research-no-room/balanced/a1 fable: session:session
+research-no-room/balanced/a1 opus: anthropic:a1
+research-no-room/balanced/a1 sonnet: anthropic:a2 anthropic:a1
+research-no-room/balanced/a1 haiku: anthropic:a2 anthropic:a1
+research-no-room/balanced/a1 non-claude: anthropic:a1
+research-no-room/balanced/a1 subagent Explore @haiku documentation: anthropic:a4 zai:glm.glm google:google.gfree google:google.gpaid anthropic:a2 anthropic:a1
+research-no-room/balanced/a1 subagent Explore @haiku repository: anthropic:a4 zai:glm.glm google:google.gpaid anthropic:a2 anthropic:a1
+research-no-room/balanced/a1 subagent Explore @sonnet documentation: anthropic:a4 zai:glm.glm google:google.gfree google:google.gpaid anthropic:a2 anthropic:a1
+research-no-room/balanced/a1 subagent Explore @sonnet repository: anthropic:a4 zai:glm.glm google:google.gpaid anthropic:a2 anthropic:a1
+research-no-room/balanced/a1 subagent Plan @sonnet documentation: anthropic:a4 zai:glm.glm google:google.gfree google:google.gpaid anthropic:a2 anthropic:a1
+research-no-room/balanced/a1 subagent Plan @sonnet repository: anthropic:a4 zai:glm.glm google:google.gpaid anthropic:a2 anthropic:a1
+research-no-room/balanced/a1 subagent general-purpose @sonnet documentation: anthropic:a2 anthropic:a1
+research-no-room/balanced/a1 subagent general-purpose @sonnet repository: anthropic:a2 anthropic:a1

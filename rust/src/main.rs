@@ -260,6 +260,20 @@ fn snapshot() -> Result<()> {
         ));
     }
     cli::out(&format!("zai      {}", snap.zai.join(", ")));
+    for profile in &snap.google {
+        cli::out(&format!(
+            "google   {} ({}), models: {}",
+            profile.name,
+            profile.identity,
+            profile
+                .models
+                .iter()
+                .map(|(id, tier)| format!("{id} {tier}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    cli::out(&format!("harness  {}", snap.harness.join(", ")));
     for server in &snap.local {
         cli::out(&format!(
             "local    {} {} as {} (tools: {})",
@@ -336,6 +350,11 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         std::env::current_dir().unwrap_or_default(),
     ));
     router.logins = Arc::<Machine>::clone(&machine);
+    router.harness = Some(Arc::new(zclaude::router::harness::Host::live(
+        home.clone(),
+        std::env::current_dir().unwrap_or_default(),
+        zclaude::providers::harness::antigravity::Antigravity::new(router.tiers.clone()),
+    )));
     router.control = Arc::new(zclaude::router::control::Control::with_app(Arc::new(
         Daemon {
             machine: Arc::clone(&machine),

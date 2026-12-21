@@ -20,6 +20,7 @@
 //!   translated upstream's errors are re-shaped as Anthropic errors keeping the reason.
 
 pub mod anthropic;
+pub mod body;
 pub mod catalog;
 mod chat;
 pub mod google;
@@ -784,6 +785,22 @@ pub fn listing() -> Vec<Listing> {
             }
         })
         .collect()
+}
+
+/// Claude Code's session id header, which a driver reads (for a translator's per-session
+/// state) before dropping it.
+pub const SESSION_HEADER: &str = "x-claude-code-session-id";
+
+/// The key a translated exchange keeps its per-session state under: Claude Code's session id
+/// when the request carries one, else the account. The one place it is decided, so a request
+/// and its reply are translated under the same key.
+#[must_use]
+pub fn session_key<'a>(headers: &'a HeaderMap, account: &'a str) -> &'a str {
+    headers
+        .get(SESSION_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(account)
 }
 
 /// Every header a policy lets through, the always-dropped ones removed.

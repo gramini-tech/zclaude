@@ -33,7 +33,7 @@ const ACCOUNTS: [(&str, &str, &[&str], bool); 5] = [
     ("a5", "default_claude_pro", &[], true),
 ];
 
-fn machine(dir: &std::path::Path, roles: bool) -> Machine {
+pub(super) fn machine(dir: &std::path::Path, roles: bool) -> Machine {
     let home = Home::at(dir);
     let now = crate::model::time::now_js();
     let mut profiles = serde_json::Map::new();
@@ -94,7 +94,7 @@ fn machine(dir: &std::path::Path, roles: bool) -> Machine {
 
 /// The vocabulary the router speaks: what a request is classed as.
 type Class = Tier;
-const REQUESTS: [(&str, Class); 5] = [
+pub(super) const REQUESTS: [(&str, Class); 5] = [
     ("fable", Tier::T1),
     ("opus", Tier::T2),
     ("sonnet", Tier::T3),
@@ -102,7 +102,7 @@ const REQUESTS: [(&str, Class); 5] = [
     // A model id that is not a Claude family: the tier the table gives it, else T2.
     ("non-claude", Tier::T2),
 ];
-const PENALISED: Class = Tier::T3;
+pub(super) const PENALISED: Class = Tier::T3;
 
 fn ask_of(
     klass: Class,
@@ -116,10 +116,11 @@ fn ask_of(
         prompt_tokens: 1000,
         max_tokens: 4096,
         role,
+        body: None,
     }
 }
 
-fn class_named(label: &str) -> Class {
+pub(super) fn class_named(label: &str) -> Class {
     REQUESTS.iter().find(|(l, _)| *l == label).unwrap().1
 }
 

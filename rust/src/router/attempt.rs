@@ -5,9 +5,11 @@
 //! most four distinct targets; nothing is committed to the client until the
 //! loop has an answer to give.
 
+use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use futures_util::Stream;
 use http::{HeaderMap, Method};
 use serde_json::Value;
 
@@ -114,13 +116,24 @@ pub enum Answer {
     Exhausted { refusals: Vec<String> },
 }
 
+/// A reply already in Anthropic's format, streamed: a translated provider's, or a harness
+/// task's.
+pub type EventStream = Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>>;
+
 /// An upstream response: still streaming, or read whole (a JSON reply, read to classify it).
 pub enum Upstream {
+    /// The provider's own bytes, relayed as they come.
     Stream(reqwest::Response),
     Whole {
         status: http::StatusCode,
         headers: HeaderMap,
         body: Bytes,
+    },
+    /// Anthropic SSE the router produced (a translator's output, a harness task's text).
+    Events {
+        status: http::StatusCode,
+        headers: HeaderMap,
+        body: EventStream,
     },
 }
 
@@ -129,7 +142,7 @@ impl Upstream {
     pub fn status(&self) -> http::StatusCode {
         match self {
             Self::Stream(r) => r.status(),
-            Self::Whole { status, .. } => *status,
+            Self::Whole { status, .. } | Self::Events { status, .. } => *status,
         }
     }
 
@@ -137,9 +150,31 @@ impl Upstream {
     pub fn headers(&self) -> &HeaderMap {
         match self {
             Self::Stream(r) => r.headers(),
-            Self::Whole { headers, .. } => headers,
+            Self::Whole { headers, .. } | Self::Events { headers, .. } => headers,
         }
     }
+
+    /// The body of a streamed reply as one stream of byte chunks; a whole reply is its one chunk.
+    pub fn into_stream(self) -> EventStream {
+        use futures_util::StreamExt as _;
+        match self {
+            Self::Stream(r) => Box::pin(r.bytes_stream().map(|c| c.map_err(std::io::Error::other))),
+            Self::Whole { body, .. } => Box::pin(futures_util::stream::once(async move {
+                Ok::<_, std::io::Error>(body)
+            })),
+            Self::Events { body, .. } => body,
+        }
+    }
+}
+
+/// What a sent request is, for judging its reply.
+struct Sent<'a> {
+    target: &'a Resolved,
+    provider: ProviderId,
+    credential: &'a Credential,
+    translated: bool,
+    /// Tries already made on this target for this request.
+    attempts: u64,
 }
 
 /// Everything one request's attempts share.
@@ -155,6 +190,8 @@ pub struct Attempts<'a> {
     pub body: &'a Bytes,
     pub parsed: Option<&'a Value>,
     pub request: &'a Request,
+    /// Runs a research subagent's task on a harness login; `None`: no harness here.
+    pub harness: Option<&'a crate::router::harness::Host>,
 }
 
 /// What `run` asks of the selector between attempts.
@@ -259,6 +296,9 @@ impl Attempts<'_> {
                 self.request.normalized.clone(),
                 Some(self.anthropic_base.to_owned()),
             )),
+            Resolved::Harness { .. } => Err(Step::next(
+                "a harness login runs a task, it is sent no model call".to_owned(),
+            )),
             Resolved::Account {
                 provider,
                 profile,
@@ -284,6 +324,9 @@ impl Attempts<'_> {
 
     /// Node's `attemptOnce`: one send, and what to do about the answer.
     async fn once(&self, target: &Resolved, same_target_attempts: u64) -> (Option<Upstream>, Step) {
+        if let Resolved::Harness { login, .. } = target {
+            return self.task_once(login).await;
+        }
         let (provider, credential, model, endpoint) = match self.resolve(target) {
             Ok(resolved) => resolved,
             Err(step) => return (None, step),
@@ -306,6 +349,7 @@ impl Attempts<'_> {
             Ok(prepared) => prepared,
             Err(Unsupported(why)) => return (None, Step::next(why)),
         };
+        let translated = prepared.translated;
         let quiet = self.method == Method::GET || self.method == Method::HEAD;
         let mut call = self
             .client
@@ -337,17 +381,48 @@ impl Attempts<'_> {
                 return (None, Step::of(verdict));
             }
         };
+        self.judge(
+            Sent {
+                target,
+                provider,
+                credential: &credential,
+                translated,
+                attempts: same_target_attempts,
+            },
+            upstream,
+        )
+        .await
+    }
+
+    /// What a reply that came is, and what to do about it: its quota headers filed, the driver's
+    /// verdict (a 401 given a newer token to try), and a translated reply made Anthropic's.
+    async fn judge(&self, sent: Sent<'_>, upstream: reqwest::Response) -> (Option<Upstream>, Step) {
+        let Sent {
+            target,
+            provider,
+            credential,
+            translated,
+            attempts,
+        } = sent;
+        let driver = driver(provider);
+        let now = crate::model::time::now_js();
+        let tier = Some(self.request.tier);
         // The reply's quota headers, filed under the account it went out on.
         let owner = match target {
             Resolved::Session { .. } => self.request.session_profile.as_deref(),
             Resolved::Account { profile, .. } => profile.as_deref(),
+            Resolved::Harness { .. } => None,
         };
         self.logins.observe(owner, provider, upstream.headers());
         let status = upstream.status();
-        let upstream = read_if_json(upstream).await;
+        let upstream = if translated {
+            read_translated(upstream).await
+        } else {
+            read_if_json(upstream).await
+        };
         let body = match &upstream {
             Upstream::Whole { body, .. } => Some(body.as_ref()),
-            Upstream::Stream(_) => None,
+            Upstream::Stream(_) | Upstream::Events { .. } => None,
         };
         let reply = Reply {
             status: status.as_u16(),
@@ -356,7 +431,7 @@ impl Attempts<'_> {
             error: None,
             streamed: false,
             now_ms: now,
-            attempts: same_target_attempts,
+            attempts,
             burst: self.burst,
             tier,
             jitter: rand_unit(),
@@ -364,21 +439,58 @@ impl Attempts<'_> {
         let own = self.request.session_profile.as_deref();
         let mut step = match target {
             Resolved::Session { .. } => session_step(driver, &reply, own),
-            Resolved::Account { .. } => Step::of(driver.classify(&reply)),
+            Resolved::Account { .. } | Resolved::Harness { .. } => {
+                Step::of(driver.classify(&reply))
+            }
         };
         // A 401 is about the token, not the account: go again on the token that replaced it, and
         // sit the account out only when there is none.
         if step.verdict == Verdict::Reauth
             && let (Resolved::Account { profile, .. }, Credential::Secret(refused)) =
-                (target, &credential)
+                (target, credential)
         {
-            let replaced = same_target_attempts < MAX_RENEWED
+            let replaced = attempts < MAX_RENEWED
                 && renewed(self.logins, profile.as_deref().unwrap_or_default(), refused)
                     .await
                     .is_some();
             step = Step::of(after_refused_login(replaced));
         }
+        if translated && matches!(step.verdict, Verdict::Serve | Verdict::Surface) {
+            let session = providers::session_key(self.incoming, target.key());
+            return match crate::router::translated::into_anthropic(driver, upstream, session) {
+                Ok(upstream) => (Some(upstream), step),
+                Err(why) => (None, Step::next(why)),
+            };
+        }
         (Some(upstream), step)
+    }
+
+    /// A research subagent's whole task on a harness login. A refusal before any output is a
+    /// move to the next target (the login sitting out when it needs the owner or is down).
+    async fn task_once(&self, login: &str) -> (Option<Upstream>, Step) {
+        let Some(host) = self.harness else {
+            return (
+                None,
+                Step::next("no harness is set up on this router".to_owned()),
+            );
+        };
+        match host.serve(login, self.parsed, self.incoming).await {
+            Ok(upstream) => (Some(upstream), Step::of(Verdict::Serve)),
+            Err(refused) => {
+                let penalty = refused.sit_out_ms.map(|ms| Penalty {
+                    scope: PenaltyScope::Account,
+                    for_ms: Some(ms),
+                    why: refused.why.clone(),
+                });
+                (
+                    None,
+                    Step::of(Verdict::Next {
+                        penalty,
+                        why: refused.why,
+                    }),
+                )
+            }
+        }
     }
 }
 
@@ -390,6 +502,26 @@ async fn read_if_json(upstream: reqwest::Response) -> Upstream {
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("json"));
     if !json {
+        return Upstream::Stream(upstream);
+    }
+    let (status, headers) = (upstream.status(), upstream.headers().clone());
+    Upstream::Whole {
+        status,
+        headers,
+        body: upstream.bytes().await.unwrap_or_default(),
+    }
+}
+
+/// A translated provider's reply: a successful event stream stays streaming; everything else
+/// is read whole (an error body is read to be classified and re-shaped, whatever its type).
+async fn read_translated(upstream: reqwest::Response) -> Upstream {
+    let streaming = upstream.status().is_success()
+        && upstream
+            .headers()
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.contains("event-stream"));
+    if streaming {
         return Upstream::Stream(upstream);
     }
     let (status, headers) = (upstream.status(), upstream.headers().clone());

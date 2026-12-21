@@ -5,5 +5,7 @@ mod command_check;
 mod goldens_node;
 mod helpers_route;
 mod relay;
+mod research;
 mod roles;
 mod routing_golden;
+mod routing_research;

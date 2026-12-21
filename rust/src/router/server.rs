@@ -64,6 +64,8 @@ pub struct Router {
     pub rerank: Arc<tokio::sync::Notify>,
     /// The subagents the main agents started, and the conversations tagged as theirs.
     pub attribution: Arc<crate::router::attribution::Attribution>,
+    /// Runs research subagents' tasks on harness logins (`agy`); `None` where there is none.
+    pub harness: Option<Arc<crate::router::harness::Host>>,
     client: reqwest::Client,
     started: Instant,
     port: AtomicU64,
@@ -96,6 +98,7 @@ impl Router {
             names: Vec::new(),
             rerank: Arc::new(tokio::sync::Notify::new()),
             attribution: Arc::default(),
+            harness: None,
             client,
             started: Instant::now(),
             port: AtomicU64::new(0),
@@ -717,6 +720,7 @@ fn state_of(router: &Router) -> serde_json::Value {
 fn via_of(target: &Resolved) -> String {
     match target {
         Resolved::Session { .. } => "own login".into(),
+        Resolved::Harness { login, .. } => login.clone(),
         Resolved::Account {
             provider: ProviderId::Local,
             name,
@@ -732,7 +736,9 @@ fn via_of(target: &Resolved) -> String {
 
 fn table_name(target: &Resolved) -> &str {
     match target {
-        Resolved::Session { name } | Resolved::Account { name, .. } => name,
+        Resolved::Session { name }
+        | Resolved::Account { name, .. }
+        | Resolved::Harness { name, .. } => name,
     }
 }
 
@@ -750,13 +756,16 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
     };
     let body = collected.to_bytes();
     // A body that is not JSON is forwarded as it came and classified as nothing.
-    let parsed: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
-    let request = Classified::read(parsed.as_ref(), &parts.headers, &router.tiers);
-    let subagent = subagent_of(router, parsed.as_ref(), &request);
+    // Parsed once and shared: selection, the drivers, the command check and the ledger read
+    // this one tree (the check's stream holds a handle on it, not a copy).
+    let parsed: Option<Arc<serde_json::Value>> = serde_json::from_slice(&body).ok().map(Arc::new);
+    let request = Classified::read(parsed.as_deref(), &parts.headers, &router.tiers);
+    let subagent = subagent_of(router, parsed.as_deref(), &request);
     let ask = ask_of(
         &request,
         body.len(),
         subagent.as_ref().map(|(_, role)| *role),
+        parsed.as_deref(),
     );
     let conversation = request.conversation_key();
     let prefer = router
@@ -784,8 +793,9 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
         path_and_query: parts.uri.path_and_query().map_or("/", |pq| pq.as_str()),
         incoming: &parts.headers,
         body: &body,
-        parsed: parsed.as_ref(),
+        parsed: parsed.as_deref(),
         request: &request,
+        harness: router.harness.as_deref(),
     };
     let hold = Hold::of(router, started_at);
     let answer = loop {
@@ -971,13 +981,18 @@ struct Committing<'a> {
     subagent: Option<&'a (String, Role)>,
     /// The session's login and the parsed request, for the command check on a helper's reply.
     login: &'a http::HeaderMap,
-    parsed: Option<&'a serde_json::Value>,
+    parsed: Option<&'a Arc<serde_json::Value>>,
     started_at: u64,
     clock: Instant,
 }
 
 /// What selection is asked: the request's tier and needs, and a subagent's role.
-fn ask_of(request: &Classified, body_bytes: usize, role: Option<Role>) -> Ask<'_> {
+fn ask_of<'a>(
+    request: &'a Classified,
+    body_bytes: usize,
+    role: Option<Role>,
+    body: Option<&'a serde_json::Value>,
+) -> Ask<'a> {
     Ask {
         tier: request.tier,
         session_profile: request.session_profile.as_deref(),
@@ -990,6 +1005,7 @@ fn ask_of(request: &Classified, body_bytes: usize, role: Option<Role>) -> Ask<'_
         prompt_tokens: (body_bytes as f64 / 3.7).ceil() as u64,
         max_tokens: request.max_tokens,
         role,
+        body,
     }
 }
 
@@ -1028,23 +1044,54 @@ fn subagent_row(subagent: Option<&(String, Role)>) -> Row {
     }
 }
 
-/// What a ledger row says about the request and where it went.
-fn request_row(request: &Classified, target: &Resolved, subagent: Option<&(String, Role)>) -> Row {
+/// What a ledger row says about the request and where it went. `account` is the account the
+/// answer is filed under: an Anthropic profile, a Google project's identity (its counted
+/// windows read the rows back by it), a harness login.
+fn request_row(
+    request: &Classified,
+    target: &Resolved,
+    account: Option<String>,
+    subagent: Option<&(String, Role)>,
+) -> Row {
     Row {
         tier: request.tier.as_str().into(),
         kind: Some(target.kind().into()),
         session: request.session_profile.clone(),
-        account: match target {
-            Resolved::Session { .. } => request.session_profile.clone(),
-            Resolved::Account {
-                provider: ProviderId::Anthropic,
-                profile,
-                ..
-            } => profile.clone(),
-            Resolved::Account { .. } => None,
-        },
+        account,
         command_check: request.command_check,
         ..subagent_row(subagent)
+    }
+}
+
+/// The account a target's answer is filed under in the ledger.
+fn ledger_account(router: &Router, request: &Classified, target: &Resolved) -> Option<String> {
+    match target {
+        Resolved::Session { .. } => request.session_profile.clone(),
+        Resolved::Account {
+            provider: ProviderId::Anthropic,
+            profile,
+            ..
+        } => profile.clone(),
+        Resolved::Account {
+            provider: ProviderId::Google,
+            profile: Some(profile),
+            ..
+        } => Some(
+            router
+                .routing
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .snapshot
+                .google
+                .iter()
+                .find(|g| g.name == *profile)
+                .map_or_else(
+                    || crate::providers::google::identity(profile),
+                    |g| g.identity.clone(),
+                ),
+        ),
+        Resolved::Harness { login, .. } => Some(login.clone()),
+        Resolved::Account { .. } => None,
     }
 }
 
@@ -1116,7 +1163,10 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
         started_at,
         clock,
     } = how;
-    let checked = request.auto_mode_check && !target.is_anthropic();
+    // A harness task runs its own tools (under the research policy), so it has no call to check.
+    let checked = request.auto_mode_check
+        && !target.is_anthropic()
+        && !matches!(target, Resolved::Harness { .. });
     let status = upstream.status();
     // An answer binds the conversation where it was served, for its cache's lifetime (Node's bindConversation).
     if status.is_success() {
@@ -1153,7 +1203,12 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
         via: Some(via),
         attempts: attempt as u64,
         status: status.as_u16(),
-        ..request_row(request, target, subagent)
+        ..request_row(
+            request,
+            target,
+            ledger_account(router, request, target),
+            subagent,
+        )
     };
     match upstream {
         Upstream::Whole { body, .. } => {
@@ -1170,20 +1225,16 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
             };
             commit_whole(router, &body, row, clock, &request.normalized, response)
         }
-        Upstream::Stream(upstream) => {
+        streaming => {
             let inner: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>> =
                 match parsed.filter(|_| checked) {
                     Some(asked) => Box::pin(crate::router::check::checked_stream(
-                        upstream.bytes_stream(),
+                        streaming.into_stream(),
                         Arc::clone(&router.checker),
                         check_logins(router, request.session_profile.as_deref(), login),
-                        asked.clone(),
+                        Arc::clone(asked),
                     )),
-                    None => Box::pin(
-                        upstream
-                            .bytes_stream()
-                            .map(|chunk| chunk.map_err(std::io::Error::other)),
-                    ),
+                    None => streaming.into_stream(),
                 };
             let tapped = Tapped {
                 inner,

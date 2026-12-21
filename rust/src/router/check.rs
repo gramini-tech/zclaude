@@ -339,7 +339,7 @@ pub fn checked_stream<S, E>(
     upstream: S,
     checker: std::sync::Arc<Checker>,
     logins: CheckLogins,
-    request: Value,
+    request: std::sync::Arc<Value>,
 ) -> impl Stream<Item = std::io::Result<Bytes>>
 where
     S: Stream<Item = Result<Bytes, E>> + Send + 'static,
