@@ -4,7 +4,8 @@
 //! numbers are outstanding and fill in as they land; the highlighted row's
 //! account and what it borrows sit under the list, and the footer names the
 //! keys: arrows move, Enter launches, `a` adds a profile, `r` asks again, `s`
-//! signs a broken login back in, `m` cycles the permission mode.
+//! signs a broken login back in, `m` cycles the permission mode. The table
+//! itself ([`usage_table`]) is the host's menu's too.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::model::cli::Style;
-use crate::ops::table::{self, Counts, Options, Row};
+use crate::ops::table::{self, Counts, Options, Reading, Row};
 use crate::ops::text::sign_in_hint;
 
 use super::keys::Line;
@@ -134,9 +135,62 @@ pub fn hint_for(reading: Option<&Value>, profile: Option<&MenuProfile>) -> Optio
     })
 }
 
-/// The lines under the list: what is happening and which keys do what (Node's `renderFooter`).
+/// A usage table as a picker draws it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageTable {
+    /// The column names, in grey.
+    pub header: String,
+    /// A row per profile, with room for the cursor's mark before each.
+    pub rows: Vec<String>,
+    /// The name column's width.
+    pub width: usize,
+}
+
+/// The usage table as every picker draws it (the launch picker and the host's
+/// menu): the column names in grey, then a row per profile. `colour` paints a
+/// gauge by its percentage and `paint` a line by the view's style.
+#[must_use]
+pub fn usage_table(
+    rows: &[Row<'_>],
+    columns: usize,
+    now: f64,
+    colour: &dyn Fn(&str, f64) -> String,
+    paint: &dyn Fn(&str, Style) -> String,
+) -> UsageTable {
+    let laid = table::layout(
+        rows,
+        &Options {
+            columns,
+            now,
+            heading: "profile",
+            colour,
+            // The menu is drawn on a terminal that holds its own screen.
+            marks: crate::model::view::UNICODE,
+        },
+    );
+    UsageTable {
+        header: paint(&format!("  {}", laid.header), Style::Grey),
+        rows: laid.rows,
+        width: laid.width,
+    }
+}
+
+/// A table row with the cursor's mark before it; the marked row in cyan.
+#[must_use]
+pub fn marked_row(row: &str, here: bool, paint: &dyn Fn(&str, Style) -> String) -> String {
+    let marked = format!("{} {row}", if here { "❯" } else { " " });
+    if here {
+        paint(&marked, Style::Cyan)
+    } else {
+        marked
+    }
+}
+
+/// The lines under the list: which keys do what, in the one key-tip style every prompt
+/// and the in-session menu draw theirs with, then what the usage readings are doing.
 #[must_use]
 pub fn render_footer(
+    theme: &Theme,
     loading: bool,
     count: usize,
     total: usize,
@@ -144,20 +198,28 @@ pub fn render_footer(
     can_sign_in: bool,
     mode: Option<&str>,
 ) -> String {
-    let mode_key = mode.map_or_else(String::new, |m| format!(" · m mode: {m}"));
-    if !usage_enabled {
-        return format!("↑↓ move · enter launch · a add a profile{mode_key}");
+    let mode_label = mode.map(|m| format!("mode: {m}"));
+    let mut keys: Vec<(&str, &str)> =
+        vec![("↑↓", "navigate"), ("⏎", "launch"), ("a", "add a profile")];
+    if usage_enabled {
+        keys.push(("r", "refresh"));
+        if can_sign_in {
+            keys.push(("s", "sign in"));
+        }
     }
-    let sign_in = if can_sign_in { " · s sign in" } else { "" };
-    let keys = format!("↑↓ move · enter launch · a add a profile · r refresh{sign_in}{mode_key}");
-    if loading {
-        return format!("{keys}   (usage {count}/{total})");
+    if let Some(label) = &mode_label {
+        keys.push(("m", label));
     }
-    if count == total {
-        keys
+    let tip = theme.keys_help_tip(&keys);
+    if !usage_enabled || (!loading && count == total) {
+        return tip;
+    }
+    let status = if loading {
+        format!("   (usage {count}/{total})")
     } else {
-        format!("{keys} (some usage missing)")
-    }
+        " (some usage missing)".to_owned()
+    };
+    format!("{tip}{}", theme.text(super::theme::Ink::Dim, &status))
 }
 
 /// The picker.
@@ -313,29 +375,24 @@ impl View for Menu<'_> {
             .iter()
             .map(|profile| self.reading(&profile.id))
             .collect();
+        let parsed: Vec<Option<Reading>> = readings
+            .iter()
+            .map(|usage| usage.as_ref().and_then(Reading::parse))
+            .collect();
         let rows: Vec<Row<'_>> = self
             .profiles
             .iter()
-            .zip(&readings)
-            .map(|(profile, usage)| Row {
+            .zip(&parsed)
+            .map(|(profile, reading)| Row {
                 name: &profile.label,
-                usage: usage.as_ref(),
+                reading: reading.as_ref(),
                 busy: self.busy.get(&profile.id).copied(),
                 loading,
             })
             .collect();
         let plain = |gauge: &str, _pct: f64| gauge.to_owned();
-        let laid = table::layout(
-            &rows,
-            &Options {
-                columns,
-                now,
-                heading: "profile",
-                colour: &plain,
-                // The menu is drawn on a terminal that holds its own screen.
-                marks: crate::model::view::UNICODE,
-            },
-        );
+        let paint = |text: &str, style: Style| self.paint(text, style);
+        let laid = usage_table(&rows, columns, now, &plain, &paint);
         // The meta row has no account of its own to ask about.
         let measurable: Vec<&MenuProfile> = self.profiles.iter().filter(|p| !p.meta).collect();
         let known = measurable
@@ -346,31 +403,24 @@ impl View for Menu<'_> {
             .rows
             .iter()
             .enumerate()
-            .map(|(index, line)| {
-                let marked = format!("{} {line}", if index == self.cursor { "❯" } else { " " });
-                if index == self.cursor {
-                    self.paint(&marked, cyan)
-                } else {
-                    marked
-                }
-            })
+            .map(|(index, line)| marked_row(line, index == self.cursor, &paint))
             .collect();
         let current = self.profile(self.cursor);
         let hint = hint_for(current.and_then(|p| self.reading(&p.id)).as_ref(), current);
         let cut = current.is_some_and(|p| p.label.chars().count() > laid.width);
         let detail = self.paint(&render_detail(current, columns, cut, hint.as_ref()), grey);
-        let footer = self.paint(
-            &render_footer(
-                loading,
-                known,
-                measurable.len(),
-                self.store.is_some(),
-                hint.as_ref().is_some_and(|h| h.here),
-                self.mode.as_deref(),
-            ),
-            grey,
+        let footer = render_footer(
+            &Theme {
+                colour: self.console_colour,
+            },
+            loading,
+            known,
+            measurable.len(),
+            self.store.is_some(),
+            hint.as_ref().is_some_and(|h| h.here),
+            self.mode.as_deref(),
         );
-        let column_names = self.paint(&format!("  {}", laid.header), grey);
+        let column_names = laid.header;
         if loading {
             self.tick_at = Some(Instant::now() + SPINNER_TICK);
         } else {

@@ -1,7 +1,9 @@
 //! The select prompt (@inquirer/select): a question, a page of choices with
 //! the highlighted one marked `❯` and its description under the page, moved
 //! with the arrow keys, a typed number or a typed prefix, and chosen with
-//! Enter. Its answer line stays on screen as `✔ question answer`.
+//! Enter. Its answer line stays on screen as `✔ question answer`. The host's
+//! menu runs the same component: a heading line above the choices, more keys
+//! in the footer, and a digit that chooses its line at once ([`Select::choose`]).
 
 use std::time::{Duration, Instant};
 
@@ -24,6 +26,8 @@ pub enum Item {
     },
     /// A dim rule between groups of choices.
     Separator,
+    /// A line above the choices (a table's column names), never highlighted.
+    Heading(String),
 }
 
 impl Item {
@@ -49,8 +53,14 @@ impl Item {
         }
     }
 
+    /// A line above the choices that no key moves to.
+    #[must_use]
+    pub fn heading(text: &str) -> Self {
+        Self::Heading(text.to_owned())
+    }
+
     fn navigable(&self) -> bool {
-        !matches!(self, Self::Separator)
+        matches!(self, Self::Choice { .. })
     }
 }
 
@@ -71,6 +81,8 @@ pub struct Select {
     /// Whether the list wraps at its ends (it does unless told not to).
     pub loop_: bool,
     pub page_size: usize,
+    /// More keys named in the footer after the arrows and Enter (a host's own: `q close`).
+    pub extra_keys: Vec<(&'static str, &'static str)>,
     active: usize,
     done: bool,
     error: Option<String>,
@@ -89,6 +101,7 @@ impl Select {
             default: None,
             loop_: true,
             page_size: 7,
+            extra_keys: Vec::new(),
             active: 0,
             done: false,
             error: None,
@@ -102,6 +115,31 @@ impl Select {
     pub fn default(mut self, value: &str) -> Self {
         self.default = Some(value.to_owned());
         self
+    }
+
+    /// Name more keys in the footer, after the arrows and Enter.
+    #[must_use]
+    pub fn keys(mut self, keys: &[(&'static str, &'static str)]) -> Self {
+        self.extra_keys = keys.to_vec();
+        self
+    }
+
+    /// Choose the `n`th choice (from 0) at once, as a digit does; `false` when there is no such
+    /// choice, and nothing moved.
+    pub fn choose(&mut self, n: usize) -> bool {
+        let Some(at) = self
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(at, item)| item.navigable().then_some(at))
+            .nth(n)
+        else {
+            return false;
+        };
+        self.active = at;
+        self.changed = true;
+        self.done = true;
+        true
     }
 
     /// Where the list starts: the default when it is a choice, else the first choice.
@@ -132,6 +170,7 @@ impl Select {
     fn render_item(&self, index: usize, theme: Theme) -> String {
         match self.items.get(index).unwrap_or(&NO_ITEM) {
             Item::Separator => format!(" {}", theme.separator()),
+            Item::Heading(text) => format!(" {}", theme.help(text)),
             Item::Choice { name, .. } => {
                 let cursor = if index == self.active { "❯" } else { " " };
                 let line = format!("{cursor} {name}");
@@ -245,10 +284,12 @@ impl Select {
         page.into_iter().flatten().collect::<Vec<_>>().join("\n")
     }
 
-    fn answer_value(&self) -> String {
+    /// The value of the highlighted choice (empty on a line that is not one).
+    #[must_use]
+    pub fn value(&self) -> String {
         match self.selected() {
             Item::Choice { value, .. } => value.clone(),
-            Item::Separator => String::new(),
+            Item::Separator | Item::Heading(_) => String::new(),
         }
     }
 }
@@ -335,7 +376,7 @@ impl super::prompt::View for Select {
             let term = rl.line.to_lowercase();
             if let Some(at) = self.items.iter().position(|item| match item {
                 Item::Choice { name, .. } => name.to_lowercase().starts_with(&term),
-                Item::Separator => false,
+                Item::Separator | Item::Heading(_) => false,
             }) && at != self.active
             {
                 self.active = at;
@@ -352,7 +393,7 @@ impl super::prompt::View for Select {
         if self.done {
             let short = match self.selected() {
                 Item::Choice { short, .. } => short.clone(),
-                Item::Separator => String::new(),
+                Item::Separator | Item::Heading(_) => String::new(),
             };
             return Frame::content(format!(
                 "{} {} {}",
@@ -381,7 +422,9 @@ impl super::prompt::View for Select {
         if let Some(error) = &self.error {
             lines.push(theme.error(error));
         }
-        lines.push(theme.keys_help_tip(&[("↑↓", "navigate"), ("⏎", "select")]));
+        let mut keys: Vec<(&str, &str)> = vec![("↑↓", "navigate"), ("⏎", "select")];
+        keys.extend(self.extra_keys.iter().copied());
+        lines.push(theme.keys_help_tip(&keys));
         let content = super::ansi::trim_end(&lines.join("\n")).to_owned();
         Frame {
             content: format!("{content}{CURSOR_HIDE}"),
@@ -390,7 +433,7 @@ impl super::prompt::View for Select {
     }
 
     fn answer(&self) -> Option<String> {
-        self.done.then(|| self.answer_value())
+        self.done.then(|| self.value())
     }
 
     fn take_changed(&mut self) -> bool {
@@ -481,6 +524,36 @@ mod tests {
         assert!(select.answer().is_none());
         select.key(&key(Name::Return), &mut rl, now);
         assert_eq!(select.answer().as_deref(), Some("none"));
+    }
+
+    /// The host's menu: a heading over the choices, more keys in the footer, a digit choosing
+    /// its line at once, and nothing to move to at the ends of a list that does not wrap.
+    #[test]
+    fn a_heading_more_keys_and_a_choosing_digit() {
+        let mut select = Select::new(
+            "Which account?",
+            vec![
+                Item::heading("  profile  5 hours"),
+                Item::choice("work", Some("Max 5x")),
+                Item::Separator,
+                Item::choice("side", None),
+            ],
+        )
+        .keys(&[("1-2", "select"), ("q", "close")]);
+        select.loop_ = false;
+        select.start();
+        let now = Instant::now();
+        let mut rl = Line::default();
+        assert_eq!(
+            select.frame(&mut rl, &theme(), 80).content,
+            "? Which account?\n   profile  5 hours\n❯ work\n ──────────────\n  side\n \nMax 5x\n↑↓ navigate • ⏎ select • 1-2 select • q close\u{1b}[?25l"
+        );
+        select.key(&super::super::keys::named(Name::Up), &mut rl, now);
+        assert_eq!(select.active, 1, "no wrapping: the first choice stays");
+        assert!(!select.choose(5), "no fifth choice");
+        assert!(select.choose(1));
+        assert_eq!(select.answer().as_deref(), Some("side"));
+        assert!(select.take_changed(), "the choice is drawn settled");
     }
 
     #[test]

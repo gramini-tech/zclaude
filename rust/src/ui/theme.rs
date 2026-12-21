@@ -6,6 +6,8 @@
 
 use std::fmt::Write as _;
 
+use crate::model::cli::Style;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ink {
     Blue,
@@ -56,11 +58,36 @@ impl Theme {
 
     #[must_use]
     pub fn text(&self, ink: Ink, text: &str) -> String {
+        let (open, close) = self.ink(ink);
+        if open.is_empty() {
+            return text.to_owned();
+        }
+        format!("\u{1b}[{open}m{text}\u{1b}[{close}m")
+    }
+
+    /// The codes a text in `ink` is opened and closed with (none, for a plain theme), for
+    /// a caller that sets the ink before text of its own cutting.
+    #[must_use]
+    pub fn ink(&self, ink: Ink) -> (&'static str, &'static str) {
+        if self.colour { ink.codes() } else { ("", "") }
+    }
+
+    /// A status view's style in the theme's inks: what the bar and the host's menu say in the
+    /// look of the prompts, where the views' own codes (`cli::paint`) are the tables'.
+    #[must_use]
+    pub fn styled(&self, text: &str, style: Style) -> String {
         if !self.colour {
             return text.to_owned();
         }
-        let (open, close) = ink.codes();
-        format!("\u{1b}[{open}m{text}\u{1b}[{close}m")
+        let ink = match style {
+            Style::Red => Ink::Red,
+            Style::Green => Ink::Green,
+            Style::Yellow => Ink::Yellow,
+            Style::Cyan => Ink::Cyan,
+            Style::Dim | Style::Grey => Ink::Dim,
+            Style::Bold | Style::White => Ink::Bold,
+        };
+        self.text(ink, text)
     }
 
     /// The prefix of an unfinished prompt.
@@ -174,6 +201,17 @@ mod tests {
         assert_eq!(theme.error("bad"), "> bad");
         assert_eq!(theme.default_answer("work"), "(work)");
         assert_eq!(theme.keys_help_tip(&[("↑↓", "navigate")]), "↑↓ navigate");
+    }
+
+    #[test]
+    fn a_view_s_style_is_the_theme_s_ink() {
+        let plain = Theme::plain();
+        assert_eq!(plain.styled("x", Style::Cyan), "x");
+        assert_eq!(plain.ink(Ink::Bold), ("", ""));
+        let theme = Theme { colour: true };
+        assert_eq!(theme.styled("x", Style::Grey), "\u{1b}[2mx\u{1b}[22m");
+        assert_eq!(theme.styled("x", Style::Cyan), "\u{1b}[36mx\u{1b}[39m");
+        assert_eq!(theme.ink(Ink::Cyan), ("36", "39"));
     }
 
     #[test]

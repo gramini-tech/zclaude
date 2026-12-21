@@ -1,7 +1,8 @@
 //! The host: the child in a pseudo-terminal one row shorter than the real one,
 //! its output passed straight through (filter.rs), a shadow screen following
 //! it, the bar on the bottom row showing the machine as the daemon sees it
-//! (live.rs), and a menu on the menu key (menu.rs).
+//! (live.rs, bar.rs), and the launch picker's select as a menu on the menu
+//! key (menu.rs).
 //!
 //! Every write to the real terminal happens on this loop's thread, so the
 //! child's bytes and the bar's never interleave mid-sequence.
@@ -26,6 +27,7 @@ use crate::host::{Seed, actions::Action};
 use crate::launch::envs::Vars;
 use crate::model::paths::Home;
 use crate::ui::terminal::{self, Colour, RawMode};
+use crate::ui::theme::Theme;
 
 /// How many events wait for the loop. The pty reader blocks when they are all output the
 /// terminal has not caught up with, so a child is slowed instead of buffered without limit,
@@ -619,8 +621,16 @@ impl Host {
     fn piece(&mut self, piece: Piece, out: &mut impl Write, writer: &mut impl Write) -> Result<()> {
         match piece {
             Piece::Text(bytes) => self.text(&bytes, out)?,
-            // Not menu lines, and not typing while the menu is open.
-            Piece::Sequence(bytes) | Piece::Paste(bytes) => {
+            // The arrows are the menu's while it is open; any other sequence, and a paste,
+            // is the child's only when the menu is closed.
+            Piece::Sequence(bytes) => {
+                if self.menu.is_some() {
+                    self.text(&bytes, out)?;
+                } else {
+                    self.for_child.extend_from_slice(&bytes);
+                }
+            }
+            Piece::Paste(bytes) => {
                 if self.menu.is_none() {
                     self.for_child.extend_from_slice(&bytes);
                 }
@@ -649,24 +659,29 @@ impl Host {
     /// Typing: the menu's keys while it is open (and what follows the key that closes it is
     /// typing again), the child's otherwise.
     fn text(&mut self, bytes: &[u8], out: &mut impl Write) -> Result<()> {
-        for &byte in bytes {
-            let Some(menu) = self.menu.as_mut() else {
-                self.for_child.push(byte);
-                continue;
-            };
-            match menu.key(byte, &self.live) {
-                Picked::Nothing => {}
-                Picked::Redraw => self.draw_menu(out)?,
-                Picked::Close => self.close_menu(out)?,
-                Picked::Say(text) => {
-                    self.close_menu(out)?;
-                    self.noticed(text);
-                }
-                Picked::Run(action) => {
-                    self.close_menu(out)?;
-                    self.run(action);
-                }
+        let (theme, columns) = (self.theme(), usize::from(self.cols));
+        let Some(menu) = self.menu.as_mut() else {
+            self.for_child.extend_from_slice(bytes);
+            return Ok(());
+        };
+        let (picked, rest) = menu.feed(bytes, &self.live, &self.seed.profile, theme, columns);
+        match picked {
+            Picked::Nothing => {}
+            Picked::Redraw => self.draw_menu(out)?,
+            Picked::Close => self.close_menu(out)?,
+            Picked::Say(text) => {
+                self.close_menu(out)?;
+                self.noticed(text);
             }
+            Picked::Run(action) => {
+                self.close_menu(out)?;
+                self.run(action);
+            }
+        }
+        // What followed the key that ended the menu's interest in this read: the child's now,
+        // or the menu's if it is still open.
+        if !rest.is_empty() {
+            self.text(&rest, out)?;
         }
         Ok(())
     }
@@ -853,14 +868,27 @@ impl Host {
         }
     }
 
+    /// The bar as the launch picker's pieces draw it, for the machine as the daemon last said
+    /// it is.
     fn bar_now(&self) -> Bar {
         let notice = self
             .notice
             .as_ref()
             .filter(|(_, at)| at.elapsed() < NOTICE_FOR)
             .map(|(text, _)| text.as_str());
-        Bar {
-            segments: self.live.segments(&self.seed.profile, notice, live::now()),
+        Bar::for_session(
+            &self.live,
+            &self.seed.profile,
+            notice,
+            self.colour,
+            live::now(),
+        )
+    }
+
+    /// The prompts' theme, on the bar's colour decision: what the menu is drawn in.
+    fn theme(&self) -> Theme {
+        Theme {
+            colour: self.colour.on(),
         }
     }
 
@@ -922,6 +950,7 @@ impl Host {
     }
 
     fn draw_menu(&mut self, out: &mut impl Write) -> Result<()> {
+        let theme = self.theme();
         let Some(menu) = self.menu.as_mut() else {
             return Ok(());
         };
@@ -929,7 +958,14 @@ impl Host {
             out.write_all(b"\x1b[?1049h")?;
             menu.entered = true;
         }
-        out.write_all(menu.draw(&self.live, &self.seed.profile).as_bytes())?;
+        let drawn = menu.draw(
+            &self.live,
+            &self.seed.profile,
+            theme,
+            usize::from(self.cols),
+            live::now(),
+        );
+        out.write_all(drawn.as_bytes())?;
         out.flush()?;
         Ok(())
     }
@@ -954,6 +990,13 @@ impl Host {
             // Back to the main screen, which the terminal kept as it was.
             out.write_all(b"\x1b[?1049l")?;
         }
+        // The menu hid the cursor on its own screen: the child's is shown again, unless the
+        // child hides it.
+        out.write_all(if self.shadow.screen().hide_cursor() {
+            b"\x1b[?25l"
+        } else {
+            b"\x1b[?25h"
+        })?;
         out.write_all(&self.filter.region())?;
         out.write_all(&cursor_back(self.shadow.screen()))?;
         let held = std::mem::take(&mut self.held);
@@ -1239,6 +1282,7 @@ fn spawn_signals(_tx: &Tx) {}
 #[cfg(unix)]
 mod tests {
     use super::*;
+    use crate::ui::ansi::strip_vt;
     use std::os::unix::process::ExitStatusExt as _;
     use std::sync::Mutex;
 
@@ -1407,9 +1451,9 @@ mod tests {
         h.open_menu(&mut out).unwrap();
         out.clear();
         h.set_size(100, 30, &mut out).unwrap();
-        let text = String::from_utf8_lossy(&out);
+        let text = strip_vt(&String::from_utf8_lossy(&out));
         assert!(
-            text.contains("q  close"),
+            text.contains("q close"),
             "the menu is drawn again: {text:?}"
         );
         assert!(

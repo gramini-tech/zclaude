@@ -23,10 +23,12 @@ const BANNER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/goldens/ui/banner.json"
 ));
+const COLOUR_PATH: &str = "/goldens/ui/prompts.colour.json";
 const COLOUR: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/goldens/ui/prompts.colour.json"
 ));
+const PLAIN_PATH: &str = "/goldens/ui/prompts.plain.json";
 const PLAIN: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/goldens/ui/prompts.plain.json"
@@ -531,8 +533,16 @@ fn expected(case: &Value) -> Result<Value, Interrupted> {
     Ok(case["answer"].clone())
 }
 
-fn check_file(raw: &str, colour: bool) {
+/// Set to write what the prompts draw now into the golden files instead of comparing
+/// (Node, which first recorded them, is gone; review the diff before committing it).
+const RECORD: &str = "ZCLAUDE_RECORD_UI_GOLDENS";
+
+fn check_file(raw: &str, path: &str, colour: bool) {
     let file: Value = serde_json::from_str(raw).unwrap();
+    if std::env::var_os(RECORD).is_some() {
+        record(&file, path, colour);
+        return;
+    }
     for case in file["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let mut got = rust_run(&file, case, colour);
@@ -560,14 +570,35 @@ fn check_file(raw: &str, colour: bool) {
     }
 }
 
-#[test]
-fn every_prompt_and_menu_draws_what_node_drew_with_colour() {
-    check_file(COLOUR, true);
+/// Each case's steps replaced by what the prompts write now, keys and answers kept.
+fn record(file: &Value, path: &str, colour: bool) {
+    let mut out = file.clone();
+    for case in out["cases"].as_array_mut().unwrap() {
+        let got = rust_run(file, case, colour);
+        let name = case["name"].as_str().unwrap_or_default().to_owned();
+        let steps = case["steps"].as_array_mut().unwrap();
+        assert!(
+            got.steps.len() <= steps.len(),
+            "{name}: more steps than recorded"
+        );
+        // Keys sent after the prompt has answered make nothing on screen.
+        let mut drawn = got.steps.into_iter();
+        for step in steps.iter_mut() {
+            step["out"] = Value::String(drawn.next().unwrap_or_default());
+        }
+    }
+    let path = format!("{}{path}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::write(&path, serde_json::to_string_pretty(&out).unwrap() + "\n").unwrap();
 }
 
 #[test]
-fn every_prompt_and_menu_draws_what_node_drew_without_colour() {
-    check_file(PLAIN, false);
+fn every_prompt_and_menu_draws_what_was_recorded_with_colour() {
+    check_file(COLOUR, COLOUR_PATH, true);
+}
+
+#[test]
+fn every_prompt_and_menu_draws_what_was_recorded_without_colour() {
+    check_file(PLAIN, PLAIN_PATH, false);
 }
 
 #[test]

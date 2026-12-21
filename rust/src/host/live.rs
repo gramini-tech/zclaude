@@ -2,7 +2,8 @@
 //! the daemon's `api/state` once at start, then again on every event of
 //! `api/events` (any kind), from a thread that reconnects with a backoff when
 //! the daemon goes away. Nothing is polled: the daemon announces every change
-//! its clients show, including a window reset (the ranker's timed event).
+//! its clients show, including a window reset (the ranker's timed event). What
+//! it says on the bar is bar.rs's.
 
 use std::sync::mpsc;
 use std::thread;
@@ -15,22 +16,17 @@ use crate::model::api::Client;
 use crate::model::kill_switch::is_off;
 use crate::model::paths::Home;
 use crate::model::time::now_ms;
-
-/// One usage window of an account, as `ranking.accounts[].windows[]` carries it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Window {
-    pub name: String,
-    /// 0 to 100.
-    pub pct: f64,
-    pub resets_at_ms: Option<f64>,
-}
+use crate::ops::table::Reading;
 
 /// One account as the ranking sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
     pub name: String,
     pub plan: String,
-    pub windows: Vec<Window>,
+    /// Its windows as the ranking lists them: `fiveHour`, `weekly`, then one per model.
+    pub reading: Reading,
+    /// The sessions running on it.
+    pub sessions: u64,
     /// Locked out of contention (by hand, for an auth failure, a penalty or quarantine).
     pub locked: Option<Lock>,
 }
@@ -125,20 +121,28 @@ impl Live {
                         why: l.get("why").and_then(Value::as_str).map(str::to_owned),
                         source: text(l.get("source")),
                     }),
-                    windows: row
-                        .get("windows")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .map(|w| Window {
-                            name: text(w.get("name")),
-                            pct: w.get("pct").and_then(Value::as_f64).unwrap_or(0.0),
-                            resets_at_ms: w
-                                .get("resetsAtMs")
-                                .and_then(Value::as_f64)
-                                .filter(|ms| *ms > 0.0),
-                        })
-                        .collect(),
+                    sessions: row.get("sessions").and_then(Value::as_u64).unwrap_or(0),
+                    reading: Reading {
+                        state: "ok".to_owned(),
+                        windows: row
+                            .get("windows")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|w| {
+                                Some((
+                                    text(w.get("name")),
+                                    crate::ops::table::Window {
+                                        pct: w.get("pct").and_then(Value::as_f64)?,
+                                        resets_at: w
+                                            .get("resetsAtMs")
+                                            .and_then(Value::as_f64)
+                                            .filter(|ms| *ms > 0.0),
+                                    },
+                                ))
+                            })
+                            .collect(),
+                    },
                 })
                 .collect(),
             opus_first: state
@@ -162,75 +166,6 @@ impl Live {
             return None;
         }
         self.opus_first.as_deref().filter(|first| *first != profile)
-    }
-
-    /// What the bar says for a session on `profile`: the account and its plan, the kill
-    /// switch, the last action's result, the daemon, the account's windows, routing, who ranks
-    /// next, and last the menu key's hint (the menu's heading leaves that last one out).
-    #[must_use]
-    pub fn segments(&self, profile: &str, notice: Option<&str>, now: u64) -> Vec<String> {
-        let me = self.account(profile);
-        let mut head = match me.map(|a| a.plan.as_str()) {
-            Some(plan) if !plan.is_empty() => format!("● {profile} · {plan}"),
-            _ => format!("● {profile}"),
-        };
-        if let Some(locked) = me.and_then(|a| a.locked.as_ref()) {
-            head.push_str(" · ");
-            head.push_str(&locked.text(now));
-        }
-        let mut out = vec![head];
-        if self.off {
-            out.push("zclaude off".into());
-        }
-        // The last action's result sits up front, where a narrow terminal still shows it.
-        if let Some(notice) = notice {
-            out.push(notice.to_owned());
-        }
-        if !self.daemon {
-            out.push("daemon not running".into());
-        }
-        if let Some(me) = me {
-            out.extend(me.windows.iter().map(|w| w.text(now)));
-        }
-        if self.daemon && !self.off {
-            out.push(if self.routing {
-                format!("router on · {}", self.mode)
-            } else {
-                "router off".into()
-            });
-            if let Some(next) = self.next_for(profile) {
-                out.push(format!("next: {next}"));
-            }
-        }
-        out.push(HINT.into());
-        out
-    }
-}
-
-/// The bar's last segment: how to open the menu.
-pub const HINT: &str = "⌥Z or Ctrl-] menu";
-
-impl Window {
-    /// `5h 42% · resets 14:20`, `week 18% · resets Tue 09:00`; a window the bar has no short name
-    /// for is named as the ranking names it.
-    #[must_use]
-    pub fn text(&self, now: u64) -> String {
-        let label = match self.name.as_str() {
-            "fiveHour" => "5h",
-            "weekly" => "week",
-            other => other,
-        };
-        let pct = self.pct.clamp(0.0, 999.0).round();
-        let reset = self
-            .resets_at_ms
-            .map(crate::model::time::whole_ms)
-            .filter(|ms| *ms > 0)
-            .map(|ms| crate::model::time::local_clock(ms, now))
-            .filter(|clock| !clock.is_empty());
-        match reset {
-            Some(clock) => format!("{label} {pct:.0}% · resets {clock}"),
-            None => format!("{label} {pct:.0}%"),
-        }
     }
 }
 
@@ -337,76 +272,57 @@ mod tests {
         serde_json::from_str(RECORDED).unwrap()
     }
 
-    fn visible(segments: &[String]) -> String {
-        segments.join(" | ")
-    }
-
     #[test]
-    fn the_bar_shows_the_session_s_account_its_windows_routing_and_who_ranks_next() {
+    fn a_reading_holds_every_account_s_plan_windows_sessions_and_lock() {
         let live = Live::read(&recorded(), false);
-        assert!(live.routing);
+        assert!(live.routing && live.daemon && !live.off);
         assert_eq!(live.mode, "balanced");
-        let now = now();
-        let bar = visible(&live.segments("side", None, now));
-        assert!(
-            bar.starts_with("● side · Pro | 5h 7% · resets ")
-                && bar.contains(" | week 3% · resets "),
-            "{bar}"
-        );
-        assert!(
-            bar.ends_with("| router on · balanced | next: work | ⌥Z or Ctrl-] menu"),
-            "{bar}"
-        );
-        let own = visible(&live.segments("work", Some("routing off"), now));
-        assert!(
-            own.starts_with("● work · Max 5x | routing off | 5h 42% · resets ")
-                && own.contains(" | week 18% · resets ")
-                && own.contains(" | router on · balanced | "),
-            "{own}"
-        );
-        assert!(
-            !own.contains("next:"),
-            "this session's account ranks first: {own}"
-        );
-        let mut killed = recorded();
-        killed["router"]["enabled"] = false.into();
-        let bar = visible(&Live::read(&killed, true).segments("work", None, now));
-        assert!(
-            bar.starts_with("● work · Max 5x | zclaude off | 5h 42%"),
-            "{bar}"
-        );
-        assert!(!bar.contains("router"), "the kill switch says it: {bar}");
-    }
-
-    #[test]
-    fn the_reset_times_are_short_and_on_this_machine_s_clock() {
-        let now = 1_800_000_000_000_u64;
-        let window = |name: &str, pct: f64, resets: Option<f64>| Window {
-            name: name.into(),
-            pct,
-            resets_at_ms: resets,
-        };
-        let soon = (now + 3 * 3_600_000) as f64;
-        let text = window("fiveHour", 42.4, Some(soon)).text(now);
-        let clock = crate::model::time::local_clock(now + 3 * 3_600_000, now);
-        assert_eq!(text, format!("5h 42% · resets {clock}"));
-        assert_eq!(clock.len(), 5, "within a day: just the time");
-        let later = now + 3 * 86_400_000;
-        let text = window("weekly", 18.0, Some(later as f64)).text(now);
-        assert!(
-            text.starts_with("week 18% · resets "),
-            "further out: the weekday too: {text}"
-        );
-        assert_eq!(window("weekly", 18.0, None).text(now), "week 18%");
+        let names: Vec<&str> = live.accounts.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["work", "side"]);
+        let work = live.account("work").unwrap();
+        assert_eq!(work.plan, "Max 5x");
+        let five = work.reading.window("fiveHour").unwrap();
+        assert_eq!(five.pct, 42.0);
         assert_eq!(
-            window("scoped:claude-code", 3.0, None).text(now),
-            "scoped:claude-code 3%"
+            five.resets_at,
+            Some(1_797_836_276_051.0),
+            "the reset as the ranking carries it, in milliseconds"
         );
-        assert_eq!(window("fiveHour", 99.6, None).text(now), "5h 100%");
+        let keys: Vec<&str> = work
+            .reading
+            .windows
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(keys, ["fiveHour", "weekly"]);
+        assert_eq!(live.account("nobody"), None);
+        // The row as the daemon will carry it: a scoped window, a lock with no end, sessions.
+        let row = serde_json::json!({ "name": "fable", "plan": "Max 20x", "sessions": 3, "windows": [
+            { "name": "fiveHour", "pct": 10.0, "resetsAtMs": 0 },
+            { "name": "Fable", "pct": 55.5, "resetsAtMs": null }],
+            "locked": { "until": null, "why": null, "source": "auth" } });
+        let live = Live::read(
+            &serde_json::json!({ "router": { "enabled": false }, "ranking": { "accounts": [row] } }),
+            false,
+        );
+        let fable = live.account("fable").unwrap();
+        assert_eq!(fable.plan, "Max 20x");
+        assert_eq!(fable.sessions, 3);
+        assert_eq!(
+            fable.reading.window("fiveHour").unwrap().resets_at,
+            None,
+            "no reset at 0"
+        );
+        assert_eq!(fable.reading.window("Fable").unwrap().pct, 55.5);
+        assert_eq!(
+            fable.locked.as_ref().map(|l| l.source.as_str()),
+            Some("auth")
+        );
+        assert!(!live.routing);
     }
 
     #[test]
-    fn every_event_kind_brings_a_new_reading_and_the_bar_follows_it() {
+    fn every_event_kind_brings_a_new_reading() {
         // What the daemon announces, and the state each leaves behind; the feed reads the state
         // again after each, whatever its kind.
         let state = |enabled: bool, off: bool, active: &str| {
@@ -425,24 +341,32 @@ mod tests {
             ("request", state(true, false, "work")),
             ("profiles", state(true, false, "work")),
         ];
-        let now = now();
-        let mut bars = Vec::new();
+        let mut read = Vec::new();
         for (kind, live) in events {
             let event = serde_json::json!({ "kind": kind });
             assert_eq!(event["kind"], kind);
-            bars.push(visible(&live.segments("work", None, now)));
+            read.push((
+                live.routing,
+                live.off,
+                live.next_for("work").map(str::to_owned),
+            ));
         }
-        assert!(bars[0].contains("| router off |"), "{}", bars[0]);
-        assert!(bars[1].contains("next: side"), "{}", bars[1]);
-        assert!(!bars[2].contains("next:"), "{}", bars[2]);
-        assert!(bars[3].contains("zclaude off"), "{}", bars[3]);
-        assert!(
-            !bars[3].contains("router"),
-            "the kill switch turns routing off too: {}",
-            bars[3]
-        );
-        assert!(bars[5].contains("next: side"), "{}", bars[5]);
-        assert!(!bars[6].contains("next:"), "{}", bars[6]);
+        assert!(!read[0].0, "the router event: routing off");
+        assert_eq!(read[1].2.as_deref(), Some("side"), "the use event");
+        assert_eq!(read[2].2, None, "the mode event: work ranks first again");
+        assert!(read[3].1, "the off event: the kill switch");
+        assert_eq!(read[5].2.as_deref(), Some("side"), "the files event");
+        assert_eq!(read[6].2, None, "the request event");
+    }
+
+    #[test]
+    fn without_a_daemon_the_reading_is_away() {
+        let away = Live::AWAY;
+        assert!(!away.daemon && !away.routing && away.accounts.is_empty());
+        assert_eq!(away.next_for("work"), None);
+        let unreadable = Live::read(&serde_json::json!({ "router": {} }), false);
+        assert!(!unreadable.routing && unreadable.daemon);
+        assert_eq!(unreadable.accounts, vec![]);
     }
 
     /// The daemon being absent is announced once per absence and asked for again with a
@@ -469,26 +393,6 @@ mod tests {
         drop(rx);
         // The feed's next send fails and it returns; nothing to assert but that it ends.
         thread::sleep(Duration::from_millis(1500));
-    }
-
-    #[test]
-    fn without_a_daemon_the_bar_says_so_in_one_short_segment() {
-        let away = Live::AWAY;
-        let bar = visible(&away.segments("work", None, now()));
-        assert_eq!(bar, "● work | daemon not running | ⌥Z or Ctrl-] menu");
-        let unreadable = Live::read(&serde_json::json!({ "router": {} }), false);
-        assert!(!unreadable.routing && unreadable.daemon);
-        assert_eq!(unreadable.accounts, vec![]);
-    }
-
-    #[test]
-    fn a_reading_holds_every_account_s_windows() {
-        let live = Live::read(&recorded(), false);
-        let names: Vec<&str> = live.accounts.iter().map(|a| a.name.as_str()).collect();
-        assert_eq!(names, ["work", "side"]);
-        assert_eq!(live.account("work").unwrap().windows.len(), 2);
-        assert_eq!(live.account("work").unwrap().windows[0].name, "fiveHour");
-        assert_eq!(live.account("nobody"), None);
     }
 
     /// The scratch home the scripted pty run starts from: two profiles bound to accounts,
@@ -530,7 +434,9 @@ mod tests {
         });
         let at = now() as f64;
         // A login blob as Claude Code writes it (the scratch runs with ZCLAUDE_NO_KEYCHAIN=1, so
-        // the file is where it is read from): a profile with one ranks, and its plan shows.
+        // the file is where it is read from): a profile with one ranks, and its plan shows. The
+        // identity file beside it names the account, so the usage cache's numbers are the
+        // profile's (the picker's rows, the host's bar).
         for (profile, tier) in profiles
             .iter()
             .zip(["default_claude_max_5x", "default_claude_pro"])
@@ -547,6 +453,18 @@ mod tests {
                             "scopes": ["user:inference"],
                             "subscriptionType": if profile.name == "work" { "max" } else { "pro" },
                             "rateLimitTier": tier,
+                        }
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+                std::fs::write(
+                    std::path::Path::new(dir).join(".claude.json"),
+                    serde_json::json!({
+                        "oauthAccount": {
+                            "accountUuid": format!("acc-{}", profile.name),
+                            "organizationUuid": format!("org-{}", profile.name),
+                            "emailAddress": format!("{}@example.test", profile.name),
                         }
                     })
                     .to_string(),

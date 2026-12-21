@@ -1,6 +1,7 @@
 //! The usage table for a terminal that can hold one (Node's usage/table.js): a
 //! gauge and a number per window, dropping columns rather than wrapping when
-//! the terminal is narrow.
+//! the terminal is narrow. One row renderer for every table: `zclaude usage`,
+//! the launch picker and the host's menu and bar.
 
 use serde_json::Value;
 
@@ -31,10 +32,87 @@ pub struct Counts {
     pub total: u64,
 }
 
+/// One usage window of an account: how full it is (0 to 100) and when it resets (epoch ms).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Window {
+    pub pct: f64,
+    pub resets_at: Option<f64>,
+}
+
+impl Window {
+    /// A window as a reading carries it: `pct` is required, `resetsAt` is a number of
+    /// milliseconds or an ISO date (the cache holds both).
+    fn parse(value: &Value) -> Option<Self> {
+        let resets_at = match value.get("resetsAt") {
+            Some(Value::Number(n)) => n.as_f64(),
+            Some(Value::String(iso)) => crate::model::usage::iso_ms(iso),
+            _ => None,
+        };
+        Some(Self {
+            pct: value.get("pct").and_then(Value::as_f64)?,
+            resets_at,
+        })
+    }
+}
+
+/// An account's reading: its state, and its windows by name, `fiveHour` and
+/// `weekly` first, then one per scoped model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    pub state: String,
+    pub windows: Vec<(String, Window)>,
+}
+
+impl Reading {
+    /// The reading of one `GET usage` entry (the daemon's shape); `None` when it has no state.
+    #[must_use]
+    pub fn parse(entry: &Value) -> Option<Self> {
+        let state = entry.get("state")?.as_str()?.to_owned();
+        let mut windows = Vec::new();
+        for key in ["fiveHour", "weekly"] {
+            if let Some(window) = entry.get(key).and_then(Window::parse) {
+                windows.push((key.to_owned(), window));
+            }
+        }
+        for scoped in entry
+            .get("scoped")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(name) = scoped.get("name").and_then(Value::as_str)
+                && let Some(window) = Window::parse(scoped)
+            {
+                windows.push((name.to_owned(), window));
+            }
+        }
+        Some(Self { state, windows })
+    }
+
+    /// The window called `name`, if the reading has it.
+    #[must_use]
+    pub fn window(&self, name: &str) -> Option<Window> {
+        self.windows
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, window)| *window)
+    }
+}
+
+/// How a window is named where there is room for a word and not a column heading.
+#[must_use]
+pub fn short_name(name: &str) -> &str {
+    match name {
+        "fiveHour" => "5h",
+        "weekly" => "week",
+        other => other,
+    }
+}
+
 /// One table row: an account's name, its reading (none while loading) and its sessions.
 pub struct Row<'a> {
     pub name: &'a str,
-    pub usage: Option<&'a Value>,
+    pub reading: Option<&'a Reading>,
     pub busy: Option<Counts>,
     /// Whether the reading is still being fetched, so an empty row says so.
     pub loading: bool,
@@ -94,28 +172,18 @@ fn gauge(pct: f64, marks: &crate::model::view::Marks) -> String {
     )
 }
 
-/// A column: a window's name in the usage JSON and its heading.
+/// A column: a window's name in a reading and its heading.
 struct Column {
     key: String,
     label: String,
 }
 
-fn scoped(usage: Option<&Value>) -> impl Iterator<Item = &Value> {
-    usage
-        .and_then(|u| u.get("scoped"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-}
-
 fn columns_for(rows: &[Row<'_>]) -> Vec<Column> {
     let mut models: Vec<String> = Vec::new();
     for row in rows {
-        for scope in scoped(row.usage) {
-            if let Some(name) = scope.get("name").and_then(Value::as_str)
-                && !models.iter().any(|m| m == name)
-            {
-                models.push(name.to_owned());
+        for (name, _) in row.reading.into_iter().flat_map(|r| &r.windows).skip(2) {
+            if !models.iter().any(|m| m == name) {
+                models.push(name.clone());
             }
         }
     }
@@ -134,28 +202,6 @@ fn columns_for(rows: &[Row<'_>]) -> Vec<Column> {
         label: name,
     }));
     columns
-}
-
-/// A window's percentage and reset (epoch ms; the cache holds both numbers and ISO strings).
-struct Window {
-    pct: f64,
-    resets_at: Option<f64>,
-}
-
-fn window_of(usage: Option<&Value>, key: &str) -> Option<Window> {
-    let window = match key {
-        "fiveHour" | "weekly" => usage?.get(key),
-        name => scoped(usage).find(|s| s.get("name").and_then(Value::as_str) == Some(name)),
-    }?;
-    let resets_at = match window.get("resetsAt") {
-        Some(Value::Number(n)) => n.as_f64(),
-        Some(Value::String(iso)) => crate::model::usage::iso_ms(iso),
-        _ => None,
-    };
-    Some(Window {
-        pct: window.get("pct").and_then(Value::as_f64)?,
-        resets_at,
-    })
 }
 
 #[derive(Clone, Copy)]
@@ -202,8 +248,11 @@ impl Keep {
     }
 }
 
-fn cell(window: Option<&Window>, timed: bool, keep: Keep, options: &Options<'_>) -> String {
-    let width = cell_width(timed, keep.bars);
+/// One window's cell: its gauge and number (the number alone without `bars`),
+/// then how long until it resets when `timed`; a dash when there is no reading.
+#[must_use]
+pub fn cell(window: Option<&Window>, timed: bool, bars: bool, options: &Options<'_>) -> String {
+    let width = cell_width(timed, bars);
     let Some(window) = window else {
         return pad_end(
             &pad_start(&options.marks.dash.to_string(), width.div_ceil(2)),
@@ -211,7 +260,7 @@ fn cell(window: Option<&Window>, timed: bool, keep: Keep, options: &Options<'_>)
         );
     };
     let pct = format!("{}%", pad_start(&format!("{}", round(window.pct)), 4));
-    let shown = if keep.bars {
+    let shown = if bars {
         format!(
             "{}{pct}",
             (options.colour)(&gauge(window.pct, &options.marks), window.pct)
@@ -337,18 +386,15 @@ fn lay_row(
     timed_at: &dyn Fn(usize) -> bool,
     column_width: &dyn Fn(usize) -> usize,
 ) -> String {
-    let state_value = row
-        .usage
-        .and_then(|u| u.get("state"))
-        .and_then(Value::as_str);
-    let said = match state_value {
+    let state = row.reading.map(|r| r.state.as_str());
+    let said = match state {
         Some("unknown") => Some(NOTHING_READ),
         Some(state) => state_text(state),
         None => None,
     };
     let width_at = |index: usize| cell_width(timed_at(index), keep.bars);
     let mut parts = vec![fit(row.name, keep.name, &options.marks)];
-    if row.usage.is_none() {
+    if row.reading.is_none() {
         parts.extend((0..shown.len()).map(|i| {
             let width = column_width(i);
             if i == 0 && row.loading {
@@ -362,9 +408,9 @@ fn lay_row(
         parts.extend((1..shown.len()).map(|i| " ".repeat(width_at(i))));
     } else {
         parts.extend(shown.iter().enumerate().map(|(i, column)| {
-            let window = window_of(row.usage, &column.key);
+            let window = row.reading.and_then(|r| r.window(&column.key));
             pad_visible(
-                &cell(window.as_ref(), timed_at(i), keep, options),
+                &cell(window.as_ref(), timed_at(i), keep.bars, options),
                 column_width(i),
             )
         }));
@@ -411,10 +457,12 @@ mod tests {
 
     #[test]
     fn a_wide_terminal_gets_both_windows_with_clocks_and_sessions() {
-        let usage = json!({"state": "ok", "fiveHour": {"pct": 42.4, "resetsAt": 5_400_000}, "weekly": {"pct": 7, "resetsAt": null}, "scoped": []});
+        let usage = Reading::parse(
+            &json!({"state": "ok", "fiveHour": {"pct": 42.4, "resetsAt": 5_400_000}, "weekly": {"pct": 7, "resetsAt": null}, "scoped": []}),
+        );
         let rows = [Row {
             name: "work",
-            usage: Some(&usage),
+            reading: usage.as_ref(),
             busy: Some(Counts {
                 working: 1,
                 total: 2,
@@ -435,10 +483,12 @@ mod tests {
 
     #[test]
     fn a_narrow_terminal_drops_sessions_clocks_then_gauges_never_the_windows() {
-        let usage = json!({"state": "ok", "fiveHour": {"pct": 90, "resetsAt": null}, "weekly": {"pct": 3, "resetsAt": null}});
+        let usage = Reading::parse(
+            &json!({"state": "ok", "fiveHour": {"pct": 90, "resetsAt": null}, "weekly": {"pct": 3, "resetsAt": null}}),
+        );
         let rows = [Row {
             name: "work",
-            usage: Some(&usage),
+            reading: usage.as_ref(),
             busy: None,
             loading: false,
         }];
@@ -455,24 +505,24 @@ mod tests {
 
     #[test]
     fn a_state_without_numbers_is_said_in_words() {
-        let dead = json!({"state": "dead"});
-        let unknown = json!({"state": "unknown"});
+        let dead = Reading::parse(&json!({"state": "dead"})).unwrap();
+        let unknown = Reading::parse(&json!({"state": "unknown"})).unwrap();
         let rows = [
             Row {
                 name: "a",
-                usage: Some(&dead),
+                reading: Some(&dead),
                 busy: None,
                 loading: false,
             },
             Row {
                 name: "b",
-                usage: Some(&unknown),
+                reading: Some(&unknown),
                 busy: None,
                 loading: false,
             },
             Row {
                 name: "c",
-                usage: None,
+                reading: None,
                 busy: None,
                 loading: false,
             },
@@ -508,11 +558,13 @@ mod tests {
 
     #[test]
     fn a_long_model_label_never_pushes_a_row_past_the_terminal() {
-        let usage = json!({"state": "ok", "fiveHour": {"pct": 90, "resetsAt": null}, "weekly": {"pct": 3, "resetsAt": null},
-            "scoped": [{"name": "Claude Sonnet 4.5 (research preview)", "pct": 5, "resetsAt": null}]});
+        let usage = Reading::parse(
+            &json!({"state": "ok", "fiveHour": {"pct": 90, "resetsAt": null}, "weekly": {"pct": 3, "resetsAt": null},
+            "scoped": [{"name": "Claude Sonnet 4.5 (research preview)", "pct": 5, "resetsAt": null}]}),
+        );
         let rows = [Row {
             name: "work",
-            usage: Some(&usage),
+            reading: usage.as_ref(),
             busy: None,
             loading: false,
         }];
@@ -528,27 +580,70 @@ mod tests {
         }
     }
 
+    /// A reading keeps its windows in the daemon's order, the two fixed ones first, and takes a
+    /// reset as milliseconds or as the ISO date the cache writes.
+    #[test]
+    fn a_reading_is_parsed_from_the_daemon_s_entry() {
+        let reading = Reading::parse(&json!({
+            "state": "stale",
+            "fiveHour": {"pct": 42.4, "resetsAt": 5_400_000},
+            "weekly": {"pct": 7, "resetsAt": "1970-01-01T02:00:00.000Z"},
+            "scoped": [{"name": "Opus", "pct": 3.5, "resetsAt": null}, {"name": "Fable", "pct": 9}]
+        }))
+        .unwrap();
+        assert_eq!(reading.state, "stale");
+        let names: Vec<&str> = reading.windows.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["fiveHour", "weekly", "Opus", "Fable"]);
+        assert_eq!(
+            reading.window("fiveHour").unwrap().resets_at,
+            Some(5_400_000.0)
+        );
+        assert_eq!(
+            reading.window("weekly").unwrap().resets_at,
+            Some(7_200_000.0)
+        );
+        assert_eq!(reading.window("Opus").unwrap().pct, 3.5);
+        assert_eq!(reading.window("Fable").unwrap().resets_at, None);
+        assert_eq!(reading.window("sonnet"), None);
+        assert_eq!(
+            Reading::parse(&json!({"fiveHour": {"pct": 1}})),
+            None,
+            "no state: no reading"
+        );
+        assert_eq!(
+            Reading::parse(&json!({"state": "ok", "fiveHour": null, "scoped": [{"name": "Opus"}]}))
+                .unwrap()
+                .windows
+                .len(),
+            0,
+            "a window without a percentage is no window"
+        );
+        assert_eq!(short_name("fiveHour"), "5h");
+        assert_eq!(short_name("weekly"), "week");
+        assert_eq!(short_name("Opus"), "Opus");
+    }
+
     #[test]
     fn a_table_without_colour_is_drawn_in_ascii() {
-        let with = json!({"state": "ok", "fiveHour": {"pct": 90, "resetsAt": null}, "weekly": {"pct": 7, "resetsAt": null},
-            "scoped": [{"name": "Opus", "pct": 40, "resetsAt": null}]});
-        let without = json!({"state": "ok", "fiveHour": {"pct": 10, "resetsAt": null}, "weekly": {"pct": 7, "resetsAt": null}, "scoped": []});
+        let with = Reading::parse(&json!({"state": "ok", "fiveHour": {"pct": 90, "resetsAt": null}, "weekly": {"pct": 7, "resetsAt": null},
+            "scoped": [{"name": "Opus", "pct": 40, "resetsAt": null}]})).unwrap();
+        let without = Reading::parse(&json!({"state": "ok", "fiveHour": {"pct": 10, "resetsAt": null}, "weekly": {"pct": 7, "resetsAt": null}, "scoped": []})).unwrap();
         let rows = [
             Row {
                 name: "work",
-                usage: Some(&with),
+                reading: Some(&with),
                 busy: None,
                 loading: false,
             },
             Row {
                 name: "spare",
-                usage: Some(&without),
+                reading: Some(&without),
                 busy: None,
                 loading: false,
             },
             Row {
                 name: "later",
-                usage: None,
+                reading: None,
                 busy: None,
                 loading: true,
             },

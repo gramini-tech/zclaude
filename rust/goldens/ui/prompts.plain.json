@@ -743,15 +743,15 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n❯ Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  me@example.com (your default login)\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n❯ Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  me@example.com (your default login)\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n❯ work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  work@example.com · Acme, shares config and history, login expired — press s,…\n↑↓ move · enter launch · a add a profile · r refresh · s sign in\u001b[65G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n❯ work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  work@example.com · Acme, shares config and history, login expired — press s,…\n↑↓ navigate • ⏎ launch • a add a profile • r refresh • s sign in\u001b[65G"
         },
         {
           "keys": "\r",
@@ -773,15 +773,15 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "\u001b[A",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n❯ Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  Claude Code + Z.ai GLM Coding Plan, GLM models through api.z.ai\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n❯ Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  Claude Code + Z.ai GLM Coding Plan, GLM models through api.z.ai\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "\u001b[A",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "\r",
@@ -801,7 +801,7 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "\r",
@@ -823,11 +823,11 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "4",
-          "out": "\u001b[54G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "\u001b[54G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "9",
@@ -851,7 +851,7 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n❯ work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  work@example.com · Acme, shares config and history, login expired — press s,…\n↑↓ move · enter launch · a add a profile · r refresh · s sign in\u001b[65G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n❯ work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  work@example.com · Acme, shares config and history, login expired — press s,…\n↑↓ navigate • ⏎ launch • a add a profile • r refresh • s sign in\u001b[65G"
         },
         {
           "keys": "s",
@@ -872,7 +872,7 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "s",
@@ -896,7 +896,7 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "a",
@@ -917,7 +917,7 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "r",
@@ -943,15 +943,15 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh · m mode: claude\u001b[70G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh • m mode: claude\u001b[70G"
         },
         {
           "keys": "m",
-          "out": "\u001b[71G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh · m mode: auto\u001b[68G"
+          "out": "\u001b[71G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh • m mode: auto\u001b[68G"
         },
         {
           "keys": "m",
-          "out": "\u001b[69G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh · m mode: edits\u001b[69G"
+          "out": "\u001b[69G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh • m mode: edits\u001b[69G"
         },
         {
           "keys": "\r",
@@ -971,7 +971,7 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work\n  gramini\n  Claude Code + Z.ai …\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh (some usage missing)\u001b[74G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work\n  gramini\n  Claude Code + Z.ai …\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh (some usage missing)\u001b[74G"
         },
         {
           "keys": "\r",
@@ -991,7 +991,7 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto                  checking…\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               checking…\n  Claude Code + Z.ai …  checking…\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh   (usage 2/4)\u001b[67G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto                  checking…\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               checking…\n  Claude Code + Z.ai …  checking…\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh   (usage 2/4)\u001b[67G"
         },
         {
           "keys": "\r",
@@ -1012,11 +1012,11 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code\n  work\n  gramini\n  Claude Code + Z.ai …\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile\u001b[41G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code\n  work\n  gramini\n  Claude Code + Z.ai …\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile\u001b[41G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n❯ Claude Code\n  work\n  gramini\n  Claude Code + Z.ai …\n  me@example.com (your default login)\n↑↓ move · enter launch · a add a profile\u001b[41G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n❯ Claude Code\n  work\n  gramini\n  Claude Code + Z.ai …\n  me@example.com (your default login)\n↑↓ navigate • ⏎ launch • a add a profile\u001b[41G"
         },
         {
           "keys": "\r",
@@ -1040,23 +1040,23 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours  week\n❯ Auto\n  Claude Code            12%      61%\n  work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh\n\u001b[1G"
+          "out": "? What do you want to launch?\n  profile               5 hours  week\n❯ Auto\n  Claude Code            12%      61%\n  work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\n\u001b[1G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours  week\n  Auto\n❯ Claude Code            12%      61%\n  work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n  me@example.com (your default login)\n↑↓ move · enter launch · a add a profile · r refresh\n\u001b[1G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours  week\n  Auto\n❯ Claude Code            12%      61%\n  work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n  me@example.com (your default login)\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\n\u001b[1G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours  week\n  Auto\n  Claude Code            12%      61%\n❯ work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n  work@example.com · Acme, shares config and histo…\n↑↓ move · enter launch · a add a profile · r refresh\n · s sign in\u001b[13G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours  week\n  Auto\n  Claude Code            12%      61%\n❯ work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n  work@example.com · Acme, shares config and histo…\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\n • s sign in\u001b[13G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours  week\n  Auto\n  Claude Code            12%      61%\n  work                  login expired\n❯ gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n  vipin@gramini.com\n↑↓ move · enter launch · a add a profile · r refresh\n\u001b[1G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours  week\n  Auto\n  Claude Code            12%      61%\n  work                  login expired\n❯ gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n  vipin@gramini.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\n\u001b[1G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours  week\n  Auto\n  Claude Code            12%      61%\n  work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n❯ Claude Code + Z.ai …   42%      55%\n  Claude Code + Z.ai GLM Coding Plan, GLM models t…\n↑↓ move · enter launch · a add a profile · r refresh\n\u001b[1G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours  week\n  Auto\n  Claude Code            12%      61%\n  work                  login expired\n  gramini               usage rate limited, try agai\nn shortly\n❯ Claude Code + Z.ai …   42%      55%\n  Claude Code + Z.ai GLM Coding Plan, GLM models t…\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\n\u001b[1G"
         },
         {
           "keys": "\r",
@@ -1076,7 +1076,7 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ move · enter launch · a add a profile · r refresh\u001b[53G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n❯ Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n  gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  the Anthropic profile the router ranks first\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "\u0003",

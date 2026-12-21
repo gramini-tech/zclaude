@@ -7,13 +7,15 @@
 //! doing (an expired login, a profile on the wrong account) comes last, each
 //! with its command.
 
+use std::collections::BTreeMap;
+
 use crate::model::cli::{self, Outcome, Parsed, Style, exit};
 use crate::model::env::Env;
 use serde_json::Value;
 
 use super::{connect, text};
 use crate::model::view::{self, severity, style};
-use crate::ops::table::{self, Counts, Options, Row};
+use crate::ops::table::{self, Counts, Options, Reading, Row};
 use crate::ops::text::sign_in_hint;
 
 /// The account list rows with their reading merged in (`account list --usage --json`).
@@ -168,11 +170,17 @@ fn render_table(inputs: &Inputs<'_>) -> String {
     let (helpers, plans): (Vec<&Value>, Vec<&Value>) = rows
         .iter()
         .partition(|r| r.get("primary") == Some(&Value::Bool(false)));
+    let parsed: BTreeMap<String, Reading> = readings
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, entry)| Some((name.clone(), Reading::parse(entry)?)))
+        .collect();
     let table_rows: Vec<Row<'_>> = plans
         .iter()
         .map(|r| Row {
             name: text(r, "name"),
-            usage: readings.get(text(r, "name")),
+            reading: parsed.get(text(r, "name")),
             busy: counts_of(by_profile, text(r, "name")),
             loading: false,
         })

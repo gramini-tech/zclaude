@@ -53,6 +53,13 @@ impl Choice {
     }
 }
 
+/// What the launch picker and the in-session menu call the two built-ins, and what they
+/// say under them: one spelling for both.
+pub const AUTO_LABEL: &str = "Auto";
+pub const AUTO_DESCRIPTION: &str = "the Anthropic profile the router ranks first";
+pub const DEFAULT_LOGIN_LABEL: &str = "Claude Code";
+pub const DEFAULT_LOGIN_DESCRIPTION: &str = "your default login, unchanged";
+
 /// Every choice, the built-ins first, and the registry's warnings.
 #[must_use]
 pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
@@ -69,13 +76,13 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
     let mut choices = vec![
         Choice {
             id: "auto".to_owned(),
-            description: "the Anthropic profile the router ranks first".to_owned(),
+            description: AUTO_DESCRIPTION.to_owned(),
             kind: ChoiceKind::Auto,
         },
         Choice {
             id: "claude".to_owned(),
             description: default_account.map_or_else(
-                || "your default login, unchanged".to_owned(),
+                || DEFAULT_LOGIN_DESCRIPTION.to_owned(),
                 |a| format!("{a} (your default login)"),
             ),
             kind: ChoiceKind::DefaultLogin,

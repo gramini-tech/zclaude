@@ -227,12 +227,13 @@ pub fn rgb_to_256(rgb: Rgb) -> u8 {
     16 + 36 * level(r) + 6 * level(g) + level(b)
 }
 
-fn sgr(rgb: Rgb, foreground: bool, mode: Mode) -> String {
-    let code = if foreground { 38 } else { 48 };
-    match mode {
-        Mode::Truecolor => format!("\u{1b}[{code};2;{};{};{}m", rgb[0], rgb[1], rgb[2]),
-        _ => format!("\u{1b}[{code};5;{}m", rgb_to_256(rgb)),
-    }
+/// The wordmark on one line: `z` in its gradient's first colour, `claude` in the other
+/// gradient's last, as the banner shows it under 69 columns and the host's bar at its right edge.
+#[must_use]
+pub fn wordmark(mode: Mode) -> String {
+    let z = format!("{}z\u{1b}[0m", mode.sgr(PALETTE_Z[0], true));
+    let claude = format!("{}claude\u{1b}[0m", mode.sgr(PALETTE_CLAUDE[1], true));
+    format!("{z}{claude}")
 }
 
 /// One terminal cell from its top and bottom pixel colours.
@@ -243,15 +244,15 @@ fn cell(top: Option<Rgb>, bottom: Option<Rgb>, mode: Mode) -> String {
     const RESET: &str = "\u{1b}[0m";
     match (top, bottom) {
         (None, None) => " ".to_owned(),
-        (Some(top), None) => format!("{}{UPPER}{RESET}", sgr(top, true, mode)),
-        (None, Some(bottom)) => format!("{}{LOWER}{RESET}", sgr(bottom, true, mode)),
+        (Some(top), None) => format!("{}{UPPER}{RESET}", mode.sgr(top, true)),
+        (None, Some(bottom)) => format!("{}{LOWER}{RESET}", mode.sgr(bottom, true)),
         (Some(top), Some(bottom)) if top == bottom => {
-            format!("{}{FULL}{RESET}", sgr(top, true, mode))
+            format!("{}{FULL}{RESET}", mode.sgr(top, true))
         }
         (Some(top), Some(bottom)) => format!(
             "{}{}{UPPER}{RESET}",
-            sgr(top, true, mode),
-            sgr(bottom, false, mode)
+            mode.sgr(top, true),
+            mode.sgr(bottom, false)
         ),
     }
 }
@@ -315,9 +316,7 @@ pub fn render_banner(columns: usize, mode: Mode, version: &str) -> String {
         if !colored {
             return format!("zclaude  {tagline}\n");
         }
-        let z = format!("{}z\u{1b}[0m", sgr(PALETTE_Z[0], true, mode));
-        let claude = format!("{}claude\u{1b}[0m", sgr(PALETTE_CLAUDE[1], true, mode));
-        return format!("{z}{claude}  {}{}", tint(&tagline), "\n");
+        return format!("{}  {}{}", wordmark(mode), tint(&tagline), "\n");
     }
     let rows = if colored {
         colored_rows(mode)

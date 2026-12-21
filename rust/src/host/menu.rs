@@ -1,20 +1,38 @@
-//! The menu on the menu key: a page of numbered lines, chosen with a digit,
-//! closed with `q`, Escape, the menu key or Ctrl-C. Three pages: the actions,
-//! the accounts to start new sessions on, and the question before the kill
-//! switch. Every line is an [`Action`] the host runs once the menu closes.
+//! The menu on the menu key: the launch picker's own select (`ui::select`) on
+//! the alternate screen, a page at a time, moved with the arrow keys and
+//! chosen with Enter or a digit. The first page is the account table the
+//! launch picker draws (the same rows: usage and sessions; the plan and the
+//! lock under the highlighted row), with the cursor on the session's account.
+//! Choosing an account opens what can be done with it: start new sessions on
+//! it, lock or unlock it, and the machine's own actions (routing and its mode,
+//! the kill switch, the console). A question before the kill switch, and how
+//! long a lock lasts. Every choice is an [`Action`] the host runs once the menu
+//! closes.
 
-use std::fmt::Write as _;
+use std::collections::BTreeMap;
+use std::time::Instant;
 
 use crate::host::actions::Action;
-use crate::host::live::Live;
+use crate::host::live::{Live, now};
+use crate::launch::profiles::{
+    AUTO_DESCRIPTION, AUTO_LABEL, DEFAULT_LOGIN_DESCRIPTION, DEFAULT_LOGIN_LABEL,
+};
 use crate::model::active::{AUTO_ACCOUNT, DEFAULT_ACCOUNT};
+use crate::model::cli::Style;
+use crate::model::view;
+use crate::ops::table::{Counts, Row};
+use crate::ui::keys::{Key, Keypress, Line, Name, Parser};
+use crate::ui::menu::usage_table;
+use crate::ui::prompt::View as _;
+use crate::ui::select::{Item, Select};
+use crate::ui::theme::Theme;
 
 /// What a key pressed in the menu came to.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Picked {
     /// Stay in the menu as it is.
     Nothing,
-    /// Another page: draw the menu again.
+    /// Another page, or the cursor moved: draw the menu again.
     Redraw,
     Close,
     Run(Action),
@@ -22,13 +40,13 @@ pub(crate) enum Picked {
     Say(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Page {
-    Main,
+    /// The accounts, each with its usage: the launch picker's table.
+    Accounts,
+    /// What can be done with an account.
+    Actions(String),
     ConfirmOff,
-    Pick,
-    /// The accounts, each with its lock; a locked one opens on its digit.
-    Locks,
     /// How long to lock one account.
     Lock(String),
 }
@@ -40,7 +58,7 @@ const LOCK_FOR: [(Option<u64>, &str); 3] = [
     (Some(4 * 3_600_000), "for 4 hours"),
 ];
 
-/// What a line's digit does.
+/// What a choice's value does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Choice {
     Run(Action),
@@ -48,11 +66,20 @@ enum Choice {
     Say(&'static str),
 }
 
-/// How many accounts the pick page lists (the two fixed choices follow).
-const PICKED: usize = 7;
+/// How many ranked accounts the table lists (after `auto` and the default login).
+const RANKED: usize = 7;
+
+/// What each value on a page does.
+type Choices = BTreeMap<String, Choice>;
+
+/// One page as the select draws it.
+struct PageView {
+    message: String,
+    items: Vec<Item>,
+    choices: Choices,
+}
 
 /// The menu while it is open.
-#[derive(Debug, Clone)]
 pub(crate) struct Menu {
     page: Page,
     /// The child was on the alternate screen, which a second switch cannot nest in: the screen
@@ -63,491 +90,955 @@ pub(crate) struct Menu {
     /// Routing was on before this session (it started routed, or routing is on
     /// now): the consent to route was given, so the menu may turn routing back on.
     consented: bool,
-    /// The lines as they were last drawn: a digit means what the person saw, even when a
-    /// live update changes the page between the drawing and the key.
-    shown: Option<Vec<(String, Choice)>>,
+    /// The value highlighted on each page, as the person left it.
+    on: BTreeMap<Page, String>,
+    /// The page as it was last drawn: a digit means the line the person saw, even when a live
+    /// update changes the page between the drawing and the key.
+    shown: Option<(Select, Choices)>,
+    parser: Parser,
+    rl: Line,
 }
+
+/// What the menu says when routing was never turned on: the risk is read in a terminal first.
+const NO_CONSENT: &str = "Run `zclaude router on` in a terminal to turn routing on";
+
+const NO_DAEMON: &str =
+    "The zclaude daemon is not running; start it with `zclaude setup services`.";
+
+/// How many lines a page shows: the table and the footer fit a 24-row screen.
+const PAGE_SIZE: usize = 12;
 
 impl Menu {
     pub(crate) fn new(repaint: bool, consented: bool) -> Self {
         Self {
-            page: Page::Main,
+            page: Page::Accounts,
+            on: BTreeMap::new(),
             shown: None,
             repaint,
             entered: false,
             consented,
+            parser: Parser::default(),
+            rl: Line::default(),
         }
     }
 
-    /// The page's lines as they stand: what each says, and what its digit does.
-    fn lines(&self, live: &Live) -> Vec<(String, Choice)> {
+    /// The page as the select draws it: what each line says and what its value does.
+    fn view(&self, live: &Live, theme: Theme, columns: usize, now: u64) -> PageView {
         match &self.page {
-            Page::Main if !live.daemon => vec![],
-            Page::Main => {
-                let routing = if live.routing {
+            Page::Accounts => accounts_page(live, theme, columns, now),
+            Page::Actions(name) => actions_page(name, live, self.consented, now),
+            Page::ConfirmOff => PageView {
+                message: "Switch zclaude off?".to_owned(),
+                items: vec![
+                    Item::choice("Yes, switch zclaude off", None),
+                    Item::choice("No, back", None),
+                ],
+                choices: BTreeMap::from([
                     (
-                        "Routing: on. Turn it off".to_owned(),
-                        Choice::Run(Action::RoutingOff),
-                    )
-                } else {
-                    let choice = if self.consented {
-                        Choice::Run(Action::RoutingOn {
-                            balanced: live.mode == "balanced",
-                        })
-                    } else {
-                        Choice::Say(NO_CONSENT)
-                    };
-                    ("Routing: off. Turn it on".to_owned(), choice)
-                };
-                let mode = if live.routing {
-                    let (now, other, balanced) = if live.mode == "balanced" {
-                        ("balanced", "sticky", false)
-                    } else {
-                        ("sticky", "balanced", true)
-                    };
-                    Some((
-                        format!("Mode: {now}. Switch to {other}"),
-                        Choice::Run(Action::RoutingOn { balanced }),
-                    ))
-                } else {
-                    None
-                };
-                let kill = if live.off {
-                    (
-                        "zclaude is off. Switch it back on".to_owned(),
-                        Choice::Run(Action::On),
-                    )
-                } else {
-                    (
-                        "Switch zclaude off (every claude on the default login)".to_owned(),
-                        Choice::Page(Page::ConfirmOff),
-                    )
-                };
-                [
-                    Some(routing),
-                    mode,
-                    Some((
-                        "Account new sessions start on: choose".to_owned(),
-                        Choice::Page(Page::Pick),
-                    )),
-                    Some(kill),
-                    Some(("Open the console".to_owned(), Choice::Run(Action::Console))),
-                    Some((
-                        "Lock or unlock an account".to_owned(),
-                        Choice::Page(Page::Locks),
-                    )),
-                ]
-                .into_iter()
-                .flatten()
-                .collect()
-            }
-            Page::ConfirmOff => vec![
-                (
-                    "Yes, switch zclaude off".to_owned(),
-                    Choice::Run(Action::Off),
-                ),
-                ("No, back".to_owned(), Choice::Page(Page::Main)),
-            ],
-            Page::Pick => pick_lines(live),
-            Page::Locks => lock_lines(live, super::live::now()),
-            Page::Lock(name) => LOCK_FOR
-                .iter()
-                .map(|(for_ms, label)| {
-                    (
-                        format!("Lock {name} {label}"),
-                        Choice::Run(Action::Lock {
-                            name: name.clone(),
-                            for_ms: *for_ms,
-                        }),
-                    )
-                })
-                .collect(),
+                        "Yes, switch zclaude off".to_owned(),
+                        Choice::Run(Action::Off),
+                    ),
+                    ("No, back".to_owned(), Choice::Page(Page::Accounts)),
+                ]),
+            },
+            Page::Lock(name) => PageView {
+                message: format!("Lock {name} for how long?"),
+                items: LOCK_FOR
+                    .iter()
+                    .map(|(_, label)| {
+                        Item::choice(&(label[0..1].to_uppercase() + &label[1..]), None)
+                    })
+                    .collect(),
+                choices: LOCK_FOR
+                    .iter()
+                    .map(|(for_ms, label)| {
+                        (
+                            label[0..1].to_uppercase() + &label[1..],
+                            Choice::Run(Action::Lock {
+                                name: name.clone(),
+                                for_ms: *for_ms,
+                            }),
+                        )
+                    })
+                    .collect(),
+            },
         }
     }
 
-    /// The page as the terminal shows it: the title, the bar as it stands, the lines, how to leave.
-    pub(crate) fn draw(&mut self, live: &Live, profile: &str) -> String {
-        let mut text =
-            String::from("\x1b[?2026h\x1b[0m\x1b[H\x1b[2J\r\n  \x1b[1mzclaude\x1b[0m\r\n  ");
-        // The bar as it stands, without its last segment (the menu key's hint: the menu is open).
-        let bar = live.segments(profile, None, super::live::now());
-        let heading = bar.get(..bar.len().saturating_sub(1)).unwrap_or_default();
-        text.push_str(&heading.join("   "));
-        text.push_str("\r\n\r\n");
-        let lines = self.lines(live);
-        self.shown = Some(lines.clone());
-        if lines.is_empty() {
-            text.push_str(DOWN);
-        }
-        for (n, (label, _)) in lines.iter().enumerate() {
-            let _ = writeln!(text, "   {}  {label}\r", n + 1);
-        }
-        let leave = if self.page == Page::Main {
-            "close"
+    /// The keys named in the footer after the arrows and Enter: a digit chooses its line,
+    /// `q` closes the first page and steps back from the others.
+    fn keys(&self) -> Vec<(&'static str, &'static str)> {
+        if self.page == Page::Accounts {
+            vec![("1-9", "select"), ("q", "close")]
         } else {
-            "back"
-        };
-        let _ = write!(text, "\r\n   q  {leave}\r\n\x1b[?2026l");
+            vec![("1-9", "select"), ("q", "back"), ("esc", "back")]
+        }
+    }
+
+    /// The page's select, the cursor where the person left it (on the first page: the
+    /// session's own account).
+    fn select(
+        &self,
+        live: &Live,
+        profile: &str,
+        theme: Theme,
+        columns: usize,
+        now: u64,
+    ) -> (Select, Choices) {
+        let view = self.view(live, theme, columns, now);
+        let mut select = Select::new(view.message, view.items).keys(&self.keys());
+        select.default = Some(
+            self.on
+                .get(&self.page)
+                .cloned()
+                .unwrap_or_else(|| profile.to_owned()),
+        );
+        select.loop_ = false;
+        select.page_size = PAGE_SIZE;
+        select.start();
+        // A fresh select asks for its first frame itself; the host draws it.
+        let _ = select.take_changed();
+        (select, view.choices)
+    }
+
+    /// The page as the terminal shows it, on its own screen.
+    pub(crate) fn draw(
+        &mut self,
+        live: &Live,
+        profile: &str,
+        theme: Theme,
+        columns: usize,
+        now: u64,
+    ) -> String {
+        let (mut select, choices) = self.select(live, profile, theme, columns, now);
+        let frame = select.frame(&mut self.rl, &theme, columns);
+        self.shown = Some((select, choices));
+        // The host's raw mode leaves a newline where it is: every line returns to the first column.
+        let mut text = String::from("\x1b[?2026h\x1b[0m\x1b[H\x1b[2J\r\n");
+        text.push_str(&frame.content.replace('\n', "\r\n"));
+        text.push_str("\x1b[?2026l");
         text
     }
 
-    /// A key pressed in the menu.
-    pub(crate) fn key(&mut self, byte: u8, live: &Live) -> Picked {
-        if matches!(byte, b'q' | 0x1b | 0x03 | 0x1d) {
-            return if self.page == Page::Main || byte == 0x03 || byte == 0x1d {
-                Picked::Close
-            } else {
-                // A lock's durations go back to the accounts; everything else to the actions.
-                self.page = if matches!(self.page, Page::Lock(_)) {
-                    Page::Locks
-                } else {
-                    Page::Main
-                };
-                self.shown = None;
-                Picked::Redraw
-            };
-        }
-        let Some((_, choice)) = (b'1'..=b'9')
-            .contains(&byte)
-            .then(|| usize::from(byte - b'1'))
-            .and_then(|at| {
-                let lines = self.shown.clone().unwrap_or_else(|| self.lines(live));
-                lines.get(at).cloned()
-            })
-        else {
-            return Picked::Nothing;
+    /// What the person typed while the menu is open, and what of it the menu did not want
+    /// (what follows, in the same read, the key that closed it: the child's). Typing is read
+    /// a key at a time; an escape sequence is one key (the arrows) or none of the menu's (a
+    /// mouse report, Home: never read as digits); a paste never reaches here.
+    pub(crate) fn feed(
+        &mut self,
+        bytes: &[u8],
+        live: &Live,
+        profile: &str,
+        theme: Theme,
+        columns: usize,
+    ) -> (Picked, Vec<u8>) {
+        let text = String::from_utf8_lossy(bytes);
+        let escape = Keypress {
+            sequence: Some("\x1b".to_owned()),
+            key: Key {
+                name: Name::Escape,
+                ctrl: false,
+                meta: false,
+                shift: false,
+            },
         };
-        match choice {
-            Choice::Run(action) => Picked::Run(action),
-            Choice::Page(page) => {
-                self.page = page;
-                self.shown = None;
-                Picked::Redraw
-            }
-            Choice::Say(text) => Picked::Say(text.to_owned()),
+        if text == "\x1b" {
+            // A lone Escape, as the host hands it over once nothing followed it: a key at once.
+            return (
+                self.press(&escape, live, profile, theme, columns),
+                Vec::new(),
+            );
         }
-    }
-}
-
-/// What the menu says when routing was never turned on: the risk is read in a terminal first.
-pub(crate) const NO_CONSENT: &str = "Run `zclaude router on` in a terminal to turn routing on";
-
-const DOWN: &str =
-    "  The zclaude daemon is not running; start it with `zclaude setup services`.\r\n\r\n";
-
-/// The lock page: every ranked account with its lock; a locked one opens on its digit.
-fn lock_lines(live: &Live, now: u64) -> Vec<(String, Choice)> {
-    live.accounts
-        .iter()
-        .take(PICKED)
-        .map(|a| {
-            let label = match (&a.locked, a.plan.as_str()) {
-                (Some(lock), _) => format!("{} · {}", a.name, lock.text(now)),
-                (None, "") => a.name.clone(),
-                (None, plan) => format!("{} ({plan})", a.name),
-            };
-            let choice = if a.locked.is_some() {
-                Choice::Run(Action::Unlock {
-                    name: a.name.clone(),
-                })
-            } else {
-                Choice::Page(Page::Lock(a.name.clone()))
-            };
-            (label, choice)
-        })
-        .collect()
-}
-
-/// The pick page: the accounts the ranking lists, then the default login and `auto`.
-fn pick_lines(live: &Live) -> Vec<(String, Choice)> {
-    live.accounts
-        .iter()
-        .take(PICKED)
-        .map(|a| {
-            let label = if a.plan.is_empty() {
-                a.name.clone()
-            } else {
-                format!("{} ({})", a.name, a.plan)
-            };
-            (
-                label,
-                Choice::Run(Action::Use {
-                    name: a.name.clone(),
-                }),
-            )
-        })
-        .chain([
-            (
-                "claude (the default login)".to_owned(),
-                Choice::Run(Action::Use {
-                    name: DEFAULT_ACCOUNT.to_owned(),
-                }),
-            ),
-            (
-                "auto (the account with the most room)".to_owned(),
-                Choice::Run(Action::Use {
-                    name: AUTO_ACCOUNT.to_owned(),
-                }),
-            ),
-        ])
-        .collect()
-}
-
-#[cfg(test)]
-#[allow(clippy::cast_precision_loss)] // epoch milliseconds as the API carries them
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn live(routing: bool, off: bool) -> Live {
-        Live::read(
-            &json!({
-                "router": { "mode": "balanced", "enabled": routing },
-                "ranking": {
-                    "classes": { "opus": [{ "name": "other" }] },
-                    "accounts": [{ "name": "work", "plan": "Max 5x", "windows": [] }]
+        if text.starts_with("\x1b[") || text.starts_with("\x1bO") {
+            // One whole sequence, as the host cut it.
+            return match self.parser.feed(&text).first() {
+                Some(key) if key.key.name != Name::Other => {
+                    (self.press(key, live, profile, theme, columns), Vec::new())
                 }
-            }),
-            off,
+                _ => (Picked::Nothing, Vec::new()),
+            };
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return (Picked::Nothing, Vec::new());
+        };
+        let mut moved = false;
+        let mut at = 0;
+        for c in text.chars() {
+            at += c.len_utf8();
+            for keypress in self.parser.feed(&c.to_string()) {
+                let picked = self.press(&keypress, live, profile, theme, columns);
+                // Arrows go on being read, one redraw for them all. A choice ends the page:
+                // what follows it in the read is the child's once the menu closed, and nothing
+                // while a page the person has not seen yet opens (an Enter typed ahead is not
+                // its first line).
+                moved |= picked == Picked::Redraw;
+                if matches!(picked, Picked::Run(_) | Picked::Say(_) | Picked::Close) {
+                    return (picked, bytes.get(at..).unwrap_or_default().to_vec());
+                }
+                if picked == Picked::Redraw && self.shown.is_none() {
+                    return (picked, Vec::new());
+                }
+            }
+        }
+        (
+            if moved {
+                Picked::Redraw
+            } else {
+                Picked::Nothing
+            },
+            Vec::new(),
         )
     }
 
-    #[test]
-    fn every_line_of_the_main_page_does_what_it_says() {
-        let mut menu = Menu::new(false, true);
-        assert_eq!(
-            menu.key(b'1', &live(true, false)),
-            Picked::Run(Action::RoutingOff)
-        );
-        assert_eq!(
-            menu.key(b'2', &live(true, false)),
-            Picked::Run(Action::RoutingOn { balanced: false })
-        );
-        assert_eq!(menu.key(b'3', &live(true, false)), Picked::Redraw);
-        assert_eq!(menu.page, Page::Pick);
-        assert_eq!(
-            menu.key(b'1', &live(true, false)),
-            Picked::Run(Action::Use {
-                name: "work".into()
-            })
-        );
-        let mut menu = Menu::new(false, true);
-        assert_eq!(menu.key(b'4', &live(true, false)), Picked::Redraw);
-        assert_eq!(menu.page, Page::ConfirmOff);
-        assert_eq!(menu.key(b'2', &live(true, false)), Picked::Redraw);
-        assert_eq!(menu.page, Page::Main);
-        assert_eq!(menu.key(b'4', &live(true, false)), Picked::Redraw);
-        assert_eq!(menu.key(b'1', &live(true, false)), Picked::Run(Action::Off));
-        let mut menu = Menu::new(false, true);
-        assert_eq!(
-            menu.key(b'5', &live(true, false)),
-            Picked::Run(Action::Console)
-        );
-    }
-
-    #[test]
-    fn routing_off_is_turned_on_only_with_the_consent_given_before() {
-        let mut menu = Menu::new(false, true);
-        assert_eq!(
-            menu.key(b'1', &live(false, false)),
-            Picked::Run(Action::RoutingOn { balanced: true }),
-            "the mode the table keeps is the mode it comes back in"
-        );
-        let mut menu = Menu::new(false, false);
-        assert_eq!(
-            menu.key(b'1', &live(false, false)),
-            Picked::Say(NO_CONSENT.to_owned())
-        );
-    }
-
-    #[test]
-    fn the_kill_switch_offers_to_come_back_and_the_close_keys_close() {
-        let mut menu = Menu::new(false, false);
-        assert_eq!(
-            menu.key(b'3', &live(false, true)),
-            Picked::Run(Action::On),
-            "routing off hides the mode line, so the kill switch is third"
-        );
-        assert_eq!(menu.key(b'q', &live(false, true)), Picked::Close);
-        assert_eq!(menu.key(0x1b, &live(false, true)), Picked::Close);
-        assert_eq!(menu.key(0x1d, &live(false, true)), Picked::Close);
-        assert_eq!(menu.key(0x03, &live(false, true)), Picked::Close);
-        assert_eq!(menu.key(b'9', &live(false, true)), Picked::Nothing);
-    }
-
-    #[test]
-    fn without_a_daemon_the_menu_says_so_and_no_digit_does_anything() {
-        let mut menu = Menu::new(false, true);
-        let away = Live::AWAY;
-        for key in b'1'..=b'5' {
-            assert_eq!(menu.key(key, &away), Picked::Nothing);
+    /// One key on the page as it was drawn (a page opened in this read: as it would be drawn).
+    fn press(
+        &mut self,
+        key: &Keypress,
+        live: &Live,
+        profile: &str,
+        theme: Theme,
+        columns: usize,
+    ) -> Picked {
+        if key.key.meta || key.key.name == Name::Other {
+            return Picked::Nothing;
         }
-        let drawn = menu.draw(&away, "work");
-        assert!(drawn.contains("daemon is not running"));
-        assert!(drawn.contains("● work"));
+        if key.key.name == Name::Escape
+            || key.key.name == Name::Char('q')
+            || (key.key.name == Name::Char('c') && key.key.ctrl)
+        {
+            return if key.key.ctrl || self.page == Page::Accounts {
+                Picked::Close
+            } else {
+                self.back()
+            };
+        }
+        if self.shown.is_none() {
+            self.shown = Some(self.select(live, profile, theme, columns, now()));
+        }
+        let Some((select, choices)) = self.shown.as_mut() else {
+            return Picked::Nothing;
+        };
+        if let Name::Char(digit) = key.key.name {
+            let Some(n) = digit
+                .to_digit(10)
+                .and_then(|d| usize::try_from(d).ok())
+                .and_then(|n| n.checked_sub(1))
+            else {
+                return Picked::Nothing;
+            };
+            if !select.choose(n) {
+                return Picked::Nothing;
+            }
+        } else {
+            select.key(key, &mut self.rl, Instant::now());
+            if !select.take_changed() {
+                return Picked::Nothing;
+            }
+        }
+        let Some(value) = select.answer() else {
+            self.on.insert(self.page.clone(), select.value());
+            return Picked::Redraw;
+        };
+        self.on.insert(self.page.clone(), value.clone());
+        match choices.get(&value) {
+            Some(Choice::Run(action)) => Picked::Run(action.clone()),
+            Some(Choice::Page(page)) => {
+                self.page = page.clone();
+                self.shown = None;
+                Picked::Redraw
+            }
+            Some(Choice::Say(text)) => Picked::Say((*text).to_owned()),
+            None => Picked::Nothing,
+        }
+    }
+
+    /// A step back: a lock's durations to the account's actions, everything else to the accounts.
+    fn back(&mut self) -> Picked {
+        self.page = match &self.page {
+            Page::Lock(name) => Page::Actions(name.clone()),
+            _ => Page::Accounts,
+        };
+        self.shown = None;
+        Picked::Redraw
+    }
+}
+
+/// The accounts as the launch picker draws them: the column names, a row per ranked
+/// account with its usage and sessions (the plan and the lock under the highlighted
+/// one), then the default login and `auto` by name. Every row chooses its account.
+fn accounts_page(live: &Live, theme: Theme, columns: usize, now: u64) -> PageView {
+    if !live.daemon {
+        // Nothing to choose: the daemon is what every action goes through.
+        return PageView {
+            message: "Which account?".to_owned(),
+            items: vec![Item::heading(NO_DAEMON)],
+            choices: BTreeMap::new(),
+        };
+    }
+    let ranked = live.accounts.len().min(RANKED);
+    let mut items = Vec::new();
+    let table = (ranked > 0).then(|| account_table(live, ranked, theme, columns, now));
+    if let Some((heading, _)) = &table {
+        // The select puts a space before a heading, as it puts the cursor before a row.
+        items.push(Item::heading(heading.strip_prefix(' ').unwrap_or(heading)));
+    }
+    // The launch picker's two built-ins first, under its names (each once).
+    for (value, label, description) in [
+        (AUTO_ACCOUNT, AUTO_LABEL, AUTO_DESCRIPTION),
+        (
+            DEFAULT_ACCOUNT,
+            DEFAULT_LOGIN_LABEL,
+            DEFAULT_LOGIN_DESCRIPTION,
+        ),
+    ] {
+        if !live.accounts.iter().take(ranked).any(|a| a.name == value) {
+            items.push(Item::named(label, value, Some(description)));
+        }
+    }
+    let rows = table.map(|(_, rows)| rows).unwrap_or_default();
+    for (account, row) in live.accounts.iter().take(ranked).zip(rows) {
+        items.push(Item::Choice {
+            name: row,
+            value: account.name.clone(),
+            description: under_row(account, now),
+            short: account.name.clone(),
+        });
+    }
+    let choices = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Choice { value, .. } => {
+                Some((value.clone(), Choice::Page(Page::Actions(value.clone()))))
+            }
+            _ => None,
+        })
+        .collect();
+    PageView {
+        message: "Which account?".to_owned(),
+        items,
+        choices,
+    }
+}
+
+/// The ranked accounts as the usage table lays them: the column names and a row per account.
+fn account_table(
+    live: &Live,
+    ranked: usize,
+    theme: Theme,
+    columns: usize,
+    now: u64,
+) -> (String, Vec<String>) {
+    let rows: Vec<Row<'_>> = live
+        .accounts
+        .iter()
+        .take(ranked)
+        .map(|account| Row {
+            name: &account.name,
+            reading: Some(&account.reading),
+            // Counted open: which of them are working is not the row's to say.
+            busy: (account.sessions > 0).then_some(Counts {
+                unknown: account.sessions,
+                total: account.sessions,
+                ..Counts::default()
+            }),
+            loading: false,
+        })
+        .collect();
+    // The usage table's colour: the gauge by how full its window is, the row's ink after it.
+    let colour = |gauge: &str, pct: f64| {
+        if theme.colour {
+            format!("{}{gauge}\u{1b}[39m", view::severity(pct).code())
+        } else {
+            gauge.to_owned()
+        }
+    };
+    // The select dims a heading itself: the column names come as the table laid them out.
+    let plain = |text: &str, _style: Style| text.to_owned();
+    #[allow(clippy::cast_precision_loss)] // epoch milliseconds as the API carries them
+    let laid = usage_table(&rows, columns, now as f64, &colour, &plain);
+    (laid.header, laid.rows)
+}
+
+/// What a highlighted account's row says under the page: its plan and its lock.
+fn under_row(account: &crate::host::live::Account, now: u64) -> Option<String> {
+    let mut under = Vec::new();
+    if !account.plan.is_empty() {
+        under.push(account.plan.clone());
+    }
+    if let Some(locked) = &account.locked {
+        under.push(locked.text(now));
+    }
+    (!under.is_empty()).then(|| under.join(" · "))
+}
+
+/// What can be done with an account: the account's own two lines, then the machine's.
+fn actions_page(name: &str, live: &Live, consented: bool, now: u64) -> PageView {
+    fn add(
+        items: &mut Vec<Item>,
+        choices: &mut Choices,
+        label: &str,
+        under: Option<&str>,
+        choice: Choice,
+    ) {
+        choices.insert(label.to_owned(), choice);
+        items.push(Item::choice(label, under));
+    }
+    let mut items = Vec::new();
+    let mut choices = BTreeMap::new();
+    add(
+        &mut items,
+        &mut choices,
+        &format!("Start new sessions on {name}"),
+        None,
+        Choice::Run(Action::Use {
+            name: name.to_owned(),
+        }),
+    );
+    let account = live.account(name);
+    if account.is_some() || name == DEFAULT_ACCOUNT {
+        match account.and_then(|a| a.locked.as_ref()) {
+            Some(locked) => add(
+                &mut items,
+                &mut choices,
+                &format!("Unlock {name}"),
+                Some(&locked.text(now)),
+                Choice::Run(Action::Unlock {
+                    name: name.to_owned(),
+                }),
+            ),
+            None => add(
+                &mut items,
+                &mut choices,
+                &format!("Lock {name}"),
+                None,
+                Choice::Page(Page::Lock(name.to_owned())),
+            ),
+        }
+    }
+    items.push(Item::Separator);
+    machine_actions(&mut items, &mut choices, live, consented);
+    PageView {
+        message: format!("{name}: what do you want to do?"),
+        items,
+        choices,
+    }
+}
+
+/// The machine's actions on an account's page: routing and its mode, the kill switch, the console.
+fn machine_actions(items: &mut Vec<Item>, choices: &mut Choices, live: &Live, consented: bool) {
+    fn add(items: &mut Vec<Item>, choices: &mut Choices, label: &str, choice: Choice) {
+        choices.insert(label.to_owned(), choice);
+        items.push(Item::choice(label, None));
+    }
+    if live.routing {
+        add(
+            items,
+            choices,
+            "Routing: on. Turn it off",
+            Choice::Run(Action::RoutingOff),
+        );
+        let (now_is, other, balanced) = if live.mode == "balanced" {
+            ("balanced", "sticky", false)
+        } else {
+            ("sticky", "balanced", true)
+        };
+        add(
+            items,
+            choices,
+            &format!("Mode: {now_is}. Switch to {other}"),
+            Choice::Run(Action::RoutingOn { balanced }),
+        );
+    } else {
+        let choice = if consented {
+            Choice::Run(Action::RoutingOn {
+                balanced: live.mode == "balanced",
+            })
+        } else {
+            Choice::Say(NO_CONSENT)
+        };
+        add(items, choices, "Routing: off. Turn it on", choice);
+    }
+    let kill = if live.off {
+        ("zclaude is off. Switch it back on", Choice::Run(Action::On))
+    } else {
+        (
+            "Switch zclaude off (every claude on the default login)",
+            Choice::Page(Page::ConfirmOff),
+        )
+    };
+    add(items, choices, kill.0, kill.1);
+    add(
+        items,
+        choices,
+        "Open the console",
+        Choice::Run(Action::Console),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::ansi::strip_vt;
+
+    /// `api/state` as the scratch daemon of the scripted pty run answered it (host/live.rs), with
+    /// `side` locked, carrying a Fable window and two open sessions.
+    const RECORDED: &str = include_str!("state.recorded.json");
+    /// The recorded ranking's `at`: the resets count down from here.
+    const NOW: u64 = 1_797_825_480_337;
+
+    /// The accounts page without colour: the launch picker's table, the cursor on `side`.
+    const ACCOUNTS_120: &str = "\r\n? Which account?\r\n  profile  5 hours                  week                     Fable            sessions\r\n  Auto\r\n  Claude Code\r\n  work     ████░░░░░░  42%  3h      ██░░░░░░░░  18%  2d 2h          –\r\n❯ side     █░░░░░░░░░   7%  6h      █░░░░░░░░░   3%  2d 22h  ██████░░░░  55%  2 open\r\n \r\nPro · locked (in use on the web)\r\n↑↓ navigate • ⏎ select • 1-9 select • q close";
+    const ACCOUNTS_60: &str = "\r\n? Which account?\r\n  profile  5 hours          week\r\n  Auto\r\n  Claude Code\r\n  work     ████░░░░░░  42%  ██░░░░░░░░  18%\r\n❯ side     █░░░░░░░░░   7%  █░░░░░░░░░   3%\r\n \r\nPro · locked (in use on the web)\r\n↑↓ navigate • ⏎ select • 1-9 select • q close";
+    const ACTIONS: &str = "\r\n? side: what do you want to do?\r\n❯ Start new sessions on side\r\n  Unlock side\r\n ──────────────\r\n  Routing: on. Turn it off\r\n  Mode: balanced. Switch to sticky\r\n  Switch zclaude off (every claude on the default login)\r\n  Open the console\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q back • esc back";
+    const CONFIRM: &str = "\r\n? Switch zclaude off?\r\n❯ Yes, switch zclaude off\r\n  No, back\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q back • esc back";
+    const LOCK: &str = "\r\n? Lock side for how long?\r\n❯ Until unlocked\r\n  For 1 hour\r\n  For 4 hours\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q back • esc back";
+
+    fn live() -> Live {
+        let mut state: serde_json::Value = serde_json::from_str(RECORDED).unwrap();
+        let side = &mut state["ranking"]["accounts"][1];
+        side["locked"] =
+            serde_json::json!({ "until": null, "why": "in use on the web", "source": "manual" });
+        side["windows"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "name": "Fable", "pct": 55.0, "resetsAtMs": null
+            }));
+        side["sessions"] = 2.into();
+        Live::read(&state, false)
+    }
+
+    /// The page as the terminal shows it, without its screen and cursor codes.
+    fn shown(menu: &mut Menu, live: &Live, profile: &str, columns: usize) -> String {
+        let drawn = menu.draw(live, profile, Theme::plain(), columns, NOW);
         assert!(
-            !drawn.contains("menu"),
-            "the menu does not print its own key hint"
+            drawn.starts_with("\x1b[?2026h\x1b[0m\x1b[H\x1b[2J\r\n")
+                && drawn.ends_with("\x1b[?2026l"),
+            "{drawn:?}"
+        );
+        strip_vt(&drawn)
+    }
+
+    #[test]
+    fn the_first_page_is_the_launch_picker_s_table_with_the_cursor_on_the_session_s_account() {
+        let live = live();
+        assert_eq!(
+            shown(&mut Menu::new(false, true), &live, "side", 120),
+            ACCOUNTS_120
+        );
+        assert_eq!(
+            shown(&mut Menu::new(false, true), &live, "side", 60),
+            ACCOUNTS_60
+        );
+        // The session's own account is where the cursor rests; a session on an unknown
+        // profile starts on the first row, `auto`, as the launch picker does.
+        let mut menu = Menu::new(false, true);
+        let _ = shown(&mut menu, &live, "work", 120);
+        assert!(
+            menu.shown
+                .as_ref()
+                .is_some_and(|(s, _)| s.value() == "work")
+        );
+        let mut menu = Menu::new(false, true);
+        let _ = shown(&mut menu, &live, "nobody", 120);
+        assert!(
+            menu.shown
+                .as_ref()
+                .is_some_and(|(s, _)| s.value() == "auto")
+        );
+    }
+
+    /// With colour the page is the prompts' own: the `?` in blue, the question bold, the
+    /// cursor's row cyan, each gauge in the usage table's severity colour, the footer's keys
+    /// bold and their words dim.
+    #[test]
+    fn with_colour_the_page_is_the_prompts_own() {
+        let live = live();
+        let drawn = Menu::new(false, true).draw(&live, "side", Theme { colour: true }, 120, NOW);
+        assert!(
+            drawn.contains("\x1b[34m?\x1b[39m \x1b[1mWhich account?\x1b[22m\r\n"),
+            "{drawn:?}"
+        );
+        assert!(
+            drawn.contains("\x1b[2m profile  5 hours"),
+            "the column names, dim once: {drawn:?}"
+        );
+        assert!(
+            drawn.contains("\r\n\x1b[36m❯ side     \x1b[32m█░░░░░░░░░\x1b[39m   7%"),
+            "{drawn:?}"
+        );
+        assert!(
+            drawn.contains("\x1b[32m██████░░░░\x1b[39m  55%"),
+            "each gauge in the usage table's severity colour: {drawn:?}"
+        );
+        assert!(
+            drawn.contains("\x1b[36mPro · locked (in use on the web)\x1b[39m\r\n"),
+            "{drawn:?}"
+        );
+        assert!(
+            drawn.ends_with("\x1b[1mq\x1b[22m \x1b[2mclose\x1b[22m\x1b[?25l\x1b[?2026l"),
+            "{drawn:?}"
+        );
+        assert!(
+            !drawn.contains("zclaude\x1b[0m\r\n\r\n"),
+            "no banner inside a session: {drawn:?}"
         );
     }
 
     #[test]
-    fn an_account_locks_for_a_chosen_while_and_a_locked_one_opens() {
-        let mut state = live(true, false);
-        state.accounts[0].locked = Some(crate::host::live::Lock {
-            until_ms: None,
-            why: None,
-            source: "manual".into(),
-        });
-        let mut menu = Menu::new(false, false);
-        assert_eq!(menu.key(b'6', &state), Picked::Redraw);
-        assert_eq!(menu.page, Page::Locks);
-        assert_eq!(menu.lines(&state)[0].0, "work · locked");
+    fn the_action_pages_are_the_golden_text() {
+        let live = live();
+        let page = |page| {
+            let mut menu = Menu::new(false, true);
+            menu.page = page;
+            menu
+        };
         assert_eq!(
-            menu.key(b'1', &state),
-            Picked::Run(Action::Unlock {
-                name: "work".into()
+            shown(&mut page(Page::Actions("side".into())), &live, "side", 120),
+            ACTIONS
+        );
+        assert_eq!(
+            shown(&mut page(Page::ConfirmOff), &live, "side", 120),
+            CONFIRM
+        );
+        assert_eq!(
+            shown(&mut page(Page::Lock("side".into())), &live, "side", 120),
+            LOCK
+        );
+        // `auto` is no account to lock; the default login is.
+        let auto = shown(&mut page(Page::Actions("auto".into())), &live, "side", 120);
+        assert!(
+            auto.starts_with(
+                "\r\n? auto: what do you want to do?\r\n❯ Start new sessions on auto\r\n ─"
+            ),
+            "{auto:?}"
+        );
+        let claude = shown(
+            &mut page(Page::Actions("claude".into())),
+            &live,
+            "side",
+            120,
+        );
+        assert!(
+            claude.contains("\r\n❯ Start new sessions on claude\r\n  Lock claude\r\n ─"),
+            "{claude:?}"
+        );
+    }
+
+    /// Without the daemon the page says so and nothing is chosen.
+    #[test]
+    fn without_a_daemon_the_menu_says_so_and_no_key_does_anything() {
+        let mut menu = Menu::new(false, true);
+        assert_eq!(
+            shown(&mut menu, &Live::AWAY, "work", 80),
+            "\r\n? Which account?\r\n The zclaude daemon is not running; start it with `zclaude setup services`.\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q close"
+        );
+        for key in [b"1".as_slice(), b"\r", b"\x1b[B", b"\x1b[A", b"x"] {
+            assert_eq!(
+                menu.feed(key, &Live::AWAY, "work", Theme::plain(), 80).0,
+                Picked::Nothing,
+                "{key:?}"
+            );
+        }
+        assert_eq!(
+            menu.feed(b"q", &Live::AWAY, "work", Theme::plain(), 80).0,
+            Picked::Close
+        );
+    }
+
+    /// Arrows move the cursor (and do not wrap at the ends), Enter chooses the highlighted
+    /// line, a digit chooses its line at once, and the choice opens the account's actions.
+    /// Feed `keys` to the menu as the host does.
+    fn keys(menu: &mut Menu, keys: &[u8], live: &Live) -> Picked {
+        menu.feed(keys, live, "side", Theme::plain(), 120).0
+    }
+
+    #[test]
+    fn arrows_enter_and_digits_choose_an_account() {
+        let live = live();
+        let mut menu = Menu::new(false, true);
+        let _ = shown(&mut menu, &live, "side", 120);
+        // The rows: Auto, Claude Code, work, side; the cursor starts on side, the last.
+        let at =
+            |menu: &Menu, value: &str| menu.shown.as_ref().is_some_and(|(s, _)| s.value() == value);
+        assert_eq!(
+            keys(&mut menu, b"\x1bOB", &live),
+            Picked::Nothing,
+            "at the end: no wrapping"
+        );
+        // The host cuts each sequence out for itself; an Up at the first row is nothing.
+        for value in ["work", "claude", "auto"] {
+            assert_eq!(keys(&mut menu, b"\x1b[A", &live), Picked::Redraw);
+            assert!(at(&menu, value), "up: to {value}");
+        }
+        assert_eq!(
+            keys(&mut menu, b"\x1bOA", &live),
+            Picked::Nothing,
+            "at the first row: no wrapping"
+        );
+        assert!(at(&menu, "auto"));
+        for value in ["claude", "work"] {
+            assert_eq!(keys(&mut menu, b"\x1b[B", &live), Picked::Redraw);
+            assert!(at(&menu, value), "down: to {value}");
+        }
+        assert_eq!(
+            keys(&mut menu, b"\r", &live),
+            Picked::Redraw,
+            "Enter on work"
+        );
+        assert_eq!(menu.page, Page::Actions("work".into()));
+        assert_eq!(
+            keys(&mut menu, b"\x1b", &live),
+            Picked::Redraw,
+            "Escape steps back"
+        );
+        assert_eq!(menu.page, Page::Accounts);
+        assert_eq!(
+            keys(&mut menu, b"4", &live),
+            Picked::Redraw,
+            "the digit chooses the fourth line"
+        );
+        assert_eq!(menu.page, Page::Actions("side".into()));
+        assert_eq!(
+            keys(&mut menu, b"9", &live),
+            Picked::Nothing,
+            "no ninth line"
+        );
+        // Where the cursor was left is where it is found again.
+        assert_eq!(keys(&mut menu, b"\x1b", &live), Picked::Redraw);
+        let _ = shown(&mut menu, &live, "side", 120);
+        assert!(
+            menu.shown
+                .as_ref()
+                .is_some_and(|(s, _)| s.value() == "side")
+        );
+        // Typing in one read: a letter is not the menu's; a digit, then Enter, opens the actions.
+        let mut menu = Menu::new(false, true);
+        let _ = shown(&mut menu, &live, "side", 120);
+        assert_eq!(
+            keys(&mut menu, b"jj", &live),
+            Picked::Nothing,
+            "letters are not the menu's"
+        );
+        assert_eq!(
+            menu.feed(b"4\r", &live, "side", Theme::plain(), 120),
+            (Picked::Redraw, Vec::new()),
+            "the Enter typed ahead is not the new page's first line"
+        );
+        assert_eq!(menu.page, Page::Actions("side".into()));
+        assert_eq!(
+            keys(&mut menu, b"\r", &live),
+            Picked::Run(Action::Use {
+                name: "side".into()
+            }),
+            "Enter on the page as drawn"
+        );
+        // What follows the closing key in the same read is not the menu's.
+        let mut menu = Menu::new(false, true);
+        let _ = shown(&mut menu, &live, "side", 120);
+        assert_eq!(
+            menu.feed(b"qxyz", &live, "side", Theme::plain(), 120),
+            (Picked::Close, b"xyz".to_vec())
+        );
+    }
+
+    #[test]
+    fn every_line_of_the_actions_does_what_it_says() {
+        let live = live();
+        let mut menu = Menu::new(false, true);
+        menu.page = Page::Actions("side".into());
+        let _ = shown(&mut menu, &live, "side", 120);
+        assert_eq!(
+            keys(&mut menu, b"1", &live),
+            Picked::Run(Action::Use {
+                name: "side".into()
             })
         );
-        state.accounts[0].locked = None;
-        assert_eq!(menu.key(b'1', &state), Picked::Redraw, "asks for how long");
-        assert_eq!(menu.page, Page::Lock("work".into()));
-        assert_eq!(menu.key(b'q', &state), Picked::Redraw);
-        assert_eq!(menu.page, Page::Locks);
-        let mut menu = Menu::new(false, false);
-        menu.page = Page::Lock("side".into());
+        menu.page = Page::Actions("side".into());
+        let _ = shown(&mut menu, &live, "side", 120);
         assert_eq!(
-            menu.key(b'2', &state),
+            keys(&mut menu, b"2", &live),
+            Picked::Run(Action::Unlock {
+                name: "side".into()
+            }),
+            "a locked account opens"
+        );
+        let mut open = live.clone();
+        open.accounts[1].locked = None;
+        let _ = shown(&mut menu, &open, "side", 120);
+        assert_eq!(
+            keys(&mut menu, b"2", &live),
+            Picked::Redraw,
+            "an open one asks for how long"
+        );
+        assert_eq!(menu.page, Page::Lock("side".into()));
+        assert_eq!(
+            keys(&mut menu, b"2", &open),
             Picked::Run(Action::Lock {
                 name: "side".into(),
                 for_ms: Some(3_600_000)
-            })
+            }),
+            "typed in the same read as the key that opened the page"
         );
         assert_eq!(
-            menu.key(b'1', &state),
+            keys(&mut menu, b"1", &live),
             Picked::Run(Action::Lock {
                 name: "side".into(),
                 for_ms: None
             })
         );
+        menu.page = Page::Lock("side".into());
+        let _ = shown(&mut menu, &live, "side", 120);
         assert_eq!(
-            menu.key(b'3', &state),
-            Picked::Run(Action::Lock {
-                name: "side".into(),
-                for_ms: Some(4 * 3_600_000)
-            })
+            keys(&mut menu, b"\x1b", &live),
+            Picked::Redraw,
+            "a duration page steps back to the account"
         );
+        assert_eq!(menu.page, Page::Actions("side".into()));
+
+        let mut menu = Menu::new(false, true);
+        menu.page = Page::Actions("side".into());
+        let _ = shown(&mut menu, &live, "side", 120);
+        // With `side` locked: 1 use, 2 unlock, 3 routing, 4 mode, 5 kill switch, 6 console.
+        assert_eq!(
+            keys(&mut menu, b"3", &live),
+            Picked::Run(Action::RoutingOff)
+        );
+        assert_eq!(
+            keys(&mut menu, b"4", &live),
+            Picked::Run(Action::RoutingOn { balanced: false })
+        );
+        assert_eq!(
+            keys(&mut menu, b"5", &live),
+            Picked::Redraw,
+            "the kill switch asks first"
+        );
+        assert_eq!(menu.page, Page::ConfirmOff);
+        assert_eq!(keys(&mut menu, b"2", &live), Picked::Redraw);
+        assert_eq!(
+            menu.page,
+            Page::Accounts,
+            "`No, back` returns to the accounts"
+        );
+        menu.page = Page::Actions("side".into());
+        let _ = shown(&mut menu, &live, "side", 120);
+        assert_eq!(keys(&mut menu, b"6", &live), Picked::Run(Action::Console));
     }
 
+    /// Routing off is turned on only with the consent given before; the kill switch offers to
+    /// come back; and the close keys close from any page.
     #[test]
-    fn the_bar_says_when_the_session_s_own_account_is_locked() {
-        let mut state = live(true, false);
-        let now = crate::host::live::now();
-        assert_eq!(state.segments("work", None, now)[0], "● work · Max 5x");
-        let lock = crate::host::live::Lock {
-            until_ms: Some((now + 3_600_000) as f64),
-            why: Some("in use on the web".into()),
-            source: "manual".into(),
-        };
-        let clock = crate::model::time::local_clock(now + 3_600_000, now);
-        assert_eq!(lock.text(now), format!("locked until {clock}"));
-        state.accounts[0].locked = Some(lock);
+    fn routing_off_needs_the_consent_and_the_close_keys_close_from_any_page() {
+        let mut off = live();
+        off.routing = false;
+        let mut menu = Menu::new(false, true);
+        menu.page = Page::Actions("side".into());
+        let _ = shown(&mut menu, &off, "side", 120);
         assert_eq!(
-            state.segments("work", None, now)[0],
-            format!("● work · Max 5x · locked until {clock}")
+            keys(&mut menu, b"3", &off),
+            Picked::Run(Action::RoutingOn { balanced: true }),
+            "the mode the table keeps is the mode it comes back in"
         );
-        let open = crate::host::live::Lock {
-            until_ms: None,
-            why: Some("in use on the web".into()),
-            source: "manual".into(),
-        };
-        assert_eq!(open.text(now), "locked (in use on the web)");
-        // The row as the daemon will carry it.
-        let row = json!({ "name": "work", "plan": "Pro", "windows": [],
-            "locked": { "until": null, "why": null, "source": "auth" } });
-        let live = Live::read(
-            &json!({ "router": { "enabled": true }, "ranking": { "accounts": [row] } }),
-            false,
-        );
-        assert_eq!(live.segments("work", None, now)[0], "● work · Pro · locked");
-    }
-
-    #[test]
-    fn the_pick_page_lists_the_accounts_then_the_fixed_two() {
         let mut menu = Menu::new(false, false);
-        menu.page = Page::Pick;
-        let mut state = live(true, false);
-        state.accounts[0].name = "a".into();
-        for name in ["b", "c", "d", "e", "f", "g", "h", "i"] {
-            state.accounts.push(crate::host::live::Account {
-                name: name.into(),
-                plan: String::new(),
-                windows: vec![],
-                locked: None,
-            });
+        menu.page = Page::Actions("side".into());
+        let _ = shown(&mut menu, &off, "side", 120);
+        assert_eq!(
+            keys(&mut menu, b"3", &off),
+            Picked::Say(NO_CONSENT.to_owned())
+        );
+        let mut killed = live();
+        killed.off = true;
+        killed.routing = false;
+        let mut menu = Menu::new(false, false);
+        menu.page = Page::Actions("side".into());
+        let _ = shown(&mut menu, &killed, "side", 120);
+        assert_eq!(
+            keys(&mut menu, b"4", &killed),
+            Picked::Run(Action::On),
+            "routing off hides the mode line"
+        );
+        let open = live();
+        // `q` and Escape step back from a duration page; Ctrl-C closes from any page.
+        for key in [b"q".as_slice(), b"\x1b"] {
+            menu.page = Page::Lock("side".into());
+            let _ = shown(&mut menu, &open, "side", 120);
+            assert_eq!(
+                keys(&mut menu, key, &open),
+                Picked::Redraw,
+                "{key:?} steps back from the lock page"
+            );
+            assert_eq!(menu.page, Page::Actions("side".into()));
         }
-        let lines = menu.lines(&state);
-        assert_eq!(lines.len(), PICKED + 2);
-        assert_eq!(lines[0].0, "a (Max 5x)");
-        assert_eq!(lines[6].0, "g");
-        assert!(!lines.iter().any(|(label, _)| label.starts_with('h')));
+        menu.page = Page::Lock("side".into());
+        let _ = shown(&mut menu, &open, "side", 120);
         assert_eq!(
-            lines[PICKED].1,
-            Choice::Run(Action::Use {
-                name: DEFAULT_ACCOUNT.to_owned()
-            })
+            keys(&mut menu, b"\x03", &open),
+            Picked::Close,
+            "Ctrl-C closes from the lock page"
         );
+        let mut menu = Menu::new(false, true);
+        let _ = shown(&mut menu, &open, "side", 120);
         assert_eq!(
-            lines[PICKED + 1].1,
-            Choice::Run(Action::Use {
-                name: AUTO_ACCOUNT.to_owned()
-            })
+            keys(&mut menu, b"\x03", &open),
+            Picked::Close,
+            "Ctrl-C closes the first page"
         );
-    }
-}
-
-#[cfg(test)]
-mod shown_tests {
-    use super::*;
-    use serde_json::json;
-
-    fn live(routing: bool) -> Live {
-        Live::read(
-            &json!({
-                "router": { "mode": "balanced", "enabled": routing },
-                "ranking": { "accounts": [{ "name": "work", "plan": "Max 5x", "windows": [] }] }
-            }),
-            false,
-        )
-    }
-
-    /// A profile whose name contains "menu" still heads the menu: the hint is dropped by
-    /// position, not by what a segment says.
-    #[test]
-    fn a_profile_called_menu_still_heads_the_menu() {
-        for name in ["menu", "gourmenu", "work"] {
-            let drawn = Menu::new(false, true).draw(&Live::AWAY, name);
-            assert!(drawn.contains(&format!("● {name}")), "{name}: {drawn:?}");
-            assert!(
-                !drawn.contains("⌥Z or Ctrl-] menu"),
-                "the hint is the bar's, not the menu's: {drawn:?}"
+        for key in [
+            b"\x1b[H".as_slice(),
+            b"\x1b[3~",
+            b"\x1b[<64;10;5M",
+            b"\x7f",
+            b"\t",
+            b" ",
+        ] {
+            assert_eq!(
+                keys(&mut menu, key, &open),
+                Picked::Nothing,
+                "{key:?} is not the menu's"
             );
         }
     }
 
-    /// A digit means the line the person saw: routing turns on while the menu is open (a
-    /// live update inserts the mode line), and `2` still opens the accounts it was drawn as.
+    /// A digit means the line the person saw: routing turns on while the menu is open (the
+    /// actions page gains a line), and `4` still does what it was drawn as.
     #[test]
     fn a_digit_means_the_line_that_was_drawn() {
+        let mut off = live();
+        off.routing = false;
         let mut menu = Menu::new(false, true);
-        let _ = menu.draw(&live(false), "work");
-        // Routing off: 1 routing, 2 accounts, 3 kill switch, 4 console, 5 locks.
-        // The daemon now says routing is on: the mode line would move everything down by one.
-        assert_eq!(menu.key(b'2', &live(true)), Picked::Redraw);
+        menu.page = Page::Actions("side".into());
+        let _ = shown(&mut menu, &off, "side", 120);
+        // Routing off: 1 use, 2 unlock, 3 routing, 4 kill switch, 5 console. The daemon now
+        // says routing is on: the mode line would move everything below it down by one.
         assert_eq!(
-            menu.page,
-            Page::Pick,
-            "2 was the accounts when it was drawn"
+            keys(&mut menu, b"4", &off),
+            Picked::Redraw,
+            "4 was the kill switch when it was drawn"
         );
+        assert_eq!(menu.page, Page::ConfirmOff);
+    }
+
+    /// `auto` and the default login first, then only seven ranked accounts.
+    #[test]
+    fn the_fixed_two_then_seven_ranked_accounts() {
+        let mut state = live();
+        let first = state.accounts[0].clone();
+        for name in ["c", "d", "e", "f", "g", "h", "i"] {
+            let mut next = first.clone();
+            next.name = name.into();
+            state.accounts.push(next);
+        }
+        let mut menu = Menu::new(false, true);
+        let text = shown(&mut menu, &state, "side", 120);
+        assert!(
+            text.contains("\r\n  g ") && !text.contains("\r\n  h "),
+            "{text:?}"
+        );
+        // The launch picker's two built-ins head the list, under its names, each once.
+        assert!(
+            text.contains("sessions\r\n  Auto\r\n  Claude Code\r\n  work "),
+            "{text:?}"
+        );
+        assert_eq!(text.matches("Claude Code").count(), 1);
     }
 }

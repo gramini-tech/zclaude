@@ -105,8 +105,8 @@ fn menu_rows(rows: &[&Choice], home: &Home) -> Vec<MenuProfile> {
         .map(|row| {
             let registered = registry.get(&row.id);
             let label = match &row.kind {
-                ChoiceKind::Auto => "Auto".to_owned(),
-                ChoiceKind::DefaultLogin => "Claude Code".to_owned(),
+                ChoiceKind::Auto => super::profiles::AUTO_LABEL.to_owned(),
+                ChoiceKind::DefaultLogin => super::profiles::DEFAULT_LOGIN_LABEL.to_owned(),
                 _ => registered
                     .and_then(|p| p.label.clone())
                     .unwrap_or_else(|| row.id.clone()),
