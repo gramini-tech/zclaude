@@ -473,9 +473,9 @@ only hook for a launcher is an administrator policy, which zclaude does not writ
 **Sticky** (the default) keeps each conversation on the account that holds its prompt cache.
 Requests for Anthropic carry the session's own login exactly as Claude Code sent it; zclaude does not
 read, store or refresh it. A conversation moves only when the account ranked first has much less time
-to its deadline than its own (under two thirds: `MOVE_MARGIN` = 1.5) and it has spent 10 minutes on
-its account (`MIN_DWELL_MS`), because a move makes the new account re-read the whole cached context
-once. A conversation with no cache yet moves freely, and an account with no deadline always yields to
+to its deadline than its own (under two thirds: `MOVE_MARGIN` = 1.5), and then at once; short of that
+it stays, because a move makes the new account re-read the whole cached context. A conversation with
+no cache yet goes to the account ranked first, and an account with no deadline always yields to
 one whose room is lapsing. When a conversation moves, zclaude reads the new account's login and sends
 the request with it, as balanced does, until the session's own account ranks first again.
 

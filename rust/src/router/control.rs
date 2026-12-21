@@ -68,23 +68,71 @@ pub struct Control {
 
 /// The change feed behind `api/events`: every write's announcement, fanned out
 /// to whoever follows. A follower too slow to keep up skips to the newest.
-pub struct Events(tokio::sync::broadcast::Sender<Value>);
+pub struct Events {
+    tx: tokio::sync::broadcast::Sender<Value>,
+    beat: std::sync::Arc<Beat>,
+}
+
+/// When `request` last announced, and whether one is waiting to.
+#[derive(Default)]
+struct Beat {
+    last_ms: std::sync::atomic::AtomicU64,
+    pending: std::sync::atomic::AtomicBool,
+}
+
+/// Routed requests are announced at most this often (owner, 21 Dec 2026: live, coalesced).
+const REQUEST_EVERY_MS: u64 = 1_000;
 
 impl Default for Events {
     fn default() -> Self {
-        Self(tokio::sync::broadcast::channel(256).0)
+        Self {
+            tx: tokio::sync::broadcast::channel(256).0,
+            beat: std::sync::Arc::default(),
+        }
     }
 }
 
 impl Events {
     /// Announce a change; nobody following is not an error.
     pub fn emit(&self, event: Value) {
-        let _ = self.0.send(event);
+        let _ = self.tx.send(event);
     }
 
     #[must_use]
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Value> {
-        self.0.subscribe()
+        self.tx.subscribe()
+    }
+
+    /// Announce that a routed request finished (`{"kind":"request"}`), at most once a
+    /// second: the first after a quiet second goes at once, the rest of that second fold
+    /// into one announcement at its end, so a busy session never makes clients re-read
+    /// per request.
+    pub fn request(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let now = crate::model::time::now_ms().unsigned_abs();
+        let last = self.beat.last_ms.load(SeqCst);
+        if now.saturating_sub(last) >= REQUEST_EVERY_MS {
+            self.beat.last_ms.store(now, SeqCst);
+            self.emit(json!({ "kind": "request" }));
+            return;
+        }
+        if self.beat.pending.swap(true, SeqCst) {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            // No runtime (a test of the plane alone): the next request after the second announces.
+            self.beat.pending.store(false, SeqCst);
+            return;
+        };
+        let wait = REQUEST_EVERY_MS.saturating_sub(now.saturating_sub(last));
+        let (tx, beat) = (self.tx.clone(), std::sync::Arc::clone(&self.beat));
+        runtime.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            beat.last_ms
+                .store(crate::model::time::now_ms().unsigned_abs(), SeqCst);
+            beat.pending.store(false, SeqCst);
+            let _ = tx.send(json!({ "kind": "request" }));
+        });
     }
 }
 
@@ -252,6 +300,8 @@ impl Control {
         while recent.len() > RECENT_CAP {
             recent.pop_front();
         }
+        drop(recent);
+        self.events.request();
     }
 
     fn principal(&self, headers: &HeaderMap, token: &str, now: u64) -> Option<Principal> {
@@ -464,6 +514,33 @@ impl Control {
 
 #[cfg(test)]
 mod tests {
+
+    #[tokio::test]
+    async fn routed_requests_are_announced_at_most_once_a_second() {
+        let control = Control::default();
+        let mut feed = control.events.subscribe();
+        for n in 0..5 {
+            control.remember(json!({ "at": n }));
+        }
+        assert_eq!(
+            feed.recv().await.unwrap(),
+            json!({ "kind": "request" }),
+            "the first at once"
+        );
+        assert!(
+            feed.try_recv().is_err(),
+            "the other four wait for the second's end"
+        );
+        let trailing = tokio::time::timeout(std::time::Duration::from_millis(1_500), feed.recv())
+            .await
+            .expect("one announcement at the second's end")
+            .unwrap();
+        assert_eq!(trailing, json!({ "kind": "request" }));
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(feed.try_recv().is_err(), "five requests, two announcements");
+        assert_eq!(control.recent.lock().unwrap().len(), 5);
+    }
+
     use super::*;
 
     const TOKEN: &str = "zcr_test-token-0123456789abcdef";

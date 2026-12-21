@@ -174,6 +174,13 @@ fn is_claude_cli(command: &str) -> bool {
     if command.contains("Claude.app") || NOT_A_SESSION.iter().any(|m| command.contains(m)) {
         return false;
     }
+    // zclaude itself (the launcher, or the editor wrapper `zclaude exec --wrapper -- .../claude`)
+    // names claude in its arguments; the session is the claude it started, recorded on its own.
+    let program = command.split_whitespace().next().unwrap_or_default();
+    let name = program.rsplit('/').next().unwrap_or(program);
+    if matches!(name, "zclaude" | "zclaude.exe") || command.contains("/zclaude.js") {
+        return false;
+    }
     command.match_indices("claude").any(|(at, _)| {
         let before_ok = at == 0 || command.get(..at).is_some_and(|b| b.ends_with('/'));
         let rest = command.get(at + "claude".len()..).unwrap_or_default();
@@ -479,6 +486,18 @@ mod tests {
         assert!(!is_claude_cli("claude --chrome-native-host"));
         assert!(!is_claude_cli("/usr/bin/claudette"));
         assert!(!is_claude_cli("vim notes-about-claude"));
+        assert!(
+            !is_claude_cli(
+                "/Users/u/.zclaude/bin/zclaude exec --wrapper -- /Users/u/.vscode/extensions/anthropic.claude-code-2/resources/native-binary/claude"
+            ),
+            "the editor wrapper is zclaude, its claude child is the session"
+        );
+        assert!(!is_claude_cli(
+            "/opt/homebrew/bin/node /Users/u/.zclaude/app/bin/zclaude.js exec --wrapper -- /x/claude"
+        ));
+        assert!(is_claude_cli(
+            "/Users/u/.vscode/extensions/anthropic.claude-code-2/resources/native-binary/claude --settings /s.json"
+        ));
     }
 
     #[test]

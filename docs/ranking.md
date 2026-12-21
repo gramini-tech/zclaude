@@ -92,13 +92,14 @@ logs that it did.
 ## Every turn decides
 
 Urgency applies even while the current account still has room, because room that lapses unused is money spent for
-nothing. Two rules keep this from moving conversations back and forth:
+nothing. The prompt cache is the last thing weighed: a move makes the new account re-read the whole cached context,
+so a conversation never moves without urgency.
 
 - A conversation moves off the account holding its prompt cache only when the first-ranked account's time to its
-  deadline is under two thirds of its own (`MOVE_MARGIN` = 1.5). An account with no deadline always yields to one
-  whose room is lapsing.
-- It moves only after it has spent 10 minutes on its account (`MIN_DWELL_MS`), because a move re-reads the whole
-  cached context once. A conversation with no cache yet moves freely.
+  deadline is under two thirds of its own (`MOVE_MARGIN` = 1.5); then it moves at once. An account with no deadline
+  always yields to one whose room is lapsing.
+- Short of that it stays where its cache is, however the order shifts. A conversation with no cache yet (a new one,
+  or one whose cache expired) goes to the account ranked first.
 
 Sticky mode (each session on its own login) follows the same rule: a session keeps its own login only while no other
 account's room is lapsing that much sooner. Balanced mode always takes the order.

@@ -15,15 +15,6 @@ struct Entry {
     target: String,
     at_ms: u64,
     ttl_ms: u64,
-    /// Since when the conversation has been answered on this target (a rebind elsewhere resets it).
-    since_ms: u64,
-}
-
-/// Where a conversation's cache lives, and since when it has been there.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Bound {
-    pub target: String,
-    pub since_ms: u64,
 }
 
 #[derive(Debug)]
@@ -48,7 +39,7 @@ impl Default for Affinity {
 
 impl Affinity {
     /// Where this conversation was last answered, if its cache still lives.
-    pub fn get(&mut self, key: &str, now_ms: u64) -> Option<Bound> {
+    pub fn get(&mut self, key: &str, now_ms: u64) -> Option<String> {
         if !self.enabled {
             return None;
         }
@@ -58,12 +49,9 @@ impl Affinity {
             self.dirty = true;
             return None;
         }
-        let bound = Bound {
-            target: entry.target.clone(),
-            since_ms: entry.since_ms,
-        };
+        let target = entry.target.clone();
         self.held.push((k, entry));
-        Some(bound)
+        Some(target)
     }
 
     /// Remember where it went, for as long as its cache lives (every answer rebinds and slides it).
@@ -71,13 +59,6 @@ impl Affinity {
         if !self.enabled || target.is_empty() {
             return;
         }
-        let since_ms = self
-            .held
-            .iter()
-            .find(|(k, e)| {
-                k == key && e.target == target && now_ms.saturating_sub(e.at_ms) <= e.ttl_ms
-            })
-            .map_or(now_ms, |(_, e)| e.since_ms);
         self.held.retain(|(k, _)| k != key);
         let ttl_ms = lifetime_ms.unwrap_or(self.ttl_ms);
         self.held.push((
@@ -86,7 +67,6 @@ impl Affinity {
                 target: target.to_owned(),
                 at_ms: now_ms,
                 ttl_ms,
-                since_ms,
             },
         ));
         while self.held.len() > MAX_ENTRIES {
@@ -123,7 +103,6 @@ impl Affinity {
                 .get("ttlMs")
                 .and_then(Value::as_u64)
                 .unwrap_or(self.ttl_ms);
-            let since_ms = value.get("since").and_then(Value::as_u64).unwrap_or(at_ms);
             if now_ms.saturating_sub(at_ms) <= ttl_ms {
                 self.held.push((
                     key.to_owned(),
@@ -131,7 +110,6 @@ impl Affinity {
                         target: target.to_owned(),
                         at_ms,
                         ttl_ms,
-                        since_ms,
                     },
                 ));
             }
@@ -149,7 +127,7 @@ impl Affinity {
         let array: Vec<Value> = self
             .held
             .iter()
-            .map(|(k, e)| json!([k, { "target": e.target, "at": e.at_ms, "ttlMs": e.ttl_ms, "since": e.since_ms }]))
+            .map(|(k, e)| json!([k, { "target": e.target, "at": e.at_ms, "ttlMs": e.ttl_ms}]))
             .collect();
         Some(Value::Array(array).to_string())
     }
@@ -177,14 +155,11 @@ mod tests {
     fn keeps_a_conversation_where_its_cache_lives_and_lets_it_go_after() {
         let mut affinity = Affinity::default();
         affinity.bind("k", "roomy", 1_000, None);
-        assert_eq!(
-            affinity.get("k", 300_999).map(|b| b.target).as_deref(),
-            Some("roomy")
-        );
+        assert_eq!(affinity.get("k", 300_999).as_deref(), Some("roomy"));
         assert_eq!(affinity.get("k", 301_001), None, "past the 5 min cache");
         affinity.bind("long", "glm.chinese", 0, Some(3_600_000));
         assert_eq!(
-            affinity.get("long", 3_000_000).map(|b| b.target).as_deref(),
+            affinity.get("long", 3_000_000).as_deref(),
             Some("glm.chinese"),
             "a 1 h cache lives an hour"
         );
@@ -193,30 +168,6 @@ mod tests {
         affinity.enabled = false;
         affinity.bind("off", "x", 0, None);
         assert_eq!(affinity.get("off", 1), None);
-    }
-
-    #[test]
-    fn remembers_since_when_a_conversation_sits_where_it_is() {
-        let mut affinity = Affinity::default();
-        affinity.bind("k", "a", 1_000, None);
-        affinity.bind("k", "a", 200_000, None);
-        assert_eq!(
-            affinity.get("k", 200_001).unwrap().since_ms,
-            1_000,
-            "an answer slides, it does not move"
-        );
-        affinity.bind("k", "b", 300_000, None);
-        assert_eq!(
-            affinity.get("k", 300_001).unwrap().since_ms,
-            300_000,
-            "a move starts the count again"
-        );
-        affinity.bind("k", "b", 900_000, None);
-        assert_eq!(
-            affinity.get("k", 900_001).unwrap().since_ms,
-            900_000,
-            "a lapsed cache starts it again too"
-        );
     }
 
     #[test]
@@ -230,7 +181,7 @@ mod tests {
         affinity.save(&file);
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(
-            text.starts_with(r#"[["k5",{"target":"t","at":10,"ttlMs":300000,"since":10}]"#),
+            text.starts_with(r#"[["k5",{"target":"t","at":10,"ttlMs":300000}]"#),
             "oldest five evicted; Node's compact array"
         );
         let mut reloaded = Affinity::default();
