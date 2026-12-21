@@ -46,22 +46,34 @@ async fn fake_claude() -> (String, Arc<Mutex<Vec<(String, String, Value)>>>) {
                     let log = Arc::clone(&log);
                     async move {
                         let path = request.uri().path().to_owned();
-                        let auth = request
-                            .headers()
-                            .get("authorization")
-                            .map(|v| v.to_str().unwrap().to_owned())
-                            .unwrap_or_default();
+                        let header = |name: &str| {
+                            request
+                                .headers()
+                                .get(name)
+                                .map(|v| v.to_str().unwrap().to_owned())
+                                .unwrap_or_default()
+                        };
+                        let auth = header("authorization");
+                        // A subscription login refuses a request that is not Claude Code's.
+                        let claude_code = header("user-agent").starts_with("claude-cli/")
+                            && header("anthropic-beta").contains("claude-code-20250219")
+                            && header("anthropic-beta").contains("oauth-2025-04-20");
                         let body = request.into_body().collect().await.unwrap().to_bytes();
                         let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                         log.lock()
                             .unwrap()
                             .push((path.clone(), auth.clone(), parsed.clone()));
+                        let identified = parsed["system"][0]["text"]
+                            .as_str()
+                            .is_some_and(|t| t.starts_with("You are Claude Code"));
                         let reply = if auth == "Bearer broken" {
                             Response::builder()
                                 .status(500)
                                 .body(Full::new(Bytes::from_static(b"{}")))
                                 .unwrap()
-                        } else if auth == "Bearer limited" && path == "/v1/messages" {
+                        } else if path == "/v1/messages"
+                            && (auth == "Bearer limited" || !claude_code || !identified)
+                        {
                             Response::builder()
                                 .status(429)
                                 .body(Full::new(Bytes::from_static(
@@ -110,8 +122,18 @@ async fn fake_claude() -> (String, Arc<Mutex<Vec<(String, String, Value)>>>) {
     (base, asked)
 }
 
+/// A login as the router hands it to the check: the token, and the session's identity.
 fn login(token: &str) -> HeaderMap {
     let mut out = HeaderMap::new();
+    out.insert(
+        "user-agent",
+        HeaderValue::from_static("claude-cli/2.1.353 (external, cli)"),
+    );
+    out.insert("x-app", HeaderValue::from_static("cli"));
+    out.insert(
+        "anthropic-beta",
+        HeaderValue::from_static("claude-code-20250219,interleaved-thinking-2025-05-14"),
+    );
     out.insert(
         "authorization",
         HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
@@ -226,4 +248,33 @@ async fn a_rate_limited_login_hands_the_check_to_the_next_one() {
     let alone = run_with(checker, &["limited"]).await;
     let uses = delta_of(&alone)["delta"]["safeguard_results"][0]["status"]["tool_uses"].clone();
     assert_eq!(uses["t1"], json!({"type":"unavailable","reason":"error"}));
+}
+
+#[tokio::test]
+async fn a_check_without_the_sessions_identity_is_refused_as_the_subscription_does() {
+    let (base, _) = fake_claude().await;
+    let checker = Arc::new(Checker::new(reqwest::Client::new(), &base));
+    let mut token_only = HeaderMap::new();
+    token_only.insert(
+        "authorization",
+        HeaderValue::from_static("Bearer session-oauth"),
+    );
+    let all = format!("{HELPER}{DELTA}{STOP}");
+    let request = json!({"model":"claude-sonnet-5","messages":[{"role":"user","content":"run"}]});
+    let out: Vec<Bytes> = checked_stream(
+        futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Bytes::from(all))]),
+        checker,
+        vec![token_only],
+        request,
+    )
+    .map(|r| r.unwrap())
+    .collect()
+    .await;
+    let out = String::from_utf8(out.concat()).unwrap();
+    let uses = delta_of(&out)["delta"]["safeguard_results"][0]["status"]["tool_uses"].clone();
+    assert_eq!(
+        uses["t1"],
+        json!({"type":"unavailable","reason":"error"}),
+        "the fake refuses as the real service does; the router must send the identity"
+    );
 }

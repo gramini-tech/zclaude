@@ -911,7 +911,13 @@ fn check_logins(
         .filter_map(|token| http::HeaderValue::from_str(&format!("Bearer {token}")).ok())
         .take(crate::router::check::CHECK_LOGINS)
         .map(|value| {
+            // The session's identity goes with every login (crate::router::check::IDENTITY).
             let mut login = http::HeaderMap::new();
+            for name in crate::router::check::IDENTITY {
+                for value in incoming.get_all(name) {
+                    login.append(name, value.clone());
+                }
+            }
             login.insert(http::header::AUTHORIZATION, value);
             login
         })
@@ -1181,6 +1187,25 @@ mod tests {
         incoming.insert(
             http::header::AUTHORIZATION,
             http::HeaderValue::from_static("Bearer zcr_router"),
+        );
+        incoming.insert(
+            "user-agent",
+            http::HeaderValue::from_static("claude-cli/2.1 (external, cli)"),
+        );
+        incoming.insert(
+            "anthropic-beta",
+            http::HeaderValue::from_static("claude-code-20250219"),
+        );
+        incoming.insert("x-stainless-os", http::HeaderValue::from_static("MacOS"));
+        let own = &check_logins(&router, Some("work"), &incoming)[0];
+        assert_eq!(
+            own["user-agent"], "claude-cli/2.1 (external, cli)",
+            "the session's identity goes along"
+        );
+        assert_eq!(own["anthropic-beta"], "claude-code-20250219");
+        assert!(
+            own.get("x-stainless-os").is_none(),
+            "nothing else of the session's"
         );
         let auth = |logins: Vec<http::HeaderMap>| -> Vec<String> {
             logins

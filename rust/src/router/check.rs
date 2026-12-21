@@ -48,6 +48,11 @@ impl Failed {
     }
 }
 
+/// The headers that say which Claude Code a request comes from, carried from the session.
+pub const IDENTITY: [&str; 3] = ["user-agent", "x-app", "anthropic-beta"];
+
+const OAUTH_BETA: &str = "oauth-2025-04-20";
+
 /// Logins a check tries in turn, the session's own first: at most this many.
 pub const CHECK_LOGINS: usize = 3;
 
@@ -100,11 +105,16 @@ impl Checker {
         }
     }
 
-    /// The headers a check goes with: the session's own login, as Claude Code's checks go today.
+    /// The headers a check goes with: a login, and the identity of the Claude Code session the
+    /// check is made for (its user agent, app and betas, as the session sent them). A
+    /// subscription login answers a request without Claude Code's identity with a bare 429.
     fn headers(login: &HeaderMap) -> HeaderMap {
         let mut out = HeaderMap::new();
-        for name in ["authorization", "x-api-key"] {
-            if let Some(value) = login.get(name) {
+        for name in IDENTITY.iter().chain(&["authorization", "x-api-key"]) {
+            if *name == "anthropic-beta" {
+                continue;
+            }
+            if let Some(value) = login.get(*name) {
                 out.insert(http::HeaderName::from_static(name), value.clone());
             }
         }
@@ -116,16 +126,20 @@ impl Checker {
             http::header::CONTENT_TYPE,
             HeaderValue::from_static("application/json"),
         );
-        // A subscription token is refused without the OAuth beta.
+        // The session's betas, plus the OAuth beta a subscription token is refused without.
+        let mut betas = crate::router::headers::betas(login);
         if login
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.starts_with("Bearer "))
+            && !betas.iter().any(|b| b == OAUTH_BETA)
         {
-            out.insert(
-                "anthropic-beta",
-                HeaderValue::from_static("oauth-2025-04-20"),
-            );
+            betas.push(OAUTH_BETA.to_owned());
+        }
+        if !betas.is_empty()
+            && let Ok(value) = HeaderValue::from_str(&betas.join(","))
+        {
+            out.insert("anthropic-beta", value);
         }
         out
     }
