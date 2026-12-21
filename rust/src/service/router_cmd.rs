@@ -235,6 +235,29 @@ pub fn ranking_lines(ranking: &Value, now_ms: u64) -> Vec<String> {
         .into_iter()
         .map(|(order, classes)| format!("{} {} {order}", classes.join(", "), grey("→")))
         .collect();
+    // Out of the ranking for a reason other than a sit-out (those follow): a lock or a login problem.
+    for account in ranking
+        .get("accounts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(lock) = account
+            .get("locked")
+            .filter(|l| l.get("source").and_then(Value::as_str) != Some("penalty"))
+            .filter(|l| l.is_object())
+        else {
+            continue;
+        };
+        let name = account.get("name").and_then(Value::as_str).unwrap_or("?");
+        out.push(format!(
+            "{name} {}",
+            grey(&crate::accounts::list::describe_lock(
+                lock,
+                crate::model::time::js(i64::try_from(now_ms).unwrap_or(i64::MAX))
+            ))
+        ));
+    }
     for sitting in ranking
         .get("sittingOut")
         .and_then(Value::as_array)

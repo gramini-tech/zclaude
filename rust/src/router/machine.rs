@@ -14,6 +14,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Kind, Profile, Provider, Registry};
 use crate::model::usage::UsageCache;
+use crate::router::locks::Hold;
 use serde_json::Value;
 
 use crate::router::attempt::Logins;
@@ -32,8 +33,12 @@ pub struct AccountState {
     pub refresh_expired: bool,
     /// When the login's refresh token stops working: a moment the ranking changes at.
     pub refresh_expires_at_ms: Option<f64>,
+    /// The access token has run out (it is only a label: the renewal job replaces it).
+    pub access_expired: bool,
     pub quarantined: bool,
     pub drifted: bool,
+    /// Taken out of contention by hand (`zclaude account lock`), while the lock holds.
+    pub locked: Option<Hold>,
     /// Five-hour windows per weekly budget, learned from its readings (`None`: the prior).
     pub windows_per_week: Option<f64>,
     /// fiveHour, weekly, then the scoped ones (a model's own window) by name.
@@ -48,6 +53,15 @@ impl crate::router::control::App for Machine {
     /// snapshot (re-reading every login here would run `security` per profile on each load).
     fn overview(&self) -> Value {
         let off = crate::model::kill_switch::off_record(&self.home);
+        let now = crate::model::time::now_js();
+        let locked = |p: &Profile| {
+            crate::router::locks::view(
+                crate::router::locks::Hold::of(p, now).as_ref(),
+                crate::router::locks::Facts::default(),
+                None,
+                now,
+            )
+        };
         let others: Vec<Value> = self
             .registry()
             .profiles
@@ -57,10 +71,12 @@ impl crate::router::control::App for Machine {
                     provider: Provider::Anthropic,
                     ..
                 } => None,
-                Kind::Login { .. } => Some(serde_json::json!({ "name": p.name, "kind": "zai" })),
-                Kind::Local { url, .. } => {
-                    Some(serde_json::json!({ "name": p.name, "kind": "local", "url": url }))
-                }
+                Kind::Login { .. } => Some(
+                    serde_json::json!({ "name": p.name, "kind": "zai", "locked": locked(p) }),
+                ),
+                Kind::Local { url, .. } => Some(
+                    serde_json::json!({ "name": p.name, "kind": "local", "url": url, "locked": locked(p) }),
+                ),
             })
             .collect();
         serde_json::json!({
@@ -163,6 +179,7 @@ fn standing(
     classes: &[&str],
     ranked: &HashMap<String, Vec<String>>,
     deadlines: &HashMap<String, HashMap<String, u64>>,
+    now: f64,
 ) -> Value {
     let by_name: HashMap<&str, &AccountState> =
         states.iter().map(|a| (a.name.as_str(), a)).collect();
@@ -194,6 +211,7 @@ fn standing(
                 "refreshExpired": a.refresh_expired,
                 "quarantined": a.quarantined,
                 "drifted": a.drifted,
+                "locked": crate::router::locks::view(a.locked.as_ref(), a.facts(), None, now),
                 "weight": a.weight,
                 "sessions": a.sessions,
                 "windows": a.windows,
@@ -414,8 +432,9 @@ impl Machine {
             .to_owned()
     }
 
-    /// The Z.ai profile a target names, or the first one.
+    /// The Z.ai profile a target names, or the first one that is not locked.
     fn zai_profile(&self, name: Option<&str>) -> Option<Profile> {
+        let now = crate::model::time::now_js();
         self.registry().profiles.into_iter().find(|p| {
             matches!(
                 p.kind,
@@ -423,7 +442,10 @@ impl Machine {
                     provider: Provider::Zai,
                     ..
                 }
-            ) && name.is_none_or(|n| p.name == n)
+            ) && match name {
+                Some(n) => p.name == n,
+                None => Hold::of(p, now).is_none(),
+            }
         })
     }
 
@@ -487,6 +509,11 @@ impl Machine {
                     .and_then(|l| l.refresh_expires_at_ms)
                     .is_some_and(|at| at <= now),
                 refresh_expires_at_ms: login.as_ref().and_then(|l| l.refresh_expires_at_ms),
+                access_expired: login
+                    .as_ref()
+                    .and_then(|l| l.expires_at_ms)
+                    .is_some_and(|at| at <= now),
+                locked: Hold::of(&profile, now),
                 quarantined: renew.is_quarantined(
                     &profile.name,
                     login
@@ -541,6 +568,13 @@ impl Machine {
             .map(|c| ((*c).to_owned(), crate::router::rank::rank(&states, c, now)))
             .collect();
         let registry = self.registry();
+        // A hand lock takes any profile out of every target, pinned or ranked.
+        let held: Vec<(&Profile, Hold)> = registry
+            .profiles
+            .iter()
+            .filter_map(|p| Hold::of(p, now).map(|hold| (p, hold)))
+            .collect();
+        let is_held = |p: &Profile| held.iter().any(|(held, _)| held.name == p.name);
         let zai = registry
             .profiles
             .iter()
@@ -551,13 +585,14 @@ impl Machine {
                         provider: Provider::Zai,
                         ..
                     }
-                )
+                ) && !is_held(p)
             })
             .map(|p| p.name.clone())
             .collect();
         let local = registry
             .profiles
             .iter()
+            .filter(|p| !is_held(p))
             .filter_map(|p| match &p.kind {
                 Kind::Local {
                     url,
@@ -588,8 +623,37 @@ impl Machine {
                 ((*c).to_owned(), of_class)
             })
             .collect();
-        let standing = standing(&states, &classes, &ranked, &deadlines);
-        let roles = crate::router::select::RoleView {
+        let standing = standing(&states, &classes, &ranked, &deadlines, now);
+        let roles = self.role_view(&registry);
+        // A lock on a Z.ai or local profile ends at a moment the alternates change at too.
+        let lock_ends = held
+            .iter()
+            .filter(|(p, _)| p.provider() != Some(Provider::Anthropic))
+            .filter_map(|(_, hold)| hold.until_ms);
+        let next_event = crate::router::rank::next_event_ms(&states, now)
+            .into_iter()
+            .chain(lock_ends)
+            .min_by(f64::total_cmp);
+        let locked = held.iter().map(|(p, _)| p.name.clone()).collect();
+        Snapshot {
+            roles,
+            accounts,
+            ranked,
+            zai,
+            local,
+            next_event_ms: next_event.map(|at| crate::model::time::whole_ms(at.max(0.0))),
+            locked,
+            standing,
+            deadlines,
+        }
+    }
+
+    /// Who holds which role, and the roles settings, as placement reads them.
+    fn role_view(
+        &self,
+        registry: &crate::model::registry::Registry,
+    ) -> crate::router::select::RoleView {
+        crate::router::select::RoleView {
             of: registry
                 .profiles
                 .iter()
@@ -597,17 +661,6 @@ impl Machine {
                 .map(|p| (p.name.clone(), p.roles.clone()))
                 .collect(),
             settings: crate::model::roles::Settings::read(&crate::model::roles::file(&self.home)),
-        };
-        Snapshot {
-            roles,
-            accounts,
-            ranked,
-            zai,
-            local,
-            next_event_ms: crate::router::rank::next_event_ms(&states, now)
-                .map(|at| crate::model::time::whole_ms(at.max(0.0))),
-            standing,
-            deadlines,
         }
     }
 
@@ -874,5 +927,60 @@ mod tests {
             5.0,
             "subscription is only a floor"
         );
+    }
+
+    #[test]
+    fn a_hand_lock_takes_any_profile_out_of_the_snapshot_and_its_end_is_an_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let ends =
+            |hours: i64| crate::model::time::iso(crate::model::time::now_ms() + hours * 3_600_000);
+        let registry = serde_json::json!({ "version": 1, "profiles": {
+            "work": { "provider": "anthropic", "dir": dir.path().join("w").to_str(),
+                      "lock": { "until": null, "why": "desktop" } },
+            "side": { "provider": "anthropic", "dir": dir.path().join("s").to_str() },
+            "glm": { "provider": "zai", "dir": dir.path().join("g").to_str(),
+                     "lock": { "until": ends(3), "why": null } },
+            "glm2": { "provider": "zai", "dir": dir.path().join("g2").to_str() },
+            "big": { "provider": "vllm", "url": "http://big:1", "model": { "id": "m" },
+                     "lock": { "until": ends(-1), "why": "ended" } },
+            "small": { "provider": "vllm", "url": "http://small:1", "model": { "id": "m" },
+                       "lock": { "until": ends(1), "why": null } },
+        } });
+        std::fs::write(home.registry(), registry.to_string()).unwrap();
+        let env = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let machine = Machine::new(home, env, PathBuf::from("/"));
+        let snapshot = machine.snapshot();
+        assert_eq!(
+            snapshot.zai,
+            ["glm2"],
+            "a locked Z.ai profile is not an alternate"
+        );
+        let local: Vec<&str> = snapshot.local.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(local, ["big"], "a lock that ended no longer holds");
+        let mut locked = snapshot.locked.clone();
+        locked.sort();
+        assert_eq!(locked, ["glm", "small", "work"]);
+        let rows = snapshot.standing["accounts"].as_array().unwrap();
+        let by = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap();
+        assert_eq!(by("work")["locked"]["source"], "manual");
+        assert_eq!(by("work")["locked"]["why"], "desktop");
+        assert_eq!(
+            by("side")["locked"]["source"],
+            "auth",
+            "signed out, no hand lock"
+        );
+        let end = snapshot.next_event_ms.unwrap();
+        let soon = crate::model::time::now_ms().unsigned_abs() + 3_700_000;
+        assert!(
+            end > soon - 200_000 && end < soon,
+            "the hour-long lock on `small` ends first: {end}"
+        );
+        let overview = crate::router::control::App::overview(&machine);
+        let profiles = overview["profiles"].as_array().unwrap();
+        let of = |name: &str| profiles.iter().find(|p| p["name"] == name).unwrap();
+        assert_eq!(of("glm")["locked"]["source"], "manual");
+        assert!(of("glm2")["locked"].is_null());
+        assert!(of("big")["locked"].is_null());
     }
 }

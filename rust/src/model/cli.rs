@@ -27,7 +27,7 @@ const COMMAND_GROUPS: [&str; 11] = [
     "account", "router", "sync", "setup", "self", "use", "pin", "help", "api", "mode", "open",
 ];
 
-const VALUE_FLAGS: [(&str, &str); 14] = [
+const VALUE_FLAGS: [(&str, &str); 16] = [
     ("--callback-port", "callbackPort"),
     ("--account", "profile"),
     ("--provider", "provider"),
@@ -41,6 +41,8 @@ const VALUE_FLAGS: [(&str, &str); 14] = [
     ("--fast-model", "fastModel"),
     ("--dir", "dir"),
     ("--url", "url"),
+    ("--for", "for"),
+    ("--why", "why"),
     ("-n", "number"),
 ];
 

@@ -38,6 +38,11 @@ pub fn payload(
             "equivalent": fields.get("equivalent"),
             "createdAt": profile.created_at,
             "roles": crate::model::roles::to_value(&profile.roles),
+            "locked": crate::accounts::list::lock_view(
+                profile,
+                &probe(profile, home, env, security, kc),
+                &crate::model::renew_state::RenewState::read(home),
+            ),
         });
     }
     let probed = probe(profile, home, env, security, kc);
@@ -65,6 +70,11 @@ pub fn payload(
         "authStatus": auth.cloned().unwrap_or(serde_json::Value::Null),
         "accountKey": usage_key(profile, probed.identity.as_ref()),
         "roles": crate::model::roles::to_value(&profile.roles),
+        "locked": crate::accounts::list::lock_view(
+            profile,
+            &probed,
+            &crate::model::renew_state::RenewState::read(home),
+        ),
     })
 }
 
@@ -97,7 +107,7 @@ fn text(payload: &serde_json::Value, key: &str) -> String {
 /// A local model server: where it is and what answers each class.
 fn local_lines(payload: &serde_json::Value) -> Vec<String> {
     let equivalent = text(payload, "equivalent");
-    vec![
+    let mut lines = vec![
         format!("{}{}", label("profile"), text(payload, "name")),
         format!(
             "{}local model server {}",
@@ -124,7 +134,15 @@ fn local_lines(payload: &serde_json::Value) -> Vec<String> {
             equivalent
         ),
         roles_line(payload, "local"),
-    ]
+    ];
+    if let Some(lock) = payload.get("locked").filter(|l| l.is_object()) {
+        lines.push(format!(
+            "{}{}",
+            label("locked"),
+            crate::accounts::list::describe_lock(lock, crate::model::time::now_js())
+        ));
+    }
+    lines
 }
 
 /// An Anthropic or Z.ai profile: where its login lives and whose it is.
@@ -136,7 +154,7 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
         _ => "Anthropic account",
     };
     let share = payload.get("share");
-    let lines = vec![
+    let mut lines = vec![
         format!("{}{name}", label("profile")),
         format!("{}{provider}", label("provider")),
         format!("{}{}", label("config dir"), text(payload, "dir")),
@@ -149,8 +167,14 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
             ))
         ),
     ];
+    if let Some(lock) = payload.get("locked").filter(|l| l.is_object()) {
+        lines.push(format!(
+            "{}{}",
+            label("locked"),
+            crate::accounts::list::describe_lock(lock, crate::model::time::now_js())
+        ));
+    }
     let identity = payload.get("identity");
-    let mut lines = lines;
     lines.push(roles_line(payload, &text(payload, "provider")));
     if text(payload, "provider") != "zai" {
         lines.extend(anthropic_login_lines(payload, identity));

@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::model::collate::locale_compare;
 
 /// The profile fields that describe it on any machine; `dir` and credential service names are this machine's.
-const PORTABLE: [&str; 8] = [
+const PORTABLE: [&str; 9] = [
     "provider",
     "share",
     "label",
@@ -34,6 +34,7 @@ const PORTABLE: [&str; 8] = [
     "model",
     "equivalent",
     "account",
+    "lock",
 ];
 /// The machine-wide default account.
 pub const DEFAULT_ACCOUNT: &str = "claude";

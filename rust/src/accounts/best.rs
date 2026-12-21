@@ -213,6 +213,12 @@ fn account_of(
             refresh_expires_at_ms: oauth
                 .and_then(|o| o.get("refreshTokenExpiresAt"))
                 .and_then(Value::as_f64),
+            #[allow(clippy::cast_precision_loss)]
+            access_expired: oauth
+                .and_then(|o| o.get("expiresAt"))
+                .and_then(Value::as_f64)
+                .is_some_and(|at| at <= now.ms as f64),
+            locked: crate::router::locks::Hold::of(profile, crate::model::time::js(now.ms)),
             quarantined,
             drifted,
             windows_per_week: reads.pace.windows_per_week(&key),
@@ -307,24 +313,13 @@ fn binding_pct(account: &AccountState, klass: &str) -> f64 {
         .fold(0.0, f64::max)
 }
 
-fn usable(account: &AccountState) -> bool {
-    !account.signed_out && !account.refresh_expired && !account.quarantined && !account.drifted
-}
-
-fn tiebreak(account: &AccountState) -> u32 {
-    let text = account.account_uuid.as_deref().unwrap_or(&account.name);
-    text.encode_utf16().fold(2_166_136_261_u32, |hash, unit| {
-        (hash ^ u32::from(unit)).wrapping_mul(16_777_619)
-    })
-}
-
 #[allow(clippy::cast_precision_loss)]
 /// When every usable account is spent, the one whose binding window comes back
 /// first. A window with no reset time is not something to wait for.
 fn soonest_back(accounts: &[AccountState], klass: &str, now: Now) -> Option<String> {
     let mut waiting: Vec<(f64, u32, String)> = accounts
         .iter()
-        .filter(|a| usable(a))
+        .filter(|a| crate::router::rank::usable(a, now.ms as f64))
         .filter_map(|account| {
             let times: Vec<f64> = account
                 .windows
@@ -341,7 +336,13 @@ fn soonest_back(accounts: &[AccountState], klass: &str, now: Now) -> Option<Stri
                 .fold(None::<f64>, |min, at| {
                     Some(min.map_or(at, |m: f64| m.min(at)))
                 })
-                .map(|at| (at, tiebreak(account), account.name.clone()))
+                .map(|at| {
+                    (
+                        at,
+                        crate::router::rank::tiebreak(account),
+                        account.name.clone(),
+                    )
+                })
         })
         .collect();
     waiting.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));

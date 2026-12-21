@@ -7,13 +7,16 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use crate::model::cli::{self, Stream, Style};
+use crate::model::credentials::OAuth;
 use crate::model::credentials::Security;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Provider, Registry};
+use crate::model::renew_state::RenewState;
+use crate::router::locks::{self, Facts, Hold};
 use serde_json::{Value, json};
 
-use crate::accounts::binding::{account_state, describe_binding};
+use crate::accounts::binding::{AccountState as BindingState, account_state, describe_binding};
 use crate::accounts::clock::Now;
 use crate::accounts::create::local_fields;
 use crate::accounts::identity::{Identity, binding_of, describe_identity};
@@ -197,9 +200,38 @@ pub fn describe_share(share: (bool, bool)) -> String {
     }
 }
 
+/// The row's `locked` field: why the router sends this profile no work, or `null`. A hand
+/// lock, a signed-out or expired login and a renewal quarantine are read here; a refusal's
+/// sit-out lives in the router and shows on `api/state` only.
+#[must_use]
+pub fn lock_view(profile: &Profile, probe: &Probe, renew: &RenewState) -> Value {
+    let now = crate::model::time::now_js();
+    let login = probe
+        .secret
+        .as_deref()
+        .and_then(crate::model::credentials::parse_login);
+    let facts = Facts {
+        signed_out: probe.signed_in == Some(SignedIn::Yes(false)),
+        refresh_expired: login
+            .as_ref()
+            .and_then(|l| l.refresh_expires_at_ms)
+            .is_some_and(|at| at <= now),
+        access_expired: login
+            .as_ref()
+            .and_then(|l| l.expires_at_ms)
+            .is_some_and(|at| at <= now),
+        drifted: account_state(profile, probe.identity.as_ref()).0 == BindingState::Drifted,
+        quarantined: renew.is_quarantined(
+            &profile.name,
+            login.as_ref().and_then(OAuth::lineage).as_deref(),
+        ),
+    };
+    locks::view(Hold::of(profile, now).as_ref(), facts, None, now)
+}
+
 /// A profile's summary: one object per row, for `account list --json` and the API.
 #[must_use]
-pub fn summary(row: &Row, shared: &Shared) -> Value {
+pub fn summary(row: &Row, shared: &Shared, renew: &RenewState) -> Value {
     let profile = &row.profile;
     let probe = &row.probe;
     let mut out = json!({
@@ -215,6 +247,7 @@ pub fn summary(row: &Row, shared: &Shared) -> Value {
         "sameAccountAs": shared.get(&profile.name).cloned().unwrap_or_default(),
         "binding": binding_summary(profile, probe.identity.as_ref()),
         "roles": crate::model::roles::to_value(&profile.roles),
+        "locked": lock_view(profile, probe, renew),
     });
     if let Some(fields) = local_fields(profile)
         && let (Some(out), Some(fields)) = (out.as_object_mut(), fields.as_object())
@@ -233,6 +266,8 @@ pub struct Listing {
     pub builtin: Value,
     pub rows: Vec<Row>,
     pub shared: Shared,
+    /// The renewal job's quarantines, read once for every row.
+    pub renew: RenewState,
 }
 
 impl Listing {
@@ -247,7 +282,11 @@ impl Listing {
             );
         }
         let mut all = vec![first];
-        all.extend(self.rows.iter().map(|row| summary(row, &self.shared)));
+        all.extend(
+            self.rows
+                .iter()
+                .map(|row| summary(row, &self.shared, &self.renew)),
+        );
         all
     }
 
@@ -377,6 +416,9 @@ fn notes(row: &Value) -> Vec<String> {
             twin.join(", ")
         ));
     }
+    if let Some(lock) = row.get("locked").filter(|l| l.is_object()) {
+        notes.push(describe_lock(lock, crate::model::time::now_js()));
+    }
     let binding = row.get("binding");
     if binding.and_then(|b| b.get("state")).and_then(Value::as_str) == Some("drifted")
         && let Some(bound) = binding
@@ -388,6 +430,36 @@ fn notes(row: &Value) -> Vec<String> {
         ));
     }
     notes
+}
+
+/// A `locked` field as a person reads it: `locked by you until 14:20 (other work)`,
+/// `out: signed out`, `sitting out until 14:20 (rate limited)`.
+#[must_use]
+pub fn describe_lock(lock: &Value, now_ms: f64) -> String {
+    let until = lock.get("until").and_then(Value::as_f64);
+    let when = until.map_or_else(
+        || " until you unlock it".to_owned(),
+        |at| {
+            format!(
+                " until {}",
+                crate::model::time::local_clock(
+                    crate::model::time::whole_ms(at),
+                    crate::model::time::whole_ms(now_ms)
+                )
+            )
+        },
+    );
+    let why = lock
+        .get("why")
+        .and_then(Value::as_str)
+        .filter(|w| !w.is_empty())
+        .map(|w| format!(" ({w})"))
+        .unwrap_or_default();
+    match lock.get("source").and_then(Value::as_str) {
+        Some("manual") => format!("locked{when}{why}; `zclaude account unlock` lifts it"),
+        Some("penalty") => format!("sitting out{when}{why}"),
+        _ => format!("out of the ranking{why}; `zclaude account lock` holds it out by hand"),
+    }
 }
 
 /// `zclaude account list`, from the rows the daemon answered.
@@ -509,5 +581,41 @@ pub fn listing(
         builtin,
         rows,
         shared,
+        renew: RenewState::read(home),
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn a_locked_row_says_why_and_how_to_lift_it() {
+        let now = 1_766_300_000_000.0;
+        let manual = json!({ "until": null, "why": "desktop", "source": "manual" });
+        assert_eq!(
+            describe_lock(&manual, now),
+            "locked until you unlock it (desktop); `zclaude account unlock` lifts it"
+        );
+        let auth = json!({ "until": null, "why": "signed out", "source": "auth" });
+        assert_eq!(
+            describe_lock(&auth, now),
+            "out of the ranking (signed out); `zclaude account lock` holds it out by hand"
+        );
+        let penalty =
+            json!({ "until": 1_766_301_000_000_u64, "why": "rate limited", "source": "penalty" });
+        let said = describe_lock(&penalty, now);
+        assert!(
+            said.starts_with("sitting out until ") && said.ends_with("(rate limited)"),
+            "{said}"
+        );
+        let rows = [
+            json!({ "name": "work", "provider": "anthropic", "account": "me@x", "share": {}, "locked": manual }),
+        ];
+        let text = print_json_string(&rows);
+        assert!(
+            text.contains("locked until you unlock it (desktop)"),
+            "{text}"
+        );
     }
 }

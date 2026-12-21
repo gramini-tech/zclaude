@@ -13,6 +13,8 @@ fn state(name: &str, weight: f64, five: f64, weekly: f64) -> AccountState {
         signed_out: false,
         refresh_expired: false,
         refresh_expires_at_ms: None,
+        access_expired: false,
+        locked: None,
         quarantined: false,
         drifted: false,
         windows_per_week: None,

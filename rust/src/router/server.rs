@@ -553,10 +553,45 @@ pub fn ranking(routing: &Routing, now_ms: u64) -> serde_json::Value {
     json!({
         "at": now_ms,
         "classes": routing.snapshot.standing.get("classes"),
-        "accounts": routing.snapshot.standing.get("accounts"),
+        "accounts": with_sit_outs(routing, now_ms),
         "sittingOut": sitting_out,
         "nextEvent": next,
     })
+}
+
+/// The accounts of the standing with a refusal's or an outage's sit-out in `locked` where
+/// nothing else keeps the account out (a hand lock, a login problem, a quarantine come first).
+fn with_sit_outs(routing: &Routing, now_ms: u64) -> serde_json::Value {
+    let mut accounts = routing
+        .snapshot
+        .standing
+        .get("accounts")
+        .cloned()
+        .unwrap_or_default();
+    let sitting = routing.penalties.sitting_out(now_ms);
+    for row in accounts.as_array_mut().into_iter().flatten() {
+        if !row.get("locked").is_some_and(serde_json::Value::is_null) {
+            continue;
+        }
+        let name = row.get("name").and_then(serde_json::Value::as_str);
+        // Several can hold at once: the one that ends last is what the account waits for.
+        let out = sitting
+            .iter()
+            .filter(|(who, klass, ..)| klass.is_none() && Some(who.as_str()) == name)
+            .max_by_key(|(_, _, until, _)| *until);
+        if let Some((_, _, until, why)) = out {
+            row["locked"] = crate::router::locks::view(
+                None,
+                crate::router::locks::Facts::default(),
+                Some(crate::router::locks::SitOut {
+                    until_ms: *until,
+                    why,
+                }),
+                crate::model::time::js(i64::try_from(now_ms).unwrap_or(i64::MAX)),
+            );
+        }
+    }
+    accounts
 }
 
 /// `/__zclaude/api/state` (Node's control.js `state`): the router, the table, the
@@ -1159,5 +1194,58 @@ mod tests {
         assert!(!ok("192.168.1.20:9999"), "another port");
         assert_eq!(Listen::from_setting(None), Listen::All);
         assert_eq!(Listen::from_setting(Some("local")), Listen::Local);
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    fn routing_with(accounts: &serde_json::Value) -> Routing {
+        let mut routing = Routing::default();
+        routing.snapshot.standing = json!({ "classes": {}, "accounts": accounts });
+        routing
+    }
+
+    #[test]
+    fn a_refusals_sit_out_labels_an_account_nothing_else_keeps_out() {
+        let mut routing = routing_with(&json!([
+            { "name": "free", "locked": null },
+            { "name": "mine", "locked": { "until": null, "why": null, "source": "manual" } },
+            { "name": "other", "locked": null },
+        ]));
+        let now = 1_000;
+        routing
+            .penalties
+            .penalise("free", Some(5_000), "rate limited", now, None, None);
+        routing
+            .penalties
+            .penalise("free", Some(9_000), "overloaded", now, None, None);
+        routing
+            .penalties
+            .penalise("mine", Some(5_000), "rate limited", now, None, None);
+        routing
+            .penalties
+            .penalise("other", Some(5_000), "opus spent", now, Some("opus"), None);
+        let accounts = ranking(&routing, now)["accounts"].clone();
+        assert_eq!(
+            accounts[0]["locked"],
+            json!({ "until": 10_000, "why": "overloaded", "source": "penalty" }),
+            "the sit-out that ends last"
+        );
+        assert_eq!(
+            accounts[1]["locked"]["source"], "manual",
+            "a hand lock keeps the label"
+        );
+        assert_eq!(
+            accounts[2]["locked"],
+            serde_json::Value::Null,
+            "one class sitting out is not the account"
+        );
+        assert_eq!(
+            ranking(&routing, 20_000)["accounts"][0]["locked"],
+            serde_json::Value::Null,
+            "ended"
+        );
     }
 }

@@ -13,7 +13,7 @@ Switch accounts for every session                                  zclaude help 
   zclaude pin [account]           give this folder an account of its own
 
 Manage accounts                                                    zclaude help account
-  zclaude account add|list|show|login|logout|rename|remove|check|shell|env|roles
+  zclaude account add|list|show|login|logout|rename|remove|lock|unlock|check|shell|env|roles
 
 See usage and what is running                                      zclaude help usage
   zclaude usage                   each account's five-hour and weekly windows, and when they reset
@@ -109,6 +109,11 @@ const ACCOUNT: &str = r"Manage accounts
   zclaude account rename <a> <b>  a new name; the login and directory stay
   zclaude account remove <name>   the profile, its login and its directory; --yes skips the
                                   question, --force removes one that is running
+  zclaude account lock <name>     take it out of the router's choice while you use it elsewhere
+      [--for 2h] [--why text]     (web, Claude desktop): for a length like 30m, 2h, 1d, else until
+                                  unlocked; its usage is left alone. Any account can be locked
+                                  while its login has expired or the service is failing
+  zclaude account unlock <name>   give it back to the router
   zclaude account check [--fix]   check every profile and this shell; --fix relinks shares
   zclaude account shell <name>    a terminal where plain `claude` is that account, until you exit
   zclaude account env <name>      the same variables, printed for a script to evaluate

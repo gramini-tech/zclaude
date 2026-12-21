@@ -481,3 +481,58 @@ fn staying_on_the_cache_until_urgent_costs_no_coverage_and_saves_switches() {
         );
     }
 }
+
+fn held(until_ms: Option<f64>) -> crate::router::locks::Hold {
+    crate::router::locks::Hold {
+        until_ms,
+        why: None,
+    }
+}
+
+#[test]
+fn a_locked_account_is_never_ranked_and_ranks_again_once_unlocked() {
+    let room = || vec![window("fiveHour", 10.0, Some(2.0))];
+    let mut accounts = vec![account("work", 20.0, room()), account("side", 20.0, room())];
+    assert_eq!(rank(&accounts, "opus", NOW).len(), 2);
+    accounts[0].locked = Some(held(None));
+    for klass in ["fable", "opus", "sonnet", "haiku"] {
+        assert_eq!(rank(&accounts, klass, NOW), ["side"], "{klass}");
+        assert!(!eligible(&accounts[0], klass, NOW));
+    }
+    accounts[0].locked = None;
+    assert_eq!(rank(&accounts, "opus", NOW).len(), 2);
+}
+
+#[test]
+fn a_lock_that_ends_leaves_the_ranking_alone_after_its_end() {
+    let mut a = account("work", 20.0, vec![window("fiveHour", 10.0, Some(2.0))]);
+    a.locked = Some(held(Some(NOW + HOUR / 2.0)));
+    assert!(!eligible(&a, "opus", NOW));
+    assert!(
+        eligible(&a, "opus", NOW + HOUR),
+        "the ranker may be a moment late; the lock still does not outlive its end"
+    );
+}
+
+#[test]
+fn a_lock_s_end_is_a_moment_the_ranking_changes() {
+    let mut a = account("work", 20.0, vec![window("fiveHour", 10.0, Some(2.0))]);
+    a.locked = Some(held(Some(NOW + HOUR / 2.0)));
+    assert_eq!(
+        next_event_ms(&[a.clone()], NOW),
+        Some(NOW + HOUR / 2.0),
+        "earlier than the window's reset"
+    );
+    assert_eq!(
+        next_event_ms(&[a], NOW + HOUR),
+        Some(NOW + 2.0 * HOUR),
+        "an ended lock is no event"
+    );
+    let mut forever = account("side", 20.0, vec![]);
+    forever.locked = Some(held(None));
+    assert_eq!(
+        next_event_ms(&[forever], NOW),
+        None,
+        "a lock that never ends is none"
+    );
+}

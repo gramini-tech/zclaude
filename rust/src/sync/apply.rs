@@ -79,6 +79,9 @@ impl Local<'_> {
             if provider == "vllm" {
                 body.extend(fields.clone());
                 self.daemon()?.post("profiles", &Value::Object(body))?;
+                if let Some(lock) = fields.get("lock") {
+                    self.daemon()?.patch(&path, &json!({ "lock": lock }))?;
+                }
             } else {
                 body.insert("provider".into(), provider.into());
                 if let Some(share) = fields.get("share") {
@@ -87,7 +90,7 @@ impl Local<'_> {
                 self.daemon()?.post("profiles", &Value::Object(body))?;
                 let changed: Map<String, Value> = fields
                     .iter()
-                    .filter(|(k, _)| matches!(k.as_str(), "label" | "account"))
+                    .filter(|(k, _)| matches!(k.as_str(), "label" | "account" | "lock"))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 if !changed.is_empty() {
@@ -96,10 +99,16 @@ impl Local<'_> {
             }
             return Ok(format!("{name} added"));
         }
-        let changes: Map<String, Value> = fields
+        let mut changes: Map<String, Value> = fields
             .into_iter()
             .filter(|(k, _)| k != "provider")
             .collect();
+        // A record without a lock is an unlocked profile: the lock was lifted on the other machine.
+        if !changes.contains_key("lock")
+            && self.registry().get(name).is_some_and(|p| p.lock.is_some())
+        {
+            changes.insert("lock".into(), Value::Null);
+        }
         self.daemon()?.patch(&path, &Value::Object(changes))?;
         Ok(format!("{name} updated"))
     }

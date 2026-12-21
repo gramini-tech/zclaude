@@ -138,3 +138,26 @@ fn a_malformed_registry_entry_is_left_out_not_fatal() {
         .collect();
     assert_eq!(keys, ["profile/ok"]);
 }
+
+#[test]
+fn a_lock_travels_with_its_profile_and_an_unlocked_one_sends_none() {
+    let m = machine_from("n1");
+    let path = m.home.registry();
+    let (mut registry, _) =
+        crate::model::registry::Registry::read(&path, std::path::Path::new("/"));
+    registry.set_lock(
+        "work",
+        Some(crate::model::registry::Lock {
+            until: Some("2026-12-21T18:00:00.000Z".into()),
+            why: Some("desktop".into()),
+        }),
+    );
+    registry.write(&path).unwrap();
+    let snapshot = Local::new(&m.home, &m.env).snapshot();
+    let of = |name: &str| snapshot.iter().find(|(k, _)| k == name).unwrap().1.clone();
+    assert_eq!(
+        of("profile/work")["lock"],
+        serde_json::json!({ "until": "2026-12-21T18:00:00.000Z", "why": "desktop" })
+    );
+    assert!(of("profile/glm").get("lock").is_none());
+}

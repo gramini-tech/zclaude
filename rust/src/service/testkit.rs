@@ -74,6 +74,7 @@ impl Scratch {
                         account: None,
                     },
                     created_at: None,
+                    lock: None,
                     label: None,
                     roles: Vec::new(),
                 })

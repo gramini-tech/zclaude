@@ -472,3 +472,205 @@ fn the_roles_command_line_is_parsed_into_api_calls() {
     assert_eq!(parsed.args, ["roles", "mode", "failover"]);
     assert!(parsed.flag("json"));
 }
+
+mod lock {
+    use super::*;
+    use crate::model::registry::Lock;
+
+    fn status(scratch: &Scratch, name: &str) -> Value {
+        let (reply, _) = call(scratch, "GET", &format!("profiles/{name}"), json!({}));
+        reply.unwrap().get("locked").cloned().unwrap()
+    }
+
+    /// A scratch login has no credential, so an unlocked one reads as a signed-out account.
+    fn source(scratch: &Scratch, name: &str) -> Value {
+        status(scratch, name)["source"].clone()
+    }
+
+    #[test]
+    fn locking_answers_with_its_end_and_reason_announces_and_shows_on_the_rows() {
+        let scratch = Scratch::new();
+        add(&scratch, "work", "anthropic", &json!({}));
+        assert_eq!(source(&scratch, "work"), "auth");
+        let before = crate::model::time::now_ms();
+        let (reply, events) = call(
+            &scratch,
+            "POST",
+            "profiles/work/lock",
+            json!({ "forMs": 7_200_000, "why": "  claude desktop  " }),
+        );
+        let reply = reply.unwrap();
+        assert_eq!(reply["name"], "work");
+        assert_eq!(reply["locked"], true);
+        assert_eq!(reply["why"], "claude desktop");
+        let until = reply["until"].as_i64().unwrap();
+        assert!(
+            (before + 7_200_000..=before + 7_210_000).contains(&until),
+            "{until}"
+        );
+        assert_eq!(events, [json!({ "kind": "profiles", "lock": "work" })]);
+        let stored = registry(&scratch)
+            .get("work")
+            .unwrap()
+            .lock
+            .clone()
+            .unwrap();
+        assert_eq!(stored.why.as_deref(), Some("claude desktop"));
+        assert_eq!(
+            crate::model::time::whole_ms(stored.until_ms().unwrap()),
+            u64::try_from(until).unwrap()
+        );
+        let shown = status(&scratch, "work");
+        assert_eq!(shown["source"], "manual");
+        assert_eq!(shown["until"], until);
+        assert_eq!(shown["why"], "claude desktop");
+        let (list, _) = call(&scratch, "GET", "profiles", json!({}));
+        let rows = list.unwrap().as_array().unwrap().clone();
+        assert_eq!(row_of(&rows, "work")["locked"]["source"], "manual");
+        assert_eq!(
+            row_of(&rows, "claude").get("locked"),
+            None,
+            "the default login is not a profile"
+        );
+    }
+
+    #[test]
+    fn unlocking_answers_announces_and_clears_the_record() {
+        let scratch = Scratch::new();
+        add(&scratch, "work", "anthropic", &json!({}));
+        call(&scratch, "POST", "profiles/work/lock", json!({}))
+            .0
+            .unwrap();
+        let (locked, _) = call(&scratch, "GET", "profiles/work", json!({}));
+        let locked = locked.unwrap()["locked"].clone();
+        assert_eq!(locked["until"], Value::Null, "no length: until unlocked");
+        let (reply, events) = call(&scratch, "DELETE", "profiles/work/lock", Value::Null);
+        assert_eq!(reply.unwrap(), json!({ "name": "work", "locked": false }));
+        assert_eq!(events, [json!({ "kind": "profiles", "lock": "work" })]);
+        assert_eq!(registry(&scratch).get("work").unwrap().lock, None);
+        assert_eq!(
+            source(&scratch, "work"),
+            "auth",
+            "back to what its login says"
+        );
+        let (again, _) = call(&scratch, "DELETE", "profiles/work/lock", Value::Null);
+        assert_eq!(
+            again.unwrap()["locked"],
+            false,
+            "unlocking an unlocked profile is fine"
+        );
+    }
+
+    #[test]
+    fn an_unknown_profile_and_a_bad_length_are_refused() {
+        let scratch = Scratch::new();
+        add(&scratch, "work", "anthropic", &json!({}));
+        for (method, body) in [("POST", json!({})), ("DELETE", Value::Null)] {
+            let (reply, events) = call(&scratch, method, "profiles/nope/lock", body);
+            let error = reply.unwrap_err();
+            assert_eq!(error.kind, crate::model::api::ErrorKind::NotFound);
+            assert_eq!(events.len(), 0);
+        }
+        for bad in [json!(0), json!(-5), json!("2h"), json!(1.5)] {
+            let (reply, _) = call(
+                &scratch,
+                "POST",
+                "profiles/work/lock",
+                json!({ "forMs": bad }),
+            );
+            assert_eq!(
+                reply.unwrap_err().kind,
+                crate::model::api::ErrorKind::Invalid
+            );
+        }
+        assert_eq!(registry(&scratch).get("work").unwrap().lock, None);
+    }
+
+    #[test]
+    fn a_z_ai_or_local_profile_locks_too() {
+        let scratch = Scratch::new();
+        add(&scratch, "glm", "zai", &json!({}));
+        let mut reg = registry(&scratch);
+        reg.put(
+            &json!({ "name": "ml", "provider": "vllm", "url": "http://ml.lan:8003", "model": { "id": "q", "contextWindow": 1000, "tools": false }, "equivalent": "sonnet" }),
+            "2026-12-20T09:00:00.000Z",
+            std::path::Path::new("/"),
+            None,
+        )
+        .unwrap();
+        crate::accounts::create::save_registry(&scratch.home, &reg).unwrap();
+        for name in ["glm", "ml"] {
+            let (reply, _) = call(
+                &scratch,
+                "POST",
+                &format!("profiles/{name}/lock"),
+                json!({ "forMs": 60_000 }),
+            );
+            assert_eq!(reply.unwrap()["locked"], true, "{name}");
+            assert_eq!(status(&scratch, name)["source"], "manual", "{name}");
+        }
+    }
+
+    #[test]
+    fn a_lock_that_has_ended_is_not_shown_as_one() {
+        let scratch = Scratch::new();
+        add(&scratch, "work", "anthropic", &json!({}));
+        let mut reg = registry(&scratch);
+        reg.set_lock(
+            "work",
+            Some(Lock {
+                until: Some("2020-01-01T00:00:00.000Z".into()),
+                why: Some("old".into()),
+            }),
+        );
+        crate::accounts::create::save_registry(&scratch.home, &reg).unwrap();
+        assert_eq!(
+            source(&scratch, "work"),
+            "auth",
+            "the lock lapsed; the login's own state shows"
+        );
+    }
+
+    #[test]
+    fn a_signed_out_profile_reads_as_an_auth_lock_until_a_hand_lock_names_it() {
+        let scratch = Scratch::new();
+        add(&scratch, "work", "anthropic", &json!({}));
+        assert_eq!(status(&scratch, "work")["source"], "auth");
+        assert_eq!(status(&scratch, "work")["why"], "signed out");
+        call(
+            &scratch,
+            "POST",
+            "profiles/work/lock",
+            json!({ "why": "swap" }),
+        )
+        .0
+        .unwrap();
+        assert_eq!(status(&scratch, "work")["source"], "manual");
+    }
+
+    #[test]
+    fn sync_sets_and_clears_a_lock_through_patch() {
+        let scratch = Scratch::new();
+        add(&scratch, "work", "anthropic", &json!({}));
+        let given = json!({ "until": "2999-01-01T00:00:00.000Z", "why": "from the mini" });
+        let (reply, events) = call(&scratch, "PATCH", "profiles/work", json!({ "lock": given }));
+        reply.unwrap();
+        assert_eq!(events, [json!({ "kind": "profiles", "lock": "work" })]);
+        assert_eq!(
+            registry(&scratch)
+                .get("work")
+                .unwrap()
+                .lock
+                .as_ref()
+                .unwrap()
+                .why
+                .as_deref(),
+            Some("from the mini")
+        );
+        assert_eq!(source(&scratch, "work"), "manual");
+        call(&scratch, "PATCH", "profiles/work", json!({ "lock": null }))
+            .0
+            .unwrap();
+        assert_eq!(registry(&scratch).get("work").unwrap().lock, None);
+    }
+}

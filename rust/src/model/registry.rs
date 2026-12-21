@@ -120,6 +120,48 @@ pub enum Kind {
     },
 }
 
+/// A profile taken out of contention by hand (`zclaude account lock`): the router never
+/// sends it work, so the account stays untouched for use elsewhere. Written as
+/// `lock: {"until": <ISO-8601 or null>, "why": <text or null>}` and absent when unlocked.
+/// Node's sanitiser does not know the field and drops it when it rewrites the file.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Lock {
+    /// When the lock ends; `None` holds until `account unlock`.
+    pub until: Option<String>,
+    pub why: Option<String>,
+}
+
+impl Lock {
+    /// A `lock` as the registry or a synced record holds it; `None` for anything that is not an object.
+    #[must_use]
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let object = value.as_object()?;
+        let text = |field: &str| object.get(field).and_then(Value::as_str).map(str::to_owned);
+        Some(Self {
+            until: text("until"),
+            why: text("why"),
+        })
+    }
+
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        json!({ "until": self.until, "why": self.why })
+    }
+
+    /// When the lock ends, in epoch milliseconds; `None` for one that does not end.
+    /// A date that cannot be read holds forever: a lock never lapses by accident.
+    #[must_use]
+    pub fn until_ms(&self) -> Option<f64> {
+        self.until.as_deref().and_then(crate::model::usage::iso_ms)
+    }
+
+    /// Whether the lock still holds at `now_ms`.
+    #[must_use]
+    pub fn holds(&self, now_ms: f64) -> bool {
+        self.until_ms().is_none_or(|at| at > now_ms)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
     pub name: String,
@@ -130,6 +172,7 @@ pub struct Profile {
     /// set, after Node's fields, so a file without roles stays byte for byte Node's; Node
     /// 0.6.7 reads past it (its sanitiser keeps known fields) and drops it when it writes.
     pub roles: Vec<Role>,
+    pub lock: Option<Lock>,
 }
 
 impl Profile {
@@ -166,6 +209,7 @@ impl Profile {
             created_at: text("createdAt"),
             label: text("label"),
             roles: roles::from_value(entry.get("roles")),
+            lock: entry.get("lock").and_then(Lock::from_value),
         })
     }
 
@@ -216,6 +260,9 @@ impl Profile {
         }
         if !self.roles.is_empty() {
             out.insert("roles".into(), roles::to_value(&self.roles));
+        }
+        if let Some(lock) = &self.lock {
+            out.insert("lock".into(), lock.to_value());
         }
         Value::Object(out)
     }
@@ -448,6 +495,12 @@ impl Registry {
                 .and_then(|p| p.created_at.clone())
                 .unwrap_or_else(|| now.to_owned());
             object.insert("createdAt".into(), created.into());
+            // A lock outlives a re-register, as which account a profile is for does.
+            if !object.contains_key("lock")
+                && let Some(lock) = existing.and_then(|p| p.lock.as_ref())
+            {
+                object.insert("lock".into(), lock.to_value());
+            }
             if provider != Some("vllm") {
                 let dir = match entry.get("dir").and_then(Value::as_str) {
                     Some(dir) => dir.to_owned(),
@@ -511,6 +564,14 @@ impl Registry {
         let next = Profile::from_value(name, &record, cwd)?;
         self.replace(next.clone());
         Some(next)
+    }
+
+    /// Lock a profile (or, with `None`, unlock it): the one writer of the field.
+    /// `None` when there is no such profile.
+    pub fn set_lock(&mut self, name: &str, lock: Option<Lock>) -> Option<Profile> {
+        let slot = self.profiles.iter_mut().find(|p| p.name == name)?;
+        slot.lock = lock;
+        Some(slot.clone())
     }
 
     /// Node's `removeRegistered`: whether there was one to take away.
@@ -799,5 +860,119 @@ mod tests {
         assert_eq!(renamed.name, "gram");
         assert!(registry.rename("gramini", "x").is_none());
         assert_eq!(registry.names(), ["2", "gram", "ml", "new"]);
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    const NODE_FILE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/goldens/model/profiles.json"
+    ));
+
+    fn read(path: &Path) -> Registry {
+        Registry::read(path, Path::new("/")).0
+    }
+
+    #[test]
+    fn a_lock_round_trips_through_a_registry_node_wrote_and_unlocking_restores_its_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.json");
+        std::fs::write(&path, NODE_FILE).unwrap();
+        let mut registry = read(&path);
+        assert!(registry.profiles.iter().all(|p| p.lock.is_none()));
+        let lock = Lock {
+            until: Some("2026-12-21T18:00:00.000Z".into()),
+            why: Some("desktop work".into()),
+        };
+        for name in ["gramini", "chinese", "ml"] {
+            assert!(registry.set_lock(name, Some(lock.clone())).is_some());
+        }
+        registry.write(&path).unwrap();
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            written["profiles"]["gramini"]["lock"],
+            json!({ "until": "2026-12-21T18:00:00.000Z", "why": "desktop work" })
+        );
+        assert!(
+            written["profiles"]["2"].get("lock").is_none(),
+            "absent when unlocked"
+        );
+        let again = read(&path);
+        for name in ["gramini", "chinese", "ml"] {
+            assert_eq!(again.get(name).unwrap().lock, Some(lock.clone()), "{name}");
+        }
+        assert_eq!(
+            again.get("gramini").unwrap().account(),
+            registry.get("gramini").unwrap().account(),
+            "the rest of the record is untouched"
+        );
+        let mut unlocked = again;
+        for name in ["gramini", "chinese", "ml"] {
+            unlocked.set_lock(name, None);
+        }
+        unlocked.write(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), NODE_FILE);
+        assert!(registry.set_lock("nope", None).is_none());
+    }
+
+    #[test]
+    fn a_lock_survives_a_re_register_a_rename_and_a_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.json");
+        std::fs::write(&path, NODE_FILE).unwrap();
+        let mut registry = read(&path);
+        registry.set_lock("chinese", Some(Lock::default()));
+        registry
+            .put(
+                &json!({ "name": "chinese", "provider": "zai", "dir": "/Users/u/.zclaude/profiles/chinese/home" }),
+                "2026-12-21T00:00:00.000Z",
+                Path::new("/"),
+                None,
+            )
+            .unwrap();
+        assert_eq!(registry.get("chinese").unwrap().lock, Some(Lock::default()));
+        registry.patch("chinese", &json!({ "label": "GLM 2" }), Path::new("/"));
+        assert!(registry.get("chinese").unwrap().lock.is_some());
+        let renamed = registry.rename("chinese", "glm").unwrap();
+        assert_eq!(renamed.lock, Some(Lock::default()));
+        registry.patch("glm", &json!({ "lock": null }), Path::new("/"));
+        assert_eq!(registry.get("glm").unwrap().lock, None);
+    }
+
+    #[test]
+    fn a_lock_holds_until_its_end_and_forever_without_one() {
+        let at = |iso: &str| Lock {
+            until: Some(iso.into()),
+            why: None,
+        };
+        let end = crate::model::usage::iso_ms("2026-12-21T18:00:00.000Z").unwrap();
+        assert!(at("2026-12-21T18:00:00.000Z").holds(end - 1.0));
+        assert!(!at("2026-12-21T18:00:00.000Z").holds(end));
+        assert!(Lock::default().holds(f64::MAX));
+        assert!(
+            at("not a date").holds(end),
+            "an unreadable end never lapses by accident"
+        );
+    }
+
+    #[test]
+    fn a_lock_that_is_not_an_object_is_no_lock() {
+        let profile = |lock: Value| {
+            Profile::from_value("w", &json!({ "dir": "/d", "lock": lock }), Path::new("/")).unwrap()
+        };
+        assert_eq!(profile(json!(true)).lock, None);
+        assert_eq!(profile(Value::Null).lock, None);
+        assert_eq!(profile(json!({})).lock, Some(Lock::default()));
+        assert_eq!(
+            profile(json!({ "until": 5, "why": "x" })).lock,
+            Some(Lock {
+                until: None,
+                why: Some("x".into())
+            })
+        );
     }
 }

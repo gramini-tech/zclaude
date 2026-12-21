@@ -86,8 +86,10 @@ pub struct Snapshot {
     pub accounts: Vec<Account>,
     /// Per class, the accounts with room, best first (Node's `rank`); absent: `accounts` order.
     pub ranked: HashMap<String, Vec<String>>,
-    /// Z.ai profiles in registry order.
+    /// Z.ai profiles in registry order, those not locked.
     pub zai: Vec<String>,
+    /// Profiles locked by hand (any kind): never a target, whether ranked or pinned.
+    pub locked: Vec<String>,
     pub local: Vec<LocalServer>,
     /// Per class, each ranked account's deadline (wall-clock ms): the latest moment its
     /// perishable room can start being spent. An account without one is a reserve.
@@ -436,7 +438,10 @@ impl Picker<'_> {
             }
             Target::Alternates => self.alternates(ask, excluded),
             Target::Zai { zai_profile, model } => {
-                if sits_out(self, name) {
+                let locked = zai_profile
+                    .as_ref()
+                    .is_some_and(|p| self.snapshot.locked.contains(p));
+                if locked || sits_out(self, name) {
                     Vec::new()
                 } else {
                     vec![Resolved::Zai {
@@ -450,10 +455,11 @@ impl Picker<'_> {
                 self.ranked(ask, excluded, model.as_ref())
             }
             Target::Anthropic { profile, model, .. } => {
-                // A pinned profile is used even when full; only penalties and tries remove it.
-                if self
-                    .penalties
-                    .penalised(profile, self.now_ms, Some(ask.klass))
+                // A pinned profile is used even when full; only a lock, penalties and tries remove it.
+                if self.snapshot.locked.contains(profile)
+                    || self
+                        .penalties
+                        .penalised(profile, self.now_ms, Some(ask.klass))
                     || excluded.contains(profile)
                 {
                     Vec::new()
@@ -1311,5 +1317,96 @@ mod tests {
                 && !answers_class("haiku", "sonnet")
                 && !answers_class("opus", "unknown")
         );
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    fn ask() -> Ask<'static> {
+        Ask {
+            klass: "haiku",
+            session_profile: None,
+            needs_tools: false,
+            prompt_tokens: 100,
+            max_tokens: 100,
+            role: None,
+        }
+    }
+
+    fn keys(targets: &[Resolved]) -> Vec<String> {
+        targets.iter().map(|t| t.key().to_owned()).collect()
+    }
+
+    fn picker_state(locked: &[&str]) -> (RouteTable, Snapshot) {
+        let local = |name: &str| LocalServer {
+            name: name.into(),
+            url: "http://s".into(),
+            model: "m".into(),
+            context_window: None,
+            tools: true,
+            equivalent: "haiku".into(),
+        };
+        let mut table = RouteTable::default();
+        table.targets.push((
+            "glm".into(),
+            Target::Zai {
+                zai_profile: Some("chinese".into()),
+                model: "latest".into(),
+            },
+        ));
+        table.targets.push((
+            "pin".into(),
+            Target::Anthropic {
+                profile: "work".into(),
+                model: None,
+                model_key: false,
+            },
+        ));
+        for (klass, route) in &mut table.routes {
+            if klass == "haiku" {
+                *route = vec!["glm".into(), "pin".into(), "alternates".into()];
+            }
+        }
+        let snapshot = Snapshot {
+            zai: ["chinese", "other"]
+                .into_iter()
+                .filter(|n| !locked.contains(n))
+                .map(str::to_owned)
+                .collect(),
+            local: ["big", "small"]
+                .into_iter()
+                .filter(|n| !locked.contains(n))
+                .map(local)
+                .collect(),
+            locked: locked.iter().map(|n| (*n).to_owned()).collect(),
+            ..Snapshot::default()
+        };
+        (table, snapshot)
+    }
+
+    #[test]
+    fn locked_profiles_are_skipped_as_targets_and_in_the_alternates() {
+        let mut penalties = Penalties::default();
+        let (table, snapshot) = picker_state(&[]);
+        let mut picker = Picker {
+            table: &table,
+            snapshot: &snapshot,
+            penalties: &mut penalties,
+            now_ms: 1,
+        };
+        let all = keys(&picker.choose(&ask(), &[], None));
+        for name in ["glm", "work", "big", "small", "glm.chinese", "glm.other"] {
+            assert!(all.iter().any(|k| k == name), "{name} in {all:?}");
+        }
+        let (table, snapshot) = picker_state(&["chinese", "work", "small", "other"]);
+        let mut picker = Picker {
+            table: &table,
+            snapshot: &snapshot,
+            penalties: &mut penalties,
+            now_ms: 1,
+        };
+        assert_eq!(keys(&picker.choose(&ask(), &[], None)), ["big"]);
     }
 }

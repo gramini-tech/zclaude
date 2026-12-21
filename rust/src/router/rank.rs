@@ -74,8 +74,14 @@ fn class_weight(klass: &str) -> f64 {
         .map_or(1.0, |(_, w)| *w)
 }
 
-fn usable(account: &AccountState) -> bool {
-    !account.signed_out && !account.refresh_expired && !account.quarantined && !account.drifted
+/// Whether the account may be spent at all: a login that works, and no hand lock holding.
+#[must_use]
+pub fn usable(account: &AccountState, now_ms: f64) -> bool {
+    !account.signed_out
+        && !account.refresh_expired
+        && !account.quarantined
+        && !account.drifted
+        && !account.locked.as_ref().is_some_and(|l| l.holds(now_ms))
 }
 
 /// The fullest window that binds this class, at `now`.
@@ -91,7 +97,7 @@ fn binding(account: &AccountState, klass: &str, now_ms: f64) -> f64 {
 /// Whether the account may take work of this class now.
 #[must_use]
 pub fn eligible(account: &AccountState, klass: &str, now_ms: f64) -> bool {
-    usable(account) && binding(account, klass, now_ms) < CEILING
+    usable(account, now_ms) && binding(account, klass, now_ms) < CEILING
 }
 
 /// Room left below the ceiling in requests of this class (a plan's weight scales it).
@@ -145,7 +151,8 @@ fn capacity(account: &AccountState, klass: &str, now_ms: f64) -> f64 {
 }
 
 /// FNV-1a over the account uuid (or name): a stable last tie-break.
-fn tiebreak(account: &AccountState) -> u32 {
+#[must_use]
+pub fn tiebreak(account: &AccountState) -> u32 {
     let text = account.account_uuid.as_deref().unwrap_or(&account.name);
     text.encode_utf16().fold(2_166_136_261_u32, |hash, unit| {
         (hash ^ u32::from(unit)).wrapping_mul(16_777_619)
@@ -175,8 +182,8 @@ pub fn rank(accounts: &[AccountState], klass: &str, now_ms: f64) -> Vec<String> 
 }
 
 /// The next moment the ranking can change with nothing else happening: a window
-/// resetting on any account (it frees room or ends a deadline) or a refresh token
-/// expiring. Everything else that reorders accounts is an event the daemon is told
+/// resetting on any account (it frees room or ends a deadline), a refresh token
+/// expiring or a hand lock ending. Everything else that reorders accounts is an event the daemon is told
 /// about (owner, 20 Dec: reset timers, not polling).
 #[must_use]
 pub fn next_event_ms(accounts: &[AccountState], now_ms: f64) -> Option<f64> {
@@ -184,6 +191,11 @@ pub fn next_event_ms(accounts: &[AccountState], now_ms: f64) -> Option<f64> {
         .iter()
         .flat_map(|a| a.windows.iter().filter_map(|w| w.resets_at_ms))
         .chain(accounts.iter().filter_map(|a| a.refresh_expires_at_ms))
+        .chain(
+            accounts
+                .iter()
+                .filter_map(|a| a.locked.as_ref().and_then(|l| l.until_ms)),
+        )
         .filter(|at| *at > now_ms)
         .min_by(f64::total_cmp)
 }

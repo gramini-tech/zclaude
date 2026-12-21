@@ -5,6 +5,7 @@
 //! its questions and prints.
 
 pub mod api;
+mod api_lock;
 mod api_login;
 pub mod best;
 pub mod binding;
@@ -12,6 +13,7 @@ pub mod claude_bin;
 mod client;
 pub mod clock;
 mod cmd_add;
+mod cmd_lock;
 mod cmd_login;
 mod cmd_manage;
 mod cmd_read;
@@ -48,9 +50,9 @@ pub fn api(
     api::api(ctx, call)
 }
 
-const SUBCOMMANDS: [&str; 13] = [
+const SUBCOMMANDS: [&str; 15] = [
     "add", "list", "show", "login", "logout", "rename", "remove", "check", "shell", "env", "best",
-    "share", "roles",
+    "share", "roles", "lock", "unlock",
 ];
 
 /// The `zclaude account` commands this area owns.
@@ -71,6 +73,8 @@ pub fn command(
         Some("rename") => cmd_manage::rename(parsed, env),
         Some("share") => cmd_manage::share(parsed, env),
         Some("roles") => roles::command(parsed, env),
+        Some("lock") => cmd_lock::lock(parsed, env),
+        Some("unlock") => cmd_lock::unlock(parsed, env),
         Some("login") => cmd_login::login(parsed, env),
         Some("logout") => cmd_login::logout(parsed, env),
         Some("shell") => cmd_shell::shell(parsed, env),
