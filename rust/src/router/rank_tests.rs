@@ -71,7 +71,8 @@ fn a_models_own_window_binds_that_class_only_and_a_critical_window_binds_as_99()
 #[test]
 fn room_that_lapses_soon_is_spent_before_fresh_room() {
     let accounts = vec![
-        account("fresh-big", 20.0, vec![]),
+        // Fresh as the endpoint reports it: read, nothing used, no reset running.
+        account("fresh-big", 20.0, vec![window("fiveHour", 0.0, None)]),
         account(
             "open-half",
             5.0,
@@ -1153,7 +1154,11 @@ fn subscription_room_is_spent_before_metered_free_and_own_machines() {
         vec![],
     );
     // Even where the others have a deadline running and the subscription has none.
-    let idle_sub = billed("idle-sub", Billing::Subscription { weight: 1.0 }, vec![]);
+    let idle_sub = billed(
+        "idle-sub",
+        Billing::Subscription { weight: 1.0 },
+        vec![window("fiveHour", 0.0, None)],
+    );
     let order = rank(
         &[
             local,
@@ -1194,29 +1199,33 @@ fn a_tier_costs_what_its_work_costs() {
     assert!(room(Tier::T3) < room(Tier::T4) && room(Tier::T4) < room(Tier::T5));
 }
 
+/// One request settles an unread Claude account (its reply carries the quota, a refusal too), so
+/// it is tried first; last, it never got one (max, 22 Dec). An unread account of a provider whose
+/// replies carry no quota would stay first for good, so it comes after every account with room.
 #[test]
-fn an_account_with_no_reading_is_unknown_and_ranks_after_every_account_with_room() {
+fn an_unread_claude_account_is_tried_first_and_any_other_unread_one_last() {
     let roomy = account("roomy", 1.0, vec![window("fiveHour", 40.0, Some(3.0))]);
     let full = account("full", 20.0, vec![window("fiveHour", 99.0, Some(3.0))]);
-    // A big plan whose entry holds no window: it must not pass for an empty account.
     let unread = account("unread", 20.0, vec![]);
+    let mut other = account("other", 20.0, vec![]);
+    other.provider = ProviderId::Zai;
     for demand in [Demand::default(), WORKING] {
         assert_eq!(
             rank(
-                &[unread.clone(), full.clone(), roomy.clone()],
+                &[other.clone(), full.clone(), roomy.clone(), unread.clone()],
                 Tier::T2,
                 demand,
                 NOW
             ),
-            ["roomy", "unread"],
-            "the full one is out, the unknown one comes after the one with room"
+            ["unread", "roomy", "other"],
+            "the full one is out"
         );
     }
+    // The reading its first reply brings ranks it as any other: spent, it leaves the order.
     let mut read = unread;
-    read.windows = vec![window("fiveHour", 10.0, Some(1.0))];
+    read.windows = vec![window("weekly", 100.0, Some(30.0))];
     assert_eq!(
-        rank(&[read, roomy], Tier::T2, Demand::default(), NOW)[0],
-        "unread",
-        "once a reading arrives it ranks normally"
+        rank(&[read, roomy], Tier::T2, Demand::default(), NOW),
+        ["roomy"]
     );
 }

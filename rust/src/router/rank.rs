@@ -42,7 +42,7 @@
 //! A window whose reset time has passed counts as reset at once.
 
 use crate::model::tiers::Tier;
-use crate::providers::{Billing, Window, WindowStatus};
+use crate::providers::{Billing, ProviderId, Window, WindowStatus};
 use crate::router::machine::AccountState;
 
 /// How much of an account one request of a tier costs, relative to T2 (opus).
@@ -101,12 +101,22 @@ pub fn binds(window: &Window, tier: Tier) -> bool {
     window.binds.is_empty() || window.binds.contains(&tier)
 }
 
-/// An account with no window reading at all (throttled after a usage 429, unauthorized,
-/// offline, never polled) has an unknown state, not an empty one: it is tried only after every
-/// account with a reading, and never first by deadline. A server of the owner's own has no
-/// windows by nature and is not unknown.
-fn unknown(account: &AccountState) -> bool {
-    account.windows.is_empty() && !matches!(account.billing, Billing::Unmetered)
+/// Where an account with no window reading sits (throttled after a usage 429, offline, never
+/// polled): its state is unknown, neither empty nor full.
+///
+/// A Claude subscription goes first, because one request settles it: every Anthropic reply
+/// carries the account's quota, a refusal included, and a refusal also sits the account out.
+/// Ranked last it got no request, so it never earned a reading while the usage endpoint
+/// throttled it (max, 22 Dec: renewed, 0% used, a day and a half to its reset, and idle).
+/// Any other provider's replies carry no quota, so an unread one stays after every account
+/// with a reading. A server of the owner's own has no windows by nature and is not unknown.
+fn reading_rank(account: &AccountState) -> u8 {
+    if !account.windows.is_empty() || matches!(account.billing, Billing::Unmetered) {
+        return 1;
+    }
+    let settled_by_one_request = account.provider == ProviderId::Anthropic
+        && matches!(account.billing, Billing::Subscription { .. });
+    if settled_by_one_request { 0 } else { 2 }
 }
 
 /// Where an account sits in the order before any deadline is read: subscription room is
@@ -360,7 +370,7 @@ fn order(
         };
         billing_rank(a.billing)
             .cmp(&billing_rank(b.billing))
-            .then(unknown(a).cmp(&unknown(b)))
+            .then(reading_rank(a).cmp(&reading_rank(b)))
             .then(first)
             .then_with(|| due_a.total_cmp(due_b))
             .then_with(|| room_b.total_cmp(room_a))
