@@ -4,7 +4,7 @@
 // Everything it knows comes from the zclaude daemon's API (api.js), and every
 // choice is made by the daemon (`use`, `pin`). The daemon announces each
 // change on `api/events`, so the bar, its hover and the mode item refresh when
-// something changes and when the window is focused, never on a timer. How a
+// something changes, never on a timer, and read only what that change can have moved. How a
 // session started in the editor reaches the account zclaude chose is Claude
 // Code's `claudeCode.claudeProcessWrapper` user setting, which `setup shims`
 // writes (its one writer) and Claude Code reads for every session it starts,
@@ -19,8 +19,7 @@
 const vscode = require("vscode");
 const { Daemon, follow } = require("./api.js");
 const { state } = require("./host.js");
-const { ENV_SETTING, WRAPPER_SETTING } = require("./migrate.js");
-const { command, cycleMode, problemOf, refreshAll, refreshSoon, showProblem } = require("./bar.js");
+const { command, cycleMode, problemOf, refresh, refreshAll, refreshSoon, showProblem } = require("./bar.js");
 const { pick, use } = require("./pick.js");
 const {
   addProfile,
@@ -37,7 +36,10 @@ const {
 const { openConsole } = require("./panel.js");
 const { killSwitchOff, killSwitchOn, routerOff, routerOn } = require("./router.js");
 const { syncLogin, syncNow, syncOff, syncOn } = require("./sync.js");
-const { readEntries } = require("./calls.js");
+const { readView, view } = require("./calls.js");
+
+/** Claude Code's setting that starts each session through zclaude; `setup shims` writes it. */
+const WRAPPER_SETTING = "claudeCode.claudeProcessWrapper";
 
 function activate(context) {
   state.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
@@ -57,7 +59,7 @@ function activate(context) {
     state.modeItem,
     command("zclaude.cycleMode", () => cycleMode()),
     command("zclaude.pick", () => pick()),
-    command("zclaude.refresh", () => refreshAll()),
+    command("zclaude.refresh", () => refreshAll({ force: true })),
     command("zclaude.use", (name) => use(name)),
     command("zclaude.pinHere", (name) => pinHere(name)),
     command("zclaude.unpin", () => unpin()),
@@ -81,23 +83,18 @@ function activate(context) {
     command("zclaude.syncOff", () => syncOff()),
     command("zclaude.signIn", (name) => signInNamed(name)),
     command("zclaude.add", () => addProfile()),
-    command("zclaude.remove", async () => removeProfile((await readEntries()).entries)),
+    command("zclaude.remove", async () => removeProfile((await readView()).entries)),
     command("zclaude.lock", (name) => lockAccount(name)),
     command("zclaude.unlock", (name) => unlockAccount(name)),
     command("zclaude.setRoles", (name) => setRoles(name)),
     command("zclaude.rolesMode", () => setRolesMode()),
     command("zclaude.openConsole", () => openConsole()),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (
-        event.affectsConfiguration(`claudeCode.${ENV_SETTING}`) ||
-        event.affectsConfiguration(`claudeCode.${WRAPPER_SETTING}`)
-      )
-        refreshAll().catch(() => {});
+      if (event.affectsConfiguration(WRAPPER_SETTING) || event.affectsConfiguration("zclaude.showUsage")) refreshAll();
     }),
     vscode.window.onDidChangeWindowState((window) => {
-      // A refresh on focus catches up on anything announced while this window
-      // could not be shown (asleep, or a stream that went silent).
-      if (window.focused) refreshAll().catch(() => {});
+      // Redraws from memory, so the reset times are right for now; it reads only what is stale.
+      if (window.focused) refresh();
     }),
     {
       dispose: stop,
@@ -108,12 +105,13 @@ function activate(context) {
   state.events = follow({
     onEvent: refreshSoon,
     onDown: (error) => {
+      view().forget();
       // A daemon with no API answers 404 to the stream: that is the update state, not an outage.
       if (state.item) showProblem(problemOf(error), error);
     },
     onUp: () => {
       state.outageSaid = false;
-      refreshAll().catch(() => {});
+      refreshAll();
     },
   });
 }

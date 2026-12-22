@@ -1,5 +1,7 @@
-// The hover's HTML: the links, the two-line cell and the codicon, which a markdown
-// table cannot express and the sanitiser lets through in one shape only.
+// The hover's markup. VS Code renders a safe subset of HTML in a trusted hover: tables with
+// `align` and `colspan`, `title` on anything, and on a `span` a codicon class or a style of
+// colour, background and corner radius, in that order. The whole panel is HTML, since markdown
+// is not processed inside an HTML block, so there is one way to write a link and an icon.
 
 "use strict";
 
@@ -12,48 +14,34 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;");
 }
 
-/**
- * A gutter, since a hover's table cells sit flush against each other and the
- * sanitiser allows no padding: `style` is only honoured on a span, and only for
- * colour, display and border-radius.
- */
-const GUTTER = "&nbsp;&nbsp;";
-
-/**
- * Two lines, and exactly two, in every cell of the table.
- *
- * A hover's cell cannot be told how to align vertically: there is no `valign`,
- * and `style` reaches a `span` but never a `td`. So cells of different heights
- * settle at different baselines and the rows look broken. One line each was the
- * first fix and it made the clock wrap instead, because bar, number and time on
- * one line is wider than the hover gives a column. Two lines everywhere is the
- * shape that both fits and lines up.
- */
-function twoLines(first, second) {
-  return `<td>${first}<br><small>${second || "&nbsp;"}</small>${GUTTER}</td>`;
+/** ` title="..."`, the native tooltip that says what an icon means; nothing for no text. */
+function tip(text) {
+  return text ? ` title="${escapeHtml(text)}"` : "";
 }
 
-/** A command link, which a trusted hover renders as a clickable word. */
-function link(text, command, ...args) {
+/** Text that never wraps: a break inside "1h 12m" would put the "12m" on a line of its own. */
+function unbroken(text) {
+  return escapeHtml(text).replaceAll(" ", "&nbsp;");
+}
+
+/** Secondary text: a size down and in the theme's own colour for it. The sanitiser takes no font size, but it takes the tag. */
+function quiet(html) {
+  return `<small><span style="color:var(--vscode-descriptionForeground);">${html}</span></small>`;
+}
+
+function icon(name, title = "") {
+  return `<span class="codicon codicon-${name}"${tip(title)}></span>`;
+}
+
+/** A command link around `html`, with what it does as its tooltip. */
+function link(html, title, command, ...args) {
   const query = args.length > 0 ? `?${encodeURIComponent(JSON.stringify(args))}` : "";
-  return `[${text}](command:${command}${query})`;
+  return `<a href="command:${command}${query}"${tip(title)}>${html}</a>`;
 }
 
-/**
- * The same, as HTML.
- *
- * Markdown is not processed inside a raw HTML block, so a `[text](command:…)`
- * in a table cell renders as those literal characters. Inside the table
- * everything has to be HTML, including the links and the bold.
- */
-function anchor(text, command, ...args) {
-  const query = args.length > 0 ? `?${encodeURIComponent(JSON.stringify(args))}` : "";
-  return `<a href="command:${command}${query}">${escapeHtml(text)}</a>`;
+/** An icon that does something when clicked, as quiet as the text around it: its tooltip says what. */
+function button(name, title, command, ...args) {
+  return link(quiet(icon(name)), title, command, ...args);
 }
 
-/** A codicon inside the table's HTML, where `$(name)` is not expanded. */
-function icon(name) {
-  return `<span class="codicon codicon-${name}"></span>`;
-}
-
-module.exports = { anchor, escapeHtml, GUTTER, icon, link, twoLines };
+module.exports = { button, escapeHtml, icon, link, quiet, tip, unbroken };

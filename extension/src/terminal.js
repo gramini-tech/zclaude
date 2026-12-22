@@ -4,7 +4,7 @@
 
 const vscode = require("vscode");
 const { findBinary } = require("./cli.js");
-const { outdatedText } = require("./hover.js");
+const { OUTDATED } = require("./hover.js");
 const { settings } = require("./calls.js");
 const { state, log } = require("./host.js");
 
@@ -46,7 +46,7 @@ function zclaudeTerminal(title, args) {
 
 /** This zclaude has no daemon API: offer the update rather than just refusing. */
 async function reportTooOld() {
-  const choice = await vscode.window.showWarningMessage(outdatedText(), "Update zclaude");
+  const choice = await vscode.window.showWarningMessage(OUTDATED, "Update zclaude");
   if (choice === "Update zclaude") zclaudeTerminal("zclaude: update", ["self", "update"]);
 }
 

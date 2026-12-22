@@ -819,37 +819,39 @@ which have it, and `zclaude setup editor --remove` takes it out. The installer o
 finds an editor and installs it without asking when there is no terminal to ask on
 (`ZCLAUDE_INSTALL_NO_VSIX=1` skips it). A new window, or Developer: Reload Window, picks it up.
 
-**Hovering the item opens the panel**: every account as a row (your default login and each profile),
-a coloured bar and a percentage for each window, when each one comes back, and how many sessions are
-already on it. Clicking opens a plain list of accounts for picking. The popup is a hover because that
-is the only anchored surface an extension has; VS Code renders Copilot's version of this with an
-internal widget extensions cannot reach, and there is no API to open a hover on command.
+**Hovering the item opens the panel**: one row per account and one equal column per window (5 hours, the
+week, and Fable's own week, titled `T1 (Fable)`), each with a percentage, the time to its reset and a
+bar. A window with nothing running shows no time, and a dash means the plan has no such limit. The
+default login shares a row with the profile that is the same account (`gramini`, `= default`). A check marks
+where new sessions start and a pulse the account answering now. Icons do the rest, each saying what it
+does in its tooltip: on a row, the play button starts new sessions there (`zclaude use`) and the
+padlock locks or unlocks the account; a row whose login has expired offers its sign-in. The line of
+column titles also holds the router and sync (a click turns the router off, or syncs now) and refresh,
+add, console and menu. A sentence appears only when something needs you. The popup is a hover because that is the only
+anchored surface an extension has; there is no API to open one on command.
 
-The hover leads with the account new sessions start on and a **Switch** link, then the router and
-sync, each with its next action (**Turn off**, **Set up with Google**), then the table, where each row
-has a **Use** link (`zclaude use`) and a row whose login has expired a **Sign in** link. Clicking the
-item opens a menu in sections: where new sessions start (Auto, the default login, each profile, with
-their usage), **This folder** (pin or unpin, `zclaude pin`), **Router** (sticky, balanced, off) and
-**More** (sync, add or remove an account, refresh, turn zclaude off). A second item beside it shows
-the permission mode (`zclaude mode`) and cycles to the next one on a click, asking first before bypass. Anything that needs a browser,
-such as signing in or setting up sync, opens a terminal in the editor running that zclaude command. Clicking an account makes every new Claude Code session, in every window and
-terminal, start on it; sessions already open move at their next turn boundary, with no reload, as
-[above](#switching-every-claude-at-once). When sync is on and another machine asks to join, a
-notification shows the machine's label and code with **Allow** and **Deny** (`zclaude sync approve`
-and `zclaude sync deny`). Commands also turn the router on
-and off and start, run and stop sync.
+Clicking the item opens a menu in sections: where new sessions start (Auto, the default login, each
+profile, with their usage and resets), **This folder** (pin or unpin, `zclaude pin`), **Router**
+(sticky, balanced, off) and **More** (sync, add or remove an account, refresh, turn zclaude off). A
+second item beside it shows the permission mode (`zclaude mode`) and cycles to the next one on a click,
+asking first before bypass. Anything that needs a browser, such as signing in or setting up sync, opens
+a terminal in the editor running that zclaude command. Choosing an account makes every new Claude Code
+session, in every window and terminal, start on it; sessions already open move at their next turn
+boundary, with no reload, as [above](#switching-every-claude-at-once). When sync is on and another
+machine asks to join, a notification shows the machine's label and code with **Allow** and **Deny**
+(`zclaude sync approve` and `zclaude sync deny`). Commands also turn the router on and off and start,
+run and stop sync.
 
 The editor reaches the account through Claude Code's `claudeCode.claudeProcessWrapper` user setting,
 which `zclaude setup shims` writes, pointing at `~/.zclaude/bin/claude-vscode-wrapper`, editing the
 file in place so its comments survive; Claude Code reads the setting for every session it starts, so
-nothing needs a reload. A wrapper someone else set is left alone, and the install says so. A pin
-zclaude 0.3 wrote into `claudeCode.environmentVariables` is moved to `zclaude pin` and the entry
-removed.
+nothing needs a reload. A wrapper someone else set is left alone, and the install says so.
 
 The extension holds no credential logic and reads none of zclaude's files except the daemon's port
 and token. It calls the same `/__zclaude/api` the CLI calls, with the router token as a bearer, and
 follows `api/events`, the server-sent stream on which the daemon announces every change, so the
-status bar and the hover redraw when something changes and poll nothing. Every Keychain read happens
+status bar and the hover redraw when something changes, reading only what that change can have moved,
+and poll nothing. Every Keychain read happens
 in the daemon, with one set of tests. The two flows that need a terminal (`zclaude sync on`,
 `zclaude sync login`) run the binary in a VS Code terminal. If VS Code was started from the dock on
 macOS its PATH is not your shell's, so the extension also looks in `~/.local/bin`, `~/bin` and

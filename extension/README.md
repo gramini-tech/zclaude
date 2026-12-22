@@ -10,29 +10,36 @@ The item names the account a new session here starts on: `zc work` for the profi
 ranks first. A pin mark means this folder has an account of its own; a warning mark means the claude
 shims are not installed, so the editor's sessions do not follow zclaude yet. A second item shows the
 permission mode new sessions start in (`claude`, `auto`, `edits` or `bypass`); clicking it moves to
-the next mode. Hovering the first opens a table with one row per account: your default login first,
-then every profile `zclaude` knows. Each row has the rolling 5-hour window, the week and the separately
-metered weekly window for each model, with a bar and the time the window resets, plus how many Claude
-Code sessions are open on that account.
+the next mode. Hovering the first opens the panel.
 
-The hover leads with the account new sessions start on and a **Switch** link, then one line each for
-the router and sync with their next action, then the live order. The order says, for each class of
-work (fable, opus, sonnet, haiku), which account it goes to next, in bold, then the accounts after it.
-An account with a deadline says when its remaining room must start being spent: `spend by 14:20`, or
-`Sat 14:20` beyond a day. An account with nothing running waits as a reserve and says no time. Classes
-that share an order share a line. [How zclaude chooses an
-account](https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md) explains the order.
-In the table each row has a **Use** link, which makes it the machine's account (`zclaude use`); a row
-whose login has expired has a **Sign in** link that opens a terminal running
-`zclaude account login <name>`. For the default login Claude Code asks for its own sign-in, so there
-is no link.
+The panel has one row per account and one equal column per window: the rolling 5 hours, the week, and
+each model's own week, titled with its tier (`T1 (Fable)`). Each shows a percentage, the time to its
+reset and a bar; the clock time is in the tooltip. A window with nothing running shows no time, and a
+dash means the plan has no such limit. The default login shares a row with the profile that is the same
+account. Icons say the
+rest, and every one names what it does in its tooltip:
+
+- a check: new sessions start here; a pin: this folder is pinned here, and a click unpins it;
+- a pulse: the account answering now, and for which sessions;
+- a dot and a number: the sessions open on it, filled while one is working;
+- play: start new sessions on this account (`zclaude use`);
+- a padlock: lock the account so no new work goes to it, or, closed, why it is locked;
+- a key: the login has expired; it opens a terminal running `zclaude account login <name>`. For the
+  default login Claude Code asks for its own sign-in.
+
+The line of column titles has the router (a click turns it on or off), the roles mode when roles are
+in use, and sync (a click syncs now), then refresh, add an account, the console and the menu. Sentences
+appear under the accounts only when something needs you. Which account each kind of work goes to next,
+and by when an account must start being spent, is in the console and `zclaude router status`; [how
+zclaude chooses an account](https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md) explains
+it.
 
 Clicking the item opens a menu in sections:
 
-- **New sessions start on**: Auto, the default login and each profile, with their usage.
+- **New sessions start on**: Auto, the default login and each profile, with their usage and resets.
 - **This folder**: pin it to an account, or unpin it (`zclaude pin`).
 - **Router**: sticky, balanced or off.
-- **More**: set up or run sync, add an account (a terminal, because signing in needs a browser),
+- **More**: set up, run or stop sync, add an account (a terminal, because signing in needs a browser),
   remove one behind a confirmation, refresh usage past the cache, and turn zclaude off.
 
 A command that needs a terminal (signing in, adding an account, setting up sync) opens one in the
@@ -49,7 +56,8 @@ code. Commands also turn the router on and off and start, run and stop sync.
 
 The status bar, its hover and the mode item refresh whenever the zclaude daemon announces a change
 on its event stream (the account in use, a pin, the mode, the router, sync, a profile, a new order),
-and again when the window is focused. Nothing is polled. When the daemon is not running the item says
+and reads only what that change can have moved. Nothing is polled; focusing the window redraws from
+memory. When the daemon is not running the item says
 so, with the command that starts it, and comes back by itself once it does.
 
 **zclaude: Turn zclaude off** (also the last row of the item's menu) is the kill switch: every new
@@ -69,11 +77,6 @@ key goes into the process environment.
 
 A wrapper someone else set is left alone. `zclaude setup shims --remove` removes zclaude's own. The
 CLI is the one writer of that setting: this extension only asks it to.
-
-zclaude 0.3 pinned a workspace with a `CLAUDE_CONFIG_DIR` entry in `claudeCode.environmentVariables`.
-Current Claude Code reads that setting from user settings only, so a workspace entry did nothing. The
-extension moves such an entry to `zclaude pin` (or, in user settings, to `zclaude use` when the
-default login is active) and removes it.
 
 This extension never moves a login. Copying OAuth tokens between login stores gave one single-use
 refresh token two owners and logged people out, which is why zclaude chooses a directory per session
@@ -114,14 +117,10 @@ needs no binary, only the daemon.
 
 ## Notes
 
-- Local model servers (`zclaude account add <name> --provider vllm`) are listed as "load balancing"
-  with "no limits: your own machine": they take subagent work through the router and are never offered
-  as an account to use or pin.
-- Two profiles signed in to one account report one quota, so their rows show the same numbers. The hover
-  says so above the table.
-- The order the hover shows is the daemon's live ranking, the same one `zclaude router status` prints
-  and the router routes by; the item's commands only turn the router on and off. How the ranking is
-  made, and when the daemon recomputes it, is [docs/ranking.md](https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md).
+- Local model servers (`zclaude account add <name> --provider local`) show as your own server, with no
+  limits: they take subagent work through the router and are never offered as an account to use or pin.
+- Two profiles signed in to one account report one quota, so their rows show the same numbers, and each
+  row names the other.
 - Installing or updating the extension needs a window reload; VS Code offers it.
 
 ## Licence

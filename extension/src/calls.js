@@ -5,31 +5,16 @@
 
 const vscode = require("vscode");
 const { ApiError } = require("./api.js");
-const { withUsage } = require("./accounts.js");
-const { state, log, sayOutage, tell } = require("./host.js");
+const { busyByName, selection, withUsage } = require("./accounts.js");
+const { View } = require("./view.js");
+const { folder, state, log, sayOutage, tell } = require("./host.js");
 
 function settings() {
   return vscode.workspace.getConfiguration("zclaude");
 }
 
 /**
- * The default login, then every profile, each with its usage reading when the
- * hover is to show usage. The daemon caches each account's reading; `force`
- * looks them up again first (the Refresh command).
- * @returns {Promise<{entries: object[]}>}
- */
-async function readEntries({ force = false } = {}) {
-  const wantUsage = settings().get("showUsage", true);
-  const [listed, readings] = await Promise.all([
-    state.daemon.get("profiles"),
-    wantUsage ? state.daemon.get(force ? "usage?force=1" : "usage") : Promise.resolve(null),
-  ]);
-  if (!Array.isArray(listed)) throw new ApiError("refused", "the daemon's list of accounts was not a list");
-  return { entries: withUsage(listed, readings) };
-}
-
-/**
- * A read the bar can do without (`router`, `sync`, `sessions`, `best`, `use`, `state`):
+ * A read the bar can do without (`router`, `sync`, `sessions`, `best`, `use`):
  * its value, or the fallback when this daemon cannot give it (an area it
  * lacks, a read it refused). No daemon answering is still an error, since then
  * nothing else will answer either.
@@ -50,29 +35,10 @@ function readRouter() {
   return optional("router");
 }
 
-/**
- * `GET state`'s `ranking`: per class the accounts best first, each with the latest
- * moment its perishable room must start being spent (null: nothing running, a reserve).
- */
-async function readRanking() {
-  const view = await optional("state");
-  return view?.ranking ?? null;
-}
-
-/** What is running, counted by account and by the profile each was started on. */
-function readBusy() {
-  return optional("sessions", {});
-}
-
 /** Which profile Auto would launch, and why. */
 async function readPick() {
   const best = await optional("best");
   return { pick: best?.profile ? best : null };
-}
-
-/** `GET use`: the active account, the pins and the shims. */
-function readAccounts() {
-  return optional("use");
 }
 
 /** Whether no daemon answered: none runs, or the one that ran did not reply. */
@@ -80,10 +46,14 @@ function isDown(error) {
   return error.kind === "notRunning" || error.kind === "unreachable";
 }
 
-/** Ask the daemon to change something, and say so, in its own words, when it does not: `{ok, reply}`. */
+/**
+ * Ask the daemon to change something, and say so, in its own words, when it does not: `{ok, reply}`.
+ * What was read before a change it took is read again, so a refresh right after shows it.
+ */
 async function ask(method, path, body, what) {
   try {
     const reply = await state.daemon.call(method, path, body ?? undefined);
+    view().forget();
     return { ok: true, reply };
   } catch (error) {
     if (isDown(error)) {
@@ -111,18 +81,71 @@ function readSync() {
   return optional("sync");
 }
 
+/** The permission mode new sessions start in, what it means, and the next one; null when the daemon gives none. */
+async function readMode() {
+  const mode = await optional("mode");
+  return mode?.mode ? mode : null;
+}
+
+/** `GET profiles`: the default login, then every profile. The one read nothing can be shown without. */
+async function readProfiles() {
+  const listed = await state.daemon.get("profiles");
+  if (!Array.isArray(listed)) throw new ApiError("refused", "the daemon's list of accounts was not a list");
+  return listed;
+}
+
+/** `GET usage`: each account's reading, as the daemon caches it; `force` looks them up again first. */
+function readUsage({ force = false } = {}) {
+  if (!settings().get("showUsage", true)) return Promise.resolve(null);
+  return optional(force ? "usage?force=1" : "usage");
+}
+
+/** The read behind each part of the view (view.js). */
+const READS = {
+  profiles: readProfiles,
+  usage: readUsage,
+  use: () => optional("use"),
+  sessions: () => optional("sessions", {}),
+  router: readRouter,
+  sync: readSync,
+  roles: readRoles,
+  mode: readMode,
+};
+
+/** The view this window keeps, made on first use. */
+function view() {
+  state.view ??= new View(READS);
+  return state.view;
+}
+
+/**
+ * Everything the bar and the menu draw from, up to date: `entries` is every account with its
+ * usage, `chosen` what a session in this window's folder starts on, `busy` the sessions per row.
+ */
+async function readView() {
+  const { profiles, usage, use, sessions, router, sync, roles, mode } = await view().current();
+  const entries = withUsage(profiles, usage);
+  return {
+    entries,
+    chosen: use ? selection(use, folder()) : null,
+    busy: busyByName(entries, sessions),
+    router,
+    sync,
+    roles,
+    mode,
+  };
+}
+
 module.exports = {
   ask,
   change,
   isDown,
-  optional,
-  readAccounts,
-  readBusy,
-  readEntries,
+  readMode,
   readPick,
-  readRanking,
   readRoles,
   readRouter,
   readSync,
+  readView,
   settings,
+  view,
 };

@@ -12,11 +12,6 @@ const DEFAULT_LOGIN = "claude";
 const AUTO = "auto";
 
 /**
- * The variable zclaude 0.3 wrote into `claudeCode.environmentVariables` to pin
- * a workspace. Read only to move such a pin to `zclaude pin` and remove it.
- */
-const CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR";
-/**
  * The account line for a profile, as `zclaude account list --json` gives it (a Z.ai
  * profile's line is its plan, a server's is its model: the daemon words every provider).
  */
@@ -26,12 +21,13 @@ function accountOf(profile) {
   return "signed out";
 }
 
+/** Why an account has no numbers to show. An answer with numbers in it, stale or not, shows them. */
 const STATES = {
   unauthorized: "sign in to see usage",
   dead: "login expired",
-  throttled: "usage rate limited",
+  throttled: "no reading yet",
   offline: "usage unavailable",
-  unknown: "",
+  unknown: "no reading yet",
 };
 
 /** The two states a sign-in fixes, and nothing else does. Mirrors `signInHint`. */
@@ -43,30 +39,6 @@ function normaliseDir(dir) {
   let end = text.length;
   while (end > 1 && (text[end - 1] === "/" || text[end - 1] === "\\")) end -= 1;
   return text.slice(0, end);
-}
-
-/**
- * The CLAUDE_CONFIG_DIR a `claudeCode.environmentVariables` array sets, or null.
- * @param {unknown} variables
- */
-function configDirOf(variables) {
-  if (!Array.isArray(variables)) return null;
-  const entry = variables.find((one) => one?.name === CONFIG_DIR_VAR);
-  return typeof entry?.value === "string" && entry.value.trim() ? entry.value : null;
-}
-
-/** The array without CLAUDE_CONFIG_DIR, or null when nothing is left and the setting should go. */
-function withoutConfigDir(variables) {
-  const others = (Array.isArray(variables) ? variables : []).filter((one) => one?.name !== CONFIG_DIR_VAR);
-  return others.length > 0 ? others : null;
-}
-
-/** The profile whose config directory is `dir`, or null for one zclaude does not know. */
-function profileForDir(dir, entries) {
-  if (!dir) return null;
-  const wanted = normaliseDir(dir);
-  const match = entries.find((entry) => entry.name !== DEFAULT_LOGIN && normaliseDir(entry.dir) === wanted);
-  return match?.name ?? null;
 }
 
 /** The deepest pinned folder containing `folder`, as `zclaude exec` resolves it. */
@@ -115,18 +87,13 @@ function busyByName(entries, sessions) {
   return out;
 }
 
-/** The readings `GET usage` gives, `{name: usage}`, put on each entry that has none of its own. */
+/** The readings `GET usage` gives, `{name: usage}`, put on each entry. */
 function withUsage(entries, readings) {
   if (typeof readings !== "object" || !readings) return entries;
   return entries.map((entry) => {
-    const reading = readings[entry.name];
-    return reading === undefined || entry.usage ? entry : { ...entry, usage: reading };
+    const usage = readings[entry.name];
+    return usage === undefined ? entry : { ...entry, usage };
   });
-}
-
-/** `{name: usage}` from the entries, which carry usage once `withUsage` has run. */
-function usageByName(entries) {
-  return Object.fromEntries(entries.filter((entry) => entry.usage).map((entry) => [entry.name, entry.usage]));
 }
 
 /** The default login's entry, which `list --json` puts first. */
@@ -172,79 +139,12 @@ function inUseBy(router) {
   return out;
 }
 
-/**
- * What tells two profiles on one address apart: the organisation.
- *
- * The full "vipinr@hoomanely.com · Hoomanely Inc" under every name would make
- * the first column wider than the three usage columns put together, and the
- * address is already named in full above the table. The organisation is the
- * part that differs, except when it does not. Two profiles signed in to one
- * account carry the same organisation and the same numbers, so the cell says
- * which other profile this one is, which is the only thing left that differs.
- */
-function organisationOf(profile) {
-  // A profile signed in to an account it is not for is the one state where the
-  // organisation on screen is actively misleading: it is the wrong account's.
-  if (profile.binding?.state === "drifted") return "wrong account";
-  const twin = profile.sameAccountAs ?? [];
-  if (twin.length > 0) return `= ${twin.join(", ")}`;
-  const account = accountOf(profile);
-  const parts = account.split(" · ");
-  return parts.length > 1 ? parts.at(-1) : account;
-}
-
-/**
- * Two names for one account, said in a sentence above the table.
- *
- * The table cannot carry this on its own. Both rows report the one quota, so
- * every number matches to the percentage point, and matching numbers with no
- * explanation read as a fault in the numbers rather than as the truth about
- * the accounts. One line per group, whichever row is met first.
- * @param {Array<{name: string, sameAccountAs?: string[], binding?: {state?: string, boundTo?: string, signedInAs?: string}}>} profiles
- * @returns {string[]}
- */
-function sharedAccountLines(profiles) {
-  const seen = new Set();
-  const lines = [];
-  for (const profile of profiles) {
-    // A profile is an account. One signed in to a different one still answers
-    // with numbers, so nothing about the row looks wrong; the numbers are
-    // simply another plan's.
-    if (profile.binding?.state === "drifted") {
-      lines.push(
-        `$(warning) ${profile.name} is for ${profile.binding.boundTo} but is signed in as ${profile.binding.signedInAs}. Its numbers are the wrong account's.`,
-      );
-    }
-    const twin = profile.sameAccountAs ?? [];
-    if (twin.length === 0) continue;
-    // Not `toSorted`: the editor's Node can be 18, where it does not exist.
-    const group = [profile.name, ...twin];
-    group.sort((a, b) => a.localeCompare(b));
-    const key = group.join("|");
-    if (seen.has(key)) continue;
-    seen.add(key);
-    lines.push(`$(info) ${group.join(" and ")} are one account: their rows show one quota.`);
-  }
-  return lines;
-}
-
 /** Claude Code's own VS Code extension, whose sessions zclaude chooses the account for. */
 const CLAUDE_CODE_EXTENSION = "anthropic.claude-code";
 
 /** Whether the daemon answered that Claude Code is not installed on this machine. */
 function claudeMissing(error) {
   return Boolean(error) && String(error.message).includes("`claude` command was not found");
-}
-
-/** The hover when Claude Code is missing: zclaude has nothing to do without it. */
-function claudeMissingPanel() {
-  return [
-    "**zclaude** needs Claude Code, which is not installed on this machine.",
-    "",
-    "Install it, then reload this window:",
-    "",
-    "`curl -fsSL https://claude.ai/install.sh | bash`",
-  ].join("\n");
 }
 
 module.exports = {
@@ -256,18 +156,11 @@ module.exports = {
   accountOf,
   busyByName,
   claudeMissing,
-  claudeMissingPanel,
-  configDirOf,
   defaultEntry,
   inUseBy,
-  organisationOf,
-  profileForDir,
   profilesOf,
-  sharedAccountLines,
   selection,
   servedOn,
   shortLabel,
-  usageByName,
   withUsage,
-  withoutConfigDir,
 };

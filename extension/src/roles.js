@@ -48,10 +48,4 @@ function modeChoices(current) {
   }));
 }
 
-/** One line for the hover: the mode and who to change it. Null while no profile has a role. */
-function rolesLine(roles) {
-  if (!roles?.inUse) return null;
-  return `$(organization) **Roles** ${roles.mode}`;
-}
-
-module.exports = { MODES, ROLES, assignable, modeChoices, rolesLine, rolesText, roleChoices };
+module.exports = { MODES, ROLES, assignable, modeChoices, rolesText, roleChoices };

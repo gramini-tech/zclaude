@@ -6,7 +6,7 @@
 
 const vscode = require("vscode");
 const { DEFAULT_LOGIN, profilesOf } = require("./accounts.js");
-const { ask, change, readEntries, readRoles } = require("./calls.js");
+const { ask, change, readRoles, readView } = require("./calls.js");
 const { assignable, modeChoices, roleChoices } = require("./roles.js");
 const { refreshAll } = require("./bar.js");
 const { zclaudeTerminal } = require("./terminal.js");
@@ -22,7 +22,7 @@ async function pinHere(name) {
   }
   let chosen = name;
   if (!chosen) {
-    const { entries } = await readEntries();
+    const { entries } = await readView();
     chosen = await vscode.window.showQuickPick(
       entries.map((entry) => (entry.name === DEFAULT_LOGIN ? DEFAULT_LOGIN : entry.name)),
       { placeHolder: `Pin ${here} to which account?` },
@@ -103,7 +103,7 @@ async function removeProfile(entries) {
 async function lockAccount(name, entries) {
   let chosen = name;
   if (!chosen) {
-    const free = profilesAndDefault(entries ?? (await readEntries()).entries).filter((entry) => !entry.locked);
+    const free = profilesAndDefault(entries ?? (await readView()).entries).filter((entry) => !entry.locked);
     chosen = await vscode.window.showQuickPick(
       free.map((entry) => entry.name),
       { placeHolder: "Lock which account? It takes no new work until you unlock it." },
@@ -130,7 +130,7 @@ async function lockAccount(name, entries) {
 async function unlockAccount(name, entries) {
   let chosen = name;
   if (!chosen) {
-    const mine = profilesAndDefault(entries ?? (await readEntries()).entries).filter((entry) => isManual(entry.locked));
+    const mine = profilesAndDefault(entries ?? (await readView()).entries).filter((entry) => isManual(entry.locked));
     chosen = await vscode.window.showQuickPick(
       mine.map((entry) => entry.name),
       { placeHolder: "Unlock which account?" },
@@ -152,7 +152,7 @@ async function unlockAccount(name, entries) {
  * as before roles existed.
  */
 async function setRoles(name, entries) {
-  const known = entries ?? (await readEntries()).entries;
+  const known = entries ?? (await readView()).entries;
   let chosen = name;
   if (!chosen) {
     chosen = await vscode.window.showQuickPick(

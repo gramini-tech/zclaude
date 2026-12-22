@@ -1,5 +1,5 @@
-// A usage reading as the hover and the menu show it: the clock (how long, and when, in
-// this machine's zone), the words for each state, and the bar.
+// A usage reading in words, for the hover and the menu: the clock (how long, and when, in this
+// machine's zone), each window's number, the credits.
 //
 // The clock and the wording mirror the daemon's own (rust/src/ops/when.rs and
 // rust/src/model/time.rs) rather than importing them: the extension is a separate
@@ -8,7 +8,6 @@
 "use strict";
 
 const { STATES } = require("./accounts.js");
-const { twoLines } = require("./html.js");
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -73,129 +72,46 @@ function creditsText(credits) {
   return credits.reason === "out_of_credits" ? "credits spent" : "";
 }
 
-/**
- * A window in the list: the number, and nothing else.
- *
- * The list gives each row one short line in a proportional font. Anything more
- * there either says nothing, like a gauge that cannot render, or runs off the
- * end and is clipped, like a clock after every window. Both belong in the
- * hover, which is wide, fixed-width and can hold them.
- */
-function windowText(label, window) {
-  return window ? `${label} ${Math.round(window.pct)}%` : null;
+/** One window in the menu's one line: "5h 12% (1h 2m)", the reset while one is running. */
+function windowText(label, window, now) {
+  if (!window) return null;
+  const left = countdown(window.resetsAt, now);
+  return `${label} ${Math.round(window.pct)}%${left ? ` (${left})` : ""}`;
 }
 
-/** "5h 12% · wk 61% · Fable 91%", or why there are no numbers. */
-function usageText(usage) {
+/** "5h 12% (1h 2m) · wk 61% (3d)", a model's own week once it has been used, or why there are no numbers. */
+function usageText(usage, now = Date.now()) {
   if (!usage) return "";
   if (Object.hasOwn(STATES, usage.state)) return STATES[usage.state];
-  const parts = [
-    windowText("5h", usage.fiveHour),
-    windowText("wk", usage.weekly),
-    ...(usage.scoped ?? []).map((scope) => windowText(scope.name, scope)),
-  ].filter(Boolean);
-  if (parts.length === 0) return "";
-  return usage.state === "stale" ? `${parts.join(" · ")} (cached)` : parts.join(" · ");
+  return [
+    windowText("5h", usage.fiveHour, now),
+    windowText("wk", usage.weekly, now),
+    ...usedModels(usage).map((scope) => windowText(scope.name, { pct: scope.pct }, now)),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
-/** Where a window stops being comfortable, and where it stops being fine. */
-const WARN = 60;
-const CRITICAL = 85;
-
-/**
- * The colours a bar is drawn in.
- *
- * Fixed hexes rather than theme variables: the sanitiser that runs over a
- * hover's HTML only lets `background-color` through when it is a literal, so
- * `var(--vscode-charts-green)` is dropped and the bar disappears. These are the
- * chart colours from the default dark and light themes, which read on both.
- */
-const COLOURS = { calm: "#3fb950", warn: "#d29922", critical: "#f85149", track: "#6e768166" };
-
-function severity(pct) {
-  if (pct >= CRITICAL) return "critical";
-  if (pct >= WARN) return "warn";
-  return "calm";
+/** The per-model weeks of a reading that have been spent from: an untouched one says nothing the week does not. */
+function usedModels(usage) {
+  return (usage?.scoped ?? []).filter((scope) => Math.round(scope.pct) > 0);
 }
 
-/** A column's heading: short, since the hover gives a column little width. */
-function columnTitle(name) {
-  if (name === "5 hours") return "5h";
-  if (name === "week") return "Week";
-  return name;
+/** The models any account has a week of its own for, in the order they first appear: one column each. */
+function modelWindows(entries) {
+  const models = new Map();
+  const scopes = entries.flatMap((entry) => entry.usage?.scoped ?? []);
+  for (const { name, tier } of scopes) if (!models.has(name)) models.set(name, { name, tier });
+  return [...models.values()];
 }
 
-/** Every window a column is needed for, in the order they first appear. */
-function windowNames(profiles, usage) {
-  const models = [];
-  for (const profile of profiles) {
-    const scopes = usage[profile.name]?.scoped ?? [];
-    for (const scope of scopes) {
-      if (!models.includes(scope.name)) models.push(scope.name);
-    }
-  }
-  return ["5 hours", "week", ...models];
-}
-
-function windowOf(own, name) {
-  if (name === "5 hours") return own?.fiveHour ?? null;
-  if (name === "week") return own?.weekly ?? null;
-  return (own?.scoped ?? []).find((scope) => scope.name === name) ?? null;
-}
-
-const CELLS = 5;
-
-/**
- * A bar, drawn as two coloured spans.
- *
- * VS Code's hover renders a safe subset of HTML: `span` may carry a
- * `background-color`, and the only way to give it width is to fill it with
- * something. Figure spaces are that something: fixed width, and invisible
- * against the colour behind them.
- */
-function bar(pct) {
-  const clamped = Math.min(100, Math.max(0, pct));
-  // Anything spent at all shows a cell: an empty bar beside "5%" reads as a
-  // rounding bug rather than as a nearly-untouched window.
-  const filled = clamped === 0 ? 0 : Math.max(1, Math.round((clamped / 100) * CELLS));
-  const block = (count, colour) => {
-    if (count === 0) return "";
-    const fill = "\u{2007}".repeat(count);
-    return `<span style="background-color:${colour};">${fill}</span>`;
-  };
-  return `${block(filled, COLOURS[severity(pct)])}${block(CELLS - filled, COLOURS.track)}`;
-}
-
-/** One window: the bar and the number, with when it comes back beneath. */
-function windowCell(window, now) {
-  if (!window) return twoLines("–", "");
-  const pct = Math.round(window.pct);
-  // Hard spaces throughout: a break inside "1h 12m" would put the "12m" on a
-  // line of its own, which is the wrap this is here to prevent.
-  const left = countdown(window.resetsAt, now).replaceAll(" ", "&nbsp;");
-  return twoLines(`${bar(pct)}&nbsp;${pct}%`, left);
-}
-
-/** How long ago, short: "12 s ago", "4 min ago", "3 h ago". */
+/** How long ago, short: "now", "4 min ago", "3 h ago"; "" for no time. */
 function ago(iso, now = Date.now()) {
   const at = Date.parse(iso ?? "");
   if (!Number.isFinite(at)) return "";
-  const seconds = Math.max(0, Math.round((now - at) / 1000));
-  if (seconds < 90) return `${seconds} s ago`;
-  if (seconds < 90 * 60) return `${Math.round(seconds / 60)} min ago`;
-  return `${Math.round(seconds / 3600)} h ago`;
+  const minutes = Math.max(0, Math.round((now - at) / MINUTE));
+  if (minutes === 0) return "now";
+  return minutes < 90 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
 }
 
-module.exports = {
-  ago,
-  bar,
-  clock,
-  columnTitle,
-  countdown,
-  creditsText,
-  localTime,
-  usageText,
-  windowCell,
-  windowNames,
-  windowOf,
-};
+module.exports = { ago, clock, countdown, creditsText, localTime, modelWindows, usageText };

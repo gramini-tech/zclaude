@@ -23,6 +23,8 @@ const state = {
   panel: undefined,
   /** The daemon every read and write goes to. */
   daemon: null,
+  /** What the items show, as last read (view.js). */
+  view: null,
   /** The follower of `api/events`; stopped when the window goes. */
   events: null,
   /** Whether the current outage has been said already (once per outage). */

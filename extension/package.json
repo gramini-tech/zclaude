@@ -6,7 +6,7 @@
     "name": "Gramini Labs",
     "url": "https://gramini.com"
   },
-  "version": "0.17.0",
+  "version": "0.18.0",
   "icon": "icon.png",
   "publisher": "gramini-labs",
   "license": "MIT",
@@ -136,7 +136,7 @@
         "zclaude.showUsage": {
           "type": "boolean",
           "default": true,
-          "description": "Show each account's remaining 5-hour, weekly and per-model usage in the hover."
+          "description": "Show each account's 5-hour, weekly and per-model usage, and when each resets, in the hover."
         }
       }
     }

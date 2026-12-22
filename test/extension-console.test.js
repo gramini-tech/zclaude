@@ -87,7 +87,7 @@ const {
 const { ACTIONS, quickPickItems } = require("../extension/src/menu.js");
 const { hoverPanel } = require("../extension/src/hover.js");
 const { lockAccount, setRoles, setRolesMode, unlockAccount } = require("../extension/src/profiles.js");
-const { assignable, modeChoices, rolesLine, rolesText, roleChoices } = require("../extension/src/roles.js");
+const { assignable, modeChoices, rolesText, roleChoices } = require("../extension/src/roles.js");
 const { consoleHtml, openConsole, originOf } = require("../extension/src/panel.js");
 const { state } = require("../extension/src/host.js");
 const { clock } = require("../extension/src/usage.js");
@@ -168,15 +168,20 @@ describe("the menu and the hover carry the padlock", () => {
     assert.ok(!nothing.has(ACTIONS.unlock), "and none by the person");
   });
 
-  it("puts a lock column in the hover: a padlock and Unlock for the person's lock, Lock for a free account, and a line saying why", () => {
+  it("puts one padlock on each account: open to lock it, closed with why, lifted by a click only when the person set it", () => {
     const hover = hoverPanel({ entries: ENTRIES, now: NOW });
-    assert.match(hover, /<a href="command:zclaude\.lock\?%5B%22claude%22%5D">Lock<\/a>/u);
-    assert.match(hover, /codicon-lock[^]*<a href="command:zclaude\.unlock\?%5B%22work%22%5D">Unlock<\/a>/u);
-    assert.doesNotMatch(hover, /zclaude\.unlock\?%5B%22side%22%5D/u, "zclaude's own lock is not the person's to lift");
-    assert.doesNotMatch(hover, /zclaude\.lock\?%5B%22ml%22%5D/u, "a server of your own has no account to lock");
-    assert.match(hover, /\$\(lock\) \*\*work\*\* Locked by you \(web\), until you unlock it\./u);
-    assert.match(hover, /\$\(lock\) \*\*side\*\* Sitting out after errors until .+ \(in 1h\): rate limited\./u);
-    assert.match(hover, /\$\(browser\) Console\]\(command:zclaude\.openConsole\)/u);
+    const padlock = (command, name) =>
+      new RegExp(
+        `command:zclaude\\.${command}\\?%5B%22${name}%22%5D" title="([^"]*)">(?:<small><span[^>]*>)?<span class="codicon codicon-(lock|unlock)"`,
+        "u",
+      ).exec(hover);
+    assert.equal(padlock("lock", "claude")[2], "unlock");
+    const [, why, closed] = padlock("unlock", "work");
+    assert.equal(closed, "lock");
+    assert.equal(why, "Locked by you (web), until you unlock it. Click to unlock.");
+    assert.equal(padlock("unlock", "side"), null, "zclaude's own lock is not the person's to lift");
+    assert.match(hover, /codicon-lock" title="Sitting out after errors until .+ \(in 1h\): rate limited\."/u);
+    assert.equal(padlock("lock", "ml"), null, "a server of your own has no account to lock");
   });
 });
 
@@ -326,28 +331,17 @@ describe("roles in the menu and the hover", () => {
     );
   });
 
-  it("shows the roles under each profile's name and, once any is assigned, the mode with the two actions", () => {
+  it("shows a profile's roles in its name's tooltip and, once any is assigned, the mode, which a click changes", () => {
     const hover = hoverPanel({ entries: WITH_ROLES, roles: { mode: "failover", inUse: true }, now: NOW });
-    assert.match(hover, /<b>work<\/b><br><small>[^<]*master, coding<\/small>/u);
-    assert.match(
-      hover,
-      /\$\(organization\) \*\*Roles\*\* failover&nbsp;&nbsp;\[Set roles\]\(command:zclaude\.setRoles\) · \[Change mode\]\(command:zclaude\.rolesMode\)/u,
-    );
-    assert.doesNotMatch(
-      hoverPanel({ entries: WITH_ROLES, roles: { mode: "failover", inUse: false }, now: NOW }),
-      /\*\*Roles\*\*/u,
-    );
-    assert.doesNotMatch(
-      hoverPanel({ entries: WITH_ROLES, now: NOW }),
-      /\*\*Roles\*\*/u,
-      "a daemon without roles shows no line",
-    );
+    assert.match(hover, /title="[^"]*master, coding">work</u);
+    assert.match(hover, /command:zclaude\.rolesMode" title="Roles are in use, failover\./u);
+    for (const roles of [{ mode: "failover", inUse: false }, null])
+      assert.doesNotMatch(hoverPanel({ entries: WITH_ROLES, roles, now: NOW }), /rolesMode/u);
   });
 
   it("words the roles and offers the choices of one profile", () => {
     assert.equal(rolesText({ roles: ["master", "coding"] }), "master, coding");
     assert.equal(rolesText({}), "");
-    assert.equal(rolesLine(null), null);
     assert.deepEqual(
       assignable(WITH_ROLES).map((one) => one.name),
       ["work", "side", "ml"],

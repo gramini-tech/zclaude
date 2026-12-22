@@ -44,14 +44,6 @@ const ACCOUNTS = [
 const keyOf = (one) => `${one.uuid}/org-${one.uuid}`;
 const byName = (a, b) => a.localeCompare(b);
 
-/** A moment as the daemon prints a spend-by time: "14:20" within a day, "Sat 14:20" beyond it. */
-function clock(at, now) {
-  const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(at);
-  if (at - now < DAY) return time;
-  const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(at);
-  return `${weekday} ${time}`;
-}
-
 /** The usage cache as the daemon's lookup writes it, with readings fresh enough to be served as they are. */
 function usageCache(now) {
   const window = (one) => (one ? { pct: one.pct, resetsAt: now + one.in } : null);
@@ -81,44 +73,6 @@ function usageCache(now) {
     claims: {},
   };
 }
-
-describe("the live order as the hover words it", () => {
-  const { orderLines } = require("../extension/src/hover.js");
-  const now = Date.parse("2026-12-20T10:00:00Z");
-  const ranking = (tiers) => ({ at: now, tiers });
-
-  it("names, per tier, the account that goes next first and in bold, with when its room must start being spent", () => {
-    const soon = now + 2 * HOUR;
-    const work = { name: "work", deadline: soon };
-    const lines = orderLines(ranking({ T1: [work], T2: [work], T3: [work], T4: [work] }), now);
-    assert.deepEqual(lines, [
-      `$(list-ordered) **Order** rank T1, T2, T3, T4 → **work** (spend by ${clock(soon, now)})`,
-    ]);
-  });
-
-  it("puts tiers that share an order on one line, each other order on its own, and an account with no deadline last as a reserve", () => {
-    const soon = now + 90 * 60_000;
-    const nextWeek = now + 4 * DAY;
-    const work = { name: "work", deadline: soon };
-    const spare = { name: "spare", deadline: null };
-    const lines = orderLines(ranking({ T1: [work, spare], T2: [work, spare], T3: [spare], T4: [spare] }), now);
-    assert.deepEqual(lines, [
-      `$(list-ordered) **Order** rank T1, T2 → **work** (spend by ${clock(soon, now)}) then spare`,
-      `$(list-ordered) rank T3, T4 → **spare**`,
-    ]);
-    const [later] = orderLines(ranking({ T2: [{ name: "pro", deadline: nextWeek }] }), now);
-    assert.equal(later, `$(list-ordered) **Order** rank T2 → **pro** (spend by ${clock(nextWeek, now)})`);
-    assert.match(later, /spend by \w{3} \d/u, "beyond a day the weekday is said");
-  });
-
-  it("says when no account has room, and nothing when the daemon gave no ranking", () => {
-    assert.deepEqual(orderLines(ranking({ T1: [], T2: [], T3: [], T4: [] }), now), [
-      "$(list-ordered) **Order** no account has room",
-    ]);
-    assert.deepEqual(orderLines(null, now), []);
-    assert.deepEqual(orderLines({ tiers: null }, now), []);
-  });
-});
 
 describe("where the extension finds zclaude", () => {
   const { findBinary } = require("../extension/src/cli.js");
@@ -215,7 +169,7 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     for (const line of world.log) console.log(line);
   });
 
-  it("shows the item at once, and its first render carries the order, the rows and the bar", async () => {
+  it("shows the item at once, and its first render carries every row, its numbers and its resets", async () => {
     const { vscode, recorded, account, mode } = stubVscode(world);
     Object.assign(world, { recorded, account });
     world.hover = () => account.tooltip?.value ?? "";
@@ -225,34 +179,24 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     world.manifest = require("../extension/package.json");
     extension.activate({ subscriptions: [] });
     assert.ok(account.shown, "the item is on screen before anything is asked of the daemon");
-    const took = await until(() => hover().includes("**Order**"));
+    const took = await until(() => hover().includes("</table>"));
     const first = hover();
     world.log.push(`first render: bar "${account.text}" ${took} ms after activation; hover:\n${first}`);
-    assert.notEqual(took, null, "the first render shows the order");
+    assert.notEqual(took, null, "the first render shows the accounts");
     assert.ok(took < WITHIN_MS, `the first render took ${took} ms`);
-
-    const { tiers, accounts } = world.ranking;
-    const deadline = (name) => tiers.T2.find((row) => row.name === name).deadline;
-    const now = Date.now();
-    const expected =
-      `$(list-ordered) **Order** rank T1, T2, T3, T4, T5 → **work** (spend by ${clock(deadline("work"), now)})` +
-      ` then pro (spend by ${clock(deadline("pro"), now)}) then spare`;
-    assert.ok(first.includes(expected), `the order line reads: ${expected}`);
-    assert.deepEqual(
-      accounts.map((one) => one.name).toSorted(byName),
-      ACCOUNTS.map((one) => one.name).toSorted(byName),
-    );
     for (const word of [
-      "<b>work</b>",
-      "<b>pro</b>",
-      "<b>spare</b>",
-      "Default login",
+      ">work</span>",
+      ">pro</span>",
+      ">spare</span>",
       "pro@example.test",
-      "&nbsp;40%",
-      "&nbsp;10%",
+      ">40%&nbsp;",
+      ">10%&nbsp;",
+      ">2h</span>",
+      "sign in to Claude Code",
     ]) {
       assert.ok(first.includes(word), `the hover carries ${word}`);
     }
+    assert.match(first, />(2d|1d&nbsp;24h)<\/span>/u, "the week's reset stands beside its number");
     assert.equal(account.text, "zc $(circle-slash)", "the default login is signed out, so the bar marks it");
     assert.equal(mode.text, "$(gear) claude");
     assert.equal(recorded.terminals.length, 0, "reading any of it spawned no process");
@@ -271,9 +215,8 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     );
     assert.notEqual(took, null, "the bar names the new account");
     assert.ok(took < WITHIN_MS, `the re-render took ${took} ms`);
-    assert.match(hover(), /#### \$\(account\) pro\n/u, "the hover leads with the new account");
+    assert.match(hover(), /codicon-check[^]*<b>pro<\/b>/u, "the hover marks the new account");
     assert.notEqual(hover(), before);
-    assert.ok(hover().includes("**Order**"), "the order is still shown after the re-render");
     // The write was the command line's, so the editor said nothing: the bar moved on the event alone.
     assert.deepEqual(recorded.messages, []);
   });
@@ -282,11 +225,20 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     const { account } = world;
     const bar = require("../extension/src/bar.js");
     await bar.refreshAll();
+    const asked = [];
+    const { state } = require("../extension/src/host.js");
+    const { get } = state.daemon;
+    state.daemon.get = (path) => {
+      asked.push(path);
+      return get.call(state.daemon, path);
+    };
+    await bar.refresh();
+    assert.deepEqual(asked, [], "a focus with nothing stale draws from memory");
+    delete state.daemon.get;
     const settled = account.writes;
     await bar.refreshAll();
     await bar.refreshAll();
     assert.equal(account.writes, settled, "an unchanged refresh writes nothing (owner, 21 Dec: the bar flickered)");
-    const { state } = require("../extension/src/host.js");
     bar.refreshSoon({ kind: "request" });
     assert.equal(state.refreshTimer, null, "a routed request's announcement starts no refresh");
     bar.refreshSoon({ kind: "files" });
@@ -295,14 +247,12 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     assert.equal(account.writes, settled, "and redraws nothing when the files hold what the bar shows");
   });
 
-  it("re-renders within a second of the daemon announcing a new ranking", async () => {
-    const { account, hover } = world;
+  it("shows new numbers within a second of the daemon announcing a new ranking", async () => {
+    const { hover } = world;
     // A five-hour window opens on the reserve an hour out: it lapses first, so it goes to the front.
     const now = Date.now();
     const cache = usageCache(now);
     cache.accounts[keyOf(ACCOUNTS[2])].fiveHour = { pct: 20, resetsAt: now + HOUR };
-    await call(world, "POST", "use", { name: "work" });
-    await until(() => account.text === "zc work $(warning)");
     const announced = { at: null };
     world.onRanking = (event) => {
       if (event.tiers.T2[0]?.name === "spare") announced.at ??= performance.now();
@@ -310,15 +260,13 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     const written = performance.now();
     writeUsage(world, cache);
     assert.ok(await until(() => announced.at !== null), "the daemon announced the new ranking");
-    const took = await until(() => /→ \*\*spare\*\* \(spend by/u.test(hover()));
+    const took = await until(() => />20%&nbsp;[^]*?>(1h|60m|59m)<\/span>/u.test(hover()));
     world.log.push(
       `after the ranking changed: announced ${Math.round(announced.at - written)} ms after the file was written; ` +
-        `hover ${took} ms after the announcement:\n${hover()}`,
+        `hover ${took} ms after the announcement`,
     );
-    assert.notEqual(took, null, "the hover shows the new order");
+    assert.notEqual(took, null, "the hover shows the window and when it resets");
     assert.ok(took < WITHIN_MS, `the re-render took ${took} ms`);
-    const spareBy = clock(now + HOUR, Date.now()).replaceAll(" ", "\\s");
-    assert.match(hover(), new RegExp(`→ \\*\\*spare\\*\\* \\(spend by ${spareBy}\\) then work \\(spend by`, "u"));
   });
 
   it("re-renders on any event the daemon sends, a state file written outside the API included", async () => {
@@ -350,15 +298,16 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     const pro = roles.value.profiles.find((one) => one.name === "pro");
     assert.deepEqual(pro.roles, ["researcher", "coding"], "the daemon holds what the editor sent");
     assert.equal(roles.value.inUse, true);
-    const took = await until(() => hover().includes("researcher, coding") && hover().includes("**Roles** balance"));
+    const took = await until(
+      () => hover().includes("researcher, coding") && hover().includes("Roles are in use, balance"),
+    );
     assert.notEqual(took, null, "the hover shows the roles and the mode");
     assert.ok(took < WITHIN_MS, `the re-render took ${took} ms`);
-    assert.ok(hover().includes("[Set roles](command:zclaude.setRoles)"));
 
     recorded.answer = (choices) => choices.find((one) => one.mode === "failover");
     await recorded.commands.get("zclaude.rolesMode")();
     assert.equal((await call(world, "GET", "roles")).value.mode, "failover");
-    assert.notEqual(await until(() => hover().includes("**Roles** failover")), null);
+    assert.notEqual(await until(() => hover().includes("Roles are in use, failover")), null);
 
     // A refusal is the daemon's own words, said by the editor, and nothing changed.
     recorded.answer = () => [{ label: "master" }];

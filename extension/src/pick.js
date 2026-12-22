@@ -3,22 +3,12 @@
 "use strict";
 
 const vscode = require("vscode");
-const { busyByName, selection } = require("./accounts.js");
 const { ACTIONS, quickPickItems } = require("./menu.js");
-const {
-  change,
-  readAccounts,
-  readBusy,
-  readEntries,
-  readPick,
-  readRoles,
-  readRouter,
-  readSync,
-} = require("./calls.js");
-const { refreshAll, refreshStatusBar } = require("./bar.js");
+const { change, readPick, readView } = require("./calls.js");
+const { refreshAll } = require("./bar.js");
 const { reportTooOld } = require("./terminal.js");
 const { killSwitchOff, routerOff, routerOn } = require("./router.js");
-const { syncLogin, syncNow, syncOn } = require("./sync.js");
+const { syncLogin, syncNow, syncOff, syncOn } = require("./sync.js");
 const {
   addProfile,
   lockAccount,
@@ -46,20 +36,12 @@ async function pick() {
     await reportTooOld();
     return;
   }
-  const [{ entries }, { pick: auto }, sessions, accounts, router, sync, roles] = await Promise.all([
-    readEntries(),
+  const [{ entries, chosen: current, busy, router, sync, roles }, { pick: auto }] = await Promise.all([
+    readView(),
     readPick(),
-    readBusy(),
-    readAccounts(),
-    readRouter(),
-    readSync(),
-    readRoles(),
   ]);
-  const here = folder();
-  const busy = busyByName(entries, sessions);
-  const current = accounts ? selection(accounts, here) : null;
   const chosen = await vscode.window.showQuickPick(
-    quickPickItems({ entries, chosen: current, folder: here, auto, busy, router, sync, roles }),
+    quickPickItems({ entries, chosen: current, folder: folder(), auto, busy, router, sync, roles }),
     {
       title: "zclaude",
       placeHolder: "Pick the account new Claude Code sessions start on, or an action",
@@ -81,10 +63,11 @@ const ROW_ACTIONS = new Map([
   [ACTIONS.off, () => killSwitchOff()],
   [ACTIONS.syncOn, () => syncOn()],
   [ACTIONS.syncNow, () => syncNow()],
+  [ACTIONS.syncOff, () => syncOff()],
   [ACTIONS.syncLogin, () => syncLogin()],
   [ACTIONS.pin, () => pinHere()],
   [ACTIONS.unpin, () => unpin()],
-  [ACTIONS.refresh, () => refreshStatusBar({ force: true })],
+  [ACTIONS.refresh, () => refreshAll({ force: true })],
   [ACTIONS.add, () => addProfile()],
   [ACTIONS.remove, (entries) => removeProfile(entries)],
   [ACTIONS.lock, (entries) => lockAccount(undefined, entries)],

@@ -4,15 +4,12 @@
 //
 // Pure: no VS Code, no child processes.
 //
-// One constraint shapes this list and the status bar text (hover.js). Both are drawn in
-// the editor's UI font, which is proportional and offers no styling hook, so nothing there
-// can be lined up or drawn as a gauge: blocks are proportional too, and rules render as
-// one unbroken line whatever their value. Inside a fenced block in the hover the font is
-// fixed. So the numbers go in the hover and the list carries names and who they are.
+// It is drawn in the editor's proportional UI font with no styling hook, so nothing here can be
+// lined up or drawn as a gauge: the numbers are words, and the bars are the hover's (hover.js).
 
 "use strict";
 
-const { AUTO, DEFAULT_LOGIN, NEEDS_SIGN_IN, STATES, accountOf, usageByName } = require("./accounts.js");
+const { AUTO, DEFAULT_LOGIN, NEEDS_SIGN_IN, accountOf } = require("./accounts.js");
 const { usageText } = require("./usage.js");
 const { isManual } = require("./lock.js");
 const { assignable, rolesText } = require("./roles.js");
@@ -25,6 +22,7 @@ const ACTIONS = Object.freeze({
   off: "zclaude.action.off",
   syncOn: "zclaude.action.syncOn",
   syncNow: "zclaude.action.syncNow",
+  syncOff: "zclaude.action.syncOff",
   syncLogin: "zclaude.action.syncLogin",
   pin: "zclaude.action.pin",
   unpin: "zclaude.action.unpin",
@@ -66,18 +64,11 @@ function routerItems(router) {
 }
 
 /** One account's line in the menu: its windows and what runs on it, or why there are none. */
-function accountDescription(entry, usage, counts) {
+function accountDescription(entry, counts) {
   const running = counts?.total
     ? `${counts.working > 0 ? "$(circle-filled)" : "$(circle-outline)"} ${counts.total}`
     : "";
-  return [menuUsage(usage) || shortAccount(entry), running].filter(Boolean).join(" ".repeat(3));
-}
-
-/** "5h 54% · wk 42%", with a model's own week only once it has been used. */
-function menuUsage(usage) {
-  if (!usage || Object.hasOwn(STATES, usage.state)) return usageText(usage);
-  const used = (usage.scoped ?? []).filter((scope) => Math.round(scope.pct) > 0);
-  return usageText({ ...usage, scoped: used });
+  return [usageText(entry.usage) || shortAccount(entry), running].filter(Boolean).join(" ".repeat(3));
 }
 
 /** "vipinr · Hoomanely Inc", for a row with no numbers to show. */
@@ -147,17 +138,14 @@ function quickPickItems({
   sync = null,
   roles = null,
 }) {
-  const usage = usageByName(entries);
   const current = chosen?.account ?? DEFAULT_LOGIN;
   const mark = (here) => (here ? "$(check)" : "$(blank)");
   const accounts = entries
     .filter((entry) => entry.primary !== false)
     .map((entry) => {
-      const needsSignIn = NEEDS_SIGN_IN.has(usage[entry.name]?.state);
+      const needsSignIn = NEEDS_SIGN_IN.has(entry.usage?.state);
       const drifted = entry.binding?.state === "drifted" ? `$(warning) signed in as ${entry.binding.signedInAs}` : null;
-      const detail =
-        drifted ??
-        (needsSignIn ? "$(key) sign in needed" : accountDescription(entry, usage[entry.name], busy[entry.name]));
+      const detail = drifted ?? (needsSignIn ? "$(key) sign in needed" : accountDescription(entry, busy[entry.name]));
       return {
         label: `${mark(entry.name === current)} ${entry.name === DEFAULT_LOGIN ? "Default login" : entry.name}`,
         description: [entry.locked ? "$(lock) locked" : null, detail, rolesText(entry) || null]
@@ -177,9 +165,12 @@ function quickPickItems({
           : { label: "$(pin) Pin to an account…", description: "only sessions in this folder", action: ACTIONS.pin },
       ]
     : [];
-  const syncRow = sync?.enabled
-    ? { label: "$(cloud) Sync now", action: ACTIONS.syncNow }
-    : { label: "$(cloud) Set up sync…", description: "same profiles on your other machines", action: ACTIONS.syncOn };
+  const syncRows = sync?.enabled
+    ? [
+        { label: "$(cloud) Sync now", action: ACTIONS.syncNow },
+        { label: "$(circle-slash) Stop syncing", description: "on this machine", action: ACTIONS.syncOff },
+      ]
+    : [{ label: "$(cloud) Set up sync…", description: "same profiles on your other machines", action: ACTIONS.syncOn }];
   return [
     { label: "New sessions start on", kind: -1 },
     {
@@ -193,7 +184,7 @@ function quickPickItems({
     ...pinning,
     ...routerItems(router),
     { label: "More", kind: -1 },
-    ...(sync ? [syncRow] : []),
+    ...(sync ? syncRows : []),
     ...signInMachineRow(sync),
     { label: "$(add) Add account…", action: ACTIONS.add },
     ...lockRows(entries),
