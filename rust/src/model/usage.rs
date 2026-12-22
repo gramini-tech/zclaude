@@ -25,9 +25,9 @@ pub struct UsageCache {
     pub claims: Map<String, Value>,
 }
 
-/// One usage window as the router ranks by it. The cache holds `resetsAt` in
-/// two forms (epoch ms from the usage endpoint, an ISO string from response
-/// headers); both read as epoch ms here.
+/// One usage window as the router ranks by it. The cache holds `resetsAt` as epoch ms, whichever
+/// way the reading came (Node filed one from reply headers as an ISO string, which the extension
+/// could not draw: an account in use showed no reset time).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Window {
     /// 0 to 100.
@@ -36,11 +36,11 @@ pub struct Window {
 }
 
 /// One window as the quota headers give it: a percentage and, when the reset
-/// header came, its time as `toISOString()` writes it.
+/// header came, its time in epoch ms.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ObservedWindow {
     pub pct: f64,
-    pub resets_at: Option<String>,
+    pub resets_at_ms: Option<f64>,
     /// The provider's own word for the window, read before its percentage: a window can be
     /// refused at a low utilization.
     pub status: Option<crate::providers::WindowStatus>,
@@ -106,14 +106,9 @@ impl UsageCache {
     #[must_use]
     pub fn window(&self, key: &str, which: &str) -> Option<Window> {
         let window = self.accounts.get(key)?.get(which)?;
-        let resets = match window.get("resetsAt") {
-            Some(Value::Number(n)) => n.as_f64(),
-            Some(Value::String(iso)) => iso_ms(iso),
-            _ => None,
-        };
         Some(Window {
             pct: window.get("pct").and_then(Value::as_f64)?,
-            resets_at_ms: resets,
+            resets_at_ms: window.get("resetsAt").and_then(Value::as_f64),
         })
     }
 
@@ -131,9 +126,8 @@ fn merge_window(fresh: Option<&ObservedWindow>, kept: Option<&Value>) -> Value {
     };
     // `fresh.resetsAt ?? kept?.resetsAt ?? null`
     let resets = fresh
-        .resets_at
-        .clone()
-        .map(Value::from)
+        .resets_at_ms
+        .map(js::number_value)
         .or_else(|| {
             kept.and_then(|k| k.get("resetsAt"))
                 .filter(|v| !v.is_null())
@@ -246,7 +240,8 @@ pub fn iso_ms(iso: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
-    /// Inputs and Node's outputs from observeUsage (rust/goldens/node-writers.mjs).
+    /// Inputs and Node's outputs from observeUsage (rust/goldens/node-writers.mjs), but for the
+    /// reset time: epoch ms since 22 Dec 2026, where Node wrote an ISO string.
     const SEED: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/goldens/model/usage/seed.json"
@@ -269,12 +264,12 @@ mod tests {
         Observed {
             five_hour: Some(ObservedWindow {
                 pct: 42.0,
-                resets_at: Some("2026-12-20T14:00:00.000Z".into()),
+                resets_at_ms: Some(1_797_775_200_000.0),
                 status: None,
             }),
             weekly: Some(ObservedWindow {
                 pct: 15.0,
-                resets_at: None,
+                resets_at_ms: None,
                 status: None,
             }),
             overage: false,

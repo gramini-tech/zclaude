@@ -40,17 +40,11 @@ pub struct Window {
 }
 
 impl Window {
-    /// A window as a reading carries it: `pct` is required, `resetsAt` is a number of
-    /// milliseconds or an ISO date (the cache holds both).
+    /// A window as a reading carries it: `pct` is required, `resetsAt` is epoch ms.
     fn parse(value: &Value) -> Option<Self> {
-        let resets_at = match value.get("resetsAt") {
-            Some(Value::Number(n)) => n.as_f64(),
-            Some(Value::String(iso)) => crate::model::usage::iso_ms(iso),
-            _ => None,
-        };
         Some(Self {
             pct: value.get("pct").and_then(Value::as_f64)?,
-            resets_at,
+            resets_at: value.get("resetsAt").and_then(Value::as_f64),
         })
     }
 }
@@ -580,14 +574,14 @@ mod tests {
         }
     }
 
-    /// A reading keeps its windows in the daemon's order, the two fixed ones first, and takes a
-    /// reset as milliseconds or as the ISO date the cache writes.
+    /// A reading keeps its windows in the daemon's order, the two fixed ones first, each
+    /// reset in epoch ms.
     #[test]
     fn a_reading_is_parsed_from_the_daemon_s_entry() {
         let reading = Reading::parse(&json!({
             "state": "stale",
             "fiveHour": {"pct": 42.4, "resetsAt": 5_400_000},
-            "weekly": {"pct": 7, "resetsAt": "1970-01-01T02:00:00.000Z"},
+            "weekly": {"pct": 7, "resetsAt": 7_200_000},
             "scoped": [{"name": "Opus", "pct": 3.5, "resetsAt": null}, {"name": "Fable", "pct": 9}]
         }))
         .unwrap();

@@ -398,3 +398,13 @@ fn the_daemon_s_own_poll_refreshes_a_reading_no_client_asked_for() {
 fn cache_text(home: &Home) -> String {
     std::fs::read_to_string(home.usage()).unwrap()
 }
+
+#[test]
+fn a_models_own_week_names_its_tier_and_one_the_table_does_not_know_names_none() {
+    let read = super::with_tiers(json!({
+        "max": { "state": "ok", "scoped": [{ "name": "Fable", "pct": 0 }, { "name": "Claude Design", "pct": 4 }] },
+        "ml": null,
+    }));
+    assert_eq!(read.pointer("/max/scoped/0/tier"), Some(&json!("T1")));
+    assert_eq!(read.pointer("/max/scoped/1/tier"), None);
+}

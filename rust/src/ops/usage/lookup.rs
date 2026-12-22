@@ -132,11 +132,7 @@ fn full_until(entry: &Value, now: f64) -> Option<f64> {
                 .and_then(Value::as_f64)
                 .is_some_and(|p| p >= 100.0)
         })
-        .filter_map(|w| match w.get("resetsAt") {
-            Some(Value::Number(n)) => n.as_f64(),
-            Some(Value::String(iso)) => crate::model::usage::iso_ms(iso),
-            _ => None,
-        })
+        .filter_map(|w| w.get("resetsAt").and_then(Value::as_f64))
         .filter(|&at| at > now)
         .reduce(f64::max)
 }

@@ -58,8 +58,8 @@ struct Pending {
 struct Reading {
     five: f64,
     weekly: f64,
-    five_resets: String,
-    weekly_resets: String,
+    five_resets: f64,
+    weekly_resets: f64,
 }
 
 #[derive(Debug, Default)]
@@ -105,7 +105,8 @@ impl Pace {
         let (Some(five), Some(weekly)) = (&observed.five_hour, &observed.weekly) else {
             return;
         };
-        let (Some(five_resets), Some(weekly_resets)) = (&five.resets_at, &weekly.resets_at) else {
+        let (Some(five_resets), Some(weekly_resets)) = (five.resets_at_ms, weekly.resets_at_ms)
+        else {
             return;
         };
         let worked = self
@@ -115,13 +116,16 @@ impl Pace {
         let now = Reading {
             five: five.pct,
             weekly: weekly.pct,
-            five_resets: five_resets.clone(),
-            weekly_resets: weekly_resets.clone(),
+            five_resets,
+            weekly_resets,
         };
         let Some(before) = self.last.insert(key.to_owned(), now.clone()) else {
             return;
         };
-        if before.five_resets != now.five_resets || before.weekly_resets != now.weekly_resets {
+        let moved = |before: f64, now: f64| before.total_cmp(&now).is_ne();
+        if moved(before.five_resets, now.five_resets)
+            || moved(before.weekly_resets, now.weekly_resets)
+        {
             return;
         }
         let (rise_five, rise_weekly) = (now.five - before.five, now.weekly - before.weekly);
@@ -283,16 +287,19 @@ mod tests {
     use super::*;
     use crate::model::usage::ObservedWindow;
 
-    fn reading(five: f64, weekly: f64, window: &str) -> Observed {
+    /// The weekly reset every reading here shares; `window` is the five-hour one.
+    const WEEK_RESET: f64 = 9.0;
+
+    fn reading(five: f64, weekly: f64, window: f64) -> Observed {
         Observed {
             five_hour: Some(ObservedWindow {
                 pct: five,
-                resets_at: Some(window.into()),
+                resets_at_ms: Some(window),
                 status: None,
             }),
             weekly: Some(ObservedWindow {
                 pct: weekly,
-                resets_at: Some("week".into()),
+                resets_at_ms: Some(WEEK_RESET),
                 status: None,
             }),
             overage: false,
@@ -305,7 +312,7 @@ mod tests {
         let mut pace = Pace::default();
         // A Pro-like plan: a full five-hour window is 12.5 weekly points (8 windows a week).
         for (five, weekly) in [(0.0, 10.0), (20.0, 12.5)] {
-            pace.learn("a", &reading(five, weekly, "w1"));
+            pace.learn("a", &reading(five, weekly, 1.0));
         }
         assert_eq!(
             pace.windows_per_week("a"),
@@ -314,7 +321,7 @@ mod tests {
         );
         // A new window, already at 40% when first seen: the rise across the reset is not counted.
         for (five, weekly) in [(40.0, 17.5), (80.0, 22.5)] {
-            pace.learn("a", &reading(five, weekly, "w2"));
+            pace.learn("a", &reading(five, weekly, 2.0));
         }
         assert_eq!(pace.windows_per_week("a"), Some(8.0));
         assert_eq!(pace.windows_per_week("b"), None);
@@ -328,14 +335,14 @@ mod tests {
         let mut five = 0.0;
         let mut weekly = 0.0;
         for _ in 0..30 {
-            pace.learn("a", &reading(five, weekly, "w"));
+            pace.learn("a", &reading(five, weekly, 1.0));
             five += 8.0;
             weekly += 1.0;
         }
         assert_eq!(pace.windows_per_week("a"), Some(8.0));
         // Now each window is a quarter of the week (4 windows): the old sums fade by halving.
         for _ in 0..200 {
-            pace.learn("a", &reading(five, weekly, "w"));
+            pace.learn("a", &reading(five, weekly, 1.0));
             five += 4.0;
             weekly += 1.0;
         }
@@ -354,7 +361,7 @@ mod tests {
     fn learns_the_burn_from_the_minutes_worked_between_readings() {
         let mut pace = Pace::default();
         let minute = 60_000;
-        pace.learn_worked("a", 0, &reading(0.0, 10.0, "w"));
+        pace.learn_worked("a", 0, &reading(0.0, 10.0, 1.0));
         let mut weekly = 10.0;
         for round in 1..=5u64 {
             for m in 0..10 {
@@ -363,7 +370,7 @@ mod tests {
                 pace.worked("a", (round * 100 + m) * minute + 30_000);
             }
             weekly += 2.0;
-            pace.learn("a", &reading(0.0, weekly, "w"));
+            pace.learn("a", &reading(0.0, weekly, 1.0));
             if round == 2 {
                 assert_eq!(pace.burn("a"), None, "20 minutes are not yet enough");
             }
@@ -396,11 +403,11 @@ mod tests {
         let saved = dir.path().join("router/pace.json");
         let minute = 60_000;
         let mut pace = Pace::default();
-        pace.learn_worked("a", 0, &reading(0.0, 0.0, "w"));
+        pace.learn_worked("a", 0, &reading(0.0, 0.0, 1.0));
         for m in 1..=40 {
             pace.worked("a", m * minute);
         }
-        pace.learn("a", &reading(40.0, 5.0, "w"));
+        pace.learn("a", &reading(40.0, 5.0, 1.0));
         pace.save(&saved);
         let again = Pace::load(&saved);
         assert_eq!(again.burn("a"), pace.burn("a"));

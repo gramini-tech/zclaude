@@ -979,7 +979,7 @@ fn observed_of(windows: &[Window], fetched_at_ms: f64) -> Option<Observed> {
             .find(|w| w.name == name)
             .map(|w| ObservedWindow {
                 pct: w.pct,
-                resets_at: w.resets_at_ms.map(crate::model::time::iso_js),
+                resets_at_ms: w.resets_at_ms,
                 status: w.status,
             })
     };

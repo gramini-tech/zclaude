@@ -5,7 +5,7 @@
       "state": "ok",
       "fiveHour": {
         "pct": 42,
-        "resetsAt": "2026-12-20T14:00:00.000Z"
+        "resetsAt": 1797775200000
       },
       "weekly": {
         "pct": 15,

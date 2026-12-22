@@ -475,7 +475,7 @@ mod tests {
         .unwrap();
         let window = |pct: f64, hours: u64| ObservedWindow {
             pct,
-            resets_at: Some(crate::model::time::iso_js(at + (hours * 3_600_000) as f64)),
+            resets_at_ms: Some(at + (hours * 3_600_000) as f64),
             status: None,
         };
         let _ = observe(

@@ -79,7 +79,28 @@ pub(crate) fn get(ctx: &Ctx<'_>, call: &Call) -> Value {
         endpoints: Endpoints::live(ctx.env),
         zai_key: &zai_key,
     };
-    readings(ctx.home, &records(ctx), &sources, force)
+    with_tiers(readings(ctx.home, &records(ctx), &sources, force))
+}
+
+/// Each model's own week names the tier its model is in, for a client to title it by.
+fn with_tiers(mut readings: Value) -> Value {
+    let tiers = crate::model::tiers::Tiers::built_in();
+    let scopes = readings
+        .as_object_mut()
+        .into_iter()
+        .flat_map(Map::values_mut)
+        .filter_map(|reading| reading.get_mut("scoped")?.as_array_mut())
+        .flatten();
+    for scope in scopes {
+        let tier = scope
+            .get("name")
+            .and_then(Value::as_str)
+            .and_then(|name| tiers.of(name));
+        if let (Some(tier), Some(fields)) = (tier, scope.as_object_mut()) {
+            fields.insert("tier".into(), tier.as_str().into());
+        }
+    }
+    readings
 }
 
 /// The daemon's own poll, every few minutes, so ranking never runs on stale numbers when no
