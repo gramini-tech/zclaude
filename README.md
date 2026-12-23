@@ -655,7 +655,7 @@ has answered, so there is no failover mid-stream. Every subscription response's
 `anthropic-ratelimit-unified-*` headers are filed under the account that answered, in the same cache
 the menu and `zclaude usage` read, so balancing decides on numbers seconds old.
 
-Every request is recorded in one file, `~/.zclaude/router/ledger.jsonl` (rotated at 2 MB): class,
+Every request is recorded in one file, `~/.zclaude/router/ledger.jsonl` (rotated at 2 MB, the last eight kept): class,
 target, the account or model that answered, model id, status, duration and token counts. No prompts
 and no responses, not behind a flag.
 
@@ -1187,14 +1187,14 @@ zclaude self info [--json]  # versions and paths; also the current run's log fil
 
 Levels are `error`, `warn`, `info`, `debug` (default) and `trace` (adds request headers and bodies).
 
-| Control                                           | Effect                                                                                  |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `--log-level <level>`, `ZCLAUDE_LOG_LEVEL`        | detail written to the file; `off` disables it                                           |
-| `ZCLAUDE_LOG_CATEGORIES`                          | `auth,http` keeps only those; `-console,-http` drops those; forms mix                   |
-| `--log-file <path>`, `ZCLAUDE_LOG=<path>`         | write this run's log to a specific file                                                 |
-| `--no-log`, `ZCLAUDE_NO_LOG=1`, `ZCLAUDE_LOG=off` | no run log at all                                                                       |
-| `ZCLAUDE_LOG_DIR`                                 | directory for run logs (default `~/.zclaude/logs`)                                      |
-| `ZCLAUDE_LOG_KEEP`                                | run logs kept beyond the last day (default 30; the last day's are all kept, up to 1000) |
+| Control                                           | Effect                                                                                            |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `--log-level <level>`, `ZCLAUDE_LOG_LEVEL`        | detail written to the file; `off` disables it                                                     |
+| `ZCLAUDE_LOG_CATEGORIES`                          | `auth,http` keeps only those; `-console,-http` drops those; forms mix                             |
+| `--log-file <path>`, `ZCLAUDE_LOG=<path>`         | write this run's log to a specific file                                                           |
+| `--no-log`, `ZCLAUDE_NO_LOG=1`, `ZCLAUDE_LOG=off` | no run log at all                                                                                 |
+| `ZCLAUDE_LOG_DIR`                                 | directory for run logs (default `~/.zclaude/logs`)                                                |
+| `ZCLAUDE_LOG_KEEP`                                | run logs kept beyond the last week (default 30; all written to in the last week stay, up to 1000) |
 
 When a run fails, the error line on the terminal is followed by the path of that run's log.
 
