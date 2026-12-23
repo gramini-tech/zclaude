@@ -5,16 +5,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Datelike as _, Local, TimeZone as _, Timelike as _};
+use chrono::{DateTime, Datelike as _, Local, Timelike as _};
 use serde_json::Value;
 
 use crate::model::env::Env;
 use crate::model::paths::zclaude_home;
 
-/// Run logs younger than this are kept whatever the count: an incident is
+/// Run logs written to within this are kept whatever the count: an incident is
 /// read from the hour it happened, and a burst of runs once pushed the minutes
 /// before an outage out of a count of thirty (19 Dec 2026).
-const RECENT_MS: i64 = 24 * 60 * 60 * 1000;
+const RECENT_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Bounds the directory when something runs zclaude in a loop.
 const MAX_RUN_LOGS: usize = 1000;
 /// How many run logs are kept when `ZCLAUDE_LOG_KEEP` does not say.
@@ -92,41 +92,31 @@ pub fn list_logs(env: &Env) -> Vec<PathBuf> {
     logs_dir(env).map_or_else(Vec::new, |dir| list_logs_in(&dir))
 }
 
-/// When a run log's name says it started (local time, milliseconds since the epoch), 0 if it does not parse.
-fn started_at(path: &Path) -> i64 {
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    let digits = |from: usize, to: usize| -> Option<u32> { name.get(from..to)?.parse().ok() };
-    let parsed = (|| {
-        let year = i32::try_from(digits(8, 12)?).ok()?;
-        Local
-            .with_ymd_and_hms(
-                year,
-                digits(12, 14)?,
-                digits(14, 16)?,
-                digits(17, 19)?,
-                digits(19, 21)?,
-                digits(21, 23)?,
-            )
-            .single()
-    })();
-    parsed.map_or(0, |t| t.timestamp_millis())
+/// When a run log was last written (milliseconds since the epoch), 0 when that cannot be read. Its
+/// name says when the run started, which is no measure of a daemon's: its log is days old by name
+/// and minutes old by content.
+fn written_at(path: &Path) -> i64 {
+    fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|since| i64::try_from(since.as_millis()).ok())
+        .unwrap_or(0)
 }
 
-/// Delete the run logs past the newest `keep` that are also a day old, and any past [`MAX_RUN_LOGS`].
+/// Delete the run logs past the `keep` last written that nothing has written to for
+/// [`RECENT_MS`], and any past [`MAX_RUN_LOGS`]. A running daemon writes all day, so its log is
+/// never one of them.
 pub fn prune(dir: &Path, keep: usize, now_ms: i64) {
-    let stale = list_logs_in(dir)
+    let mut logs: Vec<(i64, PathBuf)> = list_logs_in(dir)
         .into_iter()
-        .enumerate()
-        .filter(|(index, path)| {
-            *index >= keep.max(1)
-                && (*index >= MAX_RUN_LOGS || now_ms - started_at(path) >= RECENT_MS)
-        })
-        .map(|(_, path)| path);
-    for path in stale {
-        let _ = fs::remove_file(path);
+        .map(|path| (written_at(&path), path))
+        .collect();
+    logs.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    for (index, (at, path)) in logs.into_iter().enumerate() {
+        if index >= keep.max(1) && (index >= MAX_RUN_LOGS || now_ms - at >= RECENT_MS) {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -175,6 +165,7 @@ pub fn format_entry(entry: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone as _;
 
     fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> DateTime<Local> {
         Local.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap()
@@ -194,20 +185,27 @@ mod tests {
         assert!(!is_run_log_name("other.log"));
     }
 
+    /// A log last written at `when`.
+    fn write_log(path: &Path, when: DateTime<Local>) {
+        fs::write(path, "").unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(when.into()).unwrap();
+    }
+
     fn touch_logs(dir: &Path, count: usize, newest: DateTime<Local>, step_hours: i64) {
         for i in 0..count {
             let when = newest - chrono::Duration::hours(step_hours * i64::try_from(i).unwrap());
-            fs::write(dir.join(run_log_name(&when, 1)), "").unwrap();
+            write_log(&dir.join(run_log_name(&when, 1)), when);
         }
     }
 
     #[test]
-    fn keeps_the_newest_and_everything_from_the_last_day() {
+    fn keeps_the_newest_and_everything_from_the_last_week() {
         let dir = tempfile::tempdir().unwrap();
         let now = at(2026, 12, 20, 12, 0, 0);
-        // 10 logs an hour apart (all recent) and 5 two days old.
+        // 10 logs an hour apart (all recent) and 5 eight days old.
         touch_logs(dir.path(), 10, now, 1);
-        touch_logs(dir.path(), 5, now - chrono::Duration::hours(48), 1);
+        touch_logs(dir.path(), 5, now - chrono::Duration::days(8), 1);
         fs::write(dir.path().join("notes.txt"), "").unwrap();
         prune(dir.path(), 3, now.timestamp_millis());
         let kept = list_logs_in(dir.path());
@@ -216,20 +214,36 @@ mod tests {
         prune(
             dir.path(),
             3,
-            (now + chrono::Duration::hours(30)).timestamp_millis(),
+            (now + chrono::Duration::days(8)).timestamp_millis(),
         );
         assert_eq!(
             list_logs_in(dir.path()).len(),
             3,
-            "a day on, only the count stays"
+            "a week on, only the count stays"
         );
+    }
+
+    /// The daemon's log carries the name of the day it started and is written to for as long as it
+    /// runs: later runs never push it out (mbp, 23 Dec: hours from losing the log of a watched daemon).
+    #[test]
+    fn a_running_daemons_log_is_never_pruned_however_long_ago_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = at(2026, 12, 20, 12, 0, 0);
+        let daemon = dir
+            .path()
+            .join(run_log_name(&(now - chrono::Duration::days(20)), 7));
+        write_log(&daemon, now - chrono::Duration::minutes(1));
+        touch_logs(dir.path(), 40, now - chrono::Duration::days(8), 1);
+        prune(dir.path(), 3, now.timestamp_millis());
+        assert!(daemon.exists());
+        assert_eq!(list_logs_in(dir.path()).len(), 3);
     }
 
     #[test]
     fn a_keep_of_zero_still_keeps_this_runs_log() {
         let dir = tempfile::tempdir().unwrap();
         let now = at(2026, 12, 20, 12, 0, 0);
-        touch_logs(dir.path(), 4, now - chrono::Duration::hours(100), 1);
+        touch_logs(dir.path(), 4, now - chrono::Duration::days(30), 1);
         prune(dir.path(), 0, now.timestamp_millis());
         assert_eq!(list_logs_in(dir.path()).len(), 1);
     }

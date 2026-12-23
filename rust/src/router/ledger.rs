@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-/// Past this the file is renamed to `.1` (replacing the previous one) before the next append.
+/// Past this the file is renamed to `.1`, each older one moving up, before the next append.
 const ROTATE_BYTES: u64 = 2 * 1024 * 1024;
+/// Rotated files kept, `.1` the newest: a busy machine fills one in under a day, and an incident is
+/// looked into days later. The readers take the current file and `.1` only.
+const ROTATED_KEPT: usize = 8;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Usage {
@@ -135,6 +138,13 @@ pub fn ledger_path(home: &Path) -> PathBuf {
     home.join("router").join("ledger.jsonl")
 }
 
+/// The ledger's `at`th rotated file, `.1` the newest.
+fn rotated(path: &Path, at: usize) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{at}"));
+    PathBuf::from(name)
+}
+
 /// Node's `appendLedgerEntry`: rotate past 2 MiB, append one line. Never fails
 /// the request it describes: errors are logged and dropped.
 pub fn append(home: &Path, row: &Row) {
@@ -144,9 +154,10 @@ pub fn append(home: &Path, row: &Row) {
             make_private_dir(dir)?;
         }
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > ROTATE_BYTES) {
-            let mut rotated = path.clone().into_os_string();
-            rotated.push(".1");
-            let _ = std::fs::rename(&path, rotated);
+            for at in (1..ROTATED_KEPT).rev() {
+                let _ = std::fs::rename(rotated(&path, at), rotated(&path, at + 1));
+            }
+            let _ = std::fs::rename(&path, rotated(&path, 1));
         }
         let mut file = open_append(&path)?;
         // One write call per line, so concurrent routers interleave whole lines.
@@ -161,9 +172,7 @@ pub fn append(home: &Path, row: &Row) {
 #[must_use]
 pub fn read_recent(home: &Path, limit: usize) -> Vec<Value> {
     let path = ledger_path(home);
-    let mut rotated = path.clone().into_os_string();
-    rotated.push(".1");
-    let text: String = [PathBuf::from(rotated), path]
+    let text: String = [rotated(&path, 1), path]
         .iter()
         .map(|p| std::fs::read_to_string(p).unwrap_or_default())
         .collect();
@@ -214,6 +223,42 @@ fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A full ledger moves every older one up, the oldest going past the count, and the readers
+    /// still see the current file and the one before it.
+    #[test]
+    fn a_full_ledger_rotates_through_every_kept_file() {
+        let home = tempfile::tempdir().unwrap();
+        let path = ledger_path(home.path());
+        make_private_dir(path.parent().unwrap()).unwrap();
+        let full = usize::try_from(ROTATE_BYTES).unwrap() + 1;
+        let rounds = u64::try_from(ROTATED_KEPT).unwrap() + 2;
+        for at in 1..=rounds {
+            append(
+                home.path(),
+                &Row {
+                    at,
+                    ..Row::default()
+                },
+            );
+            // Filled with a line the readers skip, so the next append rotates it.
+            let mut file = open_append(&path).unwrap();
+            file.write_all(&vec![b' '; full]).unwrap();
+            file.write_all(b"\n").unwrap();
+        }
+        let held = |file: &Path| {
+            let text = std::fs::read_to_string(file).unwrap();
+            let row: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+            row["at"].as_u64().unwrap()
+        };
+        assert_eq!(held(&path), rounds);
+        for back in 1..=ROTATED_KEPT {
+            let at = rounds - u64::try_from(back).unwrap();
+            assert_eq!(held(&rotated(&path, back)), at, "file .{back}");
+        }
+        assert!(!rotated(&path, ROTATED_KEPT + 1).exists());
+        assert_eq!(read_recent(home.path(), 10).len(), 2);
+    }
 
     #[test]
     fn a_subagents_row_carries_its_type_and_role_and_a_main_row_stays_nodes() {
