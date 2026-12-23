@@ -546,7 +546,48 @@ pub fn alternates(registry: &Registry) -> Vec<Value> {
     out
 }
 
+/// How long a server's answer stands before it is asked again, and how long it may still be shown
+/// while it is.
+const PROBED_FOR: Duration = Duration::from_secs(30);
+const PROBE_SHOWN_FOR: Duration = Duration::from_secs(300);
+
+/// Whether the server at `url` answers. It is asked over the network, 2.5 s when it is away, and
+/// every open window wants to know on every change: an answer stands for [`PROBED_FOR`], and one a
+/// little older is given at once while the server is asked again behind it.
 fn probe_up(url: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex, PoisonError};
+    use std::time::Instant;
+    static KNOWN: LazyLock<Mutex<HashMap<String, (Instant, bool)>>> = LazyLock::new(Mutex::default);
+    let learn = |url: &str| {
+        let up = ask_up(url);
+        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        known.insert(url.to_owned(), (Instant::now(), up));
+        up
+    };
+    let known = {
+        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = known.get(url).copied();
+        if let Some((at, up)) = found
+            && (PROBED_FOR..PROBE_SHOWN_FOR).contains(&at.elapsed())
+        {
+            // Counted as asked now, so the windows that ask meanwhile start no more of these.
+            known.insert(url.to_owned(), (Instant::now(), up));
+        }
+        found
+    };
+    match known {
+        Some((at, up)) if at.elapsed() < PROBED_FOR => up,
+        Some((at, up)) if at.elapsed() < PROBE_SHOWN_FOR => {
+            let url = url.to_owned();
+            std::thread::spawn(move || learn(&url));
+            up
+        }
+        _ => learn(url),
+    }
+}
+
+fn ask_up(url: &str) -> bool {
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_millis(2500))
         .build()

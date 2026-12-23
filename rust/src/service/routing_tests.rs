@@ -221,3 +221,12 @@ fn health_is_read_from_a_daemon_that_says_ok_and_from_nothing_else() {
     drop(free);
     assert_eq!(health(port), None, "nobody there");
 }
+
+#[test]
+fn a_servers_answer_stands_for_a_while_and_is_asked_once() {
+    use crate::model::testkit::{Answer, http_server};
+    let (base, seen) = http_server(|_| Answer::status(200, "{}"));
+    let url = format!("{base}/v1/models");
+    assert!(probe_up(&url) && probe_up(&url) && probe_up(&url));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
