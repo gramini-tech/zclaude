@@ -883,6 +883,24 @@ impl Logins for Machine {
         Ok(token)
     }
 
+    /// By the token the last snapshot read: a profile it has none for, or a token newer than it,
+    /// is not vouched for, which costs one reading and never files one under the wrong account.
+    /// The default login has no entry there and is taken at its word.
+    fn holds(&self, profile: &str, headers: &http::HeaderMap) -> bool {
+        if profile == "claude" {
+            return true;
+        }
+        let sent = headers
+            .get(http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "));
+        self.tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(profile)
+            .is_some_and(|(token, _)| Some(token.as_str()) == sent)
+    }
+
     fn refuse(&self, token: &str) {
         self.refused
             .lock()
@@ -1104,6 +1122,37 @@ mod tests {
             signed_out(),
             "no login at all is signed out whatever the endpoint said"
         );
+    }
+
+    /// A session's name is only what it was started with: it is believed when it sends that
+    /// profile's token (mini, 22 Dec: a session on the default login said gramini).
+    #[test]
+    fn a_session_is_believed_only_when_it_sends_its_profiles_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let config = dir.path().join("profiles/work/home");
+        std::fs::create_dir_all(&config).unwrap();
+        let login =
+            serde_json::json!({ "claudeAiOauth": { "accessToken": "own", "refreshToken": "r" } });
+        std::fs::write(config.join(".credentials.json"), login.to_string()).unwrap();
+        let registry = serde_json::json!({ "version": 1, "profiles": {
+            "work": { "provider": "anthropic", "dir": config.to_str() } } });
+        std::fs::write(home.registry(), registry.to_string()).unwrap();
+        let env = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let machine = Machine::new(home, env, PathBuf::from("/"));
+        let sent = |token: &str| {
+            let mut headers = http::HeaderMap::new();
+            let value = format!("Bearer {token}").parse().unwrap();
+            headers.insert(http::header::AUTHORIZATION, value);
+            headers
+        };
+        assert!(!machine.holds("work", &sent("own")), "nothing read yet");
+        assert_eq!(machine.accounts().len(), 1);
+        assert!(machine.holds("work", &sent("own")));
+        assert!(!machine.holds("work", &sent("another accounts")));
+        assert!(!machine.holds("work", &http::HeaderMap::new()));
+        assert!(!machine.holds("gone", &sent("own")));
+        assert!(machine.holds("claude", &sent("any")), "taken at its word");
     }
 
     #[test]

@@ -23,11 +23,44 @@ use crate::accounts::fsx::{is_plain_object, serialise, write_atomic};
 
 const SETTINGS_FILE: &str = "settings.json";
 const BASE_FILE: &str = "settings.base.json";
-const INJECT_PREFIX: &str = "session-settings-";
+pub(crate) const INJECT_PREFIX: &str = "session-settings-";
 /// The stat stamp of the two settings files as the last sync left them; the fast check reads it.
 const STAMP_FILE: &str = "settings.base.stamp";
 /// How often a plan is remade when another session changed the files under it.
 const MAX_ATTEMPTS: usize = 3;
+
+/// The arguments of a launch without the settings file zclaude wrote for an earlier session. Such a
+/// file names that session's profile to the router, and Claude Code repeats it in the command it
+/// suggests for resuming: pasted under another account, every request carried the wrong name (mini,
+/// 22 Dec 2026: a session on the default login filed its usage under gramini). The launch adds its own.
+#[must_use]
+pub fn without_injected_settings(args: &[String]) -> Vec<String> {
+    let injected = |path: &str| {
+        Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(INJECT_PREFIX))
+    };
+    let mut out = Vec::with_capacity(args.len());
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--" {
+            out.push(arg.clone());
+            out.extend(rest.cloned());
+            break;
+        }
+        if arg == "--settings" {
+            match rest.next() {
+                Some(path) if injected(path) => {}
+                Some(path) => out.extend([arg.clone(), path.clone()]),
+                None => out.push(arg.clone()),
+            }
+        } else if !arg.strip_prefix("--settings=").is_some_and(injected) {
+            out.push(arg.clone());
+        }
+    }
+    out
+}
 
 /// Keys that would hand a profile someone else's credentials or endpoint.
 const AUTH_ENV_KEYS: [&str; 6] = [

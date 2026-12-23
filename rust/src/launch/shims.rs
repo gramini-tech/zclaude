@@ -31,6 +31,8 @@ use std::path::{Path, PathBuf};
 #[cfg(any(windows, test))]
 use std::process::Command;
 
+#[cfg(unix)]
+use crate::accounts::settings_sync::INJECT_PREFIX;
 use crate::model::paths::Home;
 
 use crate::launch::claude_bin::shim_dir;
@@ -119,6 +121,8 @@ pub fn terminal_script(spec: &ShimSpec<'_>) -> String {
         "  IFS=$zc_ifs; set +f; slow \"$@\"".to_owned(),
         "fi".to_owned(),
         "if [ -n \"$ZCLAUDE_EXEC_DEPTH\" ] || [ -n \"$ANTHROPIC_CUSTOM_HEADERS\" ] || [ ! -r \"$table\" ] || [ -e .zclaude/env ]; then slow \"$@\"; fi".to_owned(),
+        // A settings file zclaude wrote for another session: `exec` takes it off.
+        format!("case \"$*\" in *{INJECT_PREFIX}*) slow \"$@\" ;; esac"),
         ". \"$table\"".to_owned(),
         format!("[ \"$ZC_V\" = {version} ] || slow \"$@\""),
         "if [ -n \"$CLAUDE_CONFIG_DIR\" ]; then exec \"$ZC_CLAUDE\" \"$@\"; fi".to_owned(),
@@ -564,12 +568,18 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_terminal_shim_is_nodes_byte_for_byte_minus_the_node_lines() {
+    fn the_terminal_shim_is_nodes_byte_for_byte_but_for_the_node_lines_and_the_settings_guard() {
         let script = terminal_script(&spec(
             Path::new("/h/.zclaude/launch.env"),
             Path::new("/h/.zclaude/off"),
         ));
-        assert_eq!(script, without_node(NODE_TERMINAL));
+        // One line Node's never had: another session's settings file goes to `exec`, which drops it.
+        let node = without_node(NODE_TERMINAL).replacen(
+            ". \"$table\"\n",
+            "case \"$*\" in *session-settings-*) slow \"$@\" ;; esac\n. \"$table\"\n",
+            1,
+        );
+        assert_eq!(script, node);
     }
 
     #[cfg(unix)]

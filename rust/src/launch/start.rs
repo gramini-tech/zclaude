@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::accounts::settings_sync::without_injected_settings;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -107,6 +108,7 @@ pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
         Some(_) => (None, parsed.passthrough.clone()),
         None => take_profile_argument(&parsed.passthrough, &choices),
     };
+    let claude_input = without_injected_settings(&claude_input);
     let ctx = Ctx {
         home: &home,
         vars: &vars,

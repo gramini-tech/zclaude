@@ -72,6 +72,12 @@ pub trait Logins: Send + Sync {
     /// File the quota a reply reported under the account that answered (a
     /// profile, or `None` for the default login). Never blocks the request.
     fn observe(&self, _owner: Option<&str>, _provider: ProviderId, _headers: &HeaderMap) {}
+
+    /// Whether a session that says it runs on `profile` sends that profile's login. Its name is
+    /// only what it was started with; the login is what answered.
+    fn holds(&self, _profile: &str, _headers: &HeaderMap) -> bool {
+        true
+    }
 }
 
 /// How long a renewal under way is waited for: its request's own timeout, and the store's write.
@@ -413,7 +419,11 @@ impl Attempts<'_> {
             Resolved::Account { profile, .. } => profile.as_deref(),
             Resolved::Harness { .. } => None,
         };
-        self.logins.observe(owner, provider, upstream.headers());
+        let misnamed = matches!(target, Resolved::Session { .. })
+            && owner.is_some_and(|profile| !self.logins.holds(profile, self.incoming));
+        if !misnamed {
+            self.logins.observe(owner, provider, upstream.headers());
+        }
         let status = upstream.status();
         let upstream = if translated {
             read_translated(upstream).await

@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
+use crate::accounts::settings_sync::without_injected_settings;
 use crate::model::active::{Accounts, DEFAULT_ACCOUNT};
 use crate::model::cli::{self, CliError, Outcome, Parsed};
 use crate::model::env::Env;
@@ -103,6 +104,7 @@ pub fn cmd_exec(parsed: &Parsed, env: &Env) -> Outcome {
         }
         None => require_claude(&crate::launch::envs::env_of(&vars), &home)?,
     };
+    let args = without_injected_settings(&args);
     let depth = vars
         .get("ZCLAUDE_EXEC_DEPTH")
         .and_then(|d| d.parse::<u32>().ok())

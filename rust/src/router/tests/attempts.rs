@@ -378,3 +378,56 @@ async fn a_request_nothing_can_take_in_time_fails_at_once() {
     );
     assert!(seen.lock().unwrap().is_empty());
 }
+
+/// Records which account each reply's quota was filed under, and says whose login it is.
+struct Filing {
+    own: bool,
+    filed: Mutex<Vec<Option<String>>>,
+}
+
+impl Logins for Filing {
+    fn token(&self, profile: &str) -> Result<String, String> {
+        Ok(format!("oat-{profile}"))
+    }
+    fn refuse(&self, _: &str) {}
+    fn renewing(&self) -> bool {
+        false
+    }
+    fn observe(
+        &self,
+        owner: Option<&str>,
+        _: crate::providers::ProviderId,
+        _: &reqwest::header::HeaderMap,
+    ) {
+        self.filed.lock().unwrap().push(owner.map(str::to_owned));
+    }
+    fn holds(&self, _: &str, _: &reqwest::header::HeaderMap) -> bool {
+        self.own
+    }
+}
+
+/// A session that names a profile whose login it does not send is answered as ever, and its quota
+/// is filed nowhere: filed under the name, a full account read as nearly empty and was ranked first.
+#[tokio::test]
+async fn a_session_under_another_profiles_name_files_no_quota() {
+    for own in [true, false] {
+        let (base, _seen) = fake(|_, _| (200, vec![], "{}")).await;
+        let logins = Arc::new(Filing {
+            own,
+            filed: Mutex::new(Vec::new()),
+        });
+        let mut router = Router::new("zcr_test-token-0123456789abcdef".into(), &base);
+        router.logins = Arc::clone(&logins) as Arc<dyn Logins>;
+        let listener = server::bind(0, server::Listen::Local).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(server::serve(listener, Arc::new(router)));
+        assert_eq!(send(&url).await.status(), 200);
+        let filed = logins.filed.lock().unwrap().clone();
+        let expected = if own {
+            vec![Some("gramini".to_owned())]
+        } else {
+            vec![]
+        };
+        assert_eq!(filed, expected, "own login: {own}");
+    }
+}

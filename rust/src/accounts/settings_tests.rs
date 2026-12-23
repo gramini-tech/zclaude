@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::accounts::settings_sync::{
     Applied, Paths, apply_settings, plan_settings, settings_current, sync_settings,
+    without_injected_settings,
 };
 use crate::accounts::test_support::{Scratch, put};
 
@@ -157,4 +158,31 @@ fn an_unparseable_main_settings_file_leaves_the_copy_alone_and_says_so() {
     );
     assert_eq!(std::fs::read_to_string(&paths.home).unwrap(), before);
     assert!(!settings_current(&paths), "so the next launch looks again");
+}
+
+/// Another session's settings file is taken off however it was given; the person's own file, and
+/// anything after `--`, stay.
+#[test]
+fn a_launch_drops_the_settings_file_of_an_earlier_session() {
+    let args = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    let old = "/h/.zclaude/profiles/gramini/session-settings-6667f17292bb.json";
+    for (given, left) in [
+        (format!("--settings {old} --resume 4e84"), "--resume 4e84"),
+        (format!("--resume 4e84 --settings={old}"), "--resume 4e84"),
+        (
+            "--settings mine.json -c".to_owned(),
+            "--settings mine.json -c",
+        ),
+        ("--settings".to_owned(), "--settings"),
+        (
+            format!("-p -- --settings {old}"),
+            &format!("-p -- --settings {old}"),
+        ),
+    ] {
+        assert_eq!(
+            without_injected_settings(&args(&given)),
+            args(left),
+            "{given}"
+        );
+    }
 }
