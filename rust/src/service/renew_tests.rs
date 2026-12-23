@@ -240,36 +240,26 @@ fn a_dead_lineage_is_quarantined_once_and_not_retried_until_a_new_sign_in() {
     ]);
     let first = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(
-        first.entries.len(),
-        1,
-        "the first dead lineage ends the run"
-    );
-    assert_eq!(
         first.entries[0].step,
         Step::Dead(Some("invalid_grant".into()))
     );
     assert!(
-        first
-            .stopped
-            .as_deref()
-            .unwrap()
-            .contains("\"work\" needs signing in again")
+        matches!(first.entries[1].step, Step::Renewed { .. }),
+        "a dead login does not keep a live one waiting"
     );
+    assert_eq!(first.stopped, None);
     let quarantined = setup.state().quarantined["work"].clone();
     assert_eq!(
         quarantined["fingerprint"],
         crate::model::renew_state::fingerprint("dead-refresh").unwrap()
     );
     assert_eq!(quarantined["detail"], "invalid_grant");
-    assert_eq!(fake.calls(), 1);
+    assert_eq!(fake.calls(), 2);
     let again = setup.run(&fake.url, false, Some("")).unwrap();
     assert_eq!(again.entries[0].step.state(), "quarantined");
-    assert_eq!(
-        again.entries[1].step.state(),
-        "renewed",
-        "the run goes on to the next profile"
-    );
-    assert_eq!(fake.calls(), 2, "the dead one was not asked again");
+    // The third call is the live one's: the fake server's tokens are always near their end.
+    assert_eq!(again.entries[1].step.state(), "renewed");
+    assert_eq!(fake.calls(), 3, "the dead one was not asked again");
     // Signing in again changes the token, which clears the quarantine by itself.
     setup.store("work", &login("a2", "fresh-signin", expiring()));
     let third = setup.run(&fake.url, false, Some("")).unwrap();
@@ -434,7 +424,7 @@ fn the_report_says_what_json_callers_read() {
     assert_eq!(value["stopped"], "x");
     assert_eq!(
         report.entries[1].step.describe(),
-        "the refresh token was rejected (invalid_grant)"
+        "needs signing in again: the refresh token was rejected (invalid_grant)"
     );
 }
 

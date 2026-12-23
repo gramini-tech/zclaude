@@ -7,8 +7,9 @@
 //!
 //! - it refreshes only what is about to expire; a profile in use is refreshed
 //!   by Claude Code itself;
-//! - it works one profile at a time, under the machine-wide credentials lock,
-//!   and the first dead lineage ends the run;
+//! - it works one profile at a time, under the machine-wide credentials lock;
+//! - a dead lineage is set aside until a new sign-in, and the run goes on: it says
+//!   nothing about the others, which would lapse waiting for the next run;
 //! - it never mints a token for a login something else holds (lineage.rs);
 //! - a Keychain that will not answer stops the run, not a retry loop.
 
@@ -83,7 +84,7 @@ impl Step {
             Self::Shared => "already renewed, with another profile on the same account".into(),
             Self::Quarantined => "needs signing in again; not retried".into(),
             Self::Dead(detail) => format!(
-                "the refresh token was rejected ({})",
+                "needs signing in again: the refresh token was rejected ({})",
                 detail.as_deref().unwrap_or("invalid_grant")
             ),
             Self::Unreachable(detail) => format!(
@@ -221,8 +222,7 @@ fn finish(
                 json!({ "fingerprint": print, "at": crate::model::time::iso_js(options.now_ms), "detail": detail }),
             );
             tracing::warn!(profile = name, %detail, "refresh lineage is dead");
-            let reason = format!("\"{name}\" needs signing in again ({detail})");
-            (Step::Dead(Some(detail)), Some(next), Some(reason))
+            (Step::Dead(Some(detail)), Some(next), None)
         }
         Refreshed::Transient(detail) => (Step::Unreachable(Some(detail)), None, None),
         Refreshed::Ok { failed, .. } if !failed.is_empty() => {
