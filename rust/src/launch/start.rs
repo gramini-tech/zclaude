@@ -373,8 +373,9 @@ struct Plan {
 /// Tell the user what a launch had to work around.
 /// Make sure a profile runs as the account it is for (the accounts area's
 /// `report_account`, as Node's launcher does): an unbound profile is bound to the
-/// login it holds, a drifted one gets its own login back from its shadow or the
-/// launch is refused, a matching one has its shadow refreshed.
+/// login it holds, a drifted one gets its own login back from its shadow while that
+/// works (else it runs on the login it has, and says so), a matching one has its shadow
+/// refreshed.
 fn settle_account(home: &Home, vars: &Vars, name: &str) -> Result<(), CliError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| Path::new("/").to_owned());
     let (mut registry, _) = crate::model::registry::Registry::read(&home.registry(), &cwd);
@@ -399,10 +400,7 @@ fn settle_account(home: &Home, vars: &Vars, name: &str) -> Result<(), CliError> 
             cli::info(text);
         }
     }
-    match report.refused {
-        Some((message, hint)) => Err(CliError::usage(message).with_hint(hint)),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 fn report_preparation(prepared: &Prepared, name: &str) {

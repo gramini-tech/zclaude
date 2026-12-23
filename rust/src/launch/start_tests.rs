@@ -182,8 +182,10 @@ fn a_zai_profile_without_a_key_is_the_auth_error_with_the_way_to_fix_it() {
     assert!(!w.out.exists(), "claude never started");
 }
 
+/// It was refused until 23 Dec 2026, which left a person who had just signed in there with no way to
+/// start; its usage is filed under the account it is.
 #[test]
-fn a_profile_whose_login_became_another_account_is_refused_before_claude_starts() {
+fn a_profile_whose_login_became_another_account_starts_on_the_login_it_has() {
     let w = world();
     let dir = w.home.root().join("profiles/work/home");
     std::fs::create_dir_all(&dir).unwrap();
@@ -193,13 +195,10 @@ fn a_profile_whose_login_became_another_account_is_refused_before_claude_starts(
         dir.display()
     );
     registry(&w, &[entry]);
-    let error = launch(&w, "work", &[], RoutingPlan::Given(None), false).unwrap_err();
-    assert!(
-        error.message.contains("\"work\" is for me@x"),
-        "{}",
-        error.message
-    );
-    assert!(!w.out.exists());
+    launch(&w, "work", &[], RoutingPlan::Given(None), false).unwrap();
+    assert!(w.out.exists(), "claude started");
+    let kept = std::fs::read_to_string(dir.join(".claude.json")).unwrap();
+    assert!(kept.contains("other@x"), "on the login that was there");
 }
 
 #[test]

@@ -187,7 +187,11 @@ pub fn restore_login(
         }
     }
     let file = match &snapshot.file_text {
-        None => std::fs::remove_file(&snapshot.file),
+        None => match std::fs::remove_file(&snapshot.file) {
+            // There was none and there is none: as it was.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            done => done,
+        },
         Some(text) => crate::model::store::write_text_atomic(&snapshot.file, text, 0o600),
     };
     if let Err(error) = file {

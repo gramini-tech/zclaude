@@ -437,3 +437,52 @@ fn the_report_says_what_json_callers_read() {
         "the refresh token was rejected (invalid_grant)"
     );
 }
+
+/// A grant that reached the endpoint and got no answer may or may not be spent: it is asked once
+/// more at once, not an hour later when the access token has run out.
+#[test]
+fn a_grant_with_no_answer_is_asked_once_more() {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        // The first connection is read and dropped.
+        let (mut lost, _) = listener.accept().unwrap();
+        let _ = lost.read(&mut [0; 4096]).unwrap();
+        drop(lost);
+        // Waited for a while only: with no second call the test fails and does not hang.
+        listener.set_nonblocking(true).unwrap();
+        let heard = (0..200).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            listener.accept().ok()
+        });
+        let Some((mut heard, _)) = heard else { return };
+        heard.set_nonblocking(false).unwrap();
+        let mut asked = String::new();
+        while !asked.contains("old-refresh") {
+            let mut part = [0; 4096];
+            let n = heard.read(&mut part).unwrap();
+            asked.push_str(&String::from_utf8_lossy(&part[..n]));
+        }
+        let body = rotated().to_string();
+        write!(
+            heard,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let setup = Setup::new(&["work"]);
+    setup.store("work", &login("old-access", "old-refresh", expiring()));
+    let report = setup.run(&url, false, Some("")).unwrap();
+    server.join().unwrap();
+    assert!(
+        matches!(report.entries[0].step, Step::Renewed { rotated: true, .. }),
+        "{:?}",
+        report.entries[0].step
+    );
+    assert_eq!(
+        setup.held("work")["claudeAiOauth"]["refreshToken"],
+        "new-refresh"
+    );
+}

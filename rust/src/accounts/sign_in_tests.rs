@@ -230,3 +230,103 @@ fn a_login_that_never_finished_leaves_the_profile_as_it_was() {
         before
     );
 }
+
+/// A profile bound to `a/o` that has been started on its own login (`own`, good until
+/// `expires_at`), and then been signed in as another account from inside a session, as `/login`
+/// in the editor does.
+struct Drifted {
+    scratch: Scratch,
+    dir: std::path::PathBuf,
+}
+
+impl Drifted {
+    fn new(expires_at: u64) -> Self {
+        let scratch = Scratch::new();
+        let record = add(&scratch, "work", "anthropic", &json!({}));
+        let dir = record["login"]["dir"].as_str().unwrap().to_owned();
+        let it = Self {
+            scratch,
+            dir: dir.into(),
+        };
+        it.sign_in("own", expires_at, "o");
+        // The first start binds the profile to the account, the next keeps the copy.
+        it.start();
+        it.start();
+        it.sign_in("mine", u64::MAX / 4096, "o2");
+        it
+    }
+
+    fn sign_in(&self, token: &str, expires_at: u64, org: &str) {
+        let dir = self.dir.to_str().unwrap();
+        crate::accounts::identity::write_identity_block(dir, Some(&identity("a", org))).unwrap();
+        let login = json!({ "claudeAiOauth": {
+            "accessToken": token, "refreshToken": format!("{token}-refresh"), "expiresAt": expires_at } });
+        put(&self.dir.join(".credentials.json"), &login.to_string());
+    }
+
+    /// What a launch does first; its lines as one text.
+    fn start(&self) -> String {
+        let (reply, _) = call(&self.scratch, "POST", "profiles/work/settle", json!({}));
+        reply.unwrap()["lines"].to_string()
+    }
+
+    fn holds(&self, token: &str) -> bool {
+        let text = std::fs::read_to_string(self.dir.join(".credentials.json")).unwrap();
+        let config = std::fs::read_to_string(self.dir.join(".claude.json")).unwrap();
+        let org = if token == "own" { "\"o\"" } else { "\"o2\"" };
+        text.contains(&format!("\"{token}\"")) && config.contains(org)
+    }
+}
+
+const FAR: u64 = u64::MAX / 4096;
+
+#[test]
+fn a_login_made_inside_a_session_gives_way_at_the_next_start_to_a_copy_that_works() {
+    let profile = Drifted::new(FAR);
+    let said = profile.start();
+    assert!(said.contains("Put back its own login"), "{said}");
+    assert!(profile.holds("own"));
+}
+
+/// 23 Dec 2026: gramini-max's own login was dead, the owner signed in with another in the editor,
+/// and each start put the dead one back.
+#[test]
+fn a_dead_copy_is_never_put_back_over_a_login_that_was_just_made() {
+    let run_out = Drifted::new(1_000);
+    let quarantined = Drifted::new(FAR);
+    let print = crate::model::renew_state::fingerprint("own-refresh").unwrap();
+    let mut state = crate::model::renew_state::RenewState::read(&quarantined.scratch.home);
+    state
+        .quarantined
+        .insert("work".into(), json!({ "fingerprint": print, "at": "t" }));
+    state.write(&quarantined.scratch.home).unwrap();
+    for profile in [run_out, quarantined] {
+        for _ in 0..3 {
+            let said = profile.start();
+            assert!(said.contains("no longer works"), "{said}");
+            assert!(profile.holds("mine"), "the login the person made stays");
+        }
+    }
+}
+
+#[test]
+fn nothing_is_put_back_under_a_running_session() {
+    let profile = Drifted::new(FAR);
+    let session = crate::model::sessions::SessionRecord {
+        id: "s".into(),
+        host: "h".into(),
+        started_at_ms: 1,
+        profile: "work".into(),
+        account: None,
+        account_key: None,
+        config_dir: profile.dir.to_str().unwrap().into(),
+        cwd: "/".into(),
+        routed: true,
+        pid: std::process::id(),
+        start_token: None,
+    };
+    session.write(&profile.scratch.home).unwrap();
+    let said = profile.start();
+    assert!(said.contains("a session is using this one"), "{said}");
+    assert!(profile.holds("mine"));
+}

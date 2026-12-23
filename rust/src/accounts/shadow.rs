@@ -148,21 +148,56 @@ pub fn keep(
     Ok("saved")
 }
 
-/// Put the shadow back over a login that is not the profile's account. Only a
-/// shadow of the profile's own account is ever written back. Answers why it did not.
+/// Whether a kept login still works, as far as can be told without spending it: its access token
+/// has time left, and the renewal has not found its refresh token dead. A refresh token works once,
+/// so a copy is only as good as the moment it was made.
+fn works(home: &Home, profile: &Profile, kept: &Value, now_ms: f64) -> bool {
+    let text = |field: &str| kept.get(field).and_then(Value::as_str);
+    let Some(login) = text("credential")
+        .or_else(|| text("fileText"))
+        .and_then(crate::model::credentials::parse_login)
+    else {
+        return false;
+    };
+    !login.access_token.is_empty()
+        && !login.needs_refresh(now_ms)
+        && !crate::model::renew_state::RenewState::read(home)
+            .is_quarantined(&profile.name, login.lineage().as_deref())
+}
+
+/// Whether a session zclaude started is running on the profile.
+fn in_use(home: &Home, profile: &Profile) -> bool {
+    let records: Vec<_> = crate::model::sessions::read_sessions(home)
+        .into_iter()
+        .filter(|record| record.profile == profile.name)
+        .collect();
+    crate::model::sessions::running(&records).contains(&true)
+}
+
+/// Put the shadow back over a login that is not the profile's account. Only a shadow of the
+/// profile's own account that still works is written back, and never under a running session: a
+/// person who signs in there has just said which login they want, and on 23 Dec 2026 a dead copy put
+/// back at every start signed them out again and again. Answers why it did not.
 pub fn restore(
     home: &Home,
     profile: &Profile,
     env: &Env,
     security: &impl Security,
     kc: &impl Keychain,
+    now_ms: f64,
 ) -> Result<(), &'static str> {
     let dir = profile.dir().ok_or("no copy of its own login was kept")?;
+    if in_use(home, profile) {
+        return Err("a session is using this one");
+    }
     let Some(kept) = read_shadow(home, dir, env, kc) else {
         return Err("no copy of its own login was kept");
     };
     if !is_own(profile, kept.get("identity")) {
         return Err("the copy kept is not its account's");
+    }
+    if !works(home, profile, &kept, now_ms) {
+        return Err("the copy kept of its own login no longer works");
     }
     let mut current = crate::accounts::binding::snapshot_login(dir, env, security)
         .map_err(|_| "the copy could not be written back")?;

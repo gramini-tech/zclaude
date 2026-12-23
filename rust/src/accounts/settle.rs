@@ -4,8 +4,9 @@
 //! running as another account makes its usage row, plan size and every rotation
 //! decision describe someone else (owner, 20 Dec 2026: wrong accounts are never
 //! linked to profiles; an account that changed gets a new profile). So the
-//! shadow of its own login is put back, and kept current while it matches; with
-//! no shadow to put back, the launch is refused.
+//! shadow of its own login is put back while that shadow works, and kept current
+//! while the login matches. Otherwise the launch runs on the login that is there
+//! and says so: its usage is filed under the account it is, whatever the profile.
 //!
 //! A profile with no binding (signed in outside zclaude) acquires one here: the
 //! first launch is when the profile is being used as that account.
@@ -26,8 +27,6 @@ use crate::model::keychain::Keychain;
 pub struct Report {
     /// `(level, text)`: `warn` or `info`, printed in order.
     pub lines: Vec<(&'static str, String)>,
-    /// The launch is refused: the message and the hint.
-    pub refused: Option<(String, String)>,
     /// The profile was bound to the account it holds, and now has one.
     pub bound: bool,
 }
@@ -79,37 +78,31 @@ pub fn report_account(
         }
         AccountState::Drifted => {
             // A /login inside a session lasts only in that session: the profile's own login comes back here.
-            let back = shadow::restore(home, profile, env, security, kc);
-            if back.is_ok() {
-                let was = describe_binding(found.as_ref());
-                let own = describe_binding(bound);
-                report.lines.push((
-                    "warn",
-                    format!(
-                        "\"{}\" was holding {was} (a /login inside a session, most likely).",
-                        profile.name
-                    ),
-                ));
-                report.lines.push((
-                    "info",
-                    format!("  Put back its own login, {own}. Another account gets a profile of its own."),
-                ));
-                return Ok(report);
-            }
-            // Never run as the wrong account: its usage, plan and rotation would all describe someone else.
-            let why = back.err().unwrap_or_default();
             let own = describe_binding(bound);
             let was = describe_binding(found.as_ref());
-            report.refused = Some((
-                format!(
-                    "\"{}\" is for {own}, but its login is now {was}, and {why}.",
-                    profile.name
-                ),
-                format!(
-                    "`zclaude account login {}` signs it back in as the right one; for {was}, add a profile of its own: `zclaude account add <name>`.",
-                    profile.name
-                ),
-            ));
+            let name = &profile.name;
+            #[allow(clippy::cast_precision_loss)] // milliseconds since 1970 fit a double
+            let back = shadow::restore(home, profile, env, security, kc, now.ms as f64);
+            let lines = match back {
+                Ok(()) => [
+                    format!(
+                        "\"{name}\" was holding {was} (a /login inside a session, most likely)."
+                    ),
+                    format!(
+                        "  Put back its own login, {own}. Another account gets a profile of its own."
+                    ),
+                ],
+                Err(why) => [
+                    format!(
+                        "\"{name}\" is for {own}, but it is signed in as {was}, and that is what this session uses ({why})."
+                    ),
+                    format!(
+                        "  `zclaude account login {name}` signs it back in as {own}; for {was}, add a profile of its own: `zclaude account add <name>`."
+                    ),
+                ],
+            };
+            let [said, hint] = lines;
+            report.lines.extend([("warn", said), ("info", hint)]);
             return Ok(report);
         }
         AccountState::Unbound => {
@@ -175,12 +168,6 @@ pub fn to_value(report: &Report) -> Value {
                     .collect(),
             ),
         );
-        if let Some((message, hint)) = &report.refused {
-            out.insert(
-                "refused".into(),
-                serde_json::json!({ "message": message, "hint": hint }),
-            );
-        }
     }
     out
 }

@@ -39,7 +39,12 @@ use crate::service::keychain::Keychain;
 pub const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 /// Claude Code's public OAuth client. A refresh grant is bound to the client it was issued for.
 pub const OAUTH_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-const REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the token endpoint is given to be reached, and to answer. The grant is spent when it
+/// arrives there and its answer is the only copy of the new token, so giving up early can lose the
+/// login (gramini-max, 23 Dec 2026: 10 s, no answer, `invalid_grant` an hour later). Both tries fit
+/// inside the credentials lock's 60 s.
+const REFRESH_CONNECT: Duration = Duration::from_secs(8);
+const REFRESH_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreKind {
@@ -249,6 +254,7 @@ pub fn refresh_credential(blob: &Value, token_url: &str, now_ms: f64) -> Grant {
         return Grant::Dead("no refresh token stored".into());
     };
     let client = match reqwest::blocking::Client::builder()
+        .connect_timeout(REFRESH_CONNECT)
         .timeout(REFRESH_TIMEOUT)
         .build()
     {
@@ -256,7 +262,16 @@ pub fn refresh_credential(blob: &Value, token_url: &str, now_ms: f64) -> Grant {
         Err(error) => return Grant::Transient(error.to_string()),
     };
     let body = json!({ "grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": OAUTH_CLIENT_ID });
-    let response = match client.post(token_url).json(&body).send() {
+    let ask = || client.post(token_url).json(&body).send();
+    let response = match ask().or_else(|error| {
+        if error.is_connect() {
+            return Err(error);
+        }
+        // Sent, and no answer: the endpoint may never have had it, and then asking again saves the
+        // login; if it was spent, asking again says so now and not when the token has run out.
+        tracing::warn!(%error, "token refresh unanswered; asking once more");
+        ask()
+    }) {
         Ok(response) => response,
         Err(error) => {
             tracing::warn!(%error, "token refresh failed");
