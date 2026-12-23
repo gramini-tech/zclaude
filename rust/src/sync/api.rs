@@ -27,7 +27,7 @@ impl From<SyncError> for ApiError {
             SyncError::Off => Self::invalid(message).with_hint("`zclaude sync on` turns it on."),
             SyncError::SignedOut(_) => Self::invalid(message),
             SyncError::Busy => Self::conflict(message),
-            SyncError::Drive(_) | SyncError::WrongVaultKey => {
+            SyncError::Unreachable(_) | SyncError::Drive(_) | SyncError::WrongVaultKey => {
                 Self::new(ErrorKind::Upstream, message)
             }
             SyncError::Api(inner) => inner,

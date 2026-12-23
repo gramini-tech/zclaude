@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
 
@@ -10,7 +11,7 @@ use crate::sync::drive::{Changes, DriveFile};
 use crate::sync::testkit::{Machine, machine};
 
 /// A vault folder shared by the watch's connection and the test.
-struct Folder(Arc<MemoryDrive>);
+struct Folder(Arc<MemoryDrive>, Arc<AtomicBool>);
 
 impl Drive for Folder {
     fn list(&self) -> Result<Vec<DriveFile>> {
@@ -32,12 +33,19 @@ impl Drive for Folder {
         self.0.start_page_token()
     }
     fn changes(&self, token: &str) -> Result<Changes> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err(OFFLINE);
+        }
         self.0.changes(token)
     }
 }
 
+const OFFLINE: SyncError = SyncError::Unreachable("Google Drive");
+
 #[derive(Default)]
 struct Scene {
+    /// Drive does not answer: neither a look nor a new connection.
+    offline: Arc<AtomicBool>,
     now: Cell<i64>,
     rounds: Cell<u32>,
     script: RefCell<Vec<Result<Outcome>>>,
@@ -80,10 +88,12 @@ impl Bench {
             m,
             drive,
             connect: Box::new(move || {
-                Ok(s1
-                    .signed_in
-                    .get()
-                    .then(|| Box::new(Folder(Arc::clone(&d1))) as Box<dyn Drive>))
+                if s1.offline.load(Ordering::SeqCst) {
+                    return Err(OFFLINE);
+                }
+                Ok(s1.signed_in.get().then(|| {
+                    Box::new(Folder(Arc::clone(&d1), Arc::clone(&s1.offline))) as Box<dyn Drive>
+                }))
             }),
             round: Box::new(move |_| {
                 s2.rounds.set(s2.rounds.get() + 1);
@@ -198,6 +208,51 @@ fn failures_back_off_thirty_seconds_doubling_to_ten_minutes_and_a_success_resets
     assert_eq!(watch.state(), FsmState::Idle, "the ninth round succeeded");
     let record = b.record();
     assert_eq!((record.fsm.failures, record.fsm.retry_at), (0, None));
+}
+
+/// Turn the clock to the end of the backoff and wake the watch.
+fn after_the_pause(b: &Bench, watch: &mut Watch<'_>) {
+    b.scene.now.set(b.record().fsm.retry_at.unwrap());
+    watch.send(Event::Tick);
+}
+
+#[test]
+fn a_look_that_gets_no_answer_backs_off_says_so_only_when_it_lasts_and_recovers() {
+    let b = Bench::new();
+    let mut watch = b.watch();
+    watch.send(Event::Start);
+    b.scene.offline.store(true, Ordering::SeqCst);
+    *b.scene.script.borrow_mut() = vec![Err(OFFLINE), Err(OFFLINE)];
+    watch.send(Event::Tick);
+    assert_eq!(watch.state(), FsmState::Waiting, "a failed look backs off");
+    assert_eq!(
+        b.record().last_error,
+        None,
+        "once, just after a wake, is not news"
+    );
+    after_the_pause(&b, &mut watch);
+    assert_eq!(b.record().last_error, None);
+    after_the_pause(&b, &mut watch);
+    let said = b.record().last_error.unwrap();
+    assert!(said.contains("Google Drive cannot be reached"), "{said}");
+    assert!(!said.contains("http"), "{said}");
+    b.scene.offline.store(false, Ordering::SeqCst);
+    after_the_pause(&b, &mut watch);
+    assert_eq!(watch.state(), FsmState::Idle);
+    assert_eq!(b.record().fsm.rejected, 0);
+}
+
+#[test]
+fn a_watch_started_offline_connects_once_there_is_an_answer() {
+    let b = Bench::new();
+    b.scene.offline.store(true, Ordering::SeqCst);
+    let mut watch = b.watch();
+    watch.send(Event::Start);
+    assert_eq!((watch.state(), b.rounds()), (FsmState::Waiting, 0));
+    b.scene.offline.store(false, Ordering::SeqCst);
+    after_the_pause(&b, &mut watch);
+    assert_eq!((watch.state(), b.rounds()), (FsmState::Idle, 1));
+    assert!(b.record().page_token.is_some());
 }
 
 #[test]

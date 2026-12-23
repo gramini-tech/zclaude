@@ -35,6 +35,8 @@ pub const TICK_MS: i64 = 30_000;
 /// The wait after a failure, doubling to the maximum, so an offline machine asks Drive a few times an hour at most.
 pub const BACKOFF_MIN_MS: i64 = 30_000;
 pub const BACKOFF_MAX_MS: i64 = 600_000;
+/// A failure that usually passes (no network just after a wake) is said from this many in a row.
+pub const PASSING_FAILURES: i64 = 3;
 /// How often a signed-out watch looks at the record, for `sync on` or `sync off`; it asks Drive nothing.
 pub const SIGNED_OUT_POLL_MS: i64 = 60_000;
 /// What `zclaude sync status` and the editor say when Google no longer accepts the sign-in.
@@ -91,7 +93,7 @@ fn cell(state: FsmState, event: &Event) -> Option<(FsmState, Option<Effect>)> {
         | (Syncing, Event::Tick | Event::Changed)
         | (Waiting, Event::Deadline) => (Syncing, Some(RunRound)),
         (Syncing, Event::RoundOk(_)) => (Idle, Some(TakeToken)),
-        (Syncing, Event::RoundFailed(_)) => (Waiting, Some(NoteFailure)),
+        (Idle | Syncing, Event::RoundFailed(_)) => (Waiting, Some(NoteFailure)),
         (Waiting, Event::Tick) => (Waiting, Some(BackoffGate)),
         (Idle | Syncing | Waiting, Event::AuthRevoked) => (SignedOut, Some(SaySignedOut)),
         (SignedOut, Event::Tick | Event::AuthRevoked) => (SignedOut, None),
@@ -326,18 +328,32 @@ impl Ctx<'_> {
         let record = state::read(self.deps.home, &self.deps.label)?;
         record.session.clone_into(&mut self.session);
         record.machine.clone_into(&mut self.machine);
-        self.connection = (self.deps.connect)()?;
-        if self.connection.is_none() {
-            return Ok(Some(Event::AuthRevoked));
-        }
         self.failures = 0;
         self.retry_at = None;
         self.dirty = true;
+        self.connection = None;
+        Ok(Some(if self.connect()? {
+            Event::Changed
+        } else {
+            Event::AuthRevoked
+        }))
+    }
+
+    /// Hold a connection and a change token, made now where an earlier try failed; `false` when no
+    /// sign-in is stored.
+    fn connect(&mut self) -> Result<bool> {
+        if self.connection.is_none() {
+            self.connection = (self.deps.connect)()?;
+        }
+        if self.connection.is_none() {
+            return Ok(false);
+        }
+        let record = state::read(self.deps.home, &self.deps.label)?;
         if record.page_token.is_none() {
             let token = self.connection()?.start_page_token()?;
             self.persist(&[Field::PageToken(token)])?;
         }
-        Ok(Some(Event::Changed))
+        Ok(true)
     }
 
     /// Ask Drive what changed since the last look, and compare the local files' times.
@@ -357,6 +373,9 @@ impl Ctx<'_> {
     }
 
     fn run_round(&mut self) -> Result<Option<Event>> {
+        if !self.connect()? {
+            return Ok(Some(Event::AuthRevoked));
+        }
         let before = state::read(self.deps.home, &self.deps.label)?;
         let outcome = (self.deps.round)(self.connection()?)?;
         Ok(Some(Event::RoundOk(Box::new(Done {
@@ -421,8 +440,12 @@ impl Ctx<'_> {
         let wait = BACKOFF_MAX_MS.min(BACKOFF_MIN_MS.saturating_mul(1_i64 << exponent));
         self.retry_at = Some((self.deps.now)() + wait);
         self.dirty = true;
-        self.persist(&[Field::LastError(error.to_string())])?;
-        tracing::warn!(%error, wait_ms = wait, "round failed; backing off");
+        if error.is_passing() && self.failures < PASSING_FAILURES {
+            self.persist(&[])?;
+        } else {
+            self.persist(&[Field::LastError(error.to_string())])?;
+        }
+        tracing::warn!(%error, failures = self.failures, wait_ms = wait, "round failed; backing off");
         Ok(error.is_signed_out().then_some(Event::AuthRevoked))
     }
 }

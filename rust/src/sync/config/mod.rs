@@ -94,6 +94,10 @@ pub(crate) fn run_locked_at(
     std::fs::create_dir_all(&dir).map_err(|e| SyncError::local(e.to_string()))?;
     let mut record = Record::read(&manifest::record_path(&dir), &state.machine);
     record.manifest.label.clone_from(&state.label);
+    // A path that left the synced set is forgotten, never deleted: a deletion would travel, and
+    // take the file from a machine that still uses it.
+    record.manifest.entries.retain(|(p, _)| paths::synced(p));
+    record.agreed.retain(|(p, _)| paths::synced(p));
     let mut work = Work {
         drive,
         listing: drive.list()?,
@@ -114,6 +118,7 @@ pub(crate) fn run_locked_at(
     for name in view
         .iter()
         .map(|(p, _)| p)
+        .filter(|p| paths::synced(p))
         .chain(local.entries.iter().map(|(p, _)| p))
         .chain(record.agreed.iter().map(|(p, _)| p))
     {

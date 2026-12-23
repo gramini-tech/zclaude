@@ -248,6 +248,9 @@ fn only_the_synced_set_is_synced() {
         "projects/-Users-u-Library-Application-Support-Claude-scratch-workspaces-w1/memory/MEMORY.md",
         "projects/${HOME}-Library-Application-Support-Claude-scratch-workspaces-w1/memory/MEMORY.md",
         "skills/synced/thing/SKILL.md",
+        "skills/synced",
+        "hooks/state/agents-1.json",
+        "hooks/__pycache__/check.cpython-314.pyc",
         "skills/.DS_Store",
         "skills/.trash/x.md",
         "agents/.trash/x.md",
@@ -495,6 +498,51 @@ fn settings_json_travels_per_top_level_key_leaves_the_local_auth_keys_alone_and_
         );
     }
     assert!(conflicts(&a.home).is_empty() && conflicts(&b.home).is_empty());
+}
+
+#[test]
+fn a_path_that_left_the_synced_set_is_forgotten_and_deleted_on_no_machine() {
+    let drive = MemoryDrive::new();
+    with_keyring(&drive);
+    let (a, b) = (machine(), machine());
+    let name = "hooks/state/session.json";
+    let (blob, sealed) = seal_blob(b"{}", &KEY()).unwrap();
+    drive.plant(&manifest::blob_name(&blob), &sealed);
+    for m in [&a, &b] {
+        put(m, name, "{}");
+        put(m, "hooks/check.py", "check\n");
+        run(m, &drive, now());
+        // As an earlier version recorded it: in this machine's manifest, and agreed.
+        let path = manifest::record_path(&sync_dir(&m.home));
+        let mut record = Record::read(&path, &id_of(m));
+        let entry = Entry {
+            h: stamp(now(), 0, &id_of(m)),
+            blob: Some(manifest::sha256(b"{}")),
+            mode: 0o644,
+            link: false,
+            t: now(),
+            vs: None,
+            vb: None,
+        };
+        let agreed = Agreed {
+            h: entry.h.clone(),
+            blob: entry.blob.clone(),
+        };
+        record.manifest.set(name, entry);
+        record.set_agreed(name, Some(agreed));
+        record.write(&path).unwrap();
+        let file = manifest::manifest_name(&id_of(m));
+        let text = seal_manifest(&record.manifest, &KEY()).unwrap();
+        crate::sync::drive::put(&drive, &drive.list().unwrap(), &file, &text).unwrap();
+    }
+    for m in [&a, &b, &a] {
+        put(m, "hooks/check.py", &format!("check {}\n", id_of(m)));
+        run(m, &drive, now());
+        assert_eq!(read(m, name), "{}", "the file stays where it is");
+        let text = drive.text(&format!("config-{}.json", id_of(m))).unwrap();
+        let held = open_manifest(&text, &id_of(m), &KEY()).unwrap();
+        assert!(held.get(name).is_none(), "neither named nor marked deleted");
+    }
 }
 
 #[test]

@@ -12,15 +12,16 @@
 //! Never synced: transcripts and history (`projects/*/` other than `memory/`,
 //! `file-history/`, `history.jsonl`, `plans/`, `todos/`, `paste-cache/`, `tasks/`,
 //! `session-env/`), `settings.local.json`, caches, account-bound files,
-//! `patent-builder/`, `claude-skills/`, `skills/synced/`, anything in `.trash/`,
-//! and the conflict copies this sync writes beside a file.
+//! `patent-builder/`, `claude-skills/`, `skills/synced/`, `hooks/state/` (what hooks remember
+//! about this machine's sessions), `__pycache__/`, anything in `.trash/`, and the conflict
+//! copies this sync writes beside a file.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
 /// The trees under `~/.claude` whose every file is synced.
-const TREES: [&str; 8] = [
+pub(super) const TREES: [&str; 8] = [
     "agents",
     "commands",
     "rules",
@@ -96,10 +97,14 @@ pub fn is_scratch_workspace(slug: &str) -> bool {
         && (slug.starts_with("-Users-") || slug.starts_with(HOME_TOKEN))
 }
 
-fn skipped(rel: &str) -> bool {
+/// Whether a path inside a synced tree stays on this machine.
+pub(super) fn skipped(rel: &str) -> bool {
     rel.split('/')
-        .any(|p| p == ".DS_Store" || p == ".trash" || p.contains(CONFLICT_MARK))
-        || rel.starts_with("skills/synced/")
+        .any(|p| [".DS_Store", ".trash", "__pycache__"].contains(&p) || p.contains(CONFLICT_MARK))
+        || ["skills/synced", "hooks/state"].iter().any(|dir| {
+            rel.strip_prefix(dir)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
 }
 
 /// Whether a path under `~/.claude` (as this module names entries, `${HOME}` allowed) is synced.

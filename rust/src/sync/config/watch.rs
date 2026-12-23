@@ -37,27 +37,13 @@ pub fn interesting(root: &Path, path: &Path) -> bool {
     }
     // A directory of the synced set: a tree, or a memory directory's parent (a new slug).
     let parts: Vec<&str> = relative.split('/').collect();
-    if parts
-        .iter()
-        .any(|p| *p == ".trash" || p.contains(paths::CONFLICT_MARK))
-    {
+    if paths::skipped(relative) {
         return false;
     }
-    let trees = [
-        "agents",
-        "commands",
-        "rules",
-        "output-styles",
-        "workflows",
-        "themes",
-        "hooks",
-        "skills",
-    ];
     match parts.as_slice() {
         ["projects"] => true,
         ["projects", slug] | ["projects", slug, "memory", ..] => !paths::is_scratch_workspace(slug),
-        ["skills", ..] => !parts.contains(&"synced"),
-        [tree, ..] if trees.contains(tree) => true,
+        [tree, ..] if paths::TREES.contains(tree) => true,
         _ => false,
     }
 }

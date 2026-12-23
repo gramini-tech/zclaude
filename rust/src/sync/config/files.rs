@@ -9,9 +9,10 @@ use serde_json::{Map, Value};
 
 use super::manifest::{self, Entry};
 use super::paths::{
-    CONFLICT_MARK, HOME_TOKEN, claude_dir, entry_name, expand_json, expand_path, expand_text,
-    is_text, keep_local_auth, local_relative, mode_of, set_mode, settings_entries, settings_key,
-    slug_of, strip_auth, synced, tokenise_json, tokenise_path, tokenise_text,
+    CONFLICT_MARK, HOME_TOKEN, TREES, claude_dir, entry_name, expand_json, expand_path,
+    expand_text, is_text, keep_local_auth, local_relative, mode_of, set_mode, settings_entries,
+    settings_key, skipped, slug_of, strip_auth, synced, tokenise_json, tokenise_path,
+    tokenise_text,
 };
 use crate::sync::error::{Result, SyncError};
 
@@ -105,16 +106,7 @@ pub fn scan(env: &crate::model::env::Env) -> Snapshot {
         let name = "CLAUDE.md";
         take_file(&root, &root.join(name), name, &home, &mut out);
     }
-    for tree in [
-        "agents",
-        "commands",
-        "rules",
-        "output-styles",
-        "workflows",
-        "themes",
-        "hooks",
-        "skills",
-    ] {
+    for tree in TREES {
         walk(&root, &root.join(tree), tree, &home, &mut out, 0);
     }
     let projects = root.join("projects");
@@ -215,9 +207,6 @@ fn walk(root: &Path, dir: &Path, relative: &str, home: &str, out: &mut Snapshot,
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        if name == ".DS_Store" || name == ".trash" || name.contains(CONFLICT_MARK) {
-            continue;
-        }
         let child = format!("{relative}/{name}");
         let entry = entry_name(&child, home);
         if !synced(&entry) {
@@ -459,16 +448,7 @@ pub fn fingerprint(env: &crate::model::env::Env) -> String {
     };
     note("settings.json".to_owned());
     note("CLAUDE.md".to_owned());
-    for tree in [
-        "agents",
-        "commands",
-        "rules",
-        "output-styles",
-        "workflows",
-        "themes",
-        "hooks",
-        "skills",
-    ] {
+    for tree in TREES {
         stamp_tree(&root, tree, &mut note);
     }
     if let Ok(slugs) = std::fs::read_dir(root.join("projects")) {
@@ -488,10 +468,10 @@ fn stamp_tree(root: &Path, relative: &str, note: &mut impl FnMut(String)) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == ".DS_Store" || name == ".trash" || name.contains(CONFLICT_MARK) {
+        let child = format!("{relative}/{name}");
+        if skipped(&child) {
             continue;
         }
-        let child = format!("{relative}/{name}");
         if std::fs::symlink_metadata(entry.path()).is_ok_and(|meta| meta.is_dir()) {
             stamp_tree(root, &child, note);
         } else {

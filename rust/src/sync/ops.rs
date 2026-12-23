@@ -126,7 +126,7 @@ pub fn now_with(home: &Home, env: &Env, drive: Option<&dyn Drive>) -> Result<Out
     if let Err(error) = &result {
         if error.is_signed_out() {
             mark_signed_out(home, &record.fsm, &error.to_string())?;
-        } else {
+        } else if !error.is_passing() {
             let message = error.to_string();
             state::update(home, &label(), |s| s.last_error = Some(message))?;
         }

@@ -807,7 +807,10 @@ A deletion travels like an edit: delete a skill or a project's memory here and i
 machine whose copy has not changed since, while a machine that edited it in the meantime keeps its
 version. Nothing is lost for good, since the vault keeps every version it was sent.
 
-**What never syncs:** transcripts, your default login (it belongs to Claude Code), usage, sessions,
+A network that is briefly away (a laptop just awake) is retried quietly; the status, the hover and
+the console say sync cannot reach Google Drive once three tries in a row have failed.
+
+**What never syncs:** what hooks remember about their sessions (`hooks/state/`), transcripts, your default login (it belongs to Claude Code), usage, sessions,
 logs, the Google sign-in and the device keys. A profile's private settings stay on their machine.
 
 **Stopping.** `zclaude sync off` stops syncing on this machine, signs it out of Google and removes

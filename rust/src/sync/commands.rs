@@ -40,7 +40,7 @@ impl From<SyncError> for CliError {
             SyncError::Cancelled => Self::new(exit::INTERRUPTED, message),
             SyncError::Off => Self::usage(message).with_hint("`zclaude sync on` turns it on."),
             SyncError::SignedOut(_) | SyncError::Local(_) | SyncError::Busy => Self::usage(message),
-            SyncError::Drive(_) => Self::new(exit::NETWORK, message),
+            SyncError::Unreachable(_) | SyncError::Drive(_) => Self::new(exit::NETWORK, message),
             SyncError::Api(inner) => Self::from(inner),
             _ => Self::internal(message),
         }
@@ -210,9 +210,9 @@ fn print_view(summary: &Value) {
         out(&format!("  ! {}", last_error.unwrap_or(SIGNED_OUT_MESSAGE)));
     }
     if state == "waiting" {
-        out(&format!(
-            "  ! the last round failed: {}; it tries again after a pause",
-            last_error.unwrap_or_default()
+        out(&last_error.map_or_else(
+            || "  the last round did not finish; it tries again after a pause".to_owned(),
+            |why| format!("  ! the last round failed: {why}; it tries again after a pause"),
         ));
     }
     out(&grey(if on {

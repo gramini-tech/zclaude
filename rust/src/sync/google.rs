@@ -183,7 +183,7 @@ fn token_request(client: &ClientConfig, params: &[(&str, &str)]) -> Result<Value
         .header("content-type", "application/x-www-form-urlencoded")
         .body(form(&pairs))
         .send()
-        .map_err(|e| SyncError::Drive(format!("Google's token endpoint did not answer: {e}")))?;
+        .map_err(|e| SyncError::unanswered("Google", e))?;
     let status = response.status();
     let body: Value = response.json().unwrap_or(Value::Null);
     if status.is_success() {
@@ -327,7 +327,7 @@ impl HttpDrive {
         }
         request
             .send()
-            .map_err(|e| SyncError::Drive(format!("Drive did not answer: {e}")))
+            .map_err(|e| SyncError::unanswered("Google Drive", e))
     }
 
     /// A 401 is retried once on a fresh access token; a second one is the error.
@@ -423,7 +423,7 @@ impl Drive for HttpDrive {
             None,
         )?
         .text()
-        .map_err(|e| SyncError::Drive(format!("Drive's answer could not be read: {e}")))
+        .map_err(|e| SyncError::unanswered("Google Drive", e))
     }
 
     fn create(&self, name: &str, text: &str) -> Result<String> {

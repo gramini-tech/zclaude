@@ -17,6 +17,9 @@ pub enum SyncError {
         "The vault in Drive was made again, and this machine's key does not open it. Run `zclaude sync off`, then `zclaude sync on` to join the new one."
     )]
     WrongVaultKey,
+    /// No answer came: this machine is offline or just awake, or the service (named) is down.
+    #[error("{0} cannot be reached; sync tries again by itself")]
+    Unreachable(&'static str),
     #[error("{0}")]
     Drive(String),
     #[error("{0}")]
@@ -48,6 +51,18 @@ impl SyncError {
     #[must_use]
     pub const fn is_signed_out(&self) -> bool {
         matches!(self, Self::SignedOut(_))
+    }
+
+    /// Whether it usually passes by itself, so once is not worth telling anyone.
+    #[must_use]
+    pub const fn is_passing(&self) -> bool {
+        matches!(self, Self::Unreachable(_) | Self::Busy)
+    }
+
+    /// A request that got no answer; why goes to the log, without the address it was sent to.
+    pub fn unanswered(service: &'static str, error: reqwest::Error) -> Self {
+        tracing::info!(service, error = ?error.without_url(), "no answer");
+        Self::Unreachable(service)
     }
 }
 
