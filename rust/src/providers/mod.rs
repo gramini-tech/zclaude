@@ -416,8 +416,8 @@ pub struct Outbound<'a> {
     /// The client's path and query (`/v1/messages?beta=true`).
     pub path_and_query: &'a str,
     pub headers: &'a HeaderMap,
-    /// The parsed body; `None` when it was not JSON (sent as is).
-    pub body: Option<&'a Value>,
+    /// The body as read; `None` when it was not JSON (sent as is).
+    pub body: Option<&'a body::Body>,
     pub raw_body: &'a Bytes,
     /// The account's name (its profile), and its endpoint when the profile sets one.
     pub account: &'a str,

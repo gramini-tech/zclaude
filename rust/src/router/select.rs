@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use crate::model::roles::{Mode, Role, Settings};
 use crate::model::route_table::{AnthropicMode, RouteTable, Target};
 use crate::model::tiers::Tier;
+use crate::providers::body::Body;
 use crate::providers::{Billing, ProviderId};
 
 /// Where a request can go, resolved.
@@ -293,7 +294,7 @@ pub struct Ask<'a> {
     pub role: Option<Role>,
     /// The parsed request, shared with the drivers and the ledger: Google's data rule reads
     /// it to see whether the request carries repository content.
-    pub body: Option<&'a serde_json::Value>,
+    pub body: Option<&'a Body>,
 }
 
 #[derive(Debug, Clone)]
@@ -687,6 +688,7 @@ impl Picker<'_> {
             };
             if !ask
                 .body
+                .and_then(Body::tree)
                 .is_some_and(|body| crate::providers::google::takes(body, &profile.billing))
             {
                 let said = format!("{key}\0{}", ask.session_profile.unwrap_or_default());
@@ -1916,7 +1918,7 @@ mod research_tests {
         }
     }
 
-    fn research(tier: Tier, body: Option<&serde_json::Value>) -> Ask<'_> {
+    fn research(tier: Tier, body: Option<&Body>) -> Ask<'_> {
         Ask {
             role: Some(Role::Researcher),
             session_profile: Some("main"),
@@ -1925,15 +1927,17 @@ mod research_tests {
         }
     }
 
-    fn plain_question() -> serde_json::Value {
-        serde_json::json!({ "messages": [{ "role": "user", "content": "What changed in Rust 2024?" }] })
+    fn plain_question() -> Body {
+        Body::from(
+            &serde_json::json!({ "messages": [{ "role": "user", "content": "What changed in Rust 2024?" }] }),
+        )
     }
 
-    fn repository_work() -> serde_json::Value {
-        serde_json::json!({ "messages": [
+    fn repository_work() -> Body {
+        Body::from(&serde_json::json!({ "messages": [
             { "role": "assistant", "content": [{ "type": "tool_use", "id": "t", "name": "Read", "input": {} }] },
             { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t", "content": "fn main() {}" }] },
-        ] })
+        ] }))
     }
 
     fn research_order(

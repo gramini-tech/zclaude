@@ -25,7 +25,11 @@ fn classifies_and_keys_requests_as_node_does() {
     );
     let tiers = Tiers::built_in();
     for case in &cases {
-        let request = Request::read(Some(&case["body"]), &headers, &tiers);
+        let request = Request::read(
+            Some(&crate::providers::body::Body::from(&case["body"])),
+            &headers,
+            &tiers,
+        );
         let strings = |v: &Value| {
             v.as_array()
                 .unwrap()

@@ -4,6 +4,7 @@
 //! drivers differ only in their endpoint, their error vocabulary and the quota headers they
 //! send.
 
+use crate::providers::body::Body;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use serde_json::{Map, Value, json};
@@ -41,7 +42,7 @@ pub fn prepare(
             "{path} has no Chat Completions equivalent; only /v1/messages is translated"
         )));
     }
-    let Some(parsed) = out.body else {
+    let Some(parsed) = out.body.and_then(Body::tree) else {
         return Err(Unsupported("the request body is not JSON".into()));
     };
     let Credential::Secret(key) = out.credential else {
@@ -336,7 +337,7 @@ pub mod testkit {
             method: &Method::POST,
             path_and_query: "/v1/messages?beta=true",
             headers: &headers,
-            body: Some(body),
+            body: Some(&crate::providers::body::Body::from(body)),
             raw_body: &raw,
             account: "roomy",
             endpoint: None,

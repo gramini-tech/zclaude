@@ -26,6 +26,7 @@ use tokio::net::TcpListener;
 use crate::model::roles::Role;
 use crate::model::route_table::RouteTable;
 use crate::model::tiers::{Tier, Tiers};
+use crate::providers::body::Body as ReadBody;
 use crate::providers::{Burst, ProviderId};
 use crate::router::attempt::{Answer, Attempts, Logins, Selector, Upstream};
 use crate::router::classify::Request as Classified;
@@ -756,9 +757,9 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
     };
     let body = collected.to_bytes();
     // A body that is not JSON is forwarded as it came and classified as nothing.
-    // Parsed once and shared: selection, the drivers, the command check and the ledger read
-    // this one tree (the check's stream holds a handle on it, not a copy).
-    let parsed: Option<Arc<serde_json::Value>> = serde_json::from_slice(&body).ok().map(Arc::new);
+    // Read once and shared: selection, the drivers, the command check and the ledger ask this one
+    // (the check's stream holds a handle on its tree, not a copy).
+    let parsed: Option<Arc<ReadBody>> = ReadBody::read(body.clone()).map(Arc::new);
     let request = Classified::read(parsed.as_deref(), &parts.headers, &router.tiers);
     let subagent = subagent_of(router, parsed.as_deref(), &request);
     let ask = ask_of(
@@ -981,7 +982,7 @@ struct Committing<'a> {
     subagent: Option<&'a (String, Role)>,
     /// The session's login and the parsed request, for the command check on a helper's reply.
     login: &'a http::HeaderMap,
-    parsed: Option<&'a Arc<serde_json::Value>>,
+    parsed: Option<&'a Arc<ReadBody>>,
     started_at: u64,
     clock: Instant,
 }
@@ -991,7 +992,7 @@ fn ask_of<'a>(
     request: &'a Classified,
     body_bytes: usize,
     role: Option<Role>,
-    body: Option<&'a serde_json::Value>,
+    body: Option<&'a ReadBody>,
 ) -> Ask<'a> {
     Ask {
         tier: request.tier,
@@ -1014,7 +1015,7 @@ fn ask_of<'a>(
 /// its helpers and Claude Code's own command check.
 fn subagent_of(
     router: &Router,
-    parsed: Option<&serde_json::Value>,
+    parsed: Option<&ReadBody>,
     request: &Classified,
 ) -> Option<(String, Role)> {
     if request.command_check {
@@ -1149,6 +1150,23 @@ fn check_logins(
     }
 }
 
+/// The request the router's own command check reads, for a reply it has to check: a helper's, to a
+/// turn that carries auto mode's check. A harness task runs its own tools (under the research
+/// policy), so it has no call to check.
+fn to_check<'a>(
+    request: &Classified,
+    target: &Resolved,
+    body: &'a ReadBody,
+) -> Option<&'a Arc<serde_json::Value>> {
+    if !request.auto_mode_check
+        || target.is_anthropic()
+        || matches!(target, Resolved::Harness { .. })
+    {
+        return None;
+    }
+    body.shared_tree()
+}
+
 /// The one place a response is committed (Node's `commit`): headers, then the
 /// body, whole or streamed; a helper's reply to a turn that carries auto mode's
 /// check gets the router's own verdicts folded in first.
@@ -1163,10 +1181,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
         started_at,
         clock,
     } = how;
-    // A harness task runs its own tools (under the research policy), so it has no call to check.
-    let checked = request.auto_mode_check
-        && !target.is_anthropic()
-        && !matches!(target, Resolved::Harness { .. });
+    let asked = parsed.and_then(|body| to_check(request, target, body));
     let status = upstream.status();
     // An answer binds the conversation where it was served, for its cache's lifetime (Node's bindConversation).
     if status.is_success() {
@@ -1212,7 +1227,7 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
     };
     match upstream {
         Upstream::Whole { body, .. } => {
-            let body = match parsed.filter(|_| checked) {
+            let body = match asked {
                 Some(asked) => crate::router::check::checked_whole(
                     &body,
                     &router.checker,
@@ -1226,16 +1241,15 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
             commit_whole(router, &body, row, clock, &request.normalized, response)
         }
         streaming => {
-            let inner: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>> =
-                match parsed.filter(|_| checked) {
-                    Some(asked) => Box::pin(crate::router::check::checked_stream(
-                        streaming.into_stream(),
-                        Arc::clone(&router.checker),
-                        check_logins(router, request.session_profile.as_deref(), login),
-                        Arc::clone(asked),
-                    )),
-                    None => streaming.into_stream(),
-                };
+            let inner: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>> = match asked {
+                Some(asked) => Box::pin(crate::router::check::checked_stream(
+                    streaming.into_stream(),
+                    Arc::clone(&router.checker),
+                    check_logins(router, request.session_profile.as_deref(), login),
+                    Arc::clone(asked),
+                )),
+                None => streaming.into_stream(),
+            };
             let tapped = Tapped {
                 inner,
                 tap: Some(Tap::new()),

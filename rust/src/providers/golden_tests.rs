@@ -25,8 +25,8 @@ fn golden(name: &str) -> Vec<Value> {
 fn upstream_of(case: &WireCase) -> Value {
     let (base, zai_base, local_base, token, key) = bases();
     let incoming = header_map(&case.headers);
-    let parsed: Option<Value> = serde_json::from_str(&case.body).ok();
     let raw = Bytes::from(case.body.clone());
+    let parsed = crate::providers::body::Body::read(raw.clone());
     let request = Request::read(
         parsed.as_ref(),
         &incoming,

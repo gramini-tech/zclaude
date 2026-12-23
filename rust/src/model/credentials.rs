@@ -72,7 +72,7 @@ pub struct Ran {
 }
 
 /// Runs `/usr/bin/security`; injectable so tests never touch a real Keychain.
-pub trait Security {
+pub trait Security: Sync {
     fn run(&self, args: &[&str]) -> Ran;
     /// The same call with a script for `security -i` on its stdin (zclaude's own writes).
     fn feed(&self, args: &[&str], stdin: Option<&str>) -> Ran;
@@ -240,18 +240,19 @@ impl OAuth {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::sync::Mutex;
 
     /// A fake `security` that answers from a script and records what it was asked.
     struct Scripted {
         answer: Ran,
-        asked: RefCell<Vec<Vec<String>>>,
+        asked: Mutex<Vec<Vec<String>>>,
     }
 
     impl Security for Scripted {
         fn run(&self, args: &[&str]) -> Ran {
             self.asked
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .push(args.iter().map(|a| (*a).to_owned()).collect());
             self.answer.clone()
         }
@@ -268,7 +269,7 @@ mod tests {
                 stdout: stdout.into(),
                 stderr: stderr.into(),
             },
-            asked: RefCell::default(),
+            asked: Mutex::default(),
         }
     }
 
@@ -280,7 +281,7 @@ mod tests {
             Some("{\"claudeAiOauth\":{\"accessToken\":\"t\"}}")
         );
         assert_eq!(
-            ok.asked.borrow()[0],
+            ok.asked.lock().unwrap()[0],
             ["find-generic-password", "-a", "me", "-w", "-s", "svc"]
         );
         assert_eq!(

@@ -6,6 +6,7 @@
 use crate::model::credentials::Security;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::proc::side_by_side;
 use crate::model::registry::{Profile, Registry};
 use crate::model::tiers::Tier;
 use crate::model::usage::UsageCache;
@@ -82,16 +83,22 @@ pub fn inventory(
         .filter(|(_, running)| **running)
         .map(|(record, _)| record)
         .collect();
-    registry
+    let wanted: Vec<&Profile> = registry
         .sorted()
         .into_iter()
         // Only a master (or an unassigned profile, as before roles) starts a main session.
         .filter(|profile| profile.may_run_session() && profile.provider == ProviderId::Anthropic)
-        .filter_map(|profile| {
-            let dir = profile.dir()?;
+        .filter(|profile| profile.dir().is_some())
+        .collect();
+    let read = side_by_side(wanted.clone(), |profile| {
+        read_login_of(profile.dir().unwrap_or_default(), env, security)
+    });
+    wanted
+        .into_iter()
+        .zip(read)
+        .map(|(profile, read)| {
             let account = profile.account();
-            let read = read_login_of(dir, env, security);
-            Some(account_of(
+            account_of(
                 profile,
                 account,
                 &read,
@@ -103,7 +110,7 @@ pub fn inventory(
                     settings: &settings,
                 },
                 now,
-            ))
+            )
         })
         .collect()
 }

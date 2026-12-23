@@ -220,6 +220,29 @@ fn own_processes(columns: &str) -> String {
     ps(&["-U", &uid(), "-o", columns])
 }
 
+/// How long one listing of the machine's processes serves.
+const LISTING_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// This user's processes, as listed within [`LISTING_FOR`]. Listing them is the dearest thing a
+/// sessions read does (100 ms with 800 processes) and only finds sessions zclaude did not start,
+/// while every open window asks on every change. A pid in it may have gone since.
+fn recent_listing() -> String {
+    static LAST: std::sync::Mutex<Option<(std::time::Instant, String)>> =
+        std::sync::Mutex::new(None);
+    // Held while listing, so windows asking together share one.
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, listing)) = last.as_ref()
+        && at.elapsed() < LISTING_FOR
+    {
+        return listing.clone();
+    }
+    let listing = own_processes("pid=,command=");
+    *last = Some((std::time::Instant::now(), listing.clone()));
+    listing
+}
+
 /// The account's own id.
 #[cfg(unix)]
 fn uid() -> String {
@@ -331,7 +354,9 @@ pub fn all_sessions(home: &Home, cwd: &Path, now: f64) -> Vec<Live> {
         .iter()
         .filter_map(|p| Some((p.name.clone(), p.dir()?.to_owned())))
         .collect();
-    let others = untracked_sessions(&ours, &profiles, &own_processes("pid=,command="));
+    let others = untracked_sessions(&ours, &profiles, &recent_listing())
+        .into_iter()
+        .filter(|s| crate::model::router_state::pid_alive(s.pid));
     ours.into_iter().chain(others).collect()
 }
 

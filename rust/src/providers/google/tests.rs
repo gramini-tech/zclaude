@@ -166,7 +166,7 @@ fn request_body(stream: bool) -> Value {
 
 struct Call {
     headers: HeaderMap,
-    body: Value,
+    body: crate::providers::body::Body,
     raw: Bytes,
     credential: Credential,
     method: Method,
@@ -178,7 +178,7 @@ impl Call {
         Self {
             headers: claude_code_headers(session),
             raw: Bytes::from(body.to_string()),
-            body,
+            body: crate::providers::body::Body::from(&body),
             credential: Credential::Secret(KEY.to_owned()),
             method: Method::POST,
         }
@@ -481,7 +481,7 @@ fn the_session_header_keys_the_signature_store_and_the_account_is_the_fallback()
     });
     let with = |session: Option<&str>| {
         let mut call = Call::new(false, session);
-        call.body = replay.clone();
+        call.body = crate::providers::body::Body::from(&replay);
         google
             .prepare(&call.outbound(None, "gemini-4-neon"))
             .map(|up| String::from_utf8(up.body.to_vec()).unwrap())
@@ -499,7 +499,7 @@ fn the_session_header_keys_the_signature_store_and_the_account_is_the_fallback()
     // A restarted driver reads the file back.
     let restarted = Google::at_home(home.path().to_path_buf());
     let mut call = Call::new(false, Some("sess-9"));
-    call.body = replay;
+    call.body = crate::providers::body::Body::from(&replay);
     let body = String::from_utf8(
         restarted
             .prepare(&call.outbound(None, "gemini-4-neon"))

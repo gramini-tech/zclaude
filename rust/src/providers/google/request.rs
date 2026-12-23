@@ -14,6 +14,7 @@ use http::header::{ACCEPT, ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, USER_A
 use http::{HeaderName, HeaderValue};
 
 use super::{API_BASE, KEY_HEADER};
+use crate::providers::body::Body;
 use crate::providers::{
     Credential, HeaderPolicy, Outbound, Translator, Unsupported, Upstream, filtered,
 };
@@ -45,7 +46,7 @@ pub fn prepare(
     let Credential::Secret(key) = out.credential else {
         return Err(Unsupported(format!("{} has no Google key", out.account)));
     };
-    let Some(body) = out.body else {
+    let Some(body) = out.body.and_then(Body::tree) else {
         return Err(Unsupported(
             "the request body is not JSON, which Gemini cannot take".to_owned(),
         ));

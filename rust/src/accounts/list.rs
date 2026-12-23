@@ -27,6 +27,7 @@ use crate::accounts::probe::{Probe, SignedIn, Where, account_label, probe, read_
 use crate::accounts::seed::canonical;
 use crate::accounts::support;
 use crate::model::keychain::Keychain;
+use crate::model::proc::side_by_side;
 
 /// One registered profile with one read of its login.
 #[derive(Debug, Clone)]
@@ -45,15 +46,11 @@ pub fn rows(
     security: &impl Security,
     kc: &impl Keychain,
 ) -> Vec<Row> {
-    registry
-        .sorted()
-        .into_iter()
-        .map(|profile| Row {
-            probe: probe(profile, home, env, security, kc),
-            profile: profile.clone(),
-            home: home.clone(),
-        })
-        .collect()
+    side_by_side(registry.sorted(), |profile| Row {
+        probe: probe(profile, home, env, security, kc),
+        profile: profile.clone(),
+        home: home.clone(),
+    })
 }
 
 /// The default login's Keychain item: the bare `Claude Code-credentials`, never one derived from `~/.claude`.

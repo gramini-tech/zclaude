@@ -199,3 +199,25 @@ fn reads_the_ledger_tail_in_time_order() {
         .collect();
     assert_eq!(ats, [5, 9], "torn line skipped, old row excluded, sorted");
 }
+
+/// The daemon's health is asked over a plain connection: its 200 is read, anything else is none.
+#[test]
+fn health_is_read_from_a_daemon_that_says_ok_and_from_nothing_else() {
+    use crate::model::testkit::{Answer, http_server};
+    let port = |base: &str| base.rsplit(':').next().unwrap().parse::<u16>().unwrap();
+    let ask = |status: u16, body: &'static str| {
+        let (base, _seen) = http_server(move |_| Answer::status(status, body));
+        health(port(&base))
+    };
+    assert_eq!(
+        ask(200, r#"{"ok":true,"served":3}"#).unwrap()["served"],
+        json!(3)
+    );
+    assert_eq!(ask(200, r#"{"ok":false}"#), None);
+    assert_eq!(ask(200, "hello"), None, "another program's port");
+    assert_eq!(ask(503, r#"{"ok":true}"#), None);
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    assert_eq!(health(port), None, "nobody there");
+}

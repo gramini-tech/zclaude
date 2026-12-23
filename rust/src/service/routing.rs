@@ -4,7 +4,7 @@
 //! command line and the console print from these; neither re-derives them.
 
 use std::collections::BTreeMap;
-use std::io::{Read as _, Seek as _, SeekFrom};
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 use std::time::Duration;
 
@@ -558,16 +558,26 @@ fn probe_up(url: &str) -> bool {
 /// The daemon's health, from its own `/__zclaude/healthz`.
 #[must_use]
 pub fn health(port: u16) -> Option<Value> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_millis(1500))
-        .build()
+    const LIMIT: Duration = Duration::from_millis(1500);
+    // Spoken by hand: an HTTP client loads the system's certificates each time it is made, which
+    // costs more than everything else `router status` does, and loopback has no use for them.
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = std::net::TcpStream::connect_timeout(&address, LIMIT).ok()?;
+    stream.set_read_timeout(Some(LIMIT)).ok()?;
+    stream.set_write_timeout(Some(LIMIT)).ok()?;
+    stream
+        .write_all(
+            b"GET /__zclaude/healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        )
         .ok()?;
-    let body: Value = client
-        .get(format!("http://127.0.0.1:{port}/__zclaude/healthz"))
-        .send()
-        .ok()?
-        .json()
-        .ok()?;
+    let mut reply = String::new();
+    // Bounded: this port may be another program's.
+    stream.take(64 * 1024).read_to_string(&mut reply).ok()?;
+    let (head, body) = reply.split_once("\r\n\r\n")?;
+    if head.split_whitespace().nth(1) != Some("200") {
+        return None;
+    }
+    let body: Value = serde_json::from_str(body).ok()?;
     (body.get("ok") == Some(&Value::Bool(true))).then_some(body)
 }
 
@@ -598,9 +608,8 @@ pub fn status(home: &Home) -> Value {
         })
         .collect();
     let now = crate::model::time::now_ms().unsigned_abs();
-    let all = ledger::read_recent(home.root(), usize::MAX);
     let recent = recent_entries(home, now.saturating_sub(SERVING_WINDOW_MS));
-    let chronological: Vec<Value> = all.into_iter().rev().collect();
+    let moved = ledger::read_marked(home.root(), "moved");
     json!({
         "enabled": table.enabled,
         "anthropic": anthropic_word(table),
@@ -609,7 +618,7 @@ pub fn status(home: &Home) -> Value {
         "running": running,
         "alternates": alternates(&registry),
         "serving": serving(&recent, now),
-        "moves": cross_org_moves(&chronological),
+        "moves": cross_org_moves(&moved),
         "targets": table.to_value().get("targets"),
         "routes": routes,
     })

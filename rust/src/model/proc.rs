@@ -78,6 +78,9 @@ pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
     let started = Instant::now();
+    // Most programs here answer in milliseconds, so the first looks come quickly and then thin out: a
+    // fixed 20 ms made each Keychain read cost three, and a listing of seven accounts 200 ms.
+    let mut pause = Duration::from_micros(250);
     let (ok, code, timed_out) = loop {
         match child.try_wait()? {
             Some(status) => break (status.success(), status.code(), false),
@@ -85,7 +88,10 @@ pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::
                 kill(&mut child);
                 break (false, None, true);
             }
-            None => std::thread::sleep(Duration::from_millis(20)),
+            None => {
+                std::thread::sleep(pause);
+                pause = (pause * 3 / 2).min(Duration::from_millis(20));
+            }
         }
     };
     let collect = |h: Option<std::thread::JoinHandle<String>>| {
@@ -108,10 +114,58 @@ pub fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+/// `work` on every item at once, the answers in the items' order. For a handful of things that each
+/// wait on another program (a Keychain read per account), not for computing.
+pub fn side_by_side<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let work = &work;
+    std::thread::scope(|scope| {
+        let running: Vec<_> = items
+            .into_iter()
+            .map(|item| scope.spawn(move || work(item)))
+            .collect();
+        running
+            .into_iter()
+            .map(|one| match one.join() {
+                Ok(answer) => answer,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    })
+}
+
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_by_side_keeps_the_order_and_waits_once_for_all() {
+        let started = Instant::now();
+        let answers = side_by_side(vec![3u64, 1, 2], |n| {
+            std::thread::sleep(Duration::from_millis(60 + n * 20));
+            n * 10
+        });
+        assert_eq!(answers, [30, 10, 20]);
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "not one after another"
+        );
+    }
+
+    /// A program that answers at once is not waited for in 20 ms steps.
+    #[test]
+    fn a_quick_program_is_seen_to_end_quickly() {
+        let quickest = (0..5)
+            .map(|_| {
+                let started = Instant::now();
+                let ran = run(&mut Command::new("true"), None, Duration::from_secs(5)).unwrap();
+                assert!(ran.ok);
+                started.elapsed()
+            })
+            .min()
+            .unwrap();
+        assert!(quickest < Duration::from_millis(18), "{quickest:?}");
+    }
 
     #[test]
     fn output_is_captured_and_a_slow_program_is_killed() {

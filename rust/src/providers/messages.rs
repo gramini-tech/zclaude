@@ -2,6 +2,7 @@
 //! body.js for zai and endpoint targets): the model swapped, what only Anthropic's API
 //! understands removed, and for a local server the plain Messages subset.
 
+use crate::providers::body::Body;
 use bytes::Bytes;
 use http::HeaderValue;
 use serde_json::{Map, Value, json};
@@ -168,6 +169,7 @@ pub fn prepare_with(
 ) -> Upstream {
     let body = out
         .body
+        .and_then(Body::tree)
         .and_then(|p| body_for(p, dialect, out.model))
         .map_or_else(
             || out.raw_body.clone(),

@@ -14,6 +14,7 @@ use std::sync::Mutex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::providers::body::Body;
 use crate::router::classify::Request;
 
 /// The tool names that start a subagent.
@@ -73,30 +74,7 @@ pub fn agent_calls_in(message: &Value) -> Vec<AgentCall> {
         .collect()
 }
 
-/// Every text of the request's first user turn: a string, or each text block.
-fn first_turn(body: &Value) -> Vec<&str> {
-    let Some(first) = body
-        .get("messages")
-        .and_then(Value::as_array)
-        .and_then(|m| {
-            m.iter()
-                .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
-        })
-    else {
-        return Vec::new();
-    };
-    match first.get("content") {
-        Some(Value::String(text)) => vec![text.as_str()],
-        Some(Value::Array(blocks)) => blocks
-            .iter()
-            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|b| b.get("text").and_then(Value::as_str))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn carries(texts: &[&str], prompt: &str) -> bool {
+fn carries(texts: &[String], prompt: &str) -> bool {
     texts.iter().any(|text| {
         let text = text.trim();
         text == prompt || (prompt.len() >= CONTAINED_FROM && text.contains(prompt))
@@ -104,7 +82,7 @@ fn carries(texts: &[&str], prompt: &str) -> bool {
 }
 
 /// The conversation's key: system prompt, tool names and the whole first turn.
-fn key_of(request: &Request, texts: &[&str]) -> String {
+fn key_of(request: &Request, texts: &[String]) -> String {
     let mut hash = Sha256::new();
     for part in [
         "zclaude-subagent-1",
@@ -162,7 +140,7 @@ impl Attribution {
 
     /// The subagent type of the conversation this request belongs to, or `None` for the main
     /// agent and its helpers. A first request that carries an expected prompt is tagged.
-    pub fn agent_of(&self, body: &Value, request: &Request, now_ms: u64) -> Option<String> {
+    pub fn agent_of(&self, body: &Body, request: &Request, now_ms: u64) -> Option<String> {
         let mut inner = self
             .inner
             .lock()
@@ -176,11 +154,11 @@ impl Attribution {
         if inner.pending.is_empty() && inner.tags.is_empty() {
             return None;
         }
-        let texts = first_turn(body);
+        let texts = body.shape.first_user.as_deref()?;
         if texts.is_empty() {
             return None;
         }
-        let key = key_of(request, &texts);
+        let key = key_of(request, texts);
         if let Some(at) = inner.tags.iter().position(|(k, ..)| *k == key) {
             let (k, agent, _) = inner.tags.remove(at);
             inner.tags.push((k, agent.clone(), now_ms));
@@ -189,7 +167,7 @@ impl Attribution {
         let at = inner
             .pending
             .iter()
-            .position(|(call, _)| carries(&texts, &call.prompt))?;
+            .position(|(call, _)| carries(texts, &call.prompt))?;
         let (call, _) = inner.pending.remove(at);
         inner.tags.push((key, call.agent.clone(), now_ms));
         let excess = inner.tags.len().saturating_sub(MAX_TAGS);
@@ -247,7 +225,7 @@ mod tests {
 
     fn read(body: &Value) -> Request {
         Request::read(
-            Some(body),
+            Some(&Body::from(body)),
             &http::HeaderMap::new(),
             &crate::model::tiers::Tiers::built_in(),
         )
@@ -276,38 +254,42 @@ mod tests {
         let main_turn = json!({ "model": "claude-opus-4-1", "system": "You are Claude Code.",
             "messages": [{ "role": "user", "content": "fix the ranking" }] });
         assert_eq!(
-            attribution.agent_of(&main_turn, &read(&main_turn), 1),
+            attribution.agent_of(&Body::from(&main_turn), &read(&main_turn), 1),
             None,
             "nothing expected yet"
         );
         attribution.expect(calls, 10);
         assert_eq!(
-            attribution.agent_of(&main_turn, &read(&main_turn), 11),
+            attribution.agent_of(&Body::from(&main_turn), &read(&main_turn), 11),
             None,
             "the main agent's own turn is no subagent"
         );
         let first = first_request(&prompt, false);
         assert_eq!(
-            attribution.agent_of(&first, &read(&first), 20).as_deref(),
+            attribution
+                .agent_of(&Body::from(&first), &read(&first), 20)
+                .as_deref(),
             Some("Explore")
         );
         let later = first_request(&prompt, true);
         assert_eq!(
             attribution
-                .agent_of(&later, &read(&later), 30_000)
+                .agent_of(&Body::from(&later), &read(&later), 30_000)
                 .as_deref(),
             Some("Explore"),
             "every later request of the conversation is the same subagent's"
         );
         let other = first_request("Write the changelog entry, then more.", false);
         assert_eq!(
-            attribution.agent_of(&other, &read(&other), 40),
+            attribution.agent_of(&Body::from(&other), &read(&other), 40),
             None,
             "a short prompt is never found inside another text"
         );
         let short = first_request("Write the changelog entry.", false);
         assert_eq!(
-            attribution.agent_of(&short, &read(&short), 50).as_deref(),
+            attribution
+                .agent_of(&Body::from(&short), &read(&short), 50)
+                .as_deref(),
             Some("general-purpose"),
             "a short prompt matches a whole text block"
         );
@@ -315,7 +297,7 @@ mod tests {
         let twin_turn = json!({ "model": "claude-sonnet-4-5", "system": "Another agent.",
             "messages": twin["messages"].clone() });
         assert_eq!(
-            attribution.agent_of(&twin_turn, &read(&twin_turn), 60),
+            attribution.agent_of(&Body::from(&twin_turn), &read(&twin_turn), 60),
             None,
             "each expected subagent is matched once"
         );
@@ -328,7 +310,7 @@ mod tests {
         let prompt = agent_calls_in(&main_reply())[0].prompt.clone();
         let late = first_request(&prompt, false);
         assert_eq!(
-            attribution.agent_of(&late, &read(&late), PENDING_MS + 1),
+            attribution.agent_of(&Body::from(&late), &read(&late), PENDING_MS + 1),
             None
         );
     }

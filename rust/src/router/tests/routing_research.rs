@@ -10,6 +10,7 @@ use super::routing_golden::{REQUESTS, class_named, machine};
 use crate::model::roles::{Role, Settings};
 use crate::model::route_table::{AnthropicMode, RouteTable};
 use crate::model::tiers::Tier;
+use crate::providers::body::Body;
 use crate::providers::catalog::entry;
 use crate::router::machine::Machine;
 use crate::router::select::{Ask, Penalties, Picker};
@@ -53,15 +54,17 @@ fn research_machine(dir: &std::path::Path, agy_room: bool) -> Machine {
     machine
 }
 
-fn plain() -> serde_json::Value {
-    serde_json::json!({ "messages": [{ "role": "user", "content": "What changed in the Rust 2024 edition?" }] })
+fn plain() -> Body {
+    Body::from(
+        &serde_json::json!({ "messages": [{ "role": "user", "content": "What changed in the Rust 2024 edition?" }] }),
+    )
 }
 
-fn repository() -> serde_json::Value {
-    serde_json::json!({ "messages": [
+fn repository() -> Body {
+    Body::from(&serde_json::json!({ "messages": [
         { "role": "assistant", "content": [{ "type": "tool_use", "id": "t", "name": "Read", "input": {} }] },
         { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t", "content": "fn main() {}" }] },
-    ] })
+    ] }))
 }
 
 fn lines(name: &str, mode: AnthropicMode, agy_room: bool) -> Vec<String> {
@@ -75,39 +78,38 @@ fn lines(name: &str, mode: AnthropicMode, agy_room: bool) -> Vec<String> {
     let now_ms = crate::model::time::now_ms().unsigned_abs();
     let (plain, repository) = (plain(), repository());
     let settings = Settings::default();
-    let order =
-        |label: String, tier: Tier, role: Option<Role>, body: Option<&serde_json::Value>| {
-            let mut penalties = Penalties::default();
-            penalties.penalise(
-                "a3",
-                Some(3_600_000),
-                "golden",
-                now_ms,
-                Some(Tier::T3),
-                None,
-            );
-            let mut picker = Picker {
-                table: &table,
-                snapshot: &snapshot,
-                penalties: &mut penalties,
-                now_ms,
-            };
-            let ask = Ask {
-                tier,
-                session_profile: Some("a1"),
-                needs_tools: true,
-                prompt_tokens: 1000,
-                max_tokens: 4096,
-                role,
-                body,
-            };
-            let targets: Vec<String> = picker
-                .choose(&ask, &[], None)
-                .iter()
-                .map(|t| format!("{}:{}", t.kind(), t.key()))
-                .collect();
-            format!("{name} {label}: {}", targets.join(" "))
+    let order = |label: String, tier: Tier, role: Option<Role>, body: Option<&Body>| {
+        let mut penalties = Penalties::default();
+        penalties.penalise(
+            "a3",
+            Some(3_600_000),
+            "golden",
+            now_ms,
+            Some(Tier::T3),
+            None,
+        );
+        let mut picker = Picker {
+            table: &table,
+            snapshot: &snapshot,
+            penalties: &mut penalties,
+            now_ms,
         };
+        let ask = Ask {
+            tier,
+            session_profile: Some("a1"),
+            needs_tools: true,
+            prompt_tokens: 1000,
+            max_tokens: 4096,
+            role,
+            body,
+        };
+        let targets: Vec<String> = picker
+            .choose(&ask, &[], None)
+            .iter()
+            .map(|t| format!("{}:{}", t.kind(), t.key()))
+            .collect();
+        format!("{name} {label}: {}", targets.join(" "))
+    };
     let mut out: Vec<String> = REQUESTS
         .iter()
         .map(|(label, tier)| order((*label).to_owned(), *tier, None, None))

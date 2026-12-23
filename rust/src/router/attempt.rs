@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use futures_util::Stream;
 use http::{HeaderMap, Method};
-use serde_json::Value;
 
 use crate::model::tiers::Tier;
+use crate::providers::body::Body;
 use crate::providers::{
     self, Burst, Credential, Outbound, Penalty, PenaltyScope, ProviderId, Reply, Unsupported,
     Verdict, driver,
@@ -194,7 +194,7 @@ pub struct Attempts<'a> {
     pub path_and_query: &'a str,
     pub incoming: &'a HeaderMap,
     pub body: &'a Bytes,
-    pub parsed: Option<&'a Value>,
+    pub parsed: Option<&'a Body>,
     pub request: &'a Request,
     /// Runs a research subagent's task on a harness login; `None`: no harness here.
     pub harness: Option<&'a crate::router::harness::Host>,
@@ -484,7 +484,10 @@ impl Attempts<'_> {
                 Step::next("no harness is set up on this router".to_owned()),
             );
         };
-        match host.serve(login, self.parsed, self.incoming).await {
+        match host
+            .serve(login, self.parsed.and_then(Body::tree), self.incoming)
+            .await
+        {
             Ok(upstream) => (Some(upstream), Step::of(Verdict::Serve)),
             Err(refused) => {
                 let penalty = refused.sit_out_ms.map(|ms| Penalty {

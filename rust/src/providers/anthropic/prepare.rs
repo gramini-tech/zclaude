@@ -6,7 +6,7 @@ use http::Method;
 use serde_json::{Value, json};
 
 use super::API_BASE;
-use crate::providers::body::Edits;
+use crate::providers::body::{Body, Edits, Field};
 use crate::providers::wire;
 use crate::providers::{Credential, HeaderPolicy, Outbound, Upstream};
 
@@ -18,27 +18,26 @@ pub const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 /// and for an account, thinking from another organization dropped rather than refused. Empty:
 /// send the bytes the client sent. Nothing is copied to decide it.
 #[must_use]
-pub fn rewrite_body(parsed: &Value, wanted: &str, account: bool) -> Edits {
+pub fn rewrite_body(body: &Body, wanted: &str, account: bool) -> Edits {
     let mut edits = Edits::new();
-    let Some(object) = parsed.as_object() else {
+    if !body.is_object() {
         return edits;
-    };
-    if !wanted.is_empty() && object.get("model").and_then(Value::as_str) != Some(wanted) {
-        edits.set("model", wanted.into());
+    }
+    if !wanted.is_empty() && body.shape.model != wanted {
+        edits.set(Field::Model, wanted.into());
     }
     if account
-        && let Some(Value::Object(thinking)) = object.get("thinking")
+        && let Some(Value::Object(mut thinking)) = body.thinking()
         && thinking.get("type").and_then(Value::as_str) != Some("disabled")
         && thinking
             .get("block_binding")
             .is_none_or(|b| b.is_null() || b == &json!(false))
     {
-        let mut bound = thinking.clone();
-        bound.insert(
+        thinking.insert(
             "block_binding".into(),
             json!({ "prefix_mismatch_behavior": "drop_block" }),
         );
-        edits.set("thinking", Value::Object(bound));
+        edits.set(Field::Thinking, Value::Object(thinking));
     }
     edits
 }
@@ -74,16 +73,16 @@ pub fn prepare(policy: HeaderPolicy, out: &Outbound<'_>) -> Upstream {
         .map(|parsed| rewrite_body(parsed, out.model, account))
         .unwrap_or_default();
     let thinking_bound = edits
-        .get("thinking")
-        .or_else(|| out.body.and_then(|b| b.get("thinking")))
+        .get(Field::Thinking)
+        .cloned()
+        .or_else(|| out.body.and_then(Body::thinking))
+        .as_ref()
         .and_then(|t| t.get("block_binding"))
         .is_some_and(|b| !b.is_null() && b != &json!(false));
-    // The client's own buffer when nothing changes; else the parsed body written once.
+    // The client's own buffer when nothing changes; else its bytes with the new values in place.
     let body: Bytes = out
         .body
-        .filter(|_| !edits.is_empty())
-        .and_then(|parsed| edits.render(parsed, out.raw_body.len()))
-        .unwrap_or_else(|| out.raw_body.clone());
+        .map_or_else(|| out.raw_body.clone(), |body| edits.apply(body));
     let betas = betas_for(
         account,
         &wire::client_betas(out.headers),
@@ -106,13 +105,14 @@ pub fn prepare(policy: HeaderPolicy, out: &Outbound<'_>) -> Upstream {
 mod tests {
     use super::*;
 
-    fn applied(parsed: &Value, edits: &Edits) -> Value {
-        serde_json::from_slice(&edits.render(parsed, 0).unwrap()).unwrap()
+    fn applied(body: &Body, edits: &Edits) -> Value {
+        serde_json::from_slice(&edits.apply(body)).unwrap()
     }
 
     #[test]
     fn rewrites_the_model_and_binds_thinking_as_node_does() {
         let body = json!({"model":"Claude-Opus-5[1m]","thinking":{"type":"adaptive"},"safeguards":{"m":1}});
+        let body = Body::from(&body);
         let for_session = applied(&body, &rewrite_body(&body, "claude-opus-5", false));
         assert_eq!(for_session["model"], "claude-opus-5");
         assert!(
@@ -125,12 +125,12 @@ mod tests {
             "drop_block"
         );
         assert_eq!(for_account["safeguards"], json!({"m":1}), "never touched");
-        let plain = json!({"model":"claude-opus-5"});
+        let plain = Body::from(&json!({"model":"claude-opus-5"}));
         assert!(
             rewrite_body(&plain, "claude-opus-5", false).is_empty(),
             "already normalised: the client's bytes go"
         );
-        let off = json!({"model":"claude-opus-5","thinking":{"type":"disabled"}});
+        let off = Body::from(&json!({"model":"claude-opus-5","thinking":{"type":"disabled"}}));
         assert!(rewrite_body(&off, "claude-opus-5", true).is_empty());
     }
 
@@ -145,7 +145,7 @@ mod tests {
     }
 
     /// A conversation of about 500 KB, as the client sent it.
-    fn large(model: &str) -> (Value, Bytes) {
+    fn large(model: &str) -> (Body, Bytes) {
         let turns: Vec<Value> = (0..500)
             .map(|n| {
                 let role = if n % 2 == 0 { "user" } else { "assistant" };
@@ -155,10 +155,10 @@ mod tests {
         let raw =
             Bytes::from(json!({ "model": model, "stream": true, "messages": turns }).to_string());
         assert!(raw.len() > 500_000);
-        (serde_json::from_slice(&raw).unwrap(), raw)
+        (Body::read(raw.clone()).unwrap(), raw)
     }
 
-    fn sent(parsed: &Value, raw: &Bytes, model: &str) -> Upstream {
+    fn sent(parsed: &Body, raw: &Bytes, model: &str) -> Upstream {
         let headers = http::HeaderMap::new();
         let credential = Credential::Session;
         prepare(
@@ -191,12 +191,12 @@ mod tests {
         let (parsed, raw) = large("Claude-Opus-5[1m]");
         let changed = sent(&parsed, &raw, "claude-opus-5");
         assert_ne!(changed.body.as_ptr(), raw.as_ptr());
-        let mut expected = parsed.clone();
+        let mut expected = parsed.tree().unwrap().clone();
         expected["model"] = json!("claude-opus-5");
         assert_eq!(
             changed.body,
             Bytes::from(expected.to_string()),
-            "the parsed body written straight out with the model edited"
+            "the client's bytes with the model edited in place"
         );
         assert_eq!(
             changed.headers["content-length"].to_str().unwrap(),

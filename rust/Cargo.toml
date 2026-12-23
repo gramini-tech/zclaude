@@ -36,7 +36,7 @@ portable-pty = { version = "0.9.0" }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "http2", "json", "rustls", "stream"] }
 scrypt = { version = "0.11.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
 sha2 = { version = "0.11.3" }
 signal-hook = { version = "0.4.6" }
 terminal_size = { version = "0.4" }

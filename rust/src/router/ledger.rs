@@ -168,6 +168,26 @@ pub fn append(home: &Path, row: &Row) {
     }
 }
 
+/// The kept rows that have the field `name`, oldest first. The files are megabytes and such rows a
+/// handful, so only a line with the name in it is parsed.
+#[must_use]
+pub fn read_marked(home: &Path, name: &str) -> Vec<Value> {
+    let path = ledger_path(home);
+    let key = format!("\"{name}\"");
+    [rotated(&path, 1), path]
+        .iter()
+        .flat_map(|p| {
+            std::fs::read_to_string(p)
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| line.contains(&key))
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter(|row| row.get(name).is_some())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// Node's `readLedgerFile`: `.1` then the current file, torn lines skipped, the last `limit` newest first.
 #[must_use]
 pub fn read_recent(home: &Path, limit: usize) -> Vec<Value> {
@@ -223,6 +243,24 @@ fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marked_rows_come_from_both_files_oldest_first_and_only_by_their_own_field() {
+        let home = tempfile::tempdir().unwrap();
+        let path = ledger_path(home.path());
+        make_private_dir(path.parent().unwrap()).unwrap();
+        std::fs::write(rotated(&path, 1), "{\"at\":1,\"moved\":true}\n{\"at\":2}\n").unwrap();
+        std::fs::write(
+            &path,
+            "{\"at\":3,\"error\":\"moved\"}\ntorn \"moved\"\n{\"at\":4,\"moved\":{\"to\":\"a\"}}\n",
+        )
+        .unwrap();
+        let at: Vec<u64> = read_marked(home.path(), "moved")
+            .iter()
+            .filter_map(|row| row["at"].as_u64())
+            .collect();
+        assert_eq!(at, [1, 4]);
+    }
 
     /// A full ledger moves every older one up, the oldest going past the count, and the readers
     /// still see the current file and the one before it.
