@@ -4,6 +4,7 @@
 "use strict";
 
 const vscode = require("vscode");
+const { DEFAULT_LOGIN, signInAlarms, signInNeed } = require("./accounts.js");
 const { change } = require("./calls.js");
 const { tell } = require("./host.js");
 
@@ -28,6 +29,35 @@ function announceMoves(router) {
     const dropped = last.dropped ? `; ${last.dropped} thinking block${last.dropped === 1 ? "" : "s"} dropped` : "";
     tell(`zclaude: ${what}. It worked${dropped}.`);
   } else tell(`zclaude: ${what}. It failed: HTTP ${last.status}${last.error ? `, ${last.error}` : ""}.`, "error");
+}
+
+/** The sign-ins already asked for in this window, by account and what is wrong; one that was made is forgotten. */
+const askedSignIns = new Set();
+
+/**
+ * Say that an account needs signing in again, once for each time it does: which account, what is
+ * wrong and who to sign in as, with the button that does it. Without this the first sign of a dead
+ * login was Claude Code's own sign-in page, which names no account (owner, 23 Dec: signed in to the
+ * wrong one). Only the window in front speaks.
+ */
+async function askSignIns({ entries, chosen }, signIn) {
+  const alarms = signInAlarms(entries, chosen?.account ?? DEFAULT_LOGIN);
+  const needs = alarms.map((entry) => ({ entry, need: signInNeed(entry) }));
+  const keyOf = ({ entry, need }) => `${entry.name}: ${need.what}`;
+  const now = new Set(needs.map(keyOf));
+  for (const key of askedSignIns) if (!now.has(key)) askedSignIns.delete(key);
+  if (!vscode.window.state?.focused) return;
+  for (const one of needs) {
+    if (askedSignIns.has(keyOf(one))) continue;
+    askedSignIns.add(keyOf(one));
+    const { entry, need } = one;
+    const builtin = entry.name === DEFAULT_LOGIN;
+    const who = builtin ? "Your default login" : `"${entry.name}"`;
+    const how = `${need.as ? `Sign in as ${need.as}` : "Sign in again"}${builtin ? ", with /login in Claude Code" : ""}.`;
+    const text = `${who} needs you: ${need.what.toLowerCase()}. ${how}`;
+    const answer = await vscode.window.showWarningMessage(text, ...(builtin ? [] : ["Sign in"]));
+    if (answer === "Sign in") signIn(entry.name);
+  }
 }
 
 /** Join requests already asked about in this window, so each is asked once. */
@@ -58,4 +88,4 @@ async function offerJoins(sync) {
   }
 }
 
-module.exports = { announceMoves, offerJoins };
+module.exports = { announceMoves, askSignIns, offerJoins };

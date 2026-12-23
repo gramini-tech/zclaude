@@ -64,7 +64,7 @@ describe("a row's windows", () => {
       account("idle", { fiveHour: window(0, null), weekly: window(26, DAY) }),
       account("big", { fiveHour: null, weekly: window(100, 2 * DAY) }),
       account("unread", { state: "throttled", fiveHour: null, weekly: null }),
-      account("out", { state: "unauthorized" }),
+      account("out", { state: "ok" }, { signIn: { why: "signedOut", as: "me@example.test · Example" } }),
       { name: "ml", primary: false, url: "http://ml" },
     ];
     const html = panel({ entries });
@@ -268,5 +268,37 @@ describe("the view in memory", () => {
     view.forget();
     await view.current();
     assert.ok(asked.includes("usage"), "the next refresh is an ordinary one");
+  });
+});
+
+describe("a login only the person can repair", () => {
+  const as = "vip@example.test · personal";
+  // As the daemon gave it on 23 Dec: numbers still there, the login dead.
+  const dead = { ...WORK, signIn: { why: "expired", as } };
+  const side = account("side", WORK.usage);
+
+  it("takes the place of the numbers, says who to sign in as, and is one click away", () => {
+    const html = panel({ entries: [dead, side], chosen: { account: "work", pinned: false, followed: true } });
+    assert.equal(rowOf(html, "work"), `work Login expired sign in as ${as}`);
+    assert.match(html, /errorForeground/u);
+    assert.match(html, /command:zclaude\.signIn\?%5B%22work%22%5D/u);
+    assert.match(rowOf(html, "side"), /29%/u, "the others are as they were");
+    const wrong = panel({ entries: [{ ...dead, signIn: { why: "wrongAccount", as } }] });
+    assert.match(rowOf(wrong, "work"), /Signed in to another account sign in as vip@/u);
+  });
+
+  it("is said in the bar in words for this window's account, by name for another", () => {
+    const bar = (name) =>
+      statusBarText({ entries: [dead, side], chosen: { account: name, pinned: false, followed: true } });
+    assert.equal(bar("work"), "zc $(error) work: login expired");
+    assert.equal(bar("side"), "zc side $(error) work");
+  });
+
+  it("is in the menu with the account to use, and picking it signs in", () => {
+    const row = quickPickItems({ entries: [dead], chosen: { account: "work", pinned: false } }).find(
+      (one) => one.name === "work",
+    );
+    assert.equal(row.description, `$(error) Login expired: sign in as ${as}`);
+    assert.equal(row.needsSignIn, true);
   });
 });

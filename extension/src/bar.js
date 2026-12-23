@@ -7,11 +7,11 @@
 "use strict";
 
 const vscode = require("vscode");
-const { CLAUDE_CODE_EXTENSION, claudeMissing } = require("./accounts.js");
+const { CLAUDE_CODE_EXTENSION, DEFAULT_LOGIN, claudeMissing, signInAlarms } = require("./accounts.js");
 const { PROBLEMS, hoverPanel, statusBarText } = require("./hover.js");
 const { change, isDown, readMode, readView, view } = require("./calls.js");
-const { announceMoves, offerJoins } = require("./notices.js");
-const { reportTooOld } = require("./terminal.js");
+const { announceMoves, askSignIns, offerJoins } = require("./notices.js");
+const { reportTooOld, signInTerminal } = require("./terminal.js");
 const { state, sayOutage, log, tell } = require("./host.js");
 
 const MODE_ICONS = Object.freeze({ claude: "$(gear)", auto: "$(shield)", edits: "$(edit)", bypass: "$(warning)" });
@@ -88,6 +88,12 @@ function paint(item, text, hover) {
   if (typeof current === "string" || current?.value !== hover) item.tooltip = panel(hover);
 }
 
+/** Colour an item as an error while something needs the person, and plain again after. */
+function raise(item, needed) {
+  if (Boolean(item.backgroundColor) === needed) return;
+  item.backgroundColor = needed ? new vscode.ThemeColor("statusBarItem.errorBackground") : undefined;
+}
+
 /** Whether each item is on screen, as this module last set it. */
 const shown = new WeakMap();
 
@@ -109,6 +115,8 @@ function conceal(item) {
 function showProblem(problem, error = null) {
   const detail = error ? [error.message, error.hint].filter(Boolean).join(" ") : null;
   paint(state.item, statusBarText({ problem }), hoverPanel({ problem, detail }));
+  // The colour belongs to a login that needs someone, which nothing can say now.
+  raise(state.item, false);
   if (state.modeItem) conceal(state.modeItem);
   if (problem === PROBLEMS.down) sayOutage(error);
 }
@@ -129,6 +137,8 @@ async function refresh() {
     const { mode, ...accounts } = await readView();
     const editorClaude = Boolean(vscode.extensions.getExtension(CLAUDE_CODE_EXTENSION));
     paint(state.item, statusBarText(accounts), hoverPanel({ ...accounts, editorClaude }));
+    raise(state.item, signInAlarms(accounts.entries, accounts.chosen?.account ?? DEFAULT_LOGIN).length > 0);
+    askSignIns(accounts, signInTerminal).catch((error) => log(`sign-in notice: ${error.message}`));
     paintMode(mode);
     offerJoins(accounts.sync).catch((error) => log(`join request: ${error.message}`));
     announceMoves(accounts.router);

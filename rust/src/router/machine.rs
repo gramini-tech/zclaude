@@ -63,6 +63,8 @@ pub struct AccountState {
     pub access_expired: bool,
     pub quarantined: bool,
     pub drifted: bool,
+    /// The account the profile is for, as a person reads it: who to sign in as when it needs it.
+    pub own: Option<String>,
     /// Taken out of contention by hand (`zclaude account lock`), while the lock holds.
     pub locked: Option<Hold>,
     /// Five-hour windows per weekly budget, learned from its readings (`None`: the prior).
@@ -222,6 +224,7 @@ fn standing(
                 "drifted": a.drifted,
                 "overage": a.overage,
                 "locked": crate::router::locks::view(a.locked.as_ref(), a.facts_on(home), None, now),
+                "signIn": a.facts_on(home).sign_in(a.own.as_deref()),
                 "weight": a.weight(),
                 "sessions": a.sessions,
                 "windows": a.windows.iter().map(window_view).collect::<Vec<_>>(),
@@ -579,6 +582,9 @@ impl Machine {
                         .as_deref(),
                 ),
                 drifted,
+                own: account
+                    .as_ref()
+                    .map(|bound| crate::accounts::binding::describe_binding(Some(bound))),
                 windows_per_week: learned.0,
                 burn: learned.1,
                 windows: windows_of(entry),

@@ -678,20 +678,28 @@ live or cached for six hours (`--force` asks again).
 ## When a login has expired
 
 A refresh token that the server has rejected reads as `login expired`, and a profile with no usable
-token at all reads as `sign in to see usage`. Neither is fixed by waiting, so every surface that
-shows the state also shows the way out of it.
+token at all reads as `signed out`. Neither is fixed by waiting, so every surface names the account
+that needs you and who to sign in as, in place of numbers that would make it look healthy.
 
 ```
 work      anthropic you@company.com · Acme Inc    shares config + history
-           login expired
-           fix it: run `zclaude account login work`
+
+work: login expired, sign in as you@company.com · Acme Inc   → run `zclaude account login work`
 ```
 
 In the launch menu the same thing appears on the detail line under the highlighted row, and **`s`**
 signs that profile in without leaving the picker, then launches it. **`a` adds a profile** from the
 same menu. The default login's row is read-only: when it has expired, Claude Code asks for a sign-in
-itself the moment you launch it. In the editor, the row gets a **sign in** link that opens a
-terminal with the command already typed, because the flow needs a browser.
+itself the moment you launch it. In the editor, the status bar turns red and names the account, a
+notice says who to sign in as, once, and the row in the hover has a **sign in as** link that opens a
+terminal running the command, because the flow needs a browser. The console says the same above its
+overview and its profiles. A login nobody ever signed in to is only an alarm when new sessions start
+on it.
+
+A session never has its sign-in replaced under it. If you sign a profile in to another account than
+its own, zclaude puts its own login back only while that copy still works and no session is using the
+new one. Otherwise the profile starts on the login you gave it, takes no routed work, and is shown
+as signed in to another account until you sign it in as its own.
 
 Usage costs a network call per profile; the launch menu makes none. Answers are cached for a
 minute and a `Retry-After` is obeyed across every surface, so the CLI and the extension cannot

@@ -6,6 +6,7 @@ import { clock, dateTime, inText, level, resetsText } from "../format.js";
 import { tiersOf } from "../state.js";
 import { head, notice, pill, section } from "../ui.js";
 import { createLockUi, PADLOCK } from "./lock.js";
+import { signInBanner } from "./sign-in.js";
 
 const WINDOW_NAMES = { fiveHour: "5-hour", weekly: "Weekly" };
 
@@ -144,6 +145,7 @@ export function createOverviewPage(actions = null) {
         "section",
         {},
         title,
+        signInBanner(accounts, actions),
         offNotice(overview),
         orderSection(ranking, now),
         section("Sitting out", sittingOutList(ranking?.sittingOut, now), rank),

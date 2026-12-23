@@ -50,23 +50,23 @@ pub struct Found {
 /// holds. The default login's item is the bare `Claude Code-credentials`, a
 /// profile's is derived from its directory; [`crate::model::credentials::Login`] names either.
 pub fn read_login(security: &impl Security, login: &Login, env: &Env) -> Found {
-    let on_disk = std::fs::symlink_metadata(login.file()).is_ok();
+    // Where there is no Keychain, or nothing in it, the login is the file's.
+    let on_disk = || {
+        let there = std::fs::symlink_metadata(login.file()).is_ok();
+        Found {
+            where_: if there { Where::File } else { Where::None },
+            secret: std::fs::read_to_string(login.file()).ok(),
+        }
+    };
     if !keychain::claude_uses_keychain(env) {
-        // No Keychain to read: the file is looked at, never parsed for its text (Node on Linux).
-        return Found {
-            where_: if on_disk { Where::File } else { Where::None },
-            secret: None,
-        };
+        return on_disk();
     }
     match crate::model::credentials::read_login(security, login, env) {
         Ok(Some(secret)) => Found {
             where_: Where::Keychain,
             secret: Some(secret),
         },
-        Ok(None) => Found {
-            where_: if on_disk { Where::File } else { Where::None },
-            secret: None,
-        },
+        Ok(None) => on_disk(),
         Err(_) => Found {
             where_: Where::Unknown,
             secret: None,
@@ -131,8 +131,15 @@ impl Probe {
     }
 }
 
-fn signed_in(login: &Found) -> SignedIn {
+#[must_use]
+pub fn signed_in(login: &Found) -> SignedIn {
+    // What is stored may be what a sign-out leaves behind: a login with no token in it.
+    let blank = login
+        .secret
+        .as_deref()
+        .is_some_and(|text| crate::model::credentials::parse_login(text).is_none());
     match login.where_ {
+        _ if blank => SignedIn::Yes(false),
         Where::Unknown => SignedIn::Unknown("unknown"),
         Where::None => SignedIn::Yes(false),
         _ => SignedIn::Yes(true),

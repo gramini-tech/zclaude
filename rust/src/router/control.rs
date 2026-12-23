@@ -199,6 +199,7 @@ const PAGE: &[(&str, &str, &[u8])] = &[
     ),
     page!("/app/pages/add.js", "/assets/app/pages/add.js", JS),
     page!("/app/pages/lock.js", "/assets/app/pages/lock.js", JS),
+    page!("/app/pages/sign-in.js", "/assets/app/pages/sign-in.js", JS),
     page!(
         "/app/pages/login-panel.js",
         "/assets/app/pages/login-panel.js",

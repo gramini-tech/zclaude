@@ -34,6 +34,7 @@ fn state(name: &str, weight: f64, five: f64, weekly: f64) -> AccountState {
         locked: None,
         quarantined: false,
         drifted: false,
+        own: None,
         windows_per_week: None,
         burn: None,
         windows: vec![

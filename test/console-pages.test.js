@@ -468,3 +468,16 @@ test("router: routing on, the mode, and the kill switch both ways", () => {
   buttonNamed(back, "Switch zclaude on").click();
   assert.deepEqual(calls.pop(), ["on"]);
 });
+
+test("a dead login is said at the top of the overview and the profiles, with who to sign in as", () => {
+  const actions = { open: () => {} };
+  const dead = { ...PROFILES[0], builtin: false, name: "work", signIn: { why: "expired", as: "me@example.test" } };
+  const overview = { ...OVERVIEW, accounts: [{ ...OVERVIEW.accounts[0], ...dead }] };
+  const pages = [
+    rendered(createOverviewPage(actions), { overview, ranking: RANKING }),
+    rendered(createProfilesPage(actions), { profiles: [dead] }),
+  ];
+  for (const page of pages) assert.match(read(page), /work login expired: sign in as me@example\.test/u);
+  const well = rendered(createProfilesPage(actions), { profiles: PROFILES });
+  assert.doesNotMatch(read(well), /sign in as/u);
+});

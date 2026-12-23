@@ -23,7 +23,7 @@ use crate::accounts::create::server_fields;
 use crate::accounts::identity::{Identity, binding_of, describe_identity};
 use crate::accounts::local::{describe_model, describe_network};
 use crate::accounts::paths::{config_file_path, default_login_dir};
-use crate::accounts::probe::{Probe, SignedIn, Where, account_label, probe, read_login};
+use crate::accounts::probe::{Probe, SignedIn, account_label, probe, read_login, signed_in};
 use crate::accounts::seed::canonical;
 use crate::accounts::support;
 use crate::model::keychain::Keychain;
@@ -232,17 +232,19 @@ pub fn describe_share(share: (bool, bool)) -> String {
     }
 }
 
-/// The row's `locked` field: why the router sends this profile no work, or `null`. A hand
-/// lock, a signed-out or expired login and a renewal quarantine are read here; a refusal's
-/// sit-out lives in the router and shows on `api/state` only.
-#[must_use]
-pub fn lock_view(profile: &Profile, probe: &Probe, renew: &RenewState, home: &Home) -> Value {
-    let now = crate::model::time::now_js();
+/// What one read of a profile says keeps its login from being used.
+fn facts_of<'a>(
+    profile: &'a Profile,
+    probe: &Probe,
+    renew: &RenewState,
+    home: &'a Home,
+    now: f64,
+) -> Facts<'a> {
     let login = probe
         .secret
         .as_deref()
         .and_then(crate::model::credentials::parse_login);
-    let facts = Facts {
+    Facts {
         signed_out: probe.signed_in == Some(SignedIn::Yes(false)),
         refresh_expired: login
             .as_ref()
@@ -258,8 +260,26 @@ pub fn lock_view(profile: &Profile, probe: &Probe, renew: &RenewState, home: &Ho
             login.as_ref().and_then(OAuth::lineage).as_deref(),
         ),
         here: Some((home, profile.name.as_str())),
-    };
+    }
+}
+
+/// The row's `locked` field: why the router sends this profile no work, or `null`. A hand
+/// lock, a signed-out or expired login and a renewal quarantine are read here; a refusal's
+/// sit-out lives in the router and shows on `api/state` only.
+#[must_use]
+pub fn lock_view(profile: &Profile, probe: &Probe, renew: &RenewState, home: &Home) -> Value {
+    let now = crate::model::time::now_js();
+    let facts = facts_of(profile, probe, renew, home, now);
     locks::view(Hold::of(profile, now).as_ref(), facts, None, now)
+}
+
+/// The row's `signIn` field (`locks::Facts::sign_in`): whether the login needs the person.
+fn sign_in_view(profile: &Profile, probe: &Probe, renew: &RenewState, home: &Home) -> Value {
+    if profile.provider != ProviderId::Anthropic {
+        return Value::Null;
+    }
+    let account = profile.account().map(|bound| describe_binding(Some(bound)));
+    facts_of(profile, probe, renew, home, crate::model::time::now_js()).sign_in(account.as_deref())
 }
 
 /// A profile's summary: one object per row, for `account list --json` and the API.
@@ -281,6 +301,7 @@ pub fn summary(row: &Row, shared: &Shared, renew: &RenewState) -> Value {
         "binding": binding_summary(profile, probe.identity.as_ref()),
         "roles": crate::model::roles::to_value(&profile.roles),
         "locked": lock_view(profile, probe, renew, &row.home),
+        "signIn": sign_in_view(profile, probe, renew, &row.home),
     });
     if let Some(fields) = server_fields(profile)
         && let (Some(out), Some(fields)) = (out.as_object_mut(), fields.as_object())
@@ -532,12 +553,10 @@ pub fn default_login_row(home: &Home, env: &Env, security: &impl Security, now: 
     let identity = default_identity(env);
     let dir = default_login_dir(env);
     let login = read_login(security, &default_login(env), env);
-    let signed_in = match login.where_ {
-        Where::Unknown => SignedIn::Unknown("unknown"),
-        Where::None => SignedIn::Yes(false),
-        _ => SignedIn::Yes(true),
-    };
+    let signed_in = signed_in(&login);
     let label = account_label(identity.as_ref());
+    let sign_in =
+        (signed_in == SignedIn::Yes(false)).then(|| json!({ "why": "signedOut", "as": label }));
     let key = binding_of(identity.as_ref()).map(|b| b.account_key());
     let (since, previous) = notice_default_login(home, key.as_deref(), label.as_deref(), now);
     let account = label.unwrap_or_else(|| match signed_in {
@@ -550,6 +569,7 @@ pub fn default_login_row(home: &Home, env: &Env, security: &impl Security, now: 
         "provider": "anthropic",
         "dir": canonical(&dir),
         "signedIn": signed_in,
+        "signIn": sign_in,
         "identity": identity,
         "accountKey": key.clone().unwrap_or_else(|| "slot:claude".to_owned()),
         "account": account,

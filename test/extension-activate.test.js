@@ -192,12 +192,18 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
       ">40%&nbsp;",
       ">10%&nbsp;",
       ">2h</span>",
-      "sign in to Claude Code",
+      "sign in, with /login in Claude Code",
     ]) {
       assert.ok(first.includes(word), `the hover carries ${word}`);
     }
     assert.match(first, />(2d|1d&nbsp;24h)<\/span>/u, "the week's reset stands beside its number");
-    assert.equal(account.text, "zc $(circle-slash)", "the default login is signed out, so the bar marks it");
+    assert.equal(account.text, "zc $(error) default: signed out", "new sessions start on a login that is signed out");
+    assert.equal(account.backgroundColor?.id, "statusBarItem.errorBackground");
+    const bar = require("../extension/src/bar.js");
+    bar.showProblem(require("../extension/src/hover.js").PROBLEMS.failed);
+    assert.equal(account.backgroundColor, undefined, "a daemon that cannot be read names no login to repair");
+    await bar.refreshAll();
+    assert.equal(account.backgroundColor?.id, "statusBarItem.errorBackground");
     assert.equal(mode.text, "$(gear) claude");
     assert.equal(recorded.terminals.length, 0, "reading any of it spawned no process");
     world.extension = extension;
@@ -214,6 +220,7 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
       `after POST use pro: bar "${account.text}" ${Math.round(performance.now() - world.written)} ms after the write; hover:\n${hover()}`,
     );
     assert.notEqual(took, null, "the bar names the new account");
+    assert.equal(account.backgroundColor, undefined, "the unused default login, never signed in, is no alarm");
     assert.ok(took < WITHIN_MS, `the re-render took ${took} ms`);
     assert.match(hover(), /codicon-check[^]*<b>pro<\/b>/u, "the hover marks the new account");
     assert.notEqual(hover(), before);
@@ -591,6 +598,11 @@ function stubVscode(world) {
     MarkdownString: class {
       constructor(value) {
         this.value = value;
+      }
+    },
+    ThemeColor: class {
+      constructor(id) {
+        this.id = id;
       }
     },
     ConfigurationTarget: { Global: 1, Workspace: 2 },

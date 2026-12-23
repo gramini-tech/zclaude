@@ -69,6 +69,28 @@ pub struct Facts<'a> {
 }
 
 impl Facts<'_> {
+    /// What only the person can repair, as every client is told it: `wrongAccount`, `signedOut` or
+    /// `expired`. An access token that ran out is not one: the renewal replaces it.
+    fn sign_in_why(&self) -> Option<&'static str> {
+        if self.signed_out {
+            Some("signedOut")
+        } else if self.drifted {
+            Some("wrongAccount")
+        } else if self.refresh_expired || self.quarantined {
+            Some("expired")
+        } else {
+            None
+        }
+    }
+
+    /// The `signIn` field of an account or profile row: `null`, or `{why, as}` with the account to
+    /// sign in as (`null` for a profile that never had one).
+    #[must_use]
+    pub fn sign_in(&self, account: Option<&str>) -> Value {
+        self.sign_in_why()
+            .map_or(Value::Null, |why| json!({ "why": why, "as": account }))
+    }
+
     /// The login's own problem, as a person reads it, with what fixes it; `None` when the login is usable.
     fn auth_why(&self) -> Option<String> {
         if self.signed_out {
@@ -81,7 +103,8 @@ impl Facts<'_> {
             "signed in to the wrong account"
         } else if self.refresh_expired {
             "the login has expired"
-        } else if self.access_expired {
+        } else if self.access_expired && !self.quarantined {
+            // With its renewal refused no new one is coming: that is the thing to say (below).
             "the access token has expired"
         } else {
             return None;
@@ -129,7 +152,7 @@ pub fn view(
         return json!({ "until": null, "why": why, "source": "auth" });
     }
     if facts.quarantined {
-        return json!({ "until": null, "why": "its renewal was refused; sign in again", "source": "quarantine" });
+        return json!({ "until": null, "why": "the login has expired; sign in again", "source": "quarantine" });
     }
     match sit_out {
         Some(out) => json!({ "until": out.until_ms, "why": out.why, "source": "penalty" }),

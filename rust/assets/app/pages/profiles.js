@@ -4,6 +4,7 @@
 import { button, el, table } from "../dom.js";
 import { head, link, notice } from "../ui.js";
 import { PADLOCK } from "./lock.js";
+import { signInBanner, signInText } from "./sign-in.js";
 
 /** `config + history` for what a profile shares. */
 export function shareText(share) {
@@ -41,7 +42,14 @@ function rowCells(row, actions) {
     : el("span", {}, el("b", { text: row.name }), el("span", { class: "muted", text: " (the default login)" }));
   const check = managed ? button("Check", () => actions.check(row.name)) : null;
   const label = row.locked ? el("span", {}, name, ` ${PADLOCK}`) : name;
-  return [label, providerText(row), row.account ?? "", row.signedIn ? "yes" : "no", shareText(row.share), check];
+  return [
+    label,
+    providerText(row),
+    row.account ?? "",
+    signInText(row) || (row.signedIn ? "yes" : "no"),
+    shareText(row.share),
+    check,
+  ];
 }
 
 /** One row per profile; "Open" and "Check" for the ones zclaude manages. */
@@ -73,7 +81,14 @@ export function createProfilesPage(actions) {
               ["Name", "Provider", "Account", "Signed in", "Shares", ""],
               profileRows(profiles, { ...actions, check }),
             );
-      return el("section", {}, head("Profiles", count, add), checkReport(view.report), body);
+      return el(
+        "section",
+        {},
+        head("Profiles", count, add),
+        signInBanner(profiles, actions),
+        checkReport(view.report),
+        body,
+      );
     },
   };
 }

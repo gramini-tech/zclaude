@@ -24,8 +24,10 @@ rest, and every one names what it does in its tooltip:
 - a dot and a number: the sessions open on it, filled while one is working;
 - play: start new sessions on this account (`zclaude use`);
 - a padlock: lock the account so no new work goes to it, or, closed, why it is locked;
-- a key: the login has expired; it opens a terminal running `zclaude account login <name>`. For the
-  default login Claude Code asks for its own sign-in.
+- a red error in place of the numbers: the login has expired, is signed out, or holds another account.
+  The link under it names the account to sign in as and opens a terminal running `zclaude account login
+<name>`; for the default login, use `/login` in Claude Code. The status bar turns red and names the
+  account too, and a notice asks once.
 
 The line of column titles has the router (a click turns it on or off), the roles mode when roles are
 in use, and sync (a click syncs now), then refresh, add an account, the console and the menu. Sentences

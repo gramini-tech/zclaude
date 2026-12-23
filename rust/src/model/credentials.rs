@@ -204,14 +204,15 @@ pub struct OAuth {
     pub blob: Value,
 }
 
-/// Node's `parseCredential`: an object with a string `claudeAiOauth.accessToken`, else no login.
+/// Node's `parseCredential`: an object with a string `claudeAiOauth.accessToken`, else no login. An
+/// empty one is no login either: Claude Code blanks the tokens and keeps the rest when it signs out.
 #[must_use]
 pub fn parse_login(text: &str) -> Option<OAuth> {
     let blob: Value = serde_json::from_str(text).ok()?;
     let oauth = blob.get("claudeAiOauth")?;
     let text = |f: &str| oauth.get(f).and_then(Value::as_str).map(str::to_owned);
     Some(OAuth {
-        access_token: text("accessToken")?,
+        access_token: text("accessToken").filter(|token| !token.is_empty())?,
         refresh_token: text("refreshToken"),
         expires_at_ms: oauth.get("expiresAt").and_then(Value::as_f64),
         refresh_expires_at_ms: oauth.get("refreshTokenExpiresAt").and_then(Value::as_f64),
@@ -271,6 +272,17 @@ mod tests {
             },
             asked: Mutex::default(),
         }
+    }
+
+    /// What a sign-out in Claude Code leaves in the store: the login with its tokens blanked.
+    #[test]
+    fn a_login_with_no_token_in_it_is_no_login() {
+        let text = |token: &str| {
+            serde_json::json!({ "claudeAiOauth": { "accessToken": token, "refreshToken": "" } })
+                .to_string()
+        };
+        assert!(parse_login(&text("")).is_none());
+        assert!(parse_login(&text("t")).is_some());
     }
 
     #[test]

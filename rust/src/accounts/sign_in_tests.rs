@@ -330,3 +330,48 @@ fn nothing_is_put_back_under_a_running_session() {
     assert!(said.contains("a session is using this one"), "{said}");
     assert!(profile.holds("mine"));
 }
+
+/// The one answer every client shows: whether a login needs the person, why, and who to sign in as.
+#[test]
+fn a_row_says_which_account_to_sign_in_as_when_its_login_no_longer_works() {
+    let need = |profile: &Drifted| {
+        let (rows, _) = call(&profile.scratch, "GET", "profiles", json!({}));
+        let rows = rows.unwrap();
+        let row = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "work")
+            .unwrap()
+            .clone();
+        (row["signIn"].clone(), row["locked"]["why"].clone())
+    };
+    let own = "me@example.com · Example Inc";
+    let profile = Drifted::new(FAR);
+    assert_eq!(
+        need(&profile).0,
+        json!({ "why": "wrongAccount", "as": own })
+    );
+    profile.sign_in("own", FAR, "o");
+    assert_eq!(need(&profile).0, json!(null), "a login that works");
+    // Its access token alone has run out: the renewal's to replace, nobody is asked for anything.
+    profile.sign_in("own", 1_000, "o");
+    assert_eq!(
+        need(&profile),
+        (json!(null), json!("the access token has expired"))
+    );
+    // The renewal was refused: the same login now needs the person, and the lock says that instead.
+    let print = crate::model::renew_state::fingerprint("own-refresh").unwrap();
+    let mut state = crate::model::renew_state::RenewState::read(&profile.scratch.home);
+    state
+        .quarantined
+        .insert("work".into(), json!({ "fingerprint": print, "at": "t" }));
+    state.write(&profile.scratch.home).unwrap();
+    assert_eq!(
+        need(&profile),
+        (
+            json!({ "why": "expired", "as": own }),
+            json!("the login has expired; sign in again")
+        )
+    );
+}

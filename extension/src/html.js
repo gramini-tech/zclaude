@@ -19,6 +19,11 @@ function tip(text) {
   return text ? ` title="${escapeHtml(text)}"` : "";
 }
 
+/** Text that has to be seen: the theme's own colour for an error. */
+function alarm(html) {
+  return `<span style="color:var(--vscode-errorForeground);">${html}</span>`;
+}
+
 /** Text that never wraps: a break inside "1h 12m" would put the "12m" on a line of its own. */
 function unbroken(text) {
   return escapeHtml(text).replaceAll(" ", "&nbsp;");
@@ -44,4 +49,4 @@ function button(name, title, command, ...args) {
   return link(quiet(icon(name)), title, command, ...args);
 }
 
-module.exports = { button, escapeHtml, icon, link, quiet, tip, unbroken };
+module.exports = { alarm, button, escapeHtml, icon, link, quiet, tip, unbroken };

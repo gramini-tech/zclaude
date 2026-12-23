@@ -114,20 +114,15 @@ fn notes_for(
     let mut notes = Vec::new();
     for row in plans {
         let name = text(row, "name");
+        if let Some(need) = row.get("signIn").filter(|n| !n.is_null()) {
+            notes.push(sign_in_note(name, need, marks.arrow));
+            continue;
+        }
         let state = readings.get(name).map_or("", |u| text(u, "state"));
         if let Some(hint) = sign_in_hint(state, name, name == "claude") {
             notes.push(format!(
                 "{name}: {}   {} {}",
                 hint.why, marks.arrow, hint.how
-            ));
-        }
-        if row.pointer("/binding/state").and_then(Value::as_str) == Some("drifted") {
-            let bound = row
-                .pointer("/binding/boundTo")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            notes.push(format!(
-                "{name} is signed in to the wrong account (it is for {bound})"
             ));
         }
     }
@@ -142,6 +137,26 @@ fn notes_for(
         ));
     }
     notes
+}
+
+/// What a login only the person can repair needs, from the row's `signIn`: what is wrong, the
+/// account to sign in as, and the command.
+fn sign_in_note(name: &str, need: &Value, arrow: &str) -> String {
+    let why = match text(need, "why") {
+        "signedOut" => "signed out",
+        "wrongAccount" => "signed in to another account",
+        _ => "login expired",
+    };
+    let who = match text(need, "as") {
+        "" => String::new(),
+        account => format!(", sign in as {account}"),
+    };
+    let how = if name == "claude" {
+        "/login in Claude Code".to_owned()
+    } else {
+        format!("run `zclaude account login {name}`")
+    };
+    format!("{name}: {why}{who}   {arrow} {how}")
 }
 
 /// Everything the table is drawn from.

@@ -25,6 +25,7 @@ const vscode = {
   workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }), workspaceFolders: [] },
   commands: { registerCommand: () => disposable(), executeCommand: async () => {} },
   window: {
+    state: { focused: true },
     showQuickPick: async (choices, options) => {
       editor.quickPicks.push({ choices, options });
       return editor.answers.pick?.(choices, options) ?? null;
@@ -90,6 +91,7 @@ const { lockAccount, setRoles, setRolesMode, unlockAccount } = require("../exten
 const { assignable, modeChoices, rolesText, roleChoices } = require("../extension/src/roles.js");
 const { consoleHtml, openConsole, originOf } = require("../extension/src/panel.js");
 const { state } = require("../extension/src/host.js");
+const { askSignIns } = require("../extension/src/notices.js");
 const { clock } = require("../extension/src/usage.js");
 
 const NOW = new Date(2026, 11, 20, 10, 0).getTime();
@@ -420,5 +422,39 @@ describe("setting roles and the mode from the editor", () => {
     editor.answers.pick = (choices) => choices.find((one) => one.mode === "failover");
     await setRolesMode();
     assert.deepEqual(state.daemon.calls, [], "the mode it already has is not sent again");
+  });
+});
+
+describe("asking for a sign-in", () => {
+  const dead = { name: "work", signIn: { why: "expired", as: "me@example.test" } };
+  const signedIn = [];
+  const ask = (entries, account = "work") =>
+    askSignIns({ entries, chosen: { account } }, (name) => {
+      signedIn.push(name);
+    });
+
+  it("names the account and who to sign in as, once each time it happens, from the window in front", async () => {
+    vscode.window.state.focused = false;
+    await ask([dead]);
+    assert.deepEqual(editor.warnings, [], "a window behind says nothing");
+    vscode.window.state.focused = true;
+    editor.answers.warning = "Sign in";
+    await ask([dead]);
+    await ask([dead]);
+    assert.equal(editor.warnings.length, 1);
+    assert.equal(editor.warnings[0].text, '"work" needs you: login expired. Sign in as me@example.test.');
+    assert.deepEqual(signedIn, ["work"]);
+    await ask([{ name: "work", signIn: null }]);
+    await ask([dead]);
+    assert.equal(editor.warnings.length, 2, "repaired, then dead again: said again");
+  });
+
+  it("asks for a login that never had an account only where new sessions start on it", async () => {
+    vscode.window.state.focused = true;
+    const never = { name: "later", signIn: { why: "signedOut", as: null } };
+    await ask([never]);
+    assert.deepEqual(editor.warnings, []);
+    await ask([never], "later");
+    assert.equal(editor.warnings.at(-1).text, '"later" needs you: signed out. Sign in again.');
   });
 });

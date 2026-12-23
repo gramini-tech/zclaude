@@ -29,11 +29,11 @@ const {
   removeProfile,
   setRoles,
   setRolesMode,
-  signInNamed,
   unlockAccount,
   unpin,
 } = require("./profiles.js");
 const { openConsole } = require("./panel.js");
+const { signInTerminal } = require("./terminal.js");
 const { killSwitchOff, killSwitchOn, routerOff, routerOn } = require("./router.js");
 const { syncLogin, syncNow, syncOff, syncOn } = require("./sync.js");
 const { readView, view } = require("./calls.js");
@@ -81,7 +81,7 @@ function activate(context) {
     command("zclaude.syncLogin", () => syncLogin()),
     command("zclaude.syncNow", () => syncNow()),
     command("zclaude.syncOff", () => syncOff()),
-    command("zclaude.signIn", (name) => signInNamed(name)),
+    command("zclaude.signIn", (name) => signInTerminal(name)),
     command("zclaude.add", () => addProfile()),
     command("zclaude.remove", async () => removeProfile((await readView()).entries)),
     command("zclaude.lock", (name) => lockAccount(name)),

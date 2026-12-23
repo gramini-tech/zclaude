@@ -61,17 +61,6 @@ async function installShims() {
   await offerRestart("Claude Code sessions in this editor now follow `zclaude use`.");
 }
 
-/**
- * Sign one profile in, for a row whose login has expired.
- *
- * The flow opens a browser and waits on a code coming back, which an extension
- * has nowhere to host, so the editor opens a terminal with the command typed.
- * @param {string} name
- */
-function signInNamed(name) {
-  zclaudeTerminal(`zclaude: sign in ${name}`, ["account", "login", name]);
-}
-
 /** Signing in needs a browser and a terminal, so this opens one. */
 function addProfile() {
   zclaudeTerminal("zclaude: add account", ["account", "add"]);
@@ -202,7 +191,6 @@ module.exports = {
   removeProfile,
   setRoles,
   setRolesMode,
-  signInNamed,
   unlockAccount,
   unpin,
 };

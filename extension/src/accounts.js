@@ -23,15 +23,43 @@ function accountOf(profile) {
 
 /** Why an account has no numbers to show. An answer with numbers in it, stale or not, shows them. */
 const STATES = {
-  unauthorized: "sign in to see usage",
-  dead: "login expired",
+  unauthorized: "no reading yet",
+  dead: "no reading yet",
   throttled: "no reading yet",
   offline: "usage unavailable",
   unknown: "no reading yet",
 };
 
-/** The two states a sign-in fixes, and nothing else does. Mirrors `signInHint`. */
-const NEEDS_SIGN_IN = new Set(["unauthorized", "dead"]);
+/** What is wrong with a login only the person can repair, by the daemon's `signIn.why`. */
+const SIGN_IN_WHY = Object.freeze({
+  expired: "Login expired",
+  signedOut: "Signed out",
+  wrongAccount: "Signed in to another account",
+});
+
+/**
+ * What an account needs of the person, or null: what is wrong, and the account to sign in as
+ * (null when it has never had one). The daemon decides (`signIn` on each row); every view
+ * asks here, so none of them can show a dead login as a healthy one.
+ * @returns {{what: string, as: string | null} | null}
+ */
+function signInNeed(entry) {
+  const need = entry?.signIn;
+  if (!need) return null;
+  return { what: SIGN_IN_WHY[need.why] ?? SIGN_IN_WHY.expired, as: need.as ?? null };
+}
+
+/**
+ * The accounts worth an alarm (the bar, a notice). One that never had an account is not: an unused
+ * default login, or a profile added with `--no-login`, is only an alarm where new sessions start on it.
+ * @param {string} account the one new sessions start on
+ */
+function signInAlarms(entries, account) {
+  return entries.filter((entry) => {
+    const need = signInNeed(entry);
+    return need && (need.as || entry.name === account);
+  });
+}
 
 /** A directory compared without a trailing slash, which settings often carry. */
 function normaliseDir(dir) {
@@ -151,7 +179,6 @@ module.exports = {
   AUTO,
   CLAUDE_CODE_EXTENSION,
   DEFAULT_LOGIN,
-  NEEDS_SIGN_IN,
   STATES,
   accountOf,
   busyByName,
@@ -161,6 +188,8 @@ module.exports = {
   profilesOf,
   selection,
   servedOn,
+  signInAlarms,
+  signInNeed,
   shortLabel,
   withUsage,
 };

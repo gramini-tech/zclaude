@@ -229,6 +229,7 @@ fn account_of(
             locked: crate::router::locks::Hold::of(profile, crate::model::time::js(now.ms)),
             quarantined,
             drifted,
+            own: account.map(|bound| crate::accounts::binding::describe_binding(Some(bound))),
             windows_per_week: reads.pace.windows_per_week(&key),
             burn: reads.pace.burn(&key),
             windows: entry

@@ -9,7 +9,7 @@
 
 "use strict";
 
-const { AUTO, DEFAULT_LOGIN, NEEDS_SIGN_IN, accountOf } = require("./accounts.js");
+const { AUTO, DEFAULT_LOGIN, accountOf, signInNeed } = require("./accounts.js");
 const { usageText } = require("./usage.js");
 const { isManual } = require("./lock.js");
 const { assignable, rolesText } = require("./roles.js");
@@ -143,18 +143,19 @@ function quickPickItems({
   const accounts = entries
     .filter((entry) => entry.primary !== false)
     .map((entry) => {
-      const needsSignIn = NEEDS_SIGN_IN.has(entry.usage?.state);
-      const drifted = entry.binding?.state === "drifted" ? `$(warning) signed in as ${entry.binding.signedInAs}` : null;
-      const detail = drifted ?? (needsSignIn ? "$(key) sign in needed" : accountDescription(entry, busy[entry.name]));
+      const need = signInNeed(entry);
+      const detail = need
+        ? `$(error) ${need.what}: ${need.as ? `sign in as ${need.as}` : "sign in"}`
+        : accountDescription(entry, busy[entry.name]);
       return {
         label: `${mark(entry.name === current)} ${entry.name === DEFAULT_LOGIN ? "Default login" : entry.name}`,
-        description: [entry.locked ? "$(lock) locked" : null, detail, rolesText(entry) || null]
+        description: [!need && entry.locked ? "$(lock) locked" : null, detail, rolesText(entry) || null]
           .filter(Boolean)
           .join(" ".repeat(3)),
         action: ACTIONS.use,
         name: entry.name,
         here: entry.name === current,
-        needsSignIn,
+        needsSignIn: Boolean(need),
       };
     });
   const pinning = folder

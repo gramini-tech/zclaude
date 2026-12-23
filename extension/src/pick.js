@@ -6,7 +6,7 @@ const vscode = require("vscode");
 const { ACTIONS, quickPickItems } = require("./menu.js");
 const { change, readPick, readView } = require("./calls.js");
 const { refreshAll } = require("./bar.js");
-const { reportTooOld } = require("./terminal.js");
+const { reportTooOld, signInTerminal } = require("./terminal.js");
 const { killSwitchOff, routerOff, routerOn } = require("./router.js");
 const { syncLogin, syncNow, syncOff, syncOn } = require("./sync.js");
 const {
@@ -17,7 +17,6 @@ const {
   removeProfile,
   setRoles,
   setRolesMode,
-  signInNamed,
   unlockAccount,
   unpin,
 } = require("./profiles.js");
@@ -86,11 +85,12 @@ async function act(chosen, { entries }) {
   }
   // A section heading or anything else without an action does nothing.
   // (Falling through to `use` once reopened the menu for ever.)
-  if (chosen.action !== ACTIONS.use || chosen.here) return;
+  if (chosen.action !== ACTIONS.use) return;
   if (chosen.needsSignIn) {
-    signInNamed(chosen.name);
+    signInTerminal(chosen.name);
     return;
   }
+  if (chosen.here) return;
   await use(chosen.name);
 }
 

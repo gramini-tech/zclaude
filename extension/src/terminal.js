@@ -44,10 +44,19 @@ function zclaudeTerminal(title, args) {
   return terminal;
 }
 
+/**
+ * Sign one profile in. The flow opens a browser and waits on a code coming back, which an
+ * extension has nowhere to host, so the editor opens a terminal with the command in it.
+ * @param {string} name
+ */
+function signInTerminal(name) {
+  zclaudeTerminal(`zclaude: sign in ${name}`, ["account", "login", name]);
+}
+
 /** This zclaude has no daemon API: offer the update rather than just refusing. */
 async function reportTooOld() {
   const choice = await vscode.window.showWarningMessage(OUTDATED, "Update zclaude");
   if (choice === "Update zclaude") zclaudeTerminal("zclaude: update", ["self", "update"]);
 }
 
-module.exports = { locate, reportMissing, reportTooOld, zclaudeTerminal };
+module.exports = { locate, reportMissing, reportTooOld, signInTerminal, zclaudeTerminal };

@@ -14,15 +14,16 @@ const {
   AUTO,
   CLAUDE_CODE_EXTENSION,
   DEFAULT_LOGIN,
-  NEEDS_SIGN_IN,
   STATES,
   accountOf,
   defaultEntry,
   inUseBy,
   servedOn,
   shortLabel,
+  signInAlarms,
+  signInNeed,
 } = require("./accounts.js");
-const { button, escapeHtml, icon, link, quiet, tip, unbroken } = require("./html.js");
+const { alarm, button, escapeHtml, icon, link, quiet, tip, unbroken } = require("./html.js");
 const { ago, countdown, creditsText, localTime, modelWindows } = require("./usage.js");
 const { isManual, lockText } = require("./lock.js");
 const { rolesText } = require("./roles.js");
@@ -247,25 +248,24 @@ function usageCells(entry, windows, now) {
   const all = (html) => `<td colspan="${windows.length}">${html}</td>`;
   if (entry.primary === false) return all(quiet("your own server, no limits"));
   const own = entry.usage;
-  if (needsSignIn(entry)) return all(signIn(entry));
+  const need = signInNeed(entry);
+  if (need) return all(signIn(entry, need));
   if (own && Object.hasOwn(STATES, own.state)) return all(quiet(escapeHtml(STATES[own.state] || "no usage yet")));
   if (!own) return all("");
   return windows.map(({ what, of }) => windowCell(of(own), what, now)).join("");
 }
 
-/** A login the person has to repair. The default login belongs to Claude Code, which asks for its own. */
-function needsSignIn(entry) {
-  return NEEDS_SIGN_IN.has(entry.usage?.state) || (entry.name === DEFAULT_LOGIN && entry.signedIn === false);
-}
-
-function signIn(entry) {
-  if (entry.name === DEFAULT_LOGIN) return quiet(`${icon("key")}&nbsp;sign in to Claude Code`);
-  return link(
-    `${icon("key")}&nbsp;sign in`,
-    `Sign ${entry.name} in again, in a terminal`,
-    "zclaude.signIn",
-    entry.name,
-  );
+/**
+ * In place of the numbers, which a login that no longer works would only make look healthy: what is
+ * wrong, and a link that names the account to sign in as. The default login belongs to Claude Code.
+ */
+function signIn(entry, { what, as }) {
+  // One that never had an account is a job left for later, not a fault.
+  const said = as ? alarm(`${icon("error")}&nbsp;<b>${unbroken(what)}</b>`) : quiet(unbroken(what));
+  const how = as ? `sign in as ${as}` : "sign in";
+  if (entry.name === DEFAULT_LOGIN) return `${said}<br>${quiet(`${escapeHtml(how)}, with /login in Claude Code`)}`;
+  const title = `Opens a terminal running zclaude account login ${entry.name}`;
+  return `${said}<br>${link(`${icon("key")}&nbsp;${unbroken(how)}`, title, "zclaude.signIn", entry.name)}`;
 }
 
 /** One window: the number and when it resets (no time while nothing of it is running), over its bar. */
@@ -310,7 +310,7 @@ function sessionCells(counts) {
 function actionCells(entry, here, now) {
   if (entry.primary === false) return "<td></td><td></td>";
   const start =
-    here || needsSignIn(entry)
+    here || signInNeed(entry)
       ? ""
       : button("play", `Start new sessions on ${shown(entry.name)}`, "zclaude.use", entry.name);
   return `<td>${start}</td><td align="right">&nbsp;${padlock(entry, now)}</td>`;
@@ -326,12 +326,6 @@ function padlock(entry, now) {
 
 /** The sentences: only what is wrong or has changed, each with the way out where there is one. */
 function notesFor({ entries, chosen, router, sync, editorClaude, now }) {
-  const drifted = entries
-    .filter((entry) => entry.binding?.state === "drifted")
-    .map(
-      ({ name, binding }) =>
-        `<b>${escapeHtml(name)}</b> is for ${escapeHtml(binding.boundTo)} but is signed in as ${escapeHtml(binding.signedInAs)}, so its numbers are the wrong account's.`,
-    );
   const unreachable = (router?.enabled ? (router.alternates ?? []) : [])
     .filter((one) => one.up === false)
     .map((one) => `${escapeHtml(one.name)} is not answering.`);
@@ -342,7 +336,6 @@ function notesFor({ entries, chosen, router, sync, editorClaude, now }) {
     chosen && !chosen.followed
       ? `Only <code>zclaude</code> launches follow this choice. ${link("Install the shims", "So plain claude and this editor follow it too", "zclaude.install")}`
       : "",
-    ...drifted,
     ...unreachable,
     sync?.enabled && sync.lastError ? `The last sync failed: ${escapeHtml(sync.lastError)}` : "",
   ];
@@ -372,10 +365,14 @@ function statusBarText({ entries = [], chosen = null, problem = null, router = n
   if (entries.length === 0) return "zc $(warning)";
   const account = chosen?.account ?? DEFAULT_LOGIN;
   const fallback = defaultEntry(entries);
-  if (account === DEFAULT_LOGIN && fallback?.signedIn === false) return "zc $(circle-slash)";
   const label = account === DEFAULT_LOGIN ? (shortLabel(fallback) ?? "default") : account;
+  const needs = signInAlarms(entries, account);
+  // The one this window starts on is said in words; the others by name, after it.
+  const mine = needs.find((entry) => entry.name === account);
+  if (mine) return `zc $(error) ${label}: ${signInNeed(mine).what.toLowerCase()}`;
   const marks = [chosen?.pinned ? "$(pinned)" : "", label, movedTo(router, account)];
-  return ["zc", ...marks, chosen?.followed === false ? "$(warning)" : ""].filter(Boolean).join(" ");
+  const others = needs.map((entry) => `$(error) ${entry.name}`);
+  return ["zc", ...marks, chosen?.followed === false ? "$(warning)" : "", ...others].filter(Boolean).join(" ");
 }
 
 /** The account answering now, when the router has moved this one's sessions to it. */
