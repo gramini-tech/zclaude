@@ -203,7 +203,7 @@ pub fn first_sentence(text: &str, max: usize) -> String {
     if sentence.len() <= max {
         return sentence.to_owned();
     }
-    let cut = crate::native::tools::boundary(sentence, max.saturating_sub(3));
+    let cut = sentence.floor_char_boundary(max.saturating_sub(3));
     format!("{}…", sentence.get(..cut).unwrap_or_default().trim_end())
 }
 

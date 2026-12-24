@@ -75,6 +75,66 @@ fn line(session: &Value, width: usize, now: f64, marks: &view::Marks) -> String 
     )
 }
 
+/// How many of the daemon's sessions are listed; `--json` has them all.
+const TEAMS: usize = 12;
+
+/// A session of the daemon's as a line: the start of its id, which `cdeck move` and
+/// `cdeck run --resume` take for it, what it does, and what it is about.
+fn team(team: &Value, now: f64, marks: &view::Marks) -> String {
+    let field = |at: &str| team.pointer(at).and_then(Value::as_str).unwrap_or_default();
+    let grey = |text: &str| style(text, Style::Grey);
+    let state = field("/now/state");
+    let dot = match state {
+        "working" => style(&marks.dots.0.to_string(), Style::Green),
+        "waiting" => style("?", Style::Yellow),
+        "failed" => style("!", Style::Red),
+        _ => grey(&marks.dots.1.to_string()),
+    };
+    let id: String = field("/opened/id").chars().take(8).collect();
+    let at = team.pointer("/now/at_ms").and_then(Value::as_f64);
+    let title = match field("/now/title") {
+        "" => "nothing said yet",
+        title => title,
+    };
+    let account = match field("/opened/profile") {
+        "" => String::new(),
+        name => format!(" as {name}"),
+    };
+    let place = format!(
+        "{}{account} in {}",
+        field("/opened/harness"),
+        field("/opened/cwd")
+    );
+    format!(
+        "{dot} {}  {} {} {title} {}",
+        pad(&id, 8),
+        pad(state, 8),
+        grey(&pad(&elapsed(at.unwrap_or(0.0), now), 9)),
+        grey(&place)
+    )
+}
+
+/// The daemon's sessions that are not over. Whether there was any.
+fn teams(overview: &Value) -> bool {
+    let all = overview.get("teams").and_then(Value::as_array);
+    let open: Vec<&Value> = all
+        .into_iter()
+        .flatten()
+        .filter(|t| t.pointer("/now/state").and_then(Value::as_str) != Some("closed"))
+        .collect();
+    let (now, marks) = (crate::model::time::now_js(), view::Marks::for_stdout());
+    for one in open.iter().take(TEAMS) {
+        cli::out(&team(one, now, &marks));
+    }
+    if open.len() > TEAMS {
+        cli::info(&format!(
+            "{} older ones: cdeck sessions --json",
+            open.len() - TEAMS
+        ));
+    }
+    !open.is_empty()
+}
+
 pub fn sessions(parsed: &Parsed, env: &Env) -> Outcome {
     let overview = connect(env)?.get("sessions")?;
     if parsed.flag("json") {
@@ -87,7 +147,11 @@ pub fn sessions(parsed: &Parsed, env: &Env) -> Outcome {
         .into_iter()
         .flatten()
         .collect();
+    let has_teams = teams(&overview);
     if list.is_empty() {
+        if has_teams {
+            return Ok(exit::OK);
+        }
         cli::info("Nothing is running.");
         cli::info("Sessions started by cdeck are tracked here; this machine only.");
         return Ok(exit::OK);
@@ -152,6 +216,20 @@ mod tests {
             line(&session, 7, 1_000.0 + 3.0 * 3_600_000.0, &view::UNICODE),
             "○ work     idle     3h ago    routed  /w/x"
         );
+    }
+
+    #[test]
+    fn a_session_of_the_daemon_is_listed_by_the_start_of_its_id_and_its_first_words() {
+        let one = json!({
+            "opened": {"id": "0123456789ab", "harness": "native", "profile": "work", "cwd": "/w"},
+            "now": {"state": "waiting", "title": "Fix it", "at_ms": 1_000},
+        });
+        let now = 1_000.0 + 3.0 * 3_600_000.0;
+        assert_eq!(
+            team(&one, now, &view::UNICODE),
+            "? 01234567  waiting  3h ago    Fix it native as work in /w"
+        );
+        assert!(!teams(&json!({"teams": [{"now": {"state": "closed"}}]})));
     }
 
     #[test]

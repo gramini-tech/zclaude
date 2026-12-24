@@ -12,7 +12,7 @@ use regex::bytes::{Regex, RegexBuilder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Cx, Done, Tool, Touch, boundary, pile_file, resolve, shown_path};
+use super::{Cx, Done, Tool, Touch, pile_file, resolve, shown_path};
 use crate::native::gate::act::{self, Act};
 use crate::session::block::{Block, Ref};
 
@@ -171,7 +171,7 @@ fn fit(block: Block, room: &mut usize) -> Block {
         *room -= text.len();
         return Block::Code { text, lang, at };
     }
-    let cut = boundary(&text, *room);
+    let cut = text.floor_char_boundary(*room);
     let cut = text
         .get(..cut)
         .and_then(|t| t.rfind('\n'))
@@ -309,7 +309,7 @@ fn lines(reader: &mut impl std::io::BufRead, from: u64, to: u64) -> std::io::Res
 fn push_line(out: &mut String, line: &str) {
     if line.len() > LINE_MAX {
         use std::fmt::Write as _;
-        let cut = boundary(line, LINE_MAX);
+        let cut = line.floor_char_boundary(LINE_MAX);
         let _ = write!(
             out,
             "{}[{} more bytes on this line]",

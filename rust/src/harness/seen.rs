@@ -22,20 +22,14 @@ pub struct Seen {
 
 impl Seen {
     #[must_use]
-    pub fn of(opened: Opened, home: Home) -> Self {
+    pub fn of(opened: Opened, home: Home, env: Env) -> Self {
         Self {
             harness: super::find(&opened.harness),
             file: None,
             opened,
             home,
-            env: Env::process(),
+            env,
         }
-    }
-
-    /// Look for the record as somebody with these variables would.
-    #[cfg(test)]
-    pub fn look_in(&mut self, env: Env) {
-        self.env = env;
     }
 
     /// A line of the log, with what it points to in its place. A line whose record is gone stays

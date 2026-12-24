@@ -120,10 +120,15 @@ fn is(line: &Value, key: &str) -> bool {
 /// a reminder the program added, or something of a subagent, which has a record of its own.
 #[must_use]
 pub fn meaning(line: &Value) -> Option<Body> {
-    if is(line, "isSidechain") || is(line, "isMeta") || is(line, "isCompactSummary") {
+    if is(line, "isSidechain") || is(line, "isMeta") {
         return None;
     }
     let content = line.pointer("/message/content")?;
+    if is(line, "isCompactSummary") {
+        return Some(Body::Folded {
+            summary: content.as_str()?.to_owned(),
+        });
+    }
     match text(line, "type")? {
         // What an error says is in the end of the turn.
         "assistant" if is(line, "isApiErrorMessage") => None,

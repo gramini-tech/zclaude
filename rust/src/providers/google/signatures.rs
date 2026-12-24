@@ -18,7 +18,7 @@ use crate::model::store::{self, Read};
 use crate::providers::translate::gemini::{MemorySignatures, SignatureStore};
 
 /// How long a session's file is kept after it was last written.
-pub const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
+pub const KEEP: Duration = Duration::from_hours(7 * 24);
 
 /// The file name of a session: its own text when that is safe in a path, else a digest of it.
 fn file_name(session: &str) -> String {
@@ -200,7 +200,7 @@ mod tests {
             .write(true)
             .open(dir.path().join("old.json"))
             .unwrap();
-        let eight_days_ago = SystemTime::now() - Duration::from_secs(8 * 24 * 3600);
+        let eight_days_ago = SystemTime::now() - Duration::from_hours(8 * 24);
         old.set_modified(eight_days_ago).unwrap();
         assert_eq!(prune(dir.path(), SystemTime::now(), KEEP), 1);
         assert!(!dir.path().join("old.json").exists());

@@ -218,10 +218,7 @@ fn failed(fault: Fault) -> CliError {
 /// Open the session, or find the one to go on with; and the last event it has.
 fn session(client: &Client, asked: &Asked) -> Result<(SessionId, u64), CliError> {
     if let Some(id) = &asked.resume {
-        let id = SessionId::from(id.as_str());
-        if !id.is_safe() {
-            return Err(CliError::usage(format!("{id} is no session's id.")));
-        }
+        let id = super::session_of(client, id)?;
         let shown = client.get(&format!("sessions/{id}"))?;
         let seq = shown
             .pointer("/now/seq")

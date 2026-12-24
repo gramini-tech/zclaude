@@ -19,6 +19,7 @@ while IFS= read -r line; do
   case $line in
     *'"type":"user"'*)
       uuid=${line#*'"uuid":"'}; uuid=${uuid%%\"*}
+      printf '%s\n' "$line" >>HEARD
       [[ $line == *'"text":"die"'* ]] && { echo "Not logged in" >&2; exit 1; }
       printf '{"type":"user","uuid":"%s","message":{"content":[{"type":"text","text":"x"}]}}\n' "$uuid" >>"$record"
       printf '{"type":"attachment","uuid":"x"}\n' >>"$record"
@@ -35,7 +36,7 @@ done
 "#;
 
 /// The program at `<dir>/fake`, for a session of ours in `cwd` by a person whose home is `dir`.
-/// What it was started with is in `<dir>/args`.
+/// What it was started with is in `<dir>/args`, and the prompts it got in `<dir>/heard`.
 pub fn program(dir: &Path, cwd: &Path, session: &str) -> PathBuf {
     let records = dir
         .join(".claude/projects")
@@ -44,7 +45,8 @@ pub fn program(dir: &Path, cwd: &Path, session: &str) -> PathBuf {
     let record = records.join(format!("{}.jsonl", uuid_of(session)));
     let script = FAKE
         .replace("RECORD", &record.to_string_lossy())
-        .replace("ARGS", &dir.join("args").to_string_lossy());
+        .replace("ARGS", &dir.join("args").to_string_lossy())
+        .replace("HEARD", &dir.join("heard").to_string_lossy());
     let program = dir.join("fake");
     std::fs::write(&program, script).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();

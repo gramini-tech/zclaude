@@ -225,16 +225,6 @@ pub fn shown_path(cwd: &Path, path: &Path) -> String {
     }
 }
 
-/// The largest index up to `at` where `text` can be cut.
-#[must_use]
-pub fn boundary(text: &str, at: usize) -> usize {
-    let mut at = at.min(text.len());
-    while !text.is_char_boundary(at) {
-        at -= 1;
-    }
-    at
-}
-
 /// What is shown of a text that may be long, with secrets masked: all of it, or its start and end
 /// and the number of the pile that has the rest.
 fn kept(cx: &Cx, text: &str, max: usize) -> (String, Option<PileId>) {
@@ -247,8 +237,8 @@ fn kept(cx: &Cx, text: &str, max: usize) -> (String, Option<PileId>) {
         file.write_all(text.as_bytes())?;
         Ok(pile)
     });
-    let head = boundary(&masked, max / 4 * 3);
-    let tail = boundary(&masked, masked.len() - max / 4);
+    let head = masked.floor_char_boundary(max / 4 * 3);
+    let tail = masked.floor_char_boundary(masked.len() - max / 4);
     let (head, tail) = (
         masked.get(..head).unwrap_or_default(),
         masked.get(tail..).unwrap_or_default(),

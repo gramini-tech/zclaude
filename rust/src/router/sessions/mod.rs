@@ -3,6 +3,7 @@
 //! events come out, and a worker is started when there is something for one to do.
 
 pub mod http;
+mod moving;
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -19,9 +20,11 @@ use tokio::sync::{Notify, broadcast, oneshot, watch};
 
 use crate::harness::seen::Seen;
 use crate::harness::{Delta, Place};
+use crate::model::active::{AUTO_ACCOUNT, DEFAULT_ACCOUNT};
 use crate::model::api::{ApiError, Reply};
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::registry::Registry;
 use crate::session::event::{Author, Body, FORMAT, Fault, Opened, TurnEnd};
 use crate::session::ids::{OrderId, PileId, SessionId};
 use crate::session::journal::Journal;
@@ -44,13 +47,15 @@ const STARTS: u32 = 3;
 /// Read of a log's end to list it.
 const LIST_TAIL: u64 = 64 * 1024;
 /// After a restart, sessions that were at work this long ago still go on.
-const GOES_ON: Duration = Duration::from_secs(7 * 24 * 3600);
+const GOES_ON: Duration = Duration::from_hours(7 * 24);
 
 /// Starts a worker, and returns when it has ended.
 pub type Spawn = dyn Fn(&SessionId, &Dial) -> io::Result<()> + Send + Sync;
 
 pub struct Sessions {
     home: Home,
+    /// The person's variables, as the daemon has them.
+    env: Env,
     /// The router's own token; a worker's ticket is made from it, so none is stored.
     key: String,
     spawn: Box<Spawn>,
@@ -157,12 +162,14 @@ impl Sessions {
     #[must_use]
     pub fn new(
         home: Home,
+        env: Env,
         key: String,
         spawn: Box<Spawn>,
         changed: Box<dyn Fn(Value) + Send + Sync>,
     ) -> Self {
         Self {
             home,
+            env,
             key,
             spawn,
             live: Mutex::default(),
@@ -207,8 +214,9 @@ impl Sessions {
                 open.cwd.display()
             )));
         }
+        self.check_account(open.profile.as_deref(), &open.cwd)?;
         if let Some(image) = &open.image {
-            let person = Env::process().get("HOME").map(std::path::PathBuf::from);
+            let person = self.env.get("HOME").map(std::path::PathBuf::from);
             if let Some(why) =
                 crate::session::container::refusal(&self.home, person.as_deref(), &open.cwd, image)
             {
@@ -244,6 +252,18 @@ impl Sessions {
         }
         (self.changed)(json!({ "kind": "session", "id": open.id }));
         self.show(&open.id)
+    }
+
+    fn check_account(&self, name: Option<&str>, cwd: &std::path::Path) -> Result<(), ApiError> {
+        let Some(name) = name else { return Ok(()) };
+        let (registry, _) = Registry::read(&self.home.registry(), cwd);
+        if [AUTO_ACCOUNT, DEFAULT_ACCOUNT].contains(&name) || registry.get(name).is_some() {
+            return Ok(());
+        }
+        Err(
+            ApiError::invalid(format!("There is no account called \"{name}\"."))
+                .with_hint("`cdeck account list` names them."),
+        )
     }
 
     /// One session at a glance.
@@ -475,7 +495,7 @@ impl Sessions {
         let tail = Tail::of(&self.home, id, after)?;
         let (opened, _) = log::ends(&log::dir_of(&self.home, id)?, 0)?;
         let following = Following {
-            log: Some((tail, Seen::of(opened, self.home.clone()))),
+            log: Some((tail, Seen::of(opened, self.home.clone(), self.env.clone()))),
             grew: line.grew.subscribe(),
             words: line.words.subscribe(),
             _line: line,

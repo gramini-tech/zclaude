@@ -624,7 +624,7 @@ impl Client {
         let mut idle = wait.idle;
         // The silence runs from the last line the agent sent: a heartbeat of ours is not news.
         let mut last_heard = tokio::time::Instant::now();
-        let far = Duration::from_secs(86_400 * 365);
+        let far = Duration::from_hours(24 * 365);
 
         loop {
             let silence = tokio::time::sleep_until(last_heard + idle);

@@ -507,7 +507,7 @@ fn schema(input: &Value) -> String {
     let mut bare = input.clone();
     strip(&mut bare);
     let bare = bare.to_string();
-    let cut = super::boundary(&bare, SCHEMA);
+    let cut = bare.floor_char_boundary(SCHEMA);
     bare.get(..cut).unwrap_or_default().to_owned()
 }
 

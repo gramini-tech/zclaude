@@ -164,7 +164,7 @@ pub fn tell(key: &str, value: Value, text: String, quoted: Option<String>) -> Bo
 }
 
 fn cut(text: &str) -> String {
-    let at = super::tools::boundary(text, WORDS_MAX);
+    let at = text.floor_char_boundary(WORDS_MAX);
     text.get(..at).unwrap_or_default().trim().to_owned()
 }
 

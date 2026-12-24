@@ -45,6 +45,9 @@ The program, its folder, its variables, its services and its extension are calle
   tools, passes the requests on and runs nothing itself. A session that you start on a Claude account asks it first; any
   other session asks it when no other account can take the request. A plan that is used up gives way to the next account
   in the middle of a session, and the conversation goes with it.
+- `cdeck move <session> --on <harness> --as <account>` lets the work go on elsewhere when an account is full, a provider
+  is down or a model will not do it. The new session starts with every word you said, the open list and how it went last;
+  no model is asked for that. `cdeck sessions` lists the daemon's sessions too, and the start of an id names one.
 - A routed session no longer sends its requests for this machine's daemon through your proxy: with `HTTPS_PROXY` or its
   like set, in the environment or in Claude Code's settings, the daemon's address is excepted.
 

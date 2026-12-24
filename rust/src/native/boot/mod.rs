@@ -210,7 +210,7 @@ fn index(folder: &Path) -> String {
     let text = std::fs::read_to_string(folder.join("MEMORY.md")).unwrap_or_default();
     let lines: Vec<&str> = text.lines().take(INDEX_LINES).collect();
     let kept = lines.join("\n");
-    let cut = super::tools::boundary(&kept, INDEX_BYTES);
+    let cut = kept.floor_char_boundary(INDEX_BYTES);
     kept.get(..cut).unwrap_or_default().trim().to_owned()
 }
 

@@ -10,6 +10,7 @@ Start Claude Code                                                  cdeck help st
 
 Give a prompt to a session of its own                              cdeck help run
   cdeck run "<prompt>"          the answer on standard output; the session can be gone on with
+  cdeck move <session>          its work goes on, on another harness or account
 
 Switch accounts for every session                                  cdeck help switch
   cdeck use [account]           show or set the account new sessions start on, everywhere
@@ -82,13 +83,20 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   What is piped in is added to the prompt, or is the prompt (`-` or
                                   no prompt waits for it). What it does is said on
                                   standard error where that is a terminal
-      --resume <id>             go on with a session instead of opening one
+      --resume <session>        go on with a session instead of opening one; the start of its id
+                                  will do, as `cdeck sessions` shows it
       --on <harness>            what does the work: native, cdeck's own, or claude-code
       --in <image>              work in a container of this image, which podman has and which has
                                   cdeck in it. The container gets this folder and no login
       --profile <name>          the account it is to use first
       --tier T                  how strong a model it works with (T1 to T5; default T2)
       --json                    every event of the session as a line of JSON
+
+  cdeck move <session> [--on <harness>] [--as <account>] [--tier T]
+                                a new session goes on with its work: with all you said, the open
+                                  list and how it went last. The old one is stopped if it was at
+                                  work, and stays readable. For an account that is full, a
+                                  provider that is down or a model that will not do it
 
   The session runs in the background service: closing this terminal does not end it, and it can
   be watched and answered elsewhere. Ctrl-C stops the turn; a second one only leaves.
@@ -173,8 +181,8 @@ const USAGE: &str = r"See usage and what is running
   cdeck usage [--force]         each account's five-hour window, its week, any per-model weekly
                                   limit, and how long until each resets; --force skips the
                                   one-minute cache
-  cdeck sessions [--json]       every Claude Code running here, which account it is on, and
-                                  whether it is working or idle
+  cdeck sessions [--json]       the sessions of `cdeck run`, and every Claude Code running here:
+                                  what each is on, and whether it is working or idle
   cdeck router log --summary    where routed requests went, by tier, account and model
 
   Numbers are filed by account, never by profile name: if your default login is signed in to
@@ -333,6 +341,7 @@ fn topic_of(word: &str) -> &str {
     match word {
         "use" | "pin" => "switch",
         "sessions" => "usage",
+        "move" => "run",
         "launch" => "start",
         "open" => "router",
         other => other,

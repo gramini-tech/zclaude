@@ -170,6 +170,12 @@ impl Glance {
         glance
     }
 
+    /// The first line of its first prompt.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
     /// The session's list, in the order its items were added.
     #[must_use]
     pub fn list(&self) -> &BTreeMap<ItemId, Item> {
@@ -287,6 +293,10 @@ impl Reading for Glance {
                 self.fault = None;
                 self.said.push(id.clone());
                 self.said_at = event.seq;
+            }
+            Body::Told { key, value, .. } if key == super::handoff::SAID => {
+                let title = value.get("title").and_then(serde_json::Value::as_str);
+                title.unwrap_or_default().clone_into(&mut self.title);
             }
             Body::Replied { parts, .. } => {
                 self.running

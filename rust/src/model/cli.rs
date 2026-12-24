@@ -23,11 +23,14 @@ pub mod exit {
 }
 
 /// Commands that collect their subcommands and names as `args` (cli.js `COMMAND_GROUPS`).
-const COMMAND_GROUPS: [&str; 11] = [
+const COMMAND_GROUPS: [&str; 12] = [
     "account", "router", "sync", "setup", "self", "use", "pin", "help", "api", "mode", "open",
+    "move",
 ];
 
-const VALUE_FLAGS: [(&str, &str); 19] = [
+const VALUE_FLAGS: [(&str, &str); 21] = [
+    ("--on", "on"),
+    ("--as", "as"),
     ("--callback-port", "callbackPort"),
     ("--account", "profile"),
     ("--provider", "provider"),

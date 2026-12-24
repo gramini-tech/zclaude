@@ -1,0 +1,174 @@
+//! A team's work goes on in a new session, on another harness or account: because the one it has
+//! is full, or down, or will not do it. The old session stays as it was.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::json;
+
+use super::http::off;
+use super::{Given, Sessions};
+use crate::harness::seen::Seen;
+use crate::harness::{self, Place};
+use crate::model::api::{ApiError, Reply};
+use crate::session::block::Block;
+use crate::session::event::{Author, Body, Event, FORMAT, Opened};
+use crate::session::handoff;
+use crate::session::ids::{ItemId, OrderId, SessionId};
+use crate::session::log::{self, Writer};
+use crate::session::order::What;
+use crate::session::reading::{Glance, live};
+
+/// How long the old session may take to stop.
+const STOPS: Duration = Duration::from_secs(20);
+const LOOK: Duration = Duration::from_millis(50);
+/// Said to the new one when the work was broken off.
+const GO_ON: &str = "Go on with the work from where it was left.";
+
+/// What a surface sends to move a session.
+#[derive(Debug, Deserialize)]
+pub struct Move {
+    /// The new session, chosen by the sender: the same twice is one move.
+    pub id: SessionId,
+    #[serde(default)]
+    pub at: String,
+    pub harness: Option<String>,
+    pub profile: Option<String>,
+    pub tier: Option<String>,
+}
+
+impl Sessions {
+    pub async fn go_elsewhere(self: &Arc<Self>, from: &SessionId, to: Move) -> Reply {
+        let old = {
+            let (sessions, from) = (Arc::clone(self), from.clone());
+            off(move || sessions.whole(&from)).await?
+        };
+        let opened = self.opened_for(&old.0, &to)?;
+        let was_unfinished = handoff::is_unfinished(&old.1);
+        if was_unfinished {
+            self.stop_and_wait(from, &to.at).await?;
+        }
+        let sessions = Arc::clone(self);
+        let (from, id) = (from.clone(), to.id);
+        off(move || {
+            // With what it did while it was being stopped.
+            let (from, events) = sessions.whole(&from)?;
+            sessions.begin(opened, &from, &events, was_unfinished)
+        })
+        .await?;
+        let shown = self.show(&id)?;
+        (self.changed)(json!({ "kind": "session", "id": id }));
+        if was_unfinished {
+            self.ensure_worker(&id, &self.line(&id));
+        }
+        Ok(shown)
+    }
+
+    /// Who a session is, and all of its events with nothing pointing elsewhere.
+    fn whole(&self, id: &SessionId) -> Result<(Opened, Vec<Event>), ApiError> {
+        let events = log::read(&self.home, id, 0)?;
+        let (opened, _) = log::ends(&log::dir_of(&self.home, id)?, 0)?;
+        let mut seen = Seen::of(opened.clone(), self.home.clone(), self.env.clone());
+        let events = events.into_iter().map(|event| seen.event(event)).collect();
+        Ok((opened, events))
+    }
+
+    /// What opens the new session. Refused before anything is stopped when it could not work.
+    fn opened_for(&self, old: &Opened, to: &Move) -> Result<Opened, ApiError> {
+        if to.id == old.id {
+            return Err(ApiError::invalid("A session cannot move to itself."));
+        }
+        let name = to.harness.as_ref().unwrap_or(&old.harness);
+        let known = harness::find(name)
+            .ok_or_else(|| ApiError::invalid(format!("There is no harness {name:?}.")))?;
+        // In a container, only the container knows what is in it.
+        if old.image.is_none() {
+            known
+                .ready(Place::Headless, &self.env)
+                .map_err(|fault| ApiError::invalid(fault.what).with_hint(fault.next))?;
+        }
+        let profile = to.profile.clone().or_else(|| old.profile.clone());
+        self.check_account(profile.as_deref(), &old.cwd)?;
+        Ok(Opened {
+            format: FORMAT,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            id: to.id.clone(),
+            parent: old.parent.clone(),
+            root: if old.root == old.id {
+                to.id.clone()
+            } else {
+                old.root.clone()
+            },
+            moved_from: Some(old.id.clone()),
+            machine: crate::model::router_state::hostname(),
+            cwd: old.cwd.clone(),
+            harness: known.id().to_owned(),
+            profile,
+            tier: to.tier.clone().or_else(|| old.tier.clone()),
+            image: old.image.clone(),
+        })
+    }
+
+    /// Two at work on one folder would undo each other's work.
+    async fn stop_and_wait(self: &Arc<Self>, id: &SessionId, at: &str) -> Result<(), ApiError> {
+        let by = Author::Owner { at: at.to_owned() };
+        let until = Instant::now() + STOPS;
+        let mut is_told = false;
+        while Instant::now() < until {
+            let glance = Glance::of(live(&log::read(&self.home, id, 0)?));
+            if glance.is_closed() || glance.unanswered().is_empty() {
+                return Ok(());
+            }
+            if !is_told {
+                let stop = Given {
+                    id: OrderId::fresh(),
+                    at: at.to_owned(),
+                    what: What::Stop,
+                };
+                // What it says to that does not matter; that its turn ends does.
+                let _ = self.order(id, by.clone(), stop).await?;
+                is_told = true;
+            }
+            tokio::time::sleep(LOOK).await;
+        }
+        Err(ApiError::conflict(
+            "The session is still at work and did not stop, so nothing was moved.",
+        ))
+    }
+
+    /// Write the new session's first events. One that was begun before gets those it lacks.
+    fn begin(
+        &self,
+        opened: Opened,
+        from: &Opened,
+        events: &[Event],
+        goes_on: bool,
+    ) -> Result<(), ApiError> {
+        let id = opened.id.clone();
+        let moved_from = opened.moved_from.clone();
+        let mut writer = match Writer::open(&self.home, opened) {
+            Ok(writer) => writer,
+            // It is at work already.
+            Err(log::LogError::Held { .. }) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let there = writer.read()?;
+        let first = there.first().map(|event| &event.body);
+        if !matches!(first, Some(Body::Opened(first)) if first.moved_from == moved_from) {
+            return Err(ApiError::conflict(format!("{id} is another session.")));
+        }
+        let mut first = handoff::left_by(from, events);
+        if goes_on {
+            first.push(Body::Said {
+                id: ItemId::from(format!("go on from {}", from.id).as_str()),
+                by: Author::Harness,
+                content: vec![Block::text(GO_ON)],
+            });
+        }
+        for body in first.into_iter().skip(there.len().saturating_sub(1)) {
+            writer.append(body)?;
+        }
+        Ok(())
+    }
+}

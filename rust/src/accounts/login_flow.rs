@@ -27,7 +27,7 @@ use crate::accounts::clock::Now;
 use crate::accounts::support;
 
 /// A sign-in that is still waiting after this long is ended (Claude Code's own wait is shorter).
-const GIVE_UP: Duration = Duration::from_secs(10 * 60);
+const GIVE_UP: Duration = Duration::from_mins(10);
 const POLL: Duration = Duration::from_millis(200);
 /// How long `claude auth logout` may take.
 const LOGOUT_WAIT: Duration = Duration::from_secs(30);

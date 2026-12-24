@@ -123,12 +123,20 @@ impl Machine {
                 .block_on(worker::work(&at, id, env, dial, person.join("fake"), None))
                 .map_err(std::io::Error::other)
         };
+        let env = Env::from_pairs([
+            ("HOME", dir.path().to_str().unwrap()),
+            (
+                "CDECK_CLAUDE_BIN",
+                dir.path().join("fake").to_str().unwrap(),
+            ),
+        ]);
         let areas = Areas {
             home: home.clone(),
             env: Env::from_pairs([]),
         };
         let sessions = Arc::new(Sessions::new(
             home,
+            env,
             TOKEN.into(),
             Box::new(spawn),
             Box::new(|_| {}),
@@ -334,10 +342,69 @@ async fn the_first_answer_wins_whoever_gives_it_and_a_turn_can_be_stopped() {
 
     assert_eq!(machine.say("t2", "p2", "hang").await, 200);
     let after = rest.len() as u64;
-    machine.read("t2", after, is("seen")).await;
+    machine.read("t2", after, is("replied")).await;
     assert_eq!(machine.order("t2", "s1", json!({"do":"stop"})).await.0, 200);
     let end = machine.read("t2", after, is("ended")).await;
     assert_eq!(end.last().unwrap()["how"], "stopped");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_moves_to_another_harness_and_back_with_every_word_that_was_said() {
+    let machine = Machine::new().await;
+    let program = |session| testkit::program(machine.dir.path(), &machine.work(), session);
+    program("a");
+    machine.open("a", "claude-code").await;
+    assert_eq!(machine.say("a", "p1", "hang").await, 200);
+    machine.read("a", 0, is("replied")).await;
+    let to = |id: &str, on: &str| json!({"id": id, "at": "deck", "harness": on});
+    for (body, why) in [
+        (to("b", "nobody"), "harness"),
+        (json!({"id": "b", "profile": "nobody"}), "account"),
+        (to("a", "native"), "itself"),
+    ] {
+        let (status, said) = machine.call("POST", "sessions/a/move", TOKEN, &body).await;
+        assert!(status == 400 && said.to_string().contains(why), "{said}");
+    }
+    let body = to("b", "native");
+    let (status, shown) = machine.call("POST", "sessions/a/move", TOKEN, &body).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(shown["opened"]["moved_from"], "a");
+    assert_eq!(shown["now"]["title"], "hang");
+    let old = machine.read("a", 0, is("ended")).await;
+    assert_eq!(old.last().unwrap()["how"], "stopped", "never two at work");
+    // It goes on by itself, since the work was broken off.
+    let new = machine.read("b", 0, is("ended")).await;
+    assert_eq!(new.last().unwrap()["how"], "done", "{new:?}");
+    let told = new.iter().filter(|e| e["event"] == "told");
+    let told: String = told.map(Value::to_string).collect();
+    assert!(
+        told.contains("1. hang") && told.contains("It called Bash"),
+        "{told}"
+    );
+    let dir = machine.dir.path().join("cdeck/sessions/b");
+    while crate::session::log::is_live(&dir) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let written = || std::fs::read_to_string(dir.join("log.jsonl")).unwrap();
+    let before = written();
+    let (status, _) = machine.call("POST", "sessions/a/move", TOKEN, &body).await;
+    assert_eq!((status, written()), (200, before), "sent again, moved once");
+
+    program("c");
+    let back = to("c", "claude-code");
+    let (status, shown) = machine.call("POST", "sessions/b/move", TOKEN, &back).await;
+    assert_eq!(
+        (status, &shown["now"]["state"]),
+        (200, &json!("idle")),
+        "{shown}"
+    );
+    assert_eq!(machine.say("c", "p2", "and now this").await, 200);
+    machine.read("c", 0, is("asked")).await;
+    let heard = std::fs::read_to_string(machine.dir.path().join("heard")).unwrap();
+    let last = heard.lines().last().unwrap();
+    for part in ["1. hang", "It holds a file.", "and now this"] {
+        assert!(last.contains(part), "{part}: {last}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

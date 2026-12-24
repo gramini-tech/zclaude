@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Cx, Done, Tool, Touch, boundary};
+use super::{Cx, Done, Tool, Touch};
 use crate::native::command::only_reads;
 use crate::native::fence;
 use crate::native::gate::act::Act;
@@ -266,7 +266,7 @@ fn excerpt(piles: &Piles, pile: &PileId, len: u64) -> String {
         .find('\n')
         .map_or(tail.as_str(), |n| tail.get(n + 1..).unwrap_or(&tail));
     let head = head
-        .get(..boundary(head, HEAD))
+        .get(..head.floor_char_boundary(HEAD))
         .unwrap_or_default()
         .trim_end_matches('\n');
     let left = len.saturating_sub((head.len() + tail.len()) as u64);

@@ -43,6 +43,10 @@ pub enum Body {
         #[serde(default)]
         upto: u64,
     },
+    /// The conversation up to here was folded up; its harness goes on with this in its place.
+    Folded {
+        summary: String,
+    },
     Said {
         id: ItemId,
         by: Author,

@@ -3,7 +3,7 @@ name = "cdeck"
 version = "0.7.0"
 edition = "2024"
 license = "MIT"
-rust-version = "1.90"
+rust-version = "1.91"
 
 # One library holds every module and every test: one test binary for the whole app (owner, 20 Dec 2026).
 [lib]

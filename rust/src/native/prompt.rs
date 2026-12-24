@@ -7,7 +7,7 @@ use super::boot::instructions::imports;
 use super::boot::skills::Skill;
 use super::facts::tell;
 use super::tools::look::Look;
-use super::tools::{Cx, Tool as _, boundary, resolve};
+use super::tools::{Cx, Tool as _, resolve};
 use crate::session::block::{Block, say_all};
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
@@ -51,7 +51,7 @@ pub fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> Vec
             (format!("{name} is an image: open it with `look`."), None)
         } else {
             let content = say_all(&done.shown);
-            let cut = boundary(&content, FILE_MAX);
+            let cut = content.floor_char_boundary(FILE_MAX);
             let head = content.get(..cut).unwrap_or_default().to_owned();
             let goes_on = if cut < content.len() {
                 " (its first part; `look` gives the rest)"

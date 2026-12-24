@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 
 use super::window::{Message, Role, carried_out, fact, weight, words};
-use crate::session::block::say_all;
-use crate::session::event::{Author, Body, Event, calls};
+use crate::session::event::{Body, Event, calls};
+use crate::session::handoff::{numbered, said_until};
 use crate::session::reading::{Glance, Item};
 
 /// What stays as it was at the end, in tokens.
@@ -32,7 +32,7 @@ pub fn carried(events: &[&Event], messages: &[Message], summary: Option<&str>) -
     // A reply knows how far its request read: what was said up to there is not in the tail.
     let upto = tail.first().map_or(u64::MAX, |m| m.upto);
     let mut blocks = vec![fact(INTRO)];
-    let said = said_until(events, upto);
+    let said = numbered(&said_until(events, upto));
     if !said.is_empty() {
         blocks.push(fact("What the user said until then, word for word:"));
         blocks.push(words(&said));
@@ -78,18 +78,6 @@ fn tail_of(messages: &[Message]) -> &[Message] {
         }
     }
     messages.get(from..).unwrap_or_default()
-}
-
-fn said_until(events: &[&Event], upto: u64) -> String {
-    let mut out: Vec<String> = Vec::new();
-    for event in events.iter().filter(|e| e.seq <= upto) {
-        if let Body::Said { by, content, .. } = &event.body
-            && matches!(by, Author::Owner { .. } | Author::Session { .. })
-        {
-            out.push(format!("{}. {}", out.len() + 1, say_all(content)));
-        }
-    }
-    out.join("\n\n")
 }
 
 /// What is open, changed and in use, from the events.
@@ -146,7 +134,7 @@ mod tests {
 
     use super::*;
     use crate::session::block::Block;
-    use crate::session::event::{Call, ListChange, Part, RunEnd, Stop, Touched, Was};
+    use crate::session::event::{Author, Call, ListChange, Part, RunEnd, Stop, Touched, Was};
 
     fn event(seq: u64, body: Body) -> Event {
         Event {

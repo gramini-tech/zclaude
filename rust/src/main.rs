@@ -128,7 +128,7 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.command.as_str() {
         "launch" | "exec" => cdeck::launch::command(parsed, env),
         "account" => cdeck::accounts::command(parsed, env),
-        "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" | "run" => {
+        "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" | "run" | "move" => {
             cdeck::ops::command(parsed, env)
         }
         "sync" => cdeck::sync::command(parsed, env),
@@ -365,6 +365,7 @@ fn sessions_of(home: &Home, router: &Router, port: u16) -> Result<Arc<Sessions>>
     let program = std::env::current_exe().context("could not find this program")?;
     Ok(Arc::new(Sessions::new(
         home.clone(),
+        Env::process(),
         router.token.clone(),
         sessions::spawn_worker(format!("http://127.0.0.1:{port}"), program),
         Box::new(move |event| feed.events.emit(event)),

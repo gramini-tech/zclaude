@@ -326,6 +326,11 @@ impl Loop {
                 }
             }
         }
+        if let Some(summary) = &summary {
+            self.journal.append(Body::Folded {
+                summary: summary.clone(),
+            })?;
+        }
         let events = self.journal.events()?;
         let upto = self.window.seq();
         let mut counted = live(&events);

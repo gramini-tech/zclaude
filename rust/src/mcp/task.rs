@@ -65,7 +65,7 @@ impl Backend {
             }),
             connect: Box::new(move |login, cwd| Transport::spawn(&spawn.command(login, cwd))),
             heartbeat: Duration::from_secs(15),
-            idle: Duration::from_secs(900),
+            idle: Duration::from_mins(15),
         }
     }
 

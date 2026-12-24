@@ -96,7 +96,7 @@ impl Host {
             cwd,
             connect,
             heartbeat: Duration::from_secs(15),
-            idle: Duration::from_secs(900),
+            idle: Duration::from_mins(15),
             sessions: Mutex::new(()),
         }
     }

@@ -64,12 +64,9 @@ impl World {
         let Body::Opened(opened) = events[0].body.clone() else {
             panic!("opened")
         };
-        let mut seen = Seen::of(opened, self.home.clone());
-        // Its record is found through the variables of this process, which are not the test's.
-        seen.look_in(Env::from_pairs([(
-            "HOME",
-            self.dir.path().to_str().unwrap(),
-        )]));
+        let person = self.dir.path().to_str().unwrap();
+        let env = Env::from_pairs([("HOME", person)]);
+        let mut seen = Seen::of(opened, self.home.clone(), env);
         events.into_iter().map(|event| seen.event(event)).collect()
     }
 }

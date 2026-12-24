@@ -52,7 +52,7 @@ pub const SCOPES: [&str; 7] = [
     "user:privacy_consents:write",
 ];
 /// How long a sign-in waits with nobody on its pages; any visit starts the wait again.
-pub const CONSENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub const CONSENT_TIMEOUT: Duration = Duration::from_mins(10);
 /// At most this much of a pasted code is read.
 const PASTE_LIMIT: usize = 4096;
 

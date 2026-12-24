@@ -24,6 +24,7 @@ use crate::model::tiers::{Tier, Tiers};
 use crate::session::ask::Field;
 use crate::session::block::Block;
 use crate::session::event::{Body, Fault, Opened, Part, TurnEnd, calls};
+use crate::session::handoff;
 use crate::session::ids::{AskId, ItemId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError};
@@ -229,6 +230,8 @@ struct Team {
     uuid: String,
     program: Option<Program>,
     record: Option<transcript::Lines>,
+    /// What it is told ahead of the first thing said, while it has no record.
+    opening: Vec<Block>,
     /// Where to go on in the record.
     read_to: u64,
     /// What was said to the worker before this one and has no end yet.
@@ -265,6 +268,7 @@ impl Team {
                 _ => None,
             })
             .collect();
+        let opening = handoff::facts(&events);
         let waits: HashSet<ItemId> = start.journal.unanswered().into_iter().collect();
         let left = events
             .into_iter()
@@ -277,6 +281,7 @@ impl Team {
             .collect();
         Ok(Self {
             left,
+            opening,
             uuid: uuid_of(start.journal.opened().id.as_str()),
             journal: start.journal,
             live: start.live,
@@ -408,11 +413,13 @@ impl Team {
             return Ok(());
         }
         let uuid = uuid_of(said.id.as_str());
+        let mut content = std::mem::take(&mut self.opening);
+        content.extend(said.content);
         let line = json!({
             "type": "user",
             "uuid": uuid,
             "session_id": self.uuid,
-            "message": { "role": "user", "content": content_of(&said.content, &self.journal) },
+            "message": { "role": "user", "content": content_of(&content, &self.journal) },
             "parent_tool_use_id": null,
         });
         self.sent.insert(uuid, upto);
@@ -425,6 +432,9 @@ impl Team {
     async fn start(&mut self) -> Result<(), Fault> {
         let opened = self.journal.opened();
         let resumes = self.find().is_some();
+        if resumes {
+            self.opening.clear();
+        }
         let env = self.env.clone();
         // What the person's shell sets, since the program's hooks and servers are theirs too.
         let vars = tokio::task::spawn_blocking(move || crate::native::shell_env::whole(&env))

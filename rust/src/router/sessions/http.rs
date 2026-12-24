@@ -26,6 +26,7 @@ pub enum Asked {
     Open,
     Show(SessionId),
     Order(SessionId),
+    Move(SessionId),
     Events(SessionId),
     Pile(SessionId, PileId),
     Work(SessionId),
@@ -43,6 +44,7 @@ impl Asked {
             ("POST", ["sessions"]) => Self::Open,
             ("GET", ["sessions", id]) => Self::Show((*id).into()),
             ("POST", ["sessions", id, "orders"]) => Self::Order((*id).into()),
+            ("POST", ["sessions", id, "move"]) => Self::Move((*id).into()),
             ("GET", ["sessions", id, "events"]) => Self::Events((*id).into()),
             ("GET", ["sessions", id, "piles", pile]) => Self::Pile((*id).into(), (*pile).into()),
             ("POST", ["sessions", id, "work"]) => Self::Work((*id).into()),
@@ -122,7 +124,7 @@ pub async fn answer(
                 .await,
             )
         }
-        Asked::Open | Asked::Order(_) | Asked::Work(_) | Asked::Feed(_) => {
+        Asked::Open | Asked::Order(_) | Asked::Move(_) | Asked::Work(_) | Asked::Feed(_) => {
             match json_body(request).await {
                 Ok(body) => said(write(sessions, asked, body).await),
                 Err(refused) => refused,
@@ -145,6 +147,7 @@ async fn write(sessions: &Arc<Sessions>, asked: Asked, body: Value) -> Result<Va
             };
             answer_of(sessions.order(&id, by, given).await?)
         }
+        Asked::Move(id) => sessions.go_elsewhere(&id, read(body)?).await,
         Asked::Work(id) => {
             let orders = sessions.work(&id, read(body)?).await;
             Ok(serde_json::to_value(orders).unwrap_or_default())
@@ -158,7 +161,7 @@ async fn write(sessions: &Arc<Sessions>, asked: Asked, body: Value) -> Result<Va
 }
 
 /// Work that reads files, off the threads that serve.
-async fn off<T: Send + 'static>(
+pub(super) async fn off<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(work)
