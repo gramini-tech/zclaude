@@ -21,9 +21,9 @@ use super::{
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::tiers::{Tier, Tiers};
-use crate::session::ask::{Field, Want, deny};
+use crate::session::ask::Field;
 use crate::session::block::Block;
-use crate::session::event::{Author, Body, Fault, Opened, Part, TurnEnd, calls};
+use crate::session::event::{Body, Fault, Opened, Part, TurnEnd, calls};
 use crate::session::ids::{AskId, ItemId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError};
@@ -570,34 +570,12 @@ impl Team {
     /// Close every ask that nobody waits for any more.
     fn void_asks(&mut self) -> Result<(), LogError> {
         self.asks.clear();
-        for ask in self.journal.now().asks {
-            self.void(&ask.id)?;
-        }
-        Ok(())
+        self.journal.void_all()
     }
 
     fn void(&mut self, id: &AskId) -> Result<(), LogError> {
         self.asks.remove(id);
-        let Some(ask) = self
-            .journal
-            .now()
-            .asks
-            .into_iter()
-            .find(|ask| ask.id == *id)
-        else {
-            return Ok(());
-        };
-        let value = match ask.want {
-            Want::Permit { .. } => deny("Nobody waits for this any more."),
-            _ => Value::Null,
-        };
-        self.journal.append(Body::Answered {
-            ask: id.clone(),
-            by: Author::Harness,
-            value,
-            assumed: false,
-        })?;
-        Ok(())
+        self.journal.void(id)
     }
 
     /// A turn is over, with every prompt it took in.

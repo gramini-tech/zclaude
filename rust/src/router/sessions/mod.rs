@@ -28,7 +28,7 @@ use crate::session::journal::Journal;
 use crate::session::log::{self, LogError, Tail, Writer};
 use crate::session::order::{Order, Refused, What};
 use crate::session::pile::{INLINE_MAX, Piles};
-use crate::session::reading::{Glance, Reading as _, State};
+use crate::session::reading::{Glance, Reading as _, State, live};
 use crate::session::worker::{Dial, Feed, HOLD, Orders, Queued, Settled, Work};
 
 /// How long whoever gives an order waits to hear that it was taken.
@@ -249,10 +249,7 @@ impl Sessions {
     /// One session at a glance.
     pub fn show(&self, id: &SessionId) -> Reply {
         let events = log::read(&self.home, id, 0)?;
-        let mut glance = Glance::default();
-        for event in &events {
-            glance.take(event);
-        }
+        let glance = Glance::of(live(&events));
         let opened = glance
             .opened()
             .cloned()
@@ -362,10 +359,7 @@ impl Sessions {
         let Ok(events) = log::read(&self.home, id, 0) else {
             return false;
         };
-        let mut glance = Glance::default();
-        for event in &events {
-            glance.take(event);
-        }
+        let glance = Glance::of(live(&events));
         !glance.is_closed() && (!glance.unanswered().is_empty() || glance.is_waiting_for_a_wake())
     }
 
@@ -523,10 +517,7 @@ pub fn list(home: &Home) -> Vec<Value> {
         .flatten()
         .filter_map(|dir| {
             let (opened, tail) = log::ends(&dir.path(), LIST_TAIL).ok()?;
-            let mut glance = Glance::default();
-            for event in &tail {
-                glance.take(event);
-            }
+            let glance = Glance::of(live(&tail));
             let mut now = glance.out();
             let live = log::is_live(&dir.path());
             // A turn without a worker is one that was interrupted.

@@ -6,7 +6,7 @@
 use http::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::model::tiers::Tier;
-use crate::providers::ALWAYS_DROPPED;
+use crate::providers::{ALWAYS_DROPPED, Limits};
 
 /// What the response says about who answered.
 #[derive(Debug, Clone)]
@@ -16,6 +16,7 @@ pub struct Answered<'a> {
     pub tier: Tier,
     pub model: &'a str,
     pub attempt: usize,
+    pub limits: Limits,
 }
 
 /// Node's `downstreamHeaders`: the upstream's headers, minus what no longer
@@ -39,6 +40,15 @@ pub fn downstream(upstream: &HeaderMap, answered: &Answered<'_>) -> HeaderMap {
     set("x-cdeck-tier", answered.tier.as_str());
     set("x-cdeck-model", answered.model);
     set("x-cdeck-attempt", &answered.attempt.to_string());
+    let limits = [
+        ("x-cdeck-window", answered.limits.window),
+        ("x-cdeck-output", answered.limits.output),
+    ];
+    for (name, limit) in limits {
+        if let Some(limit) = limit {
+            set(name, &limit.to_string());
+        }
+    }
     out
 }
 
@@ -72,6 +82,10 @@ mod tests {
             tier: Tier::T2,
             model: "claude-opus-5",
             attempt: 1,
+            limits: Limits {
+                window: Some(200_000),
+                output: None,
+            },
         };
         let out = downstream(&upstream_headers, &answered);
         assert!(out.get("content-encoding").is_none() && out.get("content-length").is_none());

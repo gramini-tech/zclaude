@@ -1,19 +1,20 @@
 //! The one log of a session that is at work, shared by everything in its worker: the harness
 //! writes what happens, orders become events here, and whoever follows is told that it grew.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 use tokio::sync::watch;
 
-use super::ask::Ask;
-use super::event::{Body, Event, Opened, TurnEnd};
+use super::ask::{Ask, Stops, Want, deny};
+use super::block::Block;
+use super::event::{Author, Body, Event, Opened, TurnEnd};
 use super::ids::{AskId, ItemId, SessionId};
 use super::log::{LogError, Writer};
 use super::order::{Order, Refused, What};
-use super::pile::Piles;
-use super::reading::{Glance, Now, Reading as _};
+use super::pile::{INLINE_MAX, Piles};
+use super::reading::{Glance, Now, Reading as _, live};
 use crate::model::paths::Home;
 
 #[derive(Debug)]
@@ -32,6 +33,10 @@ struct Inner {
     /// Every item id used, so that a repeat has no effect.
     items: HashSet<ItemId>,
     answered: HashSet<AskId>,
+    /// Every ask, so that an answer the team assumed can be changed.
+    asked: HashMap<AskId, Ask>,
+    /// What it assumed for those that nobody has answered yet.
+    assumed: HashMap<AskId, Value>,
 }
 
 impl Inner {
@@ -40,8 +45,21 @@ impl Inner {
             Body::Said { id, .. } => {
                 self.items.insert(id.clone());
             }
-            Body::Answered { ask, .. } => {
+            Body::Asked(ask) => {
+                self.asked.insert(ask.id.clone(), ask.clone());
+            }
+            Body::Answered {
+                ask,
+                value,
+                assumed,
+                ..
+            } => {
                 self.answered.insert(ask.clone());
+                if *assumed {
+                    self.assumed.insert(ask.clone(), value.clone());
+                } else {
+                    self.assumed.remove(ask);
+                }
             }
             _ => {}
         }
@@ -51,6 +69,9 @@ impl Inner {
     fn append(&mut self, body: Body, ms: Option<u64>) -> Result<Event, LogError> {
         let event = self.log.append_timed(body, ms)?;
         self.note(&event);
+        if matches!(event.body, Body::Rewound { .. }) {
+            self.glance = Glance::of(live(&self.log.read()?));
+        }
         Ok(event)
     }
 }
@@ -73,11 +94,15 @@ impl Journal {
             glance: Glance::default(),
             items: HashSet::new(),
             answered: HashSet::new(),
+            asked: HashMap::new(),
+            assumed: HashMap::new(),
             log,
         };
-        for event in inner.log.read()? {
-            inner.note(&event);
+        let events = inner.log.read()?;
+        for event in &events {
+            inner.note(event);
         }
+        inner.glance = Glance::of(live(&events));
         let opened = inner
             .glance
             .opened()
@@ -142,26 +167,43 @@ impl Journal {
                 if content.is_empty() {
                     return Err(Refused::Invalid("there is nothing in it".to_owned()));
                 }
+                let content = content.iter().map(|b| self.short(b)).collect();
                 Body::Said {
                     id,
                     by: order.by.clone(),
-                    content: content.clone(),
+                    content,
                 }
             }
             What::Answer { ask, value } => {
-                let Some(open) = inner.glance.ask(ask) else {
-                    return Err(if inner.answered.contains(ask) {
-                        Refused::Answered(ask.clone())
-                    } else {
-                        Refused::NoAsk(ask.clone())
-                    });
+                let assumed = inner.assumed.get(ask).cloned();
+                let open = match (&assumed, inner.asked.get(ask)) {
+                    (_, None) => return Err(Refused::NoAsk(ask.clone())),
+                    (None, Some(_)) if inner.answered.contains(ask) => {
+                        return Err(Refused::Answered(ask.clone()));
+                    }
+                    (_, Some(open)) => open.clone(),
                 };
                 open.check(value).map_err(Refused::Invalid)?;
-                Body::Answered {
+                let answered = Body::Answered {
                     ask: ask.clone(),
                     by: order.by.clone(),
                     value: open.loggable(value),
                     assumed: false,
+                };
+                if open.stops == Stops::All && assumed.is_none() {
+                    answered
+                } else {
+                    // The team went on: it reads this like anything else that is said to it.
+                    let words = late(&open, value, assumed.as_ref());
+                    inner.append(answered, None).map_err(unwritten)?;
+                    if assumed.as_ref() == Some(value) {
+                        return Ok(Taken::New);
+                    }
+                    Body::Said {
+                        id: ItemId(format!("answer-{ask}")),
+                        by: order.by.clone(),
+                        content: vec![Block::text(words)],
+                    }
                 }
             }
             What::Set { values } => Body::Set {
@@ -175,12 +217,74 @@ impl Journal {
                 ));
             }
         };
-        let event = inner
-            .append(body, None)
-            .map_err(|error| Refused::Invalid(format!("it could not be written: {error}")))?;
+        let event = inner.append(body, None).map_err(unwritten)?;
         drop(inner);
         self.grew.send_replace(event.seq);
         Ok(Taken::New)
+    }
+
+    /// Text that is too long for a line of the log: its start, and the number of all of it.
+    fn short(&self, block: &Block) -> Block {
+        let Block::Text { text } = block else {
+            return block.clone();
+        };
+        if text.len() <= INLINE_MAX {
+            return block.clone();
+        }
+        match self.piles.keep(text.as_bytes()) {
+            Ok(pile) => {
+                let mut cut = INLINE_MAX / 8;
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                Block::text(format!(
+                    "{}\n[pasted, {} bytes; all of it is #{pile}]",
+                    text.get(..cut).unwrap_or_default(),
+                    text.len()
+                ))
+            }
+            // Better a long line than a lost word.
+            Err(_) => block.clone(),
+        }
+    }
+
+    /// Every event so far, also those that a rewind took back.
+    pub fn events(&self) -> Result<Vec<Event>, LogError> {
+        self.lock().log.read()
+    }
+
+    /// Close an ask that nobody waits for any more.
+    pub fn void(&self, id: &AskId) -> Result<(), LogError> {
+        let mut inner = self.lock();
+        let Some(ask) = inner.glance.ask(id) else {
+            return Ok(());
+        };
+        let value = match ask.want {
+            Want::Permit { .. } => deny("Nobody waits for this any more."),
+            _ => Value::Null,
+        };
+        let event = inner.append(
+            Body::Answered {
+                ask: id.clone(),
+                by: Author::Harness,
+                value,
+                assumed: false,
+            },
+            None,
+        )?;
+        drop(inner);
+        self.grew.send_replace(event.seq);
+        Ok(())
+    }
+
+    /// Close every ask that a harness waited for. Those that stop only a part of the work stay:
+    /// their answer is read whenever it comes.
+    pub fn void_all(&self) -> Result<(), LogError> {
+        let asks = self.now().asks;
+        for ask in asks.iter().filter(|a| a.stops == Stops::All) {
+            self.void(&ask.id)?;
+        }
+        Ok(())
     }
 
     /// Ask, and get the answer when it comes (`None`: the ask is gone without one).
@@ -252,6 +356,24 @@ impl Journal {
     #[must_use]
     pub const fn home(&self) -> &Home {
         &self.home
+    }
+}
+
+#[allow(clippy::needless_pass_by_value)] // for `map_err`
+fn unwritten(error: LogError) -> Refused {
+    Refused::Invalid(format!("it could not be written: {error}"))
+}
+
+/// An answer to a team that did not wait for it.
+fn late(ask: &Ask, value: &Value, assumed: Option<&Value>) -> String {
+    let answer = ask.say(value);
+    match assumed {
+        Some(assumed) => format!(
+            "You asked: {}\nYou went on with: {}\nMy answer is: {answer}\nChange what depends on it.",
+            ask.title,
+            ask.say(assumed)
+        ),
+        None => format!("You asked: {}\nMy answer is: {answer}", ask.title),
     }
 }
 

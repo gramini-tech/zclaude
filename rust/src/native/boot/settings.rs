@@ -1,0 +1,153 @@
+//! The settings files that Claude Code reads, in their order. A later one wins; what a project
+//! brings along counts only where the person trusts it.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::Places;
+use crate::session::event::Fault;
+
+/// Who wrote a settings file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// The person, for everything.
+    Person,
+    /// The project: whoever could commit to it.
+    Project,
+    /// The person, for this project.
+    Local,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    pub level: Level,
+    pub path: PathBuf,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Settings {
+    /// Weakest first.
+    pub layers: Vec<Layer>,
+    /// Whether what the project brings along may run and set things.
+    pub trusted: bool,
+}
+
+impl Settings {
+    /// A file that is not JSON stops the start: its hooks are guards, and running without them
+    /// would be silent.
+    pub fn read(at: &Places) -> Result<Self, Fault> {
+        let folder = at.root.join(".claude");
+        let files = [
+            (Level::Person, at.config.join("settings.json")),
+            (Level::Project, folder.join("settings.json")),
+            (Level::Local, folder.join("settings.local.json")),
+        ];
+        let mut settings = Self {
+            layers: vec![],
+            trusted: at.is_trusted(),
+        };
+        for (level, path) in files {
+            // Started in the home folder, the project's file is the person's own.
+            if settings.layers.iter().any(|l| l.path == path) {
+                continue;
+            }
+            let Some(value) = json_file(&path)? else {
+                continue;
+            };
+            settings.layers.push(Layer { level, path, value });
+        }
+        Ok(settings)
+    }
+
+    /// The layers whose word counts for something that could do harm.
+    fn counted(&self) -> impl DoubleEndedIterator<Item = &Layer> {
+        self.layers
+            .iter()
+            .filter(|l| self.trusted || l.level == Level::Person)
+    }
+
+    /// The strongest value at `pointer`.
+    #[must_use]
+    pub fn get(&self, pointer: &str) -> Option<&Value> {
+        self.counted().rev().find_map(|l| l.value.pointer(pointer))
+    }
+
+    /// The table at `pointer`, put together from all of them.
+    #[must_use]
+    pub fn table(&self, pointer: &str) -> Vec<(String, Value)> {
+        let mut table = serde_json::Map::new();
+        for layer in self.counted() {
+            let entries = layer.value.pointer(pointer).and_then(Value::as_object);
+            for (key, value) in entries.into_iter().flatten() {
+                table.insert(key.clone(), value.clone());
+            }
+        }
+        table.into_iter().collect()
+    }
+
+    /// The names in the list at `pointer`, of all of them.
+    #[must_use]
+    pub fn names(&self, pointer: &str) -> Vec<String> {
+        self.counted()
+            .filter_map(|l| l.value.pointer(pointer)?.as_array())
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// The variables that commands get.
+    #[must_use]
+    pub fn env(&self) -> Vec<(String, String)> {
+        self.table("/env")
+            .into_iter()
+            .filter_map(|(key, value)| {
+                let text = match value {
+                    Value::String(text) => text,
+                    Value::Number(_) | Value::Bool(_) => value.to_string(),
+                    _ => return None,
+                };
+                Some((key, text))
+            })
+            .collect()
+    }
+
+    /// Where a window of `model` is to be rolled, when the person has said so.
+    #[must_use]
+    pub fn compact_at(&self, model: &str) -> Option<u64> {
+        let of_model = self
+            .table("/modelSettings")
+            .into_iter()
+            .find_map(|(name, v)| {
+                // A dated or qualified id is still that model.
+                model
+                    .starts_with(&name)
+                    .then(|| v.get("autoCompactWindow")?.as_u64())?
+            });
+        of_model.or_else(|| self.get("/autoCompactWindow")?.as_u64())
+    }
+}
+
+/// A JSON file, comments allowed; `None` when there is none.
+pub fn json_file(path: &Path) -> Result<Option<Value>, Fault> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Fault::new(format!("{}: {error}", path.display()))),
+    };
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    match serde_json::from_str(&text) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => crate::model::jsonc::parse(&text).map(Some).ok_or_else(|| {
+            Fault::new(format!(
+                "{} is not valid JSON, line {}: {error}",
+                path.display(),
+                error.line()
+            ))
+            .with_next("Its settings and hooks count, so nothing runs without them. Correct the file, then say it again.")
+        }),
+    }
+}

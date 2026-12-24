@@ -1,0 +1,663 @@
+//! What the model is told that is not in the frozen prefix: where it is, what day it is, and
+//! whatever changes while it works. A fact is told when it is new or different from what the log
+//! says was told last in this window, so a session that goes on is told nothing twice.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::boot::instructions::Instructions;
+use super::boot::skills::{self, Skill, first_sentence};
+use super::boot::taught::Taught;
+use super::boot::{Boot, Places};
+use super::model::Served;
+use super::tools::{Cx, shown_path};
+use crate::session::event::Body;
+use crate::session::ids::PileId;
+
+/// A server's own words, and those of one instruction file that changed: at most this much.
+const WORDS_MAX: usize = 4 * 1024;
+/// How long `git status` may take for the one count that the first request has.
+const COUNT_LIMIT: Duration = Duration::from_secs(1);
+/// Where a window fills up enough to say so.
+const ROOM: [u64; 3] = [90, 75, 50];
+
+/// What facts are read from.
+pub struct Here<'a> {
+    pub boot: &'a Boot,
+    pub cx: &'a Cx,
+    pub served: Option<&'a Served>,
+    /// How much of the window is used, in percent.
+    pub used: Option<u64>,
+    /// Whether the model itself ran something since facts were last read.
+    pub ran: bool,
+    /// The sources as they are now.
+    pub now: Sources,
+}
+
+/// The sources that may change while a session is open.
+#[derive(Debug, Clone, Default)]
+pub struct Sources {
+    pub instructions: Instructions,
+    pub taught: Taught,
+    pub skills: Vec<Skill>,
+}
+
+impl Sources {
+    #[must_use]
+    pub fn read(boot: &Boot) -> Self {
+        let plugins = skills::plugins(&boot.places, &boot.settings);
+        Self {
+            instructions: Instructions::read(&boot.places),
+            taught: if boot.settings.trusted {
+                Taught::read(&boot.places.root)
+            } else {
+                Taught::default()
+            },
+            skills: skills::read(&boot.places, &plugins),
+        }
+    }
+}
+
+/// Something that is the case, and may become otherwise.
+pub trait Fact: Sync {
+    fn key(&self) -> &'static str;
+    /// `None`: there is nothing of the kind.
+    fn read(&self, here: &Here<'_>) -> Option<Value>;
+    /// Empty when it needs no word.
+    fn first(&self, now: &Value, here: &Here<'_>) -> String;
+    fn changed(&self, was: &Value, now: &Value, here: &Here<'_>) -> String;
+    fn gone(&self, _: &Value) -> String {
+        String::new()
+    }
+}
+
+static ALL: [&dyn Fact; 8] = [
+    &Place, &Date, &Git, &Model, &Room, &Follow, &Skills, &Servers,
+];
+
+/// The events that tell what is new against `told`, the last values of this window.
+#[must_use]
+pub fn news(told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
+    let mut news: Vec<Body> = ALL
+        .iter()
+        .filter_map(|fact| {
+            let was = told
+                .get(fact.key())
+                .filter(|was| **was != Value::Bool(false));
+            let now = fact.read(here);
+            let text = match (was, &now) {
+                (None, Some(now)) => fact.first(now, here),
+                (Some(was), Some(now)) if was != now => fact.changed(was, now, here),
+                (Some(was), None) => fact.gone(was),
+                _ => return None,
+            };
+            // `false` stands for what is no longer there: nothing would not be remembered.
+            Some(tell(
+                fact.key(),
+                now.unwrap_or(Value::Bool(false)),
+                text,
+                None,
+            ))
+        })
+        .collect();
+    nested(told, here, &mut news);
+    let cwd = &here.cx.cwd;
+    for (path, lines) in here.cx.files.news() {
+        let name = shown_path(cwd, &path);
+        let text = if path.exists() {
+            format!("Somebody else has changed {name} since you read it.")
+        } else {
+            format!("Somebody else has removed {name}.")
+        };
+        news.push(tell(
+            "file",
+            Value::Null,
+            text,
+            lines.filter(|_| path.exists()),
+        ));
+    }
+    news.append(&mut jobs(here.cx));
+    for (name, words) in here.cx.more.met() {
+        let key = format!("server.{name}");
+        if !told.contains_key(&key) {
+            let text = format!("What the MCP server {name} says about its tools:");
+            news.push(tell(&key, json!(true), text, Some(cut(&words))));
+        }
+    }
+    news
+}
+
+/// Instructions that belong to files that were just read.
+fn nested(told: &BTreeMap<String, Value>, here: &Here<'_>, news: &mut Vec<Body>) {
+    let mut now: Vec<String> = Vec::new();
+    for file in here.cx.files.fresh() {
+        for one in here.now.instructions.about(&file, &here.cx.cwd) {
+            let key = format!("for.{}", one.path.display());
+            if told.contains_key(&key) || now.contains(&key) {
+                continue;
+            }
+            let text = format!(
+                "Instructions for the files there, from {}:\n\n{}",
+                one.path.display(),
+                one.text
+            );
+            news.push(tell(&key, json!(true), text, None));
+            now.push(key);
+        }
+    }
+}
+
+#[must_use]
+pub fn tell(key: &str, value: Value, text: String, quoted: Option<String>) -> Body {
+    Body::Told {
+        key: key.to_owned(),
+        value,
+        text,
+        quoted,
+    }
+}
+
+fn cut(text: &str) -> String {
+    let at = super::tools::boundary(text, WORDS_MAX);
+    text.get(..at).unwrap_or_default().trim().to_owned()
+}
+
+fn words(value: &Value, key: &str) -> String {
+    let text = value.get(key).and_then(Value::as_str);
+    text.unwrap_or_default().to_owned()
+}
+
+/// A short name for a text, to see that it changed.
+fn mark(text: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    let digest = Sha256::digest(text.as_bytes());
+    crate::model::paths::hex(digest.get(..8).unwrap_or_default())
+}
+
+/// The entries of a table that are new or different, and the names of those that are gone.
+fn differs<'a>(was: &'a Value, now: &'a Value) -> (Vec<&'a str>, Vec<&'a str>) {
+    let (Some(was), Some(now)) = (was.as_object(), now.as_object()) else {
+        return (vec![], vec![]);
+    };
+    let changed = now
+        .iter()
+        .filter(|(key, value)| was.get(*key) != Some(value));
+    let gone = was.keys().filter(|key| !now.contains_key(*key));
+    (
+        changed.map(|(key, _)| key.as_str()).collect(),
+        gone.map(String::as_str).collect(),
+    )
+}
+
+struct Place;
+
+impl Fact for Place {
+    fn key(&self) -> &'static str {
+        "place"
+    }
+
+    fn read(&self, here: &Here<'_>) -> Option<Value> {
+        Some(json!({
+            "folder": here.cx.cwd,
+            "root": here.boot.places.root,
+            "system": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        }))
+    }
+
+    fn first(&self, now: &Value, _: &Here<'_>) -> String {
+        let (folder, root) = (words(now, "folder"), words(now, "root"));
+        let root = if root == folder {
+            String::new()
+        } else {
+            format!(", in the project {root}")
+        };
+        format!("You work in {folder}{root}, on {}.", words(now, "system"))
+    }
+
+    fn changed(&self, _: &Value, now: &Value, here: &Here<'_>) -> String {
+        self.first(now, here)
+    }
+}
+
+struct Date;
+
+impl Fact for Date {
+    fn key(&self) -> &'static str {
+        "date"
+    }
+
+    fn read(&self, _: &Here<'_>) -> Option<Value> {
+        Some(json!(
+            chrono::Local::now().format("%A, %-d %B %Y").to_string()
+        ))
+    }
+
+    fn first(&self, now: &Value, _: &Here<'_>) -> String {
+        format!("Today is {}.", now.as_str().unwrap_or_default())
+    }
+
+    fn changed(&self, _: &Value, now: &Value, here: &Here<'_>) -> String {
+        self.first(now, here)
+    }
+}
+
+struct Git;
+
+impl Fact for Git {
+    fn key(&self) -> &'static str {
+        "git"
+    }
+
+    fn read(&self, here: &Here<'_>) -> Option<Value> {
+        let (branch, commit) = head_of(&here.boot.places)?;
+        Some(json!({ "branch": branch, "commit": commit }))
+    }
+
+    fn first(&self, now: &Value, here: &Here<'_>) -> String {
+        let mut count = Command::new("git");
+        count
+            .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+            .args(["-C", &here.boot.places.root.to_string_lossy()])
+            .args(["status", "--porcelain"]);
+        let count = crate::model::proc::output(&mut count, COUNT_LIMIT)
+            .ok()
+            .flatten()
+            .map(|out| out.split(|b| *b == b'\n').filter(|l| !l.is_empty()).count());
+        let changed = match count {
+            None => String::new(),
+            Some(0) => ", nothing uncommitted".to_owned(),
+            Some(1) => ", 1 uncommitted file".to_owned(),
+            Some(n) => format!(", {n} uncommitted files"),
+        };
+        format!(
+            "Git: branch {} at {}{changed}, as the session began.",
+            words(now, "branch"),
+            words(now, "commit")
+        )
+    }
+
+    fn changed(&self, _: &Value, now: &Value, here: &Here<'_>) -> String {
+        if here.ran {
+            // Most likely its own doing, and it saw what the command said.
+            return String::new();
+        }
+        format!(
+            "Somebody else has moved git to branch {} at {}.",
+            words(now, "branch"),
+            words(now, "commit")
+        )
+    }
+}
+
+/// The branch and the commit, read from git's own files: it is asked before every request.
+fn head_of(places: &Places) -> Option<(String, String)> {
+    let dot = places.root.join(".git");
+    let folder = match std::fs::read_to_string(&dot) {
+        // A worktree's or a submodule's: a file that says where the folder is.
+        Ok(text) => places.root.join(text.trim().strip_prefix("gitdir: ")?),
+        Err(_) => dot,
+    };
+    let head = std::fs::read_to_string(folder.join("HEAD")).ok()?;
+    let short = |commit: &str| commit.trim().chars().take(9).collect::<String>();
+    let Some(name) = head.trim().strip_prefix("ref: ") else {
+        return Some(("(none)".to_owned(), short(&head)));
+    };
+    let common: PathBuf = std::fs::read_to_string(folder.join("commondir"))
+        .map_or_else(|_| folder.clone(), |at| folder.join(at.trim()));
+    let commit = std::fs::read_to_string(common.join(name))
+        .ok()
+        .or_else(|| packed(&common, name))
+        .map_or_else(|| "no commit yet".to_owned(), |commit| short(&commit));
+    let branch = name.strip_prefix("refs/heads/").unwrap_or(name);
+    Some((branch.to_owned(), commit))
+}
+
+fn packed(folder: &Path, name: &str) -> Option<String> {
+    let refs = std::fs::read_to_string(folder.join("packed-refs")).ok()?;
+    refs.lines()
+        .filter_map(|line| line.split_once(' '))
+        .find(|(_, of)| *of == name)
+        .map(|(commit, _)| commit.to_owned())
+}
+
+struct Model;
+
+impl Fact for Model {
+    fn key(&self) -> &'static str {
+        "model"
+    }
+
+    fn read(&self, here: &Here<'_>) -> Option<Value> {
+        let served = here.served.filter(|s| !s.model.is_empty())?;
+        Some(json!({ "name": served.model, "window": served.window }))
+    }
+
+    fn first(&self, now: &Value, _: &Here<'_>) -> String {
+        let window = now.get("window").and_then(Value::as_u64);
+        let window = window.map_or_else(
+            || "the size of its window is not known, 128000 tokens are assumed".to_owned(),
+            |n| format!("its window is {n} tokens"),
+        );
+        format!("The model is {}; {window}.", words(now, "name"))
+    }
+
+    fn changed(&self, was: &Value, now: &Value, here: &Here<'_>) -> String {
+        // The window is read from another place, and may be known later than the name.
+        if words(was, "name") == words(now, "name") {
+            return String::new();
+        }
+        self.first(now, here)
+    }
+}
+
+struct Room;
+
+impl Fact for Room {
+    fn key(&self) -> &'static str {
+        "room"
+    }
+
+    fn read(&self, here: &Here<'_>) -> Option<Value> {
+        let used = here.used?;
+        ROOM.iter().find(|at| used >= **at).map(|at| json!(at))
+    }
+
+    fn first(&self, now: &Value, _: &Here<'_>) -> String {
+        let rest = if now.as_u64() == Some(90) {
+            " Soon it is folded up: what is only in your head and not in a file, the list or a reply may be lost."
+        } else {
+            ""
+        };
+        format!("{now}% of this conversation's window is used.{rest}")
+    }
+
+    fn changed(&self, was: &Value, now: &Value, here: &Here<'_>) -> String {
+        if now.as_u64() < was.as_u64() {
+            return String::new();
+        }
+        self.first(now, here)
+    }
+}
+
+/// The instruction files, which the frozen text has as they were.
+struct Follow;
+
+impl Follow {
+    fn texts(here: &Here<'_>) -> Vec<(String, String)> {
+        let always = here.now.instructions.always.iter();
+        let rules = here.now.taught.rules.iter().filter(|r| r.when.is_none());
+        always
+            .map(|t| (t.path.display().to_string(), t.text.clone()))
+            .chain(rules.map(|r| {
+                (
+                    r.path.display().to_string(),
+                    format!("{}\n{}", r.about, r.body),
+                )
+            }))
+            .collect()
+    }
+}
+
+impl Fact for Follow {
+    fn key(&self) -> &'static str {
+        "instructions"
+    }
+
+    fn read(&self, here: &Here<'_>) -> Option<Value> {
+        let marks: BTreeMap<String, String> = Self::texts(here)
+            .into_iter()
+            .map(|(path, text)| (path, mark(&text)))
+            .collect();
+        Some(json!(marks))
+    }
+
+    fn first(&self, _: &Value, _: &Here<'_>) -> String {
+        String::new()
+    }
+
+    fn changed(&self, was: &Value, now: &Value, here: &Here<'_>) -> String {
+        let (changed, gone) = differs(was, now);
+        let texts = Self::texts(here);
+        let mut out: Vec<String> = texts
+            .iter()
+            .filter(|(path, _)| changed.contains(&path.as_str()))
+            .map(|(path, text)| format!("{path} was changed. It now says:\n\n{text}"))
+            .collect();
+        out.extend(
+            gone.iter()
+                .map(|path| format!("{path} no longer holds: it was removed.")),
+        );
+        out.join("\n\n")
+    }
+}
+
+struct Skills;
+
+impl Fact for Skills {
+    fn key(&self) -> &'static str {
+        "skills"
+    }
+
+    fn read(&self, here: &Here<'_>) -> Option<Value> {
+        let marks: BTreeMap<&str, String> = here
+            .now
+            .skills
+            .iter()
+            .filter(|s| s.offered)
+            .map(|s| (s.name.as_str(), mark(&s.about)))
+            .collect();
+        Some(json!(marks))
+    }
+
+    fn first(&self, _: &Value, _: &Here<'_>) -> String {
+        String::new()
+    }
+
+    fn changed(&self, was: &Value, now: &Value, here: &Here<'_>) -> String {
+        let (changed, gone) = differs(was, now);
+        let skills = here.now.skills.iter();
+        let mut out: Vec<String> = skills
+            .filter(|s| changed.contains(&s.name.as_str()))
+            .map(|s| {
+                format!(
+                    "There is a new skill, {}: {}",
+                    s.name,
+                    first_sentence(&s.about, 300)
+                )
+            })
+            .collect();
+        if !gone.is_empty() {
+            out.push(format!("No longer there as a skill: {}.", gone.join(", ")));
+        }
+        out.join("\n")
+    }
+}
+
+struct Servers;
+
+impl Fact for Servers {
+    fn key(&self) -> &'static str {
+        "servers"
+    }
+
+    fn read(&self, here: &Here<'_>) -> Option<Value> {
+        let stands = here.cx.more.stands();
+        (!stands.is_empty()).then(|| json!(stands))
+    }
+
+    fn first(&self, now: &Value, _: &Here<'_>) -> String {
+        let lines: Vec<String> = now
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, stand)| format!("- {name}: {}", stand.as_str().unwrap_or_default()))
+            .collect();
+        format!(
+            "MCP servers, whose tools `more` finds and uses:\n{}",
+            lines.join("\n")
+        )
+    }
+
+    fn changed(&self, was: &Value, now: &Value, _: &Here<'_>) -> String {
+        let (changed, _) = differs(was, now);
+        let lines: Vec<String> = changed
+            .iter()
+            .map(|name| format!("The MCP server {name}: {}.", words(now, name)))
+            .collect();
+        lines.join("\n")
+    }
+}
+
+/// The key under which the end of a background command is told.
+#[must_use]
+pub fn job(pile: &PileId) -> String {
+    format!("job.{pile}")
+}
+
+/// The background commands that ended and are not told yet; they are from here on.
+#[must_use]
+pub fn jobs(cx: &Cx) -> Vec<Body> {
+    let ended = cx.jobs.news(&cx.piles).into_iter();
+    ended
+        .map(|ended| {
+            let quoted = (!ended.output.is_empty()).then_some(ended.output);
+            tell(&job(&ended.pile), json!(true), ended.how, quoted)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::boot::testkit::{Scratch, scratch};
+    use super::super::tools::testkit;
+    use super::*;
+    use crate::model::env::Env;
+
+    struct Rig {
+        _dir: tempfile::TempDir,
+        at: Scratch,
+        cx: Cx,
+        boot: Boot,
+        told: BTreeMap<String, Value>,
+        ran: bool,
+        used: Option<u64>,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let at = scratch("");
+            at.work("CLAUDE.md", "Use tabs.");
+            at.work(".git/HEAD", "ref: refs/heads/main\n");
+            at.work(".git/refs/heads/main", "0123456789abcdef\n");
+            let (dir, mut cx) = testkit::cx();
+            cx.cwd.clone_from(&at.places.cwd);
+            let boot = Boot::read(at.places.clone(), &Env::from_pairs([])).unwrap();
+            Self {
+                _dir: dir,
+                at,
+                cx,
+                boot,
+                told: BTreeMap::new(),
+                ran: false,
+                used: None,
+            }
+        }
+
+        /// What is told now, as `key: text`, without what needs no word.
+        fn tell(&mut self) -> Vec<String> {
+            let here = Here {
+                boot: &self.boot,
+                cx: &self.cx,
+                served: None,
+                used: self.used,
+                ran: self.ran,
+                now: Sources::read(&self.boot),
+            };
+            let mut said = Vec::new();
+            for body in news(&self.told, &here) {
+                let Body::Told {
+                    key,
+                    value,
+                    text,
+                    quoted,
+                } = body
+                else {
+                    panic!("{body:?}")
+                };
+                if !text.is_empty() {
+                    said.push(format!("{key}: {text}{}", quoted.unwrap_or_default()));
+                }
+                if !value.is_null() {
+                    self.told.insert(key, value);
+                }
+            }
+            said
+        }
+    }
+
+    #[test]
+    fn each_is_told_once_and_again_only_when_it_changed() {
+        let mut rig = Rig::new();
+        let first = rig.tell();
+        let keys: Vec<&str> = first.iter().map(|t| t.split(':').next().unwrap()).collect();
+        assert_eq!(keys, ["place", "date", "git"], "{first:?}");
+        assert!(first[2].contains("branch main at 012345678"));
+        assert_eq!(rig.tell(), Vec::<String>::new());
+        rig.at.work("CLAUDE.md", "Use spaces.");
+        rig.at.work(
+            ".claude/skills/go/SKILL.md",
+            "---\ndescription: Goes.\n---\nx",
+        );
+        rig.used = Some(60);
+        let changed = rig.tell();
+        assert_eq!(changed.len(), 3, "{changed:?}");
+        assert!(changed[0].starts_with("room: 50%"));
+        assert!(changed[1].ends_with("Use spaces."));
+        assert_eq!(changed[2], "skills: There is a new skill, go: Goes.");
+        std::fs::remove_file(rig.at.places.root.join("CLAUDE.md")).unwrap();
+        rig.used = Some(20);
+        let gone = rig.tell();
+        assert_eq!(gone.len(), 1, "{gone:?}");
+        assert!(gone[0].ends_with("no longer holds: it was removed."));
+        assert_eq!(rig.tell(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_commit_of_its_own_is_no_news_and_one_of_somebody_else_is() {
+        let mut rig = Rig::new();
+        rig.tell();
+        rig.at.work(".git/refs/heads/main", "1111111111111111\n");
+        rig.ran = true;
+        assert_eq!(rig.tell(), Vec::<String>::new());
+        rig.ran = false;
+        rig.at.work(".git/refs/heads/main", "2222222222222222\n");
+        assert_eq!(
+            rig.tell(),
+            ["git: Somebody else has moved git to branch main at 222222222."]
+        );
+    }
+
+    #[test]
+    fn a_file_brings_its_folders_instructions_once_and_a_strangers_change_is_quoted() {
+        let mut rig = Rig::new();
+        rig.at.work("db/CLAUDE.md", "Never drop.");
+        rig.at.work("db/a.sql", "one\ntwo\n");
+        rig.tell();
+        let file = rig.at.places.cwd.join("db/a.sql");
+        rig.cx.files.saw(&file);
+        let told = rig.tell();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].ends_with("Never drop."));
+        rig.cx.files.saw(&file);
+        assert_eq!(rig.tell(), Vec::<String>::new());
+        rig.at.work("db/a.sql", "one\nthree more\n");
+        let told = rig.tell();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("Somebody else has changed db/a.sql"));
+        assert!(told[0].contains("+ three more"), "{told:?}");
+    }
+}

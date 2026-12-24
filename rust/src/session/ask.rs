@@ -202,6 +202,41 @@ impl Ask {
         }
     }
 
+    /// An answer in words: a choice by its label.
+    #[must_use]
+    pub fn say(&self, answer: &Value) -> String {
+        let plain = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+        let Want::Form { fields } = &self.want else {
+            return match answer.get("deny").and_then(Value::as_str) {
+                Some("") => "no".to_owned(),
+                Some(why) => format!("no: {why}"),
+                None => plain(answer),
+            };
+        };
+        let one = |field: &Field| {
+            let value = answer.get(&field.key)?;
+            let label = |v: &Value| match &field.is {
+                FieldKind::Choice { options, .. } => options
+                    .iter()
+                    .find(|o| Some(o.value.as_str()) == v.as_str())
+                    .map_or_else(|| plain(v), |o| o.label.clone()),
+                _ => plain(v),
+            };
+            let words = match value {
+                Value::Array(many) => many.iter().map(label).collect::<Vec<_>>().join(", "),
+                Value::Null => return None,
+                one => label(one),
+            };
+            Some(if fields.len() == 1 {
+                words
+            } else {
+                format!("{}: {words}", field.label)
+            })
+        };
+        let words: Vec<String> = fields.iter().filter_map(one).collect();
+        words.join("\n")
+    }
+
     /// The answer as the log may hold it: a secret is only said to have been given.
     #[must_use]
     pub fn loggable(&self, answer: &Value) -> Value {

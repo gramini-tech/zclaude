@@ -29,6 +29,19 @@ pub struct Model {
 pub struct Reply {
     pub parts: Vec<Part>,
     pub stop: Stop,
+    pub served: Served,
+}
+
+/// Who answered, and how full its window is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Served {
+    /// Its name, as its provider gives it.
+    pub model: String,
+    /// What it takes and gives at most, where the router knows it.
+    pub window: Option<u64>,
+    pub output: Option<u64>,
+    /// The tokens of this request and its reply.
+    pub used: Option<u64>,
 }
 
 /// Why there is no reply.
@@ -70,7 +83,12 @@ impl Model {
         let body = bytes::Bytes::from(body);
         let mut tried = 0;
         loop {
-            let mut reader = Reader::default();
+            let mut reader = Reader {
+                // Reasoning that is billed and never mentioned looks the same: asked once more,
+                // the reply is taken as it is.
+                doubts: tried == 0,
+                ..Reader::default()
+            };
             let ended = tokio::select! {
                 ended = self.one(body.clone(), item, request, live, &mut reader) => ended,
                 () = cancel.cancelled() => {
@@ -123,6 +141,9 @@ impl Model {
             let text = response.text().await.unwrap_or_default();
             return Err(refusal(status.as_u16(), &text));
         }
+        let said = |name: &str| response.headers().get(name)?.to_str().ok()?.parse().ok();
+        reader.served.window = said("x-cdeck-window");
+        reader.served.output = said("x-cdeck-output");
         let mut chunks = response.bytes_stream();
         let mut lines = Lines::default();
         let mut until = tokio::time::Instant::now() + self.silence;
@@ -215,7 +236,36 @@ enum Step {
 struct Reader {
     parts: Vec<Building>,
     stop: Option<String>,
+    served: Served,
+    read: Tokens,
+    /// Whether a reply that seems cut is refused.
+    doubts: bool,
 }
+
+/// What the provider counted.
+#[derive(Debug, Default)]
+struct Tokens {
+    asked: u64,
+    answered: u64,
+}
+
+impl Tokens {
+    /// Later counts of one reply are of all of it, not of what is new.
+    fn take(&mut self, usage: Option<&Value>) {
+        let count = |key: &str| usage?.get(key)?.as_u64();
+        let parts = [
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ];
+        let asked: u64 = parts.iter().filter_map(|key| count(key)).sum();
+        self.asked = self.asked.max(asked);
+        self.answered = self.answered.max(count("output_tokens").unwrap_or(0));
+    }
+}
+
+/// A reply billed for this many tokens more than its words can be was cut on its way.
+const MISSING: u64 = 1000;
 
 /// A part, and the text of a call's arguments, which are parsed once, at its end.
 #[derive(Debug)]
@@ -229,6 +279,13 @@ impl Reader {
     fn take(&mut self, event: &Value) -> Result<Step, Broken> {
         let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
         match event.get("type").and_then(Value::as_str) {
+            Some("message_start") => {
+                if let Some(model) = event.pointer("/message/model").and_then(Value::as_str) {
+                    model.clone_into(&mut self.served.model);
+                }
+                self.read.take(event.pointer("/message/usage"));
+                Ok(Step::Nothing)
+            }
             Some("content_block_start") => {
                 let block = event.get("content_block").cloned().unwrap_or_default();
                 let part: Part = serde_json::from_value(block)
@@ -248,6 +305,7 @@ impl Reader {
                 if let Some(stop) = event.pointer("/delta/stop_reason").and_then(Value::as_str) {
                     self.stop = Some(stop.to_owned());
                 }
+                self.read.take(event.get("usage"));
                 Ok(Step::Content(None))
             }
             Some("message_stop") => self.end().map(Step::End),
@@ -301,10 +359,18 @@ impl Reader {
 
     fn end(&mut self) -> Result<Reply, Broken> {
         let mut parts = Vec::new();
+        let (mut bytes, mut has_reasoning) = (0, false);
         for building in std::mem::take(&mut self.parts) {
             let Building {
                 part, arguments, ..
             } = building;
+            bytes += arguments.len();
+            match &part {
+                Part::Text { text } => bytes += text.len(),
+                Part::Call(_) => {}
+                // Billed whole and shown in part, or not at all.
+                _ => has_reasoning = true,
+            }
             parts.push(match part {
                 Part::Call(call) => Part::Call(with_arguments(call, &arguments)),
                 part => part,
@@ -327,7 +393,23 @@ impl Reader {
             Some(_) => Stop::Done,
             None => return Err(Broken::Cut("the reply has no end marker".to_owned())),
         };
-        Ok(Reply { parts, stop })
+        // No token is shorter than a byte.
+        if self.doubts && !has_reasoning && self.read.answered > bytes as u64 + MISSING {
+            return Err(Broken::Cut(format!(
+                "{} tokens were answered and {bytes} bytes came",
+                self.read.answered
+            )));
+        }
+        let used = self.read.asked + self.read.answered;
+        let served = Served {
+            used: (self.read.asked > 0).then_some(used),
+            ..std::mem::take(&mut self.served)
+        };
+        Ok(Reply {
+            parts,
+            stop,
+            served,
+        })
     }
 }
 
@@ -370,7 +452,7 @@ mod tests {
 
     fn whole() -> Vec<Value> {
         vec![
-            json!({"type":"message_start","message":{"id":"m"}}),
+            json!({"type":"message_start","message":{"id":"m","model":"m-1","usage":{"input_tokens":5,"cache_read_input_tokens":90}}}),
             json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}),
             json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm é"}}),
             json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"zai:s"}}),
@@ -382,7 +464,7 @@ mod tests {
             json!({"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"c","name":"look","input":{}}}),
             json!({"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"ops\":"}}),
             json!({"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"[1]}"}}),
-            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}),
             json!({"type":"message_stop"}),
         ]
     }
@@ -422,6 +504,11 @@ mod tests {
                 }),
             ],
             stop: Stop::Calls,
+            served: Served {
+                model: "m-1".into(),
+                used: Some(102),
+                ..Served::default()
+            },
         };
         for cut in 0..bytes.len() {
             assert_eq!(read(&bytes, cut), want, "cut at {cut}");
@@ -480,6 +567,20 @@ mod tests {
             again += usize::from(matches!(delta.of, DeltaOf::Again(_)));
         }
         assert_eq!(again, 1);
+    }
+
+    #[test]
+    fn a_reply_that_was_billed_for_far_more_than_came_was_cut() {
+        let mut events = whole();
+        events.retain(|e| e["index"] != 0);
+        let at = events.len() - 2;
+        events[at]["usage"]["output_tokens"] = json!(5000);
+        let mut reader = Reader {
+            doubts: true,
+            ..Reader::default()
+        };
+        let last = events.iter().map(|e| reader.take(e)).last().unwrap();
+        assert!(matches!(last, Err(Broken::Cut(_))));
     }
 
     #[tokio::test]

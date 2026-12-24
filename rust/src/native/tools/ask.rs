@@ -1,0 +1,288 @@
+//! `ask`: a question that only the person can answer. The team says what it would choose and
+//! whether that can be undone. If it can, it goes on with its own choice, and the person may
+//! change it later; if not, only what the question is about stands still.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Cx, Done, Tool, Touch};
+use crate::session::ask::{self, Choice, Field, FieldKind, Stops, Want};
+use crate::session::block::Block;
+use crate::session::event::{Author, Body, RunEnd};
+use crate::session::ids::AskId;
+
+pub struct Ask;
+
+/// The one field of the form a question is.
+const ANSWER: &str = "answer";
+
+#[derive(Debug, Deserialize)]
+struct Input {
+    question: String,
+    #[serde(default)]
+    why: String,
+    #[serde(default)]
+    options: Vec<Opt>,
+    recommended: String,
+    undoable: bool,
+    #[serde(default)]
+    many: bool,
+    stops: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Opt {
+    Label(String),
+    Whole {
+        label: String,
+        #[serde(default)]
+        help: String,
+    },
+}
+
+impl Tool for Ask {
+    fn name(&self) -> &'static str {
+        "ask"
+    }
+
+    fn about(&self) -> &'static str {
+        "Ask the user something that only they can decide. Always give your own choice as `recommended`. With `undoable`, you go on with it at once and hear of it if they choose otherwise. Without, name in `stops` the one item that has to wait, and work on the others: the answer reaches you when it comes. Leave `stops` out only when nothing at all can go on."
+    }
+
+    fn input(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "question": { "type": "string" },
+                "why": { "type": "string", "description": "What they need to know to decide" },
+                "options": { "type": "array", "items": {
+                    "type": "object", "required": ["label"],
+                    "properties": { "label": { "type": "string" }, "help": { "type": "string" } }
+                } },
+                "many": { "type": "boolean", "description": "More than one may be chosen" },
+                "recommended": { "type": "string", "description": "An option's label, or your answer in words" },
+                "undoable": { "type": "boolean", "description": "Whether the choice can be changed later without loss" },
+                "stops": { "type": "string", "description": "The item that waits for the answer" }
+            },
+            "required": ["question", "recommended", "undoable"]
+        })
+    }
+
+    fn touch(&self, _: &Value) -> Touch {
+        // In its place among the calls: what comes after it may depend on the answer.
+        Touch::Write
+    }
+
+    fn run(&self, input: &Value, cx: &Cx) -> Done {
+        let input: Input = match serde_json::from_value(input.clone()) {
+            Ok(input) => input,
+            Err(error) => return Done::failed(format!("Nothing was asked: {error}")),
+        };
+        let ask = made(input, cx);
+        let recommended = ask.recommended.clone().unwrap_or_default();
+        let words = ask.say(&recommended);
+        let (id, undoable, waits) = (ask.id.clone(), ask.undoable, ask.stops == Stops::All);
+        if waits {
+            return wait(ask, cx);
+        }
+        if let Err(error) = cx.journal.append(Body::Asked(ask)) {
+            return Done::failed(error.to_string());
+        }
+        if !undoable {
+            return Done::ok(vec![Block::text(
+                "Asked. Work on what does not depend on it; the answer reaches you when it comes.",
+            )]);
+        }
+        let assumed = Body::Answered {
+            ask: id,
+            by: Author::Harness,
+            value: recommended,
+            assumed: true,
+        };
+        match cx.journal.append(assumed) {
+            Ok(_) => Done::ok(vec![Block::text(format!(
+                "Go on with: {words}. The user sees that you assumed it, and you hear of it if they choose otherwise."
+            ))]),
+            Err(error) => Done::failed(error.to_string()),
+        }
+    }
+}
+
+fn made(input: Input, cx: &Cx) -> ask::Ask {
+    let options: Vec<Choice> = input
+        .options
+        .into_iter()
+        .map(|option| match option {
+            Opt::Label(label) => (label, String::new()),
+            Opt::Whole { label, help } => (label, help),
+        })
+        .map(|(label, help)| Choice {
+            value: label.clone(),
+            label,
+            help,
+        })
+        .collect();
+    let recommended = if input.many && !options.is_empty() {
+        json!([input.recommended])
+    } else {
+        json!(input.recommended)
+    };
+    let is = if options.is_empty() {
+        FieldKind::Text { lines: 3 }
+    } else {
+        FieldKind::Choice {
+            options,
+            many: input.many,
+            free: true,
+        }
+    };
+    let title = input.question.trim().to_owned();
+    ask::Ask {
+        id: AskId::fresh(),
+        from: cx.journal.opened().id.clone(),
+        about: None,
+        why: match input.why.trim() {
+            "" => vec![],
+            why => vec![Block::text(why)],
+        },
+        want: Want::Form {
+            fields: vec![Field {
+                key: ANSWER.to_owned(),
+                label: title.clone(),
+                is,
+                required: true,
+                now: None,
+                help: String::new(),
+            }],
+        },
+        title,
+        recommended: Some(json!({ ANSWER: recommended })),
+        undoable: input.undoable,
+        stops: match input.stops.filter(|s| !s.trim().is_empty()) {
+            _ if input.undoable => Stops::Nothing,
+            Some(item) => Stops::Item(item.as_str().into()),
+            None => Stops::All,
+        },
+        until_ms: None,
+    }
+}
+
+/// Everything stands still until there is an answer, or the turn is stopped.
+fn wait(ask: ask::Ask, cx: &Cx) -> Done {
+    let id = ask.id.clone();
+    let asked = ask.clone();
+    let answer = tokio::runtime::Handle::current().block_on(async {
+        tokio::select! {
+            answer = cx.journal.ask(ask) => Some(answer),
+            () = cx.cancel.cancelled() => None,
+        }
+    });
+    match answer {
+        Some(Ok(Some(answer))) => Done::ok(vec![Block::text(format!(
+            "The user answered: {}",
+            asked.say(&answer)
+        ))]),
+        Some(Ok(None)) => Done::failed("Nobody answered."),
+        Some(Err(error)) => Done::failed(error.to_string()),
+        None => {
+            if let Err(error) = cx.journal.void(&id) {
+                tracing::warn!(%error, "an ask stays open");
+            }
+            Done {
+                how: RunEnd::Stopped,
+                ..Done::ok(vec![])
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::cx;
+    use super::*;
+    use crate::session::block::say_all;
+    use crate::session::order::{Order, What};
+
+    fn answer(ask: &AskId, value: Value) -> Order {
+        Order {
+            id: "o".into(),
+            by: Author::Owner { at: "deck".into() },
+            what: What::Answer {
+                ask: ask.clone(),
+                value,
+            },
+        }
+    }
+
+    #[test]
+    fn a_choice_that_can_be_undone_is_made_and_can_be_changed_later() {
+        let (_dir, cx) = cx();
+        let done = Ask.run(
+            &json!({"question": "Which clock?", "options": ["UTC", {"label": "local"}], "recommended": "UTC", "undoable": true}),
+            &cx,
+        );
+        assert!(say_all(&done.shown).starts_with("Go on with: UTC."));
+        let now = cx.journal.now();
+        let ask = now.assumed[0].clone();
+        assert!(now.asks.is_empty() && cx.journal.unanswered().is_empty());
+        cx.journal
+            .take(&answer(&ask, json!({"answer": "local"})))
+            .unwrap();
+        assert_eq!(cx.journal.unanswered().len(), 1, "the team hears of it");
+        let again = cx.journal.take(&answer(&ask, json!({"answer": "UTC"})));
+        assert!(again.is_err(), "answered is answered");
+        let events = crate::session::log::read(cx.journal.home(), &"s".into(), 0).unwrap();
+        let said = events.iter().find_map(|e| match &e.body {
+            Body::Said { content, .. } => Some(say_all(content)),
+            _ => None,
+        });
+        assert!(
+            said.unwrap()
+                .contains("went on with: UTC\nMy answer is: local")
+        );
+    }
+
+    #[test]
+    fn what_cannot_be_undone_waits_and_nothing_else_does() {
+        let (_dir, cx) = cx();
+        let done = Ask.run(
+            &json!({"question": "Drop it?", "recommended": "yes", "undoable": false, "stops": "tables"}),
+            &cx,
+        );
+        assert!(say_all(&done.shown).starts_with("Asked."));
+        let now = cx.journal.now();
+        assert_eq!((now.asks.len(), now.state.word()), (1, "idle"));
+        cx.journal
+            .take(&answer(&now.asks[0].id, json!({"answer": "no"})))
+            .unwrap();
+        assert_eq!(cx.journal.unanswered().len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn when_nothing_can_go_on_the_call_waits_and_a_stop_ends_it() {
+        let (_dir, cx) = cx();
+        let input = json!({"question": "Now?", "recommended": "yes", "undoable": false});
+        let (mut grew, asking) = (cx.journal.follow(), cx.clone());
+        let input2 = input.clone();
+        let call = tokio::task::spawn_blocking(move || Ask.run(&input2, &asking));
+        while cx.journal.now().asks.is_empty() {
+            grew.changed().await.unwrap();
+        }
+        let ask = cx.journal.now().asks[0].id.clone();
+        cx.journal
+            .take(&answer(&ask, json!({"answer": "go"})))
+            .unwrap();
+        let done = call.await.unwrap();
+        assert_eq!(say_all(&done.shown), "The user answered: go");
+        assert!(cx.journal.unanswered().is_empty(), "the call has it");
+        let asking = cx.clone();
+        let call = tokio::task::spawn_blocking(move || Ask.run(&input, &asking));
+        while cx.journal.now().asks.is_empty() {
+            grew.changed().await.unwrap();
+        }
+        cx.cancel.cancel();
+        assert_eq!(call.await.unwrap().how, RunEnd::Stopped);
+        assert_eq!(cx.journal.now().asks, vec![]);
+    }
+}

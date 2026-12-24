@@ -17,7 +17,7 @@ use crate::model::registry::{Profile, Registry};
 use crate::model::tiers::{Tier, Tiers};
 use crate::model::usage::{Observed, ObservedWindow, UsageCache};
 use crate::providers::{
-    self, Billing, Credential, ModelEntry, ProviderId, Window, WindowStatus, driver,
+    self, Billing, Credential, Limits, ModelEntry, ProviderId, Window, WindowStatus, driver,
 };
 use crate::router::locks::Hold;
 use serde_json::Value;
@@ -949,6 +949,35 @@ impl Logins for Machine {
             selector,
         )
         .ok_or_else(|| format!("no Z.ai model answers {selector} now"))
+    }
+
+    fn limits(&self, provider: ProviderId, name: &str, model: &str) -> Limits {
+        let of = |entry: &ModelEntry| Limits {
+            window: entry.context_window,
+            output: entry.max_output,
+        };
+        match provider {
+            ProviderId::Local => {
+                let registry = self.registry();
+                let server = registry
+                    .profiles
+                    .iter()
+                    .find(|p| p.name == name)
+                    .and_then(|p| p.server.as_ref());
+                Limits {
+                    window: server.and_then(|s| s.model.context_window),
+                    output: None,
+                }
+            }
+            ProviderId::Google => self
+                .google_models
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(name)
+                .and_then(|models| models.iter().find(|m| m.id == model).map(of))
+                .unwrap_or_default(),
+            _ => crate::service::models::limits(&self.home, model),
+        }
     }
 
     fn endpoint(&self, provider: ProviderId) -> Option<String> {

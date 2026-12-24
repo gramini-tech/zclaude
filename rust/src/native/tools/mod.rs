@@ -8,13 +8,20 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::cancel::Cancel;
+use super::files::Files;
+use super::undo::Undo;
 use crate::session::block::Block;
 use crate::session::event::{RunEnd, Touched};
 use crate::session::ids::PileId;
+use crate::session::journal::Journal;
 use crate::session::pile::Piles;
 
+pub mod ask;
+pub mod edit;
 pub mod look;
+pub mod more;
 pub mod shell;
+pub mod web;
 
 pub trait Tool: Sync {
     fn name(&self) -> &'static str;
@@ -40,12 +47,18 @@ pub enum Touch {
     Run,
 }
 
-/// What a call works with.
+/// What a call works with: the session's, but for `cancel`, which is its turn's.
+#[derive(Clone)]
 pub struct Cx {
     pub cwd: PathBuf,
     pub piles: Piles,
     pub cancel: Cancel,
+    pub journal: Arc<Journal>,
     pub jobs: Arc<shell::Jobs>,
+    pub files: Arc<Files>,
+    pub undo: Arc<Undo>,
+    pub more: Arc<more::Shelf>,
+    pub net: Arc<web::Net>,
 }
 
 /// How a call ended.
@@ -77,7 +90,14 @@ impl Done {
     }
 }
 
-static ALL: [&dyn Tool; 2] = [&look::Look, &shell::Shell];
+static ALL: [&dyn Tool; 6] = [
+    &look::Look,
+    &edit::Edit,
+    &shell::Shell,
+    &web::Web,
+    &more::More,
+    &ask::Ask,
+];
 
 #[must_use]
 pub fn all() -> &'static [&'static dyn Tool] {
@@ -99,7 +119,8 @@ pub fn definitions() -> Value {
 }
 
 /// A path as the model wrote it, from the session's folder; `~` is the person's home.
-fn resolve(cwd: &Path, path: &str) -> PathBuf {
+#[must_use]
+pub fn resolve(cwd: &Path, path: &str) -> PathBuf {
     let path = path.trim();
     if let Some(rest) = path.strip_prefix("~/")
         && let Some(home) = std::env::home_dir()
@@ -110,7 +131,8 @@ fn resolve(cwd: &Path, path: &str) -> PathBuf {
 }
 
 /// A path as it is shown: from the session's folder where it is inside it.
-fn shown_path(cwd: &Path, path: &Path) -> String {
+#[must_use]
+pub fn shown_path(cwd: &Path, path: &Path) -> String {
     let short = path.strip_prefix(cwd).unwrap_or(path);
     if short.as_os_str().is_empty() {
         ".".to_owned()
@@ -120,12 +142,50 @@ fn shown_path(cwd: &Path, path: &Path) -> String {
 }
 
 /// The largest index up to `at` where `text` can be cut.
-fn boundary(text: &str, at: usize) -> usize {
+#[must_use]
+pub fn boundary(text: &str, at: usize) -> usize {
     let mut at = at.min(text.len());
     while !text.is_char_boundary(at) {
         at -= 1;
     }
     at
+}
+
+/// What is shown of a text that may be long, with secrets masked: all of it, or its start and end
+/// and the number of the pile that has the rest.
+fn kept(cx: &Cx, text: &str, max: usize) -> (String, Option<PileId>) {
+    use std::io::Write as _;
+    let masked = crate::model::logger::redact(text);
+    if masked.len() <= max {
+        return (masked, None);
+    }
+    let pile = cx.piles.grow().and_then(|(pile, mut file)| {
+        file.write_all(text.as_bytes())?;
+        Ok(pile)
+    });
+    let head = boundary(&masked, max / 4 * 3);
+    let tail = boundary(&masked, masked.len() - max / 4);
+    let (head, tail) = (
+        masked.get(..head).unwrap_or_default(),
+        masked.get(tail..).unwrap_or_default(),
+    );
+    let left = masked.len() - head.len() - tail.len();
+    match pile {
+        Ok(pile) => (
+            format!("{head}\n[{left} bytes left out; all of it is #{pile}]\n{tail}"),
+            Some(pile),
+        ),
+        Err(error) => (
+            format!("{head}\n[{left} bytes left out, and not kept: {error}]\n{tail}"),
+            None,
+        ),
+    }
+}
+
+/// The file of a kept output that is named as a path, such as `#12`.
+fn pile_file(cx: &Cx, path: &str) -> Option<PathBuf> {
+    let pile = PileId(path.trim().strip_prefix('#')?.to_owned());
+    cx.piles.path(&pile).filter(|p| p.is_file())
 }
 
 #[cfg(test)]
@@ -137,10 +197,19 @@ pub(crate) mod testkit {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().canonicalize().unwrap().join("work");
         std::fs::create_dir_all(&cwd).unwrap();
+        let home = crate::model::paths::Home::at(dir.path().join("home"));
+        let opened = crate::session::log::testkit::opened("s");
+        drop(crate::session::log::Writer::open(&home, opened).unwrap());
+        let journal = Arc::new(Journal::resume(&home, &"s".into()).unwrap());
         let cx = Cx {
-            piles: Piles::of(&dir.path().join("session")),
+            piles: journal.piles().clone(),
             cancel: Cancel::default(),
             jobs: Arc::new(shell::Jobs::new(shell::Keeper::Here, Arc::default())),
+            files: Arc::default(),
+            undo: Arc::default(),
+            more: Arc::default(),
+            net: Arc::default(),
+            journal,
             cwd,
         };
         (dir, cx)

@@ -28,6 +28,33 @@ pub fn read<R: Reading>(events: &[Event]) -> R::Out {
     reading.out()
 }
 
+/// The events that still count: a rewind takes back those from where it goes to, and taking back
+/// the rewind brings them in again.
+#[must_use]
+pub fn live(events: &[Event]) -> Vec<&Event> {
+    let mut stretches: Vec<&[Event]> = Vec::new();
+    let mut rest = events;
+    loop {
+        let last = rest
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(at, event)| match event.body {
+                Body::Rewound { to, .. } => Some((at, to)),
+                _ => None,
+            });
+        let Some((at, to)) = last else {
+            stretches.push(rest);
+            break;
+        };
+        let (before, after) = rest.split_at(at);
+        stretches.push(after);
+        let kept = before.partition_point(|event| event.seq < to);
+        rest = before.get(..kept).unwrap_or_default();
+    }
+    stretches.into_iter().rev().flatten().collect()
+}
+
 /// What a session is doing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -133,6 +160,16 @@ fn title_of(text: &str) -> String {
 }
 
 impl Glance {
+    /// Of a session's events, without those that a rewind took back.
+    #[must_use]
+    pub fn of<'a>(events: impl IntoIterator<Item = &'a Event>) -> Self {
+        let mut glance = Self::default();
+        for event in events {
+            glance.take(event);
+        }
+        glance
+    }
+
     /// The session's list, in the order its items were added.
     #[must_use]
     pub fn list(&self) -> &BTreeMap<ItemId, Item> {
@@ -457,5 +494,30 @@ mod tests {
         log.push(asked("a", Stops::All));
         let twice: Vec<Event> = log.0.iter().chain(log.0.iter()).cloned().collect();
         assert_eq!(read::<Glance>(&twice), read::<Glance>(&log.0));
+    }
+
+    #[test]
+    fn a_rewind_takes_back_what_followed_and_can_be_taken_back_itself() {
+        let event = |seq, body| Event {
+            seq,
+            at_ms: seq,
+            ms: None,
+            body,
+        };
+        let back = |to| Body::Rewound {
+            to,
+            touched: vec![],
+            left: vec![],
+        };
+        let seqs = |events: &[Event]| -> Vec<u64> { live(events).iter().map(|e| e.seq).collect() };
+        let mut events: Vec<Event> = (1..=5).map(|n| event(n, Body::Closed)).collect();
+        assert_eq!(seqs(&events), [1, 2, 3, 4, 5]);
+        events.push(event(6, back(3)));
+        events.push(event(7, Body::Closed));
+        assert_eq!(seqs(&events), [1, 2, 6, 7]);
+        events.push(event(8, back(6)));
+        assert_eq!(seqs(&events), [1, 2, 3, 4, 5, 8]);
+        events.push(event(9, back(2)));
+        assert_eq!(seqs(&events), [1, 9]);
     }
 }

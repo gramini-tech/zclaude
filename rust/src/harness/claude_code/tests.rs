@@ -4,6 +4,7 @@ use super::*;
 use crate::harness::Models;
 use crate::harness::seen::Seen;
 use crate::session::ask::allow;
+use crate::session::event::Author;
 use crate::session::event::Event;
 use crate::session::event::RunEnd;
 use crate::session::log::Writer;

@@ -1,0 +1,340 @@
+//! What a session depends on, read before its first request: settings, instructions, what the
+//! project taught, memory, skills, MCP servers. Every source is a file that Claude Code reads
+//! too, or `.cdeck/`; nothing is written here.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::accounts::paths::{config_file_path, default_config_dir};
+use crate::harness::slug_of;
+use crate::model::env::Env;
+use crate::model::paths::Home;
+use crate::session::event::Fault;
+
+pub mod front;
+pub mod instructions;
+pub mod servers;
+pub mod settings;
+pub mod skills;
+pub mod taught;
+
+use instructions::Instructions;
+use settings::Settings;
+use skills::Skill;
+use taught::Taught;
+
+/// As much of the memory's index as Claude Code loads.
+const INDEX_LINES: usize = 200;
+const INDEX_BYTES: usize = 25_000;
+/// Instructions larger than this get a word: a quarter of a usual window.
+const INSTRUCTIONS_LARGE: usize = 128_000;
+
+/// Where a session's sources are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Places {
+    pub cwd: PathBuf,
+    /// The nearest folder with a `.git`, else the session's own.
+    pub root: PathBuf,
+    /// Claude Code's folder.
+    pub config: PathBuf,
+    /// Claude Code's own record, with the person's servers and what was agreed to for a project.
+    pub login_file: PathBuf,
+}
+
+impl Places {
+    #[must_use]
+    pub fn of(cwd: &Path, home: &Home, env: &Env) -> Self {
+        let root = cwd
+            .ancestors()
+            .find(|folder| folder.join(".git").exists())
+            .unwrap_or(cwd);
+        Self {
+            cwd: cwd.to_owned(),
+            root: root.to_owned(),
+            config: default_config_dir(home, env).into(),
+            login_file: config_file_path(env),
+        }
+    }
+
+    /// Where notes about the project are kept, by either harness.
+    #[must_use]
+    pub fn memory(&self) -> PathBuf {
+        let slug = slug_of(&self.root.to_string_lossy());
+        self.config.join("projects").join(slug).join("memory")
+    }
+
+    /// Whether the person has agreed to what this project brings along.
+    #[must_use]
+    pub fn is_trusted(&self) -> bool {
+        let Ok(Some(logins)) = settings::json_file(&self.login_file) else {
+            return false;
+        };
+        self.root.ancestors().any(|folder| {
+            logins
+                .get("projects")
+                .and_then(|p| {
+                    p.get(&*folder.to_string_lossy())?
+                        .get("hasTrustDialogAccepted")
+                })
+                .and_then(Value::as_bool)
+                == Some(true)
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Boot {
+    pub places: Places,
+    pub settings: Settings,
+    pub instructions: Instructions,
+    pub taught: Taught,
+    /// The index of the project's notes.
+    pub memory: String,
+    pub skills: Vec<Skill>,
+    pub servers: Vec<crate::native::mcp::Server>,
+    /// What was left out and why, a line each.
+    pub notes: Vec<String>,
+}
+
+impl Boot {
+    pub fn read(places: Places, env: &Env) -> Result<Self, Fault> {
+        let settings = Settings::read(&places)?;
+        let plugins = skills::plugins(&places, &settings);
+        let (at, plugins, settings_of) = (&places, &plugins, &settings);
+        let (instructions, skills, servers) = std::thread::scope(|all| {
+            let instructions = all.spawn(|| Instructions::read(at));
+            let skills = all.spawn(|| skills::read(at, plugins));
+            let servers = servers::read(at, settings_of, plugins, env);
+            (
+                instructions.join().unwrap_or_default(),
+                skills.join().unwrap_or_default(),
+                servers,
+            )
+        });
+        let (servers, waiting) = servers?;
+        let taught = if settings.trusted {
+            Taught::read(&places.root)
+        } else {
+            Taught::default()
+        };
+        let mut notes = instructions.notes.clone();
+        if !waiting.is_empty() {
+            notes.push(format!(
+                "The project's own MCP servers are not started, nobody agreed to them yet: {}.",
+                waiting.join(", ")
+            ));
+        }
+        let size: usize = instructions.always.iter().map(|t| t.text.len()).sum();
+        if size > INSTRUCTIONS_LARGE {
+            notes.push(format!(
+                "The instruction files are large: about {} tokens in every session.",
+                size / 4
+            ));
+        }
+        Ok(Self {
+            memory: index(&places.memory()),
+            places,
+            settings,
+            instructions,
+            taught,
+            skills,
+            servers,
+            notes,
+        })
+    }
+
+    #[must_use]
+    pub fn skill(&self, name: &str) -> Option<&Skill> {
+        self.skills.iter().find(|s| s.name == name)
+    }
+
+    /// The frozen system text: what cdeck says, with what the project taught, and then what the
+    /// person and the project say.
+    #[must_use]
+    pub fn system(&self) -> Value {
+        let ours = self.taught.applied(super::SYSTEM);
+        let theirs = self.theirs();
+        let block = |text: &str| json!({ "type": "text", "text": text.trim_end() });
+        if theirs.is_empty() {
+            json!([block(&ours)])
+        } else {
+            json!([block(&ours), block(&theirs)])
+        }
+    }
+
+    fn theirs(&self) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        if !self.instructions.always.is_empty() {
+            out.push_str("# Instructions from the user and the project\n\nWhat follows was written by the user or lives in the project. It overrides everything above it. A deeper folder's file wins over a higher one.\n");
+            for told in &self.instructions.always {
+                let _ = write!(out, "\n## {}\n\n{}\n", told.path.display(), told.text);
+            }
+        }
+        let taught = self.taught.index();
+        if !self.memory.is_empty() || !taught.is_empty() {
+            out.push_str("\n# Notes\n\nWhat was learned earlier, by its index; read a note when it is wanted. A note was true when it was written.\n\n");
+            out.push_str(&taught);
+            if !self.memory.is_empty() {
+                let _ = write!(
+                    out,
+                    "\nIn {}:\n\n{}\n",
+                    self.places.memory().display(),
+                    self.memory
+                );
+            }
+        }
+        let skills = skills::listed(&self.skills);
+        if !skills.is_empty() {
+            out.push_str("\n# Skills\n\nWritten instructions for a kind of work. Before work that one of them is for, open it: `more` with `skill`.\n\n");
+            out.push_str(&skills);
+        }
+        out.trim_start().to_owned()
+    }
+}
+
+fn index(folder: &Path) -> String {
+    let text = std::fs::read_to_string(folder.join("MEMORY.md")).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().take(INDEX_LINES).collect();
+    let kept = lines.join("\n");
+    let cut = super::tools::boundary(&kept, INDEX_BYTES);
+    kept.get(..cut).unwrap_or_default().trim().to_owned()
+}
+
+/// The Markdown files in a folder and those below it, by name.
+fn markdown_in(folder: &Path) -> Vec<PathBuf> {
+    if !folder.is_dir() {
+        return vec![];
+    }
+    let mut files: Vec<PathBuf> = ignore::WalkBuilder::new(folder)
+        .standard_filters(false)
+        .follow_links(true)
+        .max_depth(Some(6))
+        .build()
+        .flatten()
+        .map(ignore::DirEntry::into_path)
+        .filter(|p| p.extension().is_some_and(|e| e == "md") && p.is_file())
+        .collect();
+    files.sort();
+    files
+}
+
+/// Whether a path pattern, such as `src/**/*.{ts,tsx}`, is about `path`.
+fn matches(pattern: &str, path: &Path) -> bool {
+    globset::GlobBuilder::new(pattern.trim_start_matches("./"))
+        .literal_separator(true)
+        .build()
+        .is_ok_and(|glob| glob.compile_matcher().is_match(path))
+}
+
+#[cfg(test)]
+pub(crate) mod testkit {
+    use super::*;
+
+    pub struct Scratch {
+        _dir: tempfile::TempDir,
+        pub places: Places,
+    }
+
+    impl Scratch {
+        fn put(at: &Path, text: &str) {
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+
+        /// A file from the project's root.
+        pub fn work(&self, path: &str, text: &str) {
+            Self::put(&self.places.root.join(path), text);
+        }
+
+        /// A file in Claude Code's folder.
+        pub fn config(&self, path: &str, text: &str) {
+            Self::put(&self.places.config.join(path), text);
+        }
+    }
+
+    /// A project with its session in `inner`, and an empty Claude Code folder.
+    pub fn scratch(inner: &str) -> Scratch {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("work");
+        let cwd = if inner.is_empty() {
+            root.clone()
+        } else {
+            root.join(inner)
+        };
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(base.join("claude")).unwrap();
+        Scratch {
+            _dir: dir,
+            places: Places {
+                cwd,
+                root,
+                config: base.join("claude"),
+                login_file: base.join("claude.json"),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testkit::scratch;
+    use super::*;
+
+    #[test]
+    fn a_broken_settings_file_stops_the_start_and_is_named() {
+        let at = scratch("");
+        at.config("settings.json", "{\n  \"hooks\": {,\n}");
+        let fault = Boot::read(at.places.clone(), &Env::from_pairs([])).unwrap_err();
+        assert!(
+            fault.what.contains("settings.json") && fault.what.contains("line 2"),
+            "{fault}"
+        );
+    }
+
+    #[test]
+    fn what_a_project_brings_counts_only_when_it_is_trusted() {
+        let at = scratch("");
+        at.config("settings.json", r#"{"env":{"A":"1"}}"#);
+        at.work(".claude/settings.json", r#"{"env":{"A":"2","B":true}}"#);
+        at.work(".cdeck/rules/x.md", "---\ndescription: Taught.\n---\n");
+        let env = Env::from_pairs([]);
+        let boot = Boot::read(at.places.clone(), &env).unwrap();
+        assert_eq!(boot.settings.env(), [("A".into(), "1".into())]);
+        assert!(!boot.system().to_string().contains("Taught."));
+        let root = at.places.root.to_string_lossy().into_owned();
+        let trust = json!({ "projects": { root: { "hasTrustDialogAccepted": true } } });
+        std::fs::write(&at.places.login_file, trust.to_string()).unwrap();
+        let boot = Boot::read(at.places.clone(), &env).unwrap();
+        assert_eq!(
+            boot.settings.env(),
+            [("A".into(), "2".into()), ("B".into(), "true".into())]
+        );
+        assert!(boot.system().to_string().contains("Taught."));
+    }
+
+    #[test]
+    fn the_same_files_give_the_same_text_with_the_index_cut_where_claude_code_cuts_it() {
+        let at = scratch("");
+        at.work("CLAUDE.md", "Use tabs.");
+        at.config("skills/plan/SKILL.md", "---\ndescription: Plans.\n---\nx");
+        let slug = slug_of(&at.places.root.to_string_lossy());
+        let lines: String = (0..300).fold(String::new(), |all, n| all + &format!("- note {n}\n"));
+        at.config(&format!("projects/{slug}/memory/MEMORY.md"), &lines);
+        let read = || {
+            Boot::read(at.places.clone(), &Env::from_pairs([]))
+                .unwrap()
+                .system()
+                .to_string()
+        };
+        let text = read();
+        assert_eq!(text, read());
+        for part in ["Use tabs.", "- plan: Plans.", "- note 199"] {
+            assert!(text.contains(part), "{part}");
+        }
+        assert!(!text.contains("- note 200"));
+    }
+}

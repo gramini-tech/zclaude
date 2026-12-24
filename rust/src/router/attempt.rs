@@ -15,8 +15,8 @@ use http::{HeaderMap, Method};
 use crate::model::tiers::Tier;
 use crate::providers::body::Body;
 use crate::providers::{
-    self, Burst, Credential, Outbound, Penalty, PenaltyScope, ProviderId, Reply, Unsupported,
-    Verdict, driver,
+    self, Burst, Credential, Limits, Outbound, Penalty, PenaltyScope, ProviderId, Reply,
+    Unsupported, Verdict, driver,
 };
 use crate::router::classify::Request;
 use crate::router::select::{Ask, Resolved};
@@ -53,6 +53,11 @@ pub trait Logins: Send + Sync {
     /// catalogue); a provider with no selectors answers the id as given.
     fn model(&self, _provider: ProviderId, selector: &str) -> Result<String, String> {
         Ok(selector.to_owned())
+    }
+
+    /// How much a model takes and gives at once, as far as it is known; `name` is its account's.
+    fn limits(&self, _provider: ProviderId, _name: &str, _model: &str) -> Limits {
+        Limits::default()
     }
 
     /// Where a provider's API is, when its driver's own default is not it.

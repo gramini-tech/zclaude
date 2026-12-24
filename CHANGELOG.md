@@ -20,6 +20,16 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck run --in <image>` works in a podman container, which gets the project's folder and the session's own, and no
   login, token or other file of yours. On Linux it has no network either and reaches models through the daemon; on macOS
   the network stays open. `containers/Containerfile` makes an image to start from.
+- Native reads what Claude Code reads: `CLAUDE.md` files with their imports, rules, memory index, skills, commands,
+  plugins, settings and MCP servers, plus `AGENTS.md` and a project's own `.cdeck/rules` and `.cdeck/memory`. What
+  changes while a session is open is told to the model once and never rewrites what is cached.
+- Native has six tools: `look` (many reads and searches in one call), `edit` (many changes, all or none, and a check to
+  run after them), `shell`, `web`, `more` (MCP tools and skills by search) and `ask`. Long output is kept under a number
+  such as #12, which can be read in parts or given to a command as its input. Scripts call the tools as `z <tool>`.
+- A session can go back to an earlier prompt. The files that edits and commands changed since then go back with it,
+  except where somebody else changed them; those are named.
+- A conversation is folded up only when the next request would not fit, at the window of the model or the
+  `autoCompactWindow` of your settings. What you said stays word for word.
 - A conversation that moves from GLM or Gemini to Claude goes on: thinking and MCP calls that Anthropic did not write are
   taken out of the request, where it used to answer every later turn with "Invalid `signature` in `thinking` block".
 

@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Cx, Done, Tool, Touch, boundary};
+use crate::native::command::only_reads;
 use crate::session::block::Block;
 use crate::session::event::RunEnd;
 use crate::session::ids::PileId;
@@ -92,6 +94,10 @@ impl Tool for Shell {
                 None => return Done::failed(format!("There is no output #{pile}.")),
             },
         };
+        // What a command in the background changes is not known: other work goes on beside it.
+        let before = (!input.background && !only_reads(run))
+            .then(|| cx.undo.state(&cx.cwd, &cx.piles))
+            .flatten();
         let job = match cx.jobs.start(run, from, cx) {
             Ok(job) => job,
             Err(error) => return Done::failed(format!("The command did not start: {error}")),
@@ -99,14 +105,23 @@ impl Tool for Shell {
         if input.background {
             return Done {
                 full: Some(job.pile.clone()),
-                ..Done::ok(vec![Block::text(format!(
-                    "Running in the background as #{}.",
-                    job.pile
-                ))])
+                ..Done::ok(vec![
+                    Block::text(format!("Running in the background as #{}.", job.pile)),
+                    Block::Output {
+                        pile: job.pile.clone(),
+                        from: 0,
+                        len: 0,
+                        exit: None,
+                    },
+                ])
             };
         }
         let seconds = input.seconds.map_or(SECONDS_DEFAULT, whole_seconds);
-        follow(&job, Duration::from_secs(seconds), cx)
+        let mut done = follow(&job, Duration::from_secs(seconds), cx);
+        if let Some(before) = before {
+            done.touched = cx.undo.since(&before, &cx.cwd, &cx.piles);
+        }
+        done
     }
 }
 
@@ -157,6 +172,9 @@ fn follow(job: &Job, limit: Duration, cx: &Cx) -> Done {
 /// How a command stands: its output so far, and its end if it has one.
 fn finished(job: &Job, cx: &Cx) -> Done {
     let end = job.end();
+    if end.is_some() {
+        job.told.store(true, Ordering::SeqCst);
+    }
     let len = cx.piles.len(&job.pile).unwrap_or(0);
     let mut shown = Vec::new();
     let text = excerpt(&cx.piles, &job.pile, len);
@@ -270,11 +288,24 @@ pub enum Keeper {
 pub type ShellEnv = OnceLock<Vec<(OsString, OsString)>>;
 
 /// The commands of one session.
-#[derive(Debug)]
 pub struct Jobs {
     keeper: Keeper,
     env: Arc<ShellEnv>,
     all: Mutex<BTreeMap<PileId, Arc<Job>>>,
+    /// Called whenever a command ends.
+    ended: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>,
+    /// Where commands reach the tools: a folder for their PATH, and an address.
+    door: OnceLock<(PathBuf, String)>,
+}
+
+/// A command that ended while nobody waited for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub pile: PileId,
+    /// How, in a sentence.
+    pub how: String,
+    /// The start and end of its output.
+    pub output: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -289,6 +320,8 @@ pub struct Job {
     pub pile: PileId,
     pub command: String,
     pub began: Instant,
+    /// Whether the model has been told how it ended.
+    told: AtomicBool,
     /// Closing it ends the command and everything it started.
     hold: Mutex<Option<ChildStdin>>,
     end: Arc<(Mutex<Option<End>>, Condvar)>,
@@ -343,7 +376,53 @@ impl Jobs {
             keeper,
             env,
             all: Mutex::default(),
+            ended: Arc::default(),
+            door: OnceLock::new(),
         }
+    }
+
+    /// Let commands reach the tools: see [`crate::native::z`].
+    pub fn give(&self, door: (PathBuf, String)) {
+        let _ = self.door.set(door);
+    }
+
+    /// Have `ended` called whenever a command ends.
+    pub fn on_end(&self, ended: impl Fn() + Send + Sync + 'static) {
+        let _ = self.ended.set(Box::new(ended));
+    }
+
+    /// The commands whose end the model has not heard of; it has from here on.
+    pub fn news(&self, piles: &Piles) -> Vec<Ended> {
+        let jobs: Vec<Arc<Job>> = locked(&self.all).values().cloned().collect();
+        let mut news = Vec::new();
+        for job in jobs {
+            let Some(end) = job.end() else { continue };
+            if job.told.swap(true, Ordering::SeqCst) {
+                continue;
+            }
+            let how = match end {
+                End::Exit(code) => format!("exit code {code}"),
+                End::Lost(why) => why,
+            };
+            let command: String = job
+                .command
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(120)
+                .collect();
+            let len = piles.len(&job.pile).unwrap_or(0);
+            news.push(Ended {
+                how: format!(
+                    "The background command #{} (`{command}`) has ended: {how}.",
+                    job.pile
+                ),
+                output: excerpt(piles, &job.pile, len),
+                pile: job.pile.clone(),
+            });
+        }
+        news
     }
 
     #[must_use]
@@ -368,6 +447,20 @@ impl Jobs {
         if let Some(env) = self.env.get() {
             command.env_clear().envs(env.iter().cloned());
         }
+        if let Some((folder, at)) = self.door.get() {
+            let theirs = self.env.get().map_or_else(
+                || std::env::var_os("PATH"),
+                |env| {
+                    let path = env.iter().rev().find(|(name, _)| name == "PATH");
+                    path.map(|(_, value)| value.clone())
+                },
+            );
+            let theirs = theirs.unwrap_or_default();
+            let all = std::iter::once(folder.clone()).chain(std::env::split_paths(&theirs));
+            if let Ok(path) = std::env::join_paths(all) {
+                command.env("PATH", path).env(crate::native::z::VAR, at);
+            }
+        }
         // What an editor or a pager would wait for, nobody can type.
         command
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -381,10 +474,12 @@ impl Jobs {
             pile: pile.clone(),
             command: run.to_owned(),
             began: Instant::now(),
+            told: AtomicBool::new(false),
             hold: Mutex::new(child.stdin.take()),
             end: Arc::clone(&end),
         });
         let said = child.stderr.take();
+        let ended = Arc::clone(&self.ended);
         std::thread::spawn(move || {
             let mut last = End::Lost("How it ended is not known.".to_owned());
             for line in said.into_iter().flat_map(|s| BufReader::new(s).lines()) {
@@ -402,6 +497,9 @@ impl Jobs {
             }
             drop(slot);
             end.1.notify_all();
+            if let Some(ended) = ended.get() {
+                ended();
+            }
             // The keeper stays while something the command left behind runs.
             let _ = child.wait();
         });

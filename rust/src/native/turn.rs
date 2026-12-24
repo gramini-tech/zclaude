@@ -1,28 +1,68 @@
 //! The loop: ask the model, run what it calls, and again, until it has nothing left to do. Every
 //! step is in the log before the next one starts, so a session goes on from any point.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use super::boot::Boot;
 use super::cancel::Cancel;
-use super::model::{Model, NoReply, Reply, UNREADABLE};
+use super::compact::{self, TOKEN};
+use super::facts::{self, Here, Sources};
+use super::model::{Model, NoReply, Reply, Served, UNREADABLE};
+use super::prompt;
 use super::tools::{self, Cx, Done, Touch};
 use super::window::Window;
 use crate::harness::Live;
-use crate::session::event::{Body, Call, Fault, Part, RunEnd, Stop, TurnEnd, calls};
+use crate::model::env::Env;
+use crate::session::block::Block;
+use crate::session::event::{Author, Body, Call, Event, Fault, Part, RunEnd, Stop, TurnEnd, calls};
 use crate::session::ids::{ItemId, RequestId};
 use crate::session::journal::Journal;
 use crate::session::log::{LogError, Tail};
+use crate::session::reading::live;
 
-/// The most a reply may have.
-const REPLY_MAX: u64 = 16_000;
+/// The window of a model that says nothing of it.
+const WINDOW: u64 = 128_000;
+/// What a reply may have when nothing is known of the model.
+const REPLY: u64 = 16_000;
+/// The room that is kept free for a reply, before the window is rolled.
+const RESERVE: u64 = 20_000;
+/// What a summary may have.
+const SUMMARY: u64 = 12_000;
 /// How often a reply that ran into its limit is asked to go on.
 const GO_ON: u32 = 3;
 /// The same call with the same result this often gets a word, and this often ends the turn.
 const REPEATS_TOLD: u32 = 3;
 const REPEATS_END: u32 = 6;
+/// What a reply says that leaves something for later.
+const PROMISES: [&str; 9] = [
+    "i'll report back",
+    "i will report back",
+    "i'll let you know",
+    "i will let you know",
+    "i'll keep you posted",
+    "i'll keep you updated",
+    "i'll check back",
+    "i'll keep monitoring",
+    "i'll keep an eye",
+];
+
+/// What a loop is made of.
+pub struct Parts {
+    pub journal: Arc<Journal>,
+    pub live: Live,
+    pub model: Model,
+    pub tier: String,
+    pub cx: Cx,
+    pub boot: Boot,
+    pub env: Env,
+    /// Set when the person wants the window rolled.
+    pub wished: Arc<AtomicBool>,
+}
 
 pub struct Loop {
     journal: Arc<Journal>,
@@ -32,7 +72,18 @@ pub struct Loop {
     tier: String,
     window: Window,
     tail: Tail,
-    cx: Arc<Cx>,
+    cx: Cx,
+    boot: Arc<Boot>,
+    env: Env,
+    wished: Arc<AtomicBool>,
+    /// What was said and may bring something along that is not told yet.
+    unread: BTreeMap<u64, (ItemId, Vec<Block>)>,
+    /// Who answered last.
+    served: Option<Served>,
+    /// The tokens of the last request and its reply, and what the window weighed then.
+    full: Option<(u64, usize)>,
+    /// Whether something was run since facts were last read.
+    ran: bool,
 }
 
 /// What the loop keeps in mind during one turn.
@@ -40,39 +91,37 @@ pub struct Loop {
 struct Mind {
     went_on: u32,
     was_empty: bool,
+    has_promised: bool,
+    /// The window was rolled and nothing has come of it yet: rolling again would not help.
+    has_rolled: bool,
     last: Option<(String, Value, String)>,
     repeats: u32,
 }
 
 impl Loop {
-    pub fn new(
-        journal: Arc<Journal>,
-        live: Live,
-        model: Model,
-        tier: String,
-        cx: Cx,
-    ) -> Result<Self, LogError> {
-        let tail = Tail::of(journal.home(), &journal.opened().id, 0)?;
+    pub fn new(parts: Parts) -> Result<Self, LogError> {
+        let tail = Tail::of(parts.journal.home(), &parts.journal.opened().id, 0)?;
         Ok(Self {
-            window: Window::new(journal.piles().clone()),
-            journal,
-            live,
-            model,
-            tier,
+            window: Window::new(parts.journal.piles().clone()),
+            journal: parts.journal,
+            live: parts.live,
+            model: parts.model,
+            tier: parts.tier,
+            cx: parts.cx,
+            boot: Arc::new(parts.boot),
+            env: parts.env,
+            wished: parts.wished,
             tail,
-            cx: Arc::new(cx),
+            unread: BTreeMap::new(),
+            served: None,
+            full: None,
+            ran: false,
         })
     }
 
     /// Everything that was said gets its turn. Returns when the turn's end is in the log.
     pub async fn turn(&mut self, cancel: &Cancel) -> Result<(), LogError> {
-        let cx = Cx {
-            cwd: self.cx.cwd.clone(),
-            piles: self.cx.piles.clone(),
-            cancel: cancel.clone(),
-            jobs: Arc::clone(&self.cx.jobs),
-        };
-        self.cx = Arc::new(cx);
+        self.cx.cancel = cancel.clone();
         let mut mind = Mind::default();
         loop {
             let Some(how) = self.step(cancel, &mut mind).await? else {
@@ -86,26 +135,189 @@ impl Loop {
         }
     }
 
+    /// Between turns: a command that ended in the background is said to the model, which then has
+    /// a turn. Whether there was one.
+    pub fn hear_of_jobs(&self) -> Result<bool, LogError> {
+        let news = facts::jobs(&self.cx);
+        if news.is_empty() {
+            return Ok(false);
+        }
+        for body in news {
+            self.journal.append(body)?;
+        }
+        self.journal.append(Body::Said {
+            id: ItemId::fresh(),
+            by: Author::Harness,
+            content: vec![Block::text("A command in the background has ended.")],
+        })?;
+        Ok(true)
+    }
+
+    /// Roll the window now, because the person said so.
+    pub async fn compact(&mut self, cancel: &Cancel) -> Result<(), LogError> {
+        self.catch_up()?;
+        if self.window.messages().len() > 1 {
+            self.roll(cancel).await?;
+        }
+        self.wished.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
     /// Bring the window up to the log.
     fn catch_up(&mut self) -> Result<(), LogError> {
-        while let Some(event) = self.tail.event()? {
-            self.window.take(&event)?;
+        loop {
+            while let Some(event) = self.tail.event()? {
+                if matches!(event.body, Body::Rewound { .. }) {
+                    self.again()?;
+                } else {
+                    self.take(&event)?;
+                }
+            }
+            if self.window.is_open() {
+                return Ok(());
+            }
+            self.open(None, 0)?;
         }
-        if self.window.is_open() {
-            return Ok(());
+    }
+
+    fn take(&mut self, event: &Event) -> Result<(), LogError> {
+        match &event.body {
+            Body::Said { id, by, content } if *by != Author::Harness => {
+                self.unread.insert(event.seq, (id.clone(), content.clone()));
+            }
+            Body::Told { key, .. } => self.unread.retain(|_, (id, _)| *key != prompt::key_of(id)),
+            Body::Replied { upto, .. } => self.unread.retain(|seq, _| seq > upto),
+            _ => {}
         }
-        let system = json!([{ "type": "text", "text": super::SYSTEM }]).to_string();
-        let tools = tools::definitions().to_string();
-        let piles = self.journal.piles();
-        self.journal.append(Body::Window {
-            system: piles.keep(system.as_bytes())?,
-            tools: piles.keep(tools.as_bytes())?,
-            carried: None,
-        })?;
-        while let Some(event) = self.tail.event()? {
-            self.window.take(&event)?;
+        self.window.take(event)?;
+        if matches!(event.body, Body::Replied { .. })
+            && let Some(used) = self.served.as_ref().and_then(|s| s.used)
+        {
+            self.full = Some((used, self.window.weight()));
         }
         Ok(())
+    }
+
+    /// Read the log from its start: a rewind took something back.
+    fn again(&mut self) -> Result<(), LogError> {
+        let events = self.journal.events()?;
+        self.window = Window::new(self.journal.piles().clone());
+        self.unread.clear();
+        for event in live(&events) {
+            self.take(event)?;
+        }
+        self.full = None;
+        let last = events.last().map_or(0, |e| e.seq);
+        self.tail = Tail::of(self.journal.home(), &self.journal.opened().id, last)?;
+        Ok(())
+    }
+
+    /// Freeze a prefix, and start a window with it.
+    fn open(&self, carried: Option<String>, upto: u64) -> Result<(), LogError> {
+        let piles = self.journal.piles();
+        self.journal.append(Body::Window {
+            system: piles.keep(self.boot.system().to_string().as_bytes())?,
+            tools: piles.keep(tools::definitions().to_string().as_bytes())?,
+            carried: match carried {
+                Some(carried) => Some(piles.keep(carried.as_bytes())?),
+                None => None,
+            },
+            upto,
+        })?;
+        Ok(())
+    }
+
+    /// Fold the conversation up. `false`: it was stopped, and nothing has changed.
+    async fn roll(&mut self, cancel: &Cancel) -> Result<bool, LogError> {
+        let mut summary = None;
+        for _ in 0..2 {
+            let body = self
+                .window
+                .request_with(&self.tier, SUMMARY, Some(compact::ASK));
+            let (item, request) = (ItemId::fresh(), RequestId::fresh());
+            // Its words are not shown: they are no reply to anybody.
+            let nobody = Live::default();
+            match self.model.ask(body, &item, &request, &nobody, cancel).await {
+                Ok(reply) => {
+                    summary = text_of(&reply.parts);
+                    if summary.is_some() {
+                        break;
+                    }
+                }
+                Err(NoReply::Cancelled(_)) => return Ok(false),
+                Err(NoReply::TooLong) => break,
+                Err(NoReply::Failed(fault)) => {
+                    tracing::warn!(%fault, "no summary of the conversation");
+                }
+            }
+        }
+        let events = self.journal.events()?;
+        let upto = self.window.seq();
+        let mut counted = live(&events);
+        counted.retain(|event| event.seq <= upto);
+        let carried = compact::carried(&counted, self.window.messages(), summary.as_deref());
+        // The next window starts from the files as they are now.
+        match Boot::read(self.boot.places.clone(), &self.env) {
+            Ok(boot) => self.boot = Arc::new(boot),
+            Err(fault) => tracing::warn!(%fault, "the settings stay as they were"),
+        }
+        self.open(Some(carried), upto)?;
+        self.full = None;
+        Ok(true)
+    }
+
+    /// The window of the model that answers, as far as it is known, and what the person set.
+    fn room(&self) -> Option<u64> {
+        let served = self.served.as_ref()?;
+        let window = served.window.unwrap_or(WINDOW);
+        let wish = self.boot.settings.compact_at(&served.model);
+        Some(wish.map_or(window, |wish| wish.min(window)))
+    }
+
+    /// The tokens of the next request, near enough and rather too many.
+    fn size(&self) -> u64 {
+        let weight = self.window.weight();
+        let (known, then) = self.full.unwrap_or((0, 0));
+        known + (weight.saturating_sub(then) / TOKEN) as u64
+    }
+
+    /// Tell what is new before a request.
+    async fn tell_facts(&mut self) -> Result<(), LogError> {
+        let unread = std::mem::take(&mut self.unread);
+        let (boot, cx) = (Arc::clone(&self.boot), self.cx.clone());
+        let (served, ran) = (self.served.clone(), std::mem::take(&mut self.ran));
+        let used = self.room().map(|room| self.size() * 100 / room.max(1));
+        let told = self.window.told().clone();
+        let news = tokio::task::spawn_blocking(move || {
+            let now = Sources::read(&boot);
+            let mut news: Vec<Body> = unread
+                .values()
+                .flat_map(|(id, said)| prompt::attached(id, said, &now.skills, &cx))
+                .collect();
+            if *cx.more.skills() != now.skills {
+                cx.more.set_skills(now.skills.clone());
+            }
+            let here = Here {
+                boot: &boot,
+                cx: &cx,
+                served: served.as_ref(),
+                used,
+                ran,
+                now,
+            };
+            let mut facts = facts::news(&told, &here);
+            facts.append(&mut news);
+            facts
+        });
+        match news.await {
+            Ok(news) => {
+                for body in news {
+                    self.journal.append(body)?;
+                }
+            }
+            Err(error) => tracing::error!(%error, "what is new was not told"),
+        }
+        self.catch_up()
     }
 
     /// One request and what follows from its reply; the turn's end when there is one.
@@ -118,8 +330,23 @@ impl Loop {
             return Ok(Some(TurnEnd::Stopped));
         }
         self.catch_up()?;
+        self.tell_facts().await?;
+        let (size, room) = (self.size(), self.room());
+        let is_full = room.is_some_and(|room| size + RESERVE.min(room / 5) > room);
+        if self.wished.swap(false, Ordering::SeqCst) || (is_full && !mind.has_rolled) {
+            mind.has_rolled = true;
+            return self.rolled(cancel).await;
+        }
+        let output = self.served.as_ref().and_then(|s| s.output);
+        let limit = match room {
+            None => REPLY,
+            Some(room) => output
+                .unwrap_or((room / 8).clamp(4000, 32_000))
+                .min(room.saturating_sub(size + room / 50))
+                .max(1000),
+        };
         let upto = self.window.seq();
-        let body = self.window.request(&self.tier, REPLY_MAX);
+        let body = self.window.request(&self.tier, limit);
         let (item, request) = (ItemId::fresh(), RequestId::fresh());
         let began = Instant::now();
         let asked = self
@@ -134,7 +361,11 @@ impl Loop {
             stop,
             request: Some(request.clone()),
         };
-        let Reply { parts, stop } = match asked {
+        let Reply {
+            parts,
+            stop,
+            served,
+        } = match asked {
             Ok(reply) => reply,
             Err(NoReply::Cancelled(parts)) => {
                 if !parts.is_empty() {
@@ -143,9 +374,10 @@ impl Loop {
                 }
                 return Ok(Some(TurnEnd::Stopped));
             }
-            Err(NoReply::TooLong) => return Ok(Some(too_long())),
+            Err(NoReply::TooLong) => return self.too_long(cancel, mind).await,
             Err(NoReply::Failed(fault)) => return Ok(Some(TurnEnd::Failed(fault))),
         };
+        self.served = Some(served);
         if stop == Stop::Empty {
             // It is not kept: there is nothing in it, and a reply of only reasoning cannot be sent
             // back.
@@ -158,36 +390,85 @@ impl Loop {
                 None
             });
         }
-        mind.was_empty = false;
-        let called: Vec<Call> = calls(&parts).cloned().collect();
-        self.journal
-            .append_timed(replied(parts, stop.clone()), Some(ms))?;
-        match stop {
-            Stop::Refused => return Ok(Some(TurnEnd::Refused)),
-            Stop::TooLong => return Ok(Some(too_long())),
-            _ => {}
+        if stop == Stop::TooLong {
+            return self.too_long(cancel, mind).await;
         }
+        (mind.was_empty, mind.has_rolled) = (false, false);
+        self.journal
+            .append_timed(replied(parts.clone(), stop.clone()), Some(ms))?;
+        self.after(&parts, &stop, mind).await
+    }
+
+    /// What a reply asks for.
+    async fn after(
+        &mut self,
+        parts: &[Part],
+        stop: &Stop,
+        mind: &mut Mind,
+    ) -> Result<Option<TurnEnd>, LogError> {
+        if *stop == Stop::Refused {
+            return Ok(Some(TurnEnd::Refused));
+        }
+        let called: Vec<Call> = calls(parts).cloned().collect();
         if !called.is_empty() {
             return self.run(called, mind).await;
         }
-        Ok(match stop {
+        match stop {
             Stop::Length => {
                 mind.went_on += 1;
                 if mind.went_on > GO_ON {
-                    Some(TurnEnd::Failed(Fault::new(
+                    return Ok(Some(TurnEnd::Failed(Fault::new(
                         "The reply ran into its length limit again and again.",
-                    )))
-                } else {
-                    self.tell(
-                        "length",
-                        "Your reply reached its length limit. Go on exactly where it stopped.",
-                    )?;
-                    None
+                    ))));
                 }
+                self.tell(
+                    "length",
+                    "Your reply reached its length limit. Go on exactly where it stopped.",
+                )?;
+                Ok(None)
             }
-            Stop::Paused => None,
-            _ => Some(TurnEnd::Done),
-        })
+            Stop::Paused => Ok(None),
+            _ if !mind.has_promised && self.has_promised(parts) => {
+                mind.has_promised = true;
+                self.tell(
+                    "promise",
+                    "You said that you will come back to this, and nothing runs that would wake you: when this turn ends, nothing more happens until the user writes. Do it now, or say what is left undone.",
+                )?;
+                Ok(None)
+            }
+            _ => Ok(Some(TurnEnd::Done)),
+        }
+    }
+
+    fn has_promised(&self, parts: &[Part]) -> bool {
+        let text = text_of(parts)
+            .unwrap_or_default()
+            .to_lowercase()
+            .replace('\u{2019}', "'");
+        PROMISES.iter().any(|says| text.contains(says))
+            && !self.cx.jobs.is_busy()
+            && !self.journal.is_waiting_for_a_wake()
+    }
+
+    async fn rolled(&mut self, cancel: &Cancel) -> Result<Option<TurnEnd>, LogError> {
+        let done = self.roll(cancel).await?;
+        Ok((!done).then_some(TurnEnd::Stopped))
+    }
+
+    /// The conversation did not fit: roll the window, and when that did not help, say so.
+    async fn too_long(
+        &mut self,
+        cancel: &Cancel,
+        mind: &mut Mind,
+    ) -> Result<Option<TurnEnd>, LogError> {
+        if std::mem::replace(&mut mind.has_rolled, true) {
+            return Ok(Some(TurnEnd::Failed(
+                Fault::new("The conversation does not fit the model, even folded up.").with_next(
+                    "Start a new session for the rest, or choose a model with a larger window.",
+                ),
+            )));
+        }
+        self.rolled(cancel).await
     }
 
     fn tell(&self, key: &str, text: &str) -> Result<(), LogError> {
@@ -196,6 +477,7 @@ impl Loop {
                 key: key.to_owned(),
                 value: Value::Null,
                 text: text.to_owned(),
+                quoted: None,
             })
             .map(|_| ())
     }
@@ -206,6 +488,7 @@ impl Loop {
         called: Vec<Call>,
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
+        self.ran |= called.iter().any(is_running);
         let mut called = called.into_iter().peekable();
         while let Some(first) = called.next() {
             let mut group = vec![first];
@@ -214,7 +497,7 @@ impl Loop {
             }
             let mut running = tokio::task::JoinSet::new();
             for call in group {
-                let (cx, journal) = (Arc::clone(&self.cx), Arc::clone(&self.journal));
+                let (cx, journal) = (self.cx.clone(), Arc::clone(&self.journal));
                 running.spawn_blocking(move || {
                     let began = Instant::now();
                     let done = run_one(&call, &cx);
@@ -278,11 +561,17 @@ impl Loop {
     }
 }
 
-fn too_long() -> TurnEnd {
-    TurnEnd::Failed(
-        Fault::new("The conversation no longer fits the model.")
-            .with_next("Start a new session for the rest."),
-    )
+/// The words of a reply; `None` when it has none.
+fn text_of(parts: &[Part]) -> Option<String> {
+    let words: Vec<&str> = parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let text = words.join("\n");
+    (!text.trim().is_empty()).then_some(text)
 }
 
 fn millis(since: Instant) -> u64 {
@@ -291,6 +580,10 @@ fn millis(since: Instant) -> u64 {
 
 fn is_reading(call: &Call) -> bool {
     tools::find(&call.name).is_none_or(|t| t.touch(&call.input) <= Touch::Reach)
+}
+
+fn is_running(call: &Call) -> bool {
+    tools::find(&call.name).is_some_and(|t| t.touch(&call.input) == Touch::Run)
 }
 
 fn run_one(call: &Call, cx: &Cx) -> Done {

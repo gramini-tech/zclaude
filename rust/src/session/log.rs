@@ -74,7 +74,7 @@ impl Writer {
 
     fn attach(dir: PathBuf, id: &SessionId) -> Result<Self, LogError> {
         let mut lock = private(&dir.join(LOCK))?;
-        if lock.try_lock().is_err() {
+        if !locked(&lock) {
             let mut pid = String::new();
             let _ = lock.read_to_string(&mut pid);
             return Err(LogError::Held {
@@ -149,6 +149,18 @@ impl Writer {
     pub fn read(&self) -> Result<Vec<Event>, LogError> {
         read_file(&self.dir.join(LOG), 0)
     }
+}
+
+/// Lock it. It can be taken for an instant by who looks whether the session is open, and by a
+/// process that is just being started where the last writer was; neither is a writer.
+fn locked(lock: &File) -> bool {
+    for _ in 0..20 {
+        if lock.try_lock().is_ok() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
 }
 
 /// Whether some process has the session open now. A dead process holds no lock, so this needs
@@ -402,6 +414,21 @@ mod tests {
             by: Author::Harness,
             content: vec![Block::text(text)],
         }
+    }
+
+    #[test]
+    fn who_looks_whether_a_session_is_open_keeps_nobody_from_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        drop(Writer::open(&home, opened("s")).unwrap());
+        let look = private(&dir_of(&home, &"s".into()).unwrap().join(LOCK)).unwrap();
+        look.try_lock_shared().unwrap();
+        let looker = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            drop(look);
+        });
+        Writer::resume(&home, &"s".into()).unwrap();
+        looker.join().unwrap();
     }
 
     #[test]

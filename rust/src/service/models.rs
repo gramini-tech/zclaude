@@ -18,7 +18,7 @@
 use crate::model::paths::Home;
 use crate::model::store::{self, Read};
 use crate::providers::catalog::{context_key, is_fast};
-use crate::providers::{Credential, ModelEntry, ProviderId, driver};
+use crate::providers::{Credential, Limits, ModelEntry, ProviderId, driver};
 use serde_json::{Map, Value, json};
 
 use crate::service::lineage::Machine;
@@ -131,6 +131,30 @@ pub fn known_context_windows(home: &Home) -> std::collections::BTreeMap<String, 
     }
     known.extend(context_overrides(home));
     known
+}
+
+/// What the catalogues say of one model; a window set by hand wins.
+#[must_use]
+pub fn limits(home: &Home, id: &str) -> Limits {
+    let key = context_key(id);
+    let mut limits = Limits::default();
+    if let Read::Json(value) = store::read_json(&home.root().join("models.json")) {
+        let found = PROVIDERS.iter().find_map(|provider| {
+            let catalogue = value.pointer(&format!("/providers/{provider}"))?;
+            let models = Catalogue::from_value(provider, catalogue).models;
+            models.into_iter().find(|m| context_key(&m.id) == key)
+        });
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // token counts
+        let count = |n: Option<f64>| n.filter(|n| *n > 0.0).map(|n| n as u64);
+        if let Some(model) = found {
+            limits = Limits {
+                window: count(model.context_window),
+                output: count(model.max_output),
+            };
+        }
+    }
+    limits.window = context_overrides(home).get(&key).copied().or(limits.window);
+    limits
 }
 
 /// Put the hand-set windows over a catalogue's.

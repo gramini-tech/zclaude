@@ -12,7 +12,7 @@ use regex::bytes::{Regex, RegexBuilder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Cx, Done, Tool, Touch, boundary, resolve, shown_path};
+use super::{Cx, Done, Tool, Touch, boundary, pile_file, resolve, shown_path};
 use crate::session::block::{Block, Ref};
 
 /// What one call shows at most.
@@ -170,8 +170,14 @@ fn fit(block: Block, room: &mut usize) -> Block {
 }
 
 fn read(op: &ReadOp, cx: &Cx) -> Result<Block, String> {
-    let path = resolve(&cx.cwd, &op.path);
-    let name = shown_path(&cx.cwd, &path);
+    let pile = pile_file(cx, &op.path);
+    let is_pile = pile.is_some();
+    let path = pile.unwrap_or_else(|| resolve(&cx.cwd, &op.path));
+    let name = if is_pile {
+        op.path.trim().to_owned()
+    } else {
+        shown_path(&cx.cwd, &path)
+    };
     let meta = std::fs::metadata(&path).map_err(|error| missing(&name, &path, cx, &error))?;
     if meta.is_dir() {
         return list(
@@ -218,6 +224,9 @@ fn read(op: &ReadOp, cx: &Cx) -> Result<Block, String> {
         } else {
             format!("{name} has {} lines.", part.seen)
         });
+    }
+    if !is_pile {
+        cx.files.saw(&path);
     }
     let mut text = part.text;
     if part.more {
@@ -355,13 +364,15 @@ fn walk(root: &Path, glob: Option<&str>) -> Result<WalkBuilder, String> {
 }
 
 fn find(op: &FindOp, cx: &Cx) -> Result<Block, String> {
-    let root = resolve(&cx.cwd, op.within.as_deref().unwrap_or("."));
+    let within = op.within.as_deref().unwrap_or(".");
+    let pile = pile_file(cx, within);
+    let root = pile.clone().unwrap_or_else(|| resolve(&cx.cwd, within));
     if !root.exists() {
         return Err(format!("{} does not exist.", shown_path(&cx.cwd, &root)));
     }
     let max = op.max.unwrap_or(FOUND_DEFAULT).clamp(1, FOUND_MAX);
     match op.pattern.as_deref().filter(|p| !p.is_empty()) {
-        Some(pattern) => search(op, pattern, &root, max, cx),
+        Some(pattern) => search(op, pattern, &root, pile.is_some(), max, cx),
         None => match op.glob.as_deref() {
             Some(glob) => files(glob, &root, max, cx),
             None => Err("`find` needs a `pattern` or a `glob`.".to_owned()),
@@ -520,7 +531,14 @@ fn pattern_of(words: &str) -> Result<(Regex, bool), String> {
     }
 }
 
-fn search(op: &FindOp, words: &str, root: &Path, max: usize, cx: &Cx) -> Result<Block, String> {
+fn search(
+    op: &FindOp,
+    words: &str,
+    root: &Path,
+    is_pile: bool,
+    max: usize,
+    cx: &Cx,
+) -> Result<Block, String> {
     let (pattern, as_text) = pattern_of(words)?;
     let around = op.around.unwrap_or(0).min(20) as u64;
     let total = AtomicUsize::new(0);
@@ -533,7 +551,10 @@ fn search(op: &FindOp, words: &str, root: &Path, max: usize, cx: &Cx) -> Result<
         total.fetch_add(matches.len(), Ordering::Relaxed);
         let mut reader = BufReader::new(File::open(path)?);
         let found = Found {
-            name: shown_path(&cx.cwd, path),
+            name: match &op.within {
+                Some(name) if is_pile => name.clone(),
+                _ => shown_path(&cx.cwd, path),
+            },
             lines: with_lines_around(&mut reader, &matches, around)?,
             matches: matches.len(),
         };

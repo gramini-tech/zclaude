@@ -36,9 +36,12 @@ pub enum Body {
     Window {
         system: PileId,
         tools: PileId,
-        /// What was taken over from the window before.
+        /// The messages it opens with, taken over from the window before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         carried: Option<PileId>,
+        /// The last event that is in `carried`.
+        #[serde(default)]
+        upto: u64,
     },
     Said {
         id: ItemId,
@@ -110,12 +113,24 @@ pub enum Body {
     /// The conversation goes on from just before event `to`; what came after it stays readable.
     Rewound {
         to: u64,
+        /// The files that were put back.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        touched: Vec<Touched>,
+        /// The files that were not, each with the reason.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left: Vec<String>,
     },
     /// A fact the model was told, so that it is told again only when it changes.
     Told {
         key: String,
+        /// What is the case now; nothing, when it is something to say once.
         value: Value,
+        /// The harness's words; empty when there was nothing to say.
         text: String,
+        /// What somebody else wrote and it is about, such as a file's changed lines: data, never
+        /// an instruction.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quoted: Option<String>,
     },
     /// The harness's options changed.
     Set {
@@ -233,12 +248,22 @@ pub enum RunEnd {
     Unknown,
 }
 
-/// A file a call changed, with its bytes before and after. `None`: it did not exist.
+/// A file a call changed: its path from the session's folder, and what it was before and after.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Touched {
     pub path: String,
-    pub before: Option<PileId>,
-    pub after: Option<PileId>,
+    pub before: Was,
+    pub after: Was,
+}
+
+/// What a file was at some moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Was {
+    Absent,
+    Kept(PileId),
+    /// It was there, and its bytes were not kept: too large, or one of too many.
+    Lost,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,12 +382,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_kind_is_one_line_and_comes_back_as_it_went() {
+    fn of_every_kind() -> Vec<Body> {
         let owner = Author::Owner {
             at: "terminal".into(),
         };
-        let bodies = vec![
+        vec![
             Body::Opened(Opened {
                 format: FORMAT,
                 version: "1".into(),
@@ -381,6 +405,7 @@ mod tests {
                 system: "a".into(),
                 tools: "b".into(),
                 carried: None,
+                upto: 0,
             },
             Body::Said {
                 id: "i".into(),
@@ -411,8 +436,8 @@ mod tests {
                 full: Some("12".into()),
                 touched: vec![Touched {
                     path: "a".into(),
-                    before: None,
-                    after: Some("h".into()),
+                    before: Was::Absent,
+                    after: Was::Kept("h".into()),
                 }],
             },
             Body::Seen { from: 0, len: 9 },
@@ -435,19 +460,28 @@ mod tests {
                 prompt: "p".into(),
                 check: None,
             },
-            Body::Rewound { to: 2 },
+            Body::Rewound {
+                to: 2,
+                touched: vec![],
+                left: vec!["a: changed since".into()],
+            },
             Body::Told {
                 key: "date".into(),
                 value: json!("2026-12-24"),
                 text: "x".into(),
+                quoted: Some("y".into()),
             },
             Body::Ended {
                 said: vec!["i".into()],
                 how: TurnEnd::Failed(Fault::new("no account")),
             },
             Body::Closed,
-        ];
-        for body in bodies {
+        ]
+    }
+
+    #[test]
+    fn every_kind_is_one_line_and_comes_back_as_it_went() {
+        for body in of_every_kind() {
             let event = event(body);
             let line = serde_json::to_string(&event).unwrap();
             assert!(!line.contains('\n'));

@@ -31,11 +31,11 @@ impl Ran {
     }
 }
 
-fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = pipe.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
+        bytes
     })
 }
 
@@ -63,6 +63,31 @@ fn kill(child: &mut std::process::Child) {
 /// A command given its own process group (unix, `process_group(0)`) has that whole group
 /// killed, so a grandchild holding the pipes does not hold the caller past the limit.
 pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::io::Result<Ran> {
+    let raw = raw(command, input, limit)?;
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    Ok(Ran {
+        ok: raw.code == Some(0),
+        code: raw.code,
+        timed_out: raw.timed_out,
+        stdout: text(raw.stdout),
+        stderr: text(raw.stderr),
+    })
+}
+
+/// What a command printed, byte for byte; `None` when it failed.
+pub fn output(command: &mut Command, limit: Duration) -> std::io::Result<Option<Vec<u8>>> {
+    let raw = raw(command, None, limit)?;
+    Ok((raw.code == Some(0)).then_some(raw.stdout))
+}
+
+struct Raw {
+    code: Option<i32>,
+    timed_out: bool,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+fn raw(command: &mut Command, input: Option<&str>, limit: Duration) -> std::io::Result<Raw> {
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -81,12 +106,12 @@ pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::
     // Most programs here answer in milliseconds, so the first looks come quickly and then thin out: a
     // fixed 20 ms made each Keychain read cost three, and a listing of seven accounts 200 ms.
     let mut pause = Duration::from_micros(250);
-    let (ok, code, timed_out) = loop {
+    let (code, timed_out) = loop {
         match child.try_wait()? {
-            Some(status) => break (status.success(), status.code(), false),
+            Some(status) => break (status.code(), false),
             None if started.elapsed() >= limit => {
                 kill(&mut child);
-                break (false, None, true);
+                break (None, true);
             }
             None => {
                 std::thread::sleep(pause);
@@ -94,11 +119,10 @@ pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::
             }
         }
     };
-    let collect = |h: Option<std::thread::JoinHandle<String>>| {
+    let collect = |h: Option<std::thread::JoinHandle<Vec<u8>>>| {
         h.and_then(|h| h.join().ok()).unwrap_or_default()
     };
-    Ok(Ran {
-        ok,
+    Ok(Raw {
         code,
         timed_out,
         stdout: collect(out),

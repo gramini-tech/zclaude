@@ -31,6 +31,10 @@ fn main() -> std::process::ExitCode {
             &std::env::args_os().skip(1).collect::<Vec<_>>(),
         );
     }
+    // A session's command calls a tool: nothing else is read first.
+    if cdeck::native::z::is_meant(std::env::args_os().next().as_deref()) {
+        return cdeck::native::z::main(&std::env::args_os().skip(1).collect::<Vec<_>>());
+    }
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let daemon = matches!(argv.first().map(String::as_str), Some("router"))
         && matches!(argv.get(1).map(String::as_str), Some("serve" | "snapshot"));

@@ -358,6 +358,13 @@ pub struct ModelEntry {
     pub released_at: Option<String>,
 }
 
+/// How many tokens a model takes, and gives at most in one reply.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    pub window: Option<u64>,
+    pub output: Option<u64>,
+}
+
 /// How a model treats thinking blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Thinking {

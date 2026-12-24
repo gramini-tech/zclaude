@@ -1,0 +1,419 @@
+//! The whole harness against a model that answers from a script.
+
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use std::collections::VecDeque;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::harness::{Live, Models};
+use crate::model::paths::Home;
+use crate::model::testkit::{Answer, Requests, http_server};
+use crate::session::event::Was;
+use crate::session::ids::{ItemId, OrderId, RequestId};
+use crate::session::journal::Taken;
+use crate::session::log::{self, Writer};
+
+/// What the model says next.
+#[derive(Clone)]
+enum Says {
+    Words(&'static str),
+    Call(&'static str, Value),
+    TooLong,
+}
+
+fn stream(says: &Says) -> Answer {
+    let (block, delta) = match says {
+        Says::Words(text) => (
+            json!({"type":"text","text":""}),
+            json!({"type":"text_delta","text":text}),
+        ),
+        Says::Call(name, input) => (
+            json!({"type":"tool_use","id":RequestId::fresh(),"name":name,"input":{}}),
+            json!({"type":"input_json_delta","partial_json":input.to_string()}),
+        ),
+        Says::TooLong => {
+            let error = json!({"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 9 tokens > 8 maximum"}});
+            return Answer::status(400, &error.to_string());
+        }
+    };
+    let events = [
+        json!({"type":"message_start","message":{"id":"m","model":"m-1","usage":{"input_tokens":900}}}),
+        json!({"type":"content_block_start","index":0,"content_block":block}),
+        json!({"type":"content_block_delta","index":0,"delta":delta}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}),
+        json!({"type":"message_stop"}),
+    ];
+    let mut body = String::new();
+    for event in events {
+        let _ = write!(body, "data: {event}\n\n");
+    }
+    Answer::status(200, &body).with_header("content-type", "text/event-stream")
+}
+
+struct Rig {
+    dir: tempfile::TempDir,
+    home: Home,
+    work: PathBuf,
+    journal: Arc<Journal>,
+    running: Option<Box<dyn Running>>,
+    base: String,
+    seen: Requests,
+    orders: u32,
+}
+
+impl Rig {
+    /// A session whose model says `script`, and "done" once that is over.
+    fn new(script: Vec<Says>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("home"));
+        let work = dir.path().canonicalize().unwrap().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let mut opened = log::testkit::opened("s");
+        opened.cwd.clone_from(&work);
+        drop(Writer::open(&home, opened).unwrap());
+        let script = Mutex::new(VecDeque::from(script));
+        let (base, seen) = http_server(move |_| {
+            let next = script.lock().unwrap().pop_front();
+            stream(&next.unwrap_or(Says::Words("done")))
+        });
+        let journal = Arc::new(Journal::resume(&home, &"s".into()).unwrap());
+        let mut rig = Self {
+            dir,
+            home,
+            work,
+            journal,
+            running: None,
+            base,
+            seen,
+            orders: 0,
+        };
+        rig.start();
+        rig
+    }
+
+    fn start(&mut self) {
+        let config = self.dir.path().join("claude");
+        let env = Env::from_pairs([
+            ("HOME", self.dir.path().to_str().unwrap()),
+            ("CLAUDE_CONFIG_DIR", config.to_str().unwrap()),
+        ]);
+        let start = Start {
+            journal: Arc::clone(&self.journal),
+            live: Live::default(),
+            place: Place::Headless,
+            models: Models {
+                base: self.base.clone(),
+                ticket: "t".into(),
+                socket: None,
+            },
+            env,
+            program: "/nonexistent".into(),
+        };
+        self.running = Some(begin(start, Keeper::Here).unwrap_or_else(|f| panic!("{f}")));
+    }
+
+    /// The worker ends and another one goes on.
+    fn restart(&mut self) {
+        self.running = None;
+        let home = self.home.clone();
+        self.journal = Arc::new(loop {
+            // The loop's own hold on the log ends a moment after it.
+            self.journal = Arc::new(placeholder(&home));
+            if let Ok(journal) = Journal::resume(&home, &"s".into()) {
+                break journal;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        });
+        self.start();
+    }
+
+    fn order(&mut self, what: What) -> Result<(), Refused> {
+        self.orders += 1;
+        let order = Order {
+            id: OrderId(format!("o{}", self.orders)),
+            by: Author::Owner { at: "test".into() },
+            what,
+        };
+        assert_eq!(self.journal.take(&order), Ok(Taken::New));
+        self.running.as_mut().unwrap().order(&order)
+    }
+
+    /// Wait until nothing is left to do and `seen` requests were made.
+    async fn quiet(&self, seen: usize) {
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let is_quiet = self.journal.unanswered().is_empty()
+                && !self.running.as_ref().unwrap().is_busy()
+                && self.seen.lock().unwrap().len() >= seen;
+            if is_quiet {
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "{:#?}", self.bodies());
+        }
+    }
+
+    async fn say(&mut self, text: &str) {
+        let before = self.seen.lock().unwrap().len();
+        let content = vec![Block::text(text)];
+        self.order(What::Say { content }).unwrap();
+        self.quiet(before + 1).await;
+    }
+
+    fn bodies(&self) -> Vec<Body> {
+        let events = self.journal.events().unwrap();
+        events.into_iter().map(|e| e.body).collect()
+    }
+
+    /// The requests as they were sent, without their cache marks.
+    fn requests(&self) -> Vec<String> {
+        let seen = self.seen.lock().unwrap();
+        let plain = |r: &crate::model::testkit::Seen| r.body.replace(window::MARK, "}");
+        seen.iter().map(plain).collect()
+    }
+
+    /// The words of the last request's messages.
+    fn last_words(&self) -> String {
+        let request: Value = serde_json::from_str(self.requests().last().unwrap()).unwrap();
+        request["messages"].to_string()
+    }
+
+    fn seq_of(&self, said: &str) -> u64 {
+        let events = self.journal.events().unwrap();
+        let has = |e: &&Event| matches!(&e.body, Body::Said { content, .. } if content == &[Block::text(said)]);
+        events.iter().find(has).unwrap().seq
+    }
+
+    fn end(&self) -> TurnEnd {
+        let ends = self.bodies().into_iter().rev();
+        ends.into_iter()
+            .find_map(|b| match b {
+                Body::Ended { how, .. } => Some(how),
+                _ => None,
+            })
+            .unwrap()
+    }
+}
+
+/// A journal of nothing, to let go of the one that is held.
+fn placeholder(home: &Home) -> Journal {
+    let id = format!("other{}", ItemId::fresh());
+    let opened = log::testkit::opened(&id);
+    let id = opened.id.clone();
+    drop(Writer::open(home, opened).unwrap());
+    Journal::resume(home, &id).unwrap()
+}
+
+fn write(path: &str, text: &str) -> Says {
+    Says::Call(
+        "edit",
+        json!({ "changes": [{ "path": path, "create": text }] }),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_request_starts_with_the_one_before_also_after_a_restart() {
+    let mut rig = Rig::new(vec![
+        write("a.txt", "one\n"),
+        Says::Call("look", json!({"ops":[{"read":{"path":"a.txt"}}]})),
+        Says::Words("written"),
+        Says::Call("shell", json!({"run":"cat a.txt"})),
+    ]);
+    rig.say("make a file").await;
+    rig.restart();
+    rig.say("and show it").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    let requests = rig.requests();
+    assert_eq!(requests.len(), 5);
+    for pair in requests.windows(2) {
+        let before = pair[0].strip_suffix("]}]}").unwrap();
+        // The limit of the reply is no part of what is cached.
+        let body = |r: &str| r[r.find("\"tools\"").unwrap()..].to_owned();
+        assert!(
+            body(&pair[1]).starts_with(&body(before)),
+            "{}\n\n{}",
+            pair[0],
+            pair[1]
+        );
+    }
+    assert!(rig.last_words().contains("one"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn going_back_takes_words_and_files_and_the_log_keeps_both() {
+    let mut rig = Rig::new(vec![
+        write("a.txt", "one\n"),
+        Says::Words("made it"),
+        Says::Call("shell", json!({"run":"echo two > a.txt; echo b > b.txt"})),
+        Says::Words("changed it"),
+    ]);
+    std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&rig.work)
+        .status()
+        .unwrap();
+    rig.say("make a file").await;
+    rig.say("change it with a command").await;
+    let file = rig.work.join("a.txt");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "two\n");
+    let to = rig.seq_of("change it with a command");
+    assert!(matches!(
+        rig.order(What::Rewind { to: to + 1 }),
+        Err(Refused::Invalid(_))
+    ));
+    rig.order(What::Rewind { to }).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
+    assert!(!rig.work.join("b.txt").exists());
+    rig.say("something else").await;
+    let words = rig.last_words();
+    assert!(words.contains("made it") && words.contains("something else"));
+    assert!(
+        !words.contains("with a command") && !words.contains("changed it"),
+        "{words}"
+    );
+    // Going back is taken back in the same way.
+    let events = rig.journal.events().unwrap();
+    let rewound = events
+        .iter()
+        .find(|e| matches!(e.body, Body::Rewound { .. }))
+        .unwrap()
+        .seq;
+    rig.order(What::Rewind { to: rewound }).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "two\n");
+    rig.say("again").await;
+    let words = rig.last_words();
+    assert!(
+        words.contains("changed it") && !words.contains("something else"),
+        "{words}"
+    );
+    let Body::Rewound { touched, .. } = &rig.bodies()[usize::try_from(rewound).unwrap() - 1] else {
+        panic!("no rewind")
+    };
+    assert!(touched.iter().all(|t| t.before != Was::Lost));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_is_rolled_when_asked_and_what_was_said_stays_word_for_word() {
+    let mut rig = Rig::new(vec![
+        Says::Words("the first answer"),
+        Says::Words("Summary: it went well."),
+        Says::Words("the second answer"),
+    ]);
+    rig.say("Never use tabs in this project.").await;
+    rig.order(What::Compact).unwrap();
+    rig.quiet(2).await;
+    let windows = |rig: &Rig| {
+        rig.bodies()
+            .iter()
+            .filter(|b| matches!(b, Body::Window { .. }))
+            .count()
+    };
+    assert_eq!(windows(&rig), 2);
+    rig.say("go on").await;
+    let words = rig.last_words();
+    assert!(words.contains("Never use tabs in this project."), "{words}");
+    assert!(words.contains("Summary: it went well.") && words.contains("go on"));
+    // The last exchange stays as it was.
+    assert!(
+        words.contains(r#""role":"assistant","content":[{"type":"text","text":"the first answer""#)
+    );
+    // The summary was asked for behind the conversation as it stood.
+    let requests = rig.requests();
+    let tools = |r: &str| r[r.find("\"tools\"").unwrap()..].to_owned();
+    assert!(tools(&requests[1]).starts_with(tools(&requests[0]).strip_suffix("]}]}").unwrap()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_that_does_not_fit_is_folded_once_and_then_the_turn_fails() {
+    let mut rig = Rig::new(vec![
+        Says::Words("hello"),
+        Says::TooLong,
+        Says::Words("the summary"),
+        Says::Words("it fits now"),
+        Says::TooLong,
+        Says::TooLong,
+        Says::TooLong,
+    ]);
+    rig.say("hi").await;
+    rig.say("more").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    assert_eq!(rig.requests().len(), 4);
+    rig.say("and more").await;
+    assert!(matches!(rig.end(), TurnEnd::Failed(_)), "{:?}", rig.end());
+    assert_eq!(rig.requests().len(), 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_a_background_command_wakes_the_model_and_a_lost_one_is_said() {
+    let mut rig = Rig::new(vec![
+        Says::Call(
+            "shell",
+            json!({"run":"sleep 0.4; echo built","background":true}),
+        ),
+        Says::Words("It builds."),
+        Says::Words("It is built."),
+        Says::Call("shell", json!({"run":"sleep 60","background":true})),
+        Says::Words("It runs."),
+    ]);
+    rig.say("build it").await;
+    rig.quiet(3).await;
+    let words = rig.last_words();
+    assert!(
+        words.contains("has ended: exit code 0") && words.contains("built"),
+        "{words}"
+    );
+    let asked = |rig: &Rig| rig.seen.lock().unwrap().len();
+    assert_eq!(asked(&rig), 3);
+    let content = vec![Block::text("run it")];
+    rig.order(What::Say { content }).unwrap();
+    while rig.end() != TurnEnd::Done || asked(&rig) < 5 || !rig.journal.unanswered().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    rig.restart();
+    rig.say("how is it?").await;
+    assert!(
+        rig.last_words()
+            .contains("was ended together with the session")
+    );
+    let told = rig.last_words().matches("was ended together").count();
+    assert_eq!(told, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_promise_that_nothing_will_keep_is_answered_once() {
+    let mut rig = Rig::new(vec![
+        Says::Words("Started. I\u{2019}ll report back when it is done."),
+        Says::Words("I'll let you know."),
+    ]);
+    rig.say("watch the server").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    assert_eq!(rig.requests().len(), 2);
+    assert!(
+        rig.last_words()
+            .contains("nothing runs that would wake you")
+    );
+}
+
+/// Three and a half letters are a token in this text, near enough.
+#[test]
+fn what_every_session_starts_with_stays_small() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::at(dir.path().join("home"));
+    let env = Env::from_pairs([("HOME", dir.path().to_str().unwrap())]);
+    let boot = Boot::read(boot::Places::of(dir.path(), &home, &env), &env).unwrap();
+    let (system, tools) = (boot.system().to_string(), tools::definitions().to_string());
+    let tokens = (system.len() + tools.len()) * 2 / 7;
+    assert!(
+        tokens <= 3500,
+        "{tokens}: {} and {}",
+        system.len(),
+        tools.len()
+    );
+}

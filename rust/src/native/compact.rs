@@ -1,0 +1,267 @@
+//! Rolling the window. When the next request would not fit, the conversation is folded up: what
+//! the person said stays word for word, the last stretch stays as it was, and a summary stands
+//! for the rest. The log keeps everything.
+
+use std::collections::BTreeSet;
+
+use super::window::{Message, Role, carried_out, fact, weight, words};
+use crate::session::block::say_all;
+use crate::session::event::{Author, Body, Event, calls};
+use crate::session::reading::{Glance, Item};
+
+/// What stays as it was at the end, in tokens.
+const TAIL: usize = 20_000;
+/// The last exchange stays even when it is larger, up to this.
+const TAIL_MAX: usize = 60_000;
+/// Bytes a token has, at the least: an estimate must not come out too small.
+pub const TOKEN: usize = 3;
+/// Files named at most.
+const FILES: usize = 60;
+
+/// Asks for the summary. The request is the normal one with this after it, so that all of it but
+/// this is read from the cache.
+pub const ASK: &str = "This conversation is about to be folded up to make room: you will go on with your summary, the user's own messages word for word, and the last few exchanges. Write that summary now, as text and without calling a tool. Say what whoever goes on cannot find out from the files: what was decided and why; what was tried and failed, and what it showed; the state of the work, file by file where it matters; what is running; what was being done just now, and the next step. Give exact names, paths, commands and values. Leave out what no longer matters.";
+
+const INTRO: &str = "The conversation so far was folded up to make room. All of it is still in the session's log; this is what you go on with.";
+
+/// The messages that the next window opens with. `events` are those that still count;
+/// `messages` is the window up to now. Without a summary it says so.
+#[must_use]
+pub fn carried(events: &[&Event], messages: &[Message], summary: Option<&str>) -> String {
+    let tail = tail_of(messages);
+    // A reply knows how far its request read: what was said up to there is not in the tail.
+    let upto = tail.first().map_or(u64::MAX, |m| m.upto);
+    let mut blocks = vec![fact(INTRO)];
+    let said = said_until(events, upto);
+    if !said.is_empty() {
+        blocks.push(fact("What the user said until then, word for word:"));
+        blocks.push(words(&said));
+    }
+    match summary {
+        Some(summary) => {
+            blocks.push(fact("Your own summary of the work until then:"));
+            blocks.push(words(summary.trim()));
+        }
+        None => blocks.push(fact(
+            "No summary could be made. Find out how things stand from the files, git and the session's list before you go on.",
+        )),
+    }
+    let rest = standing(events);
+    if !rest.is_empty() {
+        blocks.push(fact(&rest));
+    }
+    if tail.is_empty() {
+        blocks.push(fact("Go on with the work."));
+    }
+    let mut all = vec![Message {
+        role: Role::User,
+        blocks,
+        upto: 0,
+    }];
+    all.extend(tail.iter().cloned());
+    carried_out(&all)
+}
+
+/// The last messages that fit, from a reply on, so that every call in them has its result.
+fn tail_of(messages: &[Message]) -> &[Message] {
+    let mut size = 0;
+    let mut from = messages.len();
+    for (at, message) in messages.iter().enumerate().rev() {
+        size += message.blocks.iter().map(|b| weight(b)).sum::<usize>() / TOKEN;
+        let is_first = from == messages.len();
+        if size > if is_first { TAIL_MAX } else { TAIL } {
+            break;
+        }
+        if message.role == Role::Assistant {
+            from = at;
+        }
+    }
+    messages.get(from..).unwrap_or_default()
+}
+
+fn said_until(events: &[&Event], upto: u64) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for event in events.iter().filter(|e| e.seq <= upto) {
+        if let Body::Said { by, content, .. } = &event.body
+            && matches!(by, Author::Owner { .. } | Author::Session { .. })
+        {
+            out.push(format!("{}. {}", out.len() + 1, say_all(content)));
+        }
+    }
+    out.join("\n\n")
+}
+
+/// What is open, changed and in use, from the events.
+fn standing(events: &[&Event]) -> String {
+    let mut out = Vec::new();
+    let glance = Glance::of(events.iter().copied());
+    let open: Vec<String> = glance
+        .list()
+        .iter()
+        .filter(|(_, item)| item.end.is_none())
+        .map(|(id, Item { text, .. })| format!("- {id}: {text}"))
+        .collect();
+    if !open.is_empty() {
+        out.push(format!("Open on the session's list:\n{}", open.join("\n")));
+    }
+    let mut files: Vec<&str> = Vec::new();
+    let mut skills = BTreeSet::new();
+    for event in events {
+        match &event.body {
+            Body::Ran { touched, .. } => {
+                for one in touched {
+                    files.retain(|path| *path != one.path);
+                    files.push(&one.path);
+                }
+            }
+            Body::Replied { parts, .. } => skills.extend(
+                calls(parts)
+                    .filter(|call| call.name == "more")
+                    .filter_map(|call| call.input.get("skill")?.as_str()),
+            ),
+            _ => {}
+        }
+    }
+    if !files.is_empty() {
+        let last = files.split_off(files.len().saturating_sub(FILES));
+        out.push(format!(
+            "Files changed in this session, the last ones last: {}. What you knew of their content is gone: read a file again before you change it.",
+            last.join(", ")
+        ));
+    }
+    if !skills.is_empty() {
+        let names: Vec<&str> = skills.into_iter().collect();
+        out.push(format!(
+            "Skills in use: {}. Open each again with `more` before you go on with what it is for.",
+            names.join(", ")
+        ));
+    }
+    out.join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::session::block::Block;
+    use crate::session::event::{Call, ListChange, Part, RunEnd, Stop, Touched, Was};
+
+    fn event(seq: u64, body: Body) -> Event {
+        Event {
+            seq,
+            at_ms: seq,
+            ms: None,
+            body,
+        }
+    }
+
+    fn said(seq: u64, text: &str) -> Event {
+        event(
+            seq,
+            Body::Said {
+                id: format!("s{seq}").as_str().into(),
+                by: Author::Owner { at: "t".into() },
+                content: vec![Block::text(text)],
+            },
+        )
+    }
+
+    fn message(role: Role, text: &str, upto: u64) -> Message {
+        Message {
+            role,
+            blocks: vec![words(text)],
+            upto,
+        }
+    }
+
+    #[test]
+    fn every_word_of_the_person_stays_once_with_what_is_open_and_in_use() {
+        let skill = Part::Call(Call {
+            id: "c".into(),
+            name: "more".into(),
+            input: json!({"skill": "plan"}),
+        });
+        let events = [
+            said(1, "Never touch the vault."),
+            event(
+                2,
+                Body::Replied {
+                    id: "r".into(),
+                    upto: 1,
+                    parts: vec![skill],
+                    stop: Stop::Calls,
+                    request: None,
+                },
+            ),
+            event(
+                3,
+                Body::Ran {
+                    call: "c".into(),
+                    how: RunEnd::Ok,
+                    shown: vec![],
+                    full: None,
+                    touched: vec![Touched {
+                        path: "a.rs".into(),
+                        before: Was::Absent,
+                        after: Was::Absent,
+                    }],
+                },
+            ),
+            event(
+                4,
+                Body::Listed {
+                    item: "i1".into(),
+                    change: ListChange::Add {
+                        text: "Fix the login".into(),
+                        question: false,
+                    },
+                },
+            ),
+            said(5, "And this."),
+        ];
+        let events: Vec<&Event> = events.iter().collect();
+        let long = "x".repeat(TAIL * TOKEN);
+        let messages = [
+            message(Role::User, "Never touch the vault.", 1),
+            message(Role::Assistant, &long, 1),
+            message(Role::User, "result", 4),
+            message(Role::Assistant, "ok", 4),
+            message(Role::User, "And this.", 5),
+        ];
+        let text = carried(&events, &messages, Some("We are half way."));
+        assert_eq!(text.matches("Never touch the vault.").count(), 1);
+        assert_eq!(text.matches("And this.").count(), 1);
+        for part in [
+            "We are half way.",
+            "- i1: Fix the login",
+            "a.rs",
+            "Skills in use: plan",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
+        assert!(text.starts_with(r#"[["user",["#));
+        assert_eq!(text.matches(r#"["assistant",["#).count(), 1);
+        assert!(!text.contains(&long));
+        assert!(carried(&events, &messages, None).contains("No summary could be made"));
+    }
+
+    #[test]
+    fn a_last_exchange_that_is_larger_than_the_rest_may_be_stays() {
+        let large = "x".repeat(2 * TAIL * TOKEN);
+        let messages = [
+            message(Role::User, "go", 1),
+            message(Role::Assistant, "look", 1),
+            message(Role::User, &large, 3),
+        ];
+        assert_eq!(tail_of(&messages).len(), 2);
+        let huge = "x".repeat(4 * TAIL * TOKEN);
+        let messages = [
+            message(Role::Assistant, "look", 1),
+            message(Role::User, &huge, 3),
+        ];
+        assert!(tail_of(&messages).is_empty());
+        let text = carried(&[], &messages, None);
+        assert!(text.contains("Go on with the work."));
+    }
+}

@@ -27,7 +27,7 @@ use crate::model::roles::Role;
 use crate::model::route_table::RouteTable;
 use crate::model::tiers::{Tier, Tiers};
 use crate::providers::body::Body as ReadBody;
-use crate::providers::{Burst, ProviderId};
+use crate::providers::{Burst, Limits, ProviderId};
 use crate::router::attempt::{Answer, Attempts, Logins, Selector, Upstream};
 use crate::router::classify::Request as Classified;
 use crate::router::headers::{self, Answered};
@@ -831,6 +831,26 @@ fn table_name(target: &Resolved) -> &str {
     }
 }
 
+/// What the model that answers can take: a session of our own fills its window by it.
+fn limits_of(router: &Router, target: &Resolved, asked: &str) -> Limits {
+    let Resolved::Account {
+        name,
+        provider,
+        profile,
+        model,
+        ..
+    } = target
+    else {
+        return Limits::default();
+    };
+    let wanted = model.as_deref().unwrap_or(asked);
+    let Ok(model) = router.logins.model(*provider, wanted) else {
+        return Limits::default();
+    };
+    let account = profile.as_ref().unwrap_or(name);
+    router.logins.limits(*provider, account, &model)
+}
+
 /// Relay a model request. `native`: it comes from our own harness, which has no login of its own.
 async fn relay(
     router: &Router,
@@ -1308,6 +1328,11 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
         tier: request.tier,
         model: &request.normalized,
         attempt,
+        limits: if request.native {
+            limits_of(router, target, &request.normalized)
+        } else {
+            Limits::default()
+        },
     };
     let mut response = Response::new(Empty.boxed_unsync());
     *response.status_mut() = status;

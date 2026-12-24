@@ -14,19 +14,16 @@ use crate::model::env::Env;
 const LIMIT: Duration = Duration::from_secs(5);
 const MARK: &str = "cdeck-env-begins";
 
-/// Begin to find out.
+/// Begin to find out; `more` is added to them, and wins.
 #[must_use]
-pub fn find(env: &Env) -> Arc<ShellEnv> {
+pub fn find(env: &Env, more: Vec<(String, String)>) -> Arc<ShellEnv> {
     let found: Arc<ShellEnv> = Arc::default();
-    let shell = shell_of(env);
-    if cfg!(unix) {
-        let slot = Arc::clone(&found);
-        std::thread::spawn(move || {
-            if let Some(env) = ask(&shell) {
-                let _ = slot.set(env);
-            }
-        });
-    }
+    let (slot, env) = (Arc::clone(&found), env.clone());
+    std::thread::spawn(move || {
+        let mut all = whole(&env);
+        all.extend(more.into_iter().map(|(k, v)| (k.into(), v.into())));
+        let _ = slot.set(all);
+    });
     found
 }
 
