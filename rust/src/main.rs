@@ -19,6 +19,7 @@ use cdeck::model::route_table::RouteTable;
 use cdeck::model::router_state::{self, RouterState};
 use cdeck::router::machine::Machine;
 use cdeck::router::server::{self, ANTHROPIC_BASE, Router};
+use cdeck::router::sessions::{self, Sessions};
 
 fn main() -> std::process::ExitCode {
     // On Windows a `claude.exe` or `claude-vscode-wrapper.exe` in the shim directory is this
@@ -36,7 +37,23 @@ fn main() -> std::process::ExitCode {
     if argv.first().map(String::as_str) == Some("host") {
         return cdeck::host::main(argv.get(1..).unwrap_or_default());
     }
+    if argv.first().map(String::as_str) == Some("keep") {
+        return cdeck::native::keep::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
+    }
     let env = Env::process();
+    if let [first, id] = argv.as_slice()
+        && first == "session"
+    {
+        let _log = logger::init(
+            &env,
+            &logger::Options {
+                argv: argv.clone(),
+                version: VERSION.to_owned(),
+                ..logger::Options::default()
+            },
+        );
+        return cdeck::session::worker::main(id, &env);
+    }
     // The MCP server owns stdout for protocol: no banner, no run log on it.
     if argv.first().map(String::as_str) == Some("mcp") && argv.len() == 1 {
         return cdeck::mcp::serve_stdio(&env);
@@ -67,9 +84,16 @@ fn main() -> std::process::ExitCode {
         };
     }
     let code = match cli::parse(&argv).and_then(|parsed| {
+        // A prompt belongs in its session's log and in no other.
+        let words = if parsed.command == "run" {
+            1
+        } else {
+            argv.len()
+        };
+        let shown = argv.get(..words).unwrap_or_default();
         let _log = logger::init(
             &env,
-            &logger::Options::for_command(&parsed, &env, &argv, VERSION),
+            &logger::Options::for_command(&parsed, &env, shown, VERSION),
         );
         run_command(&parsed, &env)
     }) {
@@ -97,7 +121,7 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.command.as_str() {
         "launch" | "exec" => cdeck::launch::command(parsed, env),
         "account" => cdeck::accounts::command(parsed, env),
-        "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" => {
+        "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" | "run" => {
             cdeck::ops::command(parsed, env)
         }
         "sync" => cdeck::sync::command(parsed, env),
@@ -310,20 +334,40 @@ fn serve(rest: &[&str]) -> Result<()> {
         .block_on(run(home, &loaded.table, port))
 }
 
-async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
-    let settings = cdeck::model::settings::read(&home);
-    let listen = server::Listen::from_setting(settings.get("CDECK_LISTEN"));
-    let listener = match server::bind(port, listen).await {
-        Ok(listener) => listener,
+async fn listen_on(
+    home: &Home,
+    port: u16,
+    listen: server::Listen,
+) -> Result<tokio::net::TcpListener> {
+    match server::bind(port, listen).await {
+        Ok(listener) => Ok(listener),
         Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-            let held = RouterState::read(&home).map_or_else(
+            let held = RouterState::read(home).map_or_else(
                 || "something that is not a cdeck router".to_owned(),
                 |state| format!("a cdeck router (pid {})", state.pid),
             );
             bail!("port {port} is already held by {held}.");
         }
-        Err(error) => return Err(error).context(format!("could not listen ({listen:?})")),
-    };
+        Err(error) => Err(error).context(format!("could not listen ({listen:?})")),
+    }
+}
+
+/// The sessions of this machine: their workers are this program too, and dial this daemon.
+fn sessions_of(home: &Home, router: &Router, port: u16) -> Result<Arc<Sessions>> {
+    let feed = Arc::clone(&router.control);
+    let program = std::env::current_exe().context("could not find this program")?;
+    Ok(Arc::new(Sessions::new(
+        home.clone(),
+        router.token.clone(),
+        sessions::spawn_worker(format!("http://127.0.0.1:{port}"), program),
+        Box::new(move |event| feed.events.emit(event)),
+    )))
+}
+
+async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
+    let settings = cdeck::model::settings::read(&home);
+    let listen = server::Listen::from_setting(settings.get("CDECK_LISTEN"));
+    let listener = listen_on(&home, port, listen).await?;
     let bound = listener.local_addr()?.port();
     let token =
         router_state::router_token(&home).context("could not read or make the router token")?;
@@ -369,6 +413,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     )));
     let feed = Arc::clone(&router.control);
     cdeck::model::api::set_announcer(move |event| feed.events.emit(event));
+    router.sessions = Some(sessions_of(&home, &router, bound)?);
     let state = RouterState {
         pid: std::process::id(),
         port: bound,
@@ -392,7 +437,10 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     let router = Arc::new(router);
     let keep_router = Arc::clone(&router);
     let _following = cdeck::router::ranker::start(&router, machine, &home);
+    let sessions = router.sessions.clone();
     let served = tokio::spawn(server::serve(listener, router));
+    // They dial this daemon, so it answers first.
+    std::thread::spawn(move || sessions.as_ref().map(Sessions::resume));
     let mut terminate = Terminate::new()?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}

@@ -38,7 +38,7 @@ use crate::router::sse::Tap;
 pub const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
 const DEFAULT_BODY_CAP: usize = 67_108_864;
 
-type Body = UnsyncBoxBody<Bytes, std::io::Error>;
+pub(crate) type Body = UnsyncBoxBody<Bytes, std::io::Error>;
 
 /// The router's settings and counters, shared by every connection.
 pub struct Router {
@@ -67,6 +67,8 @@ pub struct Router {
     pub attribution: Arc<crate::router::attribution::Attribution>,
     /// Runs research subagents' tasks on harness logins (`agy`); `None` where there is none.
     pub harness: Option<Arc<crate::router::harness::Host>>,
+    /// The sessions that run here; `None` where there are none (tests of the router alone).
+    pub sessions: Option<Arc<crate::router::sessions::Sessions>>,
     client: reqwest::Client,
     started: Instant,
     port: AtomicU64,
@@ -100,6 +102,7 @@ impl Router {
             rerank: Arc::new(tokio::sync::Notify::new()),
             attribution: Arc::default(),
             harness: None,
+            sessions: None,
             client,
             started: Instant::now(),
             port: AtomicU64::new(0),
@@ -190,6 +193,44 @@ fn fail(status: StatusCode, kind: &str, message: &str) -> Response<Body> {
 /// Largest API body the daemon reads (Node's control.js `readJson` cap).
 const API_BODY_CAP: usize = 1_048_576;
 
+/// What a call of the API answers, as a response.
+pub(crate) fn said(reply: crate::model::api::Reply) -> Response<Body> {
+    match reply {
+        Ok(value) => crate::router::control::send(StatusCode::OK, &value),
+        Err(error) => crate::router::control::send(
+            StatusCode::from_u16(error.kind.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            &error.to_value(),
+        ),
+    }
+}
+
+/// The JSON a call carries (`Null` for none), or the response that refuses it.
+pub(crate) async fn json_body(
+    request: Request<Incoming>,
+) -> Result<serde_json::Value, Response<Body>> {
+    let refuse =
+        |status, why: String| crate::router::control::send(status, &json!({ "error": why }));
+    let bytes = Limited::new(request.into_body(), API_BODY_CAP)
+        .collect()
+        .await
+        .map_err(|_| {
+            refuse(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "that is more than the daemon accepts in one call".to_owned(),
+            )
+        })?
+        .to_bytes();
+    if bytes.is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    serde_json::from_slice(&bytes).map_err(|error| {
+        refuse(
+            StatusCode::BAD_REQUEST,
+            format!("the body is not JSON: {error}"),
+        )
+    })
+}
+
 /// One admitted call of the API: `events` is the change feed as server-sent
 /// events; anything else goes to the app's areas, off the async runtime.
 async fn api(router: &Router, request: Request<Incoming>, path: &str) -> Response<Body> {
@@ -213,30 +254,9 @@ async fn api(router: &Router, request: Request<Incoming>, path: &str) -> Respons
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let bytes = match Limited::new(request.into_body(), API_BODY_CAP)
-        .collect()
-        .await
-    {
-        Ok(collected) => collected.to_bytes(),
-        Err(_) => {
-            return crate::router::control::send(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                &json!({ "error": "that is more than the daemon accepts in one call" }),
-            );
-        }
-    };
-    let body = if bytes.is_empty() {
-        serde_json::Value::Null
-    } else {
-        match serde_json::from_slice(&bytes) {
-            Ok(value) => value,
-            Err(error) => {
-                return crate::router::control::send(
-                    StatusCode::BAD_REQUEST,
-                    &json!({ "error": format!("the body is not JSON: {error}") }),
-                );
-            }
-        }
+    let body = match json_body(request).await {
+        Ok(body) => body,
+        Err(refused) => return refused,
     };
     let mut call = crate::model::api::Call::new(&method, &rest, body);
     call.query = query;
@@ -247,11 +267,7 @@ async fn api(router: &Router, request: Request<Incoming>, path: &str) -> Respons
     })
     .await;
     match answered {
-        Ok(Some(Ok(value))) => crate::router::control::send(StatusCode::OK, &value),
-        Ok(Some(Err(error))) => crate::router::control::send(
-            StatusCode::from_u16(error.kind.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            &error.to_value(),
-        ),
+        Ok(Some(reply)) => said(reply),
         Ok(None) => crate::router::control::send(
             StatusCode::NOT_FOUND,
             &json!({ "error": "no such endpoint" }),
@@ -327,7 +343,12 @@ async fn handle(
     } else {
         network_host(host, router.port(), &router.names)
     };
-    if !named {
+    // The worker of a session, by its ticket. A page that rebinds a name has none, so a worker in
+    // a container may call this machine what it is called there.
+    let worker = router.sessions.as_ref().and_then(|sessions| {
+        sessions.holder(crate::router::sessions::http::ticket_of(request.headers())?)
+    });
+    if !named && worker.is_none() {
         return fail(
             StatusCode::FORBIDDEN,
             "permission_error",
@@ -336,6 +357,23 @@ async fn handle(
     }
     // The control plane is not counted as served (Node counts the data plane only).
     if path.starts_with("/__cdeck/") {
+        let about_sessions = router.sessions.as_ref().and_then(|sessions| {
+            Some((
+                sessions,
+                crate::router::sessions::http::Asked::of(request.method(), &path)?,
+            ))
+        });
+        if let Some((sessions, asked)) = &about_sessions
+            && let Some(own) = asked.worker_of()
+        {
+            if worker.as_ref() != Some(own) {
+                return crate::router::control::send(
+                    StatusCode::UNAUTHORIZED,
+                    &json!({ "error": "only that session's worker may ask this" }),
+                );
+            }
+            return crate::router::sessions::http::answer(sessions, asked.clone(), request).await;
+        }
         let own = crate::router::control::OWN_API
             .iter()
             .any(|p| path.strip_prefix("/__cdeck") == Some(p));
@@ -365,7 +403,17 @@ async fn handle(
         if let Some(response) = refused {
             return response;
         }
+        if let Some((sessions, asked)) = about_sessions {
+            return crate::router::sessions::http::answer(sessions, asked, request).await;
+        }
         return api(router, request, &path).await;
+    }
+    if worker.is_some() && path != "/v1/messages" {
+        return fail(
+            StatusCode::NOT_FOUND,
+            "not_found_error",
+            "a session's worker can only ask a model",
+        );
     }
     router.served.fetch_add(1, Ordering::Relaxed);
     router.last_served_at.store(
@@ -375,7 +423,7 @@ async fn handle(
     // On this machine a missing or wrong token is not refused: the request goes
     // on the session's own login only (Node's passthroughOnly). From the network
     // it is refused, so the daemon is never an open relay.
-    let admitted = admitted(router, request.headers());
+    let admitted = worker.is_some() || admitted(router, request.headers());
     if !local && !admitted {
         return fail(
             StatusCode::UNAUTHORIZED,
@@ -383,7 +431,7 @@ async fn handle(
             "a request from another machine needs this router's token in x-cdeck-token",
         );
     }
-    relay(router, request).await
+    relay(router, request, admitted, worker.is_some()).await
 }
 
 fn healthz(router: &Router) -> Response<Body> {
@@ -748,7 +796,13 @@ fn table_name(target: &Resolved) -> &str {
     }
 }
 
-async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
+/// Relay a model request. `native`: it comes from our own harness, which has no login of its own.
+async fn relay(
+    router: &Router,
+    request: Request<Incoming>,
+    admitted: bool,
+    native: bool,
+) -> Response<Body> {
     let started_at = crate::model::time::now_ms().unsigned_abs();
     let clock = Instant::now();
     let (parts, body) = request.into_parts();
@@ -765,7 +819,10 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
     // Read once and shared: selection, the drivers, the command check and the ledger ask this one
     // (the check's stream holds a handle on its tree, not a copy).
     let parsed: Option<Arc<ReadBody>> = ReadBody::read(body.clone()).map(Arc::new);
-    let request = Classified::read(parsed.as_deref(), &parts.headers, &router.tiers);
+    let mut request = Classified::read(parsed.as_deref(), &parts.headers, &router.tiers);
+    request.native = native;
+    // Its text may speak of Claude Code's check; only Claude Code sends one.
+    request.command_check &= !native;
     let subagent = subagent_of(router, parsed.as_deref(), &request);
     let ask = ask_of(
         &request,
@@ -783,7 +840,7 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
     let mut selector = Choosing {
         rerank: &router.rerank,
         routing: &router.routing,
-        own_login_only: !admitted(router, &parts.headers) || request.command_check,
+        own_login_only: !admitted || request.command_check,
         conversation: conversation.clone(),
         prefer,
     };
@@ -827,6 +884,7 @@ async fn relay(router: &Router, request: Request<Incoming>) -> Response<Body> {
                 ms: elapsed_ms(clock),
                 error: Some(why),
                 attempts: 1,
+                request: request.id.clone(),
                 ..subagent_row(subagent.as_ref())
             };
             router.record(&row);
@@ -1002,6 +1060,7 @@ fn ask_of<'a>(
     Ask {
         tier: request.tier,
         session_profile: request.session_profile.as_deref(),
+        native: request.native,
         needs_tools: request.needs_tools,
         #[allow(
             clippy::cast_possible_truncation,
@@ -1064,6 +1123,7 @@ fn request_row(
         kind: Some(target.kind().into()),
         session: request.session_profile.clone(),
         account,
+        request: request.id.clone(),
         command_check: request.command_check,
         ..subagent_row(subagent)
     }

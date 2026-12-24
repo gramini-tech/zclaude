@@ -1,0 +1,106 @@
+//! Someone wants something: a person at a keyboard, a page, a phone, another session or a
+//! schedule. An order carries an id its sender chose, so sending it twice has one effect, and it
+//! ends in an event or a refusal that says why.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::block::{Block, Unknown};
+use super::event::Author;
+use super::ids::{AskId, OrderId};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Order {
+    pub id: OrderId,
+    pub by: Author,
+    pub what: What,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum What {
+    /// The order's id is the item's. When a running turn reads it is what the harness's `Can` says.
+    Say {
+        content: Vec<Block>,
+    },
+    Answer {
+        ask: AskId,
+        value: Value,
+    },
+    /// End the running turn. The session stays.
+    Stop,
+    /// Go back to just before event `to`: the conversation, and the files changed since.
+    Rewind {
+        to: u64,
+    },
+    /// The harness's own options (model, effort, mode), as it names them.
+    Set {
+        values: BTreeMap<String, Value>,
+    },
+    Compact,
+    /// End the session.
+    End,
+    #[serde(untagged)]
+    Other(Unknown),
+}
+
+/// Why an order had no effect.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "refused", content = "why", rename_all = "snake_case")]
+pub enum Refused {
+    #[error("{0} was already answered")]
+    Answered(AskId),
+    #[error("there is no open ask {0}")]
+    NoAsk(AskId),
+    #[error("{0}")]
+    Invalid(String),
+    /// This harness has no such thing, as its `Can` says.
+    #[error("{0}")]
+    Cannot(String),
+    #[error("the session has ended")]
+    Over,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn orders_come_back_as_they_went() {
+        for what in [
+            What::Say {
+                content: vec![Block::text("hi")],
+            },
+            What::Answer {
+                ask: "a".into(),
+                value: json!({"allow":0}),
+            },
+            What::Stop,
+            What::Rewind { to: 7 },
+            What::Set {
+                values: [("model".to_owned(), json!("x"))].into(),
+            },
+            What::Compact,
+            What::End,
+        ] {
+            let order = Order {
+                id: "o1".into(),
+                by: Author::Owner {
+                    at: "terminal".into(),
+                },
+                what,
+            };
+            let text = serde_json::to_string(&order).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Order>(&text).unwrap(),
+                order,
+                "{text}"
+            );
+        }
+        let newer: What = serde_json::from_value(json!({"do":"dance"})).unwrap();
+        assert!(matches!(newer, What::Other(_)));
+    }
+}

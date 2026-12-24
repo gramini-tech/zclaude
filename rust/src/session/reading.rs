@@ -1,0 +1,461 @@
+//! What is worked out from events: a session's state, its open asks, its list. It is stored
+//! nowhere, so it cannot disagree with what happened, and a reader that missed a stretch reads
+//! on from where it was.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use super::ask::Ask;
+use super::block::say_all;
+use super::event::{Author, Body, Event, Fault, Level, ListChange, Opened, TurnEnd, calls};
+use super::ids::{AskId, CallId, ItemId, SessionId};
+
+/// Something read from a session, one event at a time.
+pub trait Reading: Default {
+    type Out;
+    fn take(&mut self, event: &Event);
+    fn out(&self) -> Self::Out;
+}
+
+/// `R` over a run of events.
+#[must_use]
+pub fn read<R: Reading>(events: &[Event]) -> R::Out {
+    let mut reading = R::default();
+    for event in events {
+        reading.take(event);
+    }
+    reading.out()
+}
+
+/// What a session is doing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum State {
+    /// Nothing to do: it waits for a word from you.
+    Idle,
+    Working {
+        /// The calls that are running.
+        calls: Vec<String>,
+    },
+    /// Everything stands still until an ask is answered.
+    Waiting,
+    Failed {
+        fault: Fault,
+    },
+    Closed,
+}
+
+impl State {
+    #[must_use]
+    pub const fn word(&self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Working { .. } => "working",
+            Self::Waiting => "waiting",
+            Self::Failed { .. } => "failed",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+/// A session at a glance: what its card on the deck shows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Now {
+    #[serde(flatten)]
+    pub state: State,
+    /// The first line of its first prompt.
+    pub title: String,
+    pub asks: Vec<Ask>,
+    pub open: usize,
+    pub closed: usize,
+    /// The open item that was touched last.
+    pub item: Option<String>,
+    /// What the team chose without you, newest last.
+    pub assumed: Vec<AskId>,
+    /// When the next wake is due.
+    pub wakes_ms: Option<u64>,
+    /// The last sign of life.
+    pub at_ms: u64,
+    /// The last event read: where to go on.
+    pub seq: u64,
+}
+
+/// Reads [`Now`].
+#[derive(Debug, Default)]
+pub struct Glance {
+    opened: Option<Opened>,
+    title: String,
+    /// Said, and not yet part of a turn that ended.
+    said: Vec<ItemId>,
+    /// The event of the last thing said.
+    said_at: u64,
+    running: BTreeMap<CallId, String>,
+    asks: BTreeMap<AskId, Ask>,
+    order: Vec<AskId>,
+    assumed: Vec<AskId>,
+    list: BTreeMap<ItemId, Item>,
+    touched: Option<ItemId>,
+    laters: BTreeMap<ItemId, u64>,
+    fault: Option<Fault>,
+    closed: bool,
+    at_ms: u64,
+    seq: u64,
+}
+
+/// An entry of a session's list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Item {
+    pub text: String,
+    pub question: bool,
+    pub end: Option<ItemEnd>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemEnd {
+    Closed { evidence: CallId, level: Level },
+    Dropped { owner_words: String },
+}
+
+/// The first line, at most 80 characters of it.
+fn title_of(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default();
+    if line.chars().count() <= 80 {
+        return line.to_owned();
+    }
+    let cut: String = line.chars().take(79).collect();
+    format!("{}…", cut.trim_end())
+}
+
+impl Glance {
+    /// The session's list, in the order its items were added.
+    #[must_use]
+    pub fn list(&self) -> &BTreeMap<ItemId, Item> {
+        &self.list
+    }
+
+    #[must_use]
+    pub fn opened(&self) -> Option<&Opened> {
+        self.opened.as_ref()
+    }
+
+    /// What was said and is not yet part of a turn that ended, oldest first.
+    #[must_use]
+    pub fn unanswered(&self) -> &[ItemId] {
+        &self.said
+    }
+
+    /// Whether something was said after event `upto`.
+    #[must_use]
+    pub const fn said_after(&self, upto: u64) -> bool {
+        self.said_at > upto
+    }
+
+    /// The calls that have no result yet.
+    #[must_use]
+    pub fn running(&self) -> &BTreeMap<CallId, String> {
+        &self.running
+    }
+
+    #[must_use]
+    pub fn ask(&self, id: &AskId) -> Option<&Ask> {
+        self.asks.get(id)
+    }
+
+    #[must_use]
+    pub const fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    /// Whether a wake is still to come.
+    #[must_use]
+    pub fn is_waiting_for_a_wake(&self) -> bool {
+        !self.laters.is_empty()
+    }
+
+    fn state(&self) -> State {
+        if self.closed {
+            return State::Closed;
+        }
+        if self
+            .asks
+            .values()
+            .any(|a| a.stops == super::ask::Stops::All)
+        {
+            return State::Waiting;
+        }
+        if !self.said.is_empty() {
+            return State::Working {
+                calls: self.running.values().cloned().collect(),
+            };
+        }
+        match &self.fault {
+            Some(fault) => State::Failed {
+                fault: fault.clone(),
+            },
+            None => State::Idle,
+        }
+    }
+
+    fn list_change(&mut self, id: &ItemId, change: &ListChange) {
+        match change {
+            ListChange::Add { text, question } => {
+                self.list.entry(id.clone()).or_insert_with(|| Item {
+                    text: text.clone(),
+                    question: *question,
+                    end: None,
+                });
+                self.touched = Some(id.clone());
+            }
+            ListChange::Close { evidence, level } => {
+                if let Some(item) = self.list.get_mut(id) {
+                    item.end = Some(ItemEnd::Closed {
+                        evidence: evidence.clone(),
+                        level: *level,
+                    });
+                }
+            }
+            ListChange::Drop { owner_words } => {
+                if let Some(item) = self.list.get_mut(id) {
+                    item.end = Some(ItemEnd::Dropped {
+                        owner_words: owner_words.clone(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl Reading for Glance {
+    type Out = Now;
+
+    fn take(&mut self, event: &Event) {
+        // An event read twice changes nothing.
+        if event.seq <= self.seq {
+            return;
+        }
+        self.seq = event.seq;
+        self.at_ms = event.at_ms;
+        match &event.body {
+            Body::Opened(opened) => self.opened = Some(opened.clone()),
+            Body::Said { id, by, content } => {
+                if self.title.is_empty() && matches!(by, Author::Owner { .. }) {
+                    self.title = title_of(&say_all(content));
+                }
+                self.fault = None;
+                self.said.push(id.clone());
+                self.said_at = event.seq;
+            }
+            Body::Replied { parts, .. } => {
+                self.running
+                    .extend(calls(parts).map(|c| (c.id.clone(), c.name.clone())));
+            }
+            Body::Ran { call, .. } => {
+                self.running.remove(call);
+            }
+            Body::Asked(ask) => {
+                if self.asks.insert(ask.id.clone(), ask.clone()).is_none() {
+                    self.order.push(ask.id.clone());
+                }
+            }
+            Body::Answered { ask, assumed, .. } => {
+                self.asks.remove(ask);
+                self.order.retain(|id| id != ask);
+                self.assumed.retain(|id| id != ask);
+                if *assumed {
+                    self.assumed.push(ask.clone());
+                }
+            }
+            Body::Listed { item, change } => self.list_change(item, change),
+            Body::Later { id, due_ms, .. } => {
+                self.laters.insert(id.clone(), *due_ms);
+            }
+            Body::Woke { later, .. } => {
+                self.laters.remove(later);
+            }
+            Body::Ended { said, how } => {
+                self.running.clear();
+                self.said.retain(|id| !said.contains(id));
+                self.fault = match how {
+                    TurnEnd::Failed(fault) => Some(fault.clone()),
+                    _ => None,
+                };
+            }
+            Body::Closed => self.closed = true,
+            _ => {}
+        }
+    }
+
+    fn out(&self) -> Now {
+        let open = self.list.values().filter(|i| i.end.is_none()).count();
+        Now {
+            state: self.state(),
+            title: self.title.clone(),
+            asks: self
+                .order
+                .iter()
+                .filter_map(|id| self.asks.get(id).cloned())
+                .collect(),
+            open,
+            closed: self
+                .list
+                .values()
+                .filter(|i| matches!(i.end, Some(ItemEnd::Closed { .. })))
+                .count(),
+            item: self
+                .touched
+                .as_ref()
+                .and_then(|id| self.list.get(id))
+                .filter(|i| i.end.is_none())
+                .or_else(|| self.list.values().find(|i| i.end.is_none()))
+                .map(|i| i.text.clone()),
+            assumed: self.assumed.clone(),
+            wakes_ms: self.laters.values().min().copied(),
+            at_ms: self.at_ms,
+            seq: self.seq,
+        }
+    }
+}
+
+/// Who a session belongs to: the one a person talks to.
+#[must_use]
+pub fn root_of(opened: &Opened) -> &SessionId {
+    &opened.root
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::session::ask::{Ask, Stops, Want};
+    use crate::session::block::Block;
+    use crate::session::event::{Call, Part, RunEnd, Stop};
+
+    struct Log(Vec<Event>);
+
+    impl Log {
+        fn push(&mut self, body: Body) -> Now {
+            let seq = self.0.len() as u64 + 1;
+            self.0.push(Event {
+                seq,
+                at_ms: seq * 10,
+                ms: None,
+                body,
+            });
+            read::<Glance>(&self.0)
+        }
+    }
+
+    fn said(id: &str, text: &str) -> Body {
+        Body::Said {
+            id: id.into(),
+            by: Author::Owner {
+                at: "terminal".into(),
+            },
+            content: vec![Block::text(text)],
+        }
+    }
+
+    fn ended(id: &str, how: TurnEnd) -> Body {
+        Body::Ended {
+            said: vec![id.into()],
+            how,
+        }
+    }
+
+    fn asked(id: &str, stops: Stops) -> Body {
+        Body::Asked(Ask {
+            id: id.into(),
+            from: "s".into(),
+            about: None,
+            title: "t".into(),
+            why: vec![],
+            want: Want::Text,
+            recommended: None,
+            undoable: false,
+            stops,
+            until_ms: None,
+        })
+    }
+
+    fn answered(id: &str, assumed: bool) -> Body {
+        Body::Answered {
+            ask: id.into(),
+            by: Author::Harness,
+            value: json!("x"),
+            assumed,
+        }
+    }
+
+    #[test]
+    fn a_turn_is_working_until_it_ends_and_names_its_running_calls() {
+        let mut log = Log(vec![]);
+        let now = log.push(said("p1", "\n  fix the test\nplease"));
+        assert_eq!(now.state, State::Working { calls: vec![] });
+        assert_eq!(now.title, "fix the test");
+        let now = log.push(Body::Replied {
+            id: "r".into(),
+            upto: 1,
+            parts: vec![Part::Call(Call {
+                id: "c".into(),
+                name: "shell".into(),
+                input: json!({}),
+            })],
+            stop: Stop::Calls,
+            request: None,
+        });
+        assert_eq!(
+            now.state,
+            State::Working {
+                calls: vec!["shell".into()]
+            }
+        );
+        let now = log.push(Body::Ran {
+            call: "c".into(),
+            how: RunEnd::Ok,
+            shown: vec![],
+            full: None,
+            touched: vec![],
+        });
+        assert_eq!(now.state, State::Working { calls: vec![] });
+        assert_eq!(log.push(ended("p1", TurnEnd::Done)).state, State::Idle);
+        let fault = Fault::new("no account has room");
+        log.push(said("p2", "go on"));
+        assert_eq!(
+            log.push(ended("p2", TurnEnd::Failed(fault.clone()))).state,
+            State::Failed { fault }
+        );
+        assert_eq!(log.push(Body::Closed).state, State::Closed);
+    }
+
+    #[test]
+    fn only_an_ask_that_stops_everything_is_waiting() {
+        let mut log = Log(vec![]);
+        log.push(said("p", "go"));
+        let now = log.push(asked("a", Stops::Item("i".into())));
+        assert!(matches!(now.state, State::Working { .. }));
+        assert_eq!(now.asks.len(), 1);
+        assert_eq!(log.push(asked("b", Stops::All)).state, State::Waiting);
+        let now = log.push(answered("b", false));
+        assert!(matches!(now.state, State::Working { .. }));
+        let now = log.push(answered("a", true));
+        assert_eq!((now.asks.len(), now.assumed.len()), (0, 1));
+        // Overturned: it is your answer now.
+        assert_eq!(log.push(answered("a", false)).assumed, vec![]);
+    }
+
+    #[test]
+    fn an_event_read_twice_counts_once() {
+        let mut log = Log(vec![]);
+        log.push(said("p", "go"));
+        log.push(asked("a", Stops::All));
+        let twice: Vec<Event> = log.0.iter().chain(log.0.iter()).cloned().collect();
+        assert_eq!(read::<Glance>(&twice), read::<Glance>(&log.0));
+    }
+}

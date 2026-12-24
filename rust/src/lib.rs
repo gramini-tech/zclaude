@@ -5,14 +5,17 @@
 pub mod accounts;
 pub mod admin;
 pub mod former;
+pub mod harness;
 pub mod host;
 pub mod launch;
 pub mod mcp;
 pub mod model;
+pub mod native;
 pub mod ops;
 pub mod providers;
 pub mod router;
 pub mod service;
+pub mod session;
 pub mod sync;
 pub mod ui;
 

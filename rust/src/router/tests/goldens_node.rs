@@ -93,6 +93,7 @@ fn row_from(entry: &Value) -> Row {
         unchecked: entry.get("unchecked") == Some(&Value::Bool(true)),
         agent: text("agent"),
         role: text("role"),
+        request: text("request"),
     }
 }
 

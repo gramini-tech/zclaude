@@ -112,6 +112,7 @@ fn ask_of(
     Ask {
         tier: klass,
         session_profile: session,
+        native: false,
         needs_tools: true,
         prompt_tokens: 1000,
         max_tokens: 4096,

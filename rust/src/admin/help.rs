@@ -1,12 +1,15 @@
 //! The help pages (Node's help.js, rewritten where a command changed in Rust):
 //! one overview and a page per journey.
 
-const OVERVIEW: &str = r"cdeck {version}: several Claude Code accounts on one machine, one router across them
+const OVERVIEW: &str = r#"cdeck {version}: several Claude Code accounts on one machine, one router across them
 
 Start Claude Code                                                  cdeck help start
   cdeck                         choose an account from a menu, then start claude
   cdeck <account> [args]        start claude on that account (a profile, auto, or claude)
   claude                          with the shims: the same account, started directly
+
+Give a prompt to a session of its own                              cdeck help run
+  cdeck run "<prompt>"          the answer on standard output; the session can be gone on with
 
 Switch accounts for every session                                  cdeck help switch
   cdeck use [account]           show or set the account new sessions start on, everywhere
@@ -40,7 +43,7 @@ cdeck itself                                                     cdeck help self
 Any other word goes to claude unchanged: `cdeck mcp list` is `claude mcp list`, and
 `cdeck -- --help` is claude's own help. `cdeck help <topic>` explains a journey in full.
 -h, --help prints this (or a command's page); -V, --version prints cdeck's and claude's versions.
-";
+"#;
 
 const START: &str = r"Start Claude Code
 
@@ -72,6 +75,24 @@ const START: &str = r"Start Claude Code
                        the GLM model for the main agent, for subagents, and for quick helpers
     --reconfigure      choose those models again
 ";
+
+const RUN: &str = r#"Give a prompt to a session of its own
+
+  cdeck run "<prompt>"          open a session here, give it the prompt and print its answer.
+                                  What is piped in is added to the prompt. What it does is said on
+                                  standard error where that is a terminal
+      --resume <id>             go on with a session instead of opening one
+      --on <harness>            what does the work (native: cdeck's own)
+      --profile <name>          the account it is to use first
+      --tier T                  how strong a model it works with (T1 to T5; default T2)
+      --json                    every event of the session as a line of JSON
+
+  The session runs in the background service: closing this terminal does not end it, and it can
+  be watched and answered elsewhere. Ctrl-C stops the turn; a second one only leaves.
+
+  It exits with 0 when the turn is done, 1 when it failed, 3 when it waits for an answer, and 130
+  when it was stopped.
+"#;
 
 const SWITCH: &str = r"Switch accounts for every session
 
@@ -320,6 +341,7 @@ fn topic_of(word: &str) -> &str {
 pub fn help_text(topic: Option<&str>, version: &str) -> String {
     let page = match topic.map(topic_of) {
         Some("start") => START,
+        Some("run") => RUN,
         Some("switch") => SWITCH,
         Some("account") => ACCOUNT,
         Some("usage") => USAGE,
@@ -353,7 +375,7 @@ mod tests {
     #[test]
     fn every_command_the_parser_owns_is_named_in_the_help() {
         let all = [
-            OVERVIEW, START, SWITCH, ACCOUNT, USAGE, ROUTER, SYNC, SETUP, SELF,
+            OVERVIEW, START, RUN, SWITCH, ACCOUNT, USAGE, ROUTER, SYNC, SETUP, SELF,
         ]
         .join("\n");
         for word in crate::model::paths::OWN_COMMANDS {

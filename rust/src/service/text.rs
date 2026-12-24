@@ -41,7 +41,8 @@ pub fn service_plist(label: &str, parts: &[String], log_file: &str) -> String {
     )
 }
 
-/// A service unit: `ExecStart` quotes only a part with whitespace, as Node's `unitFor` does.
+/// A service unit. Only the service itself is stopped with it: a session's worker, which the
+/// daemon started, works on while the daemon restarts. `ExecStart` quotes only a part with whitespace, as Node's `unitFor` does.
 #[must_use]
 pub fn service_unit(description: &str, parts: &[String]) -> String {
     let exec: Vec<String> = parts
@@ -55,7 +56,7 @@ pub fn service_unit(description: &str, parts: &[String]) -> String {
         })
         .collect();
     format!(
-        "[Unit]\nDescription={description}\n\n[Service]\nExecStart={}\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n",
+        "[Unit]\nDescription={description}\n\n[Service]\nExecStart={}\nKillMode=process\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n",
         exec.join(" ")
     )
 }

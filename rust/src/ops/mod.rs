@@ -42,11 +42,18 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
 
 /// `GET sessions`: everything running, and the counts by profile and by account.
 fn sessions(ctx: &Ctx<'_>) -> Value {
-    live::overview(&live::all_sessions(
+    let mut all = live::overview(&live::all_sessions(
         ctx.home,
         &base_dir(),
         crate::model::time::now_js(),
-    ))
+    ));
+    if let Some(fields) = all.as_object_mut() {
+        fields.insert(
+            "teams".to_owned(),
+            crate::router::sessions::list(ctx.home).into(),
+        );
+    }
+    all
 }
 
 /// The `cdeck` commands this area owns.

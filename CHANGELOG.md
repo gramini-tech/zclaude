@@ -10,6 +10,10 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck self restore-home` gives the machine back to 0.7.0.
 - For this one release the daemon also reads the variables, headers and paths that a session opened by 0.7.0 sends.
 - 0.7.0's `self update` refuses this version, because the binary answers with another name. Use the installer once.
+- `cdeck run "<prompt>"` does a piece of work without a screen, with Native, cdeck's own harness. The session belongs to
+  the daemon and has its own process: it goes on when the terminal closes or the daemon restarts, and
+  `cdeck run --resume <id>` goes on with it. `--json` prints its events. The exit code is 0 when done, 1 when failed, 3
+  when a question waits for an answer and 130 when stopped.
 
 ## 0.7.0: zclaude in Rust
 

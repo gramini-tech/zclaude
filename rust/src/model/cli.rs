@@ -164,6 +164,15 @@ pub fn parse(argv: &[String]) -> Result<Parsed, CliError> {
         {
             command = Some(arg.clone());
             i += 1;
+            // A prompt is not a list of names: `run` reads the rest itself.
+            if arg == "run"
+                && argv
+                    .get(i)
+                    .is_none_or(|next| next != "-h" && next != "--help")
+            {
+                parsed.passthrough = argv.get(i..).unwrap_or_default().to_vec();
+                break;
+            }
             continue;
         }
         if let Some(named) = &command {

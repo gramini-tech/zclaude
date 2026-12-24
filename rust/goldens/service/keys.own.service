@@ -3,6 +3,7 @@ Description=cdeck keys: sync's Keychain secrets for commands in an SSH session
 
 [Service]
 ExecStart=/Users/u/.cdeck/bin/cdeck sync keys
+KillMode=process
 Restart=on-failure
 RestartSec=5
 

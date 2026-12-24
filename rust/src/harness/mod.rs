@@ -1,0 +1,177 @@
+//! Who does a session's work. A harness is asked what it can do and never which one it is:
+//! outside this folder nothing names one. Launching, the bar, the session page, the deck, asks,
+//! stopping and moving are written once, against this interface.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+
+use crate::model::env::Env;
+use crate::session::ask::Field;
+use crate::session::event::Fault;
+use crate::session::ids::ItemId;
+use crate::session::journal::Journal;
+use crate::session::order::{Order, Refused};
+
+/// Where a session's harness shows itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Place {
+    Terminal,
+    Editor,
+    Headless,
+}
+
+pub trait Harness: Send + Sync {
+    /// Its name in settings and on the command line.
+    fn id(&self) -> &str;
+
+    /// Whether it can start here now; the fault says what is missing and what to do.
+    fn ready(&self, at: Place, env: &Env) -> Result<Ready, Fault>;
+
+    fn can(&self, at: Place) -> Can;
+
+    /// What can be set for a session, as a form like any other.
+    fn options(&self, at: Place) -> Vec<Field>;
+
+    /// Start working on the session of `start`; what happens goes into its journal.
+    fn open(&self, start: Start) -> Result<Box<dyn Running>, Fault>;
+}
+
+/// A harness at work on one session. Dropping it ends its processes.
+pub trait Running: Send {
+    /// An order that the journal has taken ([`Journal::take`]): a prompt or an answer is in the
+    /// log already, so what is left is to act on it.
+    fn order(&mut self, order: &Order) -> Result<(), Refused>;
+
+    /// Whether it still does something that the log does not show, such as a command in the
+    /// background: its worker then stays.
+    fn is_busy(&self) -> bool;
+}
+
+/// What a harness that is ready says about itself.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+pub struct Ready {
+    pub version: Option<String>,
+    /// Who it is signed in as, where it keeps its own login.
+    pub account: Option<String>,
+}
+
+/// What a harness can do in a place. Surfaces draw nothing that would not work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Can {
+    pub steer: Steer,
+    pub rewind: Rewind,
+    pub asks: Asks,
+    pub compact: bool,
+    pub images: bool,
+    pub gate: GateBy,
+}
+
+/// When something said during a turn is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Steer {
+    AtNextTool,
+    NextTurn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rewind {
+    TalkAndFiles,
+    Talk,
+    /// In its own window.
+    OnlyThere,
+    No,
+}
+
+/// Which of its asks reach the inbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asks {
+    All,
+    /// All but these, in words.
+    Some(&'static str),
+    OnlyThere,
+}
+
+/// Who judges its tool calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GateBy {
+    Us,
+    Them,
+}
+
+/// What a harness is given to work with.
+pub struct Start {
+    pub journal: Arc<Journal>,
+    pub live: Live,
+    pub place: Place,
+    pub models: Models,
+    pub env: Env,
+    /// This program, for the helpers it runs of itself.
+    pub program: PathBuf,
+}
+
+/// Where models are reached: the daemon's router, with the ticket of this session.
+#[derive(Debug, Clone)]
+pub struct Models {
+    pub base: String,
+    pub ticket: String,
+}
+
+/// Words as they come, before the event that holds them. Nobody has to listen, and nothing here
+/// is kept: the event replaces it.
+#[derive(Debug, Clone)]
+pub struct Live(broadcast::Sender<Delta>);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delta {
+    /// The item that the finished event will carry.
+    pub item: ItemId,
+    #[serde(flatten)]
+    pub of: DeltaOf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeltaOf {
+    Text(String),
+    Thinking(String),
+    /// What came so far is void: the model is asked again.
+    Again(String),
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self(broadcast::channel(1024).0)
+    }
+}
+
+impl Live {
+    pub fn send(&self, delta: Delta) {
+        let _ = self.0.send(delta);
+    }
+
+    #[must_use]
+    pub fn follow(&self) -> broadcast::Receiver<Delta> {
+        self.0.subscribe()
+    }
+}
+
+/// Every harness there is here, in the order they are offered.
+static ALL: [&dyn Harness; 1] = [&crate::native::Native];
+
+#[must_use]
+pub fn all() -> &'static [&'static dyn Harness] {
+    &ALL
+}
+
+#[must_use]
+pub fn find(id: &str) -> Option<&'static dyn Harness> {
+    ALL.iter().copied().find(|h| h.id() == id)
+}

@@ -3,6 +3,7 @@ Description=cdeck router: one router for every Claude Code session on this machi
 
 [Service]
 ExecStart="/Users/u/My Apps & Co/cdeck" router serve
+KillMode=process
 Restart=on-failure
 RestartSec=5
 

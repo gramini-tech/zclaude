@@ -1,0 +1,703 @@
+//! `look`: many reads, searches and listings in one call, all at the same time.
+
+use std::fs::File;
+use std::io::{BufRead as _, BufReader, Read as _};
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use grep_regex::RegexMatcherBuilder;
+use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch};
+use ignore::overrides::OverrideBuilder;
+use ignore::{WalkBuilder, WalkState};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Cx, Done, Tool, Touch, boundary, resolve, shown_path};
+use crate::session::block::{Block, Ref};
+
+/// What one call shows at most.
+const SHOWN: usize = 48 * 1024;
+/// Past this a file is read by range only.
+const WHOLE_MAX: u64 = 10 * 1024 * 1024;
+/// Lines longer than this are cut: a minified file would fill the window with one.
+const LINE_MAX: usize = 2000;
+const FOUND_DEFAULT: usize = 200;
+/// Where a search stops collecting, whatever it was asked for.
+const FOUND_MAX: usize = 5000;
+const LISTED_MAX: usize = 1000;
+
+pub struct Look;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Op {
+    Read(ReadOp),
+    Find(FindOp),
+    List(ListOp),
+}
+
+#[derive(Debug, Deserialize)]
+struct ReadOp {
+    path: String,
+    from: Option<u64>,
+    to: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FindOp {
+    pattern: Option<String>,
+    #[serde(rename = "in")]
+    within: Option<String>,
+    glob: Option<String>,
+    around: Option<usize>,
+    max: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListOp {
+    path: Option<String>,
+    depth: Option<usize>,
+}
+
+impl Tool for Look {
+    fn name(&self) -> &'static str {
+        "look"
+    }
+
+    fn about(&self) -> &'static str {
+        "Read files, search them and list folders. Put everything you want to see into one call: the operations run at the same time. `read` gives a file, or lines `from` to `to` of it; images are shown to you. `find` searches file contents by regular expression, or lists files by `glob` when it has no pattern. What git ignores is left out unless you name it."
+    }
+
+    fn input(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": { "ops": { "type": "array", "minItems": 1, "items": {
+                "type": "object",
+                "description": "One of read, find or list",
+                "properties": {
+                    "read": { "type": "object", "required": ["path"], "properties": {
+                        "path": { "type": "string" },
+                        "from": { "type": "integer", "description": "First line, from 1" },
+                        "to": { "type": "integer", "description": "Last line" }
+                    } },
+                    "find": { "type": "object", "properties": {
+                        "pattern": { "type": "string", "description": "Regular expression" },
+                        "in": { "type": "string", "description": "File or folder" },
+                        "glob": { "type": "string", "description": "Such as *.rs or src/**/*.ts" },
+                        "around": { "type": "integer", "description": "Lines shown around each match" },
+                        "max": { "type": "integer", "description": "Matches shown, 200 unless given" }
+                    } },
+                    "list": { "type": "object", "properties": {
+                        "path": { "type": "string" },
+                        "depth": { "type": "integer", "description": "1 unless given" }
+                    } }
+                }
+            } } },
+            "required": ["ops"]
+        })
+    }
+
+    fn touch(&self, _: &Value) -> Touch {
+        Touch::Read
+    }
+
+    fn run(&self, input: &Value, cx: &Cx) -> Done {
+        let ops = match ops_of(input) {
+            Ok(ops) => ops,
+            Err(why) => return Done::failed(why),
+        };
+        let count = ops.len();
+        let results = crate::model::proc::side_by_side(ops, |op| match op {
+            Op::Read(op) => read(&op, cx),
+            Op::Find(op) => find(&op, cx),
+            Op::List(op) => list(&op, cx),
+        });
+        let failed = results.iter().filter(|r| r.is_err()).count();
+        let mut room = SHOWN;
+        let mut shown = Vec::new();
+        for result in results {
+            let block = result.unwrap_or_else(Block::text);
+            shown.push(fit(block, &mut room));
+        }
+        let mut done = Done::ok(shown);
+        if failed == count {
+            done.how = crate::session::event::RunEnd::Failed { exit: None };
+        }
+        done
+    }
+}
+
+/// The operations, also when the model sent just one, or left out the list.
+fn ops_of(input: &Value) -> Result<Vec<Op>, String> {
+    let ops = match input.get("ops") {
+        Some(Value::Array(ops)) => ops.clone(),
+        Some(one) => vec![one.clone()],
+        None => vec![input.clone()],
+    };
+    let ops: Result<Vec<Op>, _> = ops.into_iter().map(serde_json::from_value).collect();
+    match ops {
+        Ok(ops) if !ops.is_empty() => Ok(ops),
+        Ok(_) => Err("`ops` is empty".to_owned()),
+        Err(error) => Err(format!(
+            "each entry of `ops` is {{read: ..}}, {{find: ..}} or {{list: ..}}: {error}"
+        )),
+    }
+}
+
+/// Take a block's text out of what is left of the call's room.
+fn fit(block: Block, room: &mut usize) -> Block {
+    let Block::Code { text, lang, at } = block else {
+        return block;
+    };
+    if text.len() <= *room {
+        *room -= text.len();
+        return Block::Code { text, lang, at };
+    }
+    let cut = boundary(&text, *room);
+    let cut = text
+        .get(..cut)
+        .and_then(|t| t.rfind('\n'))
+        .map_or(0, |n| n + 1);
+    *room = 0;
+    let kept = text.get(..cut).unwrap_or_default();
+    let lines = kept.lines().count();
+    let left = text.lines().count() - lines;
+    Block::Code {
+        text: format!("{kept}[{left} more lines: this call is full, ask for them in another]"),
+        lang,
+        at,
+    }
+}
+
+fn read(op: &ReadOp, cx: &Cx) -> Result<Block, String> {
+    let path = resolve(&cx.cwd, &op.path);
+    let name = shown_path(&cx.cwd, &path);
+    let meta = std::fs::metadata(&path).map_err(|error| missing(&name, &path, cx, &error))?;
+    if meta.is_dir() {
+        return list(
+            &ListOp {
+                path: Some(op.path.clone()),
+                depth: None,
+            },
+            cx,
+        );
+    }
+    if !meta.is_file() {
+        return Err(format!(
+            "{name} is not an ordinary file, so it is not read."
+        ));
+    }
+    let file = File::open(&path).map_err(|error| format!("{name}: {error}"))?;
+    let mut reader = BufReader::new(file);
+    let head = reader
+        .fill_buf()
+        .map_err(|error| format!("{name}: {error}"))?;
+    if is_image(head) && meta.len() <= WHOLE_MAX {
+        let mut bytes = Vec::new();
+        reader
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("{name}: {error}"))?;
+        let pile = cx.piles.keep(&bytes).map_err(|error| error.to_string())?;
+        return Ok(Block::Image { pile, alt: name });
+    }
+    if head.contains(&0) {
+        return Err(format!("{name} is binary, {} bytes.", meta.len()));
+    }
+    if op.from.is_none() && op.to.is_none() && meta.len() > WHOLE_MAX {
+        return Err(format!(
+            "{name} has {} bytes: read a part with `from` and `to`, or search it.",
+            meta.len()
+        ));
+    }
+    let from = op.from.unwrap_or(1).max(1);
+    let to = op.to.unwrap_or(u64::MAX);
+    let part = lines(&mut reader, from, to).map_err(|error| format!("{name}: {error}"))?;
+    if part.shown == 0 {
+        return Err(if part.seen == 0 {
+            format!("{name} is empty.")
+        } else {
+            format!("{name} has {} lines.", part.seen)
+        });
+    }
+    let mut text = part.text;
+    if part.more {
+        use std::fmt::Write as _;
+        let _ = write!(
+            text,
+            "[lines {from} to {}; the file goes on]",
+            from + part.shown - 1
+        );
+    }
+    Ok(Block::Code {
+        text,
+        lang: path
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .filter(|e| e.len() <= 8),
+        at: Some(Ref::File {
+            path: name,
+            line: (from > 1).then(|| u32::try_from(from).unwrap_or(u32::MAX)),
+        }),
+    })
+}
+
+struct Part {
+    text: String,
+    shown: u64,
+    seen: u64,
+    more: bool,
+}
+
+/// Lines `from` to `to`, at most what a call can show.
+fn lines(reader: &mut impl std::io::BufRead, from: u64, to: u64) -> std::io::Result<Part> {
+    let mut part = Part {
+        text: String::new(),
+        shown: 0,
+        seen: 0,
+        more: false,
+    };
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            return Ok(part);
+        }
+        part.seen += 1;
+        if part.seen < from {
+            continue;
+        }
+        if part.seen > to {
+            return Ok(part);
+        }
+        if part.text.len() >= SHOWN {
+            part.more = true;
+            return Ok(part);
+        }
+        let text = String::from_utf8_lossy(&line);
+        push_line(&mut part.text, text.trim_end_matches('\n'));
+        part.shown += 1;
+    }
+}
+
+fn push_line(out: &mut String, line: &str) {
+    if line.len() > LINE_MAX {
+        use std::fmt::Write as _;
+        let cut = boundary(line, LINE_MAX);
+        let _ = write!(
+            out,
+            "{}[{} more bytes on this line]",
+            line.get(..cut).unwrap_or_default(),
+            line.len() - cut
+        );
+    } else {
+        out.push_str(line);
+    }
+    out.push('\n');
+}
+
+fn is_image(head: &[u8]) -> bool {
+    media_type(head).is_some()
+}
+
+/// The kinds of image a model takes, by their first bytes.
+#[must_use]
+pub fn media_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Why a path could not be opened, with files of that name elsewhere when there are any.
+fn missing(name: &str, path: &Path, cx: &Cx, error: &std::io::Error) -> String {
+    if error.kind() != std::io::ErrorKind::NotFound {
+        return format!("{name}: {error}");
+    }
+    let near: Vec<String> = path
+        .file_name()
+        .map(|file| {
+            WalkBuilder::new(&cx.cwd)
+                .max_depth(Some(8))
+                .build()
+                .flatten()
+                .filter(|e| e.file_name() == file)
+                .take(3)
+                .map(|e| shown_path(&cx.cwd, e.path()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if near.is_empty() {
+        format!("{name} does not exist.")
+    } else {
+        format!("{name} does not exist. There is {}.", near.join(", "))
+    }
+}
+
+/// A walk that leaves out what git ignores and git's own folder, but not other hidden files.
+fn walk(root: &Path, glob: Option<&str>) -> Result<WalkBuilder, String> {
+    let mut walk = WalkBuilder::new(root);
+    walk.hidden(false)
+        .require_git(false)
+        .filter_entry(|entry| entry.file_name() != ".git");
+    if let Some(glob) = glob {
+        let mut only = OverrideBuilder::new(root);
+        only.add(glob).map_err(|e| format!("the glob: {e}"))?;
+        walk.overrides(only.build().map_err(|e| format!("the glob: {e}"))?);
+    }
+    Ok(walk)
+}
+
+fn find(op: &FindOp, cx: &Cx) -> Result<Block, String> {
+    let root = resolve(&cx.cwd, op.within.as_deref().unwrap_or("."));
+    if !root.exists() {
+        return Err(format!("{} does not exist.", shown_path(&cx.cwd, &root)));
+    }
+    let max = op.max.unwrap_or(FOUND_DEFAULT).clamp(1, FOUND_MAX);
+    match op.pattern.as_deref().filter(|p| !p.is_empty()) {
+        Some(pattern) => search(op, pattern, &root, max, cx),
+        None => match op.glob.as_deref() {
+            Some(glob) => files(glob, &root, max, cx),
+            None => Err("`find` needs a `pattern` or a `glob`.".to_owned()),
+        },
+    }
+}
+
+fn plain(text: String) -> Block {
+    Block::Code {
+        text,
+        lang: None,
+        at: None,
+    }
+}
+
+/// Files by name, the ones changed last first.
+fn files(glob: &str, root: &Path, max: usize, cx: &Cx) -> Result<Block, String> {
+    let mut found: Vec<(std::time::SystemTime, String)> = walk(root, Some(glob))?
+        .build()
+        .flatten()
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+        .take(FOUND_MAX)
+        .map(|e| {
+            let changed = e
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            (changed, shown_path(&cx.cwd, e.path()))
+        })
+        .collect();
+    if found.is_empty() {
+        return Ok(Block::text(format!("No file matches {glob}.")));
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let count = found.len();
+    let mut text: String = found
+        .into_iter()
+        .take(max)
+        .map(|(_, name)| name + "\n")
+        .collect();
+    if count > max {
+        use std::fmt::Write as _;
+        let _ = write!(text, "[{} more files]", count - max);
+    }
+    Ok(plain(text))
+}
+
+/// One file's matches, as lines.
+struct Found {
+    name: String,
+    lines: Vec<(u64, bool, String)>,
+    matches: usize,
+}
+
+struct Collect<'a> {
+    found: &'a mut Found,
+    total: &'a AtomicUsize,
+}
+
+impl Collect<'_> {
+    fn push(&mut self, line: Option<u64>, is_match: bool, bytes: &[u8]) {
+        let mut text = String::new();
+        push_line(
+            &mut text,
+            String::from_utf8_lossy(bytes).trim_end_matches(['\n', '\r']),
+        );
+        self.found
+            .lines
+            .push((line.unwrap_or_default(), is_match, text));
+    }
+}
+
+impl Sink for Collect<'_> {
+    type Error = std::io::Error;
+
+    fn matched(&mut self, _: &Searcher, found: &SinkMatch<'_>) -> Result<bool, Self::Error> {
+        self.push(found.line_number(), true, found.bytes());
+        self.found.matches += 1;
+        Ok(self.total.fetch_add(1, Ordering::Relaxed) < FOUND_MAX)
+    }
+
+    fn context(&mut self, _: &Searcher, near: &SinkContext<'_>) -> Result<bool, Self::Error> {
+        self.push(near.line_number(), false, near.bytes());
+        Ok(true)
+    }
+}
+
+fn search(op: &FindOp, pattern: &str, root: &Path, max: usize, cx: &Cx) -> Result<Block, String> {
+    let matcher = RegexMatcherBuilder::new()
+        .line_terminator(Some(b'\n'))
+        .build(pattern)
+        .or_else(|_| {
+            // Models often search for code as it is written: what is no pattern is taken as text.
+            RegexMatcherBuilder::new()
+                .fixed_strings(true)
+                .build(pattern)
+        })
+        .map_err(|e| format!("the pattern: {e}"))?;
+    let around = op.around.unwrap_or(0).min(20);
+    let total = AtomicUsize::new(0);
+    let all: Mutex<Vec<Found>> = Mutex::new(Vec::new());
+    walk(root, op.glob.as_deref())?.build_parallel().run(|| {
+        let mut searcher = SearcherBuilder::new()
+            .line_number(true)
+            .before_context(around)
+            .after_context(around)
+            .binary_detection(BinaryDetection::quit(0))
+            .build();
+        let (matcher, total, all) = (&matcher, &total, &all);
+        Box::new(move |entry| {
+            if total.load(Ordering::Relaxed) >= FOUND_MAX || cx.cancel.is_cancelled() {
+                return WalkState::Quit;
+            }
+            let Ok(entry) = entry else {
+                return WalkState::Continue;
+            };
+            if !entry.file_type().is_some_and(|t| t.is_file()) {
+                return WalkState::Continue;
+            }
+            let mut found = Found {
+                name: shown_path(&cx.cwd, entry.path()),
+                lines: vec![],
+                matches: 0,
+            };
+            let _ = searcher.search_path(
+                matcher,
+                entry.path(),
+                Collect {
+                    found: &mut found,
+                    total,
+                },
+            );
+            if found.matches > 0 {
+                all.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(found);
+            }
+            WalkState::Continue
+        })
+    });
+    let mut all = all
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if all.is_empty() {
+        return Ok(Block::text(format!("Nothing matches {pattern:?}.")));
+    }
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(plain(say_found(&all, max)))
+}
+
+/// File by file; a line of a match is `12:`, one around it `12-`.
+fn say_found(all: &[Found], max: usize) -> String {
+    use std::fmt::Write as _;
+    let matches: usize = all.iter().map(|f| f.matches).sum();
+    let mut out = String::new();
+    let mut shown = 0;
+    'files: for found in all {
+        let _ = writeln!(out, "{}", found.name);
+        let mut last = None;
+        for (line, is_match, text) in &found.lines {
+            if *is_match {
+                if shown == max {
+                    break 'files;
+                }
+                shown += 1;
+            }
+            if last.is_some_and(|last| *line > last + 1) && found.lines.len() > found.matches {
+                out.push_str("--\n");
+            }
+            last = Some(*line);
+            let _ = write!(out, "{line}{}{text}", if *is_match { ':' } else { '-' });
+        }
+    }
+    if matches > shown {
+        let _ = write!(
+            out,
+            "[{} more matches, {} files in all: narrow the search or raise `max`]",
+            matches - shown,
+            all.len()
+        );
+    }
+    out
+}
+
+fn list(op: &ListOp, cx: &Cx) -> Result<Block, String> {
+    let root = resolve(&cx.cwd, op.path.as_deref().unwrap_or("."));
+    let name = shown_path(&cx.cwd, &root);
+    if !root.is_dir() {
+        return Err(if root.exists() {
+            format!("{name} is a file: use read.")
+        } else {
+            format!("{name} does not exist.")
+        });
+    }
+    let mut entries: Vec<String> = walk(&root, None)?
+        .max_depth(Some(op.depth.unwrap_or(1).clamp(1, 12)))
+        .build()
+        .flatten()
+        .filter(|e| e.depth() > 0)
+        .take(LISTED_MAX + 1)
+        .map(|e| {
+            let slash = e.file_type().is_some_and(|t| t.is_dir());
+            shown_path(&root, e.path()) + if slash { "/" } else { "" }
+        })
+        .collect();
+    entries.sort();
+    let more = entries.len() > LISTED_MAX;
+    entries.truncate(LISTED_MAX);
+    let mut text = entries.join("\n");
+    if text.is_empty() {
+        return Ok(Block::text(format!("{name} is empty.")));
+    }
+    text.push('\n');
+    if more {
+        text.push_str("[and more: list a folder inside it]");
+    }
+    Ok(Block::Code {
+        text,
+        lang: None,
+        at: Some(Ref::File {
+            path: name,
+            line: None,
+        }),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::super::testkit::cx;
+    use super::*;
+    use crate::session::block::say_all;
+    use crate::session::event::RunEnd;
+
+    fn look(cx: &Cx, ops: &Value) -> (RunEnd, String) {
+        let done = Look.run(&json!({ "ops": ops }), cx);
+        (done.how, say_all(&done.shown))
+    }
+
+    #[test]
+    fn one_call_reads_searches_and_lists() {
+        let (_dir, cx) = cx();
+        fs::create_dir_all(cx.cwd.join("src")).unwrap();
+        fs::write(cx.cwd.join("src/a.rs"), "fn a() {}\nfn b() {}\nfn c() {}\n").unwrap();
+        fs::write(cx.cwd.join("notes.md"), "b is here\n").unwrap();
+        fs::write(cx.cwd.join(".gitignore"), "target\n").unwrap();
+        fs::create_dir_all(cx.cwd.join("target")).unwrap();
+        fs::write(cx.cwd.join("target/x.rs"), "fn b() {}\n").unwrap();
+        let (how, text) = look(
+            &cx,
+            &json!([
+                { "read": { "path": "src/a.rs", "from": 2, "to": 2 } },
+                { "find": { "pattern": "fn b", "glob": "*.rs" } },
+                { "list": {} },
+                { "find": { "glob": "*.md" } },
+                { "read": { "path": "nowhere/a.rs" } }
+            ]),
+        );
+        assert_eq!(how, RunEnd::Ok, "one bad operation does not fail the rest");
+        assert!(text.contains("src/a.rs:2\n```rs\nfn b() {}\n"), "{text}");
+        assert!(!text.contains("fn a()") && !text.contains("fn c()"));
+        assert!(text.contains("src/a.rs\n2:fn b() {}"), "{text}");
+        assert!(!text.contains("target"), "what git ignores: {text}");
+        assert!(text.contains(".gitignore\nnotes.md\nsrc/\n"), "{text}");
+        assert!(
+            text.contains("nowhere/a.rs does not exist. There is src/a.rs."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn what_git_ignores_can_be_named() {
+        let (_dir, cx) = cx();
+        fs::write(cx.cwd.join(".gitignore"), "out\n").unwrap();
+        fs::create_dir_all(cx.cwd.join("out")).unwrap();
+        fs::write(cx.cwd.join("out/log"), "failed here\n").unwrap();
+        let (_, text) = look(
+            &cx,
+            &json!([{ "find": { "pattern": "failed", "in": "out" } }, { "read": { "path": "out/log" } }]),
+        );
+        assert!(text.contains("out/log\n1:failed here"), "{text}");
+    }
+
+    #[test]
+    fn a_long_result_is_cut_and_says_how_to_go_on() {
+        let (_dir, cx) = cx();
+        let long = (1..=9000)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(cx.cwd.join("long"), &long).unwrap();
+        let (_, text) = look(&cx, &json!([{ "read": { "path": "long" } }]));
+        assert!(text.len() < SHOWN + 200, "{}", text.len());
+        assert!(text.contains("more lines") || text.contains("the file goes on"));
+        let (_, text) = look(
+            &cx,
+            &json!([{ "find": { "pattern": "line 1", "in": "long", "max": 2 } }]),
+        );
+        assert!(text.contains("more matches"), "{text}");
+        assert!(!text.contains("line 11"), "{text}");
+    }
+
+    #[test]
+    fn what_is_no_text_is_not_poured_into_the_window() {
+        let (_dir, cx) = cx();
+        fs::write(cx.cwd.join("bin"), [1u8, 0, 2]).unwrap();
+        fs::write(cx.cwd.join("min.js"), "x".repeat(500_000)).unwrap();
+        fs::write(cx.cwd.join("a.png"), b"\x89PNG\r\n\x1a\nrest").unwrap();
+        let (how, text) = look(&cx, &json!([{ "read": { "path": "bin" } }]));
+        assert_eq!(how, RunEnd::Failed { exit: None });
+        assert_eq!(text, "bin is binary, 3 bytes.");
+        let (_, text) = look(&cx, &json!([{ "read": { "path": "min.js" } }]));
+        assert!(text.len() < 2200, "{}", text.len());
+        let done = Look.run(&json!({"ops":[{"read":{"path":"a.png"}}]}), &cx);
+        assert!(matches!(&done.shown[..], [Block::Image { alt, .. }] if alt == "a.png"));
+    }
+
+    #[test]
+    fn a_call_shaped_a_little_wrong_still_works() {
+        let (_dir, cx) = cx();
+        fs::write(cx.cwd.join("a"), "text (here\n").unwrap();
+        for input in [
+            json!({"ops": {"read": {"path": "a"}}}),
+            json!({"read": {"path": "a", "encoding": "utf8"}}),
+            json!({"ops": [{"find": {"pattern": "text (here"}}]}),
+        ] {
+            let done = Look.run(&input, &cx);
+            assert_eq!(done.how, RunEnd::Ok, "{input}");
+            assert!(say_all(&done.shown).contains("text (here"), "{input}");
+        }
+        assert_eq!(
+            Look.run(&json!({"ops": []}), &cx).how,
+            RunEnd::Failed { exit: None }
+        );
+    }
+}

@@ -1,0 +1,92 @@
+//! The variables of the person's own shell. A session is often started by the daemon, which the
+//! system started: its PATH has none of what their shell adds. The shell is asked once, beside
+//! everything else, and commands that start before it answered run with what there is.
+
+use std::ffi::{OsStr, OsString};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::tools::shell::ShellEnv;
+use crate::model::env::Env;
+
+/// Slower than this, a start-up file waits for something it will not get.
+const LIMIT: Duration = Duration::from_secs(5);
+const MARK: &str = "cdeck-env-begins";
+
+/// Begin to find out.
+#[must_use]
+pub fn find(env: &Env) -> Arc<ShellEnv> {
+    let found: Arc<ShellEnv> = Arc::default();
+    let shell = env.get("SHELL").unwrap_or("/bin/sh").to_owned();
+    if cfg!(unix) {
+        let slot = Arc::clone(&found);
+        std::thread::spawn(move || {
+            if let Some(env) = ask(&shell) {
+                let _ = slot.set(env);
+            }
+        });
+    }
+    found
+}
+
+fn ask(shell: &str) -> Option<Vec<(OsString, OsString)>> {
+    let mut command = Command::new(shell);
+    // Interactive too: many put their PATH where only interactive shells read it.
+    command.args(["-l", "-i", "-c", &format!("echo; echo {MARK}; env")]);
+    crate::native::keep::group::own(&mut command);
+    let ran = crate::model::proc::run(&mut command, None, LIMIT).ok()?;
+    let found = parse(&ran.stdout);
+    if found.is_none() {
+        tracing::warn!(
+            shell,
+            timed_out = ran.timed_out,
+            "the shell did not say its variables"
+        );
+    }
+    found
+}
+
+/// `env`'s lines after the mark; a value that has line breaks takes the lines that follow it.
+fn parse(text: &str) -> Option<Vec<(OsString, OsString)>> {
+    let (_, text) = text.split_once(&format!("\n{MARK}\n"))?;
+    let mut all: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        let named = line.split_once('=').filter(|(name, _)| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        });
+        match (named, all.last_mut()) {
+            (Some((name, value)), _) => all.push((name.to_owned(), value.to_owned())),
+            (None, Some((_, value))) => {
+                value.push('\n');
+                value.push_str(line);
+            }
+            (None, None) => {}
+        }
+    }
+    let mine = |name: &str| ["SHLVL", "PWD", "OLDPWD", "_"].contains(&name);
+    let all: Vec<(OsString, OsString)> = all
+        .into_iter()
+        .filter(|(name, _)| !mine(name))
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect();
+    all.iter()
+        .any(|(name, _)| name == OsStr::new("PATH"))
+        .then_some(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_start_up_file_prints_is_not_a_variable() {
+        let said = format!("hello A=1\n\n{MARK}\nPATH=/a:/b\nTWO=x\ny z\nSHLVL=2\n");
+        let env = parse(&said).unwrap();
+        assert_eq!(
+            env,
+            [("PATH", "/a:/b"), ("TWO", "x\ny z")].map(|(k, v)| (k.into(), v.into()))
+        );
+        assert_eq!(parse("PATH=/a\n"), None);
+    }
+}

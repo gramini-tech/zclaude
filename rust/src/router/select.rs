@@ -59,6 +59,21 @@ impl Resolved {
         }
     }
 
+    /// The account it spends, as the person names it: a profile, or a local server.
+    #[must_use]
+    pub fn owner(&self) -> Option<&str> {
+        match self {
+            Self::Account {
+                provider: ProviderId::Local,
+                name,
+                ..
+            } => Some(name),
+            Self::Account { profile, .. } => profile.as_deref(),
+            Self::Harness { login, .. } => Some(login),
+            Self::Session { .. } => None,
+        }
+    }
+
     /// What the ledger calls the target's kind.
     #[must_use]
     pub const fn kind(&self) -> &'static str {
@@ -285,6 +300,8 @@ impl RoleView {
 pub struct Ask<'a> {
     pub tier: Tier,
     pub session_profile: Option<&'a str>,
+    /// From our own harness: an Anthropic plan's login does not serve it.
+    pub native: bool,
     pub needs_tools: bool,
     /// Prompt tokens an endpoint would be sent (Node's estimate: adapted body bytes / 3.7).
     pub prompt_tokens: u64,
@@ -647,6 +664,23 @@ impl Picker<'_> {
         out
     }
 
+    /// Who may answer our own harness: the profile the session was started on, then whoever
+    /// served this conversation last, then the rest. A plan's login that only its maker's own
+    /// program may use is not among them.
+    fn for_native(
+        &mut self,
+        ask: &Ask<'_>,
+        excluded: &[String],
+        prefer: Option<&str>,
+    ) -> Vec<Resolved> {
+        let mut out = self.alternates(ask, excluded);
+        out.sort_by_key(|target| {
+            let chosen = ask.session_profile.is_some() && target.owner() == ask.session_profile;
+            (!chosen, prefer != Some(target.key()))
+        });
+        out
+    }
+
     /// Harness logins with room that may take a research subagent's whole task, in file order.
     fn harness_targets(&mut self, excluded: &[String]) -> Vec<Resolved> {
         let mut out = Vec::new();
@@ -857,6 +891,9 @@ impl Picker<'_> {
         excluded: &[String],
         prefer: Option<&str>,
     ) -> Vec<Resolved> {
+        if ask.native {
+            return self.for_native(ask, excluded, prefer);
+        }
         let mode = self.table.anthropic;
         let mut out = Vec::new();
         for (name, target) in self.candidates(ask.tier) {
@@ -971,6 +1008,7 @@ mod tests {
         Ask {
             tier,
             session_profile: Some("gramini"),
+            native: false,
             needs_tools: false,
             prompt_tokens: 1_000,
             max_tokens: 1_000,
@@ -1213,6 +1251,7 @@ mod tests {
         Ask {
             tier: Tier::T3,
             session_profile: Some("m1"),
+            native: false,
             needs_tools: true,
             prompt_tokens: 1_000,
             max_tokens: 1_000,
@@ -1561,6 +1600,7 @@ mod lock_tests {
         Ask {
             tier: Tier::T4,
             session_profile: None,
+            native: false,
             needs_tools: false,
             prompt_tokens: 100,
             max_tokens: 100,
@@ -1705,6 +1745,7 @@ mod tier_tests {
         Ask {
             tier,
             session_profile: Some("own"),
+            native: false,
             needs_tools: false,
             prompt_tokens: 100,
             max_tokens: 100,
@@ -1857,6 +1898,7 @@ mod research_tests {
         Ask {
             tier,
             session_profile: Some("main"),
+            native: false,
             needs_tools: false,
             prompt_tokens: 1_000,
             max_tokens: 1_000,

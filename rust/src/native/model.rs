@@ -1,0 +1,510 @@
+//! One question to a model, through the router: the reply as it streams, and whole at its end.
+//! The router renews logins, retries and changes accounts; what is left to handle here is a
+//! stream that breaks off, one that falls silent, and an answer that says no.
+
+use std::time::Duration;
+
+use futures_util::StreamExt as _;
+use serde_json::Value;
+
+use super::cancel::Cancel;
+use crate::harness::{Delta, DeltaOf, Live, Models};
+use crate::session::event::{Call, Fault, Part, Stop};
+use crate::session::ids::{ItemId, RequestId};
+
+/// Without a byte of content for this long, the stream is dead. Keep-alive lines do not count.
+const SILENCE: Duration = Duration::from_secs(300);
+/// How often a broken stream is asked again.
+const TRIES: u32 = 3;
+
+#[derive(Debug, Clone)]
+pub struct Model {
+    client: reqwest::Client,
+    at: Models,
+    silence: Duration,
+}
+
+/// A model's whole reply.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub parts: Vec<Part>,
+    pub stop: Stop,
+}
+
+/// Why there is no reply.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NoReply {
+    /// Stopped by the person, with what had come.
+    Cancelled(Vec<Part>),
+    /// The conversation does not fit the model.
+    TooLong,
+    Failed(Fault),
+}
+
+/// How one try ended short of a reply.
+enum Broken {
+    /// Worth asking again.
+    Cut(String),
+    For(NoReply),
+}
+
+impl Model {
+    #[must_use]
+    pub fn new(at: Models) -> Self {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default();
+        Self {
+            client,
+            at,
+            silence: SILENCE,
+        }
+    }
+
+    /// Ask, showing the words on `live` as they come.
+    pub async fn ask(
+        &self,
+        body: String,
+        item: &ItemId,
+        request: &RequestId,
+        live: &Live,
+        cancel: &Cancel,
+    ) -> Result<Reply, NoReply> {
+        let body = bytes::Bytes::from(body);
+        let mut tried = 0;
+        loop {
+            let mut reader = Reader::default();
+            let ended = tokio::select! {
+                ended = self.one(body.clone(), item, request, live, &mut reader) => ended,
+                () = cancel.cancelled() => {
+                    return Err(NoReply::Cancelled(reader.so_far()));
+                }
+            };
+            match ended {
+                Ok(reply) => return Ok(reply),
+                Err(Broken::For(why)) => return Err(why),
+                Err(Broken::Cut(why)) => {
+                    tried += 1;
+                    tracing::warn!(%why, tried, "a model's reply broke off");
+                    if tried == TRIES {
+                        return Err(NoReply::Failed(
+                            Fault::new(format!("The model's reply broke off {TRIES} times: {why}"))
+                                .with_next("Say anything to try again."),
+                        ));
+                    }
+                    live.send(Delta {
+                        item: item.clone(),
+                        of: DeltaOf::Again(why),
+                    });
+                    tokio::time::sleep(Duration::from_millis(500 << tried)).await;
+                }
+            }
+        }
+    }
+
+    async fn one(
+        &self,
+        body: bytes::Bytes,
+        item: &ItemId,
+        request: &RequestId,
+        live: &Live,
+        reader: &mut Reader,
+    ) -> Result<Reply, Broken> {
+        let response = self
+            .client
+            .post(format!("{}/v1/messages", self.at.base))
+            .header("content-type", "application/json")
+            .header("anthropic-version", "2023-06-01")
+            .header("x-cdeck-token", &self.at.ticket)
+            .header("x-cdeck-request", request.as_str())
+            .body(body)
+            .send()
+            .await
+            .map_err(|error| Broken::Cut(format!("the daemon did not answer: {error}")))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(refusal(status.as_u16(), &text));
+        }
+        let mut chunks = response.bytes_stream();
+        let mut lines = Lines::default();
+        let mut until = tokio::time::Instant::now() + self.silence;
+        loop {
+            let chunk = tokio::time::timeout_at(until, chunks.next())
+                .await
+                .map_err(|_| Broken::Cut("nothing came for too long".to_owned()))?;
+            let Some(chunk) = chunk else {
+                return Err(Broken::Cut("the stream ended early".to_owned()));
+            };
+            let chunk = chunk.map_err(|error| Broken::Cut(error.to_string()))?;
+            for data in lines.take(&chunk) {
+                let Ok(event) = serde_json::from_slice::<Value>(&data) else {
+                    return Err(Broken::Cut("a part of the stream was no JSON".to_owned()));
+                };
+                match reader.take(&event)? {
+                    Step::Nothing => continue,
+                    Step::Content(None) => {}
+                    Step::Content(Some(of)) => live.send(Delta {
+                        item: item.clone(),
+                        of,
+                    }),
+                    Step::End(reply) => return Ok(reply),
+                }
+                until = tokio::time::Instant::now() + self.silence;
+            }
+        }
+    }
+}
+
+/// What an answer that is no stream means.
+fn refusal(status: u16, text: &str) -> Broken {
+    let message = serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|v| v.pointer("/error/message")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| text.trim().chars().take(300).collect());
+    let lower = message.to_lowercase();
+    if (status == 400 || status == 413)
+        && [
+            "too long",
+            "context length",
+            "context window",
+            "maximum context",
+        ]
+        .iter()
+        .any(|says| lower.contains(says))
+    {
+        return Broken::For(NoReply::TooLong);
+    }
+    let what = if message.is_empty() {
+        format!("The model's server answered {status}.")
+    } else {
+        message
+    };
+    Broken::For(NoReply::Failed(Fault::new(what)))
+}
+
+/// The `data:` lines of a stream, whatever the pieces it comes in.
+#[derive(Debug, Default)]
+struct Lines {
+    left: Vec<u8>,
+}
+
+impl Lines {
+    fn take(&mut self, chunk: &[u8]) -> Vec<Vec<u8>> {
+        self.left.extend_from_slice(chunk);
+        let Some(end) = self.left.iter().rposition(|b| *b == b'\n') else {
+            return Vec::new();
+        };
+        let rest = self.left.split_off(end + 1);
+        let whole = std::mem::replace(&mut self.left, rest);
+        whole
+            .split(|b| *b == b'\n')
+            .filter_map(|line| line.strip_prefix(b"data:"))
+            .map(|data| data.trim_ascii().to_vec())
+            .filter(|data| !data.is_empty() && data != b"[DONE]")
+            .collect()
+    }
+}
+
+enum Step {
+    /// A sign of life without content.
+    Nothing,
+    Content(Option<DeltaOf>),
+    End(Reply),
+}
+
+/// Puts a reply together from its events.
+#[derive(Debug, Default)]
+struct Reader {
+    parts: Vec<Building>,
+    stop: Option<String>,
+}
+
+/// A part, and the text of a call's arguments, which are parsed once, at its end.
+#[derive(Debug)]
+struct Building {
+    index: u64,
+    part: Part,
+    arguments: String,
+}
+
+impl Reader {
+    fn take(&mut self, event: &Value) -> Result<Step, Broken> {
+        let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+        match event.get("type").and_then(Value::as_str) {
+            Some("content_block_start") => {
+                let block = event.get("content_block").cloned().unwrap_or_default();
+                let part: Part = serde_json::from_value(block)
+                    .map_err(|e| Broken::Cut(format!("a part of the reply is odd: {e}")))?;
+                self.parts.push(Building {
+                    index,
+                    part,
+                    arguments: String::new(),
+                });
+                Ok(Step::Content(None))
+            }
+            Some("content_block_delta") => {
+                let delta = event.get("delta").cloned().unwrap_or_default();
+                Ok(Step::Content(self.grow(index, &delta)))
+            }
+            Some("message_delta") => {
+                if let Some(stop) = event.pointer("/delta/stop_reason").and_then(Value::as_str) {
+                    self.stop = Some(stop.to_owned());
+                }
+                Ok(Step::Content(None))
+            }
+            Some("message_stop") => self.end().map(Step::End),
+            Some("error") => {
+                let why = event
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("the model's server reported an error");
+                Err(Broken::Cut(why.to_owned()))
+            }
+            _ => Ok(Step::Nothing),
+        }
+    }
+
+    fn grow(&mut self, index: u64, delta: &Value) -> Option<DeltaOf> {
+        let building = self.parts.iter_mut().rev().find(|b| b.index == index)?;
+        let field = |name: &str| delta.get(name).and_then(Value::as_str);
+        match &mut building.part {
+            Part::Text { text } => {
+                let more = field("text")?;
+                text.push_str(more);
+                Some(DeltaOf::Text(more.to_owned()))
+            }
+            Part::Thinking {
+                thinking,
+                signature,
+            } => {
+                if let Some(more) = field("signature") {
+                    signature.push_str(more);
+                }
+                let more = field("thinking")?;
+                thinking.push_str(more);
+                Some(DeltaOf::Thinking(more.to_owned()))
+            }
+            Part::Call(_) => {
+                building.arguments.push_str(field("partial_json")?);
+                None
+            }
+            Part::RedactedThinking { .. } | Part::Other(_) => None,
+        }
+    }
+
+    /// What had come when the person stopped it: text only.
+    fn so_far(self) -> Vec<Part> {
+        self.parts
+            .into_iter()
+            .map(|b| b.part)
+            .filter(|p| matches!(p, Part::Text { text } if !text.trim().is_empty()))
+            .collect()
+    }
+
+    fn end(&mut self) -> Result<Reply, Broken> {
+        let mut parts = Vec::new();
+        for building in std::mem::take(&mut self.parts) {
+            let Building {
+                part, arguments, ..
+            } = building;
+            parts.push(match part {
+                Part::Call(call) => Part::Call(with_arguments(call, &arguments)),
+                part => part,
+            });
+        }
+        let speaks = parts.iter().any(|p| match p {
+            Part::Text { text } => !text.trim().is_empty(),
+            Part::Call(_) => true,
+            _ => false,
+        });
+        let has_calls = parts.iter().any(|p| matches!(p, Part::Call(_)));
+        let stop = match self.stop.as_deref() {
+            Some("refusal") => Stop::Refused,
+            Some("max_tokens") => Stop::Length,
+            Some("model_context_window_exceeded") => Stop::TooLong,
+            Some("pause_turn") => Stop::Paused,
+            _ if !speaks => Stop::Empty,
+            // By what is there: some servers say `end_turn` after a call.
+            _ if has_calls => Stop::Calls,
+            Some(_) => Stop::Done,
+            None => return Err(Broken::Cut("the reply has no end marker".to_owned())),
+        };
+        Ok(Reply { parts, stop })
+    }
+}
+
+/// The key a call's input has when its arguments were no JSON: the tool answers with the text.
+pub const UNREADABLE: &str = "_unreadable";
+
+fn with_arguments(mut call: Call, arguments: &str) -> Call {
+    if !arguments.trim().is_empty() {
+        call.input = serde_json::from_str(arguments)
+            .ok()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({ UNREADABLE: arguments }));
+    }
+    if !call.input.is_object() {
+        call.input = Value::Object(serde_json::Map::new());
+    }
+    call
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::model::testkit::{Answer, http_server};
+
+    fn stream(events: &[Value]) -> String {
+        let mut out = String::new();
+        for e in events {
+            let _ = write!(
+                out,
+                "event: {}\ndata: {e}\n\n",
+                e["type"].as_str().unwrap_or_default()
+            );
+        }
+        out
+    }
+
+    fn whole() -> Vec<Value> {
+        vec![
+            json!({"type":"message_start","message":{"id":"m"}}),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm é"}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"zai:s"}}),
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}),
+            json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"on"}}),
+            json!({"type":"ping"}),
+            json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" it"}}),
+            json!({"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"c","name":"look","input":{}}}),
+            json!({"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"ops\":"}}),
+            json!({"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"[1]}"}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
+            json!({"type":"message_stop"}),
+        ]
+    }
+
+    fn read(bytes: &[u8], cut: usize) -> Reply {
+        let mut lines = Lines::default();
+        let mut reader = Reader::default();
+        let (a, b) = bytes.split_at(cut);
+        for data in lines.take(a).into_iter().chain(lines.take(b)) {
+            let event = serde_json::from_slice(&data).unwrap();
+            match reader.take(&event) {
+                Ok(Step::End(reply)) => return reply,
+                Ok(_) => {}
+                Err(Broken::Cut(why)) => panic!("cut at {cut}: {why}"),
+                Err(Broken::For(why)) => panic!("cut at {cut}: {why:?}"),
+            }
+        }
+        panic!("no end, cut at {cut}")
+    }
+
+    #[test]
+    fn a_reply_is_the_same_wherever_its_stream_is_cut() {
+        let bytes = stream(&whole()).into_bytes();
+        let want = Reply {
+            parts: vec![
+                Part::Thinking {
+                    thinking: "hm é".into(),
+                    signature: "zai:s".into(),
+                },
+                Part::Text {
+                    text: "on it".into(),
+                },
+                Part::Call(Call {
+                    id: "c".into(),
+                    name: "look".into(),
+                    input: json!({"ops":[1]}),
+                }),
+            ],
+            stop: Stop::Calls,
+        };
+        for cut in 0..bytes.len() {
+            assert_eq!(read(&bytes, cut), want, "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn only_reasoning_is_an_empty_reply_and_arguments_that_are_no_json_are_kept() {
+        let events: Vec<Value> = whole()
+            .into_iter()
+            .filter(|e| e["index"].as_u64().unwrap_or(0) == 0)
+            .collect();
+        assert_eq!(read(stream(&events).as_bytes(), 0).stop, Stop::Empty);
+        let call = Call {
+            id: "c".into(),
+            name: "x".into(),
+            input: json!({}),
+        };
+        assert_eq!(
+            with_arguments(call.clone(), "{\"a\":").input,
+            json!({ UNREADABLE: "{\"a\":" })
+        );
+        assert_eq!(with_arguments(call, "").input, json!({}));
+    }
+
+    async fn ask_of(base: String, cancel: &Cancel, live: &Live) -> Result<Reply, NoReply> {
+        Model::new(Models {
+            base,
+            ticket: "t".into(),
+        })
+        .ask("{}".into(), &"r".into(), &"q".into(), live, cancel)
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_stream_without_its_end_is_asked_again_and_says_so() {
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let (base, seen) = http_server(move |_| {
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let events = whole();
+            let upto = if n == 0 {
+                events.len() - 2
+            } else {
+                events.len()
+            };
+            Answer::status(200, &stream(&events[..upto]))
+        });
+        let live = Live::default();
+        let mut deltas = live.follow();
+        let reply = ask_of(base, &Cancel::default(), &live).await.unwrap();
+        assert_eq!(reply.stop, Stop::Calls);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        let mut again = 0;
+        while let Ok(delta) = deltas.try_recv() {
+            again += usize::from(matches!(delta.of, DeltaOf::Again(_)));
+        }
+        assert_eq!(again, 1);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_told_in_the_servers_words_and_asked_once() {
+        let (base, seen) = http_server(|_| {
+            Answer::status(
+                503,
+                r#"{"type":"error","error":{"message":"work sits out for 5 min"}}"#,
+            )
+        });
+        let live = Live::default();
+        let error = ask_of(base, &Cancel::default(), &live).await.unwrap_err();
+        assert_eq!(
+            error,
+            NoReply::Failed(Fault::new("work sits out for 5 min"))
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let (base, _) = http_server(|_| {
+            Answer::status(400, r#"{"error":{"message":"prompt is too long: 9 > 8"}}"#)
+        });
+        let error = ask_of(base, &Cancel::default(), &live).await.unwrap_err();
+        assert_eq!(error, NoReply::TooLong);
+    }
+}

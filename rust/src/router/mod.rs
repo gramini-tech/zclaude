@@ -17,6 +17,7 @@ pub mod ranker;
 pub mod safeguard;
 pub mod select;
 pub mod server;
+pub mod sessions;
 pub mod sse;
 pub mod translated;
 

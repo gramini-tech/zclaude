@@ -3,6 +3,7 @@ Description=cdeck sync: keeps this machine's profiles in step with your other ma
 
 [Service]
 ExecStart=/Users/u/.cdeck/bin/cdeck sync watch
+KillMode=process
 Restart=on-failure
 RestartSec=5
 

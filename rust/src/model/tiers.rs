@@ -281,6 +281,10 @@ impl Tiers {
     /// line in the log the first time that id is seen.
     #[must_use]
     pub fn of_asked(&self, model_id: &str) -> Tier {
+        // Our own harness names no model, only the tier it works at.
+        if let Some(tier) = Tier::parse(model_id) {
+            return tier;
+        }
         if let Some(tier) = self.of_request(model_id).or_else(|| self.of(model_id)) {
             return tier;
         }

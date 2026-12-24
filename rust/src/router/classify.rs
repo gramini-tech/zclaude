@@ -35,6 +35,10 @@ pub struct Request {
     pub needs_tools: bool,
     /// `x-cdeck-profile`: the profile the session started on.
     pub session_profile: Option<String>,
+    /// `x-cdeck-request`: the id a session's log knows this request by.
+    pub id: Option<String>,
+    /// From our own harness (set by the server, which saw its ticket).
+    pub native: bool,
     pub max_tokens: u64,
     /// 1 h when any block asks for a one-hour cache, else 5 min.
     pub cache_ttl_ms: u64,
@@ -95,6 +99,14 @@ impl Request {
         let normalized = normalize_model(&shape.model);
         let betas = crate::providers::wire::client_betas(headers);
         let system_text = slice_utf16(&shape.system, 8192);
+        let ours = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
         Self {
             tier: tiers.of_asked(&normalized),
             one_million: strip_one_million(&shape.model).is_some(),
@@ -109,12 +121,9 @@ impl Request {
             auto_mode_check: shape.safeguards
                 || betas.iter().any(|b| b.starts_with("dangerous-tool-use-")),
             needs_tools: shape.tools > 0,
-            session_profile: headers
-                .get("x-cdeck-profile")
-                .and_then(|v| v.to_str().ok())
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-                .map(str::to_owned),
+            session_profile: ours("x-cdeck-profile"),
+            id: ours("x-cdeck-request"),
+            native: false,
             max_tokens: Some(shape.max_tokens)
                 .filter(|n| *n <= 9_007_199_254_740_991)
                 .unwrap_or(0),

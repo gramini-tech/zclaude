@@ -92,11 +92,13 @@ pub const CLAUDE_COMMANDS: &[&str] = &[
 /// cdeck's own commands, which take the word in front of everything else.
 pub const OWN_COMMANDS: &[&str] = &[
     "use", "pin", "account", "usage", "sessions", "router", "sync", "setup", "self", "help",
-    "exec", "api", "off", "on", "mode", "open",
+    "exec", "api", "off", "on", "mode", "open", "run",
 ];
 
 /// The built-ins and keywords that are never profile names, before the two command lists.
-const KEYWORDS: &[&str] = &["claude", "auto", "default", "none", "all"];
+const KEYWORDS: &[&str] = &[
+    "claude", "auto", "default", "none", "all", "host", "keep", "session",
+];
 
 #[must_use]
 pub fn is_reserved(name: &str) -> bool {

@@ -1,0 +1,532 @@
+//! `shell`: run a command. Its output goes from the command straight into a pile; what is read
+//! here is only the part that is shown. Whatever a command starts ends with the session.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io::{BufRead as _, BufReader};
+use std::path::PathBuf;
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Cx, Done, Tool, Touch, boundary};
+use crate::session::block::Block;
+use crate::session::event::RunEnd;
+use crate::session::ids::PileId;
+use crate::session::pile::Piles;
+
+/// Shown of a command's output: the start says what ran, the end how it went.
+const HEAD: usize = 2 * 1024;
+const TAIL: usize = 6 * 1024;
+/// A pile that grows past this ends its command: a runaway one would fill the disk.
+const PILE_MAX: u64 = 2 * 1024 * 1024 * 1024;
+const SECONDS_DEFAULT: u64 = 120;
+/// How long a stopped command gets before the call returns without it.
+const STOP_WAIT: Duration = Duration::from_secs(4);
+
+pub struct Shell;
+
+#[derive(Debug, Default, Deserialize)]
+struct Input {
+    run: Option<String>,
+    from: Option<Value>,
+    seconds: Option<f64>,
+    #[serde(default)]
+    background: bool,
+    job: Option<Value>,
+    wait: Option<Value>,
+    #[serde(default)]
+    stop: bool,
+}
+
+impl Tool for Shell {
+    fn name(&self) -> &'static str {
+        "shell"
+    }
+
+    fn about(&self) -> &'static str {
+        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. All output is kept under a number, such as #12; you are shown its start and end. `from` gives a kept output to the command as its input. A command that is still running after `seconds` (120 unless given) goes on in the background, and so does one started with `background`: you are told when it ends, so do not poll. `job` with `wait` waits up to that many seconds for one, with `stop` ends it."
+    }
+
+    fn input(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "run": { "type": "string", "description": "The command" },
+                "from": { "type": "string", "description": "A kept output, such as #12, as input" },
+                "seconds": { "type": "number" },
+                "background": { "type": "boolean" },
+                "job": { "type": "string", "description": "A command in the background, such as #12" },
+                "wait": { "type": "number", "description": "Seconds" },
+                "stop": { "type": "boolean" }
+            }
+        })
+    }
+
+    fn touch(&self, input: &Value) -> Touch {
+        if input.get("job").is_some() {
+            Touch::Read
+        } else {
+            Touch::Run
+        }
+    }
+
+    fn run(&self, input: &Value, cx: &Cx) -> Done {
+        let input: Input = match serde_json::from_value(input.clone()) {
+            Ok(input) => input,
+            Err(error) => return Done::failed(format!("{error}")),
+        };
+        if let Some(job) = &input.job {
+            return on_job(&number(job), &input, cx);
+        }
+        let Some(run) = input.run.as_deref().filter(|r| !r.trim().is_empty()) else {
+            return Done::failed("`run` is missing.");
+        };
+        let from = match input.from.as_ref().map(number) {
+            None => None,
+            Some(pile) => match cx.piles.path(&pile).filter(|p| p.is_file()) {
+                Some(path) => Some(path),
+                None => return Done::failed(format!("There is no output #{pile}.")),
+            },
+        };
+        let job = match cx.jobs.start(run, from, cx) {
+            Ok(job) => job,
+            Err(error) => return Done::failed(format!("The command did not start: {error}")),
+        };
+        if input.background {
+            return Done {
+                full: Some(job.pile.clone()),
+                ..Done::ok(vec![Block::text(format!(
+                    "Running in the background as #{}.",
+                    job.pile
+                ))])
+            };
+        }
+        let seconds = input.seconds.map_or(SECONDS_DEFAULT, whole_seconds);
+        follow(&job, Duration::from_secs(seconds), cx)
+    }
+}
+
+/// `"#12"`, `"12"` or 12.
+fn number(value: &Value) -> PileId {
+    let text = value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_owned);
+    PileId(text.trim().trim_start_matches('#').to_owned())
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to an hour
+fn whole_seconds(seconds: f64) -> u64 {
+    seconds.clamp(1.0, 3600.0).ceil() as u64
+}
+
+fn on_job(pile: &PileId, input: &Input, cx: &Cx) -> Done {
+    let Some(job) = cx.jobs.get(pile) else {
+        return Done::failed(format!("There is no command #{pile} in this session."));
+    };
+    if input.stop {
+        job.stop();
+        job.wait(STOP_WAIT, cx);
+        return finished(&job, cx);
+    }
+    // `wait: true` is a wait of the usual length.
+    let seconds = match &input.wait {
+        None | Some(Value::Bool(false) | Value::Null) => 0,
+        Some(n) => n.as_f64().map_or(SECONDS_DEFAULT, whole_seconds),
+    };
+    follow(&job, Duration::from_secs(seconds), cx)
+}
+
+/// Wait for a command, and end it when the turn is stopped.
+fn follow(job: &Job, limit: Duration, cx: &Cx) -> Done {
+    job.wait(limit, cx);
+    if cx.cancel.is_cancelled() && job.end().is_none() {
+        job.stop();
+        job.wait(STOP_WAIT, cx);
+        return Done {
+            how: RunEnd::Stopped,
+            ..finished(job, cx)
+        };
+    }
+    finished(job, cx)
+}
+
+/// How a command stands: its output so far, and its end if it has one.
+fn finished(job: &Job, cx: &Cx) -> Done {
+    let end = job.end();
+    let len = cx.piles.len(&job.pile).unwrap_or(0);
+    let mut shown = Vec::new();
+    let text = excerpt(&cx.piles, &job.pile, len);
+    if !text.is_empty() {
+        shown.push(Block::Code {
+            text,
+            lang: None,
+            at: None,
+        });
+    }
+    let (how, exit) = match end {
+        None => {
+            shown.push(Block::text(format!(
+                "Still running as #{} after {} s. You are told when it ends.",
+                job.pile,
+                job.began.elapsed().as_secs()
+            )));
+            (RunEnd::Ok, None)
+        }
+        Some(End::Exit(0)) => (RunEnd::Ok, Some(0)),
+        Some(End::Exit(code)) => (RunEnd::Failed { exit: Some(code) }, Some(code)),
+        Some(End::Lost(why)) => {
+            shown.push(Block::text(why));
+            (RunEnd::Failed { exit: None }, None)
+        }
+    };
+    shown.push(Block::Output {
+        pile: job.pile.clone(),
+        from: 0,
+        len,
+        exit,
+    });
+    Done {
+        how,
+        shown,
+        full: Some(job.pile.clone()),
+        touched: vec![],
+    }
+}
+
+/// The start and the end of a pile, whole lines, with how much is left out between them.
+fn excerpt(piles: &Piles, pile: &PileId, len: u64) -> String {
+    let text = |from: u64, max: usize| {
+        let bytes = piles.read(pile, from, max).unwrap_or_default();
+        crate::model::logger::redact(&clean(&String::from_utf8_lossy(&bytes)))
+    };
+    if len <= (HEAD + TAIL) as u64 {
+        return text(0, HEAD + TAIL);
+    }
+    let head = text(0, HEAD);
+    let tail = text(len - TAIL as u64, TAIL);
+    let head = head
+        .rfind('\n')
+        .map_or(head.as_str(), |n| head.get(..=n).unwrap_or(&head));
+    let tail = tail
+        .find('\n')
+        .map_or(tail.as_str(), |n| tail.get(n + 1..).unwrap_or(&tail));
+    let head = head
+        .get(..boundary(head, HEAD))
+        .unwrap_or_default()
+        .trim_end_matches('\n');
+    let left = len.saturating_sub((head.len() + tail.len()) as u64);
+    format!("{head}\n[{left} bytes left out; all of it is #{pile}]\n{tail}")
+}
+
+/// Output as a reader sees it: without colour codes, and of a line that was redrawn (a progress
+/// bar) only its last state.
+fn clean(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut line = 0;
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                // CSI: up to its final letter.
+                Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+                // OSC: up to BEL or ESC \.
+                Some(']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\r' if chars.peek().is_some_and(|c| *c != '\n') => out.truncate(line),
+            '\r' => {}
+            '\n' => {
+                out.push('\n');
+                line = out.len();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Who is the parent of a command.
+#[derive(Debug, Clone)]
+pub enum Keeper {
+    /// This program as `cdeck keep`.
+    Program(PathBuf),
+    /// Nobody: a test's own process, which has no `keep`.
+    #[cfg(test)]
+    Here,
+}
+
+/// The variables commands run with, found once in the background: the daemon that started this
+/// process may know nothing of the person's shell.
+pub type ShellEnv = OnceLock<Vec<(OsString, OsString)>>;
+
+/// The commands of one session.
+#[derive(Debug)]
+pub struct Jobs {
+    keeper: Keeper,
+    env: Arc<ShellEnv>,
+    all: Mutex<BTreeMap<PileId, Arc<Job>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
+    Exit(i32),
+    /// Its end was not seen.
+    Lost(String),
+}
+
+#[derive(Debug)]
+pub struct Job {
+    pub pile: PileId,
+    pub command: String,
+    pub began: Instant,
+    /// Closing it ends the command and everything it started.
+    hold: Mutex<Option<ChildStdin>>,
+    end: Arc<(Mutex<Option<End>>, Condvar)>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Job {
+    #[must_use]
+    pub fn end(&self) -> Option<End> {
+        locked(&self.end.0).clone()
+    }
+
+    pub fn stop(&self) {
+        locked(&self.hold).take();
+    }
+
+    /// Until it ends, `limit` passes, or the turn is stopped.
+    fn wait(&self, limit: Duration, cx: &Cx) {
+        let until = Instant::now() + limit;
+        let stopped = cx.cancel.is_cancelled();
+        let mut end = locked(&self.end.0);
+        while end.is_none() && Instant::now() < until {
+            if cx.piles.len(&self.pile).is_ok_and(|len| len > PILE_MAX) {
+                self.stop();
+                *end = Some(End::Lost("It was ended: over 2 GB of output.".to_owned()));
+                return;
+            }
+            // A stop asked for before this wait is what it waits for the effect of.
+            if !stopped && cx.cancel.is_cancelled() {
+                return;
+            }
+            let pause = until
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(100));
+            end = self
+                .end
+                .1
+                .wait_timeout(end, pause)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+impl Jobs {
+    #[must_use]
+    pub fn new(keeper: Keeper, env: Arc<ShellEnv>) -> Self {
+        Self {
+            keeper,
+            env,
+            all: Mutex::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn get(&self, pile: &PileId) -> Option<Arc<Job>> {
+        locked(&self.all).get(pile).cloned()
+    }
+
+    /// Whether a command still runs.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        locked(&self.all).values().any(|j| j.end().is_none())
+    }
+
+    fn start(&self, run: &str, from: Option<PathBuf>, cx: &Cx) -> std::io::Result<Arc<Job>> {
+        let (pile, output) = cx.piles.grow()?;
+        let mut command = self.command(run, from);
+        command
+            .current_dir(&cx.cwd)
+            .stdin(Stdio::piped())
+            .stdout(output)
+            .stderr(Stdio::piped());
+        if let Some(env) = self.env.get() {
+            command.env_clear().envs(env.iter().cloned());
+        }
+        // What an editor or a pager would wait for, nobody can type.
+        command
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("PAGER", "cat")
+            .env("GIT_PAGER", "cat")
+            .env("GIT_EDITOR", "true")
+            .env("TERM", "dumb");
+        let mut child = command.spawn()?;
+        let end = Arc::new((Mutex::new(None), Condvar::new()));
+        let job = Arc::new(Job {
+            pile: pile.clone(),
+            command: run.to_owned(),
+            began: Instant::now(),
+            hold: Mutex::new(child.stdin.take()),
+            end: Arc::clone(&end),
+        });
+        let said = child.stderr.take();
+        std::thread::spawn(move || {
+            let mut last = End::Lost("How it ended is not known.".to_owned());
+            for line in said.into_iter().flat_map(|s| BufReader::new(s).lines()) {
+                let Ok(line) = line else { break };
+                last = match line.split_once(' ') {
+                    Some(("exit", code)) => End::Exit(code.trim().parse().unwrap_or(-1)),
+                    Some(("failed", why)) => End::Lost(format!("It did not start: {why}")),
+                    _ => continue,
+                };
+                break;
+            }
+            let mut slot = locked(&end.0);
+            if slot.is_none() {
+                *slot = Some(last);
+            }
+            drop(slot);
+            end.1.notify_all();
+            // The keeper stays while something the command left behind runs.
+            let _ = child.wait();
+        });
+        locked(&self.all).insert(pile, Arc::clone(&job));
+        Ok(job)
+    }
+
+    fn command(&self, run: &str, from: Option<PathBuf>) -> Command {
+        let shell = ["bash", "-o", "pipefail", "-c", run].map(OsString::from);
+        let mut args: Vec<OsString> = match from {
+            Some(path) => vec!["--from".into(), path.into()],
+            None => vec![],
+        };
+        args.push("--".into());
+        args.extend(shell);
+        match &self.keeper {
+            Keeper::Program(program) => {
+                let mut command = Command::new(program);
+                command.arg("keep").args(args);
+                command
+            }
+            #[cfg(test)]
+            Keeper::Here => tests::keeper(args),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::cx;
+    use super::*;
+    use crate::session::block::say_all;
+
+    /// `keep` in shell, for a process that is not the program: the same three promises.
+    pub(super) fn keeper(args: Vec<OsString>) -> Command {
+        let script = r#"
+            from=/dev/null; [ "$1" = --from ] && { from=$2; shift 2; }; shift
+            exec 3<&0 4>&2; set -m
+            "$@" <"$from" 2>&1 3<&- 4>&- & child=$!
+            { cat <&3 >/dev/null; kill -TERM -- -$child; sleep 0.3; kill -KILL -- -$child; } >/dev/null 2>&1 4>&- &
+            wait $child; echo "exit $?" >&4"#;
+        let mut command = Command::new("bash");
+        command.args(["-c", script, "keep"]).args(args);
+        command
+    }
+
+    fn shell(cx: &Cx, input: &Value) -> (RunEnd, String) {
+        let done = Shell.run(input, cx);
+        (done.how, say_all(&done.shown))
+    }
+
+    #[test]
+    fn a_command_shows_its_output_and_its_exit_code() {
+        let (_dir, cx) = cx();
+        let (how, text) = shell(&cx, &json!({"run": "echo out; echo err >&2; pwd"}));
+        assert_eq!(how, RunEnd::Ok);
+        assert!(text.contains("out\nerr\n"), "{text}");
+        assert!(text.contains(&*cx.cwd.to_string_lossy()), "{text}");
+        assert!(text.ends_with("exit 0"), "{text}");
+        let (how, _) = shell(&cx, &json!({"run": "false | cat"}));
+        assert_eq!(
+            how,
+            RunEnd::Failed { exit: Some(1) },
+            "a pipe hides nothing"
+        );
+    }
+
+    #[test]
+    fn one_commands_output_is_the_next_ones_input_by_name() {
+        let (_dir, cx) = cx();
+        let done = Shell.run(&json!({"run": "seq 1 100000"}), &cx);
+        let text = say_all(&done.shown);
+        assert!(text.len() < HEAD + TAIL + 200, "{}", text.len());
+        assert!(text.contains("\n1\n2\n") && text.contains("\n100000\n"));
+        let pile = done.full.unwrap();
+        assert!(text.contains(&format!("all of it is #{pile}")));
+        let (_, text) = shell(&cx, &json!({"run": "wc -l", "from": format!("#{pile}")}));
+        assert!(text.contains("100000"), "{text}");
+        let (how, _) = shell(&cx, &json!({"run": "cat", "from": "#99"}));
+        assert_eq!(how, RunEnd::Failed { exit: None });
+    }
+
+    #[test]
+    fn a_long_command_goes_on_in_the_background_and_can_be_waited_for_and_stopped() {
+        let (_dir, cx) = cx();
+        let done = Shell.run(&json!({"run": "sleep 1.4; echo late", "seconds": 1}), &cx);
+        assert!(say_all(&done.shown).contains("Still running as #"));
+        assert!(cx.jobs.is_busy());
+        let job = done.full.unwrap().0;
+        let (how, text) = shell(&cx, &json!({"job": job, "wait": 5}));
+        assert_eq!(how, RunEnd::Ok);
+        assert!(text.contains("late"), "{text}");
+        assert!(!cx.jobs.is_busy());
+        let done = Shell.run(&json!({"run": "sleep 60", "background": true}), &cx);
+        let job = format!("#{}", done.full.unwrap());
+        let start = Instant::now();
+        let (how, _) = shell(&cx, &json!({"job": job, "stop": true}));
+        assert!(matches!(how, RunEnd::Failed { .. }), "{how:?}");
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn stopping_the_turn_ends_the_command_and_its_children() {
+        let (_dir, cx) = cx();
+        let cancel = cx.cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            cancel.cancel();
+        });
+        let (how, _) = shell(
+            &cx,
+            &json!({"run": "(while true; do date >> alive; sleep 0.05; done) & echo $!; wait"}),
+        );
+        assert_eq!(how, RunEnd::Stopped);
+        std::thread::sleep(Duration::from_millis(600));
+        let alive = || std::fs::metadata(cx.cwd.join("alive")).unwrap().len();
+        let before = alive();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(alive(), before, "the grandchild is gone too");
+    }
+
+    #[test]
+    fn output_is_shown_as_a_person_would_see_it() {
+        assert_eq!(clean("\u{1b}[31mred\u{1b}[0m\r\n"), "red\n");
+        assert_eq!(clean("10%\r50%\r100%\ndone"), "100%\ndone");
+        assert_eq!(clean("a\u{1b}]8;;http://x\u{7}b\u{1b}]8;;\u{1b}\\c"), "abc");
+    }
+}

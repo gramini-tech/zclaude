@@ -97,6 +97,7 @@ fn lines(name: &str, mode: AnthropicMode, agy_room: bool) -> Vec<String> {
         let ask = Ask {
             tier,
             session_profile: Some("a1"),
+            native: false,
             needs_tools: true,
             prompt_tokens: 1000,
             max_tokens: 4096,

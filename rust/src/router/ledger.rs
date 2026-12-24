@@ -52,6 +52,8 @@ pub struct Row {
     pub agent: Option<String>,
     /// The role that type works in (roles.json's map).
     pub role: Option<String>,
+    /// The id a session's log knows this request by.
+    pub request: Option<String>,
 }
 
 impl Row {
@@ -99,6 +101,9 @@ impl Row {
         }
         if let Some(role) = &self.role {
             out.insert("role".into(), role.clone().into());
+        }
+        if let Some(request) = &self.request {
+            out.insert("request".into(), request.clone().into());
         }
         Value::Object(out)
     }

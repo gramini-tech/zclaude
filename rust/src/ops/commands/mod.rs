@@ -1,6 +1,7 @@
 //! The commands: each parses its arguments, calls the daemon's API and prints.
 
 mod accounts;
+mod run;
 mod sessions;
 mod state;
 mod usage;
@@ -21,6 +22,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "on" => state::on(parsed, env),
         "sessions" => sessions::sessions(parsed, env),
         "usage" => usage::usage(parsed, env),
+        "run" => run::run(parsed, env),
         other => Err(CliError::internal(format!(
             "`cdeck {other}` is not an ops command"
         ))),
