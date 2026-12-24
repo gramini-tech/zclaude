@@ -51,13 +51,8 @@ enum Broken {
 impl Model {
     #[must_use]
     pub fn new(at: Models) -> Self {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap_or_default();
         Self {
-            client,
+            client: at.client(),
             at,
             silence: SILENCE,
         }
@@ -456,6 +451,7 @@ mod tests {
         Model::new(Models {
             base,
             ticket: "t".into(),
+            socket: None,
         })
         .ask("{}".into(), &"r".into(), &"q".into(), live, cancel)
         .await

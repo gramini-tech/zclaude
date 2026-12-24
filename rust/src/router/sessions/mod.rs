@@ -17,8 +17,10 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 
+use crate::harness::seen::Seen;
 use crate::harness::{Delta, Place};
 use crate::model::api::{ApiError, Reply};
+use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::event::{Author, Body, FORMAT, Fault, Opened, TurnEnd};
 use crate::session::ids::{OrderId, PileId, SessionId};
@@ -125,6 +127,8 @@ pub struct Open {
     pub profile: Option<String>,
     pub tier: Option<String>,
     pub parent: Option<SessionId>,
+    /// The container image to work in.
+    pub image: Option<String>,
 }
 
 /// What a surface sends to order something.
@@ -203,6 +207,14 @@ impl Sessions {
                 open.cwd.display()
             )));
         }
+        if let Some(image) = &open.image {
+            let person = Env::process().get("HOME").map(std::path::PathBuf::from);
+            if let Some(why) =
+                crate::session::container::refusal(&self.home, person.as_deref(), &open.cwd, image)
+            {
+                return Err(ApiError::invalid(why));
+            }
+        }
         let root = match &open.parent {
             None => open.id.clone(),
             Some(parent) => {
@@ -223,6 +235,7 @@ impl Sessions {
             harness: known.id().to_owned(),
             profile: open.profile,
             tier: open.tier,
+            image: open.image,
         };
         match Writer::open(&self.home, opened) {
             // Opened before, and at work: it is the same session.
@@ -326,6 +339,7 @@ impl Sessions {
     fn mind(self: &Arc<Self>, id: &SessionId, line: &Arc<Line>) {
         let dial = Dial {
             daemon: String::new(),
+            socket: None,
             ticket: self.ticket(id),
             place: Place::Headless,
             idle_ms: None,
@@ -464,8 +478,10 @@ impl Sessions {
         after: u64,
     ) -> Result<impl Stream<Item = Bytes> + Send + use<>, ApiError> {
         let line = self.line(id);
+        let tail = Tail::of(&self.home, id, after)?;
+        let (opened, _) = log::ends(&log::dir_of(&self.home, id)?, 0)?;
         let following = Following {
-            tail: Some(Tail::of(&self.home, id, after)?),
+            log: Some((tail, Seen::of(opened, self.home.clone()))),
             grew: line.grew.subscribe(),
             words: line.words.subscribe(),
             _line: line,
@@ -535,7 +551,7 @@ const DEFAULT_HARNESS: &str = "native";
 /// One reader of a session.
 struct Following {
     /// Away only while a thread reads with it.
-    tail: Option<Tail>,
+    log: Option<(Tail, Seen)>,
     grew: watch::Receiver<u64>,
     words: broadcast::Receiver<Delta>,
     _line: Arc<Line>,
@@ -549,14 +565,14 @@ impl Following {
         loop {
             // Marked as seen before the file is read, so that what comes during it is not missed.
             self.grew.borrow_and_update();
-            let mut tail = self.tail.take()?;
-            let (lines, tail) = tokio::task::spawn_blocking(move || {
+            let (mut tail, mut seen) = self.log.take()?;
+            let (lines, log) = tokio::task::spawn_blocking(move || {
                 let mut out = Vec::new();
                 for _ in 0..PIECE {
                     match tail.line() {
                         Ok(Some(line)) => {
                             out.extend_from_slice(format!("id: {}\ndata: ", tail.seq()).as_bytes());
-                            out.extend_from_slice(&line);
+                            out.extend_from_slice(&seen.line(line));
                             out.extend_from_slice(b"\n\n");
                         }
                         Ok(None) => break,
@@ -566,15 +582,15 @@ impl Following {
                         }
                     }
                 }
-                (out, Some(tail))
+                (out, Some((tail, seen)))
             })
             .await
             .ok()?;
-            self.tail = tail;
+            self.log = log;
             if !lines.is_empty() {
                 return Some((Bytes::from(lines), self));
             }
-            self.tail.as_ref()?;
+            self.log.as_ref()?;
             tokio::select! {
                 changed = self.grew.changed() => if changed.is_err() { return None },
                 word = self.words.recv() => match word {

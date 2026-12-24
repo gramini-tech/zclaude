@@ -9,11 +9,19 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::model::env::Env;
+use crate::model::paths::Home;
 use crate::session::ask::Field;
-use crate::session::event::Fault;
+use crate::session::event::{Body, Fault, Opened};
 use crate::session::ids::ItemId;
 use crate::session::journal::Journal;
 use crate::session::order::{Order, Refused};
+
+mod claude_code;
+pub mod seen;
+
+#[cfg(test)]
+pub use claude_code::testkit;
+pub use claude_code::transcript::slug_of;
 
 /// Where a session's harness shows itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +46,17 @@ pub trait Harness: Send + Sync {
 
     /// Start working on the session of `start`; what happens goes into its journal.
     fn open(&self, start: Start) -> Result<Box<dyn Running>, Fault>;
+
+    /// Where it keeps a record of its own of a session, whose lines the log then points into
+    /// ([`Body::Seen`]) and does not copy.
+    fn transcript(&self, _: &Opened, _: &Home, _: &Env) -> Option<PathBuf> {
+        None
+    }
+
+    /// The event that a line of that record stands for.
+    fn meaning(&self, _: &[u8]) -> Option<Body> {
+        None
+    }
 }
 
 /// A harness at work on one session. Dropping it ends its processes.
@@ -118,10 +137,29 @@ pub struct Start {
 }
 
 /// Where models are reached: the daemon's router, with the ticket of this session.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Models {
     pub base: String,
     pub ticket: String,
+    /// The daemon's socket, where there is no network to reach it by.
+    pub socket: Option<PathBuf>,
+}
+
+impl Models {
+    /// A client that goes to the daemon and nowhere else.
+    #[must_use]
+    pub fn client(&self) -> reqwest::Client {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(5));
+        #[cfg(unix)]
+        let client = match &self.socket {
+            Some(socket) => client.unix_socket(socket.clone()),
+            None => client,
+        };
+        client.build().unwrap_or_default()
+    }
 }
 
 /// Words as they come, before the event that holds them. Nobody has to listen, and nothing here
@@ -164,7 +202,7 @@ impl Live {
 }
 
 /// Every harness there is here, in the order they are offered.
-static ALL: [&dyn Harness; 1] = [&crate::native::Native];
+static ALL: [&dyn Harness; 2] = [&claude_code::ClaudeCode, &crate::native::Native];
 
 #[must_use]
 pub fn all() -> &'static [&'static dyn Harness] {

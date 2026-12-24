@@ -1,15 +1,14 @@
 //! `look`: many reads, searches and listings in one call, all at the same time.
 
 use std::fs::File;
-use std::io::{BufRead as _, BufReader, Read as _};
+use std::io::{BufRead as _, BufReader, Read};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use grep_regex::RegexMatcherBuilder;
-use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch};
 use ignore::overrides::OverrideBuilder;
 use ignore::{WalkBuilder, WalkState};
+use regex::bytes::{Regex, RegexBuilder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -418,88 +417,141 @@ struct Found {
     matches: usize,
 }
 
-struct Collect<'a> {
-    found: &'a mut Found,
-    total: &'a AtomicUsize,
-}
+/// How much of a file is searched at once; a longer line is searched whole.
+const PIECE: usize = 1024 * 1024;
 
-impl Collect<'_> {
-    fn push(&mut self, line: Option<u64>, is_match: bool, bytes: &[u8]) {
-        let mut text = String::new();
-        push_line(
-            &mut text,
-            String::from_utf8_lossy(bytes).trim_end_matches(['\n', '\r']),
-        );
-        self.found
-            .lines
-            .push((line.unwrap_or_default(), is_match, text));
+/// The numbers of the lines that match, at most `max`, up to the first zero byte.
+fn matching(reader: &mut impl Read, pattern: &Regex, max: usize) -> std::io::Result<Vec<u64>> {
+    let mut found = Vec::new();
+    let mut piece = Vec::new();
+    let mut before = 0;
+    loop {
+        let kept = piece.len();
+        let read = reader.by_ref().take(PIECE as u64).read_to_end(&mut piece)?;
+        let new = piece.get(kept..).unwrap_or_default();
+        let is_last = read < PIECE || new.contains(&0);
+        // Whole lines only; what is after the last of them is searched with what follows it.
+        let whole = if is_last {
+            piece.iter().position(|b| *b == 0).unwrap_or(piece.len())
+        } else {
+            new.iter()
+                .rposition(|b| *b == b'\n')
+                .map_or(0, |at| kept + at + 1)
+        };
+        let text = piece.get(..whole).unwrap_or_default();
+        let count = |part: Option<&[u8]>| {
+            let newlines = part.unwrap_or_default().iter().filter(|b| **b == b'\n');
+            newlines.count() as u64
+        };
+        let (mut at, mut line) = (0, before + 1);
+        while let Some(hit) = pattern.find_at(text, at) {
+            line += count(text.get(at..hit.start()));
+            let start = text
+                .get(..hit.start())
+                .and_then(|t| t.iter().rposition(|b| *b == b'\n'))
+                .map_or(0, |n| n + 1);
+            let rest = text.get(start..).unwrap_or_default();
+            let end = rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len());
+            // A match can start here and end lines later: it counts when the line has one alone.
+            if start < text.len() && pattern.is_match(rest.get(..end).unwrap_or_default()) {
+                found.push(line);
+                if found.len() == max {
+                    return Ok(found);
+                }
+            }
+            at = start + end + 1;
+            line += 1;
+            if at >= text.len() {
+                break;
+            }
+        }
+        if is_last {
+            return Ok(found);
+        }
+        before += count(Some(text));
+        piece.drain(..whole);
     }
 }
 
-impl Sink for Collect<'_> {
-    type Error = std::io::Error;
-
-    fn matched(&mut self, _: &Searcher, found: &SinkMatch<'_>) -> Result<bool, Self::Error> {
-        self.push(found.line_number(), true, found.bytes());
-        self.found.matches += 1;
-        Ok(self.total.fetch_add(1, Ordering::Relaxed) < FOUND_MAX)
+/// These lines of a file, with `around` lines before and after each.
+fn with_lines_around(
+    reader: &mut impl std::io::BufRead,
+    matches: &[u64],
+    around: u64,
+) -> std::io::Result<Vec<(u64, bool, String)>> {
+    let mut lines = Vec::new();
+    let mut bytes = Vec::new();
+    let mut next = matches.iter().copied().peekable();
+    let mut last = None;
+    for number in 1.. {
+        // The match before this line and the one at or after it say whether it is shown.
+        while let Some(at) = next.next_if(|at| *at < number) {
+            last = Some(at);
+        }
+        let follows = last.is_some_and(|at: u64| number <= at + around);
+        if next.peek().is_none() && !follows {
+            break;
+        }
+        bytes.clear();
+        if reader.read_until(b'\n', &mut bytes)? == 0 {
+            break;
+        }
+        let is_match = next.peek() == Some(&number);
+        if follows || next.peek().is_some_and(|at| *at <= number + around) {
+            let mut text = String::new();
+            push_line(
+                &mut text,
+                String::from_utf8_lossy(&bytes).trim_end_matches(['\n', '\r']),
+            );
+            lines.push((number, is_match, text));
+        }
     }
+    Ok(lines)
+}
 
-    fn context(&mut self, _: &Searcher, near: &SinkContext<'_>) -> Result<bool, Self::Error> {
-        self.push(near.line_number(), false, near.bytes());
-        Ok(true)
+/// The pattern, and whether it was taken as text: models often search for code as it is written.
+fn pattern_of(words: &str) -> Result<(Regex, bool), String> {
+    let build = |words: &str| RegexBuilder::new(words).multi_line(true).crlf(true).build();
+    match build(words) {
+        Ok(pattern) => Ok((pattern, false)),
+        Err(_) => build(&regex::escape(words))
+            .map(|pattern| (pattern, true))
+            .map_err(|e| format!("the pattern: {e}")),
     }
 }
 
-fn search(op: &FindOp, pattern: &str, root: &Path, max: usize, cx: &Cx) -> Result<Block, String> {
-    let matcher = RegexMatcherBuilder::new()
-        .line_terminator(Some(b'\n'))
-        .build(pattern)
-        .or_else(|_| {
-            // Models often search for code as it is written: what is no pattern is taken as text.
-            RegexMatcherBuilder::new()
-                .fixed_strings(true)
-                .build(pattern)
-        })
-        .map_err(|e| format!("the pattern: {e}"))?;
-    let around = op.around.unwrap_or(0).min(20);
+fn search(op: &FindOp, words: &str, root: &Path, max: usize, cx: &Cx) -> Result<Block, String> {
+    let (pattern, as_text) = pattern_of(words)?;
+    let around = op.around.unwrap_or(0).min(20) as u64;
     let total = AtomicUsize::new(0);
     let all: Mutex<Vec<Found>> = Mutex::new(Vec::new());
+    let in_file = |path: &Path| -> std::io::Result<()> {
+        let matches = matching(&mut File::open(path)?, &pattern, FOUND_MAX)?;
+        if matches.is_empty() {
+            return Ok(());
+        }
+        total.fetch_add(matches.len(), Ordering::Relaxed);
+        let mut reader = BufReader::new(File::open(path)?);
+        let found = Found {
+            name: shown_path(&cx.cwd, path),
+            lines: with_lines_around(&mut reader, &matches, around)?,
+            matches: matches.len(),
+        };
+        all.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(found);
+        Ok(())
+    };
     walk(root, op.glob.as_deref())?.build_parallel().run(|| {
-        let mut searcher = SearcherBuilder::new()
-            .line_number(true)
-            .before_context(around)
-            .after_context(around)
-            .binary_detection(BinaryDetection::quit(0))
-            .build();
-        let (matcher, total, all) = (&matcher, &total, &all);
-        Box::new(move |entry| {
+        Box::new(|entry| {
             if total.load(Ordering::Relaxed) >= FOUND_MAX || cx.cancel.is_cancelled() {
                 return WalkState::Quit;
             }
-            let Ok(entry) = entry else {
-                return WalkState::Continue;
-            };
-            if !entry.file_type().is_some_and(|t| t.is_file()) {
-                return WalkState::Continue;
-            }
-            let mut found = Found {
-                name: shown_path(&cx.cwd, entry.path()),
-                lines: vec![],
-                matches: 0,
-            };
-            let _ = searcher.search_path(
-                matcher,
-                entry.path(),
-                Collect {
-                    found: &mut found,
-                    total,
-                },
-            );
-            if found.matches > 0 {
-                all.lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(found);
+            if let Ok(entry) = entry
+                && entry.file_type().is_some_and(|t| t.is_file())
+                && let Err(error) = in_file(entry.path())
+            {
+                tracing::debug!(path = %entry.path().display(), %error, "a file is not searched");
             }
             WalkState::Continue
         })
@@ -507,11 +559,16 @@ fn search(op: &FindOp, pattern: &str, root: &Path, max: usize, cx: &Cx) -> Resul
     let mut all = all
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let note = if as_text {
+        "[not a regular expression, so it was searched as text]\n"
+    } else {
+        ""
+    };
     if all.is_empty() {
-        return Ok(Block::text(format!("Nothing matches {pattern:?}.")));
+        return Ok(Block::text(format!("{note}Nothing matches {words:?}.")));
     }
     all.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(plain(say_found(&all, max)))
+    Ok(plain(format!("{note}{}", say_found(&all, max))))
 }
 
 /// File by file; a line of a match is `12:`, one around it `12-`.
@@ -646,6 +703,45 @@ mod tests {
             &json!([{ "find": { "pattern": "failed", "in": "out" } }, { "read": { "path": "out/log" } }]),
         );
         assert!(text.contains("out/log\n1:failed here"), "{text}");
+    }
+
+    #[test]
+    fn a_search_finds_the_lines_wherever_a_file_is_cut_into_pieces() {
+        let pattern = |p: &str| pattern_of(p).unwrap().0;
+        let found = |text: &[u8], p: &str| matching(&mut &text[..], &pattern(p), 9).unwrap();
+        assert_eq!(found(b"a\nb\n\na", "^a$"), [1, 4]);
+        assert_eq!(found(b"a\r\nb a\r\n", "a$"), [1, 2], "written on Windows");
+        assert_eq!(
+            found(b"x a\nb\na b\n", r"a\s+b"),
+            [3],
+            "within one line only"
+        );
+        assert_eq!(found(b"a\nb\n", "$"), [1, 2]);
+        assert_eq!(found(b"", "^"), [0u64; 0]);
+        assert_eq!(found(b"a\n\0\na\n", "a"), [1], "not past what is no text");
+        let mut long = "word\n".repeat(PIECE / 5 * 2);
+        long.push_str("the end");
+        let lines = PIECE as u64 / 5 * 2;
+        assert_eq!(found(long.as_bytes(), "end"), [lines + 1]);
+        let one = format!("{}end\nend", "x".repeat(PIECE + 9));
+        assert_eq!(
+            found(one.as_bytes(), "end$"),
+            [1, 2],
+            "a line longer than a piece"
+        );
+        let around = with_lines_around(&mut &b"1\n2\n3\n4\n5\n6\n7\n"[..], &[2, 5], 1).unwrap();
+        let shown: Vec<(u64, bool)> = around.iter().map(|(n, is, _)| (*n, *is)).collect();
+        assert_eq!(
+            shown,
+            [
+                (1, false),
+                (2, true),
+                (3, false),
+                (4, false),
+                (5, true),
+                (6, false)
+            ]
+        );
     }
 
     #[test]

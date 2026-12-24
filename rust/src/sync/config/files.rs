@@ -11,8 +11,7 @@ use super::manifest::{self, Entry};
 use super::paths::{
     CONFLICT_MARK, HOME_TOKEN, TREES, claude_dir, entry_name, expand_json, expand_path,
     expand_text, is_text, keep_local_auth, local_relative, mode_of, set_mode, settings_entries,
-    settings_key, skipped, slug_of, strip_auth, synced, tokenise_json, tokenise_path,
-    tokenise_text,
+    settings_key, skipped, strip_auth, synced, tokenise_json, tokenise_path, tokenise_text,
 };
 use crate::sync::error::{Result, SyncError};
 
@@ -423,7 +422,7 @@ fn write_settings(file: &Path, settings: &Map<String, Value>) -> Result<()> {
 /// A slug as this machine names it, for tests of the mapping.
 #[must_use]
 pub fn slug_here(home: &str) -> String {
-    slug_of(home)
+    crate::harness::slug_of(home)
 }
 
 #[must_use]

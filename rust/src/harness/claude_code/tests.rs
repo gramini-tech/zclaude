@@ -1,0 +1,226 @@
+#![cfg(unix)]
+
+use super::*;
+use crate::harness::Models;
+use crate::harness::seen::Seen;
+use crate::session::ask::allow;
+use crate::session::event::Event;
+use crate::session::event::RunEnd;
+use crate::session::log::Writer;
+use crate::session::log::testkit::opened;
+
+struct World {
+    dir: tempfile::TempDir,
+    home: Home,
+}
+
+impl World {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("cdeck"));
+        let cwd = dir.path().join("work").canonicalize().unwrap_or_else(|_| {
+            std::fs::create_dir(dir.path().join("work")).unwrap();
+            dir.path().join("work").canonicalize().unwrap()
+        });
+        testkit::program(dir.path(), &cwd, "s");
+        let opened = Opened {
+            cwd,
+            harness: "claude-code".into(),
+            ..opened("s")
+        };
+        drop(Writer::open(&home, opened).unwrap());
+        Self { dir, home }
+    }
+
+    fn open(&self) -> (Arc<Journal>, Box<dyn Running>) {
+        let journal = Arc::new(Journal::resume(&self.home, &"s".into()).unwrap());
+        let running = ClaudeCode
+            .open(Start {
+                journal: Arc::clone(&journal),
+                live: Live::default(),
+                place: Place::Headless,
+                models: Models {
+                    base: String::new(),
+                    ticket: String::new(),
+                    socket: None,
+                },
+                env: Env::from_pairs([("HOME", self.dir.path().to_str().unwrap())]),
+                program: self.dir.path().join("fake"),
+            })
+            .unwrap();
+        (journal, running)
+    }
+
+    fn args(&self) -> Vec<String> {
+        let args = std::fs::read_to_string(self.dir.path().join("args")).unwrap();
+        args.lines().map(str::to_owned).collect()
+    }
+
+    /// The events as whoever watches the session gets them.
+    fn read(&self) -> Vec<Event> {
+        let events = log::read(&self.home, &"s".into(), 0).unwrap();
+        let Body::Opened(opened) = events[0].body.clone() else {
+            panic!("opened")
+        };
+        let mut seen = Seen::of(opened, self.home.clone());
+        // Its record is found through the variables of this process, which are not the test's.
+        seen.look_in(Env::from_pairs([(
+            "HOME",
+            self.dir.path().to_str().unwrap(),
+        )]));
+        events.into_iter().map(|event| seen.event(event)).collect()
+    }
+}
+
+fn give(journal: &Journal, running: &mut dyn Running, id: &str, what: What) {
+    let order = Order {
+        id: id.into(),
+        by: Author::Owner {
+            at: "console".into(),
+        },
+        what,
+    };
+    journal.take(&order).unwrap();
+    running.order(&order).unwrap();
+}
+
+fn say(journal: &Journal, running: &mut dyn Running, id: &str, words: &str) {
+    give(
+        journal,
+        running,
+        id,
+        What::Say {
+            content: vec![Block::text(words)],
+        },
+    );
+}
+
+async fn until(journal: &Journal, met: impl Fn(&Journal) -> bool) {
+    let mut grew = journal.follow();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !met(journal) {
+            grew.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("it happens in time");
+}
+
+fn last_end(events: &[Event]) -> &TurnEnd {
+    let end = events.iter().rev().find_map(|e| match &e.body {
+        Body::Ended { how, .. } => Some(how),
+        _ => None,
+    });
+    end.unwrap()
+}
+
+#[tokio::test]
+async fn a_turn_is_read_from_the_record_and_its_ask_is_answered_from_outside() {
+    let world = World::new();
+    let (journal, mut running) = world.open();
+    say(&journal, running.as_mut(), "p", "list");
+    until(&journal, |j| !j.now().asks.is_empty()).await;
+    assert_eq!(journal.now().state.word(), "waiting");
+    let ask = journal.now().asks[0].id.clone();
+    give(
+        &journal,
+        running.as_mut(),
+        "o",
+        What::Answer {
+            ask,
+            value: allow(0),
+        },
+    );
+    until(&journal, |j| j.unanswered().is_empty()).await;
+    let events = world.read();
+    let kinds: Vec<String> = events
+        .iter()
+        .map(|e| {
+            serde_json::to_value(e).unwrap()["event"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "opened", "said", "replied", "asked", "answered", "ran", "ended"
+        ]
+    );
+    assert!(
+        matches!(&events[5].body, Body::Ran { how: RunEnd::Ok, shown, .. } if shown == &[Block::text("a.txt")])
+    );
+    assert_eq!(last_end(&events), &TurnEnd::Done);
+    assert!(world.args()[0].contains(&format!("--session-id {}", uuid_of("s"))));
+}
+
+#[tokio::test]
+async fn after_its_worker_died_the_turn_goes_on_in_the_same_session() {
+    let world = World::new();
+    let (journal, mut running) = world.open();
+    say(&journal, running.as_mut(), "p", "list");
+    until(&journal, |j| !j.now().asks.is_empty()).await;
+    let old = journal.now().asks[0].id.clone();
+    drop(running);
+    drop(journal);
+    let (journal, mut running) = loop {
+        // The task of the first lets go of the log as it ends.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if !log::is_live(&log::dir_of(&world.home, &"s".into()).unwrap()) {
+            break world.open();
+        }
+    };
+    until(&journal, |j| j.now().asks.iter().any(|a| a.id != old)).await;
+    assert_eq!(
+        journal.now().asks.len(),
+        1,
+        "the ask nobody waits for is closed"
+    );
+    let ask = journal.now().asks[0].id.clone();
+    give(
+        &journal,
+        running.as_mut(),
+        "o",
+        What::Answer {
+            ask,
+            value: allow(0),
+        },
+    );
+    // The fake names the last prompt it read, which is ours to go on with.
+    until(&journal, |j| j.unanswered().is_empty()).await;
+    assert!(world.args()[1].contains(&format!("--resume {}", uuid_of("s"))));
+    let replies = world
+        .read()
+        .iter()
+        .filter(|e| matches!(e.body, Body::Replied { .. }))
+        .count();
+    assert_eq!(replies, 2, "nothing of the record is taken twice");
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_turn_and_an_end_says_why() {
+    let world = World::new();
+    let (journal, mut running) = world.open();
+    say(&journal, running.as_mut(), "p", "hang");
+    until(&journal, |j| j.now().seq >= 3).await;
+    give(&journal, running.as_mut(), "o", What::Stop);
+    until(&journal, |j| j.unanswered().is_empty()).await;
+    assert_eq!(last_end(&world.read()), &TurnEnd::Stopped);
+    say(&journal, running.as_mut(), "p2", "die");
+    until(&journal, |j| j.unanswered().is_empty()).await;
+    let events = world.read();
+    let TurnEnd::Failed(fault) = last_end(&events) else {
+        panic!("it failed")
+    };
+    assert_eq!(fault.what, "Claude Code ended. Not logged in");
+}
+
+#[test]
+fn a_name_there_is_a_version_4_uuid_and_always_the_same() {
+    let uuid = uuid_of("s");
+    assert_eq!(uuid, uuid_of("s"));
+    assert_ne!(uuid, uuid_of("t"));
+    assert_eq!((uuid.len(), &uuid[14..15]), (36, "4"));
+    assert!("89ab".contains(&uuid[19..20]));
+}

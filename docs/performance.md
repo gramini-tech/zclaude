@@ -17,7 +17,7 @@ Apple-silicon MacBook Pro, 20 Dec 2026:
 | Resident memory, 20 replies streaming at once    | 40 MB      | 12.4 MB          |
 | CPU while idle (30 s window)                     | about zero | 0.00 s           |
 | Start to listening                               | 50 ms      | 6.6 ms           |
-| Release binary                                   | 8 MB       | 6.7 MB, one file |
+| Release binary                                   | 12 MB      | 8.4 MB, one file |
 
 For comparison, the Node router cdeck replaced held about 155 MB resident.
 
@@ -44,7 +44,9 @@ For comparison, the Node router cdeck replaced held about 155 MB resident.
 - **A small binary.** The release profile uses fat link-time optimisation, one codegen unit, stripped symbols and
   size optimisation for cold dependencies, while the request path (hyper, h2, http, bytes, tokio, rustls,
   serde_json) stays at full optimisation. That took the binary from 9.5 MB to 6.5 MB without touching the latency
-  figures above.
+  figures above. Sessions and Native's first tools added 1.7 MB on macOS (24 Dec 2026); the static Linux build is the
+  largest, at 10.5 MB. A search uses the plain `regex` engine with the tables that code needs: ripgrep's own crates
+  cost another 0.5 MB.
 
 ## The gates
 

@@ -80,14 +80,6 @@ fn activity_state(last_active_at: f64, started_at: u64, now: f64) -> &'static st
     }
 }
 
-/// Claude Code's directory name for a working directory: every character that
-/// is not a letter or a digit becomes a dash.
-fn project_slug(cwd: &str) -> String {
-    cwd.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
-}
-
 #[allow(clippy::cast_precision_loss)]
 fn mtime_ms(path: &Path) -> f64 {
     std::fs::metadata(path)
@@ -119,7 +111,7 @@ fn newest_in(dir: &Path) -> f64 {
 /// its own working directory's project first, then (capped) every project.
 fn last_activity(config_dir: &str, cwd: &str) -> f64 {
     let projects = Path::new(config_dir).join("projects");
-    let own = newest_in(&projects.join(project_slug(cwd)));
+    let own = newest_in(&projects.join(crate::harness::slug_of(cwd)));
     if own > 0.0 {
         return own;
     }
@@ -586,7 +578,7 @@ mod tests {
     #[test]
     fn claude_codes_project_slug_replaces_everything_but_letters_and_digits() {
         assert_eq!(
-            project_slug("/Users/me/work.x/cdeck"),
+            crate::harness::slug_of("/Users/me/work.x/cdeck"),
             "-Users-me-work-x-cdeck"
         );
     }

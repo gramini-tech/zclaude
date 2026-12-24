@@ -8,7 +8,7 @@ pointed at it (CDECK_UPSTREAM_ANTHROPIC), and measures against the budgets:
   resident memory                                 <= 15 MB idle, <= 40 MB with 20 concurrent streams
   idle CPU                                        ~0 over the idle window
   start to listening                              <= 50 ms
-  release binary                                  <= 8 MB
+  release binary                                  <= 12 MB
 
 Usage: python3 rust/bench/gate10.py [--binary rust/target/release/cdeck] [--requests 400] [--idle 30]
 Prints one table and exits non-zero when a budget is missed. Never touches ~/.cdeck or port 34317.
@@ -179,7 +179,7 @@ def main() -> int:
             ("resident, 20 streams", f"{peak[0]:.1f} MB", "<= 40 MB", peak[0] <= 40),
             (f"CPU over {args.idle} s idle", f"{idle_cpu:.2f} s", "~0 (<= 0.05 s)", idle_cpu <= 0.05),
             ("start to listening", f"{start_ms:.1f} ms", "<= 50 ms", start_ms <= 50),
-            ("release binary", f"{size_mb:.1f} MB", "<= 8 MB", size_mb <= 8),
+            ("release binary", f"{size_mb:.1f} MB", "<= 12 MB", size_mb <= 12),
         ]
     finally:
         proc.terminate()

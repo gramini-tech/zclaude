@@ -124,21 +124,56 @@ pub async fn serve(listener: TcpListener, router: Arc<Router>) -> std::io::Resul
     loop {
         let (stream, peer) = listener.accept().await?;
         let _ = stream.set_nodelay(true);
+        tokio::spawn(converse(stream, Arc::clone(&router), Peer::Address(peer)));
+    }
+}
+
+/// Who is at the other end of a connection.
+#[derive(Debug, Clone, Copy)]
+enum Peer {
+    Address(SocketAddr),
+    /// Whoever was given the daemon's socket: workers in containers, and nobody else is served.
+    Socket,
+}
+
+async fn converse<S>(stream: S, router: Arc<Router>, peer: Peer)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let service = service_fn(move |request| {
         let router = Arc::clone(&router);
-        tokio::spawn(async move {
-            let service = service_fn(move |request| {
-                let router = Arc::clone(&router);
-                async move { Ok::<_, Infallible>(handle(&router, request, peer).await) }
-            });
-            let connection = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(Duration::from_secs(70))
-                .keep_alive(true)
-                .serve_connection(TokioIo::new(stream), service);
-            if let Err(error) = connection.await {
-                tracing::debug!(%error, "connection ended");
-            }
-        });
+        async move { Ok::<_, Infallible>(handle(&router, request, peer).await) }
+    });
+    let connection = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(70))
+        .keep_alive(true)
+        .serve_connection(TokioIo::new(stream), service);
+    if let Err(error) = connection.await {
+        tracing::debug!(%error, "connection ended");
+    }
+}
+
+/// Serve the workers of this machine's containers on a socket, until the task is dropped.
+#[cfg(unix)]
+pub async fn serve_workers(socket: &std::path::Path, router: Arc<Router>) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    if let Some(folder) = socket.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)?;
+    }
+    // What a daemon before this one left; its port is ours by now.
+    match std::fs::remove_file(socket) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let listener = tokio::net::UnixListener::bind(socket)?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+    loop {
+        let (stream, _) = listener.accept().await?;
+        tokio::spawn(converse(stream, Arc::clone(&router), Peer::Socket));
     }
 }
 
@@ -326,22 +361,22 @@ fn tokio_stream_of(
 /// from the network (LAN, VPN) must name this machine by an IP address or one of
 /// its own names (so a rebinding page cannot reach it), and its data-plane
 /// requests must carry the router token (never relayed on its own login).
-async fn handle(
-    router: &Router,
-    mut request: Request<Incoming>,
-    peer: SocketAddr,
-) -> Response<Body> {
+async fn handle(router: &Router, mut request: Request<Incoming>, peer: Peer) -> Response<Body> {
     crate::former::request(&mut request);
     let path = request.uri().path().to_owned();
     if path == "/__cdeck/healthz" {
         return healthz(router);
     }
-    let local = peer.ip().is_loopback();
+    let from = match peer {
+        Peer::Address(peer) => Some(peer.ip().is_loopback()),
+        Peer::Socket => None,
+    };
+    let local = from == Some(true);
     let host = request.headers().get(http::header::HOST);
-    let named = if local {
-        loopback_host(host, router.port())
-    } else {
-        network_host(host, router.port(), &router.names)
+    let named = match from {
+        Some(true) => loopback_host(host, router.port()),
+        Some(false) => network_host(host, router.port(), &router.names),
+        None => false,
     };
     // The worker of a session, by its ticket. A page that rebinds a name has none, so a worker in
     // a container may call this machine what it is called there.

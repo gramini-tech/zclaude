@@ -41,7 +41,7 @@ fn main() -> std::process::ExitCode {
         return cdeck::native::keep::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
     }
     let env = Env::process();
-    if let [first, id] = argv.as_slice()
+    if let [first, id, rest @ ..] = argv.as_slice()
         && first == "session"
     {
         let _log = logger::init(
@@ -52,7 +52,7 @@ fn main() -> std::process::ExitCode {
                 ..logger::Options::default()
             },
         );
-        return cdeck::session::worker::main(id, &env);
+        return cdeck::session::worker::main(id, rest == ["--inside"], &env);
     }
     // The MCP server owns stdout for protocol: no banner, no run log on it.
     if argv.first().map(String::as_str) == Some("mcp") && argv.len() == 1 {
@@ -438,6 +438,16 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     let keep_router = Arc::clone(&router);
     let _following = cdeck::router::ranker::start(&router, machine, &home);
     let sessions = router.sessions.clone();
+    // For workers in containers, where a container can reach a socket of this machine.
+    #[cfg(target_os = "linux")]
+    tokio::spawn({
+        let (socket, router) = (home.socket(), Arc::clone(&router));
+        async move {
+            if let Err(error) = server::serve_workers(&socket, router).await {
+                tracing::error!(socket = %socket.display(), %error, "sessions in containers cannot work");
+            }
+        }
+    });
     let served = tokio::spawn(server::serve(listener, router));
     // They dial this daemon, so it answers first.
     std::thread::spawn(move || sessions.as_ref().map(Sessions::resume));

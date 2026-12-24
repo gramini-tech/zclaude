@@ -151,6 +151,9 @@ pub struct Opened {
     pub profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<String>,
+    /// The container image it works in; without one it works on the machine itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,6 +375,7 @@ mod tests {
                 harness: "native".into(),
                 profile: Some("work".into()),
                 tier: None,
+                image: None,
             }),
             Body::Window {
                 system: "a".into(),

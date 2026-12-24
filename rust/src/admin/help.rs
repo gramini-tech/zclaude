@@ -79,10 +79,13 @@ const START: &str = r"Start Claude Code
 const RUN: &str = r#"Give a prompt to a session of its own
 
   cdeck run "<prompt>"          open a session here, give it the prompt and print its answer.
-                                  What is piped in is added to the prompt. What it does is said on
+                                  What is piped in is added to the prompt, or is the prompt (`-` or
+                                  no prompt waits for it). What it does is said on
                                   standard error where that is a terminal
       --resume <id>             go on with a session instead of opening one
-      --on <harness>            what does the work (native: cdeck's own)
+      --on <harness>            what does the work: native, cdeck's own, or claude-code
+      --in <image>              work in a container of this image, which podman has and which has
+                                  cdeck in it. The container gets this folder and no login
       --profile <name>          the account it is to use first
       --tier T                  how strong a model it works with (T1 to T5; default T2)
       --json                    every event of the session as a line of JSON

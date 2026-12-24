@@ -2,6 +2,7 @@
 
 mod attempts;
 mod command_check;
+mod deck_contract;
 mod goldens_node;
 mod helpers_route;
 mod relay;

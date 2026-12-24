@@ -13,6 +13,8 @@ use crate::model::paths::Home;
 
 const LOG: &str = "log.jsonl";
 const LOCK: &str = "writer.lock";
+/// The lock of the process that started the writer's container.
+const OUTSIDE: &str = "outside.lock";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LogError {
@@ -153,10 +155,20 @@ impl Writer {
 /// no record that could be stale.
 #[must_use]
 pub fn is_live(dir: &Path) -> bool {
-    let Ok(lock) = File::open(dir.join(LOCK)) else {
-        return false;
-    };
-    matches!(lock.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
+    [LOCK, OUTSIDE].iter().any(|name| {
+        File::open(dir.join(name))
+            .is_ok_and(|lock| matches!(lock.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
+    })
+}
+
+/// Hold a session whose writer is in a container, for as long as the file is kept.
+pub fn hold_outside(home: &Home, id: &SessionId) -> Result<File, LogError> {
+    let lock = private(&dir_of(home, id)?.join(OUTSIDE))?;
+    lock.try_lock().map_err(|_| LogError::Held {
+        id: id.0.clone(),
+        pid: "of its container".to_owned(),
+    })?;
+    Ok(lock)
 }
 
 /// The events after number `after`, oldest first.
@@ -366,6 +378,7 @@ pub(crate) mod testkit {
             harness: "native".into(),
             profile: None,
             tier: None,
+            image: None,
         }
     }
 }

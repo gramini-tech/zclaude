@@ -6,8 +6,8 @@ idle_hours = 24
 
 [[build]]
 path = "rust/target"
-# Set from a full debug and release build plus a quarter once slice 1 is measured.
-gib = 45
+# A full debug and release build is 7.8 GiB (24 Dec 2026); plus a quarter.
+gib = 10
 clean = ["cargo", "clean", "--manifest-path", "rust/Cargo.toml"]
 
 # Binaries to go back to: the current one and three before it.

@@ -2,7 +2,7 @@
 //! GitHub releases, install and uninstall, and the editor item (Node's self-commands,
 //! update, help and vscode-commands; the run log's writer is `crate::model::logger`).
 
-mod claude;
+pub(crate) mod claude;
 mod commands;
 mod doctor;
 pub(crate) mod editor;

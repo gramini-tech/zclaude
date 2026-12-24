@@ -18,7 +18,7 @@ const MARK: &str = "cdeck-env-begins";
 #[must_use]
 pub fn find(env: &Env) -> Arc<ShellEnv> {
     let found: Arc<ShellEnv> = Arc::default();
-    let shell = env.get("SHELL").unwrap_or("/bin/sh").to_owned();
+    let shell = shell_of(env);
     if cfg!(unix) {
         let slot = Arc::clone(&found);
         std::thread::spawn(move || {
@@ -30,10 +30,40 @@ pub fn find(env: &Env) -> Arc<ShellEnv> {
     found
 }
 
+/// All of them, waited for: for a program whose own parts read them as it starts. Where the shell
+/// does not say, this process's.
+#[must_use]
+pub fn whole(env: &Env) -> Vec<(OsString, OsString)> {
+    let asked = cfg!(unix).then(|| ask(&shell_of(env))).flatten();
+    asked.unwrap_or_else(|| {
+        std::env::vars_os()
+            .filter(|(name, _)| !is_of_a_session(name))
+            .collect()
+    })
+}
+
+fn shell_of(env: &Env) -> String {
+    env.get("SHELL").unwrap_or("/bin/sh").to_owned()
+}
+
+/// Whether a variable belongs to the Claude Code session that this process was started from: one
+/// that a new session must not take for its own. Those that a person sets are in their settings
+/// or their shell, and come from there.
+fn is_of_a_session(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    ["CLAUDE", "ANTHROPIC_"]
+        .iter()
+        .any(|start| name.starts_with(start))
+        || ["CDECK_EXEC_DEPTH", "CDECK_HOST", "CDECK_ROUTER"].contains(&name.as_ref())
+}
+
 fn ask(shell: &str) -> Option<Vec<(OsString, OsString)>> {
     let mut command = Command::new(shell);
     // Interactive too: many put their PATH where only interactive shells read it.
     command.args(["-l", "-i", "-c", &format!("echo; echo {MARK}; env")]);
+    for (name, _) in std::env::vars_os().filter(|(name, _)| is_of_a_session(name)) {
+        command.env_remove(name);
+    }
     crate::native::keep::group::own(&mut command);
     let ran = crate::model::proc::run(&mut command, None, LIMIT).ok()?;
     let found = parse(&ran.stdout);

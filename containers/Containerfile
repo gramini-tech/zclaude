@@ -1,0 +1,11 @@
+# Where a session works that is started with `cdeck run --in <image>`. Build it on a machine that has the
+# static cdeck for its architecture in the build folder:
+#
+#   podman build -t cdeck-tools -f containers/Containerfile <folder with cdeck>
+#
+# Use it as it is, or start your own from it with what your project needs.
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates git python3 ripgrep \
+  && rm -rf /var/lib/apt/lists/*
+COPY cdeck /usr/local/bin/cdeck

@@ -69,10 +69,11 @@ pub struct Grant {
 pub enum Scope {
     Once,
     Session,
-    /// In one project, until a time.
+    /// In one project, until a time or until it is taken back.
     Project {
         root: String,
-        until_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until_ms: Option<u64>,
     },
 }
 
@@ -108,6 +109,9 @@ pub enum FieldKind {
         options: Vec<Choice>,
         #[serde(default)]
         many: bool,
+        /// Whether an answer in one's own words is one too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        free: bool,
     },
     /// `YYYY-MM-DD`.
     Date,
@@ -259,12 +263,14 @@ fn check_field(kind: &FieldKind, value: &Value) -> Result<(), String> {
         FieldKind::Switch => {
             value.as_bool().ok_or("this is on or off")?;
         }
-        FieldKind::Choice { options, many } => {
+        FieldKind::Choice {
+            options,
+            many,
+            free,
+        } => {
             let one = |v: &Value| {
                 let given = v.as_str().ok_or("choose one of the options")?;
-                options
-                    .iter()
-                    .any(|o| o.value == given)
+                (options.iter().any(|o| o.value == given) || (*free && !given.trim().is_empty()))
                     .then_some(())
                     .ok_or("choose one of the options")
             };
@@ -356,6 +362,7 @@ mod tests {
                 help: String::new(),
             }],
             many,
+            free: false,
         };
         let ask = ask(Want::Form {
             fields: vec![

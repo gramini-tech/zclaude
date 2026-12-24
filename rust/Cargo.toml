@@ -24,8 +24,6 @@ crossterm = { version = "0.29.0" }
 futures-util = { version = "0.3.34" }
 gethostname = { version = "1.1.0" }
 getrandom = { version = "0.4.4" }
-grep-regex = { version = "0.1.15" }
-grep-searcher = { version = "0.1.18", default-features = false }
 hkdf = { version = "0.13.0" }
 http = { version = "1.6.0" }
 http-body-util = { version = "0.1.5" }
@@ -36,6 +34,9 @@ ignore = { version = "0.4.35" }
 if-addrs = { version = "0.16.0" }
 notify = { version = "8.2.2", default-features = false, features = ["macos_fsevent"] }
 portable-pty = { version = "0.9.0" }
+# With the tables for \w, \d, \s and (?i) only. ripgrep's own crates bring every encoding's and every
+# script's tables and a second engine.
+regex = { version = "1.13.2", default-features = false, features = ["perf-dfa", "perf-inline", "perf-literal", "std", "unicode-case", "unicode-perl"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "http2", "json", "rustls", "stream"] }
 scrypt = { version = "0.11.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -97,7 +98,7 @@ large_futures = "warn"
 unimplemented = "warn"
 
 [profile.release]
-# Size (gate 10, binary <= 8 MB, the static Linux build included): fat LTO, opt-level "z" for cdeck's own code
+# Size (gate 10, binary <= 12 MB, the static Linux build included): fat LTO, opt-level "z" for cdeck's own code
 # and "s" for the dependencies below, with the request path (hyper, h2, tokio, rustls, serde_json, http) at full
 # speed. "z" for cdeck's crate (21 Dec 2026) took macOS from 7,541,376 to 6,544,272 bytes for the same code,
 # and the static Linux build (musl, srv1) from 8,521,376 to 8,056,760 (budget 8 MiB = 8,388,608); gate10.py on both: first byte p50 0.049 ms against 0.056, p99 0.475

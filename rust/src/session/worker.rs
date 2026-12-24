@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
+use super::container;
 use super::event::{Fault, TurnEnd};
 use super::ids::SessionId;
 use super::journal::{Journal, Taken};
-use super::log::LogError;
+use super::log::{self, LogError};
 use super::order::{Order, Refused, What};
 use crate::harness::{self, Delta, Live, Models, Place, Running, Start};
 use crate::model::env::Env;
@@ -23,6 +24,8 @@ use crate::model::paths::Home;
 
 /// With nothing to do for this long, the process ends.
 const IDLE: Duration = Duration::from_secs(600);
+/// The same for one whose harness could not start.
+const BROKEN: Duration = Duration::from_secs(1);
 /// How long the worker before this one may take to let go of the log.
 const HELD: Duration = Duration::from_secs(5);
 /// How long the daemon holds a request for orders that has none to give.
@@ -34,10 +37,23 @@ pub const HOLD: Duration = Duration::from_secs(20);
 pub struct Dial {
     pub daemon: String,
     pub ticket: String,
+    /// The daemon's socket, for a worker in a container without a network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socket: Option<PathBuf>,
     pub place: Place,
     /// Seconds without work before it ends; for tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_ms: Option<u64>,
+}
+
+impl Dial {
+    fn models(&self) -> Models {
+        Models {
+            base: self.daemon.clone(),
+            ticket: self.ticket.clone(),
+            socket: self.socket.clone(),
+        }
+    }
 }
 
 /// What a worker says when it asks for orders: what became of the ones it got.
@@ -77,8 +93,9 @@ pub struct Feed {
     pub live: Vec<Delta>,
 }
 
-pub fn main(id: &str, env: &Env) -> ExitCode {
-    match start(id, env) {
+/// `inside`: in the container that the session has, started by the process outside it.
+pub fn main(id: &str, inside: bool, env: &Env) -> ExitCode {
+    match start(id, inside, env) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(session = id, "{error:#}");
@@ -87,17 +104,31 @@ pub fn main(id: &str, env: &Env) -> ExitCode {
     }
 }
 
-fn start(id: &str, env: &Env) -> anyhow::Result<()> {
+fn start(id: &str, inside: bool, env: &Env) -> anyhow::Result<()> {
     let mut said = String::new();
     std::io::stdin().read_to_string(&mut said)?;
     let dial: Dial = serde_json::from_str(&said)?;
     let home = Home::from_env(env)?;
     let program = std::env::current_exe()?;
+    let id = id.into();
+    let fault = if inside {
+        container::say_it_runs()?;
+        None
+    } else {
+        let (opened, _) = log::ends(&log::dir_of(&home, &id)?, 0)?;
+        match opened.image.as_deref() {
+            None => None,
+            Some(image) => match container::lead(&home, &opened, image, &dial, env)? {
+                None => return Ok(()),
+                fault => fault,
+            },
+        }
+    };
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?
-        .block_on(work(&home, &id.into(), env.clone(), dial, program))
+        .block_on(work(&home, &id, env.clone(), dial, program, fault))
 }
 
 /// Open the log, waiting for a worker that is just ending.
@@ -113,13 +144,15 @@ async fn open(home: &Home, id: &SessionId) -> Result<Journal, LogError> {
     }
 }
 
-/// Be the worker of session `id` until there is nothing left to do.
+/// Be the worker of session `id` until there is nothing left to do. With a `fault` known already,
+/// that is the answer to what is waiting.
 pub async fn work(
     home: &Home,
     id: &SessionId,
     env: Env,
     dial: Dial,
     program: PathBuf,
+    fault: Option<Fault>,
 ) -> anyhow::Result<()> {
     let journal = Arc::new(open(home, id).await?);
     let live = Live::default();
@@ -129,28 +162,30 @@ pub async fn work(
         journal: Arc::clone(&journal),
         live,
         place: dial.place,
-        models: Models {
-            base: dial.daemon.clone(),
-            ticket: dial.ticket.clone(),
-        },
+        models: dial.models(),
         env,
         program,
     };
     let name = journal.opened().harness.clone();
-    let opened = harness::find(&name)
-        .ok_or_else(|| Fault::new(format!("There is no harness {name:?} in this version.")))
-        .and_then(|harness| harness.open(start));
+    let opened = match fault {
+        Some(fault) => Err(fault),
+        None => harness::find(&name)
+            .ok_or_else(|| Fault::new(format!("There is no harness {name:?} in this version.")))
+            .and_then(|harness| harness.open(start)),
+    };
+    let mut idle = dial.idle_ms.map_or(IDLE, Duration::from_millis);
     let mut running: Box<dyn Running> = match opened {
         Ok(running) => running,
         Err(fault) => {
             journal.end(None, TurnEnd::Failed(fault.clone()))?;
+            // The next prompt is a new try.
+            idle = idle.min(BROKEN);
             Box::new(Broken {
                 journal: Arc::clone(&journal),
                 fault,
             })
         }
     };
-    let idle = dial.idle_ms.map_or(IDLE, Duration::from_millis);
     serve(&link, &journal, running.as_mut(), idle).await;
     drop(running);
     // The last events reach whoever watches before the process is gone.
@@ -264,12 +299,7 @@ struct Link {
 impl Link {
     fn new(id: &SessionId, dial: &Dial) -> Self {
         Self {
-            client: reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(5))
-                .build()
-                .unwrap_or_default(),
+            client: dial.models().client(),
             base: format!("{}/__cdeck/api/sessions/{id}", dial.daemon),
             ticket: dial.ticket.clone(),
         }

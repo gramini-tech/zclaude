@@ -314,6 +314,13 @@ impl Home {
         self.root.join("sessions")
     }
 
+    /// Where a worker without a network reaches the daemon. In a folder of its own, which a
+    /// container is given whole.
+    #[must_use]
+    pub fn socket(&self) -> PathBuf {
+        self.root.join("run/router.sock")
+    }
+
     #[must_use]
     pub fn credentials_lock(&self) -> PathBuf {
         self.root.join("credentials.lock")

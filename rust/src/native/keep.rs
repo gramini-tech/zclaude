@@ -5,6 +5,9 @@
 //! Its standard output is the command's (both streams, straight into a pile). On its own
 //! standard error it says one line, `exit <code>`, when the command ends; it stays while
 //! something the command left behind still runs.
+//!
+//! With `--talk` the pipe is also the command's input, and its errors are kept apart from its
+//! output: a program that is spoken to, such as another harness.
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -17,7 +20,7 @@ const GRACE: Duration = Duration::from_secs(2);
 /// How often it is looked whether something the command left behind still runs.
 const LOOK: Duration = Duration::from_millis(500);
 
-/// `keep [--from <file>] -- <program> <argument>...`
+/// `keep [--from <file> | --talk] -- <program> <argument>...`
 pub fn main(args: &[OsString]) -> ExitCode {
     match keep(args) {
         Ok(()) => ExitCode::SUCCESS,
@@ -36,30 +39,38 @@ fn say(line: &str) {
 
 fn keep(args: &[OsString]) -> std::io::Result<()> {
     let bad = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, why.to_owned());
-    let (from, command) = match args {
+    let (stdin, talks, command) = match args {
         [flag, file, dashes, command @ ..] if flag == "--from" && dashes == "--" => {
-            (Some(file), command)
+            (Stdio::from(File::open(file)?), false, command)
         }
-        [dashes, command @ ..] if dashes == "--" => (None, command),
-        _ => return Err(bad("usage: keep [--from <file>] -- <command>")),
+        [flag, dashes, command @ ..] if flag == "--talk" && dashes == "--" => {
+            (Stdio::piped(), true, command)
+        }
+        [dashes, command @ ..] if dashes == "--" => (Stdio::null(), false, command),
+        _ => return Err(bad("usage: keep [--from <file> | --talk] -- <command>")),
     };
     let (program, rest) = command.split_first().ok_or_else(|| bad("no command"))?;
-    let stdin = match from {
-        Some(file) => Stdio::from(File::open(file)?),
-        None => Stdio::null(),
-    };
     let mut child = Command::new(program);
-    child
-        .args(rest)
-        .stdin(stdin)
-        .stderr(Stdio::from(same_output()?));
+    child.args(rest).stdin(stdin);
+    if !talks {
+        child.stderr(Stdio::from(same_output()?));
+    }
     group::own(&mut child);
     let mut child = child.spawn()?;
     let leader = child.id();
+    let mut to_child = child.stdin.take();
     // The worker is gone, or wants this ended.
     std::thread::spawn(move || {
-        let mut sink = [0u8; 64];
-        while std::io::stdin().read(&mut sink).is_ok_and(|n| n > 0) {}
+        let mut piece = [0u8; 16 * 1024];
+        while let Ok(n @ 1..) = std::io::stdin().read(&mut piece) {
+            // One that does not listen any more is ended by the end of this input all the same.
+            if let Some(to) = &mut to_child
+                && to.write_all(piece.get(..n).unwrap_or_default()).is_err()
+            {
+                to_child = None;
+            }
+        }
+        drop(to_child);
         group::end(leader, GRACE);
         std::process::exit(0);
     });

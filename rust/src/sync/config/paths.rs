@@ -82,14 +82,6 @@ fn home_dir(env: &crate::model::env::Env) -> PathBuf {
         .map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
-/// A path as Claude Code names a project directory: every non-alphanumeric character a `-`.
-#[must_use]
-pub fn slug_of(path: &str) -> String {
-    path.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
-}
-
 /// The memory directories that are not a person's: the Claude desktop app's scratch workspaces.
 #[must_use]
 pub fn is_scratch_workspace(slug: &str) -> bool {
@@ -242,7 +234,7 @@ pub fn expand_path(path: &str, home: &str) -> String {
 /// An entry's name from a file's path under `~/.claude`: a memory slug's home prefix becomes `${HOME}`.
 #[must_use]
 pub fn entry_name(relative_under_claude: &str, home: &str) -> String {
-    let home_slug = slug_of(home);
+    let home_slug = crate::harness::slug_of(home);
     relative_under_claude
         .split('/')
         .map(|part| match part.strip_prefix(&home_slug) {
@@ -257,7 +249,7 @@ pub fn entry_name(relative_under_claude: &str, home: &str) -> String {
 /// An entry's name as this machine's path under `~/.claude`: `${HOME}` becomes this machine's home slug.
 #[must_use]
 pub fn local_relative(entry: &str, home: &str) -> String {
-    let home_slug = slug_of(home);
+    let home_slug = crate::harness::slug_of(home);
     entry
         .split('/')
         .map(|part| match part.strip_prefix(HOME_TOKEN) {

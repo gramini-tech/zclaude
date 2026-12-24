@@ -2,7 +2,7 @@
 //! is one like any other: it can be watched and answered elsewhere meanwhile, and gone on with
 //! afterwards.
 
-use std::io::{IsTerminal as _, Read as _, Write as _};
+use std::io::{IsTerminal as _, Write as _};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -16,6 +16,8 @@ use crate::session::ids::{ItemId, SessionId};
 
 /// The session waits for an answer that nobody here can give.
 const WAITING: i32 = 3;
+/// How long the first of what is piped in may take when there is a prompt without it.
+const FIRST: Duration = Duration::from_secs(3);
 /// How long the daemon may take to start.
 const START: Duration = Duration::from_secs(15);
 /// How long a daemon that went away in the middle may take to come back.
@@ -29,6 +31,8 @@ struct Asked {
     tier: Option<String>,
     profile: Option<String>,
     resume: Option<String>,
+    /// The container image to work in.
+    image: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Asked, CliError> {
@@ -53,6 +57,7 @@ fn parse(args: &[String]) -> Result<Asked, CliError> {
             "--tier" => &mut asked.tier,
             "--profile" => &mut asked.profile,
             "--resume" => &mut asked.resume,
+            "--in" => &mut asked.image,
             flag if flag.starts_with("--") => {
                 return Err(CliError::usage(format!("`cdeck run` has no {flag}."))
                     .with_hint("`cdeck help run` lists its options."));
@@ -76,9 +81,15 @@ fn parse(args: &[String]) -> Result<Asked, CliError> {
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     let mut asked = parse(&parsed.passthrough)?;
     // What is piped in goes with the prompt, or is the prompt.
+    let waits = asked.prompt.is_empty() || asked.prompt == "-";
+    if asked.prompt == "-" {
+        asked.prompt.clear();
+    }
     if !std::io::stdin().is_terminal() {
-        let mut piped = String::new();
-        std::io::stdin().read_to_string(&mut piped)?;
+        let piped = piped(std::io::stdin(), (!waits).then_some(FIRST))?.unwrap_or_else(|| {
+            cli::warn("Nothing was piped in, so the prompt goes as it is.");
+            String::new()
+        });
         if !piped.trim().is_empty() {
             if !asked.prompt.is_empty() {
                 asked.prompt.push_str("\n\n");
@@ -154,6 +165,39 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     }
 }
 
+/// All that is piped in. `None`: whoever started this left the pipe open and sent nothing for
+/// `patience`, as schedulers and editors do; without one it is waited for.
+fn piped(
+    mut from: impl std::io::Read + Send + 'static,
+    patience: Option<Duration>,
+) -> std::io::Result<Option<String>> {
+    let (say, hear) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut all = vec![0; 1];
+        let read = from.read(&mut all).and_then(|n| {
+            all.truncate(n);
+            let _ = say.send(None);
+            if n > 0 {
+                from.read_to_end(&mut all)?;
+            }
+            Ok(all)
+        });
+        let _ = say.send(Some(read));
+    });
+    let first = match patience {
+        Some(patience) => match hear.recv_timeout(patience) {
+            Ok(first) => first,
+            Err(_) => return Ok(None),
+        },
+        None => None,
+    };
+    let read = first.or_else(|| hear.iter().flatten().next());
+    let bytes = read.unwrap_or_else(|| Err(std::io::Error::other("the input was not read")))?;
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| std::io::Error::other("what was piped in is not text"))
+}
+
 fn word_of(end: &TurnEnd) -> String {
     match serde_json::to_value(end) {
         Ok(Value::String(word)) => word,
@@ -191,6 +235,7 @@ fn session(client: &Client, asked: &Asked) -> Result<(SessionId, u64), CliError>
         "sessions",
         &json!({
             "id": id, "cwd": cwd, "harness": asked.on, "tier": asked.tier, "profile": asked.profile,
+            "image": asked.image,
         }),
     )?;
     Ok((id, 0))
@@ -285,10 +330,21 @@ impl Watch {
 
 /// A call in one line: the tool, and the first words of what it was given.
 fn step(name: &str, input: &Value) -> String {
-    let said = ["run", "path", "pattern", "outcome", "question"]
-        .iter()
-        .find_map(|key| input.get(key).and_then(Value::as_str))
-        .map_or_else(|| input.to_string(), str::to_owned);
+    let said = [
+        "run",
+        "command",
+        "path",
+        "file_path",
+        "pattern",
+        "url",
+        "query",
+        "outcome",
+        "question",
+        "description",
+    ]
+    .iter()
+    .find_map(|key| input.get(key).and_then(Value::as_str))
+    .map_or_else(|| input.to_string(), str::to_owned);
     let line = said.lines().next().unwrap_or_default();
     let cut: String = line.chars().take(100).collect();
     format!("{name} {cut}")
@@ -300,6 +356,25 @@ mod tests {
 
     fn args(all: &[&str]) -> Vec<String> {
         all.iter().map(|a| (*a).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_pipe_that_is_left_open_does_not_hold_the_prompt_up() {
+        let soon = Some(Duration::from_millis(50));
+        let (open, held) = std::io::pipe().unwrap();
+        assert_eq!(piped(open, soon).unwrap(), None);
+        drop(held);
+        let (open, mut slow) = std::io::pipe().unwrap();
+        slow.write_all(b"a").unwrap();
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            slow.write_all(b"b").unwrap();
+        });
+        assert_eq!(piped(open, soon).unwrap(), Some("ab".to_owned()));
+        late.join().unwrap();
+        assert_eq!(piped(&b""[..], soon).unwrap(), Some(String::new()));
+        assert_eq!(piped(&b"all"[..], None).unwrap(), Some("all".to_owned()));
+        assert!(piped(&b"\xff"[..], None).is_err());
     }
 
     #[test]

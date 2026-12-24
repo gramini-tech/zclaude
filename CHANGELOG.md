@@ -14,6 +14,12 @@ The program, its folder, its variables, its services and its extension are calle
   the daemon and has its own process: it goes on when the terminal closes or the daemon restarts, and
   `cdeck run --resume <id>` goes on with it. `--json` prints its events. The exit code is 0 when done, 1 when failed, 3
   when a question waits for an answer and 130 when stopped.
+- `cdeck run --on claude-code` gives the prompt to your own Claude Code instead, as it is installed, with your settings
+  and hooks. Its permission requests, questions and plans arrive in the session like Native's and can be answered from
+  anywhere; a turn whose process died goes on in the same Claude Code session.
+- `cdeck run --in <image>` works in a podman container, which gets the project's folder and the session's own, and no
+  login, token or other file of yours. On Linux it has no network either and reaches models through the daemon; on macOS
+  the network stays open. `containers/Containerfile` makes an image to start from.
 
 ## 0.7.0: zclaude in Rust
 

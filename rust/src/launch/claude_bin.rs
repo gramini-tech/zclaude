@@ -8,7 +8,7 @@ use crate::model::cli::{CliError, exit};
 use crate::model::env::Env;
 use crate::model::paths::{Home, canonical_config_dir};
 
-const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set CDECK_CLAUDE_BIN=/path/to/claude.";
+pub(crate) const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set CDECK_CLAUDE_BIN=/path/to/claude.";
 
 fn canonical(path: &Path) -> PathBuf {
     let cwd = std::env::current_dir().unwrap_or_default();
