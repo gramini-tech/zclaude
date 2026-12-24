@@ -13,10 +13,18 @@ use crate::harness::{Delta, DeltaOf, Live};
 use crate::session::event::{Fault, Kept};
 use crate::session::ids::{CallId, ItemId, RequestId};
 
+/// Who is to answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wish {
+    pub tier: String,
+    /// How hard it is to think, where that is not left to it.
+    pub effort: Option<String>,
+}
+
 /// One question of the loop's.
 #[derive(Debug)]
 pub struct Request<'a> {
-    pub tier: &'a str,
+    pub wish: &'a Wish,
     /// What the reply may have, in tokens.
     pub limit: u64,
     /// Said at its end, and not kept in the window.
@@ -49,11 +57,14 @@ impl Asker {
             told => return told,
         };
         let part = |name: &str| body.get(name).map(Value::to_string).unwrap_or_default();
-        let tier = body.get("model").and_then(Value::as_str);
+        let word = |at: &str| body.pointer(at).and_then(Value::as_str).map(str::to_owned);
         let mut program = self
             .start(Wanted {
                 plan,
-                tier: tier.unwrap_or_default().to_owned(),
+                wish: Wish {
+                    tier: word("/model").unwrap_or_default(),
+                    effort: word("/output_config/effort"),
+                },
                 system: part("system"),
                 tools: part("tools"),
                 from: None,
@@ -108,7 +119,8 @@ impl Drive {
     ) -> Result<Reply, NoReply> {
         if let Some(program) = self.program.take() {
             let (kept, new) = window.since_kept();
-            let goes_on = kept.is_some_and(|kept| program.stands_at(kept));
+            let goes_on =
+                program.is_for(request.wish) && kept.is_some_and(|k| program.stands_at(k));
             if goes_on && new.iter().all(|m| m.role == Role::User) {
                 let content = content(new, request.say);
                 match self.hear(program, content, request, live, cancel).await {
@@ -120,7 +132,7 @@ impl Drive {
         }
         let mut refused: Vec<(String, Fault)> = Vec::new();
         loop {
-            let body = window.request_with(request.tier, request.limit, request.say);
+            let body = window.request_with(request.wish, request.limit, request.say);
             let asked = (self.asker.model).ask(body, &request.item, &request.id, live, cancel);
             let plan = match asked.await {
                 Err(NoReply::Program(plan)) => plan,
@@ -153,7 +165,7 @@ impl Drive {
             let (system, tools) = window.prefix();
             let wanted = Wanted {
                 plan: plan.to_owned(),
-                tier: request.tier.to_owned(),
+                wish: request.wish.clone(),
                 system: system.to_owned(),
                 tools: tools.to_owned(),
                 from: from.clone(),

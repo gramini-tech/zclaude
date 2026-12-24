@@ -316,3 +316,30 @@ fn without_a_place() -> drive::Asker {
         None,
     )
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_is_started_again_for_another_model_or_effort() {
+    let mut rig = rig(
+        vec![Says::Program("max"), Says::Program("max")],
+        &[Says::Words("one"), Says::Words("two"), Says::Words("three")],
+    );
+    say(&mut rig, "go").await;
+    say(&mut rig, "on").await;
+    let args = lines(&rig, "args");
+    assert!(args.len() == 1 && !args[0].contains("--effort"), "{args:?}");
+    let values = [("tier", "T1"), ("effort", "low")].map(|(key, word)| (key.into(), json!(word)));
+    rig.order(What::Set {
+        values: values.into(),
+    })
+    .unwrap();
+    say(&mut rig, "and on").await;
+    let args = lines(&rig, "args");
+    let session = kept(&rig)[0].clone().unwrap().session;
+    for part in [
+        "--model fable",
+        "--effort low",
+        &format!("--resume {session} --resume-session-at a2"),
+    ] {
+        assert!(args[1].contains(part), "{part}: {}", args[1]);
+    }
+}

@@ -32,6 +32,7 @@ use crate::session::event::{Author, Body, FORMAT, Fault, Opened, TurnEnd};
 use crate::session::ids::{OrderId, PileId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError, Tail, Writer};
+use crate::session::options;
 use crate::session::order::{Order, Refused, What};
 use crate::session::pile::{INLINE_MAX, Piles};
 use crate::session::reading::{Glance, Reading as _, State, live};
@@ -214,6 +215,9 @@ impl Sessions {
                 "There is no harness {harness:?}."
             )));
         };
+        options::check_tier(open.tier.as_deref())
+            .and_then(|()| options::check(&known.options(Place::Headless), &open.set))
+            .map_err(ApiError::invalid)?;
         if !open.cwd.is_absolute() || !open.cwd.is_dir() {
             return Err(ApiError::invalid(format!(
                 "{} is not a folder here.",

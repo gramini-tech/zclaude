@@ -2,7 +2,7 @@
 //! screen it speaks its stream-json protocol to the session's worker: prompts and answers go in,
 //! asks come out, and what it did is read from the transcript it keeps anyway.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -21,6 +21,7 @@ use super::{
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::tiers::{Tier, Tiers};
+use crate::native::gate::mode::Mode;
 use crate::session::ask::Field;
 use crate::session::block::Block;
 use crate::session::event::{Body, Fault, Opened, Part, TurnEnd, calls};
@@ -28,7 +29,9 @@ use crate::session::handoff;
 use crate::session::ids::{AskId, ItemId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError};
+use crate::session::options::{self, Chosen, EFFORT, MODE, SET, TIER};
 use crate::session::order::{Order, Refused, What};
+use crate::session::reading::read;
 
 mod asks;
 pub mod plan;
@@ -83,7 +86,7 @@ impl Harness for ClaudeCode {
     }
 
     fn options(&self, _: Place) -> Vec<Field> {
-        vec![]
+        options::fields()
     }
 
     fn open(&self, start: Start) -> Result<Box<dyn Running>, Fault> {
@@ -172,6 +175,7 @@ enum Do {
         ask: AskId,
         value: Value,
     },
+    Set(BTreeMap<String, Value>),
     Stop,
 }
 
@@ -196,7 +200,8 @@ impl Running for AtWork {
                 value: value.clone(),
             },
             What::Stop | What::End => Do::Stop,
-            What::Set { .. } | What::Compact | What::Rewind { .. } | What::Other(_) => {
+            What::Set { values } => Do::Set(values.clone()),
+            What::Compact | What::Rewind { .. } | What::Other(_) => {
                 return Err(Refused::Cannot(
                     "Claude Code does that in its own window.".to_owned(),
                 ));
@@ -386,6 +391,10 @@ impl Team {
                 }
                 Ok(())
             }
+            Do::Set(values) => {
+                self.set(&values);
+                Ok(())
+            }
             Do::Stop => self.stop(),
         }
     }
@@ -401,6 +410,42 @@ impl Team {
         }));
         if !self.journal.unanswered().is_empty() {
             self.stop_by = Some(Instant::now() + STOPS);
+        }
+        Ok(())
+    }
+
+    /// Tell the program that runs; one that is started later is started with it.
+    fn set(&self, values: &BTreeMap<String, Value>) {
+        let Some(program) = &self.program else { return };
+        for (key, value) in values {
+            let Some(word) = value.as_str() else { continue };
+            let request = match key.as_str() {
+                TIER => word_of(self.journal.home(), word)
+                    .map(|model| json!({ "subtype": "set_model", "model": model })),
+                EFFORT => Some(json!({
+                    "subtype": "apply_flag_settings", "settings": { "effortLevel": word },
+                })),
+                MODE => Mode::of(word)
+                    .map(|mode| json!({ "subtype": "set_permission_mode", "mode": mode.theirs() })),
+                _ => None,
+            };
+            if let Some(request) = request {
+                program.say(&json!({
+                    "type": "control_request", "request_id": format!("{SET}{key}.{word}"), "request": request,
+                }));
+            }
+        }
+    }
+
+    /// What it answers to a setting is told where it is no.
+    fn was_set(&self, line: &Value) -> Result<(), LogError> {
+        let answer = line.get("response").unwrap_or(&Value::Null);
+        if let Some(asked) = text(answer, "request_id").strip_prefix(SET)
+            && let Some((key, word)) = asked.split_once('.')
+            && text(answer, "subtype") == "error"
+        {
+            let why = text(answer, "error");
+            self.journal.append(options::refused(key, word, why))?;
         }
         Ok(())
     }
@@ -440,8 +485,25 @@ impl Team {
         let vars = tokio::task::spawn_blocking(move || crate::native::shell_env::whole(&env))
             .await
             .map_err(|error| Fault::new(error.to_string()))?;
-        let tier = opened.tier.as_deref();
-        let model = tier.and_then(|tier| word_of(self.journal.home(), tier));
+        let events = self
+            .journal
+            .events()
+            .map_err(|e| Fault::new(e.to_string()))?;
+        let chosen = read::<Chosen>(&events);
+        let mode = chosen.mode.as_deref().and_then(Mode::of);
+        let flags = [
+            (
+                "--model",
+                chosen
+                    .tier
+                    .and_then(|tier| word_of(self.journal.home(), &tier)),
+            ),
+            ("--effort", chosen.effort),
+            (
+                "--permission-mode",
+                mode.map(|mode| mode.theirs().to_owned()),
+            ),
+        ];
         let mut command = Command::new(&self.cdeck);
         command
             .args(program::through(&self.cdeck, opened.profile.as_deref()))
@@ -451,7 +513,12 @@ impl Team {
                 if resumes { "--resume" } else { "--session-id" },
                 &self.uuid,
             ])
-            .args(model.map_or(vec![], |word| vec!["--model".to_owned(), word]))
+            .args(
+                flags
+                    .iter()
+                    .filter_map(|(flag, word)| Some([flag, word.as_deref()?]))
+                    .flatten(),
+            )
             .current_dir(&opened.cwd)
             .env_clear()
             .envs(vars);
@@ -500,6 +567,7 @@ impl Team {
                     self.void(&id)?;
                 }
             }
+            "control_response" => self.was_set(&line)?,
             "system" => self.jobs(&line),
             "result" => {
                 self.catch_up(BEHIND).await?;

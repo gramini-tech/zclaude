@@ -3,13 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::Lead;
 use crate::native::gate::mode::Mode;
 use crate::session::event::Body;
-use crate::session::handoff::MODE;
 use crate::session::log::LogError;
+use crate::session::options::{self, MODE, TIER};
 
 /// A setting asked of the agent.
 enum Setting {
@@ -43,13 +43,15 @@ impl Lead {
                     let _ = self.set_choice(MODE, &word).await;
                     Ok(())
                 }
+                // Which of its models is how strong is not known here.
+                TIER => Ok(()),
                 // It is set as the agent's session opens.
                 _ if self.client.is_none() => Ok(()),
                 "model" => self.set_model(&word).await,
                 other => self.set_option(other, &value).await,
             };
             if let Err(why) = outcome
-                && let Err(error) = self.tell(&key, &value, &why)
+                && let Err(error) = self.journal.append(options::refused(&key, &word, &why))
             {
                 tracing::warn!(%error, "what the agent refused is lost");
             }
@@ -119,16 +121,5 @@ impl Lead {
             Setting::Option { id, value } => client.set_option(&session.id, &id, &value).await,
         };
         asked.map_err(|error| error.to_string())
-    }
-
-    fn tell(&self, key: &str, value: &Value, why: &str) -> Result<(), LogError> {
-        self.journal
-            .append(Body::Told {
-                key: format!("set.{key}"),
-                value: json!({ "value": value, "refused": why }),
-                text: format!("{key} was not set: {why}"),
-                quoted: None,
-            })
-            .map(|_| ())
     }
 }

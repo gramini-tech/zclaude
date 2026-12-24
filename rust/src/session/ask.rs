@@ -255,7 +255,8 @@ impl Ask {
     }
 }
 
-fn check_form(fields: &[Field], answer: &Value) -> Result<(), String> {
+/// Whether `answer` fits a form; the error says which field is wrong.
+pub fn check_form(fields: &[Field], answer: &Value) -> Result<(), String> {
     let empty = Map::new();
     let values = match answer {
         Value::Object(values) => values,

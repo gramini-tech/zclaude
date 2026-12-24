@@ -17,8 +17,9 @@ use crate::session::event::{Author, Body, Event, FORMAT, Opened};
 use crate::session::handoff;
 use crate::session::ids::{ItemId, OrderId, SessionId};
 use crate::session::log::{self, Writer};
+use crate::session::options::{self, Chosen};
 use crate::session::order::What;
-use crate::session::reading::{Glance, live};
+use crate::session::reading::{Glance, live, read};
 
 /// How long the old session may take to stop.
 const STOPS: Duration = Duration::from_secs(20);
@@ -44,7 +45,7 @@ impl Sessions {
             let (sessions, from) = (Arc::clone(self), from.clone());
             off(move || sessions.whole(&from)).await?
         };
-        let opened = self.opened_for(&old.0, &to)?;
+        let opened = self.opened_for(&old.0, read::<Chosen>(&old.1), &to)?;
         let was_unfinished = handoff::is_unfinished(&old.1);
         if was_unfinished {
             self.stop_and_wait(from, &to.at).await?;
@@ -75,7 +76,8 @@ impl Sessions {
     }
 
     /// What opens the new session. Refused before anything is stopped when it could not work.
-    fn opened_for(&self, old: &Opened, to: &Move) -> Result<Opened, ApiError> {
+    fn opened_for(&self, old: &Opened, had: Chosen, to: &Move) -> Result<Opened, ApiError> {
+        options::check_tier(to.tier.as_deref()).map_err(ApiError::invalid)?;
         if to.id == old.id {
             return Err(ApiError::invalid("A session cannot move to itself."));
         }
@@ -110,7 +112,7 @@ impl Sessions {
             cwd: old.cwd.clone(),
             harness: known.id().to_owned(),
             profile,
-            tier: to.tier.clone().or_else(|| old.tier.clone()),
+            tier: to.tier.clone().or(had.tier),
             image: old.image.clone(),
         })
     }

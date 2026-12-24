@@ -29,6 +29,9 @@ while IFS= read -r line; do
     *'"behavior":"allow"'*)
       put '{"type":"user","uuid":"a2","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"a.txt","is_error":false}]}}'
       echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"user_message_uuids\":[\"$uuid\"]}";;
+    *'"request_id":"set.'*)
+      printf '%s\n' "$line" >>SETTINGS
+      [[ $line == *bypassPermissions* ]] && echo '{"type":"control_response","response":{"subtype":"error","request_id":"set.mode.bypass","error":"not here"}}';;
     *'"subtype":"interrupt"'*)
       echo "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"user_message_uuids\":[\"$uuid\"]}";;
   esac
@@ -36,7 +39,8 @@ done
 "#;
 
 /// The program at `<dir>/fake`, for a session of ours in `cwd` by a person whose home is `dir`.
-/// What it was started with is in `<dir>/args`, and the prompts it got in `<dir>/heard`.
+/// What it was started with is in `<dir>/args`, the prompts it got in
+/// `<dir>/heard`, and what it was told to set in `<dir>/set`: every mode but to bypass.
 pub fn program(dir: &Path, cwd: &Path, session: &str) -> PathBuf {
     let records = dir
         .join(".claude/projects")
@@ -46,7 +50,8 @@ pub fn program(dir: &Path, cwd: &Path, session: &str) -> PathBuf {
     let script = FAKE
         .replace("RECORD", &record.to_string_lossy())
         .replace("ARGS", &dir.join("args").to_string_lossy())
-        .replace("HEARD", &dir.join("heard").to_string_lossy());
+        .replace("HEARD", &dir.join("heard").to_string_lossy())
+        .replace("SETTINGS", &dir.join("set").to_string_lossy());
     let program = dir.join("fake");
     std::fs::write(&program, script).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();

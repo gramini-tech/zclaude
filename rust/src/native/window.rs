@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
+use super::drive::Wish;
 use super::tools::look::media_type;
 use crate::session::block::Block;
 use crate::session::event::{Author, Body, Event, Kept, Part, RunEnd, Stop, calls};
@@ -307,23 +308,33 @@ impl Window {
     }
 
     /// The request that holds everything so far.
-    #[must_use]
+    #[cfg(test)]
     pub fn request(&mut self, model: &str, max_tokens: u64) -> String {
-        self.request_with(model, max_tokens, None)
+        let wish = Wish {
+            tier: model.to_owned(),
+            effort: None,
+        };
+        self.request_with(&wish, max_tokens, None)
     }
 
     /// The same request with one more thing said at its end, which this window does not keep.
     #[must_use]
-    pub fn request_with(&mut self, model: &str, max_tokens: u64, say: Option<&str>) -> String {
+    pub fn request_with(&mut self, wish: &Wish, max_tokens: u64, say: Option<&str>) -> String {
         self.speak(self.seq);
         let size: usize = self.blocks().map(|b| b.len() + 1).sum();
         let mut out =
             String::with_capacity(size + self.system.len() + self.tools.len() + 40 * MARK.len());
         out.push_str(r#"{"model":"#);
-        out.push_str(&json!(model).to_string());
+        out.push_str(&json!(wish.tier).to_string());
         out.push_str(r#","max_tokens":"#);
         out.push_str(&max_tokens.to_string());
-        out.push_str(r#","stream":true,"tools":"#);
+        if let Some(effort) = &wish.effort {
+            out.push_str(r#","output_config":"#);
+            out.push_str(&json!({ "effort": effort }).to_string());
+        }
+        // Thinking has to be named for the router to have what another account wrote dropped,
+        // where it would be refused.
+        out.push_str(r#","thinking":{"type":"adaptive"},"stream":true,"tools":"#);
         out.push_str(&marked(&self.tools));
         out.push_str(r#","system":"#);
         out.push_str(&marked(&self.system));
@@ -781,12 +792,16 @@ mod tests {
         let mut rig = Rig::new();
         let at = rig.say("go");
         let plain = rig.window.request("T3", 100);
-        let more = rig.window.request_with("T3", 100, Some("sum up"));
+        let wish = Wish {
+            tier: "T3".into(),
+            effort: None,
+        };
+        let more = rig.window.request_with(&wish, 100, Some("sum up"));
         assert!(more.starts_with(plain.strip_suffix("]}]}").unwrap()));
         assert_eq!(rig.window.request("T3", 100), plain);
         rig.reply(at, Stop::Done, vec![text("done")]);
         let more: Value =
-            serde_json::from_str(&rig.window.request_with("T3", 100, Some("sum up"))).unwrap();
+            serde_json::from_str(&rig.window.request_with(&wish, 100, Some("sum up"))).unwrap();
         assert_eq!(
             outline(&more).last().unwrap(),
             "user: text=<harness>sum up</harness>"

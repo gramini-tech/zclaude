@@ -15,8 +15,9 @@ use crate::session::event::{Author, Body, Event, Fault, RunEnd, TurnEnd};
 use crate::session::ids::PileId;
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
+use crate::session::options::{self, Chosen, MODE};
 use crate::session::order::{Order, Refused, What};
-use crate::session::reading::live;
+use crate::session::reading::{live, read};
 
 pub mod boot;
 pub mod cancel;
@@ -51,9 +52,6 @@ use tools::web::Net;
 /// What every session is told first.
 pub const SYSTEM: &str = include_str!("../../assets/prompt/system.md");
 
-/// The tier a session works at when none was chosen.
-const TIER: &str = "T2";
-
 /// Starts in a row that ended inside a command before the turn is given up.
 const CRASHES: usize = 3;
 
@@ -83,7 +81,7 @@ impl Harness for Native {
     }
 
     fn options(&self, _: Place) -> Vec<Field> {
-        vec![]
+        options::fields()
     }
 
     fn open(&self, start: Start) -> Result<Box<dyn Running>, Fault> {
@@ -193,7 +191,7 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
         journal: Arc::clone(&start.journal),
         live: start.live,
         drive: Drive::new(asker),
-        tier: opened.tier.clone().unwrap_or_else(|| TIER.to_owned()),
+        chosen: read::<Chosen>(&start.journal.events().map_err(fault)?),
         cx: cx.clone(),
         boot,
         env: start.env,
@@ -414,12 +412,9 @@ impl Running for AtWork {
                 let _ = self.cx.gate.moment(hooks::END, "other", &more);
             }
             What::Set { values } => {
-                if let Some(word) = values
-                    .get(crate::session::handoff::MODE)
-                    .and_then(Value::as_str)
-                {
-                    let mode = Mode::of(word)
-                        .ok_or_else(|| Refused::Invalid(format!("there is no mode {word:?}")))?;
+                // The rest is read from the log, at the next request.
+                let mode = values.get(MODE).and_then(Value::as_str);
+                if let Some(mode) = mode.and_then(Mode::of) {
                     self.cx.gate.set_mode(mode);
                 }
             }

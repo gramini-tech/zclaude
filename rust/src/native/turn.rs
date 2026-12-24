@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::boot::Boot;
 use super::cancel::Cancel;
 use super::compact::{self, TOKEN};
-use super::drive::{Drive, Request};
+use super::drive::{Drive, Request, Wish};
 use super::facts::{self, Here, Sources};
 use super::gate::hooks::{self, Heard};
 use super::model::{NoReply, Reply, Served, UNREADABLE};
@@ -25,8 +25,11 @@ use crate::session::event::{Author, Body, Call, Event, Fault, Kept, Part, Stop, 
 use crate::session::ids::{ItemId, RequestId};
 use crate::session::journal::Journal;
 use crate::session::log::{LogError, Tail};
-use crate::session::reading::live;
+use crate::session::options::Chosen;
+use crate::session::reading::{Reading as _, live};
 
+/// The tier a session works at when none was chosen.
+const TIER: &str = "T2";
 /// The window of a model that says nothing of it.
 const WINDOW: u64 = 128_000;
 /// What a reply may have when nothing is known of the model.
@@ -60,7 +63,7 @@ pub struct Parts {
     pub journal: Arc<Journal>,
     pub live: Live,
     pub drive: Drive,
-    pub tier: String,
+    pub chosen: Chosen,
     pub cx: Cx,
     pub boot: Boot,
     pub env: Env,
@@ -72,8 +75,8 @@ pub struct Loop {
     journal: Arc<Journal>,
     live: Live,
     drive: Drive,
-    /// The tier that is asked for.
-    tier: String,
+    /// What the session is set to.
+    chosen: Chosen,
     window: Window,
     tail: Tail,
     cx: Cx,
@@ -116,7 +119,7 @@ impl Loop {
             journal: parts.journal,
             live: parts.live,
             drive: parts.drive,
-            tier: parts.tier,
+            chosen: parts.chosen,
             cx: parts.cx,
             boot: Arc::new(parts.boot),
             env: parts.env,
@@ -247,6 +250,7 @@ impl Loop {
     }
 
     fn take(&mut self, event: &Event) -> Result<(), LogError> {
+        self.chosen.take(event);
         match &event.body {
             Body::Said { id, by, content } if *by != Author::Harness => {
                 self.unread.insert(event.seq, (id.clone(), content.clone()));
@@ -299,9 +303,10 @@ impl Loop {
             .moment(hooks::COMPACT, by, json!({ "trigger": by }))
             .await;
         let mut summary = None;
+        let wish = self.wish();
         for _ in 0..2 {
             let request = Request {
-                tier: &self.tier,
+                wish: &wish,
                 limit: SUMMARY,
                 say: Some(compact::ASK),
                 item: ItemId::fresh(),
@@ -343,6 +348,16 @@ impl Loop {
         self.catch_up()?;
         self.begin("compact").await?;
         Ok(true)
+    }
+
+    /// Which model is asked for, and how hard it is to think: as the session is set, else as the
+    /// person's settings have it.
+    fn wish(&self) -> Wish {
+        let settings = &self.boot.settings;
+        Wish {
+            tier: self.chosen.tier.clone().unwrap_or_else(|| TIER.to_owned()),
+            effort: self.chosen.effort.clone().or_else(|| settings.effort()),
+        }
     }
 
     /// The window of the model that answers, as far as it is known, and what the person set.
@@ -460,8 +475,9 @@ impl Loop {
                 .max(1000),
         };
         let upto = self.window.seq();
+        let wish = self.wish();
         let request = Request {
-            tier: &self.tier,
+            wish: &wish,
             limit,
             say: None,
             item: ItemId::fresh(),

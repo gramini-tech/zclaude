@@ -12,11 +12,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
+use super::ask::Field;
 use super::container;
 use super::event::{Fault, TurnEnd};
 use super::ids::SessionId;
 use super::journal::{Journal, Taken};
 use super::log::{self, LogError};
+use super::options;
 use super::order::{Order, Refused, What};
 use crate::harness::{self, Delta, Live, Models, Place, Running, Start};
 use crate::model::env::Env;
@@ -177,6 +179,7 @@ pub async fn work(
             .ok_or_else(|| Fault::new(format!("There is no harness {name:?} in this version.")))
             .and_then(|harness| harness.open(start)),
     };
+    let offered = harness::find(&name).map_or(vec![], |harness| harness.options(dial.place));
     let mut idle = dial.idle_ms.map_or(IDLE, Duration::from_millis);
     let mut running: Box<dyn Running> = match opened {
         Ok(running) => running,
@@ -190,7 +193,7 @@ pub async fn work(
             })
         }
     };
-    serve(&link, &journal, running.as_mut(), idle).await;
+    serve(&link, &journal, running.as_mut(), &offered, idle).await;
     drop(running);
     // The last events reach whoever watches before the process is gone.
     let now = journal.now();
@@ -205,7 +208,13 @@ pub async fn work(
 }
 
 /// Take orders until the session is over or has been idle.
-async fn serve(link: &Link, journal: &Journal, running: &mut dyn Running, idle: Duration) {
+async fn serve(
+    link: &Link,
+    journal: &Journal,
+    running: &mut dyn Running,
+    offered: &[Field],
+    idle: Duration,
+) {
     let mut work = Work::default();
     let mut quiet_since = Instant::now();
     loop {
@@ -216,7 +225,7 @@ async fn serve(link: &Link, journal: &Journal, running: &mut dyn Running, idle: 
         };
         work.done.clear();
         for Queued { n, order } in orders.orders {
-            let refused = carry_out(journal, running, &order).err();
+            let refused = carry_out(journal, running, offered, &order).err();
             work.done.push(Settled { n, refused });
         }
         let at_rest = journal.is_closed() || journal.unanswered().is_empty();
@@ -231,7 +240,16 @@ async fn serve(link: &Link, journal: &Journal, running: &mut dyn Running, idle: 
     }
 }
 
-fn carry_out(journal: &Journal, running: &mut dyn Running, order: &Order) -> Result<(), Refused> {
+fn carry_out(
+    journal: &Journal,
+    running: &mut dyn Running,
+    offered: &[Field],
+    order: &Order,
+) -> Result<(), Refused> {
+    // Before it is in the log, which every later worker goes by.
+    if let What::Set { values } = &order.what {
+        options::check(offered, values).map_err(Refused::Invalid)?;
+    }
     match journal.take(order)? {
         Taken::New => running.order(order),
         Taken::Again => Ok(()),

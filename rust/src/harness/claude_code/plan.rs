@@ -17,6 +17,7 @@ use super::{text, word_of};
 use crate::harness::{Delta, DeltaOf, Live};
 use crate::model::paths::{Home, hex};
 use crate::native::cancel::Cancel;
+use crate::native::drive::Wish;
 use crate::native::model::{Broken, NoReply, Reader, Reply, Step, words_only};
 use crate::native::shell_env;
 use crate::native::tools::shell::ShellEnv;
@@ -64,7 +65,7 @@ pub struct Place {
 #[derive(Debug, Clone)]
 pub struct Wanted {
     pub plan: String,
-    pub tier: String,
+    pub wish: Wish,
     /// The prefix, encoded as a request holds it.
     pub system: String,
     pub tools: String,
@@ -78,6 +79,7 @@ pub struct PlanProgram {
     /// The tools as it is told them.
     tools: Value,
     by: String,
+    wish: Wish,
     session: String,
     /// Its name for the last reply.
     at: Option<String>,
@@ -114,7 +116,17 @@ impl PlanProgram {
             .args(["--tools", "", "--strict-mcp-config", "--mcp-config"])
             .arg(json!({ "mcpServers": { SERVER: { "type": "sdk", "name": SERVER } } }).to_string())
             .args(["--allowedTools", "mcp__cdeck", "--setting-sources", ""])
-            .args(word_of(&place.home, &wanted.tier).map_or(vec![], |w| vec!["--model".into(), w]));
+            .args(
+                word_of(&place.home, &wanted.wish.tier)
+                    .map_or(vec![], |w| vec!["--model".into(), w]),
+            )
+            .args(
+                wanted
+                    .wish
+                    .effort
+                    .iter()
+                    .flat_map(|effort| ["--effort", effort]),
+            );
         match &at {
             Some(at) => command.args(["--resume", &session, "--resume-session-at", at]),
             None => command.args(["--session-id", &session]),
@@ -135,6 +147,7 @@ impl PlanProgram {
             program,
             tools: offered(&wanted.tools),
             by: wanted.plan,
+            wish: wanted.wish,
             session,
             at,
             open: Vec::new(),
@@ -148,6 +161,12 @@ impl PlanProgram {
     #[must_use]
     pub fn stands_at(&self, kept: &Kept) -> bool {
         self.by == kept.by && self.session == kept.session && self.at.as_ref() == Some(&kept.at)
+    }
+
+    /// Whether it was started for that model, to think that hard.
+    #[must_use]
+    pub fn is_for(&self, wish: &Wish) -> bool {
+        self.wish == *wish
     }
 
     /// Give it the next user message, as blocks.

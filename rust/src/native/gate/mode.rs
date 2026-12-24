@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::model::paths::Home;
 use crate::native::boot::settings::{Level, Settings};
 use crate::session::event::{Body, Event};
-use crate::session::handoff::MODE;
+use crate::session::options::MODE;
 
 /// Strictest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

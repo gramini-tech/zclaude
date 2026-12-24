@@ -14,6 +14,7 @@ use crate::model::paths::Home;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Fault, Part, TurnEnd};
 use crate::session::ids::ItemId;
+use crate::session::options::{EFFORT, MODE, TIER};
 use crate::session::talk::Talk;
 
 /// The session waits for an answer that nobody here can give.
@@ -31,6 +32,8 @@ struct Asked {
     json: bool,
     on: Option<String>,
     tier: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
     profile: Option<String>,
     resume: Option<String>,
     /// The container image to work in.
@@ -57,6 +60,8 @@ fn parse(args: &[String]) -> Result<Asked, CliError> {
             }
             "--on" => &mut asked.on,
             "--tier" => &mut asked.tier,
+            "--effort" => &mut asked.effort,
+            "--mode" => &mut asked.mode,
             "--profile" => &mut asked.profile,
             "--resume" => &mut asked.resume,
             "--in" => &mut asked.image,
@@ -184,16 +189,32 @@ fn failed(fault: Fault) -> CliError {
     }
 }
 
+/// The options that were given.
+fn set(all: &[(&str, &Option<String>)]) -> Value {
+    all.iter()
+        .filter_map(|(key, word)| Some(((*key).to_owned(), json!(word.as_ref()?))))
+        .collect()
+}
+
 /// Open the session, or find the one to go on with.
 fn session(home: &Home, asked: &Asked) -> Result<Talk, CliError> {
     if let Some(id) = &asked.resume {
         let id = super::session_of(&Client::connect(home)?, id)?;
-        return Ok(Talk::resume(home, AT, id)?);
+        let talk = Talk::resume(home, AT, id)?;
+        let values = set(&[
+            (TIER, &asked.tier),
+            (EFFORT, &asked.effort),
+            (MODE, &asked.mode),
+        ]);
+        if values.as_object().is_some_and(|values| !values.is_empty()) {
+            talk.set(&values)?;
+        }
+        return Ok(talk);
     }
     let cwd = std::env::current_dir()?;
     let open = json!({
         "cwd": cwd, "harness": asked.on, "tier": asked.tier, "profile": asked.profile,
-        "image": asked.image,
+        "image": asked.image, "set": set(&[(EFFORT, &asked.effort), (MODE, &asked.mode)]),
     });
     Ok(Talk::open(home, AT, open)?)
 }
@@ -337,6 +358,9 @@ mod tests {
             "it",
             "--json",
             "--on=native",
+            "--effort=low",
+            "--mode",
+            "plan",
             "--",
             "--now",
         ]))
@@ -348,6 +372,8 @@ mod tests {
                 json: true,
                 on: Some("native".into()),
                 tier: Some("T3".into()),
+                effort: Some("low".into()),
+                mode: Some("plan".into()),
                 ..Asked::default()
             }
         );

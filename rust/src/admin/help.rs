@@ -90,6 +90,9 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   cdeck in it. The container gets this folder and no login
       --profile <name>          the account it is to use first
       --tier T                  how strong a model it works with (T1 to T5; default T2)
+      --effort E                how hard the model thinks: low, medium, high, xhigh or max. Without
+                                  it, the `effortLevel` of your Claude Code settings
+      --mode M                  how much it may do unasked: plan, ask, edits, auto or bypass
       --json                    every event of the session as a line of JSON
 
   cdeck move <session> [--on <harness>] [--as <account>] [--tier T]

@@ -504,8 +504,32 @@ async fn the_mode_can_be_changed_while_it_works() {
     let set = |word: &str| What::Set {
         values: [("mode".to_owned(), json!(word))].into(),
     };
-    assert!(rig.order(set("careless")).is_err());
     rig.order(set("plan")).unwrap();
     rig.say("make a file").await;
     assert!(rig.last_words().contains("plan mode") && !rig.work.join("a.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_and_its_effort_follow_what_was_set_last() {
+    let mut rig = Rig::with(
+        &[("claude/settings.json", &json!({ "effortLevel": "high" }))],
+        vec![],
+    );
+    let asked = |rig: &Rig| {
+        let request: Value = serde_json::from_str(rig.requests().last().unwrap()).unwrap();
+        (request["model"].clone(), request["output_config"].clone())
+    };
+    rig.say("one").await;
+    assert_eq!(asked(&rig), (json!("T2"), json!({ "effort": "high" })));
+    let values = [("tier", "T1"), ("effort", "max")].map(|(key, word)| (key.into(), json!(word)));
+    rig.order(What::Set {
+        values: values.into(),
+    })
+    .unwrap();
+    rig.say("two").await;
+    assert_eq!(asked(&rig), (json!("T1"), json!({ "effort": "max" })));
+    // Another worker knows it from the log.
+    rig.restart();
+    rig.say("three").await;
+    assert_eq!(asked(&rig), (json!("T1"), json!({ "effort": "max" })));
 }

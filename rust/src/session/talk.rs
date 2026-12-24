@@ -68,6 +68,11 @@ impl Talk {
         Ok(ItemId(id.0))
     }
 
+    /// Set options of its harness.
+    pub fn set(&self, values: &Value) -> Result<(), ApiError> {
+        self.order(&OrderId::fresh(), json!({ "do": "set", "values": values }))
+    }
+
     pub fn stop(&self) -> Result<(), ApiError> {
         self.order(&OrderId::fresh(), json!({ "do": "stop" }))
     }

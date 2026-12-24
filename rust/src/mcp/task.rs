@@ -19,9 +19,9 @@ use crate::model::paths::Home;
 use crate::native::cancel::Cancel;
 use crate::session::block::Block;
 use crate::session::event::{Body, Event, Part, TurnEnd, calls};
-use crate::session::handoff::MODE;
 use crate::session::ids::ItemId;
 use crate::session::log;
+use crate::session::options::MODE;
 use crate::session::talk::Talk;
 
 /// The final answer kept whole up to this many bytes; beyond it, head and tail.

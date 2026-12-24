@@ -2,19 +2,20 @@
 //! what the person said, word for word, the open list, and how it went at the end. No model is
 //! asked for it, since the one that was used may be out of reach, and that is often the reason.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use super::block::{Block, say_all};
 use super::event::{Author, Body, Event, ListChange, Opened, RunEnd, TurnEnd, calls};
 use super::ids::ItemId;
-use super::reading::{Glance, live};
+use super::options::{Chosen, EFFORT, MODE};
+use super::reading::{Glance, live, read};
 
 /// The fact that holds what was said before; it outlives every window.
 pub const SAID: &str = "moved.said";
 /// The fact that holds the end of the work before.
 const LAST: &str = "moved.last";
-/// What a session is set to that means the same on every harness: how much it may do unasked.
-pub const MODE: &str = "mode";
 /// How much of the end goes along, in bytes: about 20,000 tokens.
 const LAST_MAX: usize = 60_000;
 /// How much of one step in it.
@@ -24,6 +25,7 @@ const STEP_MAX: usize = 6_000;
 /// holds `events` with nothing pointing elsewhere.
 #[must_use]
 pub fn left_by(from: &Opened, events: &[Event]) -> Vec<Body> {
+    let chosen = read::<Chosen>(events);
     let events = live(events);
     let glance = Glance::of(events.iter().copied());
     let open = glance.list().iter().filter(|(_, item)| item.end.is_none());
@@ -36,14 +38,16 @@ pub fn left_by(from: &Opened, events: &[Event]) -> Vec<Body> {
             },
         })
         .collect();
-    // A team that may only plan does not get to change things by moving.
-    let mode = events.iter().rev().find_map(|event| match &event.body {
-        Body::Set { values } => values.get(MODE).cloned(),
-        _ => None,
-    });
-    out.extend(mode.map(|mode| Body::Set {
-        values: [(MODE.to_owned(), mode)].into(),
-    }));
+    // A team that may only plan does not get to change things by moving. The tier is in what
+    // opens the new session.
+    let kept = [(MODE, chosen.mode), (EFFORT, chosen.effort)];
+    let values: BTreeMap<String, Value> = kept
+        .into_iter()
+        .filter_map(|(key, word)| Some((key.to_owned(), json!(word?))))
+        .collect();
+    if !values.is_empty() {
+        out.push(Body::Set { values });
+    }
     let said = said_until(&events, u64::MAX);
     out.push(Body::Told {
         key: SAID.to_owned(),

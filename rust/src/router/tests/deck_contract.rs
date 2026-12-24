@@ -333,6 +333,13 @@ async fn work_moves_to_another_harness_and_back_with_every_word_that_was_said() 
     let program = |session| testkit::program(machine.dir.path(), &machine.work(), session);
     program("a");
     machine.open("a", "claude-code").await;
+    let set = |values: Value| json!({"do": "set", "values": values});
+    let (status, said) = machine
+        .order("a", "o1", set(json!({"mode": "careless"})))
+        .await;
+    assert!(status == 400 && said.to_string().contains("Mode"), "{said}");
+    let good = json!({"mode": "plan", "effort": "low", "tier": "T4"});
+    assert_eq!(machine.order("a", "o2", set(good)).await.0, 200);
     assert_eq!(machine.say("a", "p1", "hang").await, 200);
     machine.read("a", 0, is("replied")).await;
     let to = |id: &str, on: &str| json!({"id": id, "at": "deck", "harness": on});
@@ -348,12 +355,18 @@ async fn work_moves_to_another_harness_and_back_with_every_word_that_was_said() 
     let (status, shown) = machine.call("POST", "sessions/a/move", TOKEN, &body).await;
     assert_eq!(status, 200, "{shown}");
     assert_eq!(shown["opened"]["moved_from"], "a");
+    assert_eq!(shown["opened"]["tier"], "T4");
     assert_eq!(shown["now"]["title"], "hang");
     let old = machine.read("a", 0, is("ended")).await;
     assert_eq!(old.last().unwrap()["how"], "stopped", "never two at work");
     // It goes on by itself, since the work was broken off.
     let new = machine.read("b", 0, is("ended")).await;
     assert_eq!(new.last().unwrap()["how"], "done", "{new:?}");
+    let sets: Vec<&Value> = new.iter().filter(|e| e["event"] == "set").collect();
+    assert!(
+        sets.len() == 1 && sets[0]["values"] == json!({"mode": "plan", "effort": "low"}),
+        "{sets:?}"
+    );
     let told = new.iter().filter(|e| e["event"] == "told");
     let told: String = told.map(Value::to_string).collect();
     assert!(

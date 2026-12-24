@@ -223,3 +223,52 @@ fn a_name_there_is_a_version_4_uuid_and_always_the_same() {
     assert_eq!((uuid.len(), &uuid[14..15]), (36, "4"));
     assert!("89ab".contains(&uuid[19..20]));
 }
+
+#[tokio::test]
+async fn what_is_set_goes_to_the_program_that_runs_and_to_every_later_one() {
+    let world = World::new();
+    let (journal, mut running) = world.open();
+    let set = |all: &[(&str, &str)]| What::Set {
+        values: all
+            .iter()
+            .map(|(key, word)| ((*key).to_owned(), json!(word)))
+            .collect(),
+    };
+    // Nothing runs yet: it is started with it.
+    give(
+        &journal,
+        running.as_mut(),
+        "s1",
+        set(&[("mode", "plan"), ("effort", "low")]),
+    );
+    say(&journal, running.as_mut(), "p", "hang");
+    until(&journal, |j| j.now().seq >= 4).await;
+    let args = world.args();
+    assert!(
+        args[0].contains("--effort low --permission-mode plan"),
+        "{args:?}"
+    );
+    assert!(!args[0].contains("--model"), "{args:?}");
+    give(
+        &journal,
+        running.as_mut(),
+        "s2",
+        set(&[("tier", "T1"), ("effort", "max"), ("mode", "bypass")]),
+    );
+    let refused = |j: &Journal| {
+        let events = j.events().unwrap();
+        events.iter().any(|event| {
+            matches!(&event.body, Body::Told { key, text, .. }
+            if key == "set.mode" && text == "mode was not set: not here")
+        })
+    };
+    until(&journal, refused).await;
+    let told = std::fs::read_to_string(world.dir.path().join("set")).unwrap();
+    for part in [
+        r#""subtype":"set_model","model":"fable""#,
+        r#""subtype":"apply_flag_settings","settings":{"effortLevel":"max"}"#,
+        r#""subtype":"set_permission_mode","mode":"bypassPermissions""#,
+    ] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+}
