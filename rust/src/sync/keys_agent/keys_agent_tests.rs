@@ -17,7 +17,7 @@ fn the_default_login_is_never_served() {
         reply["error"]
             .as_str()
             .unwrap()
-            .contains("is not a zclaude item"),
+            .contains("is not a cdeck item"),
         "{reply}"
     );
     for line in [
@@ -32,9 +32,9 @@ fn the_default_login_is_never_served() {
 #[test]
 fn a_bad_request_is_answered_not_dropped() {
     assert_eq!(answer("not json", "u")["ok"], false);
-    let reply = answer(r#"{"op":"burn","service":"zclaude-sync-vault"}"#, "u");
+    let reply = answer(r#"{"op":"burn","service":"cdeck-sync-vault"}"#, "u");
     assert_eq!(reply["error"], "no operation burn");
-    let reply = answer(r#"{"op":"write","service":"zclaude-sync-vault"}"#, "u");
+    let reply = answer(r#"{"op":"write","service":"cdeck-sync-vault"}"#, "u");
     assert_eq!(reply["error"], "a write needs a value");
 }
 
@@ -60,7 +60,7 @@ fn asking_is_for_ssh_sessions_only_and_never_inside_the_agent() {
         (AGENT_FLAG, "1")
     ])));
     let m = machine();
-    let error = ask(&m.home, &plain, "read", "zclaude-sync-vault", "u", None).unwrap_err();
+    let error = ask(&m.home, &plain, "read", "cdeck-sync-vault", "u", None).unwrap_err();
     assert!(error.contains("does not ask the keys agent"), "{error}");
 }
 

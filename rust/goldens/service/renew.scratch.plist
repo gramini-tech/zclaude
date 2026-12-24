@@ -2,17 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>com.zclaude.renew.9da23ec5</string>
+  <key>Label</key><string>dev.cdeck.renew.9da23ec5</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/u/.zclaude/bin/zclaude</string>
+    <string>/Users/u/.cdeck/bin/cdeck</string>
     <string>self</string>
     <string>renew</string>
   </array>
   <key>StartInterval</key><integer>21600</integer>
   <key>RunAtLoad</key><false/>
-  <key>StandardOutPath</key><string>/Users/u/.zclaude/logs/renew.log</string>
-  <key>StandardErrorPath</key><string>/Users/u/.zclaude/logs/renew.log</string>
+  <key>StandardOutPath</key><string>/Users/u/.cdeck/logs/renew.log</string>
+  <key>StandardErrorPath</key><string>/Users/u/.cdeck/logs/renew.log</string>
   <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>

@@ -1,4 +1,4 @@
-//! The machine's service manager for one zclaude home: the pieces a
+//! The machine's service manager for one cdeck home: the pieces a
 //! [`Manager`] borrows, built from the home and the environment, and the
 //! operations the other areas call (install a service, remove them all,
 //! make sure the daemon answers).
@@ -35,7 +35,7 @@ fn current_uid() -> u32 {
 }
 
 impl Parts {
-    /// The services of this home run `<home>/bin/zclaude` (`zclaude.exe` on Windows), the installed binary.
+    /// The services of this home run `<home>/bin/cdeck` (`cdeck.exe` on Windows), the installed binary.
     #[must_use]
     pub fn new(home: &Home, env: &Env) -> Self {
         let place = Place::from_env(home, env);
@@ -78,13 +78,19 @@ pub fn install(home: &Home, env: &Env, def: &Def) -> Installed {
             mechanism: "none",
             path: None,
             detail: Some(format!(
-                "the zclaude binary is not installed at {}; run `zclaude self install` first",
+                "the cdeck binary is not installed at {}; run `cdeck self install` first",
                 parts.binary().display()
             )),
             unchanged: false,
         };
     }
     parts.manager(&SystemRun).install(def)
+}
+
+/// Put the renewal schedule in place.
+#[must_use]
+pub fn install_renewal(home: &Home, env: &Env) -> crate::service::schedule::Scheduled {
+    Parts::new(home, env).manager(&SystemRun).install_renewal()
 }
 
 /// Make sure the daemon answers: install its service (idempotent: a loaded
@@ -116,7 +122,7 @@ pub enum Restart {
     NotRunning,
     /// The daemon's service was restarted (launchd kickstart, systemd try-restart).
     Restarted,
-    /// A daemon runs but not under its service (`zclaude router serve` by hand): restart it there.
+    /// A daemon runs but not under its service (`cdeck router serve` by hand): restart it there.
     NotAService,
 }
 
@@ -174,7 +180,7 @@ fn restart_with(manager: &Manager<'_>, daemon_listening: bool, every_service: bo
 }
 
 /// Whether the daemon runs under its service, so a restart through the service manager reaches
-/// it; one started by hand (`zclaude router serve`) does not.
+/// it; one started by hand (`cdeck router serve`) does not.
 #[must_use]
 pub fn daemon_runs_as_service(home: &Home, env: &Env) -> bool {
     let parts = Parts::new(home, env);
@@ -282,7 +288,7 @@ mod tests {
             platform,
             uid: 501,
             log_dir: PathBuf::from("/tmp/zc-release-lane/logs"),
-            binary: PathBuf::from("/tmp/zc-release-lane/bin/zclaude"),
+            binary: PathBuf::from("/tmp/zc-release-lane/bin/cdeck"),
             retry: Duration::ZERO,
             pin: Vec::new(),
         }
@@ -304,7 +310,7 @@ mod tests {
         fake.answer(
             &[&format!(
                 "launchctl print gui/501/{}",
-                label("com.zclaude.sync")
+                label("dev.cdeck.sync")
             )],
             Fake::failed(113, "Could not find service"),
         );
@@ -319,13 +325,10 @@ mod tests {
         assert_eq!(
             kicks,
             [
+                format!("launchctl kickstart -k gui/501/{}", label("dev.cdeck.keys")),
                 format!(
                     "launchctl kickstart -k gui/501/{}",
-                    label("com.zclaude.keys")
-                ),
-                format!(
-                    "launchctl kickstart -k gui/501/{}",
-                    label("com.zclaude.router")
+                    label("dev.cdeck.router")
                 ),
             ],
             "the other services go first: the daemon may be the caller and is gone once restarted"
@@ -365,12 +368,12 @@ mod tests {
         let windows = scratch_manager(&place, &fake, Platform::Windows);
         fake.answer(
             &["schtasks /query /tn"],
-            Fake::ok("\"zclaude-router\",\"Ready\""),
+            Fake::ok("\"cdeck-router\",\"Ready\""),
         );
         assert!(!windows.running(&defs::ROUTER));
         fake.answer(
             &["schtasks /query /tn"],
-            Fake::ok("\"zclaude-router\",\"Running\""),
+            Fake::ok("\"cdeck-router\",\"Running\""),
         );
         assert!(windows.running(&defs::ROUTER));
     }

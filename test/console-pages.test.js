@@ -70,7 +70,7 @@ const PROFILES = [
 const PROFILE = {
   name: "work",
   provider: "anthropic",
-  dir: "/home/.zclaude/profiles/work/home",
+  dir: "/home/.cdeck/profiles/work/home",
   createdAt: "2026-12-20T16:51:15.806Z",
   share: { config: true, history: true },
   credentialService: "Claude Code-credentials-001b",
@@ -85,7 +85,7 @@ const ROUTER = {
   enabled: false,
   anthropic: "sticky",
   risk: { sticky: ["sticky risk one", "sticky risk two"], balanced: ["balanced risk"] },
-  config: { path: "/home/.zclaude/router.json", exists: false, warnings: ["a warning"] },
+  config: { path: "/home/.cdeck/router.json", exists: false, warnings: ["a warning"] },
   running: { pid: 42, port: 34_317, live: true, health: { served: 7 } },
   alternates: [{ name: "ml", kind: "local", up: false, detail: "this machine" }],
   serving: { windowMs: 300_000, accounts: [{ session: "a" }], models: [] },
@@ -131,7 +131,7 @@ function fakeActions(answers = {}) {
 test("overview: pills, who goes next, sitting out and the next re-rank", () => {
   const node = rendered(createOverviewPage(), { overview: OVERVIEW, ranking: RANKING });
   const text = read(node);
-  assert.match(text, /zclaude on router on, sticky permissions auto/u);
+  assert.match(text, /cdeck on router on, sticky permissions auto/u);
   assert.match(text, /Ranked at 10:00\. Next re-rank 10:45 \(in 45m\)\./u);
   assert.match(text, /Next work spend by 10:32 \(in 32m\)/u);
   assert.match(text, /side no deadline/u);
@@ -161,8 +161,8 @@ test("overview: switched off, with the moment, and nothing ranked yet", () => {
     ranking: { at: NOW, nextEvent: null, tiers: {}, sittingOut: [] },
   };
   const text = read(rendered(createOverviewPage(), data));
-  assert.match(text, /zclaude off/u);
-  assert.match(text, /zclaude is switched off since .*\. No session starts until it is switched on again\./u);
+  assert.match(text, /cdeck off/u);
+  assert.match(text, /cdeck is switched off since .*\. No session starts until it is switched on again\./u);
   assert.match(text, /No Claude accounts yet\./u);
   assert.match(text, /Nobody is sitting out\./u);
   assert.equal(rankFoot(data.ranking, NOW), "Ranked at 10:00.");
@@ -183,7 +183,7 @@ test("overview: deadlines in words", () => {
   assert.match(read(card), /^T4 Next a spend by 10:01 \(in 1m\) b spend by 11:10 \(in 1h 10m\)$/u);
 });
 
-test("profiles: one row each, with open and check only where zclaude manages the profile", () => {
+test("profiles: one row each, with open and check only where cdeck manages the profile", () => {
   const { actions, calls } = fakeActions();
   const node = rendered(createProfilesPage(actions), { profiles: PROFILES });
   const rows = node.byTag("tbody")[0].byTag("tr");
@@ -191,7 +191,7 @@ test("profiles: one row each, with open and check only where zclaude manages the
   assert.match(read(rows[0]), /claude \(the default login\) Anthropic not signed in no nothing$/u);
   assert.match(read(rows[1]), /^work Anthropic me@example\.com yes config Check$/u);
   assert.match(read(rows[2]), /^ml local, qwen LAN model server no nothing Check$/u);
-  assert.equal(buttonNamed(rows[0], "Check"), null, "the default login is not zclaude's to check");
+  assert.equal(buttonNamed(rows[0], "Check"), null, "the default login is not cdeck's to check");
   assert.equal(shareText({ config: false, history: false }), "nothing");
   assert.equal(shareText({ config: true, history: true }), "config + history");
 
@@ -236,7 +236,7 @@ test("profile detail: facts, a removal that names the profile, a rename that kee
   assert.match(text, /^work All profiles/u);
   assert.match(text, /Provider Anthropic/u);
   assert.match(text, /Account me@example\.com/u);
-  assert.match(text, /Folder \/home\/\.zclaude\/profiles\/work\/home/u);
+  assert.match(text, /Folder \/home\/\.cdeck\/profiles\/work\/home/u);
   assert.match(text, /Shares config \+ history/u);
   assert.match(text, /Credential none, keychain item Claude Code-credentials-001b/u);
   assert.doesNotMatch(text, /null|undefined/u, "a fact the daemon left out is left out");
@@ -455,17 +455,17 @@ test("router: routing on, the mode, and the kill switch both ways", () => {
   buttonNamed(node, "Set mode").click();
   assert.deepEqual(calls.pop(), ["setMode", "auto"]);
 
-  buttonNamed(node, "Switch zclaude off").click();
+  buttonNamed(node, "Switch cdeck off").click();
   assert.deepEqual(calls.slice(-2), [["confirm", OFF_QUESTION], ["off"]]);
 
   const refused = fakeActions({ confirm: false });
-  buttonNamed(rendered(createRouterPage(refused.actions), on), "Switch zclaude off").click();
+  buttonNamed(rendered(createRouterPage(refused.actions), on), "Switch cdeck off").click();
   assert.deepEqual(refused.calls, [["confirm", OFF_QUESTION]], "a no at the question switches nothing off");
 
   const off = { ...on, overview: { off: true, offSince: "2026-12-20T09:00:00.000Z" } };
   const back = rendered(createRouterPage(actions), off);
-  assert.match(read(back), /zclaude is switched off\. Switching it on restores what was on before\./u);
-  buttonNamed(back, "Switch zclaude on").click();
+  assert.match(read(back), /cdeck is switched off\. Switching it on restores what was on before\./u);
+  buttonNamed(back, "Switch cdeck on").click();
   assert.deepEqual(calls.pop(), ["on"]);
 });
 

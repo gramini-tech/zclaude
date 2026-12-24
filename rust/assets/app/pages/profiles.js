@@ -52,7 +52,7 @@ function rowCells(row, actions) {
   ];
 }
 
-/** One row per profile; "Open" and "Check" for the ones zclaude manages. */
+/** One row per profile; "Open" and "Check" for the ones cdeck manages. */
 export function profileRows(profiles, actions) {
   return profiles.map((row) => rowCells(row, actions));
 }
@@ -75,7 +75,7 @@ export function createProfilesPage(actions) {
         profiles.length === 0
           ? el("p", {
               class: "empty",
-              text: "No profiles yet. Add one with the button above, or from a terminal with `zclaude account add`.",
+              text: "No profiles yet. Add one with the button above, or from a terminal with `cdeck account add`.",
             })
           : table(
               ["Name", "Provider", "Account", "Signed in", "Shares", ""],

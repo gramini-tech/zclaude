@@ -1,53 +1,53 @@
 #!/usr/bin/env bash
-# zclaude installer for a fresh machine (macOS or Linux, arm64 or x86_64).
+# cdeck installer for a fresh machine (macOS or Linux, arm64 or x86_64).
 #
 #   curl -fsSL https://gramini-tech.github.io/zclaude/install | bash
 #
-# zclaude is one binary. What this does, in order:
+# cdeck is one binary. What this does, in order:
 #   1. Downloads the binary for this platform from the GitHub release and
 #      refuses it unless its SHA-256 is the one in the release's SHA256SUMS.
 #      No runtime and no build tools are needed.
-#   2. Puts it at ~/.zclaude/bin/zclaude (a temporary file, then one rename) and
-#      runs `zclaude self install`, which links it onto PATH.
-#   3. Puts the claude shims in (`zclaude setup shims`), unless the kill switch
+#   2. Puts it at ~/.cdeck/bin/cdeck (a temporary file, then one rename) and
+#      runs `cdeck self install`, which links it onto PATH.
+#   3. Puts the claude shims in (`cdeck setup shims`), unless the kill switch
 #      is off or you removed them yourself.
 #   4. Installs Claude Code with Anthropic's installer if `claude` is missing.
 #   5. Offers the VS Code status bar item and the background token renewal when
 #      there is a terminal to ask on, and installs them without asking when
 #      there is not.
-#   6. Runs `zclaude setup services --restart`: the daemon, kept running by launchd or systemd,
+#   6. Runs `cdeck setup services --restart`: the daemon, kept running by launchd or systemd,
 #      restarted onto the binary just installed when it was running.
 #
 # Where the release comes from, first match wins:
-#   ZCLAUDE_INSTALL_SOURCE    a local directory holding the binary and SHA256SUMS (offline
+#   CDECK_INSTALL_SOURCE    a local directory holding the binary and SHA256SUMS (offline
 #                             installs; the output directory of scripts/release-rust.sh)
-#   ZCLAUDE_INSTALL_BASE_URL  a URL under which both files can be fetched
+#   CDECK_INSTALL_BASE_URL  a URL under which both files can be fetched
 #   gh                        the GitHub CLI, when installed and signed in (private repository)
 #   GH_TOKEN / GITHUB_TOKEN   the GitHub API with that token
 #   otherwise                 the public download address of the release
 #
 # Knobs (environment variables):
-#   ZCLAUDE_INSTALL_REF         the release tag to install, such as v0.7.0 (default: the latest)
-#   ZCLAUDE_INSTALL_NO_CLAUDE   set to 1 to skip installing Claude Code
-#   ZCLAUDE_INSTALL_NO_RC       set to 1 to leave shell rc files alone
-#   ZCLAUDE_INSTALL_NO_VSIX     set to 1 to skip the VS Code status bar item
-#   ZCLAUDE_INSTALL_NO_RENEW    set to 1 to skip the background token renewal
-#   ZCLAUDE_INSTALL_NO_SERVICES set to 1 to skip `zclaude setup services`
-#   ZCLAUDE_HOME                where zclaude keeps everything (default ~/.zclaude)
-#   ZCLAUDE_NO_KEYCHAIN         set to 1 to leave the macOS Keychain items alone
+#   CDECK_INSTALL_REF         the release tag to install, such as v0.7.0 (default: the latest)
+#   CDECK_INSTALL_NO_CLAUDE   set to 1 to skip installing Claude Code
+#   CDECK_INSTALL_NO_RC       set to 1 to leave shell rc files alone
+#   CDECK_INSTALL_NO_VSIX     set to 1 to skip the VS Code status bar item
+#   CDECK_INSTALL_NO_RENEW    set to 1 to skip the background token renewal
+#   CDECK_INSTALL_NO_SERVICES set to 1 to skip `cdeck setup services`
+#   CDECK_HOME                where cdeck keeps everything (default ~/.cdeck)
+#   CDECK_NO_KEYCHAIN         set to 1 to leave the macOS Keychain items alone
 #
 # Windows: this script is for macOS and Linux. There, download
-# zclaude-x86_64-pc-windows-msvc.exe from the release and put it on PATH.
+# cdeck-x86_64-pc-windows-msvc.exe from the release and put it on PATH.
 #
-#   install.sh --uninstall [--keep-config]   runs `zclaude self uninstall`, which removes
-#                                             everything zclaude put on the machine.
+#   install.sh --uninstall [--keep-config]   runs `cdeck self uninstall`, which removes
+#                                             everything cdeck put on the machine.
 set -euo pipefail
 
 REPO="gramini-tech/zclaude"
-ZCLAUDE_HOME="${ZCLAUDE_HOME:-$HOME/.zclaude}"
-BIN_DIR="$ZCLAUDE_HOME/bin"
-BIN="$BIN_DIR/zclaude"
-TAG="${ZCLAUDE_INSTALL_REF:-}"
+CDECK_HOME="${CDECK_HOME:-$HOME/.cdeck}"
+BIN_DIR="$CDECK_HOME/bin"
+BIN="$BIN_DIR/cdeck"
+TAG="${CDECK_INSTALL_REF:-}"
 TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 
 if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -61,10 +61,10 @@ warn() { printf '%s!%s %s\n' "$C_WARN" "$C_RESET" "$*" >&2; }
 die() { printf '%s✗%s %s\n' "$C_ERR" "$C_RESET" "$*" >&2; exit 1; }
 
 # ---------------------------------------------------------------- uninstall
-# zclaude removes itself: every profile's login, its services, the claude shims,
+# cdeck removes itself: every profile's login, its services, the claude shims,
 # the editor item, the binary, this command's link and PATH line.
 if [ "${1:-}" = "--uninstall" ]; then
-  [ -x "$BIN" ] || die "No zclaude installation in $BIN_DIR to remove."
+  [ -x "$BIN" ] || die "No cdeck installation in $BIN_DIR to remove."
   shift
   exec "$BIN" self uninstall "$@"
 fi
@@ -74,14 +74,14 @@ fi
 case "$(uname -s)" in
   Darwin) OS=apple-darwin ;;
   Linux) OS=unknown-linux-musl ;;
-  *) die "Unsupported OS: $(uname -s). zclaude runs on macOS and Linux; on Windows download zclaude-x86_64-pc-windows-msvc.exe from github.com/$REPO/releases." ;;
+  *) die "Unsupported OS: $(uname -s). cdeck runs on macOS and Linux; on Windows download cdeck-x86_64-pc-windows-msvc.exe from github.com/$REPO/releases." ;;
 esac
 case "$(uname -m)" in
   arm64 | aarch64) CPU=aarch64 ;;
   x86_64 | amd64) CPU=x86_64 ;;
   *) die "Unsupported CPU architecture: $(uname -m)." ;;
 esac
-ASSET="zclaude-$CPU-$OS"
+ASSET="cdeck-$CPU-$OS"
 
 sha256_of() {
   if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
@@ -89,7 +89,7 @@ sha256_of() {
   else die "Neither shasum nor sha256sum is available to verify the download."; fi
 }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/zclaude-install.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdeck-install.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # --------------------------------------------------------------------- fetch
@@ -114,11 +114,11 @@ fetch_via_api() {
 # fetch NAME DEST
 fetch() {
   local name="$1" dest="$2" url
-  if [ -n "${ZCLAUDE_INSTALL_SOURCE:-}" ]; then
-    [ -f "$ZCLAUDE_INSTALL_SOURCE/$name" ] || die "$ZCLAUDE_INSTALL_SOURCE has no $name."
-    cp "$ZCLAUDE_INSTALL_SOURCE/$name" "$dest"
-  elif [ -n "${ZCLAUDE_INSTALL_BASE_URL:-}" ]; then
-    url="${ZCLAUDE_INSTALL_BASE_URL%/}/$name"
+  if [ -n "${CDECK_INSTALL_SOURCE:-}" ]; then
+    [ -f "$CDECK_INSTALL_SOURCE/$name" ] || die "$CDECK_INSTALL_SOURCE has no $name."
+    cp "$CDECK_INSTALL_SOURCE/$name" "$dest"
+  elif [ -n "${CDECK_INSTALL_BASE_URL:-}" ]; then
+    url="${CDECK_INSTALL_BASE_URL%/}/$name"
     curl -fsSL "$url" -o "$dest" || die "Could not download $url."
   elif command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     local args=(release download)
@@ -134,11 +134,11 @@ fetch() {
   fi
 }
 
-if [ -z "${ZCLAUDE_INSTALL_SOURCE:-}" ] && ! command -v curl >/dev/null 2>&1; then die "'curl' is required but not installed."; fi
+if [ -z "${CDECK_INSTALL_SOURCE:-}" ] && ! command -v curl >/dev/null 2>&1; then die "'curl' is required but not installed."; fi
 mkdir -p "$WORK/gh"
 
-if [ -n "${ZCLAUDE_INSTALL_SOURCE:-}" ]; then
-  info "Installing zclaude from $ZCLAUDE_INSTALL_SOURCE ($ASSET)"
+if [ -n "${CDECK_INSTALL_SOURCE:-}" ]; then
+  info "Installing cdeck from $CDECK_INSTALL_SOURCE ($ASSET)"
 else
   info "Downloading $ASSET${TAG:+ ($TAG)} from github.com/$REPO"
 fi
@@ -155,28 +155,28 @@ ok "Checksum verified ($ASSET)"
 chmod 755 "$WORK/$ASSET"
 "$WORK/$ASSET" --version >/dev/null 2>&1 || die "The downloaded binary does not run on this machine."
 mkdir -p "$BIN_DIR"
-mv "$WORK/$ASSET" "$BIN_DIR/.zclaude-install.$$"
-mv -f "$BIN_DIR/.zclaude-install.$$" "$BIN"
+mv "$WORK/$ASSET" "$BIN_DIR/.cdeck-install.$$"
+mv -f "$BIN_DIR/.cdeck-install.$$" "$BIN"
 ok "$("$BIN" --version | head -n 1) installed at $BIN"
 
-"$BIN" self install || warn "Could not put zclaude on PATH. Run: $BIN self install"
+"$BIN" self install || warn "Could not put cdeck on PATH. Run: $BIN self install"
 
 # -------------------------------------------------------------------- shims
 # Every install puts them in. They stay out when the kill switch is off, or when
-# `zclaude setup shims --remove` recorded that they were taken out on purpose.
-if [ -e "$ZCLAUDE_HOME/off" ]; then
-  info "zclaude is off (the kill switch); the claude shims stay out."
-elif grep -qs '"shimsDeclined": *true' "$ZCLAUDE_HOME/state.json"; then
-  info "You removed the claude shims; they stay out. Put them back with: zclaude setup shims"
+# `cdeck setup shims --remove` recorded that they were taken out on purpose.
+if [ -e "$CDECK_HOME/off" ]; then
+  info "cdeck is off (the kill switch); the claude shims stay out."
+elif grep -qs '"shimsDeclined": *true' "$CDECK_HOME/state.json"; then
+  info "You removed the claude shims; they stay out. Put them back with: cdeck setup shims"
 else
-  "$BIN" setup shims || warn "The claude shims were not written. Try: zclaude setup shims"
+  "$BIN" setup shims || warn "The claude shims were not written. Try: cdeck setup shims"
 fi
 
 # --------------------------------------------------------------- claude code
 if command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; then
   ok "Claude Code found: $(command -v claude || echo "$HOME/.local/bin/claude")"
-elif [ -n "${ZCLAUDE_INSTALL_NO_CLAUDE:-}" ]; then
-  warn "Skipping Claude Code (ZCLAUDE_INSTALL_NO_CLAUDE is set). zclaude needs it: https://claude.ai/install.sh"
+elif [ -n "${CDECK_INSTALL_NO_CLAUDE:-}" ]; then
+  warn "Skipping Claude Code (CDECK_INSTALL_NO_CLAUDE is set). cdeck needs it: https://claude.ai/install.sh"
 else
   info "Claude Code not found; running Anthropic's installer (https://claude.ai/install.sh)"
   curl -fsSL https://claude.ai/install.sh | bash || warn "Claude Code's installer did not finish. Install it later with: curl -fsSL https://claude.ai/install.sh | bash"
@@ -197,31 +197,31 @@ ask_yes() {
   esac
 }
 
-# Whether zclaude finds a VS Code-shaped editor: it does the finding (PATH, the app bundles,
-# snap and flatpak), the same way `zclaude setup editor` will when it installs into them.
+# Whether cdeck finds a VS Code-shaped editor: it does the finding (PATH, the app bundles,
+# snap and flatpak), the same way `cdeck setup editor` will when it installs into them.
 has_editor() {
   "$BIN" setup editor status --json 2>/dev/null | grep -q '"label"'
 }
 
-if [ -n "${ZCLAUDE_INSTALL_NO_VSIX:-}" ]; then
-  info "Skipping the VS Code status bar item (ZCLAUDE_INSTALL_NO_VSIX is set)."
+if [ -n "${CDECK_INSTALL_NO_VSIX:-}" ]; then
+  info "Skipping the VS Code status bar item (CDECK_INSTALL_NO_VSIX is set)."
 elif has_editor; then
-  if ask_yes "Install the zclaude status bar item into VS Code?"; then
-    "$BIN" setup editor || warn "The VS Code item did not install. Try: zclaude setup editor"
+  if ask_yes "Install the cdeck status bar item into VS Code?"; then
+    "$BIN" setup editor || warn "The VS Code item did not install. Try: cdeck setup editor"
   else
-    info "Skipped it. Add it later with: zclaude setup editor"
+    info "Skipped it. Add it later with: cdeck setup editor"
   fi
 fi
 
 # Only worth offering when there is an Anthropic profile to keep alive, which a
 # fresh machine does not have yet.
-if [ -n "${ZCLAUDE_INSTALL_NO_RENEW:-}" ]; then
-  info "Skipping the background token renewal (ZCLAUDE_INSTALL_NO_RENEW is set)."
+if [ -n "${CDECK_INSTALL_NO_RENEW:-}" ]; then
+  info "Skipping the background token renewal (CDECK_INSTALL_NO_RENEW is set)."
 elif "$BIN" account list --json 2>/dev/null | grep -q '"provider": *"anthropic"'; then
   if ask_yes "Keep each profile's Claude Code login refreshed in the background?"; then
-    "$BIN" setup renewal || warn "The renewal job did not install. Try: zclaude setup renewal"
+    "$BIN" setup renewal || warn "The renewal job did not install. Try: cdeck setup renewal"
   else
-    info "Skipped it. Set it up later with: zclaude setup renewal"
+    info "Skipped it. Set it up later with: cdeck setup renewal"
   fi
 fi
 
@@ -230,18 +230,18 @@ fi
 # web console) and routes when routing is on. On a machine that already had it,
 # the service file is the same (the binary lives at the same path), so --restart
 # is what puts a running daemon onto the binary just installed.
-if [ -n "${ZCLAUDE_INSTALL_NO_SERVICES:-}" ]; then
-  info "Skipping the daemon (ZCLAUDE_INSTALL_NO_SERVICES is set). Start it later with: zclaude setup services"
+if [ -n "${CDECK_INSTALL_NO_SERVICES:-}" ]; then
+  info "Skipping the daemon (CDECK_INSTALL_NO_SERVICES is set). Start it later with: cdeck setup services"
 else
-  "$BIN" setup services --restart || warn "The daemon's service did not install. Try: zclaude setup services"
+  "$BIN" setup services --restart || warn "The daemon's service did not install. Try: cdeck setup services"
 fi
 
 # ------------------------------------------------------------------- verify
 if ! "$BIN" --version >/dev/null 2>&1; then
-  die "zclaude was installed but '$BIN --version' failed. Run it with --verbose to see why."
+  die "cdeck was installed but '$BIN --version' failed. Run it with --verbose to see why."
 fi
-if command -v zclaude >/dev/null 2>&1 && [ "$(command -v zclaude)" != "$BIN" ]; then
-  ok "Ready. Run: zclaude"
+if command -v cdeck >/dev/null 2>&1 && [ "$(command -v cdeck)" != "$BIN" ]; then
+  ok "Ready. Run: cdeck"
 else
-  ok "Ready. Run it now with $BIN, or open a new terminal and type zclaude."
+  ok "Ready. Run it now with $BIN, or open a new terminal and type cdeck."
 fi

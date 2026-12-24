@@ -1,4 +1,4 @@
-//! The `zclaude` commands this area owns: help, version, `self ...` and `setup editor`.
+//! The `cdeck` commands this area owns: help, version, `self ...` and `setup editor`.
 //!
 //! Local by design (they must work while the daemon is down): help, version, `self log`,
 //! `self update`, `self install`, `self uninstall`'s file and service half, and `setup editor`.
@@ -18,12 +18,22 @@ use serde_json::{Value, json};
 use crate::admin::editor::{Editors, Installed as LiveEditors};
 use crate::admin::update::Outcome as Updated;
 use crate::admin::{doctor, editor, help, install, layout, logger_view, ops};
+use crate::former::adopt;
 use crate::launch::envs::vars_of;
+use crate::model::keychain::SystemKeychain;
 use crate::service::manager::{Run, SystemRun};
 use crate::service::system::Restart;
 
 /// `self renew` is the renewal schedule's own entry (the binary routes it before this area).
-const SELF_SUBCOMMANDS: [&str; 6] = ["info", "log", "doctor", "update", "uninstall", "install"];
+const SELF_SUBCOMMANDS: [&str; 7] = [
+    "info",
+    "log",
+    "doctor",
+    "update",
+    "uninstall",
+    "install",
+    "restore-home",
+];
 const CONSOLE_KEYS_URL: &str = "https://z.ai/manage-apikey/apikey-list";
 
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
@@ -36,7 +46,7 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
         "self" => self_group(parsed, env),
         "setup" if parsed.arg(0) == Some("editor") => editor_command(parsed, env),
         other => Err(CliError::usage(format!(
-            "`zclaude {other}` is not a command of this area."
+            "`cdeck {other}` is not a command of this area."
         ))),
     }
 }
@@ -57,13 +67,13 @@ fn version(env: &Env) -> Outcome {
         || "not found".to_owned(),
         |bin| found.unwrap_or_else(|| bin.display().to_string()),
     );
-    out(&format!("zclaude {}\nclaude {claude}", ops::VERSION));
+    out(&format!("cdeck {}\nclaude {claude}", ops::VERSION));
     Ok(exit::OK)
 }
 
 fn self_group(parsed: &Parsed, env: &Env) -> Outcome {
     let Some(sub) = parsed.arg(0) else {
-        return Err(CliError::usage("`zclaude self` needs a subcommand.")
+        return Err(CliError::usage("`cdeck self` needs a subcommand.")
             .with_hint(format!("One of: {}.", SELF_SUBCOMMANDS.join(", "))));
     };
     let home = home_of(env)?;
@@ -74,8 +84,9 @@ fn self_group(parsed: &Parsed, env: &Env) -> Outcome {
         "update" => self_update(parsed, env, &home),
         "uninstall" => self_uninstall(parsed, env, &home),
         "install" => self_install(env, &home),
+        "restore-home" => self_restore_home(parsed, env, &home),
         other => Err(
-            CliError::usage(format!("`zclaude self {other}` is not a command."))
+            CliError::usage(format!("`cdeck self {other}` is not a command."))
                 .with_hint(format!("One of: {}.", SELF_SUBCOMMANDS.join(", "))),
         ),
     }
@@ -89,7 +100,7 @@ fn grey(text: &str) -> String {
     paint(text, Style::Grey, Stream::Stdout)
 }
 
-/// `zclaude self info`: versions, paths and every account.
+/// `cdeck self info`: versions, paths and every account.
 fn self_info(parsed: &Parsed, env: &Env, home: &Home) -> i32 {
     let (claude_bin, claude_version) = ops::claude_code(env, home);
     let described = ops::describe(home, env, false);
@@ -98,7 +109,7 @@ fn self_info(parsed: &Parsed, env: &Env, home: &Home) -> i32 {
     let inherited = env.pick("CLAUDE_CONFIG_DIR");
     if parsed.flag("json") {
         print_json(&json!({
-            "zclaude": ops::VERSION,
+            "cdeck": ops::VERSION,
             "claude": { "path": claude_bin, "version": claude_version },
             "home": home.root(),
             "install": described.get("install"),
@@ -111,7 +122,7 @@ fn self_info(parsed: &Parsed, env: &Env, home: &Home) -> i32 {
     }
     out(&format!(
         "{}{} {}",
-        label("zclaude"),
+        label("cdeck"),
         ops::VERSION,
         grey(&home.root().display().to_string())
     ));
@@ -166,7 +177,7 @@ fn self_info(parsed: &Parsed, env: &Env, home: &Home) -> i32 {
             .and_then(Value::as_str)
             .unwrap_or_default();
         out(&format!(
-            "{}{latest} is available: `zclaude self update`",
+            "{}{latest} is available: `cdeck self update`",
             label("update")
         ));
     }
@@ -192,7 +203,7 @@ fn print_profiles(value: &Value) {
     }
 }
 
-/// `zclaude self log`: the last run's log.
+/// `cdeck self log`: the last run's log.
 fn self_log(parsed: &Parsed, env: &Env) -> Outcome {
     let logs = crate::model::logger::list_logs(env);
     let Some(latest) = logs.first() else {
@@ -252,21 +263,21 @@ fn self_doctor(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
     })
 }
 
-/// `zclaude self update [--force]`.
+/// `cdeck self update [--force]`.
 fn self_update(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
     let force = parsed.flag("force");
     let report = ops::perform_update(home, env, force)?;
     match report.outcome {
         Updated::UpToDate => {
             success(&format!(
-                "zclaude {} is already the newest version.",
+                "cdeck {} is already the newest version.",
                 report.from
             ));
-            info("`zclaude self update --force` installs the latest release anyway.");
+            info("`cdeck self update --force` installs the latest release anyway.");
         }
         Updated::Updated => {
             success(&format!(
-                "Updated zclaude {} -> {} ({}).",
+                "Updated cdeck {} -> {} ({}).",
                 report.from,
                 report.to,
                 report.path.display()
@@ -282,7 +293,7 @@ fn self_update(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
             }
             if let Some(failed) = &report.shims.failed {
                 warn(&format!(
-                    "A shim still starts the old binary ({failed}); `zclaude setup shims` relinks it."
+                    "A shim still starts the old binary ({failed}); `cdeck setup shims` relinks it."
                 ));
             }
             let after = crate::service::system::restart_after_update(home, env);
@@ -293,7 +304,7 @@ fn self_update(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
                 Restart::NotRunning => {}
                 Restart::Restarted => info("The daemon restarted on the new version."),
                 Restart::NotAService => info(&format!(
-                    "The daemon was started by hand and still runs {}: stop it, then run `zclaude router serve` again (or `zclaude setup services`, which runs it for you).",
+                    "The daemon was started by hand and still runs {}: stop it, then run `cdeck router serve` again (or `cdeck setup services`, which runs it for you).",
                     report.from
                 )),
             }
@@ -308,18 +319,16 @@ fn mention_stale_extension(env: &Env) {
     let status = LiveEditors { env }.status();
     if let Some(packaged) = editor::outdated(&status) {
         info(&format!(
-            "The VS Code status bar item is older than {packaged}. Update it with `zclaude setup editor`."
+            "The VS Code status bar item is older than {packaged}. Update it with `cdeck setup editor`."
         ));
     }
 }
 
 fn self_install(env: &Env, home: &Home) -> Outcome {
     let exe = ops::current_exe()?;
+    let moved = adopt_former(env, home)?;
     let done = install::install_self(&exe, home, env, std::env::consts::OS)?;
-    success(&format!(
-        "zclaude is installed at {}.",
-        done.binary.display()
-    ));
+    success(&format!("cdeck is installed at {}.", done.binary.display()));
     if let Some(link) = &done.link {
         info(&format!("Linked {}.", link.display()));
     }
@@ -333,7 +342,95 @@ fn self_install(env: &Env, home: &Home) -> Outcome {
     if let Some(note) = &done.note {
         warn(note);
     }
-    info("`zclaude setup services` starts the daemon.");
+    if moved.services.is_empty() {
+        info("`cdeck setup services` starts the daemon.");
+    }
+    put_back(env, home, &done.binary, &moved);
+    Ok(exit::OK)
+}
+
+/// Move what the version before the rename left on this machine, when there is any.
+fn adopt_former(env: &Env, home: &Home) -> Result<adopt::Moved, CliError> {
+    if !adopt::pending(home) {
+        return Ok(adopt::Moved::default());
+    }
+    let moved = adopt::adopt(home, &live_machine(env, &LiveEditors { env }))?;
+    success(&adopt::moved_line(moved.secrets));
+    for what in &moved.left {
+        warn(what);
+    }
+    Ok(moved)
+}
+
+fn live_machine<'a>(
+    env: &'a Env,
+    editors: &'a LiveEditors<'a>,
+) -> adopt::Machine<'a, SystemKeychain> {
+    adopt::Machine {
+        env,
+        run: &SystemRun,
+        keychain: &SystemKeychain,
+        editors,
+    }
+}
+
+/// Set up under this name what the machine had under the old one.
+fn put_back(env: &Env, home: &Home, binary: &Path, moved: &adopt::Moved) {
+    for def in crate::service::defs::SERVICES {
+        if moved.services.contains(&def.name) {
+            let done = crate::service::system::install(home, env, def);
+            match done.detail.filter(|_| !done.installed) {
+                Some(detail) => warn(&format!("The {} service did not start: {detail}", def.name)),
+                None => info(&format!(
+                    "The {} service runs under its new name.",
+                    def.name
+                )),
+            }
+        }
+    }
+    if moved.renewal {
+        let done = crate::service::system::install_renewal(home, env);
+        if let Some(detail) = done.detail.filter(|_| !done.installed) {
+            warn(&format!("The renewal schedule is not in place: {detail}"));
+        }
+    }
+    if moved.shims
+        && let Err(error) = crate::launch::shims::install_shims(home, &vars_of(env), binary)
+    {
+        warn(&format!(
+            "The claude shims were not written: {error}; run `cdeck setup shims`."
+        ));
+    }
+    if moved.mcp > 0
+        && let Err(error) = crate::mcp::register::install_everywhere(home, env, binary)
+    {
+        warn(&format!(
+            "The MCP server was not registered: {error}; run `cdeck setup mcp`."
+        ));
+    }
+    if moved.extension
+        && let Err(error) = (LiveEditors { env }).install_all(home)
+    {
+        warn(&format!(
+            "The status bar item was not installed: {error}; run `cdeck setup editor`."
+        ));
+    }
+}
+
+/// `cdeck self restore-home [--yes]`: give this machine back to zclaude 0.7.0.
+fn self_restore_home(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
+    if !parsed.flag("yes")
+        && (!interactive() || !confirmed("Give this machine back to zclaude 0.7.0?")?)
+    {
+        return Err(CliError::usage("Nothing was changed.")
+            .with_hint("Pass --yes to go back without being asked."));
+    }
+    let moved = adopt::restore(home, &live_machine(env, &LiveEditors { env }))?;
+    for what in &moved.left {
+        warn(what);
+    }
+    success(adopt::RESTORED);
+    info(adopt::AFTER_RESTORE);
     Ok(exit::OK)
 }
 
@@ -374,7 +471,7 @@ enum Found<'a> {
     Down(ApiError),
 }
 
-/// `zclaude self uninstall [--keep-config] [--yes] [--force]`.
+/// `cdeck self uninstall [--keep-config] [--yes] [--force]`.
 fn self_uninstall(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
     let client = Client::connect(home);
     let found = match &client {
@@ -390,8 +487,8 @@ fn self_uninstall(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
     uninstall(parsed, env, home, found, &effects)
 }
 
-/// The folder an uninstall may delete: the default `~/.zclaude`, or one that holds a file only
-/// zclaude writes. `ZCLAUDE_HOME=$HOME`, `.` or a shared folder is refused before anything goes.
+/// The folder an uninstall may delete: the default `~/.cdeck`, or one that holds a file only
+/// cdeck writes. `CDECK_HOME=$HOME`, `.` or a shared folder is refused before anything goes.
 fn guard_home(home: &Home, env: &Env) -> Result<(), CliError> {
     let root = layout::resolved(home.root());
     let user = env
@@ -400,10 +497,10 @@ fn guard_home(home: &Home, env: &Env) -> Result<(), CliError> {
         .map(|u| layout::resolved(Path::new(u)));
     let refuse = |why: &str| {
         CliError::usage(format!(
-            "{} is not a folder zclaude made ({why}); nothing was removed.",
+            "{} is not a folder cdeck made ({why}); nothing was removed.",
             home.root().display()
         ))
-        .with_hint("Point ZCLAUDE_HOME at zclaude's own folder, or remove what you want by hand.")
+        .with_hint("Point CDECK_HOME at cdeck's own folder, or remove what you want by hand.")
     };
     if !home.root().is_absolute() {
         return Err(refuse("it is not an absolute path"));
@@ -414,11 +511,11 @@ fn guard_home(home: &Home, env: &Env) -> Result<(), CliError> {
     if user.as_deref().is_some_and(|u| u.starts_with(&root)) {
         return Err(refuse("it is your home folder or one above it"));
     }
-    let default = user.map(|u| u.join(".zclaude"));
+    let default = user.map(|u| u.join(".cdeck"));
     if default.as_deref() == Some(root.as_path()) || home.is_ours() {
         Ok(())
     } else {
-        Err(refuse("it holds none of zclaude's own files"))
+        Err(refuse("it holds none of cdeck's own files"))
     }
 }
 
@@ -452,13 +549,13 @@ fn profiles_to_remove(parsed: &Parsed, api: &dyn Api) -> Result<Vec<String>, Cli
     .with_hint("Quit them first, or pass --force to remove the profiles anyway."))
 }
 
-/// What an uninstall is for: take off the machine everything zclaude put on it, in the order
+/// What an uninstall is for: take off the machine everything cdeck put on it, in the order
 /// that never leaves something pointing at a binary that is gone.
 ///
 /// 1. the profiles and their logins, through the daemon that owns them (`--keep-config` keeps them);
 /// 2. the shims, the PATH line and the editors' wrapper setting, which `exec` this binary;
 /// 3. the services and the renewal schedule, which run it; then the daemon itself;
-/// 4. the editor extension, the `zclaude` link and PATH line;
+/// 4. the editor extension, the `cdeck` link and PATH line;
 /// 5. only then the binary (and, without `--keep-config`, the home).
 ///
 /// A step that fails stops the run before the binary goes, so it can be run again.
@@ -476,9 +573,9 @@ fn uninstall(
             return Err(CliError::usage(
                 "Nothing was removed: uninstalling needs a terminal to ask on.",
             )
-            .with_hint("Pass --yes to remove zclaude without being asked."));
+            .with_hint("Pass --yes to remove cdeck without being asked."));
         }
-        if !confirmed("Remove zclaude, its profiles and their logins from this machine?")? {
+        if !confirmed("Remove cdeck, its profiles and their logins from this machine?")? {
             return Err(CliError::usage("Nothing was removed."));
         }
     }
@@ -505,7 +602,7 @@ fn uninstall(
             )),
             Found::Down(e) => {
                 return Err(CliError::from(e).with_hint(
-                    "Start the daemon so profiles and logins are removed properly (`zclaude router serve`), or pass --force to leave them, or --keep-config.",
+                    "Start the daemon so profiles and logins are removed properly (`cdeck router serve`), or pass --force to leave them, or --keep-config.",
                 ));
             }
         }
@@ -526,10 +623,10 @@ fn uninstall(
             warn(&format!("  {what}"));
         }
         return Err(CliError::internal(
-            "zclaude is only partly removed; its binary and settings were kept.",
+            "cdeck is only partly removed; its binary and settings were kept.",
         )
         .with_hint(
-            "Fix what is listed (or remove it by hand), then run `zclaude self uninstall` again.",
+            "Fix what is listed (or remove it by hand), then run `cdeck self uninstall` again.",
         ));
     }
     let exe = ops::current_exe()?;
@@ -544,7 +641,7 @@ fn uninstall(
     } else {
         info(&format!("Removed {}.", home.root().display()));
     }
-    success("zclaude is gone from this machine.");
+    success("cdeck is gone from this machine.");
     info(&format!(
         "The API key still exists on your Z.ai account. Revoke it at {CONSOLE_KEYS_URL} if you no longer need it."
     ));
@@ -595,7 +692,7 @@ fn remove_services(env: &Env, home: &Home, effects: &Effects<'_>, blocked: &mut 
 fn remove_extension(effects: &Effects<'_>) {
     for result in effects
         .editors
-        .uninstall_all()
+        .uninstall(editor::EXTENSION_ID)
         .get("editors")
         .and_then(Value::as_array)
         .into_iter()
@@ -636,12 +733,12 @@ impl EditorOp {
         Ok(match self {
             Self::Status => editors.status(),
             Self::Install => editors.install_all(home)?,
-            Self::Remove => editors.uninstall_all(),
+            Self::Remove => editors.uninstall(editor::EXTENSION_ID),
         })
     }
 }
 
-/// `zclaude setup editor [--remove] [--json]` and `setup editor status`.
+/// `cdeck setup editor [--remove] [--json]` and `setup editor status`.
 fn editor_command(parsed: &Parsed, env: &Env) -> Outcome {
     editor_command_with(parsed, &home_of(env)?, &LiveEditors { env })
 }
@@ -651,7 +748,7 @@ fn editor_command_with(parsed: &Parsed, home: &Home, editors: &dyn Editors) -> O
         None if parsed.flag("remove") => EditorOp::Remove,
         None => EditorOp::Install,
         Some("status") => EditorOp::Status,
-        Some(_) => return Err(CliError::usage("`zclaude setup` takes one part at a time.")),
+        Some(_) => return Err(CliError::usage("`cdeck setup` takes one part at a time.")),
     };
     let report = op.run(home, editors)?;
     Ok(render_editor(&report, op, parsed.flag("json")))
@@ -687,8 +784,8 @@ fn render_editor(report: &Value, op: EditorOp, json: bool) -> i32 {
     match op {
         EditorOp::Install => {
             let version = report.get("version").and_then(Value::as_str).map_or_else(
-                || "the zclaude extension".to_owned(),
-                |v| format!("zclaude {v}"),
+                || "the cdeck extension".to_owned(),
+                |v| format!("cdeck {v}"),
             );
             for row in rows {
                 if row.get("ok") == Some(&Value::Bool(true)) {
@@ -780,7 +877,7 @@ mod tests {
     fn down() -> Found<'static> {
         Found::Down(ApiError::new(
             ErrorKind::Upstream,
-            "the zclaude daemon is not running",
+            "the cdeck daemon is not running",
         ))
     }
 
@@ -802,7 +899,7 @@ mod tests {
             add(&scratch, "work", "anthropic", &json!({}));
             let vars = vars_of(&scratch.env);
             let place = Place::from_env(&scratch.home, &scratch.env);
-            let agents: Vec<PathBuf> = ["com.zclaude.router", "com.zclaude.renew"]
+            let agents: Vec<PathBuf> = ["dev.cdeck.router", "dev.cdeck.renew"]
                 .iter()
                 .map(|base| place.agent_path(base))
                 .collect();
@@ -811,7 +908,7 @@ mod tests {
                 std::fs::write(plist, "a plist").unwrap();
             }
             std::fs::write(scratch.path("home/.zshrc"), "alias a=b\n").unwrap();
-            crate::launch::shims::install_shims(&scratch.home, &vars, Path::new("/z/zclaude"))
+            crate::launch::shims::install_shims(&scratch.home, &vars, Path::new("/z/cdeck"))
                 .unwrap();
             let settings = scratch.path("home/Library/Application Support/Code/User/settings.json");
             std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
@@ -840,7 +937,7 @@ mod tests {
             }
         }
 
-        /// Run `zclaude self uninstall <line>` against this machine with its daemon answering
+        /// Run `cdeck self uninstall <line>` against this machine with its daemon answering
         /// in this process; nothing reaches launchd, an editor or the terminal.
         fn uninstall(&self, line: &str) -> Outcome {
             let parsed = parse(&argv(&format!("self uninstall {line}"))).unwrap();
@@ -863,7 +960,7 @@ mod tests {
             self.seen.lock().unwrap().iter().any(|c| c.contains(needle))
         }
 
-        /// What is left on the machine that names the binary or follows `zclaude use`.
+        /// What is left on the machine that names the binary or follows `cdeck use`.
         fn left(&self) -> Vec<String> {
             let home = &self.scratch.home;
             let mut left = Vec::new();
@@ -877,7 +974,7 @@ mod tests {
                 }
             }
             let rc = std::fs::read_to_string(self.scratch.path("home/.zshrc")).unwrap();
-            if rc.contains("zclaude: claude follows") {
+            if rc.contains("cdeck: claude follows") {
                 left.push("the shims' PATH line".to_owned());
             }
             if std::fs::read_to_string(&self.settings)
@@ -986,15 +1083,15 @@ mod tests {
     }
 
     #[test]
-    fn uninstall_refuses_a_home_zclaude_did_not_create() {
+    fn uninstall_refuses_a_home_cdeck_did_not_create() {
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("elsewhere/notes.txt");
         std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
-        std::fs::write(&notes, "not zclaude's").unwrap();
+        std::fs::write(&notes, "not cdeck's").unwrap();
         for root in [dir.path().join("elsewhere"), dir.path().to_path_buf()] {
             let env = Env::from_pairs([
                 ("HOME", dir.path().to_str().unwrap()),
-                ("ZCLAUDE_HOME", root.to_str().unwrap()),
+                ("CDECK_HOME", root.to_str().unwrap()),
             ]);
             let parsed = parse(&argv("self uninstall --yes --force")).unwrap();
             let effects = Effects {
@@ -1005,7 +1102,7 @@ mod tests {
             let outcome = uninstall(&parsed, &env, &Home::at(&root), down(), &effects);
             let error = outcome.unwrap_err();
             assert!(
-                error.message.contains("not a folder zclaude made"),
+                error.message.contains("not a folder cdeck made"),
                 "{}: {error:?}",
                 root.display()
             );
@@ -1014,13 +1111,13 @@ mod tests {
     }
 
     #[test]
-    fn the_default_folder_is_zclaudes_even_before_it_holds_a_file() {
+    fn the_default_folder_is_cdecks_even_before_it_holds_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let env = Env::from_pairs([("HOME", dir.path().to_str().unwrap())]);
-        let root = dir.path().join(".zclaude");
+        let root = dir.path().join(".cdeck");
         std::fs::create_dir_all(&root).unwrap();
         assert!(guard_home(&Home::at(&root), &env).is_ok());
-        assert!(guard_home(&Home::at("relative/.zclaude"), &env).is_err());
+        assert!(guard_home(&Home::at("relative/.cdeck"), &env).is_err());
         assert!(guard_home(&Home::at("/"), &env).is_err());
     }
 

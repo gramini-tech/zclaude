@@ -313,7 +313,7 @@ pub mod testkit {
             ("anthropic-version", "1999-01-01"),
             ("accept-encoding", "gzip, br"),
             ("content-type", "application/json; charset=utf-8"),
-            ("x-zclaude-profile", "gramini"),
+            ("x-cdeck-profile", "gramini"),
             ("x-claude-code-session-id", "s-1"),
             ("user-agent", "claude-cli/2.1.0 (external, cli)"),
             ("x-app", "cli"),

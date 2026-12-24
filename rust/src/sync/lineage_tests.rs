@@ -173,7 +173,7 @@ fn drive_with_keyring() -> MemoryDrive {
 }
 
 /// Three machines with the profile `work`, each holding a login of its own: A signed in, and
-/// a login minted here for B and for C, sealed to each, as `zclaude sync login` leaves them.
+/// a login minted here for B and for C, sealed to each, as `cdeck sync login` leaves them.
 fn three_machines() -> ([Machine; 3], MemoryDrive) {
     let machines = [machine(), machine(), machine()];
     let drive = drive_with_keyring();

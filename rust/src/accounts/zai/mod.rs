@@ -1,6 +1,6 @@
 //! Signing a Z.ai profile in. Z.ai documents no CLI login: its desktop app uses
 //! an OAuth authorization-code flow against chat.z.ai with a public client id;
-//! zclaude does the same, mints a coding-plan key on the account, checks it
+//! cdeck does the same, mints a coding-plan key on the account, checks it
 //! against the models endpoint and hands it to the daemon to store under the
 //! profile. `--api-key` takes a pasted key instead, and `ZAI_API_KEY` supplies one
 //! where there is no terminal.
@@ -58,17 +58,17 @@ impl Config {
             biz_login_url: pick("ZAI_BIZ_LOGIN_URL", &format!("{api_base}/api/auth/z/login")),
             models_url: format!("{api_base}/api/coding/paas/v4/models"),
             api_base,
-            key_name: pick("ZCLAUDE_KEY_NAME", "zclaude"),
+            key_name: pick("CDECK_KEY_NAME", "cdeck"),
         }
     }
 }
 
-/// How long a browser sign-in may take (`ZCLAUDE_LOGIN_TIMEOUT`, seconds).
+/// How long a browser sign-in may take (`CDECK_LOGIN_TIMEOUT`, seconds).
 #[must_use]
 pub fn login_timeout(env: &Env) -> Duration {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let seconds: u64 = env
-        .pick("ZCLAUDE_LOGIN_TIMEOUT")
+        .pick("CDECK_LOGIN_TIMEOUT")
         .and_then(|raw| raw.parse::<f64>().ok())
         .filter(|n| n.is_finite() && *n > 0.0)
         .map_or(300, |n| n.floor() as u64);
@@ -138,7 +138,7 @@ fn store_key(
     Ok(exit::OK)
 }
 
-/// `zclaude account login <zai profile>`: a pasted key with `--api-key`,
+/// `cdeck account login <zai profile>`: a pasted key with `--api-key`,
 /// `ZAI_API_KEY` when there is no terminal, and the browser flow otherwise.
 pub fn sign_in(name: &str, parsed: &Parsed, env: &Env, client: &Client) -> Outcome {
     let config = Config::from_env(env);
@@ -180,7 +180,7 @@ pub fn sign_in(name: &str, parsed: &Parsed, env: &Env, client: &Client) -> Outco
             "Signing in to Z.ai needs a terminal, or a key in ZAI_API_KEY.",
         )
         .with_hint(format!(
-            "Example: ZAI_API_KEY=... zclaude account login {name}"
+            "Example: ZAI_API_KEY=... cdeck account login {name}"
         )));
     }
     if parsed.flag("apiKey") {
@@ -280,7 +280,7 @@ fn oauth_login(
 ) -> Outcome {
     let state = oauth::generate_state();
     let url = oauth::build_authorize_url(&state, config)?;
-    cli::info("Sign in to Z.ai in your browser to authorize zclaude.");
+    cli::info("Sign in to Z.ai in your browser to authorize cdeck.");
     let _ = writeln!(std::io::stderr(), "\n  {url}\n");
     let received = callback::receive(
         callback::Receive {
@@ -313,7 +313,7 @@ fn oauth_login(
             ),
         )
         .with_hint(
-            "Make sure a GLM Coding Plan subscription is active on this account at https://z.ai, then run `zclaude account login` again.",
+            "Make sure a GLM Coding Plan subscription is active on this account at https://z.ai, then run `cdeck account login` again.",
         ));
     }
     warn_on_check(&check, true);

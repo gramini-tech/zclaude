@@ -112,10 +112,10 @@ fn page(body: &str, script: &str, title: &str) -> String {
 pub fn notice(heading: &str, body: &str, tone: &str, script: &str) -> String {
     page(
         &format!(
-            "<div class=\"brand\">zclaude</div><div class=\"card\"><div class=\"notice\"><h2 class=\"{tone}\">{heading}</h2>{body}</div></div>"
+            "<div class=\"brand\">cdeck</div><div class=\"card\"><div class=\"notice\"><h2 class=\"{tone}\">{heading}</h2>{body}</div></div>"
         ),
         script,
-        "zclaude · sign-in",
+        "cdeck · sign-in",
     )
 }
 
@@ -177,14 +177,14 @@ pub fn batch_page(rows: &[PageRow<'_>], machine: &str, base: &str) -> String {
     let plural = if rows.len() == 1 { "" } else { "s" };
     page(
         &format!(
-            "<div class=\"brand\">zclaude · sync login</div><h1>Sign in {n} Claude account{plural} for {machine}</h1>\
+            "<div class=\"brand\">cdeck · sync login</div><h1>Sign in {n} Claude account{plural} for {machine}</h1>\
 <p class=\"muted\">Open each link in the browser profile where that account is signed in to claude.ai, and allow it there. On another device, Claude then shows a code: paste it into the account's row.</p><div class=\"card\">{body}</div>\
 <footer><span>A link can be used again if a try goes wrong.</span><button id=\"finish\">Finish now</button></footer>",
             n = rows.len(),
             machine = escape(machine),
         ),
         &format!("{COPY_SCRIPT}{BATCH_SCRIPT}"),
-        &format!("zclaude · sign in for {machine}"),
+        &format!("cdeck · sign in for {machine}"),
     )
 }
 

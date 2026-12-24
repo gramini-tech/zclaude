@@ -1,4 +1,4 @@
-// The management app, served by the daemon at /__zclaude/app. This module
+// The management app, served by the daemon at /__cdeck/app. This module
 // only starts the shell: the pages, the store and the writes live in shell.js.
 
 import { followEvents, createApi } from "./api.js";

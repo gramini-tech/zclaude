@@ -1,0 +1,16 @@
+# What build output, scratch and old artifacts may occupy, in GiB.
+build_gib = 20
+tmp_gib = 2
+min_free_gib = 20
+idle_hours = 24
+
+[[build]]
+path = "rust/target"
+# Set from a full debug and release build plus a quarter once slice 1 is measured.
+gib = 45
+clean = ["cargo", "clean", "--manifest-path", "rust/Cargo.toml"]
+
+# Binaries to go back to: the current one and three before it.
+[[keep]]
+glob = "tmp/cutover/cdeck-*"
+newest = 4

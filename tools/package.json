@@ -1,7 +1,7 @@
 {
-  "name": "zclaude-workspace",
+  "name": "cdeck-workspace",
   "private": true,
-  "description": "Development tooling for zclaude, run from the repository root as `npm --prefix tools run <script>`: lint, the extension's packaging, the console's and the extension's tests. The product is the Rust crate in rust/.",
+  "description": "Development tooling for cdeck, run from the repository root as `npm --prefix tools run <script>`: lint, the extension's packaging, the console's and the extension's tests. The product is the Rust crate in rust/.",
   "type": "module",
   "engines": {
     "node": ">=22"

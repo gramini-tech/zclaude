@@ -3,7 +3,7 @@
     "name": "claude",
     "builtin": true,
     "provider": "anthropic",
-    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-ops-goldens-gZQDvp/table/.claude",
+    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-ops-goldens-gZQDvp/table/.claude",
     "signedIn": false,
     "identity": null,
     "accountKey": "slot:claude",
@@ -15,7 +15,7 @@
   {
     "name": "chinese",
     "provider": "zai",
-    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-ops-goldens-gZQDvp/table/profiles/chinese/home",
+    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-ops-goldens-gZQDvp/table/profiles/chinese/home",
     "share": {
       "config": true,
       "history": true
@@ -65,7 +65,7 @@
   {
     "name": "other",
     "provider": "anthropic",
-    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-ops-goldens-gZQDvp/table/profiles/other/home",
+    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-ops-goldens-gZQDvp/table/profiles/other/home",
     "share": {
       "config": true,
       "history": true
@@ -93,7 +93,7 @@
   {
     "name": "twin",
     "provider": "anthropic",
-    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-ops-goldens-gZQDvp/table/profiles/twin/home",
+    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-ops-goldens-gZQDvp/table/profiles/twin/home",
     "share": {
       "config": true,
       "history": true
@@ -123,7 +123,7 @@
   {
     "name": "work",
     "provider": "anthropic",
-    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-ops-goldens-gZQDvp/table/profiles/work/home",
+    "dir": "/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-ops-goldens-gZQDvp/table/profiles/work/home",
     "share": {
       "config": true,
       "history": true

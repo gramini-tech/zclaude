@@ -1,9 +1,9 @@
-//! What ties a service to one zclaude home, and where its files live (Node's
+//! What ties a service to one cdeck home, and where its files live (Node's
 //! os-service.js). launchd labels and systemd units belong to the user, not to
 //! `HOME`: a run under a scratch home that used the bare names would boot out or
 //! replace the live router (19 Dec 2026: an installer test did exactly that).
 //! The scope, eight hex characters of the home's path for any home but the
-//! account's own `~/.zclaude`, makes such a run reach only its own services.
+//! account's own `~/.cdeck`, makes such a run reach only its own services.
 
 use std::path::{Path, PathBuf};
 
@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 /// The paths a service's names and files derive from.
 #[derive(Debug, Clone)]
 pub struct Place {
-    zclaude_home: PathBuf,
+    cdeck_home: PathBuf,
     /// The account's own home from the user database; `HOME` can be anything a caller set.
     account_home: PathBuf,
     /// `HOME`, else the account's home: where `Library/LaunchAgents` is.
@@ -25,13 +25,13 @@ pub struct Place {
 impl Place {
     #[must_use]
     pub fn new(
-        zclaude_home: impl Into<PathBuf>,
+        cdeck_home: impl Into<PathBuf>,
         account_home: impl Into<PathBuf>,
         home: impl Into<PathBuf>,
         xdg_config: Option<PathBuf>,
     ) -> Self {
         Self {
-            zclaude_home: zclaude_home.into(),
+            cdeck_home: cdeck_home.into(),
             account_home: account_home.into(),
             home: home.into(),
             xdg_config,
@@ -52,18 +52,18 @@ impl Place {
         )
     }
 
-    /// `""` for the account's own `~/.zclaude`, else eight hex characters of this home's path.
+    /// `""` for the account's own `~/.cdeck`, else eight hex characters of this home's path.
     #[must_use]
     pub fn scope(&self) -> String {
-        let here = resolve(&self.zclaude_home);
-        if here == resolve(&self.account_home.join(".zclaude")) {
+        let here = resolve(&self.cdeck_home);
+        if here == resolve(&self.account_home.join(".cdeck")) {
             return String::new();
         }
         let digest = Sha256::digest(here.as_bytes());
         paths::hex(digest.get(..4).unwrap_or_default())
     }
 
-    /// `com.zclaude.router`, or `com.zclaude.router.<scope>`.
+    /// `dev.cdeck.router`, or `dev.cdeck.router.<scope>`.
     #[must_use]
     pub fn label(&self, base: &str) -> String {
         match self.scope().as_str() {
@@ -72,7 +72,7 @@ impl Place {
         }
     }
 
-    /// `zclaude-router.service`, or `zclaude-router-<scope>.service`.
+    /// `cdeck-router.service`, or `cdeck-router-<scope>.service`.
     #[must_use]
     pub fn unit(&self, unit: &str) -> String {
         let scope = self.scope();
@@ -82,7 +82,7 @@ impl Place {
         }
     }
 
-    /// `zclaude-router`, or `zclaude-router-<scope>`: the Task Scheduler task's name, the unit
+    /// `cdeck-router`, or `cdeck-router-<scope>`: the Task Scheduler task's name, the unit
     /// without its extension (Windows).
     #[must_use]
     pub fn task(&self, unit: &str) -> String {
@@ -95,15 +95,15 @@ impl Place {
     /// the units and agents other systems keep, so `current` and a rewrite work the same way.
     #[must_use]
     pub fn task_path(&self, unit: &str) -> PathBuf {
-        self.zclaude_home
+        self.cdeck_home
             .join("services")
             .join(format!("{}.xml", self.task(unit)))
     }
 
-    /// The zclaude home these names belong to.
+    /// The cdeck home these names belong to.
     #[must_use]
     pub fn root(&self) -> &Path {
-        &self.zclaude_home
+        &self.cdeck_home
     }
 
     #[must_use]
@@ -129,7 +129,7 @@ impl Place {
         self.units_dir().join(self.unit(unit_base))
     }
 
-    /// What a service of a home that is not the account's own `~/.zclaude` must run with: the
+    /// What a service of a home that is not the account's own `~/.cdeck` must run with: the
     /// launchd job, systemd unit or task gets none of this process's environment, so without it
     /// a service installed from a scratch home would run on the live one. Empty for the account's
     /// own home, whose services need nothing.
@@ -139,7 +139,7 @@ impl Place {
             return Vec::new();
         }
         let text = |path: &Path| path.to_string_lossy().into_owned();
-        let mut pinned = vec![("ZCLAUDE_HOME".to_owned(), text(&self.zclaude_home))];
+        let mut pinned = vec![("CDECK_HOME".to_owned(), text(&self.cdeck_home))];
         if resolve(&self.home) != resolve(&self.account_home) {
             pinned.push(("HOME".to_owned(), text(&self.home)));
             if cfg!(windows) {
@@ -154,10 +154,10 @@ impl Place {
 
     /// The crontab marker: a line is ours only when it ends with it.
     #[must_use]
-    pub fn cron_marker(&self) -> String {
+    pub fn cron_marker(&self, base: &str) -> String {
         match self.scope().as_str() {
-            "" => "# zclaude renew".to_owned(),
-            scope => format!("# zclaude renew {scope}"),
+            "" => base.to_owned(),
+            scope => format!("{base} {scope}"),
         }
     }
 }
@@ -223,19 +223,19 @@ mod tests {
         let place = scratch();
         assert_eq!(place.scope(), text(&names, "scratchScope"));
         assert_eq!(
-            place.label("com.zclaude.router"),
+            place.label("dev.cdeck.router"),
             text(&names, "routerLabelScratch")
         );
         assert_eq!(
-            place.label("com.zclaude.sync"),
+            place.label("dev.cdeck.sync"),
             text(&names, "syncLabelScratch")
         );
         assert_eq!(
-            place.unit("zclaude-keys.service"),
+            place.unit("cdeck-keys.service"),
             text(&names, "keysUnitScratch")
         );
         assert_eq!(
-            place.unit("zclaude-renew.timer"),
+            place.unit("cdeck-renew.timer"),
             text(&names, "renewTimerScratch")
         );
         assert_eq!(
@@ -246,13 +246,16 @@ mod tests {
 
     #[test]
     fn the_accounts_own_home_has_no_scope_so_it_keeps_the_bare_names() {
-        let own = Place::new("/Users/u/.zclaude/", "/Users/u", "/Users/u", None);
+        let own = Place::new("/Users/u/.cdeck/", "/Users/u", "/Users/u", None);
         assert_eq!(own.scope(), "");
-        assert_eq!(own.label("com.zclaude.router"), "com.zclaude.router");
-        assert_eq!(own.unit("zclaude-router.service"), "zclaude-router.service");
-        assert_eq!(own.cron_marker(), "# zclaude renew");
+        assert_eq!(own.label("dev.cdeck.router"), "dev.cdeck.router");
+        assert_eq!(own.unit("cdeck-router.service"), "cdeck-router.service");
+        assert_eq!(
+            own.cron_marker(crate::service::defs::RENEW.marker),
+            "# cdeck renew"
+        );
         // HOME pointing elsewhere does not make a home the account's own.
-        let faked = Place::new("/tmp/zc/.zclaude", "/Users/u", "/tmp/zc", None);
+        let faked = Place::new("/tmp/zc/.cdeck", "/Users/u", "/tmp/zc", None);
         assert_ne!(faked.scope(), "");
     }
 
@@ -263,20 +266,20 @@ mod tests {
         // The goldens say the paths as POSIX; Windows joins with backslashes.
         let posix = |p: PathBuf| p.to_string_lossy().replace('\\', "/");
         assert_eq!(
-            posix(place.agent_path("com.zclaude.sync")),
+            posix(place.agent_path("dev.cdeck.sync")),
             text(&names, "syncAgentPath")
         );
         assert_eq!(
-            posix(place.agent_path("com.zclaude.renew")),
+            posix(place.agent_path("dev.cdeck.renew")),
             text(&names, "renewAgentPath")
         );
         assert_eq!(
-            posix(place.unit_path("zclaude-sync.service")),
+            posix(place.unit_path("cdeck-sync.service")),
             text(&names, "syncUnitPath")
         );
         let paths = names.get("renewTimerPaths").unwrap();
         assert_eq!(
-            posix(place.unit_path("zclaude-renew.timer")),
+            posix(place.unit_path("cdeck-renew.timer")),
             text(paths, "timer")
         );
         assert_eq!(posix(place.units_dir()), text(paths, "dir"));

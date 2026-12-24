@@ -1,6 +1,6 @@
 //! `POST profiles/{name}/lock` and `DELETE profiles/{name}/lock`: take a profile out of
 //! contention for a while, or give it back (owner, 21 Dec 2026: use an account for other work
-//! "that does not go through zclaude" without its usage running out). Only the registry
+//! "that does not go through cdeck" without its usage running out). Only the registry
 //! changes, through its one writer; the router's watcher sees the file and re-ranks.
 
 use crate::model::api::{ApiError, Call, Ctx, Reply};
@@ -65,5 +65,5 @@ pub fn unlock(ctx: &Ctx<'_>, name: &str) -> Reply {
 
 fn not_found(name: &str) -> ApiError {
     ApiError::not_found(format!("There is no profile named \"{name}\"."))
-        .with_hint("Run `zclaude account list` to see the names.")
+        .with_hint("Run `cdeck account list` to see the names.")
 }

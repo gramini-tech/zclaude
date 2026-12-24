@@ -1,7 +1,7 @@
 //! Opening the management app: ask the running daemon for a one-time link (the
 //! router token proves this is the command line), print it, and open it in the
 //! browser unless `print_only`. The page itself lives in the daemon, never in
-//! this process. `zclaude open` and the host's menu both come through here.
+//! this process. `cdeck open` and the host's menu both come through here.
 
 use anyhow::{Result, bail};
 use serde_json::Value;
@@ -11,7 +11,7 @@ use crate::model::cli;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 
-/// `zclaude open [--print] [--lan]`.
+/// `cdeck open [--print] [--lan]`.
 pub fn open_app(print_only: bool, lan: bool) -> Result<()> {
     let client = daemon()?;
     let runtime = runtime()?;
@@ -28,7 +28,7 @@ pub fn open_app(print_only: bool, lan: bool) -> Result<()> {
             }
         }
         cli::out(
-            "(each link: one use, valid for 60 seconds; ZCLAUDE_LISTEN=local in ~/.zclaude/settings keeps the daemon on this machine)",
+            "(each link: one use, valid for 60 seconds; CDECK_LISTEN=local in ~/.cdeck/settings keeps the daemon on this machine)",
         );
         return Ok(());
     }
@@ -72,7 +72,7 @@ fn link(runtime: &tokio::runtime::Runtime, client: &Client) -> Result<String> {
 /// A one-time console link from the daemon at `host`, proving the command line with the router token.
 pub async fn mint(host: &str, token: &str) -> Result<String> {
     let response = reqwest::Client::new()
-        .post(format!("http://{host}/__zclaude/ticket"))
+        .post(format!("http://{host}/__cdeck/ticket"))
         .bearer_auth(token)
         .timeout(std::time::Duration::from_secs(5))
         .send()
@@ -136,7 +136,7 @@ mod tests {
     fn a_link_is_minted_with_the_router_token() {
         let (url, seen) = crate::model::testkit::http_server(|_| {
             Answer::ok(
-                &serde_json::json!({ "ticket": "t1", "url": "http://127.0.0.1:1/__zclaude/app?ticket=t1" }),
+                &serde_json::json!({ "ticket": "t1", "url": "http://127.0.0.1:1/__cdeck/app?ticket=t1" }),
             )
         });
         let host = url.trim_start_matches("http://");
@@ -145,10 +145,10 @@ mod tests {
             .build()
             .unwrap();
         let link = runtime.block_on(mint(host, "the-token")).unwrap();
-        assert_eq!(link, "http://127.0.0.1:1/__zclaude/app?ticket=t1");
+        assert_eq!(link, "http://127.0.0.1:1/__cdeck/app?ticket=t1");
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0].method, "POST");
-        assert_eq!(seen[0].path(), "/__zclaude/ticket");
+        assert_eq!(seen[0].path(), "/__cdeck/ticket");
         assert_eq!(seen[0].header("authorization"), Some("Bearer the-token"));
     }
 

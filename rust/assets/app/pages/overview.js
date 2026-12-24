@@ -1,4 +1,4 @@
-// The overview: zclaude and the router as pills, who goes next per class, the
+// The overview: cdeck and the router as pills, who goes next per class, the
 // accounts with their usage windows, who sits out, and when the next re-rank is.
 
 import { el } from "../dom.js";
@@ -10,12 +10,12 @@ import { signInBanner } from "./sign-in.js";
 
 const WINDOW_NAMES = { fiveHour: "5-hour", weekly: "Weekly" };
 
-/** zclaude on or off, the router, the permission mode. */
+/** cdeck on or off, the router, the permission mode. */
 export function pills(overview) {
   const router = overview?.router ?? {};
   const bypass = overview?.permissionMode === "bypass";
   return [
-    pill("zclaude", overview ? (overview.off ? "off" : "on") : "...", overview?.off ? "hot" : "ok"),
+    pill("cdeck", overview ? (overview.off ? "off" : "on") : "...", overview?.off ? "hot" : "ok"),
     pill("router", router.enabled ? `on, ${router.mode ?? "sticky"}` : "off", router.enabled ? "ok" : "warn"),
     pill("permissions", overview?.permissionMode ?? "claude", bypass ? "hot" : ""),
   ];
@@ -24,7 +24,7 @@ export function pills(overview) {
 export function offNotice(overview) {
   if (!overview?.off) return null;
   const since = overview.offSince ? ` since ${dateTime(overview.offSince)}` : "";
-  const text = `zclaude is switched off${since}. No session starts until it is switched on again.`;
+  const text = `cdeck is switched off${since}. No session starts until it is switched on again.`;
   return notice(text, "error");
 }
 

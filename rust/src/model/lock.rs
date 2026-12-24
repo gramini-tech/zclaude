@@ -1,4 +1,4 @@
-//! Directory locks, the protocol Node's zclaude, `proper-lockfile` and Claude
+//! Directory locks, the protocol Node's cdeck, `proper-lockfile` and Claude
 //! Code share (src/credentials/locks.js): `mkdir` is the mutex; a holder
 //! touches the directory's mtime every 3 s; a lock older than its staleness is
 //! taken over; a live one is waited for, never stolen.
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 const TOUCH: Duration = Duration::from_secs(3);
 const RETRY: Duration = Duration::from_millis(250);
 
-/// The locks zclaude takes, with Node's staleness and wait (formats spec 0.4).
+/// The locks cdeck takes, with Node's staleness and wait (formats spec 0.4).
 #[derive(Debug, Clone, Copy)]
 pub struct Policy {
     pub stale: Duration,

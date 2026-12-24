@@ -52,7 +52,7 @@ pub fn golden_drive() -> MemoryDrive {
     drive
 }
 
-/// A scratch machine: its own zclaude home and user home, nothing shared with the real ones.
+/// A scratch machine: its own cdeck home and user home, nothing shared with the real ones.
 pub struct Machine {
     /// Keeps the scratch directory alive as long as the machine.
     pub _root: tempfile::TempDir,
@@ -64,7 +64,7 @@ pub struct Machine {
 pub fn machine() -> Machine {
     let root = tempfile::tempdir().unwrap();
     let canonical = std::fs::canonicalize(root.path()).unwrap();
-    // Windows canonicalises to a verbatim `\\?\C:\...` path, which no zclaude path ever is.
+    // Windows canonicalises to a verbatim `\\?\C:\...` path, which no cdeck path ever is.
     let base = PathBuf::from(
         canonical
             .to_string_lossy()
@@ -73,12 +73,12 @@ pub fn machine() -> Machine {
             .to_owned(),
     );
     let user = base.join("user");
-    let zhome = user.join(".zclaude");
+    let zhome = user.join(".cdeck");
     std::fs::create_dir_all(&zhome).unwrap();
     let env = Env::from_pairs([
         ("HOME", user.to_str().unwrap()),
-        ("ZCLAUDE_HOME", zhome.to_str().unwrap()),
-        ("ZCLAUDE_NO_KEYCHAIN", "1"),
+        ("CDECK_HOME", zhome.to_str().unwrap()),
+        ("CDECK_NO_KEYCHAIN", "1"),
         ("USER", "tester"),
     ]);
     Machine {
@@ -127,7 +127,7 @@ fn copy_tree(from: &Path, to: &Path, old: &str, new: &str) {
     }
 }
 
-/// What a stand-in daemon was asked: method, path after `/__zclaude/api/`, body.
+/// What a stand-in daemon was asked: method, path after `/__cdeck/api/`, body.
 pub type Calls = Arc<Mutex<Vec<(String, String, Value)>>>;
 
 /// A daemon that answers every call with `{}` and records it.
@@ -202,7 +202,7 @@ pub fn fake_daemon_doing(hook: impl Fn(&str, &str, &Value) + Send + 'static) -> 
     let (base, _) = crate::model::testkit::http_server(move |request| {
         let path = request
             .target
-            .trim_start_matches("/__zclaude/api/")
+            .trim_start_matches("/__cdeck/api/")
             .to_owned();
         let body: Value = serde_json::from_str(&request.body).unwrap_or(Value::Null);
         hook(&request.method, &path, &body);

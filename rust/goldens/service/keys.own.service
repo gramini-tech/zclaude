@@ -1,8 +1,8 @@
 [Unit]
-Description=zclaude keys: sync's Keychain secrets for commands in an SSH session
+Description=cdeck keys: sync's Keychain secrets for commands in an SSH session
 
 [Service]
-ExecStart=/Users/u/.zclaude/bin/zclaude sync keys
+ExecStart=/Users/u/.cdeck/bin/cdeck sync keys
 Restart=on-failure
 RestartSec=5
 

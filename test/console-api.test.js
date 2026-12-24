@@ -9,7 +9,7 @@ function fakeFetch(answers, { refuse = false } = {}) {
   const fetchFn = async (url, init) => {
     calls.push({ url, ...init, body: init.body ? JSON.parse(init.body) : undefined });
     if (refuse) throw new TypeError("connection refused");
-    const answer = answers[url.split("/__zclaude/api/", 2)[1]];
+    const answer = answers[url.split("/__cdeck/api/", 2)[1]];
     if (!answer) throw new Error(`no answer for ${url}`);
     const [status, body] = answer;
     return { ok: status < 400, status, text: async () => JSON.stringify(body) };
@@ -18,7 +18,7 @@ function fakeFetch(answers, { refuse = false } = {}) {
 }
 
 test("the CSRF value is read from the cookie the ticket exchange set", () => {
-  assert.equal(csrfFrom("other=1; zclaude_router_csrf=abc%20d; more=2"), "abc d");
+  assert.equal(csrfFrom("other=1; cdeck_router_csrf=abc%20d; more=2"), "abc d");
   assert.equal(csrfFrom("other=1"), "");
   assert.equal(csrfFrom(""), "");
 });
@@ -48,7 +48,7 @@ test("every write carries the JSON content type and the CSRF header control.rs a
   await api.post("/use", { name: "acme" });
   await api.put("/mode", { mode: "auto" });
   await api.remove("/pin?dir=%2Fwork");
-  const expected = { "content-type": "application/json", "x-zclaude-csrf": "secret" };
+  const expected = { "content-type": "application/json", "x-cdeck-csrf": "secret" };
   assert.deepEqual(
     calls.map((call) => call.method),
     ["PATCH", "POST", "PUT", "DELETE"],
@@ -75,7 +75,7 @@ test("a refusal keeps the daemon's message and hint; a dropped connection says s
   await assert.rejects(down.get("/overview"), ApiError);
   await assert.rejects(
     down.get("/overview"),
-    (error) => error.status === 0 && error.message === "The zclaude daemon is not answering.",
+    (error) => error.status === 0 && error.message === "The cdeck daemon is not answering.",
   );
 });
 
@@ -136,7 +136,7 @@ test("a dropped feed reconnects with a pause that doubles, reset once it connect
   const opened = [];
   const events = [];
   const feed = followEvents({
-    url: "/__zclaude/api/events",
+    url: "/__cdeck/api/events",
     Source: FakeSource,
     onEvent: (event) => {
       events.push(event);
@@ -148,7 +148,7 @@ test("a dropped feed reconnects with a pause that doubles, reset once it connect
     clearTimer: timers.clearTimer,
   });
   const [first] = FakeSource.instances;
-  assert.equal(first.url, "/__zclaude/api/events");
+  assert.equal(first.url, "/__cdeck/api/events");
 
   first.emit("open");
   first.emit("message", { data: '{"kind":"files"}' });

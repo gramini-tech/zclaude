@@ -61,7 +61,7 @@ fn a_v1_file_with_a_binding_roles_and_a_lock_converts() {
     let work = registry.get("work").unwrap();
     assert_eq!(work.provider, ProviderId::Anthropic);
     let login = work.login.as_ref().unwrap();
-    assert_eq!(login.dir, "/Users/u/.zclaude/profiles/work/home");
+    assert_eq!(login.dir, "/Users/u/.cdeck/profiles/work/home");
     assert!(login.share_config && !login.share_history);
     assert_eq!(
         work.account().map(Binding::account_key).as_deref(),

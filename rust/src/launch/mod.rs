@@ -1,4 +1,4 @@
-//! Starting Claude Code for a profile: `zclaude [profile] [claude args...]`,
+//! Starting Claude Code for a profile: `cdeck [profile] [claude args...]`,
 //! `exec` (what the shims run), `setup shims`, the launch table and the shims
 //! and the editors' process wrapper (Node's cli.js launch path, launch-build,
 //! launch-table, claude.js, global.js). On Windows the shims are this binary
@@ -54,14 +54,14 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
     setup::api(ctx, call)
 }
 
-/// The `zclaude` commands this area owns: launch, exec and `setup shims`.
+/// The `cdeck` commands this area owns: launch, exec and `setup shims`.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.command.as_str() {
         "launch" => start::cmd_launch(parsed, env),
         "exec" => exec::cmd_exec(parsed, env),
         "setup" if parsed.arg(0) == Some("shims") => setup::command(parsed, env),
         other => Err(CliError::internal(format!(
-            "`zclaude {other}` is not a launch command"
+            "`cdeck {other}` is not a launch command"
         ))),
     }
 }

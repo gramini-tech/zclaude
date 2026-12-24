@@ -1,5 +1,5 @@
 //! The macOS native receiver for the `zcode://` OAuth redirect. Z.ai only allows
-//! that scheme as redirect target, so for the duration of one login zclaude owns
+//! that scheme as redirect target, so for the duration of one login cdeck owns
 //! it: a tiny background-only `AppleScript` app whose `open location` handler
 //! writes the URL to a private file, registered with `LaunchServices` as the
 //! default handler, waited for, then the previous handler put back and the app
@@ -13,8 +13,8 @@ use crate::model::env::Env;
 use getrandom::fill;
 use serde_json::json;
 
-pub const BUNDLE_PREFIX: &str = "dev.zclaude.oauth-callback.";
-pub const APP_PREFIX: &str = "zclaude OAuth Callback ";
+pub const BUNDLE_PREFIX: &str = "dev.cdeck.oauth-callback.";
+pub const APP_PREFIX: &str = "cdeck OAuth Callback ";
 const JOURNAL_NAME: &str = "oauth-handler-recovery.json";
 
 const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
@@ -242,9 +242,9 @@ pub fn restore_target(previous: &str) -> String {
 }
 
 fn journal_path(env: &Env) -> PathBuf {
-    let home = match env.pick("ZCLAUDE_HOME") {
+    let home = match env.pick("CDECK_HOME") {
         Some(home) => PathBuf::from(home),
-        None => PathBuf::from(env.pick("HOME").unwrap_or_default()).join(".zclaude"),
+        None => PathBuf::from(env.pick("HOME").unwrap_or_default()).join(".cdeck"),
     };
     home.join(JOURNAL_NAME)
 }
@@ -372,7 +372,7 @@ impl Receiver {
             APP_PREFIX,
             nonce.get(..10).unwrap_or(&nonce)
         ));
-        let temp_dir = std::env::temp_dir().join(format!("zclaude-oauth-{nonce}"));
+        let temp_dir = std::env::temp_dir().join(format!("cdeck-oauth-{nonce}"));
         let callback_file = temp_dir.join("callback.url");
         let journal = journal_path(env);
         let mut state = State {
@@ -433,7 +433,7 @@ fn setup(state: &mut State) -> Result<(), String> {
     state.previous_handler = current_handler(runner.as_ref(), &state.scheme)?;
     crate::accounts::fsx::mkdir_private(&applications_dir(&state.home))
         .map_err(|e| e.to_string())?;
-    crate::accounts::fsx::mkdir_private(&state.home.join(".zclaude")).map_err(|e| e.to_string())?;
+    crate::accounts::fsx::mkdir_private(&state.home.join(".cdeck")).map_err(|e| e.to_string())?;
     crate::accounts::fsx::mkdir_private(&state.temp_dir).map_err(|e| e.to_string())?;
     crate::model::store::write_text_atomic(&state.callback_file, "", 0o600)
         .map_err(|e| e.to_string())?;

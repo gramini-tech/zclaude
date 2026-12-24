@@ -1,5 +1,5 @@
 //! The update path end to end against a fake release server on a loopback port,
-//! and against a fake `gh`. Nothing here touches the real `~/.zclaude` or the network.
+//! and against a fake `gh`. Nothing here touches the real `~/.cdeck` or the network.
 
 use std::path::{Path, PathBuf};
 
@@ -78,10 +78,10 @@ fn http(server: &FakeServer) -> Source {
     }
 }
 
-const GOOD: &str = "#!/bin/sh\necho 'zclaude 9.9.9'\n";
+const GOOD: &str = "#!/bin/sh\necho 'cdeck 9.9.9'\n";
 
 fn scratch_target(dir: &Path) -> PathBuf {
-    let target = dir.join("bin/zclaude");
+    let target = dir.join("bin/cdeck");
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::write(&target, "old binary").unwrap();
     target
@@ -165,7 +165,7 @@ fn an_asset_the_sums_do_not_list_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let target = scratch_target(dir.path());
     let asset = this_asset().unwrap();
-    let sums = format!("{}  zclaude-some-other-target\n", sum_of(GOOD.as_bytes()));
+    let sums = format!("{}  cdeck-some-other-target\n", sum_of(GOOD.as_bytes()));
     let server = serve(
         Some("v9.9.9"),
         vec![
@@ -259,7 +259,7 @@ fn the_latest_lookup_is_remembered_for_a_day() {
     let home = Home::at(dir.path().join("z"));
     let server = honest_release("v3.2.1", GOOD);
     let env = Env::from_pairs([
-        ("ZCLAUDE_RELEASES_URL", server.base.as_str()),
+        ("CDECK_RELEASES_URL", server.base.as_str()),
         ("PATH", "/nonexistent"),
     ]);
     assert_eq!(latest_version(&home, &env, false).as_deref(), Some("3.2.1"));
@@ -275,7 +275,7 @@ fn the_latest_lookup_is_remembered_for_a_day() {
         2,
         "a forced check asks again"
     );
-    let quiet = Env::from_pairs([("ZCLAUDE_NO_UPDATE_CHECK", "1"), ("PATH", "/nonexistent")]);
+    let quiet = Env::from_pairs([("CDECK_NO_UPDATE_CHECK", "1"), ("PATH", "/nonexistent")]);
     let fresh = Home::at(dir.path().join("other"));
     assert_eq!(
         latest_version(&fresh, &quiet, false),
@@ -290,7 +290,7 @@ fn a_lookup_that_finds_no_release_is_remembered_too() {
     let home = Home::at(dir.path().join("z"));
     let none = serve(None, Vec::new());
     let env = Env::from_pairs([
-        ("ZCLAUDE_RELEASES_URL", none.base.as_str()),
+        ("CDECK_RELEASES_URL", none.base.as_str()),
         ("PATH", "/nonexistent"),
     ]);
     assert_eq!(latest_version(&home, &env, false), None);
@@ -303,7 +303,7 @@ fn a_lookup_that_finds_no_release_is_remembered_too() {
     // A version found before survives a failed lookup, and the failure is retried within the hour.
     let found = honest_release("v3.2.1", GOOD);
     let up = Env::from_pairs([
-        ("ZCLAUDE_RELEASES_URL", found.base.as_str()),
+        ("CDECK_RELEASES_URL", found.base.as_str()),
         ("PATH", "/nonexistent"),
     ]);
     assert_eq!(latest_version(&home, &up, true).as_deref(), Some("3.2.1"));
@@ -354,7 +354,7 @@ fn a_signed_in_gh_serves_a_private_repository() {
 #[test]
 fn replacing_a_binary_is_one_rename_that_leaves_no_partial_file() {
     let dir = tempfile::tempdir().unwrap();
-    let target = dir.path().join("zclaude");
+    let target = dir.path().join("cdeck");
     std::fs::write(&target, "old").unwrap();
     let new = dir.path().join("new.tmp");
     std::fs::write(&new, "new").unwrap();
@@ -389,7 +389,7 @@ fn a_release_is_installed_over_a_release_candidate() {
 fn a_token_is_not_sent_to_a_mirror() {
     let server = honest_release("v3.2.1", GOOD);
     let env = Env::from_pairs([
-        ("ZCLAUDE_RELEASES_URL", server.base.as_str()),
+        ("CDECK_RELEASES_URL", server.base.as_str()),
         ("GH_TOKEN", "ghp_secret"),
         ("PATH", "/nonexistent"),
     ]);
@@ -489,7 +489,7 @@ fn a_check_dated_ahead_is_looked_up_again() {
     let home = Home::at(dir.path().join("z"));
     let server = honest_release("v3.2.1", GOOD);
     let env = Env::from_pairs([
-        ("ZCLAUDE_RELEASES_URL", server.base.as_str()),
+        ("CDECK_RELEASES_URL", server.base.as_str()),
         ("PATH", "/nonexistent"),
     ]);
     let ahead = crate::model::time::now_ms().unsigned_abs() + 24 * 60 * 60 * 1000;
@@ -541,10 +541,10 @@ fn staging_left_by_a_dead_update_is_removed_and_a_live_one_is_left() {
     let dead = 999_999;
     assert!(!crate::model::router_state::pid_alive(dead));
     for name in [
-        format!(".zclaude-update-{dead}.tmp"),
-        format!(".zclaude-update-{dead}.sums.tmp"),
-        ".zclaude-update-1.tmp".to_owned(),
-        "zclaude.sums.tmp".to_owned(),
+        format!(".cdeck-update-{dead}.tmp"),
+        format!(".cdeck-update-{dead}.sums.tmp"),
+        ".cdeck-update-1.tmp".to_owned(),
+        "cdeck.sums.tmp".to_owned(),
     ] {
         std::fs::write(bin.join(name), "left over").unwrap();
     }
@@ -567,8 +567,8 @@ fn staging_left_by_a_dead_update_is_removed_and_a_live_one_is_left() {
     left.sort();
     let mut expected = vec![
         ".gh-1-".to_owned() + &asset,
-        ".zclaude-update-1.tmp".to_owned(),
-        "zclaude.sums.tmp".to_owned(),
+        ".cdeck-update-1.tmp".to_owned(),
+        "cdeck.sums.tmp".to_owned(),
     ];
     expected.sort();
     assert_eq!(

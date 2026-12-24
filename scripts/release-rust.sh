@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build the zclaude release binaries this machine can build, into one output
+# Build the cdeck release binaries this machine can build, into one output
 # directory, with a SHA256SUMS file, and print the `gh release create` command.
 # It builds locally and never publishes, uploads or tags anything.
 #
 #   scripts/release-rust.sh [--out DIR] [--version X.Y.Z]
 #
-# A release is a tag with one binary per platform named zclaude-<target>
-# (.exe on Windows) and SHA256SUMS in `sha256sum` format; `zclaude self update`
+# A release is a tag with one binary per platform named cdeck-<target>
+# (.exe on Windows) and SHA256SUMS in `sha256sum` format; `cdeck self update`
 # reads exactly that. Targets and what each needs on this machine:
 #   aarch64-apple-darwin, x86_64-apple-darwin   a macOS host and the rustup target
 #   x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
@@ -95,12 +95,12 @@ for target in "${TARGETS[@]}"; do
   fi
   note "building $target ($how)"
   read -r -a cargo_cmd <<<"$how"
-  (cd "$RUST_DIR" && cargo "${cargo_cmd[@]}" --release --locked -p zclaude --target "$target")
+  (cd "$RUST_DIR" && cargo "${cargo_cmd[@]}" --release --locked -p cdeck --target "$target")
   suffix=""
   case "$target" in *windows*) suffix=".exe" ;; esac
-  produced="${CARGO_TARGET_DIR:-$RUST_DIR/target}/$target/release/zclaude$suffix"
+  produced="${CARGO_TARGET_DIR:-$RUST_DIR/target}/$target/release/cdeck$suffix"
   [ -f "$produced" ] || die "cargo did not produce $produced"
-  asset="zclaude-$target$suffix"
+  asset="cdeck-$target$suffix"
   cp "$produced" "$OUT/$asset"
   chmod 755 "$OUT/$asset"
   case "$target" in
@@ -108,7 +108,7 @@ for target in "${TARGETS[@]}"; do
   esac
   if [ "$target" = "$HOST" ]; then
     reported="$("$OUT/$asset" --version | head -n 1)"
-    [ "$reported" = "zclaude $VERSION" ] || die "$asset reports \"$reported\", expected \"zclaude $VERSION\": the tag and the binary's version must agree"
+    [ "$reported" = "cdeck $VERSION" ] || die "$asset reports \"$reported\", expected \"cdeck $VERSION\": the tag and the binary's version must agree"
   fi
   built+=("$asset")
 done
@@ -116,7 +116,7 @@ done
 [ "${#built[@]}" -gt 0 ] || die "nothing could be built on this machine (${skipped[*]:-no targets})"
 
 : >"$OUT/SHA256SUMS"
-for file in "$OUT"/zclaude-*; do
+for file in "$OUT"/cdeck-*; do
   printf '%s  %s\n' "$(sha256_of "$file")" "$(basename "$file")" >>"$OUT/SHA256SUMS"
 done
 
@@ -128,5 +128,5 @@ if [ "${#skipped[@]}" -gt 0 ]; then
 fi
 
 printf '\n# Not run. Review the files, then publish with:\n'
-printf 'gh release create %q --repo %s --title %q --generate-notes %q/zclaude-* %q/SHA256SUMS\n' \
-  "$TAG" "$REPO" "zclaude $VERSION" "$OUT" "$OUT"
+printf 'gh release create %q --repo %s --title %q --generate-notes %q/cdeck-* %q/SHA256SUMS\n' \
+  "$TAG" "$REPO" "cdeck $VERSION" "$OUT" "$OUT"

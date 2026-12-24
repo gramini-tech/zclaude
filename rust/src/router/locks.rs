@@ -17,10 +17,10 @@ use crate::router::machine::AccountState;
 /// other out): each machine signs in for itself, here or through a machine that already has it.
 #[must_use]
 pub fn sign_in_here(home: &Home, name: &str) -> String {
-    let here = format!("`zclaude account login {name}` or the console's sign-in");
+    let here = format!("`cdeck account login {name}` or the console's sign-in");
     match crate::sync::state::peek(home, &crate::model::router_state::hostname()) {
         Some(record) if record.is_on() => format!(
-            "sign in on this machine: {here}, or `zclaude sync login {}` from a signed-in one",
+            "sign in on this machine: {here}, or `cdeck sync login {}` from a signed-in one",
             record.label
         ),
         _ => format!("sign in on this machine: {here}"),

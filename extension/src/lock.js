@@ -1,5 +1,5 @@
 // Locking an account takes it out of contention: while someone uses it
-// elsewhere (the web, Claude Desktop), or because zclaude set it aside itself (a
+// elsewhere (the web, Claude Desktop), or because cdeck set it aside itself (a
 // login that expired, errors, a quarantined login). The daemon owns the lock and
 // says who set it (`source`: manual, auth, penalty or quarantine); this module
 // words it for the hover and the menu, and holds the durations a lock is offered
@@ -22,7 +22,7 @@ function untilText(until, now) {
 
 /**
  * What a lock says, by who set it. A person's lock names its note and its end;
- * the three zclaude sets itself say why in plain words.
+ * the three cdeck sets itself say why in plain words.
  * @param {{source?: string, until?: number | null, why?: string | null} | null | undefined} locked
  */
 function lockText(locked, now = Date.now()) {

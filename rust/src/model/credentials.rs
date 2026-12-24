@@ -4,7 +4,7 @@
 //! its access list from prompting. Elsewhere it is `<dir>/.credentials.json`.
 //!
 //! The default login (`Claude Code-credentials`) belongs to Claude Code, its
-//! editor extension and the desktop app: zclaude may read it and must never
+//! editor extension and the desktop app: cdeck may read it and must never
 //! write or refresh it. That is a type here, not a convention: [`Login::Default`]
 //! exists only on the reading side, and nothing in this crate writes logins.
 
@@ -74,7 +74,7 @@ pub struct Ran {
 /// Runs `/usr/bin/security`; injectable so tests never touch a real Keychain.
 pub trait Security: Sync {
     fn run(&self, args: &[&str]) -> Ran;
-    /// The same call with a script for `security -i` on its stdin (zclaude's own writes).
+    /// The same call with a script for `security -i` on its stdin (cdeck's own writes).
     fn feed(&self, args: &[&str], stdin: Option<&str>) -> Ran;
 }
 
@@ -190,7 +190,7 @@ pub fn read_login(
     }
 }
 
-/// The OAuth part of a Claude Code login, as zclaude reads it.
+/// The OAuth part of a Claude Code login, as cdeck reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OAuth {
     pub access_token: String,
@@ -327,15 +327,15 @@ mod tests {
     #[test]
     fn names_items_and_accounts_as_claude_code_does() {
         let profile = Login::Profile {
-            canonical_dir: "/Users/vipinr/.zclaude/accounts/work".into(),
+            canonical_dir: "/Users/vipinr/.cdeck/accounts/work".into(),
         };
         assert_eq!(
             profile.keychain_service(),
-            "Claude Code-credentials-da21aeee"
+            "Claude Code-credentials-893c3f83"
         );
         assert_eq!(
             profile.file(),
-            PathBuf::from("/Users/vipinr/.zclaude/accounts/work/.credentials.json")
+            PathBuf::from("/Users/vipinr/.cdeck/accounts/work/.credentials.json")
         );
         let default = Login::Default {
             home_dir: "/Users/u".into(),

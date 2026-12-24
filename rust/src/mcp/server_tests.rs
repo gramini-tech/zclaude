@@ -1,5 +1,5 @@
 //! The MCP server driven over in-memory channels against the harness's fake ACP agent, in a
-//! scratch zclaude home.
+//! scratch cdeck home.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -116,7 +116,7 @@ fn the_handshake_negotiates_a_version_and_lists_the_one_tool() {
         rig.send(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}));
         let init = rig.next().await;
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
-        assert_eq!(init["result"]["serverInfo"]["name"], "zclaude");
+        assert_eq!(init["result"]["serverInfo"]["name"], "cdeck");
         rig.send(&json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}));
         assert_eq!(rig.next().await["result"]["protocolVersion"], VERSIONS[0]);
         rig.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
@@ -259,7 +259,7 @@ fn no_login_and_a_signed_out_login_say_what_to_do() {
         assert_eq!(none["result"]["isError"], true);
         let text = text_of(&none);
         assert!(
-            text.contains("sign-in") && text.contains("zclaude open"),
+            text.contains("sign-in") && text.contains("cdeck open"),
             "{text}"
         );
         assert!(

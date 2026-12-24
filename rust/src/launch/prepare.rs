@@ -71,7 +71,7 @@ mod tests {
     #[test]
     fn prepares_a_registered_profile_and_reports_a_missing_directory_recreated() {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join(".zclaude"));
+        let home = Home::at(dir.path().join(".cdeck"));
         let config = home.root().join("profiles/work/home");
         std::fs::create_dir_all(home.root()).unwrap();
         std::fs::write(
@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn an_unregistered_profile_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join(".zclaude"));
+        let home = Home::at(dir.path().join(".cdeck"));
         let record = LoginRecord {
             name: "gone".into(),
             provider: ProviderId::Anthropic,

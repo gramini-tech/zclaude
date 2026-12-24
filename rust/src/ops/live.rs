@@ -1,5 +1,5 @@
 //! Who is using which account right now (Node's sessions/index.js, liveness.js
-//! and activity.js): the sessions zclaude started (recorded at launch, verified
+//! and activity.js): the sessions cdeck started (recorded at launch, verified
 //! against the process), the ones it did not (a plain `claude`, the editor's
 //! extension, found by `ps`), and how long each has been quiet.
 
@@ -25,7 +25,7 @@ const NOT_A_SESSION_COMMANDS: [&str; 2] = ["mcp", "auth"];
 /// comes before `-p`, never in the prompt after it.
 const NOT_A_SESSION_FLAGS: [&str; 3] = ["--chrome-native-host", "--version", "-v"];
 
-/// One running session, as `zclaude sessions --json` lists it.
+/// One running session, as `cdeck sessions --json` lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Live {
     pub id: String,
@@ -39,7 +39,7 @@ pub struct Live {
     pub routed: bool,
     pub last_active_at: f64,
     pub state: &'static str,
-    /// False for one zclaude did not start.
+    /// False for one cdeck did not start.
     pub tracked: bool,
 }
 
@@ -134,7 +134,7 @@ fn last_activity(config_dir: &str, cwd: &str) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// Every session zclaude recorded that still runs, the dead records cleared away.
+/// Every session cdeck recorded that still runs, the dead records cleared away.
 #[must_use]
 pub fn live_sessions(home: &Home, now: f64, reap: bool) -> Vec<Live> {
     let records = sessions::read_sessions(home);
@@ -199,7 +199,7 @@ fn is_claude_cli(command: &str) -> bool {
             }
             _ => false,
         },
-        // zclaude itself (the launcher, or the editor wrapper `zclaude exec --wrapper -- .../claude`)
+        // cdeck itself (the launcher, or the editor wrapper `cdeck exec --wrapper -- .../claude`)
         // names claude in its arguments; the session is the claude it started, recorded on its own.
         _ => false,
     };
@@ -224,7 +224,7 @@ fn own_processes(columns: &str) -> String {
 const LISTING_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// This user's processes, as listed within [`LISTING_FOR`]. Listing them is the dearest thing a
-/// sessions read does (100 ms with 800 processes) and only finds sessions zclaude did not start,
+/// sessions read does (100 ms with 800 processes) and only finds sessions cdeck did not start,
 /// while every open window asks on every change. A pid in it may have gone since.
 fn recent_listing() -> String {
     static LAST: std::sync::Mutex<Option<(std::time::Instant, String)>> =
@@ -306,7 +306,7 @@ fn process_config_dir(pid: u32, known: &[String]) -> Option<String> {
     ))
 }
 
-/// Sessions zclaude did not start, attributed by the config directory each was
+/// Sessions cdeck did not start, attributed by the config directory each was
 /// started with: a profile's directory is that profile, none is the default
 /// login, and an environment that cannot be read is unattributed.
 fn untracked_sessions(ours: &[Live], profiles: &[(String, String)], listing: &str) -> Vec<Live> {
@@ -344,7 +344,7 @@ fn untracked_sessions(ours: &[Live], profiles: &[(String, String)], listing: &st
         .collect()
 }
 
-/// Everything running on this machine: what zclaude started, then what it did not.
+/// Everything running on this machine: what cdeck started, then what it did not.
 #[must_use]
 pub fn all_sessions(home: &Home, cwd: &Path, now: f64) -> Vec<Live> {
     let ours = live_sessions(home, now, true);
@@ -421,7 +421,7 @@ pub fn count_by(sessions: &[Live], key_of: impl Fn(&Live) -> Option<&str>) -> Va
     )
 }
 
-/// The body of `GET sessions`: what `zclaude sessions --json` prints.
+/// The body of `GET sessions`: what `cdeck sessions --json` prints.
 #[must_use]
 pub fn overview(sessions: &[Live]) -> Value {
     json!({
@@ -552,12 +552,12 @@ mod tests {
         assert!(!is_claude_cli("vim notes-about-claude"));
         assert!(
             !is_claude_cli(
-                "/Users/u/.zclaude/bin/zclaude exec --wrapper -- /Users/u/.vscode/extensions/anthropic.claude-code-2/resources/native-binary/claude"
+                "/Users/u/.cdeck/bin/cdeck exec --wrapper -- /Users/u/.vscode/extensions/anthropic.claude-code-2/resources/native-binary/claude"
             ),
-            "the editor wrapper is zclaude, its claude child is the session"
+            "the editor wrapper is cdeck, its claude child is the session"
         );
         assert!(!is_claude_cli(
-            "/opt/homebrew/bin/node /Users/u/.zclaude/app/bin/zclaude.js exec --wrapper -- /x/claude"
+            "/opt/homebrew/bin/node /Users/u/.cdeck/app/bin/cdeck.js exec --wrapper -- /x/claude"
         ));
         assert!(is_claude_cli(
             "/Users/u/.vscode/extensions/anthropic.claude-code-2/resources/native-binary/claude --settings /s.json"
@@ -586,8 +586,8 @@ mod tests {
     #[test]
     fn claude_codes_project_slug_replaces_everything_but_letters_and_digits() {
         assert_eq!(
-            project_slug("/Users/me/work.x/zclaude"),
-            "-Users-me-work-x-zclaude"
+            project_slug("/Users/me/work.x/cdeck"),
+            "-Users-me-work-x-cdeck"
         );
     }
 

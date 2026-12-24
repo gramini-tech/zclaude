@@ -1,10 +1,10 @@
-//! The run log every command writes under `~/.zclaude/logs` (Node's logger.js):
+//! The run log every command writes under `~/.cdeck/logs` (Node's logger.js):
 //! one JSON-lines file per run, kept to a bounded count, every line redacted
 //! before it is written. Owned by the self area.
 //!
 //! It is a `tracing` layer: `tracing::info!(target: "auth", key = 1, "message")`
 //! becomes `{"ts","t","seq","level","cat":"auth","msg":"message","key":1}`. The
-//! target is the category; a target that is a zclaude crate's module path
+//! target is the category; a target that is a cdeck crate's module path
 //! (`crate::router::server`) is filed under the crate's area (`router`), and
 //! events from other crates are not logged. Lines go to a writer thread that
 //! writes them in batches, so no caller waits on the disk.
@@ -89,13 +89,13 @@ pub struct Options {
 impl Options {
     /// The options Node's `main` derives from a command line: `self log` reads the
     /// previous run's log and `self uninstall` deletes the logs directory, so neither writes one; the editor's polling `api` calls write
-    /// none unless `ZCLAUDE_LOG` or `--log-file` names a file.
+    /// none unless `CDECK_LOG` or `--log-file` names a file.
     #[must_use]
     pub fn for_command(parsed: &Parsed, env: &Env, argv: &[String], version: &str) -> Self {
         let reading_log =
             parsed.command == "self" && matches!(parsed.arg(0), Some("log" | "uninstall"));
         let editor_call = parsed.command == "api"
-            && env.pick("ZCLAUDE_LOG").is_none()
+            && env.pick("CDECK_LOG").is_none()
             && parsed.value("logFile").is_none();
         Self {
             level: parsed.value("logLevel").map(str::to_owned),
@@ -145,21 +145,21 @@ const fn level_index(level: Level) -> usize {
 
 /// The category an event is filed under, or `None` for another crate's event: a named
 /// category as its target (`target: "auth"`), else the area of the module it came from
-/// (`zclaude::router::server` is `router`; `model` and `admin` keep the names they had as
+/// (`cdeck::router::server` is `router`; `model` and `admin` keep the names they had as
 /// crates, `core` and `self`), and the binary's own `cli`.
 fn category_of(target: &str) -> Option<String> {
     if CATEGORIES.contains(&target) {
         return Some(target.to_owned());
     }
     let mut parts = target.split("::");
-    if parts.next() != Some("zclaude") {
+    if parts.next() != Some("cdeck") {
         return None;
     }
     let area = match parts.next() {
         Some("model") => "core",
         Some("admin") => "self",
         Some(area) if CATEGORIES.contains(&area) => area,
-        // The binary itself (`zclaude`), or a module that is no area.
+        // The binary itself (`cdeck`), or a module that is no area.
         _ => "cli",
     };
     Some(area.to_owned())
@@ -203,7 +203,7 @@ impl Writer {
         let result = self.open().and_then(|f| f.write_all(batch.as_bytes()));
         if let Err(error) = result {
             self.failed = true;
-            let _ = writeln!(std::io::stderr(), "zclaude: run log disabled ({error})");
+            let _ = writeln!(std::io::stderr(), "cdeck: run log disabled ({error})");
         }
     }
 }
@@ -439,10 +439,10 @@ pub fn log_file_path() -> Option<PathBuf> {
         .and_then(|m| m.lock().ok().and_then(|p| p.clone()))
 }
 
-/// Where this run logs: an explicit file, `ZCLAUDE_LOG` naming one, or a new file under the logs directory.
+/// Where this run logs: an explicit file, `CDECK_LOG` naming one, or a new file under the logs directory.
 fn target_file(env: &Env, options: &Options) -> Option<(PathBuf, Option<(PathBuf, usize)>)> {
     let named = options.file.clone().or_else(|| {
-        env.pick("ZCLAUDE_LOG")
+        env.pick("CDECK_LOG")
             .filter(|v| !v.eq_ignore_ascii_case("off"))
             .map(PathBuf::from)
     });
@@ -456,16 +456,16 @@ fn target_file(env: &Env, options: &Options) -> Option<(PathBuf, Option<(PathBuf
 
 fn logging_off(env: &Env, options: &Options, level: Option<usize>) -> bool {
     options.disabled
-        || env.flag("ZCLAUDE_NO_LOG")
+        || env.flag("CDECK_NO_LOG")
         || env
-            .pick("ZCLAUDE_LOG")
+            .pick("CDECK_LOG")
             .is_some_and(|v| v.eq_ignore_ascii_case("off"))
         || level.is_none()
 }
 
 /// Start this run's log and install it as the process's `tracing` subscriber.
 /// Returns the guard to hold until the run ends, or `None` when logging is off
-/// (`--no-log`, `ZCLAUDE_NO_LOG`, `ZCLAUDE_LOG=off`, level `off`) or the file
+/// (`--no-log`, `CDECK_NO_LOG`, `CDECK_LOG=off`, level `off`) or the file
 /// cannot be placed; events to stderr still work when `options.stderr` is set.
 #[must_use]
 pub fn init(env: &Env, options: &Options) -> Option<Guard> {
@@ -473,11 +473,10 @@ pub fn init(env: &Env, options: &Options) -> Option<Guard> {
         options
             .level
             .as_deref()
-            .or_else(|| env.get("ZCLAUDE_LOG_LEVEL")),
+            .or_else(|| env.get("CDECK_LOG_LEVEL")),
         3,
     );
-    let (include, exclude) =
-        parse_categories(env.get("ZCLAUDE_LOG_CATEGORIES").unwrap_or_default());
+    let (include, exclude) = parse_categories(env.get("CDECK_LOG_CATEGORIES").unwrap_or_default());
     warn_unknown(include.as_deref().unwrap_or_default(), &exclude);
     let target = if logging_off(env, options, level) {
         None
@@ -526,7 +525,7 @@ fn warn_unknown(include: &[String], exclude: &[String]) {
     if !unknown.is_empty() {
         let _ = writeln!(
             std::io::stderr(),
-            "zclaude: unknown log categories ignored: {} (known: {})",
+            "cdeck: unknown log categories ignored: {} (known: {})",
             unknown.join(", "),
             CATEGORIES.join(", ")
         );
@@ -550,7 +549,7 @@ fn header_fields(env: &Env, options: &Options, layer: &RunLog) -> Map<String, Va
         .map(|(k, _)| k.to_owned())
         .filter(|k| {
             [
-                "ZCLAUDE_",
+                "CDECK_",
                 "ZAI_",
                 "ANTHROPIC_",
                 "CLAUDE_CODE_",

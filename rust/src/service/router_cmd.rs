@@ -1,6 +1,6 @@
-//! `zclaude router on|off|status|log|open|route|models|config` (Node's
+//! `cdeck router on|off|status|log|open|route|models|config` (Node's
 //! router-commands.js) from the daemon's API. In Rust the daemon runs for as
-//! long as zclaude is on and `router on|off` switches routing (the route
+//! long as cdeck is on and `router on|off` switches routing (the route
 //! table's `enabled`), so nothing here starts or stops a process; `router on`
 //! only makes sure the daemon is there to switch. Reads fall back to the same
 //! handlers run in this process when the daemon is down.
@@ -71,7 +71,7 @@ pub fn ask(
     api(&ctx, &call).unwrap_or_else(|| Err(ApiError::not_found(format!("no such call: {path}"))))
 }
 
-/// The `zclaude router ...` commands (`serve` and `snapshot` are the binary's own).
+/// The `cdeck router ...` commands (`serve` and `snapshot` are the binary's own).
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     let home = home_of(env)?;
     let sub = parsed.arg(0).unwrap_or("status");
@@ -85,7 +85,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "open" => open(&home, parsed),
         "config" => config(&home, env, parsed),
         other => Err(
-            CliError::usage(format!("`zclaude router {other}` is not a command."))
+            CliError::usage(format!("`cdeck router {other}` is not a command."))
                 .with_hint(format!("One of: {}.", SUBCOMMANDS.join(", "))),
         ),
     }
@@ -165,7 +165,7 @@ fn helper_rows(status: &Value) -> Vec<Row> {
         return vec![Row::new(
             "helper",
             grey("none yet"),
-            Some("zclaude account add <name> --provider local --url <url>"),
+            Some("cdeck account add <name> --provider local --url <url>"),
         )];
     }
     helpers
@@ -334,7 +334,7 @@ fn process_row(status: &Value) -> Row {
     let Some(running) = status.get("running").filter(|r| !r.is_null()) else {
         return Row::new(
             "process",
-            grey("not running; `zclaude setup services` installs and starts it"),
+            grey("not running; `cdeck setup services` installs and starts it"),
             None,
         );
     };
@@ -386,12 +386,12 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         "each session keeps its own login until it is full or another account's room would lapse much sooner"
     };
     let mut rows = vec![if on {
-        Row::new("mode", mode, Some("zclaude router off"))
+        Row::new("mode", mode, Some("cdeck router off"))
     } else {
         Row::new(
             "mode",
             grey("sessions go straight to Anthropic"),
-            Some("zclaude router on"),
+            Some("cdeck router on"),
         )
     }];
     rows.extend(helper_rows(&status));
@@ -430,7 +430,7 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     rows.push(Row::new(
         "table",
         format!("{path}{defaults}"),
-        Some("zclaude router config"),
+        Some("cdeck router config"),
     ));
     let mut notes: Vec<String> = status
         .pointer("/config/warnings")
@@ -453,7 +453,7 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         "Router off".to_owned()
     };
     let hint = format!(
-        "Log: `zclaude router log --summary` · page: `zclaude router open` · requests pass through a local proxy ({TERMS_URL})"
+        "Log: `cdeck router log --summary` · page: `cdeck router open` · requests pass through a local proxy ({TERMS_URL})"
     );
     view::print(Some(&title), &rows, &notes, Some(&hint));
     Ok(cli::exit::OK)
@@ -503,7 +503,7 @@ fn on(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     accept_risk(parsed, balanced)?;
     if !crate::service::system::ensure_daemon(home, env, DAEMON_WAIT) {
         cli::warn(
-            "The daemon is not answering yet (`zclaude setup services` installs it); the table was written and it applies when the daemon starts.",
+            "The daemon is not answering yet (`cdeck setup services` installs it); the table was written and it applies when the daemon starts.",
         );
     }
     ask(
@@ -521,7 +521,7 @@ fn on(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     });
     cli::info("New sessions use it; open editor sessions move over at their next turn boundary.");
     cli::info(
-        "`zclaude router status` shows the alternates; `zclaude account add <name> --provider local` adds a server of your own.",
+        "`cdeck router status` shows the alternates; `cdeck account add <name> --provider local` adds a server of your own.",
     );
     Ok(cli::exit::OK)
 }
@@ -533,7 +533,7 @@ fn off(home: &Home, env: &Env) -> Outcome {
     );
     if RouterState::read(home).is_some() {
         cli::info(
-            "The daemon keeps running: it serves the console and the API, and sessions still pointed at it keep working. `zclaude router on` turns routing back on.",
+            "The daemon keeps running: it serves the console and the API, and sessions still pointed at it keep working. `cdeck router on` turns routing back on.",
         );
     }
     Ok(cli::exit::OK)
@@ -545,7 +545,7 @@ fn route(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     let rest = parsed.shifted();
     let Some(tier) = rest.arg(0) else {
         return Err(CliError::usage("Which tier of work?")
-            .with_hint("zclaude router route T3 glm   (of: T1, T2, T3, T4, T5)"));
+            .with_hint("cdeck router route T3 glm   (of: T1, T2, T3, T4, T5)"));
     };
     let tier = routing::parse_tier(tier)?;
     let names: Vec<&str> = rest.args.iter().skip(1).map(String::as_str).collect();
@@ -672,11 +672,11 @@ fn resolve_targets(home: &Home, env: &Env, all: &Value) -> Outcome {
 fn open(home: &Home, parsed: &Parsed) -> Outcome {
     let Some(state) = RouterState::read(home) else {
         return Err(CliError::usage("No daemon is running.").with_hint(
-            "Start it with `zclaude setup services`, or run `zclaude router serve` in a terminal.",
+            "Start it with `cdeck setup services`, or run `cdeck router serve` in a terminal.",
         ));
     };
     let reply = reqwest::blocking::Client::new()
-        .post(format!("http://127.0.0.1:{}/__zclaude/ticket", state.port))
+        .post(format!("http://127.0.0.1:{}/__cdeck/ticket", state.port))
         .bearer_auth(&state.token)
         .timeout(std::time::Duration::from_secs(3))
         .send()
@@ -689,7 +689,7 @@ fn open(home: &Home, parsed: &Parsed) -> Outcome {
         .and_then(Value::as_str)
     else {
         return Err(CliError::usage("The daemon would not issue a link.")
-            .with_hint("Try `zclaude router status`."));
+            .with_hint("Try `cdeck router status`."));
     };
     let seconds = reply
         .as_ref()
@@ -718,7 +718,7 @@ fn open(home: &Home, parsed: &Parsed) -> Outcome {
 fn config(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     if parsed.args.len() > 1 {
         return Err(
-            CliError::usage("`zclaude router config` takes no subcommand.")
+            CliError::usage("`cdeck router config` takes no subcommand.")
                 .with_hint("It prints the route table; --init writes it to its file."),
         );
     }

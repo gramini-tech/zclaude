@@ -6,7 +6,7 @@
 //! that case is `None`, which callers treat as every profile busy.
 //!
 //! A routed session is left out, and only a routed one: it talks to the local
-//! router with a zclaude token and never reads the profile's OAuth login, so
+//! router with a cdeck token and never reads the profile's OAuth login, so
 //! it cannot be the refresher this protects against.
 
 use std::collections::BTreeSet;

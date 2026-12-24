@@ -191,7 +191,7 @@ pub fn follow(home: Home, tx: Tx) {
     let reading = home.clone();
     let readings = tx.clone();
     let _ = thread::Builder::new()
-        .name("zclaude-bar-read".into())
+        .name("cdeck-bar-read".into())
         .spawn(move || {
             while woken.recv().is_ok() {
                 settle(&woken);
@@ -207,7 +207,7 @@ pub fn follow(home: Home, tx: Tx) {
             }
         });
     let _ = thread::Builder::new()
-        .name("zclaude-bar-feed".into())
+        .name("cdeck-bar-feed".into())
         .spawn(move || {
             let mut wait = BACKOFF.0;
             // Whether the host was last told the daemon is away.
@@ -397,13 +397,13 @@ mod tests {
 
     /// The scratch home the scripted pty run starts from: two profiles bound to accounts,
     /// their usage written by the production writer (`usage::observe`). Run with
-    /// `ZCLAUDE_SEED_HOME=<dir> cargo test --lib host::live::tests::seed_a_scratch_home -- --ignored`.
+    /// `CDECK_SEED_HOME=<dir> cargo test --lib host::live::tests::seed_a_scratch_home -- --ignored`.
     #[test]
     #[ignore = "seeds the scratch home of the scripted pty run (tmp/bar-lane)"]
     fn seed_a_scratch_home() {
         use crate::model::registry::{Binding, Login, Profile, Registry};
         use crate::model::usage::{Observed, ObservedWindow, observe};
-        let Ok(dir) = std::env::var("ZCLAUDE_SEED_HOME") else {
+        let Ok(dir) = std::env::var("CDECK_SEED_HOME") else {
             return;
         };
         let home = Home::at(dir);
@@ -429,7 +429,7 @@ mod tests {
             ..Default::default()
         });
         let at = now() as f64;
-        // A login blob as Claude Code writes it (the scratch runs with ZCLAUDE_NO_KEYCHAIN=1, so
+        // A login blob as Claude Code writes it (the scratch runs with CDECK_NO_KEYCHAIN=1, so
         // the file is where it is read from): a profile with one ranks, and its plan shows. The
         // identity file beside it names the account, so the usage cache's numbers are the
         // profile's (the picker's rows, the host's bar).

@@ -84,7 +84,7 @@ pub fn exchange_code(code: &str, state: &str, config: &Config) -> Result<Token, 
     let body = json!({ "provider": "zai", "code": code, "redirect_uri": config.redirect_uri, "state": state });
     let record = http::request_envelope("POST", &config.token_url, &[], Some(&body), AUTH_MS, "Token exchange", exit::AUTH)
         .map_err(|e| if e.code == exit::AUTH && e.hint.is_none() {
-            e.with_hint("Authorization codes are single-use and expire quickly. Run `zclaude account login` again.")
+            e.with_hint("Authorization codes are single-use and expire quickly. Run `cdeck account login` again.")
         } else {
             e
         })?;

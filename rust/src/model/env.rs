@@ -1,4 +1,4 @@
-//! The environment zclaude reads, as a value: the process's own, or a fixed set
+//! The environment cdeck reads, as a value: the process's own, or a fixed set
 //! in tests, so nothing below reads `std::env` behind the caller's back.
 
 use std::collections::BTreeMap;
@@ -8,7 +8,7 @@ pub struct Env {
     vars: BTreeMap<String, String>,
 }
 
-/// A variable's name as zclaude looks it up. Windows names are case-insensitive and arrive as
+/// A variable's name as cdeck looks it up. Windows names are case-insensitive and arrive as
 /// the system spelled them (`Path`, `ComSpec`); every lookup here asks for the upper-case name
 /// (`PATH`), so on Windows they are kept upper-case. Elsewhere a name is case-sensitive and kept.
 fn spelled(name: String, windows: bool) -> String {
@@ -23,14 +23,27 @@ impl Env {
     /// The running process's environment (variables that are not UTF-8 are left out).
     #[must_use]
     pub fn process() -> Self {
-        Self {
-            vars: std::env::vars_os()
+        Self::respelled(
+            std::env::vars_os()
                 .filter_map(|(k, v)| {
                     let name = spelled(k.into_string().ok()?, cfg!(windows));
                     Some((name, v.into_string().ok()?))
                 })
                 .collect(),
+        )
+    }
+
+    /// A session the old version opened has its variables under the old name; one that is set
+    /// under the new name too keeps that value.
+    pub(crate) fn respelled(mut vars: BTreeMap<String, String>) -> Self {
+        let old: Vec<(String, String)> = vars
+            .iter()
+            .filter_map(|(k, v)| Some((crate::former::variable(k)?, v.clone())))
+            .collect();
+        for (name, value) in old {
+            vars.entry(name).or_insert(value);
         }
+        Self { vars }
     }
 
     #[must_use]
@@ -43,11 +56,11 @@ impl Env {
         }
     }
 
-    /// Z.ai's API base: `ZCLAUDE_BASE_URL`, else Z.ai's own, without trailing
+    /// Z.ai's API base: `CDECK_BASE_URL`, else Z.ai's own, without trailing
     /// slashes (Node's `zaiConfig`). Every Z.ai URL is built on it.
     #[must_use]
     pub fn zai_api_base(&self) -> String {
-        self.pick("ZCLAUDE_BASE_URL")
+        self.pick("CDECK_BASE_URL")
             .unwrap_or("https://api.z.ai")
             .trim_end_matches('/')
             .to_owned()
@@ -103,7 +116,7 @@ mod tests {
     #[test]
     fn zais_base_comes_from_the_environment_and_loses_its_slashes() {
         assert_eq!(Env::default().zai_api_base(), "https://api.z.ai");
-        let set = Env::from_pairs([("ZCLAUDE_BASE_URL", " http://z.test:8080// ")]);
+        let set = Env::from_pairs([("CDECK_BASE_URL", " http://z.test:8080// ")]);
         assert_eq!(set.zai_api_base(), "http://z.test:8080");
     }
 }

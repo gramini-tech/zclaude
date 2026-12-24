@@ -16,7 +16,7 @@ static TABLE: OnceLock<Tiers> = OnceLock::new();
 pub fn client(timeout: Duration) -> Option<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
         .timeout(timeout)
-        .user_agent("zclaude")
+        .user_agent("cdeck")
         .build()
         .ok()
 }
@@ -56,7 +56,7 @@ pub fn finite(value: Option<&Value>) -> Option<f64> {
 
 /// The windows of a normalised entry (`fiveHour`, `weekly`, then the scoped ones by name).
 /// A scoped window binds the tier its model name belongs to; one whose scope names no model
-/// the tier table knows is left out, for it binds no work zclaude can place.
+/// the tier table knows is left out, for it binds no work cdeck can place.
 #[must_use]
 pub fn windows_of(entry: &Map<String, Value>) -> Vec<Window> {
     let window = |name: &str, value: &Value, binds: Vec<Tier>| {

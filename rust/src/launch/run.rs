@@ -6,7 +6,7 @@
 //!
 //! The parent ignores SIGINT and SIGTERM while the child runs: the terminal
 //! delivers those to the whole foreground process group, so claude handles
-//! them itself. `forward_signals` is for a parent that signals zclaude alone,
+//! them itself. `forward_signals` is for a parent that signals cdeck alone,
 //! such as an editor stopping the process it started: the signal is passed to
 //! claude instead of ignored, or claude would outlive the session it belonged to.
 //! Recording the session never delays the child and never fails a launch.
@@ -26,7 +26,7 @@ use crate::model::sessions::{SessionRecord, start_token};
 use crate::launch::envs::{Vars, env_of};
 use crate::launch::relay::{self, Wanted};
 
-const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set ZCLAUDE_CLAUDE_BIN=/path/to/claude.";
+const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set CDECK_CLAUDE_BIN=/path/to/claude.";
 
 /// What the session list will show for this run.
 #[derive(Debug, Clone)]
@@ -177,7 +177,7 @@ pub fn run_claude(
             Err(error) => {
                 tracing::warn!(%error, "the bar could not start; claude runs on the terminal as it is");
                 cli::warn(&format!(
-                    "zclaude: {}. Claude Code starts without the bar.",
+                    "cdeck: {}. Claude Code starts without the bar.",
                     error.message
                 ));
             }
@@ -212,10 +212,10 @@ pub fn run_claude(
 }
 
 /// The seed for a launch under the bar: none unless the launch is a person's
-/// session (`host`), `ZCLAUDE_NO_BAR` is not set, there is a terminal on both
+/// session (`host`), `CDECK_NO_BAR` is not set, there is a terminal on both
 /// ends, and the session's account is known (the bar never guesses one).
 fn host_seed(options: &RunOptions, env: &Vars, terminals: bool) -> Option<crate::host::Seed> {
-    if !crate::host::wanted(options.host, env_of(env).flag("ZCLAUDE_NO_BAR"), terminals) {
+    if !crate::host::wanted(options.host, env_of(env).flag("CDECK_NO_BAR"), terminals) {
         return None;
     }
     options.session.as_ref().map(|session| crate::host::Seed {
@@ -225,7 +225,7 @@ fn host_seed(options: &RunOptions, env: &Vars, terminals: bool) -> Option<crate:
 }
 
 /// Claude under the bar (the host): started by the host in a pseudo-terminal with
-/// the same environment plus `ZCLAUDE_HOST=1`, recorded for as long as it runs,
+/// the same environment plus `CDECK_HOST=1`, recorded for as long as it runs,
 /// its exit code passed through. The signal handling is the plain launch's:
 /// handlers before the spawn, SIGINT and SIGTERM left to claude.
 fn run_hosted(
@@ -237,7 +237,7 @@ fn run_hosted(
     mut on_spawn: impl FnMut(u32),
 ) -> Result<i32, CliError> {
     let mut child_env = env.clone();
-    child_env.insert("ZCLAUDE_HOST".to_owned(), "1".to_owned());
+    child_env.insert("CDECK_HOST".to_owned(), "1".to_owned());
     let command: Vec<String> = std::iter::once(bin.to_string_lossy().into_owned())
         .chain(args.iter().cloned())
         .collect();
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn handlers_set_before_the_spawn_leave_the_child_its_own_signals() {
-        // zclaude's handlers are in place before claude starts; exec resets handlers, so
+        // cdeck's handlers are in place before claude starts; exec resets handlers, so
         // claude still dies of an interrupt it does not catch (130), in either mode.
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home"));
@@ -466,13 +466,13 @@ mod tests {
             "no account known (claude as the environment has it): the bar would guess"
         );
         for opted_out in ["1", "true", "yes", " on "] {
-            let env: Vars = [("ZCLAUDE_NO_BAR".to_owned(), opted_out.to_owned())]
+            let env: Vars = [("CDECK_NO_BAR".to_owned(), opted_out.to_owned())]
                 .into_iter()
                 .collect();
             assert_eq!(
                 host_seed(&options(true, Some(seed(true))), &env, true),
                 None,
-                "ZCLAUDE_NO_BAR={opted_out:?}"
+                "CDECK_NO_BAR={opted_out:?}"
             );
         }
     }

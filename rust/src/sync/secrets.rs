@@ -25,9 +25,9 @@ impl Secret {
     #[must_use]
     pub const fn service(self) -> &'static str {
         match self {
-            Self::Google => "zclaude-sync-google",
-            Self::Vault => "zclaude-sync-vault",
-            Self::Device => "zclaude-sync-device",
+            Self::Google => "cdeck-sync-google",
+            Self::Vault => "cdeck-sync-vault",
+            Self::Device => "cdeck-sync-device",
         }
     }
 
@@ -50,7 +50,7 @@ pub enum SecretError {
     Agent(String),
 }
 
-/// The store of one zclaude home.
+/// The store of one cdeck home.
 pub struct Secrets<'a> {
     pub home: &'a Home,
     pub env: &'a Env,

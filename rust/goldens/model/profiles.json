@@ -15,7 +15,7 @@
     "gramini": {
       "name": "gramini",
       "provider": "anthropic",
-      "dir": "/Users/u/.zclaude/profiles/gramini/home",
+      "dir": "/Users/u/.cdeck/profiles/gramini/home",
       "share": {
         "config": true,
         "history": false
@@ -32,7 +32,7 @@
     "chinese": {
       "name": "chinese",
       "provider": "zai",
-      "dir": "/Users/u/.zclaude/profiles/chinese/home",
+      "dir": "/Users/u/.cdeck/profiles/chinese/home",
       "share": {
         "config": true,
         "history": true

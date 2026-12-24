@@ -1,4 +1,4 @@
-//! `zclaude mode`, `off` and `on` (Node's mode-commands.js and kill-switch.js).
+//! `cdeck mode`, `off` and `on` (Node's mode-commands.js and kill-switch.js).
 
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
@@ -16,11 +16,11 @@ fn modes_hint() -> String {
     format!("One of: {}, next.", PERMISSION_MODES.join(", "))
 }
 
-/// `zclaude mode [claude|auto|edits|bypass|next]`: show the mode, set it, or
+/// `cdeck mode [claude|auto|edits|bypass|next]`: show the mode, set it, or
 /// move to the next one (what the editor's button does).
 pub fn mode(parsed: &Parsed, env: &Env) -> Outcome {
     if parsed.args.len() > 1 {
-        return Err(CliError::usage("`zclaude mode` takes one mode.").with_hint(modes_hint()));
+        return Err(CliError::usage("`cdeck mode` takes one mode.").with_hint(modes_hint()));
     }
     let wanted = parsed.arg(0);
     if let Some(wanted) = wanted
@@ -63,7 +63,7 @@ pub fn mode(parsed: &Parsed, env: &Env) -> Outcome {
     }
     if wanted.is_none() {
         cli::info(&format!(
-            "  `zclaude mode <{}>` sets it; `zclaude mode next` cycles.",
+            "  `cdeck mode <{}>` sets it; `cdeck mode next` cycles.",
             PERMISSION_MODES.join("|")
         ));
     }
@@ -108,7 +108,7 @@ fn accept_bypass(parsed: &Parsed, interactive: bool) -> Result<(), CliError> {
     }
 }
 
-/// `zclaude off`: every claude on the machine back on Claude Code's own default login.
+/// `cdeck off`: every claude on the machine back on Claude Code's own default login.
 pub fn off(parsed: &Parsed, env: &Env) -> Outcome {
     let done = connect(env)?.post("off?detail=1", &Value::Null)?;
     if parsed.flag("json") {
@@ -121,10 +121,10 @@ pub fn off(parsed: &Parsed, env: &Env) -> Outcome {
     }
     let already = kill_switch::is_off(&home(env)?);
     if already {
-        cli::info("zclaude is already off; every claude starts on your default login.");
+        cli::info("cdeck is already off; every claude starts on your default login.");
     } else {
         cli::success(
-            "zclaude is off. Every new claude, in a terminal or an editor, starts on your default login.",
+            "cdeck is off. Every new claude, in a terminal or an editor, starts on your default login.",
         );
     }
     if !already && bool_at(&done, "routing") {
@@ -141,12 +141,12 @@ pub fn off(parsed: &Parsed, env: &Env) -> Outcome {
     }
     if !already {
         cli::info("  Open editor sessions move to the default login at their next turn boundary.");
-        cli::info("  `zclaude on` puts back what this turned off.");
+        cli::info("  `cdeck on` puts back what this turned off.");
     }
     Ok(exit::OK)
 }
 
-/// `zclaude on`: put back what `zclaude off` turned off.
+/// `cdeck on`: put back what `cdeck off` turned off.
 pub fn on(parsed: &Parsed, env: &Env) -> Outcome {
     let done = connect(env)?.post("on", &Value::Null)?;
     if parsed.flag("json") {
@@ -154,15 +154,15 @@ pub fn on(parsed: &Parsed, env: &Env) -> Outcome {
         return Ok(exit::OK);
     }
     let Some(restored) = done.get("restored") else {
-        cli::info("zclaude is not off.");
+        cli::info("cdeck is not off.");
         return Ok(exit::OK);
     };
     let shims = bool_at(restored, "shims");
     let routing = bool_at(restored, "routing");
     cli::success(&format!(
-        "zclaude is on again{}{}.",
+        "cdeck is on again{}{}.",
         if shims {
-            ": claude follows `zclaude use`"
+            ": claude follows `cdeck use`"
         } else {
             ""
         },
@@ -184,7 +184,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = Env::from_pairs([
             ("HOME", dir.path().to_str().unwrap()),
-            ("ZCLAUDE_HOME", dir.path().join("z").to_str().unwrap()),
+            ("CDECK_HOME", dir.path().join("z").to_str().unwrap()),
         ]);
         let parsed = parse(&["mode".to_owned(), "yolo".to_owned()]).unwrap();
         let error = mode(&parsed, &env).unwrap_err();

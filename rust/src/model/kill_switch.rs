@@ -1,5 +1,5 @@
 //! The kill switch: while `<home>/off` exists, every `claude` start passes
-//! zclaude by (the shims test it with `[ -e ]`, no Node). Its content records
+//! cdeck by (the shims test it with `[ -e ]`, no Node). Its content records
 //! what `off` turned off so `on` can put it back; a hand-made empty file means
 //! nothing to restore (kill-switch.js, formats spec 2.12).
 
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::model::paths::Home;
 use crate::model::store::{self, Read};
 
-/// What `zclaude off` recorded.
+/// What `cdeck off` recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OffRecord {
     pub at: String,
@@ -20,7 +20,7 @@ pub struct OffRecord {
     pub shims: bool,
 }
 
-/// Whether zclaude is switched off.
+/// Whether cdeck is switched off.
 #[must_use]
 pub fn is_off(home: &Home) -> bool {
     home.off_marker().exists()

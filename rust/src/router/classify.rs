@@ -33,7 +33,7 @@ pub struct Request {
     /// The turn carries auto mode's server check (the `safeguards` field or its beta).
     pub auto_mode_check: bool,
     pub needs_tools: bool,
-    /// `x-zclaude-profile`: the profile the session started on.
+    /// `x-cdeck-profile`: the profile the session started on.
     pub session_profile: Option<String>,
     pub max_tokens: u64,
     /// 1 h when any block asks for a one-hour cache, else 5 min.
@@ -110,7 +110,7 @@ impl Request {
                 || betas.iter().any(|b| b.starts_with("dangerous-tool-use-")),
             needs_tools: shape.tools > 0,
             session_profile: headers
-                .get("x-zclaude-profile")
+                .get("x-cdeck-profile")
                 .and_then(|v| v.to_str().ok())
                 .map(str::trim)
                 .filter(|p| !p.is_empty())

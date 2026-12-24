@@ -144,7 +144,7 @@ pub fn open_login(name: &str, body: &Value, device: &DeviceKey) -> Result<(Value
     )?;
     let plain = open(&key, &Sealed::from_value(body.get("login")), name)?;
     let inner: Value = serde_json::from_slice(&plain)
-        .map_err(|_| SyncError::local(format!("{name} is not a login this zclaude reads")))?;
+        .map_err(|_| SyncError::local(format!("{name} is not a login this cdeck reads")))?;
     let text = |n: &str| {
         inner
             .pointer(&format!("/owner/{n}"))

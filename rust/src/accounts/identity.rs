@@ -1,5 +1,5 @@
 //! The `oauthAccount` block of a Claude Code config file, and nothing else in
-//! it. Claude Code keeps the signed-in account's identity there; zclaude reads it
+//! it. Claude Code keeps the signed-in account's identity there; cdeck reads it
 //! to say which account a login is, and writes it in one place only: putting a
 //! profile's own previous identity back when a sign-in landed on the wrong
 //! account. The default login's `~/.claude.json` is never written.
@@ -163,7 +163,7 @@ pub fn account_key_in(path: &Path) -> Option<String> {
 /// (the usage poller, the router's ranking and its own header readings, the listings,
 /// launch): the account its config is signed in to now, else the account the profile is
 /// bound to, else `slot:<name>`. The binding matters on a machine whose login came by
-/// `zclaude sync login`, which writes the credential but no `oauthAccount` block (mini,
+/// `cdeck sync login`, which writes the credential but no `oauthAccount` block (mini,
 /// 21 Dec 2026: the poller filed four accounts under `slot:` while the ranking read their
 /// uuids, and ranked a full account as empty).
 #[must_use]

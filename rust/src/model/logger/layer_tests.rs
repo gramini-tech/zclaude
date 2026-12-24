@@ -33,7 +33,7 @@ fn tracing_events_land_as_redacted_json_lines() {
     let (dispatch, guard, path) = layer_to(&dir.path().join("nested"), 3, None);
     dispatcher::with_default(&dispatch, || {
         tracing::info!(target: "auth", key = "****abcd", token = "Bearer logger-test-secret-77", n = 3_u64, "credential resolved");
-        tracing::debug!(target: "zclaude::router::server", status = 200_i64, "response");
+        tracing::debug!(target: "cdeck::router::server", status = 200_i64, "response");
         tracing::trace!(target: "auth", "below the level");
         tracing::info!(target: "http", "excluded category");
         tracing::info!(target: "hyper::proto", "another crate");
@@ -110,12 +110,12 @@ fn logging_can_be_turned_off_four_ways() {
         Some(3)
     ));
     assert!(logging_off(
-        &Env::from_pairs([("ZCLAUDE_NO_LOG", "1")]),
+        &Env::from_pairs([("CDECK_NO_LOG", "1")]),
         &base,
         Some(3)
     ));
     assert!(logging_off(
-        &Env::from_pairs([("ZCLAUDE_LOG", "Off")]),
+        &Env::from_pairs([("CDECK_LOG", "Off")]),
         &base,
         Some(3)
     ));
@@ -124,11 +124,11 @@ fn logging_can_be_turned_off_four_ways() {
 
 #[test]
 fn the_file_is_explicit_named_by_the_environment_or_a_new_run_log() {
-    let env = Env::from_pairs([("ZCLAUDE_HOME", "/h")]);
+    let env = Env::from_pairs([("CDECK_HOME", "/h")]);
     let (path, prune) = target_file(&env, &Options::default()).unwrap();
     assert!(path.starts_with("/h/logs"));
     assert!(prune.is_some());
-    let named = Env::from_pairs([("ZCLAUDE_LOG", "/x/y.log")]);
+    let named = Env::from_pairs([("CDECK_LOG", "/x/y.log")]);
     assert_eq!(
         target_file(&named, &Options::default()).unwrap(),
         (PathBuf::from("/x/y.log"), None)
@@ -161,14 +161,14 @@ fn a_command_line_decides_whether_its_run_logs() {
     assert!(for_line("api state"));
     assert!(!for_line("usage"));
     assert!(!for_line("api state --log-file /x.log"));
-    let named = Env::from_pairs([("ZCLAUDE_LOG", "/x.log")]);
+    let named = Env::from_pairs([("CDECK_LOG", "/x.log")]);
     assert!(!Options::for_command(&parse("api state"), &named, &[], "1").disabled);
 }
 
 #[test]
 fn a_run_with_logging_off_returns_at_once() {
     // A guard made and dropped with no writer thread waited forever on its flush: every
-    // `zclaude api <verb>` the editor sent (its log is off) hung until killed.
+    // `cdeck api <verb>` the editor sent (its log is off) hung until killed.
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let options = Options {
@@ -188,22 +188,16 @@ fn a_run_with_logging_off_returns_at_once() {
 #[test]
 fn an_event_is_filed_under_the_area_of_the_module_it_came_from() {
     assert_eq!(
-        category_of("zclaude::router::server").as_deref(),
+        category_of("cdeck::router::server").as_deref(),
         Some("router")
     );
     assert_eq!(
-        category_of("zclaude::sync::config::watch").as_deref(),
+        category_of("cdeck::sync::config::watch").as_deref(),
         Some("sync")
     );
-    assert_eq!(
-        category_of("zclaude::model::store").as_deref(),
-        Some("core")
-    );
-    assert_eq!(
-        category_of("zclaude::admin::update").as_deref(),
-        Some("self")
-    );
-    assert_eq!(category_of("zclaude").as_deref(), Some("cli"), "the binary");
+    assert_eq!(category_of("cdeck::model::store").as_deref(), Some("core"));
+    assert_eq!(category_of("cdeck::admin::update").as_deref(), Some("self"));
+    assert_eq!(category_of("cdeck").as_deref(), Some("cli"), "the binary");
     assert_eq!(
         category_of("auth").as_deref(),
         Some("auth"),

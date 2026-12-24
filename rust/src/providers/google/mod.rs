@@ -85,7 +85,7 @@ pub fn is_project(text: &str) -> bool {
 }
 
 pub struct Google {
-    /// Where signatures are kept; `None` reads the process's zclaude home on first use.
+    /// Where signatures are kept; `None` reads the process's cdeck home on first use.
     home: Option<PathBuf>,
     translator: OnceLock<Gemini>,
 }
@@ -99,7 +99,7 @@ impl Google {
         }
     }
 
-    /// A driver whose signature store lives under this zclaude home.
+    /// A driver whose signature store lives under this cdeck home.
     #[must_use]
     pub const fn at_home(home: PathBuf) -> Self {
         Self {

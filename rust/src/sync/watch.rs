@@ -1,4 +1,4 @@
-//! Keeping a machine in step without anybody running `zclaude sync now`
+//! Keeping a machine in step without anybody running `cdeck sync now`
 //! (src/sync/watch.js).
 //!
 //! The watch is a job of its own, run wherever sync is on, and it is one finite
@@ -39,8 +39,8 @@ pub const BACKOFF_MAX_MS: i64 = 600_000;
 pub const PASSING_FAILURES: i64 = 3;
 /// How often a signed-out watch looks at the record, for `sync on` or `sync off`; it asks Drive nothing.
 pub const SIGNED_OUT_POLL_MS: i64 = 60_000;
-/// What `zclaude sync status` and the editor say when Google no longer accepts the sign-in.
-pub const SIGNED_OUT_MESSAGE: &str = "Google no longer accepts this machine's sign-in, so it cannot sync. Run `zclaude sync on` to sign in again.";
+/// What `cdeck sync status` and the editor say when Google no longer accepts the sign-in.
+pub const SIGNED_OUT_MESSAGE: &str = "Google no longer accepts this machine's sign-in, so it cannot sync. Run `cdeck sync on` to sign in again.";
 
 #[derive(Debug)]
 pub enum Event {
@@ -312,7 +312,7 @@ impl Ctx<'_> {
                 self.retry_at = None;
                 self.dirty = true;
                 self.persist(&[Field::LastError(SIGNED_OUT_MESSAGE.to_owned())])?;
-                tracing::warn!("signed out; no more rounds until `zclaude sync on`");
+                tracing::warn!("signed out; no more rounds until `cdeck sync on`");
                 Ok(None)
             }
             Effect::Forget => {
@@ -497,13 +497,13 @@ pub fn local_fingerprint(home: &Home, env: &Env) -> String {
 /// `sync status` and the editor still show it.
 pub fn notify_join(label: &str, code: &str) {
     let text = format!(
-        "{label} asks to sync your profiles (code {} {}). Approve in VS Code or run: zclaude sync approve",
+        "{label} asks to sync your profiles (code {} {}). Approve in VS Code or run: cdeck sync approve",
         code.get(..3).unwrap_or(code),
         code.get(3..).unwrap_or_default()
     );
     let spawned = if cfg!(target_os = "macos") {
         let script = format!(
-            "display notification {} with title \"zclaude\"",
+            "display notification {} with title \"cdeck\"",
             Value::String(text)
         );
         std::process::Command::new("/usr/bin/osascript")
@@ -511,7 +511,7 @@ pub fn notify_join(label: &str, code: &str) {
             .spawn()
     } else if cfg!(target_os = "linux") {
         std::process::Command::new("notify-send")
-            .args(["zclaude", &text])
+            .args(["cdeck", &text])
             .spawn()
     } else {
         return;

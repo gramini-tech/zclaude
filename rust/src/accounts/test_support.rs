@@ -8,7 +8,7 @@ use crate::model::api::{Call, Ctx, Reply};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 
-/// A scratch tree: `<root>/home` is `HOME`, `<root>/zclaude` is `ZCLAUDE_HOME`.
+/// A scratch tree: `<root>/home` is `HOME`, `<root>/cdeck` is `CDECK_HOME`.
 pub struct Scratch {
     pub dir: tempfile::TempDir,
     pub home: Home,
@@ -18,15 +18,15 @@ pub struct Scratch {
 impl Scratch {
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join("zclaude"));
+        let home = Home::at(dir.path().join("cdeck"));
         let home_dir = dir.path().join("home");
-        let zclaude = dir.path().join("zclaude");
+        let cdeck = dir.path().join("cdeck");
         Self {
             home,
             env: Env::from_pairs([
                 ("HOME", home_dir.to_str().unwrap()),
-                ("ZCLAUDE_HOME", zclaude.to_str().unwrap()),
-                ("ZCLAUDE_NO_KEYCHAIN", "1"),
+                ("CDECK_HOME", cdeck.to_str().unwrap()),
+                ("CDECK_NO_KEYCHAIN", "1"),
             ]),
             dir,
         }

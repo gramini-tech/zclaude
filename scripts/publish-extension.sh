@@ -1,5 +1,5 @@
 #!/bin/sh
-# Publish extension/zclaude.vsix to the VS Code Marketplace and Open VSX.
+# Publish extension/cdeck.vsix to the VS Code Marketplace and Open VSX.
 #
 # Dormant on purpose: it needs tokens this repo does not have. Until then the
 # vsix is committed and the installer installs it from disk, which is the whole
@@ -7,7 +7,7 @@
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-vsix="$root/extension/zclaude.vsix"
+vsix="$root/extension/cdeck.vsix"
 
 [ -f "$vsix" ] || {
   echo "No $vsix. Run \`npm run build:extension\` first." >&2

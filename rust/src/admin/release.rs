@@ -2,7 +2,7 @@
 //! release on GitHub (through `gh`, a token, or the public API), a download
 //! checked against the release's `SHA256SUMS`.
 //!
-//! A release is a tag with one binary per platform named `zclaude-<target>`
+//! A release is a tag with one binary per platform named `cdeck-<target>`
 //! (`.exe` on Windows) and a `SHA256SUMS` file in `sha256sum` format.
 
 use std::cmp::Ordering;
@@ -34,7 +34,7 @@ const MAX_SUMS_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReleaseError {
-    #[error("no zclaude binary is published for {os} on {arch}")]
+    #[error("no cdeck binary is published for {os} on {arch}")]
     UnsupportedPlatform { os: String, arch: String },
     #[error("no release has been published yet")]
     NoRelease,
@@ -72,7 +72,7 @@ pub fn asset_name(os: &str, arch: &str) -> Option<String> {
         _ => return None,
     };
     let suffix = if os == "windows" { ".exe" } else { "" };
-    Some(format!("zclaude-{target}{suffix}"))
+    Some(format!("cdeck-{target}{suffix}"))
 }
 
 /// The asset this binary's platform runs.
@@ -209,11 +209,11 @@ pub enum Source {
 }
 
 impl Source {
-    /// `ZCLAUDE_RELEASES_URL` (a mirror or a test server) wins; then `gh` when it is
+    /// `CDECK_RELEASES_URL` (a mirror or a test server) wins; then `gh` when it is
     /// installed and signed in; then `GH_TOKEN` or `GITHUB_TOKEN`; then the public API.
     #[must_use]
     pub fn pick(env: &Env) -> Self {
-        if let Some(base) = env.pick("ZCLAUDE_RELEASES_URL") {
+        if let Some(base) = env.pick("CDECK_RELEASES_URL") {
             return Self::Http {
                 base: base.trim_end_matches('/').to_owned(),
                 token: token(env, base),
@@ -359,7 +359,7 @@ impl Source {
 }
 
 /// `GH_TOKEN` or `GITHUB_TOKEN`, for the GitHub API only: a mirror named by
-/// `ZCLAUDE_RELEASES_URL` is asked without it, so the token never reaches another host.
+/// `CDECK_RELEASES_URL` is asked without it, so the token never reaches another host.
 fn token(env: &Env, base: &str) -> Option<String> {
     (base == DEFAULT_API)
         .then(|| env.pick("GH_TOKEN").or_else(|| env.pick("GITHUB_TOKEN")))
@@ -378,7 +378,7 @@ fn network(error: &reqwest::Error) -> ReleaseError {
 
 fn http_client(timeout: Duration) -> Result<reqwest::blocking::Client, ReleaseError> {
     reqwest::blocking::Client::builder()
-        .user_agent(concat!("zclaude/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("cdeck/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(timeout.min(Duration::from_secs(10)))
         .timeout(timeout)
         .build()
@@ -547,11 +547,11 @@ mod tests {
     #[test]
     fn each_platform_gets_its_own_asset() {
         let cases = [
-            ("macos", "aarch64", "zclaude-aarch64-apple-darwin"),
-            ("macos", "x86_64", "zclaude-x86_64-apple-darwin"),
-            ("linux", "x86_64", "zclaude-x86_64-unknown-linux-musl"),
-            ("linux", "aarch64", "zclaude-aarch64-unknown-linux-musl"),
-            ("windows", "x86_64", "zclaude-x86_64-pc-windows-msvc.exe"),
+            ("macos", "aarch64", "cdeck-aarch64-apple-darwin"),
+            ("macos", "x86_64", "cdeck-x86_64-apple-darwin"),
+            ("linux", "x86_64", "cdeck-x86_64-unknown-linux-musl"),
+            ("linux", "aarch64", "cdeck-aarch64-unknown-linux-musl"),
+            ("windows", "x86_64", "cdeck-x86_64-pc-windows-msvc.exe"),
         ];
         for (os, arch, want) in cases {
             assert_eq!(asset_name(os, arch).as_deref(), Some(want), "{os} {arch}");
@@ -597,23 +597,23 @@ mod tests {
     fn a_checksum_is_found_in_sha256sum_output() {
         let a = "a".repeat(64);
         let b = "B".repeat(64);
-        let sums = format!("{a}  zclaude-x\n{b} *zclaude-y.exe\nshort  zclaude-z\n");
-        assert_eq!(checksum_for(&sums, "zclaude-x"), Some(a));
-        assert_eq!(checksum_for(&sums, "zclaude-y.exe"), Some("b".repeat(64)));
-        assert_eq!(checksum_for(&sums, "zclaude-z"), None);
+        let sums = format!("{a}  cdeck-x\n{b} *cdeck-y.exe\nshort  cdeck-z\n");
+        assert_eq!(checksum_for(&sums, "cdeck-x"), Some(a));
+        assert_eq!(checksum_for(&sums, "cdeck-y.exe"), Some("b".repeat(64)));
+        assert_eq!(checksum_for(&sums, "cdeck-z"), None);
         assert_eq!(checksum_for(&sums, "missing"), None);
     }
 
     #[test]
     fn a_release_is_read_from_the_apis_json() {
         let json: Value = serde_json::from_str(
-            r#"{"tag_name":"v0.7.0","assets":[{"name":"SHA256SUMS","url":"u1","browser_download_url":"b1"},{"name":"zclaude-x"}]}"#,
+            r#"{"tag_name":"v0.7.0","assets":[{"name":"SHA256SUMS","url":"u1","browser_download_url":"b1"},{"name":"cdeck-x"}]}"#,
         )
         .unwrap();
         let release = Release::from_json(&json).unwrap();
         assert_eq!(release.version(), "0.7.0");
         assert_eq!(release.assets.len(), 2);
-        assert_eq!(release.asset("zclaude-x").unwrap().api_url, None);
+        assert_eq!(release.asset("cdeck-x").unwrap().api_url, None);
         assert!(matches!(
             release.asset("nope"),
             Err(ReleaseError::NoAsset { .. })
@@ -640,7 +640,7 @@ mod tests {
 
     #[test]
     fn the_source_follows_the_environment() {
-        let mirror = Env::from_pairs([("ZCLAUDE_RELEASES_URL", "http://h:1/"), ("GH_TOKEN", "t")]);
+        let mirror = Env::from_pairs([("CDECK_RELEASES_URL", "http://h:1/"), ("GH_TOKEN", "t")]);
         assert!(matches!(
             Source::pick(&mirror),
             Source::Http { ref base, ref token } if base == "http://h:1" && token.is_none()

@@ -1,4 +1,4 @@
-//! Windows: zclaude's own items in the Credential Manager, as generic credentials. The
+//! Windows: cdeck's own items in the Credential Manager, as generic credentials. The
 //! `keyring` crate speaks `CredWriteW`, `CredReadW` and `CredDeleteW` (advapi32) for this crate,
 //! which forbids `unsafe`; a credential is named `<account>.<service>`, the store's one key, and
 //! holds the secret as UTF-8. A generic credential travels with the user's profile (roaming,
@@ -65,7 +65,7 @@ fn entry(service: &str, account: &str) -> Result<Entry, KeychainError> {
     Entry::new(service, account).map_err(|e| failed(e, service))
 }
 
-/// The store's own errors, as zclaude's. `NoStorageAccess` is a profile that cannot reach its
+/// The store's own errors, as cdeck's. `NoStorageAccess` is a profile that cannot reach its
 /// credentials (a service account, a mandatory profile): a refusal.
 fn failed(error: Error, service: &str) -> KeychainError {
     match error {
@@ -85,7 +85,7 @@ mod tests {
     #[test]
     fn a_secret_round_trips_through_the_credential_manager() {
         let store = Store;
-        let service = "zclaude-test-wincred";
+        let service = "cdeck-test-wincred";
         let account = "lane-platforms";
         assert_eq!(store.read(service, account).unwrap(), None);
         store.write(service, account, "{\"key\":\"x\"}").unwrap();

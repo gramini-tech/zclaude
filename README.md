@@ -1,18 +1,18 @@
-# zclaude
+# cdeck
 
 Run [Claude Code](https://claude.com/claude-code) on more than one account, and keep one session
 going across them.
 
 <p align="center">
-  <img src="site/logo.svg" alt="zclaude" width="560">
+  <img src="site/logo.svg" alt="cdeck" width="560">
 </p>
 
 <p align="center"><a href="https://gramini-tech.github.io/zclaude/">gramini-tech.github.io/zclaude</a></p>
 
-Every command, with the options each takes, is in `zclaude help` and `zclaude help <topic>` (start,
+Every command, with the options each takes, is in `cdeck help` and `cdeck help <topic>` (start,
 switch, account, usage, router, sync, setup, self). This page explains how it all works.
 
-zclaude was rewritten from Node.js into Rust in December 2026 and is now one binary of about 6.7 MB.
+cdeck was rewritten from Node.js into Rust in December 2026 and is now one binary of about 6.7 MB.
 A daemon of its own routes the requests and serves one API to the command line, the VS Code item
 and the web console. It reads the files the Node version wrote, so a machine moves to it and back
 without losing a profile or a setting.
@@ -33,15 +33,15 @@ $ # you have a personal plan too, but using it
 $ # means signing out of work until tomorrow
 ```
 
-With zclaude, the request that would have failed goes to another account you already pay for:
+With cdeck, the request that would have failed goes to another account you already pay for:
 
 ```console
-$ zclaude work
+$ cdeck work
 …
   work's window fills up mid-task
 … and it keeps going
 
-$ zclaude router log
+$ cdeck router log
 19:32  200  opus  any→work       8129ms
 19:41  200  opus  any→personal   7204ms  2 tries
 ```
@@ -50,25 +50,25 @@ Same session, same terminal, nothing restarted.
 
 ## It never touches your default login
 
-zclaude does not write the login plain `claude` uses: not the Keychain item `Claude Code-credentials`,
+cdeck does not write the login plain `claude` uses: not the Keychain item `Claude Code-credentials`,
 not `~/.claude.json`. It never copies a credential from one store into another. Each profile is its own
-`CLAUDE_CONFIG_DIR` with its own login, and zclaude's whole job is to start `claude` inside one.
+`CLAUDE_CONFIG_DIR` with its own login, and cdeck's whole job is to start `claude` inside one.
 
 The reason is that an Anthropic refresh token is single-use, so one login in two stores signs itself
 out ([One refresher per login](#one-refresher-per-login)). With nothing global written, a
-`claude /login` made anywhere else cannot confuse zclaude, and nothing zclaude does can sign you out
-of it. Switching accounts for the whole machine moves no login either: `zclaude use work` records
+`claude /login` made anywhere else cannot confuse cdeck, and nothing cdeck does can sign you out
+of it. Switching accounts for the whole machine moves no login either: `cdeck use work` records
 which account new sessions start on, and the `claude` shim starts every new claude in that
 directory:
 
-| You want                                               | Do this                                                                                   |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| every terminal and editor on another account           | `zclaude use work` (the install puts the shims in)                                        |
-| one folder on its own account                          | `zclaude pin work` in it, or "Pin this folder" in the VS Code item                        |
-| each new session on the account the router ranks first | `zclaude use auto`                                                                        |
-| carry a conversation on after a window fills           | `zclaude use <other>`; an editor session moves by itself, a terminal one with `claude -c` |
-| a session that carries on mid-turn, unattended         | the [router](#routing-one-router-your-accounts-and-your-own-models)                       |
-| one terminal on another login, nothing else            | `zclaude account shell work`                                                              |
+| You want                                               | Do this                                                                                 |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| every terminal and editor on another account           | `cdeck use work` (the install puts the shims in)                                        |
+| one folder on its own account                          | `cdeck pin work` in it, or "Pin this folder" in the VS Code item                        |
+| each new session on the account the router ranks first | `cdeck use auto`                                                                        |
+| carry a conversation on after a window fills           | `cdeck use <other>`; an editor session moves by itself, a terminal one with `claude -c` |
+| a session that carries on mid-turn, unattended         | the [router](#routing-one-router-your-accounts-and-your-own-models)                     |
+| one terminal on another login, nothing else            | `cdeck account shell work`                                                              |
 
 ## What people use it for
 
@@ -78,16 +78,16 @@ account you were already signed into carries on working in VS Code and in plain 
 
 **Carry on past a limit.** With the router on, a session picks an account for every request instead
 of once at startup. Read [the risk to your accounts](#before-you-turn-it-on-the-risk-to-your-accounts)
-first: Anthropic's terms restrict exactly this, and `zclaude router on` asks you to accept that.
+first: Anthropic's terms restrict exactly this, and `cdeck router on` asks you to accept that.
 
 ```sh
-zclaude router on
-zclaude work
+cdeck router on
+cdeck work
 ```
 
 **Send the small work somewhere cheaper.** Subagent turns, file searches and summaries do not need
 your most expensive model. The router sends that class of work to your own model servers and a
-[Z.ai GLM Coding Plan](https://z.ai/subscribe) first (`zclaude account add ml --provider vllm --url
+[Z.ai GLM Coding Plan](https://z.ai/subscribe) first (`cdeck account add ml --provider vllm --url
 http://ml.lan:8003`), so your Claude window lasts through a lot more work.
 
 **Let no window's room lapse.** A five-hour window resets whether or not you spent it. The router
@@ -95,7 +95,7 @@ uses first the room that resets first and keeps as reserve the room that lasts, 
 on several accounts stalls less ([the order it picks in](#the-order-earliest-deadline-first)).
 
 **Know what is left before you start.** Claude Code says nothing about your remaining quota until it
-stops you. `zclaude usage` says it ([below](#how-much-of-each-plan-is-left)), and the same table is
+stops you. `cdeck usage` says it ([below](#how-much-of-each-plan-is-left)), and the same table is
 in the launch menu and in the VS Code status bar item.
 
 ## What it does not do
@@ -103,19 +103,19 @@ in the launch menu and in the VS Code status bar item.
 - **It gets you no extra quota.** It uses the plans you already pay for. With a single account the
   usage display and the VS Code item are still worth having; the routing is not.
 - **Routing covers the sessions started on this machine.** With the shims installed that is every new
-  claude; without them, only `zclaude <profile>` launches. A single router handles them all, kept running
+  claude; without them, only `cdeck <profile>` launches. A single router handles them all, kept running
   by the operating system; when it is not answering, a session starts unrouted.
 - **It never logs your prompts.** The router records the class, the account, the model id, the
   status, the duration and the token counts. No prompts, no responses, and no flag that changes it.
 - **macOS and Linux are the tested platforms.** The installer and the services (launchd, systemd)
-  are for them. Each release also carries `zclaude-x86_64-pc-windows-msvc.exe`: put it on your PATH
-  as `zclaude.exe`; the scheduled token renewal is something you set up yourself there.
+  are for them. Each release also carries `cdeck-x86_64-pc-windows-msvc.exe`: put it on your PATH
+  as `cdeck.exe`; the scheduled token renewal is something you set up yourself there.
 - **It is nobody's official product.** Independent and MIT licensed, using the environment variables
   Claude Code documents and the browser sign-in Z.ai's own desktop app uses.
 
 ## Install
 
-Pick one. All of them end with a `zclaude` command on your PATH. Every command but `help`, `version`
+Pick one. All of them end with a `cdeck` command on your PATH. Every command but `help`, `version`
 and `self` refuses, naming the install command to run, while Claude Code itself is missing.
 
 ```sh
@@ -124,125 +124,125 @@ curl -fsSL https://gramini-tech.github.io/zclaude/install | bash   # macOS or Li
 
 **A release binary.** Each release on
 [github.com/gramini-tech/zclaude/releases](https://github.com/gramini-tech/zclaude/releases) carries
-one binary per platform and a `SHA256SUMS` file: `zclaude-aarch64-apple-darwin`,
-`zclaude-x86_64-apple-darwin`, `zclaude-x86_64-unknown-linux-musl`, `zclaude-aarch64-unknown-linux-musl`
-and `zclaude-x86_64-pc-windows-msvc.exe`. Download the one for your machine, check it against
-`SHA256SUMS`, put it on your PATH and run `zclaude self install` from it. The Linux binaries are
+one binary per platform and a `SHA256SUMS` file: `cdeck-aarch64-apple-darwin`,
+`cdeck-x86_64-apple-darwin`, `cdeck-x86_64-unknown-linux-musl`, `cdeck-aarch64-unknown-linux-musl`
+and `cdeck-x86_64-pc-windows-msvc.exe`. Download the one for your machine, check it against
+`SHA256SUMS`, put it on your PATH and run `cdeck self install` from it. The Linux binaries are
 static, so they run on any distribution. This is the way on Windows, where the script above does
 not run.
 
 **From source.** A recent Rust toolchain, then:
 
 ```sh
-git clone https://github.com/gramini-tech/zclaude.git && cd zclaude
+git clone https://github.com/gramini-tech/zclaude.git && cd cdeck
 cargo build --release --manifest-path rust/Cargo.toml
-rust/target/release/zclaude self install
+rust/target/release/cdeck self install
 ```
 
 The installer downloads the binary for this machine from the latest GitHub release
-(`ZCLAUDE_INSTALL_REF=v1.2.3` names another) and refuses it unless its SHA-256 is the line for it
-in the release's `SHA256SUMS`. It puts it at `~/.zclaude/bin/zclaude`, then `zclaude self install`
+(`CDECK_INSTALL_REF=v1.2.3` names another) and refuses it unless its SHA-256 is the line for it
+in the release's `SHA256SUMS`. It puts it at `~/.cdeck/bin/cdeck`, then `cdeck self install`
 links the command into `~/.local/bin` or `~/bin` when one of those is on your PATH, and otherwise
-adds `~/.zclaude/bin` to your shell profile. It puts the `claude` shims in (see
+adds `~/.cdeck/bin` to your shell profile. It puts the `claude` shims in (see
 [Switching every claude at once](#switching-every-claude-at-once)) unless the kill switch is off or
 you removed them yourself. It runs Anthropic's Claude Code installer if `claude` is missing. When
 it finds VS Code it offers the status bar item, and with an Anthropic profile already there it
 offers the token renewal; both install silently when there is no terminal to ask on. Last,
-`zclaude setup services` installs the daemon as a user service (a LaunchAgent on macOS, a systemd
+`cdeck setup services` installs the daemon as a user service (a LaunchAgent on macOS, a systemd
 user unit on Linux). Most commands read or change the machine's state through that daemon (the
 account order, usage, sessions, profiles), so keep it running: without it they refuse, naming
-`zclaude setup services`. Re-running the installer updates zclaude in place, and
+`cdeck setup services`. Re-running the installer updates cdeck in place, and
 `curl -fsSL https://gramini-tech.github.io/zclaude/install | bash -s -- --uninstall` removes
-everything (the binary, the command, the PATH line, `~/.zclaude`, the stored Z.ai keys and each
-profile's Claude Code login; `--keep-config` keeps `~/.zclaude`).
+everything (the binary, the command, the PATH line, `~/.cdeck`, the stored Z.ai keys and each
+profile's Claude Code login; `--keep-config` keeps `~/.cdeck`).
 
-Knobs: `ZCLAUDE_INSTALL_REF` (the release tag, default the latest), `ZCLAUDE_INSTALL_SOURCE` (a
+Knobs: `CDECK_INSTALL_REF` (the release tag, default the latest), `CDECK_INSTALL_SOURCE` (a
 local directory holding the binary and `SHA256SUMS`, for offline installs),
-`ZCLAUDE_INSTALL_BASE_URL` (a mirror), `ZCLAUDE_INSTALL_NO_CLAUDE=1`, `ZCLAUDE_INSTALL_NO_RC=1` (do
-not touch rc files), `ZCLAUDE_INSTALL_NO_VSIX=1` (skip the VS Code item),
-`ZCLAUDE_INSTALL_NO_RENEW=1` (skip the token renewal), `ZCLAUDE_INSTALL_NO_SERVICES=1` (skip the
+`CDECK_INSTALL_BASE_URL` (a mirror), `CDECK_INSTALL_NO_CLAUDE=1`, `CDECK_INSTALL_NO_RC=1` (do
+not touch rc files), `CDECK_INSTALL_NO_VSIX=1` (skip the VS Code item),
+`CDECK_INSTALL_NO_RENEW=1` (skip the token renewal), `CDECK_INSTALL_NO_SERVICES=1` (skip the
 daemon's service). A private repository needs `gh` signed in, or `GH_TOKEN`.
 
 ### Updating
 
 ```sh
-zclaude self update [--force]            # the latest release's binary for this platform
-zclaude self uninstall [--keep-config]   # remove zclaude, its profiles and their logins; or keep ~/.zclaude
-zclaude setup services all               # rewrite every service for the binary installed now
-zclaude setup services router --restart  # restart a running service onto the binary installed now
-zclaude setup renewal                    # rewrite the renewal schedule the same way
+cdeck self update [--force]            # the latest release's binary for this platform
+cdeck self uninstall [--keep-config]   # remove cdeck, its profiles and their logins; or keep ~/.cdeck
+cdeck setup services all               # rewrite every service for the binary installed now
+cdeck setup services router --restart  # restart a running service onto the binary installed now
+cdeck setup renewal                    # rewrite the renewal schedule the same way
 ```
 
-`zclaude self update` looks up the latest release on GitHub, downloads this platform's binary,
+`cdeck self update` looks up the latest release on GitHub, downloads this platform's binary,
 checks it against the release's `SHA256SUMS`, runs it once to see that it answers `--version`, and
 only then replaces the installed binary, in one rename. The daemon and the other services that run
 as services (sync, keys) are restarted onto the new version, which cuts any reply the daemon is
 streaming at that moment, so update while nothing is streaming. A daemon started by hand
-(`zclaude router serve`) keeps the old version until you restart it, and `self update` says so. A
+(`cdeck router serve`) keeps the old version until you restart it, and `self update` says so. A
 source checkout is told to `git pull` and `cargo build --release` instead. A private repository needs
-`gh` signed in or `GH_TOKEN`, which is sent to the GitHub API alone, and `ZCLAUDE_RELEASES_URL`
-points at a mirror. After `zclaude self install` from a new binary, `zclaude setup services
+`gh` signed in or `GH_TOKEN`, which is sent to the GitHub API alone, and `CDECK_RELEASES_URL`
+points at a mirror. After `cdeck self install` from a new binary, `cdeck setup services
 [router|all] --restart` puts running services onto it (the installer does this for you).
-`zclaude setup services all` and `zclaude setup renewal` rewrite the router, sync and keys services
-and the renewal schedule where they no longer match this installation. `zclaude self uninstall` signs
+`cdeck setup services all` and `cdeck setup renewal` rewrite the router, sync and keys services
+and the renewal schedule where they no longer match this installation. `cdeck self uninstall` signs
 every profile out through the running daemon (without one it refuses; `--force` leaves the profiles
 signed in), then removes the shims, the editors' wrapper setting, the services, the renewal schedule,
 the editor item, the PATH line and the binary itself, in that order, so nothing is left that names
 a binary that is gone. It asks first (`--yes` skips the question and is needed without a terminal),
-and it deletes `~/.zclaude` only when `ZCLAUDE_HOME` is a folder zclaude made.
+and it deletes `~/.cdeck` only when `CDECK_HOME` is a folder cdeck made.
 
-`zclaude self info` and `zclaude self doctor` say when a newer release exists, from a lookup on
-GitHub remembered for a day (`ZCLAUDE_NO_UPDATE_CHECK=1` skips the lookup).
+`cdeck self info` and `cdeck self doctor` say when a newer release exists, from a lookup on
+GitHub remembered for a day (`CDECK_NO_UPDATE_CHECK=1` skips the lookup).
 
 ### The kill switch
 
 ```sh
-zclaude off      # every new claude starts on your default login, as if zclaude were not installed
-zclaude on       # put back what `zclaude off` turned off
+cdeck off      # every new claude starts on your default login, as if cdeck were not installed
+cdeck on       # put back what `cdeck off` turned off
 ```
 
-`zclaude off` writes `~/.zclaude/off`, turns routing off, and removes the `claude` shims, their PATH
+`cdeck off` writes `~/.cdeck/off`, turns routing off, and removes the `claude` shims, their PATH
 line and the editors' process wrapper setting. The daemon goes on serving the sessions still pointed at it, so nothing open is cut; open editor sessions move to the default login at their next
 turn boundary, and an open terminal session runs on as it started. Profiles, their logins, the
-renewal job and sync stay, since none of them decides which login a claude starts on. `zclaude on`
+renewal job and sync stay, since none of them decides which login a claude starts on. `cdeck on`
 writes the shims back and turns routing on again in the mode it was in.
 
-If zclaude itself is broken, `touch ~/.zclaude/off` does the same for every shim on the machine: the
+If cdeck itself is broken, `touch ~/.cdeck/off` does the same for every shim on the machine: the
 terminal shim starts the next `claude` on PATH and the editor wrapper starts the editor's own claude,
-neither starting zclaude. `zclaude on` (or deleting the file) undoes it.
+neither starting cdeck. `cdeck on` (or deleting the file) undoes it.
 
 ### The permission mode new sessions start in
 
 ```sh
-zclaude mode            # show it
-zclaude mode auto       # or claude, edits, bypass
-zclaude mode next       # the next one, as the menu's m key and the editor's button do
+cdeck mode            # show it
+cdeck mode auto       # or claude, edits, bypass
+cdeck mode next       # the next one, as the menu's m key and the editor's button do
 ```
 
 `claude` (the default) leaves it to Claude Code's own settings; `auto` starts sessions in auto mode;
 `edits` in Accept edits (file edits run, everything else asks); `bypass` with
 `--dangerously-skip-permissions`, where nothing asks and nothing is checked, for any model, and
-zclaude's own command check for helper turns never runs either. A session that chose its own mode
+cdeck's own command check for helper turns never runs either. A session that chose its own mode
 keeps it (the editor's permission setting wins), and `claude mcp list`-style commands are left alone.
-The mode lives in `~/.zclaude/settings` as `ZCLAUDE_PERMISSION_MODE` and is read from that file only,
-never from a project's `.zclaude/env`, so a cloned repository can never switch the checks off. New
+The mode lives in `~/.cdeck/settings` as `CDECK_PERMISSION_MODE` and is read from that file only,
+never from a project's `.cdeck/env`, so a cloned repository can never switch the checks off. New
 sessions start in it; open editor sessions move at their next turn; an open terminal session keeps
 the mode it started with. In bypass, the rules that only auto mode enforces (`autoMode` allow and
 deny lists) do not apply; hooks still run.
 
-`zclaude` on its own shows a menu of everything you have set up; naming a profile skips it. Anything
-else you type is passed straight to `claude`, so `zclaude mcp list` and `zclaude -p "hi"` work as
+`cdeck` on its own shows a menu of everything you have set up; naming a profile skips it. Anything
+else you type is passed straight to `claude`, so `cdeck mcp list` and `cdeck -p "hi"` work as
 you would expect, and a profile can never be named after one of claude's own commands.
 
 ## Several accounts at once
 
 ```sh
-zclaude account add company --provider anthropic --share all
-zclaude account add client  --provider anthropic --share config
-zclaude account add personal --provider anthropic --share none
-zclaude company        # terminal 1
-zclaude client         # terminal 2
-zclaude personal       # terminal 3
+cdeck account add company --provider anthropic --share all
+cdeck account add client  --provider anthropic --share config
+cdeck account add personal --provider anthropic --share none
+cdeck company        # terminal 1
+cdeck client         # terminal 2
+cdeck personal       # terminal 3
 ```
 
 Each `account add` creates the profile and signs it in, in your browser, before it returns. One of
@@ -258,14 +258,14 @@ A profile is a name plus four things:
 | Field          | What it means                                                                                                                                                                |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **provider**   | `anthropic` (a Claude subscription or Console billing) or `zai` (a GLM Coding Plan); a model server of your own is a [local profile](#your-own-model-servers-local-profiles) |
-| **directory**  | its own Claude Code config directory, under `~/.zclaude/profiles/<name>/home`                                                                                                |
+| **directory**  | its own Claude Code config directory, under `~/.cdeck/profiles/<name>/home`                                                                                                  |
 | **sharing**    | what it borrows from your main setup: settings, history, both (the default) or none                                                                                          |
 | **credential** | its own login. Anthropic logins live in Claude Code's own store, Z.ai keys in yours                                                                                          |
 
 Claude Code keys its credential store by the config directory: `Claude Code-credentials` for the
-default login and `Claude Code-credentials-<8 hex>` for a profile; `zclaude account show <name>`
+default login and `Claude Code-credentials-<8 hex>` for a profile; `cdeck account show <name>`
 prints the exact item name. One more row in every listing is not a profile: **`claude`**, your default login, shown first and
-read-only. `zclaude claude` launches it with nothing changed, and zclaude never sets a config
+read-only. `cdeck claude` launches it with nothing changed, and cdeck never sets a config
 directory for it, because Claude Code treats the _presence_ of `CLAUDE_CONFIG_DIR` as a different
 account, even when it points at `~/.claude`. There is no built-in Z.ai profile; a Z.ai plan is a
 profile like the rest, added with `--provider zai`.
@@ -273,10 +273,10 @@ profile like the rest, added with `--provider zai`.
 ### Adding one
 
 ```sh
-zclaude account add                        # asks for everything
-zclaude account add work --provider anthropic --share all
-zclaude account add glm --provider zai --share config
-zclaude account add spare --no-login       # make the directory now, sign in later
+cdeck account add                        # asks for everything
+cdeck account add work --provider anthropic --share all
+cdeck account add glm --provider zai --share config
+cdeck account add spare --no-login       # make the directory now, sign in later
 ```
 
 The wizard asks for the name, the provider and what to share, and about your MCP servers only when
@@ -285,7 +285,7 @@ for an Anthropic profile, Claude Code's own browser login with the profile's dir
 which keeps the credential out of your default account's Keychain item (`--sso`, `--console` and
 `--email you@example.com` go straight through to `claude auth login`). If the sign-in does not
 finish, the half-made profile is removed, so `account add` leaves either a working profile or
-nothing. `--no-login` skips the sign-in and keeps the profile; `zclaude account login <name>` does it
+nothing. `--no-login` skips the sign-in and keeps the profile; `cdeck account login <name>` does it
 later. Without a terminal, `add` needs a name and `--provider` and skips the sign-in, except for a
 Z.ai profile when `ZAI_API_KEY` holds a key.
 
@@ -297,55 +297,55 @@ one click apart. So the first sign-in records which account the profile is for, 
 every later sign-in is checked against it. One that lands somewhere else is **undone**: the previous
 credential and identity go back, and nothing is left changed. A sign-in onto an account another
 profile already means is refused the same way, because two profiles on one account share one quota.
-The account can still change from outside zclaude (`/logout`
+The account can still change from outside cdeck (`/logout`
 inside a session, or a plain `claude` run with that config directory); that is caught rather than
-prevented. `zclaude account list`, `zclaude account show`, `zclaude account check` and the editor's
+prevented. `cdeck account list`, `cdeck account show`, `cdeck account check` and the editor's
 hover all say which account the profile is for and which one it is holding.
 
-A `/login` inside a session cannot be stopped, so it is undone instead: zclaude keeps a shadow copy of
-each profile's last login of its own account (a `zclaude-shadow-*` Keychain item on macOS, a 0600 file
-in `~/.zclaude/shadow` elsewhere), written only while the login matches and again whenever a refresh
+A `/login` inside a session cannot be stopped, so it is undone instead: cdeck keeps a shadow copy of
+each profile's last login of its own account (a `cdeck-shadow-*` Keychain item on macOS, a 0600 file
+in `~/.cdeck/shadow` elsewhere), written only while the login matches and again whenever a refresh
 rotates it. The other account lasts only in that session; the next time the profile starts, its own
 login is put back, with a line on the console and in the run log. Until then the router skips the
 profile, and `sync login` never signs a profile in for another machine unless it is bound, nor does
 the receiving machine install a login that is not its profile's account. A profile is one account for its whole life. When an account
-is deleted or changed, add a new profile for the new one (`zclaude account add`) and remove the old;
+is deleted or changed, add a new profile for the new one (`cdeck account add`) and remove the old;
 nothing moves a profile from one account to another.
 
 ### Using and managing them
 
 ```sh
-zclaude work                               # one launch; everything after the name goes to claude
-zclaude auto                               # the Anthropic account the router ranks first
-zclaude --account work                     # the explicit form, for scripts and aliases
-ZCLAUDE_PROFILE=work zclaude               # same thing through the environment
-zclaude account shell work                 # a subshell where plain `claude` is that account
-eval "$(zclaude account env work)"         # the same variables for the shell you are in
-zclaude account list [--usage]             # your default login first, then each profile
-zclaude account best [--tier T]            # the account the router ranks first for a tier, and why
-zclaude account share work config          # what it borrows: all, config, history or none
-zclaude account show work                  # directory, credential item, identity, shares
-zclaude account login work                 # sign in again, as the account it is for
-zclaude account logout work                # sign out of that profile only
-zclaude account rename work acme           # change the name; directory and login stay
-zclaude account remove work                # delete the profile, its login and its directory
-zclaude account check [--fix]              # check every profile and this shell; --fix relinks shares
+cdeck work                               # one launch; everything after the name goes to claude
+cdeck auto                               # the Anthropic account the router ranks first
+cdeck --account work                     # the explicit form, for scripts and aliases
+CDECK_PROFILE=work cdeck               # same thing through the environment
+cdeck account shell work                 # a subshell where plain `claude` is that account
+eval "$(cdeck account env work)"         # the same variables for the shell you are in
+cdeck account list [--usage]             # your default login first, then each profile
+cdeck account best [--tier T]            # the account the router ranks first for a tier, and why
+cdeck account share work config          # what it borrows: all, config, history or none
+cdeck account show work                  # directory, credential item, identity, shares
+cdeck account login work                 # sign in again, as the account it is for
+cdeck account logout work                # sign out of that profile only
+cdeck account rename work acme           # change the name; directory and login stay
+cdeck account remove work                # delete the profile, its login and its directory
+cdeck account check [--fix]              # check every profile and this shell; --fix relinks shares
 ```
 
 The first word is treated as a profile only when a profile by that name exists; a name that
-matches nothing brings up the menu with your arguments still passed through. `eval "$(zclaude
+matches nothing brings up the menu with your arguments still passed through. `eval "$(cdeck
 account env …)"` warns, because everything you start from that shell inherits the variables: `code .`
 from a pinned shell would move the VS Code extension onto that profile. On Windows the lines come
 out in PowerShell syntax unless `SHELL` names a POSIX shell.
 
-`zclaude account list` reads identity from each profile's own config file and asks the Keychain
+`cdeck account list` reads identity from each profile's own config file and asks the Keychain
 whether an item exists, without ever reading the secret; a locked Keychain reports `unknown` rather
 than pretending you are signed out. The organization after the address tells two accounts on one
 email apart at a glance (a personal organization is shown as `personal`).
 
-`zclaude account rename` keeps the profile's directory where it was, because Claude Code names the
+`cdeck account rename` keeps the profile's directory where it was, because Claude Code names the
 Keychain item after the directory path and a moved directory would sign the profile out.
-`zclaude account remove` with no name offers a picker. It refuses a profile that has a session
+`cdeck account remove` with no name offers a picker. It refuses a profile that has a session
 running unless you pass `--force`, and without a terminal it needs `--yes`. For an Anthropic profile
 it deletes the login's Keychain item along with the directory; for a Z.ai profile it deletes the
 stored key, which still exists on your Z.ai account until you revoke it there.
@@ -353,50 +353,50 @@ stored key, which still exists on your Z.ai account until you revoke it there.
 ## Switching every claude at once
 
 ```sh
-zclaude setup shims        # the claude shims, on PATH and in the editor (every install does this)
-zclaude use work             # every new session, anywhere on this machine, starts on work
-zclaude use auto             # ... or on the Anthropic account the router ranks first
-zclaude use claude           # back to your default login
-zclaude pin personal [--dir d]  # this folder (or --dir) keeps its own account
-zclaude pin --clear [--dir d]   # and follows the machine again
-zclaude use                  # what is active, what is pinned, whether the shims are in place
+cdeck setup shims        # the claude shims, on PATH and in the editor (every install does this)
+cdeck use work             # every new session, anywhere on this machine, starts on work
+cdeck use auto             # ... or on the Anthropic account the router ranks first
+cdeck use claude           # back to your default login
+cdeck pin personal [--dir d]  # this folder (or --dir) keeps its own account
+cdeck pin --clear [--dir d]   # and follows the machine again
+cdeck use                  # what is active, what is pinned, whether the shims are in place
 ```
 
-Every install and update puts the shims in by default (`zclaude setup shims` does it by hand): two
-shims in `~/.zclaude/bin`. `claude` goes first on PATH through a
-marked line in `~/.zshrc` and `~/.bashrc`, so a plain `claude` typed anywhere starts through zclaude.
+Every install and update puts the shims in by default (`cdeck setup shims` does it by hand): two
+shims in `~/.cdeck/bin`. `claude` goes first on PATH through a
+marked line in `~/.zshrc` and `~/.bashrc`, so a plain `claude` typed anywhere starts through cdeck.
 `claude-vscode-wrapper` becomes Claude Code's `claudeCode.claudeProcessWrapper` user setting, which
 the same command writes into every installed editor's user settings, so every panel and tab does
-too. The kill switch bypasses them: `zclaude off` takes them out with everything else and
-`zclaude on` puts them back. `zclaude setup shims --remove` takes both out and records that choice,
-so updates leave them out until `zclaude setup shims` is run again. The shims name the
-zclaude that wrote them, and every install or update rewrites them for the new copy.
+too. The kill switch bypasses them: `cdeck off` takes them out with everything else and
+`cdeck on` puts them back. `cdeck setup shims --remove` takes both out and records that choice,
+so updates leave them out until `cdeck setup shims` is run again. The shims name the
+cdeck that wrote them, and every install or update rewrites them for the new copy.
 
 ### The status row under Claude Code
 
-`zclaude <profile>` in a terminal runs Claude Code under one status row at the bottom: the account and
+`cdeck <profile>` in a terminal runs Claude Code under one status row at the bottom: the account and
 its plan, the five-hour and weekly use with their resets, the router's mode, the account the router
 would use next and anything that keeps an account out, live from the daemon. Ctrl-] or Alt-Z opens a
-menu: routing on or off, sticky or balanced, the account new sessions start on, zclaude off and on,
+menu: routing on or off, sticky or balanced, the account new sessions start on, cdeck off and on,
 the web console, and locks. Ctrl-Z suspends Claude Code and the row together and `fg` brings both
-back. `ZCLAUDE_NO_BAR=1` starts Claude Code without it; an editor's wrapper never shows it.
+back. `CDECK_NO_BAR=1` starts Claude Code without it; an editor's wrapper never shows it.
 
 ### How a launch picks its account
 
 The account is decided in this order: a `CLAUDE_CONFIG_DIR` already in the environment, left exactly
-as it is (a shell from `zclaude account shell`, or a claude another claude started, which stays on
+as it is (a shell from `cdeck account shell`, or a claude another claude started, which stays on
 its parent's account); then the deepest pinned folder containing the working directory; then the
 active account.
 
-zclaude rewrites a small table (`~/.zclaude/launch.env`, `launch.cmd` on Windows) whenever the active
+cdeck rewrites a small table (`~/.cdeck/launch.env`, `launch.cmd` on Windows) whenever the active
 account, a pin, a profile or the routing changes. The `claude` shim reads it itself, matches the
 folder against the pins, exports the profile's config directory (never for the default login) and
-the router's variables, and runs claude directly. No zclaude process starts on that path, so a
-`claude` through the shim starts about as fast as the plain one. The zclaude binary runs for a
+the router's variables, and runs claude directly. No cdeck process starts on that path, so a
+`claude` through the shim starts about as fast as the plain one. The cdeck binary runs for a
 session an editor starts (the wrapper, which can hand the session over to another account), the
-menu, zclaude's own commands, and the few cases the table cannot answer: a Z.ai profile, whose key
+menu, cdeck's own commands, and the few cases the table cannot answer: a Z.ai profile, whose key
 stays in the Keychain; `auto` when its last pick is stale; routing on with the daemon not running;
-a table that is missing, which the next `zclaude exec` rewrites. Every write that would
+a table that is missing, which the next `cdeck exec` rewrites. Every write that would
 change an answer removes the table, so a stale answer cannot outlive the change that made it stale.
 
 A switch takes effect for every session that starts after it. In the editor it also moves the
@@ -411,19 +411,19 @@ needs both profiles to share history (the default). For a move in the middle of 
 
 ## The default login, and why numbers follow the account
 
-Your default login is the one slot zclaude does not own: `claude /login` or the editor's own sign-in
-can put a different account in it at any time. So nothing zclaude measures is filed under the slot.
+Your default login is the one slot cdeck does not own: `claude /login` or the editor's own sign-in
+can put a different account in it at any time. So nothing cdeck measures is filed under the slot.
 Every per-account fact (each usage reading, each running session) is filed under the account's
 identity, its account uuid and organisation uuid, read when the fact is recorded; a profile name and
 the word `claude` are only views. A re-signed default login therefore never inherits the old
 account's numbers, two rows holding one account are shown as one quota and answered by one lookup,
-and `zclaude account list` and the VS Code hover say when the default login was signed in to another
-account outside zclaude, and what it held before.
+and `cdeck account list` and the VS Code hover say when the default login was signed in to another
+account outside cdeck, and what it held before.
 
 ## How much of each plan is left
 
 ```sh
-zclaude usage [--force]   # one table; --force skips the one-minute cache
+cdeck usage [--force]   # one table; --force skips the one-minute cache
 ```
 
 ```
@@ -433,7 +433,7 @@ zclaude usage [--force]   # one table; --force skips the one-minute cache
   personal  ░░░░░░░░░░   3%  4h 10m  █░░░░░░░░░  12%
   ml        your own model server: a helper, no limits
 
-Switch: `zclaude use <account>` · accounts: `zclaude account list` · refresh: `zclaude usage --force`
+Switch: `cdeck use <account>` · accounts: `cdeck account list` · refresh: `cdeck usage --force`
 ```
 
 A row carries the rolling 5-hour window, the week, and each model window metered separately (Fable
@@ -450,25 +450,25 @@ stopped it, and nothing for an account that never turned it on.
 ## Routing: one router, your accounts and your own models
 
 ```sh
-zclaude router on                 # sticky: each conversation stays on its account while nothing is lapsing
-zclaude router on --balanced      # balanced: every turn takes the first account in the order
-zclaude router status [--json]    # the mode, the order, the alternates and whether each answers
-zclaude router log [-n 50] [--summary]   # every routed request; --summary adds them up
-zclaude router route sonnet glm   # change where a class goes
-zclaude router config [--init]    # the route table and its file (~/.zclaude/router.json)
-zclaude router models [--force]   # what each provider publishes now
-zclaude open [--print] [--lan]    # the console in a browser: accounts, usage, the table and a live log
-zclaude router off
+cdeck router on                 # sticky: each conversation stays on its account while nothing is lapsing
+cdeck router on --balanced      # balanced: every turn takes the first account in the order
+cdeck router status [--json]    # the mode, the order, the alternates and whether each answers
+cdeck router log [-n 50] [--summary]   # every routed request; --summary adds them up
+cdeck router route sonnet glm   # change where a class goes
+cdeck router config [--init]    # the route table and its file (~/.cdeck/router.json)
+cdeck router models [--force]   # what each provider publishes now
+cdeck open [--print] [--lan]    # the console in a browser: accounts, usage, the table and a live log
+cdeck router off
 ```
 
 The daemon is one for the machine, installed as a user service by every install (a LaunchAgent on
 macOS, a systemd user unit on Linux) and kept running by the operating system whether routing is on
-or off, since the CLI, the VS Code item and the console all read its API. `zclaude router on` turns
+or off, since the CLI, the VS Code item and the console all read its API. `cdeck router on` turns
 routing on: from then on every routed session, in every terminal and editor window, sends its
 requests to the daemon. One daemon means one memory of which conversation is cached where, and one
 log of where every request went. When it is not answering, a session starts unrouted rather than
-running a private copy, and a command that needs live state (`zclaude usage`, `zclaude sessions`,
-`zclaude account list`) says so and names `zclaude setup services`. Turning routing on or off reaches the editor's open sessions at their next
+running a private copy, and a command that needs live state (`cdeck usage`, `cdeck sessions`,
+`cdeck account list`) says so and names `cdeck setup services`. Turning routing on or off reaches the editor's open sessions at their next
 turn boundary, with no reload; after `router off` the daemon keeps running and goes on handling the
 sessions still pointed at it. With routing off, sessions start on the account in use without the
 router; `auto`, which picks by the router's order per session, is settled to the account it last ran
@@ -476,27 +476,27 @@ on. An editor session whose daemon has gone away (a crash, a service unloaded) m
 turn boundary and starts again unrouted on the same account, and a launch that finds it down loads
 its service again before starting unrouted. Switching between sticky and balanced, or editing the
 route table, takes effect on the next request: the daemon sees the file change at once, and
-`zclaude router on` never restarts a daemon already running, since a restart cuts every reply it is
+`cdeck router on` never restarts a daemon already running, since a restart cuts every reply it is
 streaming.
 
-A session carries a token that admits it to the daemon, kept in `~/.zclaude/router/token` and reused
+A session carries a token that admits it to the daemon, kept in `~/.cdeck/router/token` and reused
 by every daemon that starts, so a restart leaves open sessions routed; a session without it is
 passed to Anthropic with its own login, because a refusal reads to Claude Code as a lost sign-in.
 Claude Desktop's Code sessions are not routed: Desktop carries their model traffic itself and its
-only hook for a launcher is an administrator policy, which zclaude does not write.
+only hook for a launcher is an administrator policy, which cdeck does not write.
 
 ### Sticky, balanced, and which account goes first
 
 **Sticky** (the default) keeps each conversation on the account that holds its prompt cache.
-Requests for Anthropic carry the session's own login exactly as Claude Code sent it; zclaude does not
+Requests for Anthropic carry the session's own login exactly as Claude Code sent it; cdeck does not
 read, store or refresh it. A conversation moves only when the account ranked first has much less time
 to its deadline than its own (under two thirds: `MOVE_MARGIN` = 1.5), and then at once; short of that
 it stays, because a move makes the new account re-read the whole cached context. A conversation with
 no cache yet goes to the account ranked first, and an account with no deadline always yields to
-one whose room is lapsing. When a conversation moves, zclaude reads the new account's login and sends
+one whose room is lapsing. When a conversation moves, cdeck reads the new account's login and sends
 the request with it, as balanced does, until the session's own account ranks first again.
 
-**Balanced** sends the main agent's work to the account ranked first at each turn, and zclaude reads
+**Balanced** sends the main agent's work to the account ranked first at each turn, and cdeck reads
 each account's login to do it.
 
 Either way, [the alternates](#the-alternates) come first for sonnet- and haiku-class work, and room
@@ -541,10 +541,10 @@ Max 20x's five-hour window holds more than one person works in five hours, so it
 counted as a deadline at all.
 
 A window at 95% or more takes no more work, and a window whose reset time has passed counts as reset
-at once. How many five-hour windows a week holds is not published: zclaude starts from 8 and learns
+at once. How many five-hour windows a week holds is not published: cdeck starts from 8 and learns
 each account's own ratio from the quota headers on its responses; it also learns how many weekly
 points a minute of your work costs on each account and what share of the week you work. All of it is
-kept in `~/.zclaude/router/pace.json`; until a day has been watched the order is earliest deadline
+kept in `~/.cdeck/router/pace.json`; until a day has been watched the order is earliest deadline
 first throughout. Ties are broken by room left, then by fewer open sessions, then by a
 stable hash of the account, so two machines rank the same accounts the same way.
 
@@ -559,18 +559,18 @@ lapses unused is money spent for nothing. It is recomputed only when something c
 timer: a window resets, a penalty starts or ends, quota headers arrive, a login, the route table or
 the kill switch changes, a session starts or ends, or the Mac wakes from sleep. One file watcher
 (FSEvents on macOS, inotify on Linux) and one timer set for the earliest reset cover all of it; idle,
-the daemon does no work. `zclaude router status` prints the order as `order` rows
+the daemon does no work. `cdeck router status` prints the order as `order` rows
 (`fable, opus → pro (spend by 14:20) then ultra`), who sits out until when, and when the next
-re-rank is due. `zclaude account best` names the account ranked first for a class and why, and
-`zclaude auto` and `zclaude use auto` start new sessions on it. The whole mechanism, with its
+re-rank is due. `cdeck account best` names the account ranked first for a class and why, and
+`cdeck auto` and `cdeck use auto` start new sessions on it. The whole mechanism, with its
 tables, is in [docs/ranking.md](docs/ranking.md).
 
 ### Locking an account
 
-`zclaude account lock <name>` takes an account out of the order while you use it somewhere zclaude
+`cdeck account lock <name>` takes an account out of the order while you use it somewhere cdeck
 does not see (claude.ai, Claude Desktop), so the router does not spend it under you.
 `--for 2h` (or `30m`, `1d`) ends the lock by itself and `--why <text>` says why;
-`zclaude account unlock <name>` lifts it. The lock lives in `profiles.json`, so it holds on every
+`cdeck account unlock <name>` lifts it. The lock lives in `profiles.json`, so it holds on every
 machine that syncs, and its end re-ranks the accounts like a reset does. The status row, the web
 console and the VS Code item lock and unlock too. An account the router cannot use (signed out, a
 login that expired, a quarantine, a sit-out after errors) is shown the same way, with its reason.
@@ -578,15 +578,15 @@ login that expired, a quarantine, a sit-out after errors) is shown the same way,
 ### Roles: which profile takes which work
 
 A profile can hold roles: `master` (main sessions), `researcher`, `coding` and `documentation`.
-zclaude recognises a subagent as Claude Code starts it (Explore and Plan are researchers,
+cdeck recognises a subagent as Claude Code starts it (Explore and Plan are researchers,
 general-purpose is coding, a type named after a role is that role) and sends its requests to the
 profile holding its role whose room is most urgent, so a role narrows the candidates and the order
 still decides among them. Two modes: **balance** (the default) spreads subagents over their role's
 profiles and keeps the main session on the masters; **failover** keeps everything a session sends on
 the masters, moving to the next master only when one is spent. With no roles set, nothing changes.
-`zclaude account roles` shows them; `zclaude account roles <name> coding,researcher`,
-`zclaude account roles mode failover`, `zclaude account roles agent <type> <role>` and
-`zclaude account roles chain <names...>` set them, and the console has a Roles page.
+`cdeck account roles` shows them; `cdeck account roles <name> coding,researcher`,
+`cdeck account roles mode failover`, `cdeck account roles agent <type> <role>` and
+`cdeck account roles chain <names...>` set them, and the console has a Roles page.
 
 ### The alternates
 
@@ -602,8 +602,8 @@ permission checks never go to an alternate: they go to Anthropic whatever the ta
 ### Your own model servers (local profiles)
 
 ```sh
-zclaude account add ml --provider vllm --url http://ml.gramini.lan:8003
-zclaude account add spark --provider vllm --url http://spark.lan:8000 --model qwen3.6-235b --stand-in T2
+cdeck account add ml --provider vllm --url http://ml.gramini.lan:8003
+cdeck account add spark --provider vllm --url http://spark.lan:8000 --model qwen3.6-235b --stand-in T2
 ```
 
 A local profile is one model on a server of your own (vLLM on a workstation or a DGX Spark) and the
@@ -612,31 +612,31 @@ the server which models it hosts (`--model` names one in a script), checks wheth
 tool calls, and asks which tier it stands in for (`--stand-in`; T3 when nobody says). It answers
 requests of that tier and every weaker one, and never more than one tier above where the tier table
 places its model. It has no plan and no limits ("no limits: your own
-machine" in `zclaude usage` and the VS Code item), is marked local when it is on this machine, your
+machine" in `cdeck usage` and the VS Code item), is marked local when it is on this machine, your
 LAN or a VPN (a `100.64.0.0/10` address, which Tailscale, Headscale and most mesh VPNs use, or
 Tailscale's IPv6 range), and is never an account a session runs on: launch, `use`, `pin`, sign-in,
 shells and environments all refuse it, and the menu and the editor's list leave it out. The default
 route table keeps opus- and fable-class requests on Claude, so an opus- or fable-equivalent server
 is used only where you route that class to the alternates yourself
-(`zclaude router route opus alternates session`). `zclaude account check` asks each local server
+(`cdeck router route opus alternates session`). `cdeck account check` asks each local server
 whether it still answers and still serves its model.
 
 ### Before you turn it on: the risk to your accounts
 
-Routed requests reach Anthropic from a small proxy in zclaude's process rather than from Claude Code.
+Routed requests reach Anthropic from a small proxy in cdeck's process rather than from Claude Code.
 Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says
 third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" or
 "route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users".
 
 - **Sticky** passes each session's own login through untouched while its account ranks first. Whether
   a proxy of your own Claude Code on your own machine counts as intermediating is not something
-  zclaude can tell you. When the session moves, sticky reads another account's login for it, as
+  cdeck can tell you. When the session moves, sticky reads another account's login for it, as
   balanced does.
 - **Balanced** reads your accounts' logins and sends requests with them, which is what those words
   describe. [better-ccflare](https://github.com/tombii/better-ccflare), a proxy that balances
   subscription accounts the same way, warns that Anthropic bans accounts used outside Claude Code.
 
-`zclaude router on` prints the relevant one and asks; the answer defaults to no, and a script passes
+`cdeck router on` prints the relevant one and asks; the answer defaults to no, and a script passes
 `--yes` as the record that somebody read it. The VS Code item asks in a dialog. Work an alternate
 answers never reaches Anthropic.
 
@@ -653,26 +653,26 @@ nothing in a class's chain can take a request, it holds for up to 240 seconds, p
 then returns a real `429` with a `retry-after`. Nothing is written to the response until an upstream
 has answered, so there is no failover mid-stream. Every subscription response's
 `anthropic-ratelimit-unified-*` headers are filed under the account that answered, in the same cache
-the menu and `zclaude usage` read, so balancing decides on numbers seconds old.
+the menu and `cdeck usage` read, so balancing decides on numbers seconds old.
 
-Every request is recorded in one file, `~/.zclaude/router/ledger.jsonl` (rotated at 2 MB, the last eight kept): class,
+Every request is recorded in one file, `~/.cdeck/router/ledger.jsonl` (rotated at 2 MB, the last eight kept): class,
 target, the account or model that answered, model id, status, duration and token counts. No prompts
 and no responses, not behind a flag.
 
-`zclaude open` opens the console, a management page the daemon serves itself (it is embedded in the
+`cdeck open` opens the console, a management page the daemon serves itself (it is embedded in the
 binary): accounts with their windows, sessions, the route table, the live log, the modes, sync,
 settings and updates. Every action on it is the same API call the CLI command makes, so the page and
 the CLI cannot disagree. The command mints a single-use link valid for sixty seconds (`--print`
 prints it instead of opening the browser), and the browser's session is a cookie the proxy path never
 accepts, so a hostile page cannot make your browser spend your quota. The daemon listens on every
-interface by default, so `zclaude open --lan` prints one link per LAN or VPN address, for a phone or
-another computer; `ZCLAUDE_LISTEN=local` in `~/.zclaude/settings` keeps it on this machine.
+interface by default, so `cdeck open --lan` prints one link per LAN or VPN address, for a phone or
+another computer; `CDECK_LISTEN=local` in `~/.cdeck/settings` keeps it on this machine.
 
 The router never writes a login, the default one or a profile's, and never `~/.claude.json`. It never
 refreshes an OAuth token another process might be holding: a sticky session refreshes its own, and
 balanced uses a token only while it is valid. The account Claude Code _displays_ comes from its own
 config file, so in a balanced session the name on screen may not be the account that answered;
-`zclaude router log` is the truth. `zclaude router models` lists what each provider publishes now,
+`cdeck router log` is the truth. `cdeck router models` lists what each provider publishes now,
 live or cached for six hours (`--force` asks again).
 
 ## When a login has expired
@@ -684,7 +684,7 @@ that needs you and who to sign in as, in place of numbers that would make it loo
 ```
 work      anthropic you@company.com · Acme Inc    shares config + history
 
-work: login expired, sign in as you@company.com · Acme Inc   → run `zclaude account login work`
+work: login expired, sign in as you@company.com · Acme Inc   → run `cdeck account login work`
 ```
 
 In the launch menu the same thing appears on the detail line under the highlighted row, and **`s`**
@@ -697,7 +697,7 @@ overview and its profiles. A login nobody ever signed in to is only an alarm whe
 on it.
 
 A session never has its sign-in replaced under it. If you sign a profile in to another account than
-its own, zclaude puts its own login back only while that copy still works and no session is using the
+its own, cdeck puts its own login back only while that copy still works and no session is using the
 new one. Otherwise the profile starts on the login you gave it, takes no routed work, and is shown
 as signed in to another account until you sign it in as its own.
 
@@ -712,33 +712,33 @@ router's table, your active account and your folder pins, is the same on each of
 same as you change any of it on any of them.
 
 ```sh
-zclaude sync on [--no-browser]   # sign in with Google; the first machine sets a recovery passphrase
+cdeck sync on [--no-browser]   # sign in with Google; the first machine sets a recovery passphrase
                                  # (--callback-port <p> listens on p, for an SSH tunnel, and --editor speaks
                                  #  JSON steps: what `sync add` and VS Code use)
-zclaude sync approve [machine]   # on a machine already syncing: let one that asked to join in
-zclaude sync deny <machine>      # refuse a request
-zclaude sync status [--json]
-zclaude sync now                 # one round now
-zclaude sync add mini            # join a machine you reach over SSH, and sign its accounts in, from here
-zclaude sync login mini          # one page of links to sign the mini's Claude accounts in here (any part of
+cdeck sync approve [machine]   # on a machine already syncing: let one that asked to join in
+cdeck sync deny <machine>      # refuse a request
+cdeck sync status [--json]
+cdeck sync now                 # one round now
+cdeck sync add mini            # join a machine you reach over SSH, and sign its accounts in, from here
+cdeck sync login mini          # one page of links to sign the mini's Claude accounts in here (any part of
                                  # its name only it has: `mini` finds vrmacmini.local)
-zclaude sync off                 # stop on this machine; --forget also removes its journal, --erase the whole vault
+cdeck sync off                 # stop on this machine; --forget also removes its journal, --erase the whole vault
 ```
 
 **How a machine joins.** The first machine sets a recovery passphrase once (typed twice); keep it in
 your password manager, since nobody can reset it. Every other machine joins when a machine already
 syncing approves it. It publishes a request carrying a label and its public key, and shows a
-six-digit code. On a machine already syncing, `zclaude sync approve` (or the VS Code item's
+six-digit code. On a machine already syncing, `cdeck sync approve` (or the VS Code item's
 notification) shows the same label and code: compare the two screens and allow it, and the vault key
 reaches the joining machine sealed to its own device key, used once and then deleted. A request
 expires after fifteen minutes, and `sync deny` refuses one sooner. The recovery passphrase joins a
 machine too, for when no machine that syncs is at hand. `--no-browser` signs in over SSH: paste back
 the address the browser lands on.
 
-**Where it is kept.** A private zclaude folder in your own Google Drive (Drive's app data folder,
-`drive.appdata`: only zclaude can see it, and zclaude sees nothing else in your Drive). Gramini
+**Where it is kept.** A private cdeck folder in your own Google Drive (Drive's app data folder,
+`drive.appdata`: only cdeck can see it, and cdeck sees nothing else in your Drive). Gramini
 runs no server for sync and never receives your data, your Google sign-in or your credentials. The
-sign-in screen is Gramini's, the storage is yours: [the zclaude privacy
+sign-in screen is Gramini's, the storage is yours: [the cdeck privacy
 policy](https://gramini.com/privacy/zclaude).
 
 **How it is encrypted.** On your machine, before anything is uploaded. A random 256-bit vault key
@@ -752,28 +752,28 @@ nothing that opens anything.
 **How machines stay in step without a server.** Each machine writes only its own journal file in the
 vault: its latest change to each item, stamped with a hybrid logical clock. Every machine keeps, per
 item, the change with the newest stamp, so all of them arrive at the same state in any order, and a
-deletion spreads the same way. A background service (`com.zclaude.sync` on macOS,
-`zclaude-sync.service` on Linux) checks Drive's change feed every 30 seconds, and a change you make
+deletion spreads the same way. A background service (`dev.cdeck.sync` on macOS,
+`cdeck-sync.service` on Linux) checks Drive's change feed every 30 seconds, and a change you make
 here goes out on the next check. `sync on` installs it even when its first round fails, since that
 service is what retries, and `sync now` puts it back if it is missing or stopped.
 
-**A machine you reach over SSH.** `zclaude sync add mini` does all of it from here: it runs
-`zclaude sync on` on the mini over SSH with a tunnel for the sign-in's callback, so Google's page
+**A machine you reach over SSH.** `cdeck sync add mini` does all of it from here: it runs
+`cdeck sync on` on the mini over SSH with a tunnel for the sign-in's callback, so Google's page
 opens in the browser here and its return reaches the mini (nothing to paste); it reads the mini's
 join code over that SSH session and approves the request only if the vault holds the same code;
 then it signs the mini's Claude accounts in as `sync login` does.
 
 On a Mac, sync's secrets (the Google sign-in, the vault key, the device key) stay in the Keychain,
 which a process in an SSH session cannot reach. A command run over SSH asks the keys agent instead:
-`com.zclaude.keys`, a LaunchAgent in the logged-in desktop session, started on demand through
+`dev.cdeck.keys`, a LaunchAgent in the logged-in desktop session, started on demand through
 launchd and gone after a minute idle, that answers over a socket only your user can open
-(`~/.zclaude/sync/keys.sock`). The secrets never leave the Keychain for it, the way ssh-agent keeps
+(`~/.cdeck/sync/keys.sock`). The secrets never leave the Keychain for it, the way ssh-agent keeps
 keys. Over SSH this needs someone logged in at the Mac's desktop, where the Keychain is open. On
 Linux the secrets are in a 0600 file and SSH needs nothing.
 
 **Claude accounts.** A normal Claude login's refresh token is single-use and rotates, so a login
 copied to a second machine signs both out; logins themselves never sync. Instead, sign a machine's
-accounts in from this one: `zclaude sync login mini` (or **Sign in another machine…** in the VS Code
+accounts in from this one: `cdeck sync login mini` (or **Sign in another machine…** in the VS Code
 menu) opens one page listing every Claude profile with its address, organisation and its own link,
 with a Copy button. The page is served on your network too, its VPN name first
 (`http://mbp.gramini.lan:<port>/…`), so a phone or another computer can open it; the terminal
@@ -792,7 +792,7 @@ the vault at once; the mini's sync service installs it as that profile's login w
 and from then on only the mini refreshes it. A working login the mini already has is kept unless you
 pass `--replace`, and one the mini has not picked up in 24 hours is deleted.
 
-A Claude login itself never syncs, and zclaude never sets `CLAUDE_CODE_OAUTH_TOKEN` for a profile
+A Claude login itself never syncs, and cdeck never sets `CLAUDE_CODE_OAUTH_TOKEN` for a profile
 (anthropics/claude-code#37512). Z.ai keys sync as they are.
 
 **Claude Code's own configuration travels too.** The global `settings.json` (top-level key by key;
@@ -802,7 +802,7 @@ keys that hold a credential never), `CLAUDE.md`, `agents/`, `commands/`, `rules/
 same encrypted vault. A change here reaches the vault about two seconds after your last edit, lands
 in the other machines' global files, and their daemons push it to every sharing profile. `MEMORY.md`
 merges three ways by line; any other text file changed on two machines keeps the newer and puts the
-other beside it as `<name>.conflict-<machine>-<UTC>.md`, which `zclaude sync status` lists.
+other beside it as `<name>.conflict-<machine>-<UTC>.md`, which `cdeck sync status` lists.
 A deletion travels like an edit: delete a skill or a project's memory here and it goes from every
 machine whose copy has not changed since, while a machine that edited it in the meantime keeps its
 version. Nothing is lost for good, since the vault keeps every version it was sent.
@@ -813,72 +813,72 @@ the console say sync cannot reach Google Drive once three tries in a row have fa
 **What never syncs:** what hooks remember about their sessions (`hooks/state/`), transcripts, your default login (it belongs to Claude Code), usage, sessions,
 logs, the Google sign-in and the device keys. A profile's private settings stay on their machine.
 
-**Stopping.** `zclaude sync off` stops syncing on this machine, signs it out of Google and removes
+**Stopping.** `cdeck sync off` stops syncing on this machine, signs it out of Google and removes
 the vault key and device key from it; profiles stay as they are. `--forget` also deletes this
 machine's journal from the vault, so the other machines keep what they have. `--erase` (it asks, or
 takes `--yes`) deletes the whole vault from Drive, for every machine.
 
-`ZCLAUDE_GOOGLE_CLIENT_ID` and `ZCLAUDE_GOOGLE_CLIENT_SECRET` use an OAuth client of your own; by
-default zclaude reads Gramini's published installed-app client from `gramini.com/zclaude/google-oauth.json`
+`CDECK_GOOGLE_CLIENT_ID` and `CDECK_GOOGLE_CLIENT_SECRET` use an OAuth client of your own; by
+default cdeck reads Gramini's published installed-app client from `gramini.com/zclaude/google-oauth.json`
 (Google documents such a client's secret as not confidential).
 
 ## In VS Code
 
-`zc` in the status bar, installed by `zclaude setup editor` into every editor that speaks the `code`
-CLI (VS Code, Insiders, Cursor, Windsurf and VSCodium, each found separately); `zclaude setup` shows
-which have it, and `zclaude setup editor --remove` takes it out. The installer offers it when it
+`zc` in the status bar, installed by `cdeck setup editor` into every editor that speaks the `code`
+CLI (VS Code, Insiders, Cursor, Windsurf and VSCodium, each found separately); `cdeck setup` shows
+which have it, and `cdeck setup editor --remove` takes it out. The installer offers it when it
 finds an editor and installs it without asking when there is no terminal to ask on
-(`ZCLAUDE_INSTALL_NO_VSIX=1` skips it). A new window, or Developer: Reload Window, picks it up.
+(`CDECK_INSTALL_NO_VSIX=1` skips it). A new window, or Developer: Reload Window, picks it up.
 
 **Hovering the item opens the panel**: one row per account and one equal column per window (5 hours, the
 week, and Fable's own week, titled `T1 (Fable)`), each with a percentage, the time to its reset and a
 bar. A window with nothing running shows no time, and a dash means the plan has no such limit. The
 default login shares a row with the profile that is the same account (`gramini`, `= default`). A check marks
 where new sessions start and a pulse the account answering now. Icons do the rest, each saying what it
-does in its tooltip: on a row, the play button starts new sessions there (`zclaude use`) and the
+does in its tooltip: on a row, the play button starts new sessions there (`cdeck use`) and the
 padlock locks or unlocks the account; a row whose login has expired offers its sign-in. The line of
 column titles also holds the router and sync (a click turns the router off, or syncs now) and refresh,
 add, console and menu. A sentence appears only when something needs you. The popup is a hover because that is the only
 anchored surface an extension has; there is no API to open one on command.
 
 Clicking the item opens a menu in sections: where new sessions start (Auto, the default login, each
-profile, with their usage and resets), **This folder** (pin or unpin, `zclaude pin`), **Router**
-(sticky, balanced, off) and **More** (sync, add or remove an account, refresh, turn zclaude off). A
-second item beside it shows the permission mode (`zclaude mode`) and cycles to the next one on a click,
+profile, with their usage and resets), **This folder** (pin or unpin, `cdeck pin`), **Router**
+(sticky, balanced, off) and **More** (sync, add or remove an account, refresh, turn cdeck off). A
+second item beside it shows the permission mode (`cdeck mode`) and cycles to the next one on a click,
 asking first before bypass. Anything that needs a browser, such as signing in or setting up sync, opens
-a terminal in the editor running that zclaude command. Choosing an account makes every new Claude Code
+a terminal in the editor running that cdeck command. Choosing an account makes every new Claude Code
 session, in every window and terminal, start on it; sessions already open move at their next turn
 boundary, with no reload, as [above](#switching-every-claude-at-once). When sync is on and another
 machine asks to join, a notification shows the machine's label and code with **Allow** and **Deny**
-(`zclaude sync approve` and `zclaude sync deny`). Commands also turn the router on and off and start,
+(`cdeck sync approve` and `cdeck sync deny`). Commands also turn the router on and off and start,
 run and stop sync.
 
 The editor reaches the account through Claude Code's `claudeCode.claudeProcessWrapper` user setting,
-which `zclaude setup shims` writes, pointing at `~/.zclaude/bin/claude-vscode-wrapper`, editing the
+which `cdeck setup shims` writes, pointing at `~/.cdeck/bin/claude-vscode-wrapper`, editing the
 file in place so its comments survive; Claude Code reads the setting for every session it starts, so
 nothing needs a reload. A wrapper someone else set is left alone, and the install says so.
 
-The extension holds no credential logic and reads none of zclaude's files except the daemon's port
-and token. It calls the same `/__zclaude/api` the CLI calls, with the router token as a bearer, and
+The extension holds no credential logic and reads none of cdeck's files except the daemon's port
+and token. It calls the same `/__cdeck/api` the CLI calls, with the router token as a bearer, and
 follows `api/events`, the server-sent stream on which the daemon announces every change, so the
 status bar and the hover redraw when something changes, reading only what that change can have moved,
 and poll nothing. Every Keychain read happens
-in the daemon, with one set of tests. The two flows that need a terminal (`zclaude sync on`,
-`zclaude sync login`) run the binary in a VS Code terminal. If VS Code was started from the dock on
+in the daemon, with one set of tests. The two flows that need a terminal (`cdeck sync on`,
+`cdeck sync login`) run the binary in a VS Code terminal. If VS Code was started from the dock on
 macOS its PATH is not your shell's, so the extension also looks in `~/.local/bin`, `~/bin` and
-Homebrew; the `zclaude.path` setting covers anywhere else, and `zclaude.showUsage` (default on) turns
-the usage lookup off. With a zclaude that has no daemon API (a version from before the rewrite)
-the item marks itself with a warning and offers to run `zclaude self update`. The packaged
-`extension/zclaude.vsix` is embedded in the zclaude binary, and `zclaude setup editor` installs it.
+Homebrew; the `cdeck.path` setting covers anywhere else, and `cdeck.showUsage` (default on) turns
+the usage lookup off. With a cdeck that has no daemon API (a version from before the rewrite)
+the item marks itself with a warning and offers to run `cdeck self update`. The packaged
+`extension/cdeck.vsix` is embedded in the cdeck binary, and `cdeck setup editor` installs it.
 It is not on the Marketplace yet.
 
 ## What is already running
 
-Two terminals on one account share its five-hour window. zclaude shows what is running so you can
+Two terminals on one account share its five-hour window. cdeck shows what is running so you can
 see that before adding a third, rather than after the limit arrives.
 
 ```sh
-zclaude sessions [--json]   # what is running, on which account, and whether it is busy
+cdeck sessions [--json]   # what is running, on which account, and whether it is busy
 ```
 
 ```
@@ -898,22 +898,22 @@ different questions: Claude Code appends to its transcript as a conversation goe
 transcript under that session's own project directory is when the account last did any work; quiet
 for five minutes reads as `idle`. This is one machine: a session on your laptop is invisible to your
 desktop and both spend the same account. The scan is an aid, so a session that cannot be seen still
-runs, it just does not appear. `ZCLAUDE_NO_SESSIONS=1` turns the whole thing off.
+runs, it just does not appear. `CDECK_NO_SESSIONS=1` turns the whole thing off.
 
 ## Keeping tokens alive
 
 A profile you launch often looks after itself: Claude Code refreshes its token as it works. A
 profile you have not opened for weeks does not: its access token lapses in hours, and the refresh
 token behind it carries an expiry about a month out, so a personal account you use twice a term can
-quietly go dead between uses. `zclaude setup renewal` schedules a job that runs when it is installed and every hour
-after, and refreshes **only** what is inside two hours of expiring (each token once, as it nears its end); `zclaude setup` shows whether it is
-scheduled, the last run and anything quarantined; `zclaude setup renewal --remove` removes it. It
-lives as a LaunchAgent at `~/Library/LaunchAgents/com.zclaude.renew.plist` on macOS, a systemd user
+quietly go dead between uses. `cdeck setup renewal` schedules a job that runs when it is installed and every hour
+after, and refreshes **only** what is inside two hours of expiring (each token once, as it nears its end); `cdeck setup` shows whether it is
+scheduled, the last run and anything quarantined; `cdeck setup renewal --remove` removes it. It
+lives as a LaunchAgent at `~/Library/LaunchAgents/dev.cdeck.renew.plist` on macOS, a systemd user
 timer under `~/.config/systemd/user/` on Linux, and a marked `crontab` line where systemd is not in
-charge; on Windows it prints the `schtasks` command rather than running it. The schedule names the zclaude
-binary in full, since a scheduler starts its job with a bare PATH; `zclaude setup` warns when the
-schedule runs some other command or has not run for twelve hours, and `zclaude setup renewal` rewrites
-it. `zclaude self doctor` checks the same, with the services, the shims and the editors' wrapper setting.
+charge; on Windows it prints the `schtasks` command rather than running it. The schedule names the cdeck
+binary in full, since a scheduler starts its job with a bare PATH; `cdeck setup` warns when the
+schedule runs some other command or has not run for twelve hours, and `cdeck setup renewal` rewrites
+it. `cdeck self doctor` checks the same, with the services, the shims and the editors' wrapper setting.
 
 ### One refresher per login
 
@@ -921,40 +921,40 @@ Anthropic rotates the refresh token every time one is spent and retires the old 
 a login has room for exactly one refresher. Two Keychain items holding one login means two
 refreshers, and the one that spends second gets `invalid_grant`, which Claude Code answers by signing
 out ([claude-code#61923](https://github.com/anthropics/claude-code/issues/61923)). That is how a
-session that had worked all morning ends up asking for a login, and it is why zclaude never copies a
+session that had worked all morning ends up asking for a login, and it is why cdeck never copies a
 credential and mints a token only for a login nothing else can be holding. The default login is
-Claude Code's (read-only to zclaude, however close to expiry); a profile with a session running
-belongs to that session, whether zclaude started it or not (`zclaude sessions` finds both); and when
-zclaude cannot tell what is running, it declines. `zclaude setup` reports these as `left alone`, with
+Claude Code's (read-only to cdeck, however close to expiry); a profile with a session running
+belongs to that session, whether cdeck started it or not (`cdeck sessions` finds both); and when
+cdeck cannot tell what is running, it declines. `cdeck setup` reports these as `left alone`, with
 the reason.
 
 Because it runs unattended, the job is timid by design: it works one profile at a time, the first
 refresh token the server rejects ends the run and quarantines that profile until you sign it in
-again, and a Keychain that will not answer stops the run with a message. When zclaude does refresh,
+again, and a Keychain that will not answer stops the run with a message. When cdeck does refresh,
 the result is written into every copy that held the old token in one pass: the Keychain item and,
 where one already exists, the plaintext `.credentials.json` fallback (Claude Code reads both and
-prefers whichever is unexpired); zclaude never creates that file. Removing the last Anthropic
-profile removes the schedule with it, and every uninstall path (`zclaude self uninstall`,
+prefers whichever is unexpired); cdeck never creates that file. Removing the last Anthropic
+profile removes the schedule with it, and every uninstall path (`cdeck self uninstall`,
 the installer's `--uninstall`) takes the plist, timer or crontab line away; `--keep-config` keeps the
 profiles, so it keeps the schedule.
 
 ## Auto: the account the router ranks first
 
-`zclaude auto` starts a session on the Anthropic account the router ranks first right now, and
-`zclaude use auto` does the same for every new session. It is a choice made at launch, by
+`cdeck auto` starts a session on the Anthropic account the router ranks first right now, and
+`cdeck use auto` does the same for every new session. It is a choice made at launch, by
 [the order above](#the-order-earliest-deadline-first): the account whose room runs out first, by its
 five-hour window, its week and the model class asked for. It never moves a login or touches a running
 session; for failover in the middle of a session use the
 [router](#routing-one-router-your-accounts-and-your-own-models), which asks the same question on
 every turn. Auto is the first row in the launch menu and a row in the editor's hover, and it never
 refuses: when nothing has room it still names the account that comes back first, and when no account
-can be read it launches your default login. `zclaude account best` prints the choice and the reason
+can be read it launches your default login. `cdeck account best` prints the choice and the reason
 (`--tier` for a tier other than T2).
 
 Room is measured in work, not percent: 3% used on a Max 20x seat is more room than 55% used on a 5x
 seat, so each percentage is multiplied by the plan's size. A profile at 95% is left alone, and a
 login that failed is a state, never read as an empty account. The order is the daemon's one copy of
-it (`ranking` in `GET /__zclaude/api/state`), so the CLI, the menu, the editor item and the router
+it (`ranking` in `GET /__cdeck/api/state`), so the CLI, the menu, the editor item and the router
 cannot disagree.
 
 ## Z.ai GLM Coding Plan
@@ -964,27 +964,27 @@ like any other profile. Underneath it differs in one way: a GLM plan is an endpo
 reaching Claude Code through the environment rather than through its credential store.
 
 ```sh
-zclaude account add glm --provider zai           # signs in through Z.ai's browser flow, then stores the key
-zclaude account add glm --provider zai --api-key # paste a key from the Z.ai console instead
-zclaude account add glm --provider zai --no-browser  # print the URL instead of opening a browser
-zclaude account add glm --provider zai --paste   # always paste the redirect URL back
-zclaude glm                              # launch it
-zclaude account login glm                # sign it in again
-zclaude account logout glm               # forget the stored key
-zclaude --reconfigure glm                # choose the GLM models again
+cdeck account add glm --provider zai           # signs in through Z.ai's browser flow, then stores the key
+cdeck account add glm --provider zai --api-key # paste a key from the Z.ai console instead
+cdeck account add glm --provider zai --no-browser  # print the URL instead of opening a browser
+cdeck account add glm --provider zai --paste   # always paste the redirect URL back
+cdeck glm                              # launch it
+cdeck account login glm                # sign it in again
+cdeck account logout glm               # forget the stored key
+cdeck --reconfigure glm                # choose the GLM models again
 ```
 
 The sign-in is the standard OAuth authorization-code flow Z.ai's ZCode desktop app uses: you approve
 the request at `chat.z.ai`; on macOS the redirect is captured automatically (the browser asks once
-whether to open "zclaude OAuth Callback"), elsewhere you paste the `zcode://...` URL the browser
-lands on; zclaude exchanges the code, has a coding-plan key named `zclaude` minted on your account,
+whether to open "cdeck OAuth Callback"), elsewhere you paste the `zcode://...` URL the browser
+lands on; cdeck exchanges the code, has a coding-plan key named `cdeck` minted on your account,
 checks it against the models endpoint and stores it in the macOS Keychain (or a 0600 file in the
 profile's directory elsewhere). On the first launch the model wizard asks for a primary model, a
 subagent model and a fast helper model, listing what your plan can use, and offers to save the
 answer per project or as your user default.
 
 `ZAI_API_KEY` is read for one job: adding a Z.ai profile where there is no terminal to paste into
-(`ZAI_API_KEY=... zclaude account add glm --provider zai`). The key is checked and stored under that
+(`ZAI_API_KEY=... cdeck account add glm --provider zai`). The key is checked and stored under that
 profile. It is never read at launch, because an environment variable cannot say which profile it
 belongs to. A router target of kind `zai` uses the profile named in its `zaiProfile`, or your first
 Z.ai profile when it names none.
@@ -998,9 +998,9 @@ model, `ANTHROPIC_DEFAULT_SONNET_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL` the sub
 model's context window, when one is known; `API_TIMEOUT_MS` is `3000000` and
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` `1`.
 
-Z.ai's model list carries no context windows, so zclaude reads them from the table Z.ai publishes
+Z.ai's model list carries no context windows, so cdeck reads them from the table Z.ai publishes
 in its models overview (docs.z.ai), with the list, every six hours. A window you set on the
-console's Router page wins over it (`PUT /__zclaude/api/router/models/context`), and a model in
+console's Router page wins over it (`PUT /__cdeck/api/router/models/context`), and a model in
 neither has no window: no `[1m]` and no compact window, so Claude Code keeps its own.
 
 The profile's `CLAUDE_CONFIG_DIR` is set last so nothing in your config files can redirect it, and
@@ -1008,30 +1008,30 @@ The profile's `CLAUDE_CONFIG_DIR` is set last so nothing in your config files ca
 `ANTHROPIC_PROFILE` are removed from the child environment, because each would repoint a profile's
 credentials or raise Claude Code's auth-conflict prompt. Models with a context of 1M or more get
 the `[1m]` suffix Claude Code expects. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
-`CLAUDE_CODE_OAUTH_TOKEN` inherited from your shell override an account login: zclaude reports them
+`CLAUDE_CODE_OAUTH_TOKEN` inherited from your shell override an account login: cdeck reports them
 and carries on, but never sets `CLAUDE_CODE_OAUTH_TOKEN` itself, for the reason under
 [Sync](#sync-the-same-profiles-on-every-machine).
 
 ## Passing arguments to Claude Code
 
-zclaude is a launcher, so most of what you type is not for it. The rule is positional: naming a
-profile ends zclaude's own options, and after that word every argument is claude's. Bare words that
-are not profiles are claude's too, so its subcommands work unchanged: `zclaude mcp list`, `zclaude
-auth status`, `zclaude doctor`.
+cdeck is a launcher, so most of what you type is not for it. The rule is positional: naming a
+profile ends cdeck's own options, and after that word every argument is claude's. Bare words that
+are not profiles are claude's too, so its subcommands work unchanged: `cdeck mcp list`, `cdeck
+auth status`, `cdeck doctor`.
 
 ```sh
-zclaude work --resume 1b4f0e9a-…          # claude gets --resume <id>
-zclaude work --verbose -p "explain this"   # --verbose is claude's here
-zclaude --verbose work -p "explain this"   # --verbose is zclaude's here
-zclaude -- --help                          # claude's help; zclaude --help is zclaude's
-zclaude -- --version                       # claude's version; zclaude -V is zclaude's
+cdeck work --resume 1b4f0e9a-…          # claude gets --resume <id>
+cdeck work --verbose -p "explain this"   # --verbose is claude's here
+cdeck --verbose work -p "explain this"   # --verbose is cdeck's here
+cdeck -- --help                          # claude's help; cdeck --help is cdeck's
+cdeck -- --version                       # claude's version; cdeck -V is cdeck's
 ```
 
-### The flags zclaude takes first
+### The flags cdeck takes first
 
 These matter only when they come **before** a profile name or without one:
 
-| Flag                                                         | zclaude's meaning                                  | How to reach claude's           |
+| Flag                                                         | cdeck's meaning                                    | How to reach claude's           |
 | ------------------------------------------------------------ | -------------------------------------------------- | ------------------------------- |
 | `--account <name>`                                           | the account to start, for scripts and aliases      | after the profile name, or `--` |
 | `--model <id>`, `--subagent-model <id>`, `--fast-model <id>` | the GLM models of a Z.ai profile                   | after the profile name, or `--` |
@@ -1040,15 +1040,15 @@ These matter only when they come **before** a profile name or without one:
 | `--verbose`, `--quiet`                                       | more, or only warnings and errors, on the terminal | after the profile name, or `--` |
 | `--json`                                                     | machine-readable output for `usage` and friends    | after the profile name, or `--` |
 | `--no-banner`                                                | skip the splash                                    | n/a                             |
-| `-h`, `--help`                                               | zclaude's help                                     | `zclaude -- --help`             |
-| `-V`, `--version`                                            | zclaude's and claude's versions                    | `zclaude -- --version`          |
+| `-h`, `--help`                                               | cdeck's help                                       | `cdeck -- --help`               |
+| `-V`, `--version`                                            | cdeck's and claude's versions                      | `cdeck -- --version`            |
 
-The rest belong to a command, and `zclaude help <topic>` lists them beside it: adding and signing in
+The rest belong to a command, and `cdeck help <topic>` lists them beside it: adding and signing in
 (`--provider`, `--share`, `--url`, `--sso`, `--console`, `--email`, `--api-key`, `--no-browser`,
 `--paste`, `--no-login`); `--force`, `--fix`, `--yes`, `--keep-config`; `--remove` for
 `setup`; `--balanced`, `--summary`, `-n <count>`, `--init`, `--print` for the router; `--forget` and
 `--erase` and `--replace` for sync; `--dir` for `pin`; `--path` for `self log`; `--wrapper`, which marks a session an
-editor started, on `zclaude exec`; and `--log-level`, `--log-file`, `--no-log` for every command.
+editor started, on `cdeck exec`; and `--log-level`, `--log-file`, `--no-log` for every command.
 `--settings` is claude's alone: a profile that shares config already passes one, pointing at the
 filtered copy, and claude reads the last `--settings` on the command line, so a file of your own
 comes after and wins.
@@ -1056,29 +1056,29 @@ comes after and wins.
 ### Resuming a session
 
 Session ids come from claude (`claude --resume` with no value lists them, and `--bg` prints the id of
-a background session). They are per config directory, so they follow the profile: `zclaude work
---resume <id>` resumes in the work profile and `zclaude work -c` the most recent session there. With
+a background session). They are per config directory, so they follow the profile: `cdeck work
+--resume <id>` resumes in the work profile and `cdeck work -c` the most recent session there. With
 **shared history**, a session started under any profile that shares it can be resumed from another,
 rewind checkpoints included, and `--continue` picks the most recent session in the directory whoever
-wrote it. That is how a conversation moves to another account: `zclaude use personal` (or `zclaude
+wrote it. That is how a conversation moves to another account: `cdeck use personal` (or `cdeck
 personal -c`), then `claude -c`. With `--share config` or `--share none`, a profile sees only its own
-sessions; `zclaude account list` shows which profiles share history.
+sessions; `cdeck account list` shows which profiles share history.
 
 ## Sharing, and what profiles do not isolate
 
 Every profile shares your settings and history by default: there is one global `~/.claude`, and a
 profile's directory links to the items it shares, so every account reads and writes one copy of them.
 Pick something else with `--share config`, `--share history` or `--share none`, or in the wizard, or
-later with `zclaude account share <name> all|config|history|none`.
+later with `cdeck account share <name> all|config|history|none`.
 
 **Shared settings** link the directories Claude Code reads rather than owns (`agents`, `commands`,
 `skills`, `rules`, `output-styles`, `workflows`, `themes`, `plugins` and `ide`) plus `CLAUDE.md`.
 Your `settings.json` cannot be a link, because Claude Code rewrites it with a temp file and a
-rename, so the profile's `settings.json` is a copy zclaude manages. The daemon watches it: a change
+rename, so the profile's `settings.json` is a copy cdeck manages. The daemon watches it: a change
 Claude Code makes inside a profile (`/model`, `/permissions`) is folded into `~/.claude/settings.json`
 and pushed to every other sharing profile within about 150 ms of the last write, so your settings
 keep one home and running sessions follow, since Claude Code reloads settings it sees change. Before
-a profile starts, zclaude checks with a few `stat` calls (about 75 µs for the whole set) that its
+a profile starts, cdeck checks with a few `stat` calls (about 75 µs for the whole set) that its
 copy is in step, and puts it in step itself only when the daemon is down. The copy drops
 authentication keys always, and for a Z.ai profile also the model keys and `model`, which are never
 folded back either, because a settings `env` block outranks the process environment and would
@@ -1106,66 +1106,66 @@ usage statistics are never copied, and MCP servers and trusted folders only if y
 Not isolated, and worth knowing:
 
 - **Managed settings** from an MDM policy (`/Library/Application Support/ClaudeCode/`,
-  `/etc/claude-code/`) are machine-wide and apply to every profile. `zclaude account check` reports them.
+  `/etc/claude-code/`) are machine-wide and apply to every profile. `cdeck account check` reports them.
 - **`~/.claude/.device-keys.json`** is written by Claude Code in your home directory whatever the
-  config directory says. zclaude itself writes only two things under `~/.claude`: your
+  config directory says. cdeck itself writes only two things under `~/.claude`: your
   `settings.json`, with changes you made inside a profile, and the shared directories, by moving a
   profile's own entries into them. Never a credential, never `~/.claude.json`; a contract test names
   the only modules allowed to write there.
 - **Your Z.ai API key** is an account-level object. Two profiles pointed at the same Z.ai account
   share that account's quota.
-- **Anything you chose to share.** `zclaude account list` always shows the choice.
+- **Anything you chose to share.** `cdeck account list` always shows the choice.
 
 ## Configuration
 
-Two dotenv files, no secrets in either: `./.zclaude/env` (project choices, safe to commit) and
-`~/.zclaude/settings` (user defaults).
+Two dotenv files, no secrets in either: `./.cdeck/env` (project choices, safe to commit) and
+`~/.cdeck/settings` (user defaults).
 
 ```sh
-ZCLAUDE_MODEL=glm-5.4
-ZCLAUDE_SUBAGENT_MODEL=glm-5.3-flash
-ZCLAUDE_FAST_MODEL=glm-5.3-flash
-ZCLAUDE_PROFILE=glm          # optional: skip the menu for this project
+CDECK_MODEL=glm-5.4
+CDECK_SUBAGENT_MODEL=glm-5.3-flash
+CDECK_FAST_MODEL=glm-5.3-flash
+CDECK_PROFILE=glm          # optional: skip the menu for this project
 ```
 
 Precedence per value: command-line flag, then process environment, then project file, then user file,
 then the built-in default. Any other `KEY=value` lines in these files are passed through to `claude`.
 The model wizard runs on a Z.ai profile's launch when there is no user settings file (and the project
-file does not pin all three models), or with `--reconfigure`. A `ZCLAUDE_PROFILE` naming a profile
+file does not pin all three models), or with `--reconfigure`. A `CDECK_PROFILE` naming a profile
 you do not have falls back to the menu with a warning, since the project file is committed and your
-teammates have their own profiles. Profiles live in `~/.zclaude/profiles.json`, each with its
-directory recorded at creation so that changing `ZCLAUDE_HOME` later cannot orphan its credentials;
-the route table is `~/.zclaude/router.json`, the active account and pins `~/.zclaude/accounts.json`,
-and the shims `~/.zclaude/bin`.
+teammates have their own profiles. Profiles live in `~/.cdeck/profiles.json`, each with its
+directory recorded at creation so that changing `CDECK_HOME` later cannot orphan its credentials;
+the route table is `~/.cdeck/router.json`, the active account and pins `~/.cdeck/accounts.json`,
+and the shims `~/.cdeck/bin`.
 
 ### Environment variables
 
-| Variable                                                                                                                                             | Effect                                                                                                                                                  |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ZAI_API_KEY`                                                                                                                                        | a key for `zclaude account add <name> --provider zai` where there is no terminal; checked and stored, never read at launch                              |
-| `ZCLAUDE_PROFILE`                                                                                                                                    | default profile, skips the menu                                                                                                                         |
-| `CLAUDE_CONFIG_DIR`                                                                                                                                  | never set by zclaude for the default login; an inherited value is left as it is, and it hides your default login                                        |
-| `ZCLAUDE_HOME`                                                                                                                                       | config directory (default `~/.zclaude`)                                                                                                                 |
-| `ZCLAUDE_CLAUDE_BIN`                                                                                                                                 | path to `claude`                                                                                                                                        |
-| `ZCLAUDE_EXEC_DEPTH`                                                                                                                                 | set on a claude zclaude starts; a chain deeper than eight is refused as a shim calling itself                                                           |
-| `ZCLAUDE_KEYS_AGENT`                                                                                                                                 | set by zclaude in the keys agent's own process, so it reads the Keychain itself and never asks itself                                                   |
-| `ZCLAUDE_NO_KEYCHAIN=1`                                                                                                                              | use the file store even on macOS                                                                                                                        |
-| `ZCLAUDE_NO_NATIVE_CALLBACK=1`                                                                                                                       | always paste the redirect URL                                                                                                                           |
-| `ZCLAUDE_NO_BANNER=1`                                                                                                                                | skip the splash                                                                                                                                         |
-| `ZCLAUDE_NO_SESSIONS=1`                                                                                                                              | do not track running sessions, and do not report them                                                                                                   |
-| `ZCLAUDE_ALLOW_SETTINGS_OVERRIDE=1`                                                                                                                  | launch even when a settings `env` block overrides this session                                                                                          |
-| `ZCLAUDE_NO_UPDATE_CHECK=1`                                                                                                                          | skip the daily check for a newer version                                                                                                                |
-| `ZCLAUDE_LISTEN`                                                                                                                                     | `local` (or `loopback`) in `~/.zclaude/settings` keeps the daemon on `127.0.0.1`; unset, it listens on every interface, for the LAN and a VPN           |
-| `ZCLAUDE_LISTEN_NAMES`                                                                                                                               | comma-separated names a network peer may call this machine by (its host name and `<host>.local` are always allowed; add a Tailscale MagicDNS name, say) |
-| `ZCLAUDE_RELEASES_URL`                                                                                                                               | where `self update` looks for releases (a mirror or a test server; default the GitHub API)                                                              |
-| `ZCLAUDE_ROUTER`                                                                                                                                     | set on a routed session's child process, to the router's port; you never set this yourself                                                              |
-| `ZCLAUDE_GOOGLE_CLIENT_ID`, `ZCLAUDE_GOOGLE_CLIENT_SECRET`                                                                                           | sync: an OAuth client of your own instead of Gramini's published one                                                                                    |
-| `ZCLAUDE_GOOGLE_CLIENT_URL`                                                                                                                          | sync: where the OAuth client is read from (default `https://gramini.com/zclaude/google-oauth.json`)                                                     |
-| `ZCLAUDE_LOGIN_TIMEOUT`                                                                                                                              | seconds to wait for the browser (default 300)                                                                                                           |
-| `ZCLAUDE_KEY_NAME`                                                                                                                                   | name of the key minted on your Z.ai account (default `zclaude`)                                                                                         |
-| `ZCLAUDE_BASE_URL`                                                                                                                                   | API base (default `https://api.z.ai`)                                                                                                                   |
-| `ZAI_OAUTH_CLIENT_ID`, `ZAI_OAUTH_AUTHORIZE_URL`, `ZAI_OAUTH_TOKEN_URL`, `ZAI_OAUTH_REDIRECT_URI`, `ZAI_BIZ_LOGIN_URL`, `ZCLAUDE_ANTHROPIC_BASE_URL` | endpoint overrides if Z.ai changes its allowlist or paths                                                                                               |
-| `ZCLAUDE_ZAI`                                                                                                                                        | ignored: it belonged to the old environment-only profiles                                                                                               |
+| Variable                                                                                                                                           | Effect                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ZAI_API_KEY`                                                                                                                                      | a key for `cdeck account add <name> --provider zai` where there is no terminal; checked and stored, never read at launch                                |
+| `CDECK_PROFILE`                                                                                                                                    | default profile, skips the menu                                                                                                                         |
+| `CLAUDE_CONFIG_DIR`                                                                                                                                | never set by cdeck for the default login; an inherited value is left as it is, and it hides your default login                                          |
+| `CDECK_HOME`                                                                                                                                       | config directory (default `~/.cdeck`)                                                                                                                   |
+| `CDECK_CLAUDE_BIN`                                                                                                                                 | path to `claude`                                                                                                                                        |
+| `CDECK_EXEC_DEPTH`                                                                                                                                 | set on a claude cdeck starts; a chain deeper than eight is refused as a shim calling itself                                                             |
+| `CDECK_KEYS_AGENT`                                                                                                                                 | set by cdeck in the keys agent's own process, so it reads the Keychain itself and never asks itself                                                     |
+| `CDECK_NO_KEYCHAIN=1`                                                                                                                              | use the file store even on macOS                                                                                                                        |
+| `CDECK_NO_NATIVE_CALLBACK=1`                                                                                                                       | always paste the redirect URL                                                                                                                           |
+| `CDECK_NO_BANNER=1`                                                                                                                                | skip the splash                                                                                                                                         |
+| `CDECK_NO_SESSIONS=1`                                                                                                                              | do not track running sessions, and do not report them                                                                                                   |
+| `CDECK_ALLOW_SETTINGS_OVERRIDE=1`                                                                                                                  | launch even when a settings `env` block overrides this session                                                                                          |
+| `CDECK_NO_UPDATE_CHECK=1`                                                                                                                          | skip the daily check for a newer version                                                                                                                |
+| `CDECK_LISTEN`                                                                                                                                     | `local` (or `loopback`) in `~/.cdeck/settings` keeps the daemon on `127.0.0.1`; unset, it listens on every interface, for the LAN and a VPN             |
+| `CDECK_LISTEN_NAMES`                                                                                                                               | comma-separated names a network peer may call this machine by (its host name and `<host>.local` are always allowed; add a Tailscale MagicDNS name, say) |
+| `CDECK_RELEASES_URL`                                                                                                                               | where `self update` looks for releases (a mirror or a test server; default the GitHub API)                                                              |
+| `CDECK_ROUTER`                                                                                                                                     | set on a routed session's child process, to the router's port; you never set this yourself                                                              |
+| `CDECK_GOOGLE_CLIENT_ID`, `CDECK_GOOGLE_CLIENT_SECRET`                                                                                             | sync: an OAuth client of your own instead of Gramini's published one                                                                                    |
+| `CDECK_GOOGLE_CLIENT_URL`                                                                                                                          | sync: where the OAuth client is read from (default `https://gramini.com/zclaude/google-oauth.json`)                                                     |
+| `CDECK_LOGIN_TIMEOUT`                                                                                                                              | seconds to wait for the browser (default 300)                                                                                                           |
+| `CDECK_KEY_NAME`                                                                                                                                   | name of the key minted on your Z.ai account (default `cdeck`)                                                                                           |
+| `CDECK_BASE_URL`                                                                                                                                   | API base (default `https://api.z.ai`)                                                                                                                   |
+| `ZAI_OAUTH_CLIENT_ID`, `ZAI_OAUTH_AUTHORIZE_URL`, `ZAI_OAUTH_TOKEN_URL`, `ZAI_OAUTH_REDIRECT_URI`, `ZAI_BIZ_LOGIN_URL`, `CDECK_ANTHROPIC_BASE_URL` | endpoint overrides if Z.ai changes its allowlist or paths                                                                                               |
+| `CDECK_ZAI`                                                                                                                                        | ignored: it belonged to the old environment-only profiles                                                                                               |
 
 The installer's variables are under [Install](#install) and the log's under [Run logs](#run-logs).
 
@@ -1173,60 +1173,60 @@ The installer's variables are under [Install](#install) and the log's under [Run
 
 Claude Code applies the `env` block of its settings files **over** the process environment, and it
 reads four tiers: your user settings, `./.claude/settings.json`, `./.claude/settings.local.json`, and
-machine-wide managed policy. On a zclaude launch (`zclaude <profile>`), if any of them sets a variable
-zclaude is about to set to a different value, the session would silently run with the file's value,
-so zclaude stops and asks whether to quit and edit the file or launch anyway. It never edits the
-file, and a run without a terminal exits with code 2; `ZCLAUDE_ALLOW_SETTINGS_OVERRIDE=1` launches
+machine-wide managed policy. On a cdeck launch (`cdeck <profile>`), if any of them sets a variable
+cdeck is about to set to a different value, the session would silently run with the file's value,
+so cdeck stops and asks whether to quit and edit the file or launch anyway. It never edits the
+file, and a run without a terminal exits with code 2; `CDECK_ALLOW_SETTINGS_OVERRIDE=1` launches
 anyway. A `claude` started through the shim does not stop: the file's value applies, as it does for a
 plain `claude`. Identical values and the `opus`, `sonnet` and `haiku` aliases are not conflicts.
 
 ## Run logs (post-mortem)
 
-A `zclaude` command writes a structured JSON-lines log to
-`~/.zclaude/logs/zclaude-<date>-<time>-<pid>.log` (every one from the last day, up to 1000, and the
+A `cdeck` command writes a structured JSON-lines log to
+`~/.cdeck/logs/cdeck-<date>-<time>-<pid>.log` (every one from the last day, up to 1000, and the
 30 newest beyond that): the run header, every
 settings file read, the profile and models chosen, each HTTP call with status and timing, and claude's
 exit code, secrets redacted (`****xxxx`). A `claude` through the shim writes none, since it starts
 claude itself.
 
 ```
-zclaude self log            # latest run, one line per entry
-zclaude self log --json     # the same as JSON
-zclaude self log --path     # just the file path
-zclaude self info [--json]  # versions and paths; also the current run's log file
+cdeck self log            # latest run, one line per entry
+cdeck self log --json     # the same as JSON
+cdeck self log --path     # just the file path
+cdeck self info [--json]  # versions and paths; also the current run's log file
 ```
 
 Levels are `error`, `warn`, `info`, `debug` (default) and `trace` (adds request headers and bodies).
 
-| Control                                           | Effect                                                                                            |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `--log-level <level>`, `ZCLAUDE_LOG_LEVEL`        | detail written to the file; `off` disables it                                                     |
-| `ZCLAUDE_LOG_CATEGORIES`                          | `auth,http` keeps only those; `-console,-http` drops those; forms mix                             |
-| `--log-file <path>`, `ZCLAUDE_LOG=<path>`         | write this run's log to a specific file                                                           |
-| `--no-log`, `ZCLAUDE_NO_LOG=1`, `ZCLAUDE_LOG=off` | no run log at all                                                                                 |
-| `ZCLAUDE_LOG_DIR`                                 | directory for run logs (default `~/.zclaude/logs`)                                                |
-| `ZCLAUDE_LOG_KEEP`                                | run logs kept beyond the last week (default 30; all written to in the last week stay, up to 1000) |
+| Control                                       | Effect                                                                                            |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `--log-level <level>`, `CDECK_LOG_LEVEL`      | detail written to the file; `off` disables it                                                     |
+| `CDECK_LOG_CATEGORIES`                        | `auth,http` keeps only those; `-console,-http` drops those; forms mix                             |
+| `--log-file <path>`, `CDECK_LOG=<path>`       | write this run's log to a specific file                                                           |
+| `--no-log`, `CDECK_NO_LOG=1`, `CDECK_LOG=off` | no run log at all                                                                                 |
+| `CDECK_LOG_DIR`                               | directory for run logs (default `~/.cdeck/logs`)                                                  |
+| `CDECK_LOG_KEEP`                              | run logs kept beyond the last week (default 30; all written to in the last week stay, up to 1000) |
 
 When a run fails, the error line on the terminal is followed by the path of that run's log.
 
 ## Troubleshooting
 
-| Symptom                                                                         | What is going on                                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `zclaude` exits 3 before doing anything                                         | Claude Code is not installed, or not on the PATH this shell has. The line names the install command; `ZCLAUDE_CLAUDE_BIN` points at a `claude` kept somewhere else.                                                                                                                                                           |
-| A profile says "signed out" right after you signed in                           | The sign-in ran with a different config directory. `zclaude account show <name>` prints the directory and the credential item; run `zclaude account login <name>` again.                                                                                                                                                      |
-| `zclaude account add` removed the profile it just made                          | The sign-in did not finish (browser closed, wrong account refused), and a half-made profile is never kept. Run it again, or pass `--no-login` and sign in later.                                                                                                                                                              |
-| Plain `claude` in a new terminal is signed out                                  | Your shell exports `CLAUDE_CONFIG_DIR`, probably from `eval "$(zclaude account env …)"`. `zclaude self info` reports it. Unset it, and prefer `zclaude account shell`.                                                                                                                                                        |
-| Plain `claude` is on the wrong account                                          | zclaude never changes it. Whatever `claude /login` last signed in is what it uses; `zclaude account list` shows it as the first row.                                                                                                                                                                                          |
-| The VS Code extension changed accounts                                          | Something launched the editor from a pinned shell. Start it from a clean terminal.                                                                                                                                                                                                                                            |
-| `zclaude account remove` refuses                                                | A session is running on that profile. Quit it, or pass `--force`.                                                                                                                                                                                                                                                             |
-| "unknown (keychain locked?)" in `zclaude account list`                          | The Keychain could not be queried, which happens over SSH and on a locked screen. It is not a claim that you are signed out.                                                                                                                                                                                                  |
-| A profile keeps asking to trust a folder                                        | Trust is per config directory. Answer once per profile, or let `zclaude account add` carry your trusted folders over when settings are shared.                                                                                                                                                                                |
-| A profile was signed out on its own                                             | `invalid_grant` on a refresh: another client held the same login. Sign it in again with `zclaude account login <name>`; zclaude itself never refreshes a login it does not own.                                                                                                                                               |
-| Shared agents or commands stopped updating                                      | A write turned the symlink into a real file. `zclaude account check` names it; move the local copy aside and run `zclaude account check --fix`.                                                                                                                                                                               |
-| `zclaude` exits 2 naming a settings file, or a Z.ai profile ignores your models | A settings `env` block overrides the session. zclaude names the file and the keys; edit that block, or set `ZCLAUDE_ALLOW_SETTINGS_OVERRIDE=1`.                                                                                                                                                                               |
-| A new machine waits to join                                                     | Nobody has approved it. On a machine already syncing, `zclaude sync status` shows its label and code; `zclaude sync approve <machine>` lets it in.                                                                                                                                                                            |
-| `claude` through the shim starts zclaude for some accounts                      | The shim answers an Anthropic profile, your default login or a fresh `auto` pick from its table and runs claude itself, with no zclaude process. A Z.ai profile (its key is in the Keychain), routing on with the daemon not running, or a missing table goes through `zclaude exec`; `zclaude setup` shows what is in place. |
+| Symptom                                                                       | What is going on                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cdeck` exits 3 before doing anything                                         | Claude Code is not installed, or not on the PATH this shell has. The line names the install command; `CDECK_CLAUDE_BIN` points at a `claude` kept somewhere else.                                                                                                                                                       |
+| A profile says "signed out" right after you signed in                         | The sign-in ran with a different config directory. `cdeck account show <name>` prints the directory and the credential item; run `cdeck account login <name>` again.                                                                                                                                                    |
+| `cdeck account add` removed the profile it just made                          | The sign-in did not finish (browser closed, wrong account refused), and a half-made profile is never kept. Run it again, or pass `--no-login` and sign in later.                                                                                                                                                        |
+| Plain `claude` in a new terminal is signed out                                | Your shell exports `CLAUDE_CONFIG_DIR`, probably from `eval "$(cdeck account env …)"`. `cdeck self info` reports it. Unset it, and prefer `cdeck account shell`.                                                                                                                                                        |
+| Plain `claude` is on the wrong account                                        | cdeck never changes it. Whatever `claude /login` last signed in is what it uses; `cdeck account list` shows it as the first row.                                                                                                                                                                                        |
+| The VS Code extension changed accounts                                        | Something launched the editor from a pinned shell. Start it from a clean terminal.                                                                                                                                                                                                                                      |
+| `cdeck account remove` refuses                                                | A session is running on that profile. Quit it, or pass `--force`.                                                                                                                                                                                                                                                       |
+| "unknown (keychain locked?)" in `cdeck account list`                          | The Keychain could not be queried, which happens over SSH and on a locked screen. It is not a claim that you are signed out.                                                                                                                                                                                            |
+| A profile keeps asking to trust a folder                                      | Trust is per config directory. Answer once per profile, or let `cdeck account add` carry your trusted folders over when settings are shared.                                                                                                                                                                            |
+| A profile was signed out on its own                                           | `invalid_grant` on a refresh: another client held the same login. Sign it in again with `cdeck account login <name>`; cdeck itself never refreshes a login it does not own.                                                                                                                                             |
+| Shared agents or commands stopped updating                                    | A write turned the symlink into a real file. `cdeck account check` names it; move the local copy aside and run `cdeck account check --fix`.                                                                                                                                                                             |
+| `cdeck` exits 2 naming a settings file, or a Z.ai profile ignores your models | A settings `env` block overrides the session. cdeck names the file and the keys; edit that block, or set `CDECK_ALLOW_SETTINGS_OVERRIDE=1`.                                                                                                                                                                             |
+| A new machine waits to join                                                   | Nobody has approved it. On a machine already syncing, `cdeck sync status` shows its label and code; `cdeck sync approve <machine>` lets it in.                                                                                                                                                                          |
+| `claude` through the shim starts cdeck for some accounts                      | The shim answers an Anthropic profile, your default login or a fresh `auto` pick from its table and runs claude itself, with no cdeck process. A Z.ai profile (its key is in the Keychain), routing on with the daemon not running, or a missing table goes through `cdeck exec`; `cdeck setup` shows what is in place. |
 
 ## Exit codes
 
@@ -1242,45 +1242,45 @@ When a run fails, the error line on the terminal is followed by the path of that
 | 130      | interrupted                                                                         |
 
 Non-interactive use (CI, scripts) never prompts: pass an account name or `--account`. Without a
-terminal `zclaude account add` needs a name and `--provider` and skips the sign-in (unless
-`ZAI_API_KEY` holds a Z.ai key), `zclaude account remove` needs `--yes`, and signing an Anthropic
+terminal `cdeck account add` needs a name and `--provider` and skips the sign-in (unless
+`ZAI_API_KEY` holds a Z.ai key), `cdeck account remove` needs `--yes`, and signing an Anthropic
 profile in needs a browser and so a terminal.
 
 ## Security and privacy
 
-- Everything zclaude tells Claude Code travels in the environment of the one `claude` process it
+- Everything cdeck tells Claude Code travels in the environment of the one `claude` process it
   spawns, plus the profile's own directory. It never edits your project's `.claude/` files, and under
   `~/.claude` it writes only what [Sharing](#sharing-and-what-profiles-do-not-isolate) names.
 - **It never writes your default login.** Not the Keychain item `Claude Code-credentials`, not
   `~/.claude.json`, and it copies no credential between stores. A contract test lists the few source
   files that may name a Claude Code path at all and checks that none of them writes one, and an
   end-to-end check hashes `~/.claude` before and after creating and removing a profile.
-- zclaude never writes a Claude Code settings file or an editor's settings, with one exception: the
-  `claudeCode.claudeProcessWrapper` user setting, which `zclaude setup shims` writes and `--remove`
+- cdeck never writes a Claude Code settings file or an editor's settings, with one exception: the
+  `claudeCode.claudeProcessWrapper` user setting, which `cdeck setup shims` writes and `--remove`
   takes out.
-- The launch table (`~/.zclaude/launch.env`) holds the account a `claude` started in each folder runs
+- The launch table (`~/.cdeck/launch.env`) holds the account a `claude` started in each folder runs
   on and, while routing is on, the router's address and admission token. It is readable by you alone
   and is rewritten, never edited.
-- Z.ai keys: macOS Keychain, service `zclaude`, one item per profile, written over stdin to the
+- Z.ai keys: macOS Keychain, service `cdeck`, one item per profile, written over stdin to the
   `security` tool so the secret never appears in a process listing. Elsewhere a 0600 file under the
-  profile's directory. The `zclaude` key on your Z.ai account is durable: `zclaude account logout`
-  and `zclaude account remove` delete the local copy, so revoke the key itself at
+  profile's directory. The `cdeck` key on your Z.ai account is durable: `cdeck account logout`
+  and `cdeck account remove` delete the local copy, so revoke the key itself at
   https://z.ai/manage-apikey/apikey-list.
-- Anthropic logins are stored by Claude Code itself, keyed by the config directory. zclaude reads one
-  only to ask a plan how much quota is left, or to refresh a login nothing else holds; `zclaude account list`
+- Anthropic logins are stored by Claude Code itself, keyed by the config directory. cdeck reads one
+  only to ask a plan how much quota is left, or to refresh a login nothing else holds; `cdeck account list`
   only asks whether an item exists. Every write is read back before it is called done.
 - Uninstalling signs every profile out: each profile's Claude Code credential item sits outside
-  `~/.zclaude`, so it is removed by name. `--keep-config` keeps the profiles, and therefore their
+  `~/.cdeck`, so it is removed by name. `--keep-config` keeps the profiles, and therefore their
   logins. Your default login is never touched.
 - The key travels only to `api.z.ai`, `zcode.z.ai` and `chat.z.ai`. No telemetry.
 - **Routing Anthropic traffic carries an account risk** that no setting removes: Anthropic's terms
   restrict third parties intermediating subscription credentials. See
   [Before you turn it on](#before-you-turn-it-on-the-risk-to-your-accounts). Routing is off until
-  you accept that, per machine, with `zclaude router on`.
+  you accept that, per machine, with `cdeck router on`.
 - **The daemon listens on every interface by default**, so the LAN and a VPN reach the console and
-  the API; `ZCLAUDE_LISTEN=local` in `~/.zclaude/settings` keeps it on `127.0.0.1`. A request from
+  the API; `CDECK_LISTEN=local` in `~/.cdeck/settings` keeps it on `127.0.0.1`. A request from
   another machine must name this machine in its `Host` header (an IP address or one of its names),
-  the proxy path takes the router token, and the console needs a ticket that only `zclaude open --lan`
+  the proxy path takes the router token, and the console needs a ticket that only `cdeck open --lan`
   on this machine mints, through a single-use link that expires in sixty seconds. The link is plain
   HTTP: on a Wi-Fi LAN the token and the ticket travel in clear, so use it on a network you trust or
   over an encrypted VPN (Tailscale, WireGuard). The proxied paths ignore cookies entirely, so a
@@ -1289,13 +1289,13 @@ profile in needs a browser and so a terminal.
 - **The router's request log is metadata only**: class, target, account, model id, status, duration
   and token counts. No prompts and no responses, not behind a flag, and no setting turns it on.
 - **Sync** keeps its secrets (the Google sign-in, the vault key, the device key) in your credential
-  store and everything else encrypted, in your own Drive. [The zclaude privacy
+  store and everything else encrypted, in your own Drive. [The cdeck privacy
   policy](https://gramini.com/privacy/zclaude) says what sits where. Secrets are masked in every log
   line and error message.
 
 ## Performance
 
-zclaude sits in the path of every Claude Code request on a machine, so it is built to cost nothing
+cdeck sits in the path of every Claude Code request on a machine, so it is built to cost nothing
 you notice. `rust/bench/gate10.py` measures it against a fake Anthropic API that streams replies in
 chunks, comparing requests through the daemon with requests made directly. Measured on an
 Apple-silicon MacBook Pro, 20 Dec 2026:
@@ -1322,7 +1322,7 @@ What produces those numbers:
   penalty or a wake from sleep tells it to ([docs/ranking.md](docs/ranking.md)). Idle, it does no
   work at all.
 - **Clients get events.** The CLI, the VS Code item and the console read one HTTP API.
-  `/__zclaude/api/events` is a server-sent event stream: an open client holds one idle connection,
+  `/__cdeck/api/events` is a server-sent event stream: an open client holds one idle connection,
   the daemon writes an 11-byte keepalive every 15 seconds, and a change costs one small JSON message
   per client (`{"kind":"ranking", ...}` when the order changes, `{"kind":"files"}` when a state file
   was written outside the API).
@@ -1345,22 +1345,22 @@ The budget each number is held to, and the gates every change passes, are in
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `rust/`                          | the product: one crate (`src/lib.rs` every module, `src/main.rs` the binary), its goldens, bench         |
 | `rust/assets/app/`               | the web console, embedded in the binary                                                                  |
-| `extension/`                     | the VS Code extension; its packaged `zclaude.vsix` is embedded in the binary                             |
+| `extension/`                     | the VS Code extension; its packaged `cdeck.vsix` is embedded in the binary                               |
 | `test/`                          | the console's and the extension's JavaScript tests (`npm --prefix tools test`)                           |
 | `tools/`                         | the JavaScript tooling: ESLint, TypeScript's check, knip, Prettier, vsce (`npm --prefix tools run lint`) |
 | `docs/`                          | how accounts are chosen, performance and the gates                                                       |
 | `scripts/`                       | the cut-over and its rehearsal, release builds, the hook installer, the extension build                  |
 | `index.html`, `install`, `site/` | the project page and the installer it serves                                                             |
-| `legacy/node/`                   | the Node.js zclaude (0.6.7, tagged `node-0.6.7`), kept to record the compatibility goldens               |
+| `legacy/node/`                   | the Node.js cdeck (0.6.7, tagged `node-0.6.7`), kept to record the compatibility goldens                 |
 
 The JavaScript tooling lives in `tools/` with its own `node_modules` (`npm --prefix tools install` once); Prettier's
 config and ignore file stay at the root as dotfiles because Prettier reads them from beside the files it formats.
 
 ```sh
-cargo build --manifest-path rust/Cargo.toml     # rust/target/debug/zclaude
+cargo build --manifest-path rust/Cargo.toml     # rust/target/debug/cdeck
 cargo test --manifest-path rust/Cargo.toml room_that_lapses_soon_is_spent_before_fresh_room   # one test, by name, in the one test binary
 python3 rust/bench/gate10.py                    # the performance gate, against a fake Anthropic API
-scripts/cutover-rehearse.sh rust/target/debug/zclaude   # the cut-over and its rollback, on a scratch home
+scripts/cutover-rehearse.sh rust/target/debug/cdeck   # the cut-over and its rollback, on a scratch home
 ```
 
 `git config core.hooksPath .githooks` installs the pre-commit hook. It judges the staged paths only,
@@ -1368,11 +1368,11 @@ in about 30 seconds, and runs no tests: rustfmt on the staged Rust files; clippy
 errors on the crate, which denies `unsafe` code and warns, as errors, on `unwrap`, `expect`, `panic`,
 unchecked indexing, stray printing and `todo!` outside tests; `scripts/one-test-binary.sh`, which
 holds that the whole application has exactly one test binary; prettier and eslint on staged
-JavaScript; ShellCheck on staged shell scripts. `ZCLAUDE_SKIP_HOOKS=1` bypasses it.
+JavaScript; ShellCheck on staged shell scripts. `CDECK_SKIP_HOOKS=1` bypasses it.
 
 Tests run once, on a finished batch, chosen by impact: a test runs when one of its inputs changed,
 and a new test is shown to fail when the change it guards is reverted. Before a release come the
-compatibility goldens (files written by the previous zclaude, read and rewritten byte for byte), gate 10,
+compatibility goldens (files written by the previous cdeck, read and rewritten byte for byte), gate 10,
 a written review of every module, a shadow run beside the old router on real logins, and the
 cut-over rehearsal; [docs/performance.md](docs/performance.md) lists them.
 
@@ -1386,7 +1386,7 @@ and [gramini.com/contact](https://gramini.com/contact) reaches us.
 [Terms](https://gramini.com/terms) ·
 [Cookies](https://gramini.com/cookies)
 
-zclaude is an independent project. It is not affiliated with or endorsed by Anthropic or Z.ai.
+cdeck is an independent project. It is not affiliated with or endorsed by Anthropic or Z.ai.
 Claude Code is a product of Anthropic; GLM and the GLM Coding Plan are products of Z.ai.
 
 ## License

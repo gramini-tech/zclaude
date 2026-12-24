@@ -1,4 +1,4 @@
-//! The profile picker shown when zclaude is run with no profile named (Node's
+//! The profile picker shown when cdeck is run with no profile named (Node's
 //! ui/profile-menu.js): a custom prompt, because the rows carry usage. The
 //! list paints at once from what is known, rows say "checking…" while the
 //! numbers are outstanding and fill in as they land; the highlighted row's

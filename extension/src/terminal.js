@@ -1,4 +1,4 @@
-// zclaude's binary, and the terminal a command that needs one runs in.
+// cdeck's binary, and the terminal a command that needs one runs in.
 
 "use strict";
 
@@ -13,31 +13,31 @@ function locate() {
   return state.binary;
 }
 
-/** zclaude's binary was not found: say how to point at it, and open the settings when asked. */
+/** cdeck's binary was not found: say how to point at it, and open the settings when asked. */
 async function reportMissing() {
   const choice = await vscode.window.showWarningMessage(
-    "zclaude was not found. Install it, or set zclaude.path.",
+    "cdeck was not found. Install it, or set cdeck.path.",
     "Open settings",
   );
-  if (choice === "Open settings") await vscode.commands.executeCommand("workbench.action.openSettings", "zclaude");
+  if (choice === "Open settings") await vscode.commands.executeCommand("workbench.action.openSettings", "cdeck");
 }
 
 /**
- * Run a zclaude command in a terminal of its own, as the terminal's process:
+ * Run a cdeck command in a terminal of its own, as the terminal's process:
  * no shell in between and nothing typed into one, so a slow or unusual shell
  * start-up cannot swallow it (typing into a fresh shell is how "Set up sync"
  * once did nothing). It opens in the editor area, where it cannot be missed,
  * and stays open on its output when the command ends. Null, after saying why,
- * when there is no zclaude to run.
+ * when there is no cdeck to run.
  * @param {string} title
  * @param {string[]} args
  */
-function zclaudeTerminal(title, args) {
+function cdeckTerminal(title, args) {
   if (!locate()) {
     reportMissing().catch(() => {});
     return null;
   }
-  log(`terminal: zclaude ${args.join(" ")}`);
+  log(`terminal: cdeck ${args.join(" ")}`);
   const location = vscode.TerminalLocation ? { location: vscode.TerminalLocation.Editor } : {};
   const terminal = vscode.window.createTerminal({ name: title, shellPath: state.binary, shellArgs: args, ...location });
   terminal.show();
@@ -50,13 +50,13 @@ function zclaudeTerminal(title, args) {
  * @param {string} name
  */
 function signInTerminal(name) {
-  zclaudeTerminal(`zclaude: sign in ${name}`, ["account", "login", name]);
+  cdeckTerminal(`cdeck: sign in ${name}`, ["account", "login", name]);
 }
 
-/** This zclaude has no daemon API: offer the update rather than just refusing. */
+/** This cdeck has no daemon API: offer the update rather than just refusing. */
 async function reportTooOld() {
-  const choice = await vscode.window.showWarningMessage(OUTDATED, "Update zclaude");
-  if (choice === "Update zclaude") zclaudeTerminal("zclaude: update", ["self", "update"]);
+  const choice = await vscode.window.showWarningMessage(OUTDATED, "Update cdeck");
+  if (choice === "Update cdeck") cdeckTerminal("cdeck: update", ["self", "update"]);
 }
 
-module.exports = { locate, reportMissing, reportTooOld, signInTerminal, zclaudeTerminal };
+module.exports = { locate, reportMissing, reportTooOld, signInTerminal, cdeckTerminal };

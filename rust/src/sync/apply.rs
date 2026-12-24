@@ -1,6 +1,6 @@
 //! Making this machine's state hold a value the vault has (src/sync/state.js
 //! `apply`). A synced profile is created and removed through the daemon's profile
-//! endpoints, as `zclaude account add` and `remove` do, so it is indistinguishable
+//! endpoints, as `cdeck account add` and `remove` do, so it is indistinguishable
 //! from one made here; the credential, route table, active account and pins are
 //! written as their own writers write them.
 
@@ -49,9 +49,9 @@ impl Local<'_> {
             }
             "pin" => self.apply_pin(name, value),
             _ => {
-                tracing::warn!(key, "a synced key this zclaude does not know");
+                tracing::warn!(key, "a synced key this cdeck does not know");
                 Ok(format!(
-                    "{key} is not something this zclaude syncs; update zclaude"
+                    "{key} is not something this cdeck syncs; update cdeck"
                 ))
             }
         }
@@ -79,7 +79,7 @@ impl Local<'_> {
             }
             return Ok(format!("{name} removed"));
         }
-        // A value an earlier zclaude wrote to the vault is in the registry's version 1 shape;
+        // A value an earlier cdeck wrote to the vault is in the registry's version 1 shape;
         // the registry's one converter reads it.
         let value =
             &crate::model::registry::v1::convert_synced(value).unwrap_or_else(|| value.clone());
@@ -190,7 +190,7 @@ impl Local<'_> {
         }
         let Some(secret) = SyncedKey::read(value) else {
             return Ok(format!(
-                "{name}: a credential kind this zclaude does not know"
+                "{name}: a credential kind this cdeck does not know"
             ));
         };
         if !syncs || secret.provider != profile.provider.as_str() {
@@ -318,7 +318,7 @@ fn provider_of(fields: &Map<String, Value>) -> ProviderId {
         .unwrap_or(ProviderId::Anthropic)
 }
 
-/// A synced `secret/<name>` value as this zclaude reads it.
+/// A synced `secret/<name>` value as this cdeck reads it.
 struct SyncedKey {
     provider: String,
     api_key: String,
@@ -326,7 +326,7 @@ struct SyncedKey {
 }
 
 impl SyncedKey {
-    /// `{kind: "key", provider, apiKey, email?}`; also the shape an earlier zclaude wrote,
+    /// `{kind: "key", provider, apiKey, email?}`; also the shape an earlier cdeck wrote,
     /// `{kind: "zai", apiKey, email}`, which is a key of provider zai. That one-time reader is
     /// deleted the release after the laptop and the mini have both run it (then every
     /// vault value is the new shape: a round re-pushes what its machine holds).

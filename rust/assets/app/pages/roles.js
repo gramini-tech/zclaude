@@ -7,7 +7,7 @@
 import { button, el, input, labelled, select, table } from "../dom.js";
 import { buttonRow, head, notice, pill, section } from "../ui.js";
 
-/** What each mode does, as the daemon's own `zclaude account roles` words it. */
+/** What each mode does, as the daemon's own `cdeck account roles` words it. */
 export const MODE_TEXT = {
   failover: "one master does all of a session's work; the next most urgent master takes over when it is spent",
   balance:

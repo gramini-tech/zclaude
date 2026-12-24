@@ -1,4 +1,4 @@
-//! `zclaude sync`: sign in with Google, join the vault, and keep this machine's profiles in step
+//! `cdeck sync`: sign in with Google, join the vault, and keep this machine's profiles in step
 //! with every other machine in it.
 //!
 //! | command | does |
@@ -14,7 +14,7 @@
 //!
 //! State changes go through the daemon's API; where the daemon is not running the same functions
 //! run here (sync is among the commands that must work while the daemon is down). The legacy
-//! `zclaude api sync-on|sync-login` the extension speaks arrive as `api` with the editor flag.
+//! `cdeck api sync-on|sync-login` the extension speaks arrive as `api` with the editor flag.
 
 use crate::model::api::{Client, Reply};
 use crate::model::cli::{
@@ -38,7 +38,7 @@ impl From<SyncError> for CliError {
         let message = error.to_string();
         match error {
             SyncError::Cancelled => Self::new(exit::INTERRUPTED, message),
-            SyncError::Off => Self::usage(message).with_hint("`zclaude sync on` turns it on."),
+            SyncError::Off => Self::usage(message).with_hint("`cdeck sync on` turns it on."),
             SyncError::SignedOut(_) | SyncError::Local(_) | SyncError::Busy => Self::usage(message),
             SyncError::Unreachable(_) | SyncError::Drive(_) => Self::new(exit::NETWORK, message),
             SyncError::Api(inner) => Self::from(inner),
@@ -70,14 +70,14 @@ fn words(parsed: &Parsed) -> Result<Words<'_>, CliError> {
                 editor: true,
             }),
             other => Err(CliError::usage(format!(
-                "`zclaude api {other}` is not a sync verb."
+                "`cdeck api {other}` is not a sync verb."
             ))),
         };
     }
     let sub = parsed.arg(0).unwrap_or("status");
     if !SUBCOMMANDS.contains(&sub) {
         return Err(
-            CliError::usage(format!("`zclaude sync {sub}` is not a command."))
+            CliError::usage(format!("`cdeck sync {sub}` is not a command."))
                 .with_hint(format!("One of: {}.", SUBCOMMANDS.join(", "))),
         );
     }
@@ -88,7 +88,7 @@ fn words(parsed: &Parsed) -> Result<Words<'_>, CliError> {
     })
 }
 
-/// The `zclaude sync` command (and the legacy editor verbs).
+/// The `cdeck sync` command (and the legacy editor verbs).
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     let words = words(parsed)?;
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
@@ -185,7 +185,7 @@ fn print_view(summary: &Value) {
     {
         let get = |n: &str| one.get(n).and_then(Value::as_str).unwrap_or_default();
         out(&format!(
-            "  joining  {} {}  -> zclaude sync approve {}",
+            "  joining  {} {}  -> cdeck sync approve {}",
             get("label"),
             grey(&format!("code {}", show_code(get("code")))),
             get("machine")
@@ -216,11 +216,11 @@ fn print_view(summary: &Value) {
         ));
     }
     out(&grey(if on {
-        "Sync now: `zclaude sync now` · stop: `zclaude sync off`"
+        "Sync now: `cdeck sync now` · stop: `cdeck sync off`"
     } else if state == "signed_out" {
-        "Sign in again: `zclaude sync on`"
+        "Sign in again: `cdeck sync on`"
     } else {
-        "Turn it on: `zclaude sync on` (sign in with Google; the first machine sets a recovery passphrase)"
+        "Turn it on: `cdeck sync on` (sign in with Google; the first machine sets a recovery passphrase)"
     }));
 }
 
@@ -390,7 +390,7 @@ fn approve(home: &Home, env: &Env, wanted: Option<&str>, yes: bool) -> Outcome {
         )),
         Some("already") => warn(&format!("{label} was already approved.")),
         Some("changed") => warn(&format!(
-            "{label} asked again with another key; run `zclaude sync status` and compare the new code."
+            "{label} asked again with another key; run `cdeck sync status` and compare the new code."
         )),
         Some("expired") => warn(&format!(
             "{label}'s request ran out of time (15 minutes); it can ask again."
@@ -429,7 +429,7 @@ fn approved_json(approved: &crate::sync::ops::Approved) -> Value {
 
 fn deny(home: &Home, env: &Env, machine: Option<&str>) -> Outcome {
     let Some(machine) = machine else {
-        return Err(CliError::usage("Which machine?").with_hint("zclaude sync deny <machine>"));
+        return Err(CliError::usage("Which machine?").with_hint("cdeck sync deny <machine>"));
     };
     let result = via(
         home,

@@ -1,4 +1,4 @@
-//! `zclaude account login <name>` and `logout <name>`. An Anthropic profile goes
+//! `cdeck account login <name>` and `logout <name>`. An Anthropic profile goes
 //! through Claude Code's own login with `CLAUDE_CONFIG_DIR` pointed at the
 //! profile, which is what keeps the credential out of the default Keychain item;
 //! the daemon judges the result and undoes a sign-in that landed on the wrong
@@ -77,7 +77,7 @@ pub fn sign_in(record: &Value, parsed: &Parsed, env: &Env, client: &Client) -> O
     let code = crate::accounts::claude_bin::run(&mut command)?;
     if code != 0 {
         cli::warn(&format!(
-            "`claude auth login` exited with {code}. Run `zclaude account login {name}` to try again."
+            "`claude auth login` exited with {code}. Run `cdeck account login {name}` to try again."
         ));
         // The sign-in did not finish: the snapshot is simply dropped.
         let _ = client.post(
@@ -112,13 +112,13 @@ pub fn sign_in(record: &Value, parsed: &Parsed, env: &Env, client: &Client) -> O
         cli::info(&format!("  Nothing was changed; {state}"));
     } else {
         cli::warn(&format!(
-            "  The previous login could not be put back, so \"{name}\" is signed out rather than left on the wrong account. Run `zclaude account login {name}` to sign it in again."
+            "  The previous login could not be put back, so \"{name}\" is signed out rather than left on the wrong account. Run `cdeck account login {name}` to sign it in again."
         ));
     }
     Ok(exit::AUTH)
 }
 
-/// `zclaude account login <name>`.
+/// `cdeck account login <name>`.
 pub fn login(parsed: &Parsed, env: &Env) -> Outcome {
     let client = client::connect(env)?;
     let record = client::profile(
@@ -129,7 +129,7 @@ pub fn login(parsed: &Parsed, env: &Env) -> Outcome {
     sign_in(&record, parsed, env, &client)
 }
 
-/// `zclaude account logout <name>`. Signed out on purpose: nothing is to be put back.
+/// `cdeck account logout <name>`. Signed out on purpose: nothing is to be put back.
 pub fn logout(parsed: &Parsed, env: &Env) -> Outcome {
     let client = client::connect(env)?;
     let name = parsed.arg(1).unwrap_or_default();

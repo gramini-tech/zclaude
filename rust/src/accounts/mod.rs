@@ -56,7 +56,7 @@ const SUBCOMMANDS: [&str; 15] = [
     "share", "roles", "lock", "unlock",
 ];
 
-/// The `zclaude account` commands this area owns.
+/// The `cdeck account` commands this area owns.
 pub fn command(
     parsed: &crate::model::cli::Parsed,
     env: &crate::model::env::Env,
@@ -64,7 +64,7 @@ pub fn command(
     use crate::model::cli::CliError;
     let one_of = || format!("One of: {}.", SUBCOMMANDS.join(", "));
     match parsed.arg(0) {
-        None => Err(CliError::usage("`zclaude account` needs a subcommand.").with_hint(one_of())),
+        None => Err(CliError::usage("`cdeck account` needs a subcommand.").with_hint(one_of())),
         Some("add") => cmd_add::add(parsed, env),
         Some("list") => cmd_read::list(parsed, env),
         Some("show") => cmd_read::show(parsed, env),
@@ -81,7 +81,7 @@ pub fn command(
         Some("shell") => cmd_shell::shell(parsed, env),
         Some("env") => cmd_shell::env_command(parsed, env),
         Some(other) => Err(
-            CliError::usage(format!("`zclaude account {other}` is not a command."))
+            CliError::usage(format!("`cdeck account {other}` is not a command."))
                 .with_hint(one_of()),
         ),
     }

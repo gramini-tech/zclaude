@@ -21,7 +21,7 @@ use crate::providers::{
 
 /// The agent the driver announces. Its own, never Claude Code's.
 fn user_agent() -> String {
-    format!("zclaude/{} (gemini-driver)", env!("CARGO_PKG_VERSION"))
+    format!("cdeck/{} (gemini-driver)", env!("CARGO_PKG_VERSION"))
 }
 
 /// A model id as one path segment: `models/` removed, nothing but the characters Gemini ids use.

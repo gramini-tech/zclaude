@@ -1,4 +1,4 @@
-//! The look of zclaude's status views (Node's ui/panel.js): a bold title, label
+//! The look of cdeck's status views (Node's ui/panel.js): a bold title, label
 //! and value rows in two aligned columns each with the one command that
 //! changes it in grey at its end, notes in yellow, a grey hint. Also what
 //! every view shares: how wide the terminal is, and the marks it is drawn with.
@@ -243,8 +243,8 @@ mod tests {
     #[test]
     fn actions_line_up_after_the_widest_value() {
         let rows = [
-            Row::new("router", "on · balanced", Some("zclaude router off")),
-            Row::new("sync", "off", Some("zclaude sync on")),
+            Row::new("router", "on · balanced", Some("cdeck router off")),
+            Row::new("sync", "off", Some("cdeck sync on")),
             Row::new("pinned", "/x → work", None),
         ];
         let text = render_with(
@@ -256,7 +256,7 @@ mod tests {
         );
         assert_eq!(
             text,
-            "Title\n  router   on · balanced   → zclaude router off\n  sync     off             → zclaude sync on\n  pinned   /x → work\n  ! careful\n\nnext: x"
+            "Title\n  router   on · balanced   → cdeck router off\n  sync     off             → cdeck sync on\n  pinned   /x → work\n  ! careful\n\nnext: x"
         );
     }
 
@@ -295,8 +295,8 @@ mod tests {
         assert!(matches!(severity(59.9), Style::Green));
         assert!(matches!(severity(60.0), Style::Yellow));
         assert!(matches!(severity(85.0), Style::Red));
-        let rows = [Row::new("router", "on", Some("zclaude router off"))];
+        let rows = [Row::new("router", "on", Some("cdeck router off"))];
         let text = render_with(&ASCII, None, &rows, &[], None);
-        assert_eq!(text, "  router   on   -> zclaude router off");
+        assert_eq!(text, "  router   on   -> cdeck router off");
     }
 }

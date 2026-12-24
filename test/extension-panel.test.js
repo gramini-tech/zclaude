@@ -71,8 +71,8 @@ describe("a row's windows", () => {
     assert.equal(rowOf(html, "idle"), "idle 0% 26% 1d");
     assert.equal(rowOf(html, "big"), "big – 100% 2d");
     assert.equal(rowOf(html, "unread"), "unread no reading yet");
-    assert.match(html, /command:zclaude\.signIn\?%5B%22out%22%5D/u);
-    assert.doesNotMatch(html, /zclaude\.use\?%5B%22(out|ml)%22%5D/u, "neither can take a session");
+    assert.match(html, /command:cdeck\.signIn\?%5B%22out%22%5D/u);
+    assert.doesNotMatch(html, /cdeck\.use\?%5B%22(out|ml)%22%5D/u, "neither can take a session");
   });
 
   it("gives every window one column of one width, a model's own week titled with its tier", () => {
@@ -104,7 +104,7 @@ describe("which rows are drawn", () => {
       assert.equal(html.split("<tr").length - 1, 2, "the heading, one account");
       assert.match(rowOf(html, "work"), /^work = default/u);
       assert.match(html, /codicon-check/u);
-      assert.doesNotMatch(html, /zclaude\.use/u, "sessions start there already");
+      assert.doesNotMatch(html, /cdeck\.use/u, "sessions start there already");
     }
     const router = { enabled: true, serving: { accounts: [{ session: "side", account: "claude" }] } };
     assert.match(panel({ entries, router }), /Answering now for sessions started on side/u);
@@ -281,7 +281,7 @@ describe("a login only the person can repair", () => {
     const html = panel({ entries: [dead, side], chosen: { account: "work", pinned: false, followed: true } });
     assert.equal(rowOf(html, "work"), `work Login expired sign in as ${as}`);
     assert.match(html, /errorForeground/u);
-    assert.match(html, /command:zclaude\.signIn\?%5B%22work%22%5D/u);
+    assert.match(html, /command:cdeck\.signIn\?%5B%22work%22%5D/u);
     assert.match(rowOf(html, "side"), /29%/u, "the others are as they were");
     const wrong = panel({ entries: [{ ...dead, signIn: { why: "wrongAccount", as } }] });
     assert.match(rowOf(wrong, "work"), /Signed in to another account sign in as vip@/u);

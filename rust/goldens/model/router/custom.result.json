@@ -6,7 +6,7 @@
     "route \"T3\" names target \"nowhere\", which does not exist.",
     "route \"T3\" has no usable target left, so the default is used.",
     "route \"T4\" names target \"nowhere\", which does not exist.",
-    "\"giant\" is not a tier zclaude routes (T1 to T5), so it was ignored.",
+    "\"giant\" is not a tier cdeck routes (T1 to T5), so it was ignored.",
     "extra is not a setting the router knows, so it was ignored.",
     "port was 80; using 1024.",
     "affinity.ttlMs was -5; using 0.",

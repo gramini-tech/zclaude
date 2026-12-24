@@ -48,7 +48,7 @@ impl Seen {
     }
 }
 
-/// The daemon answered in this process, by the areas themselves (`zclaude::answer`),
+/// The daemon answered in this process, by the areas themselves (`cdeck::answer`),
 /// on `home` and `env`; every call is appended to `seen` as `METHOD path`.
 pub fn in_process_daemon<'a>(
     home: &'a crate::model::paths::Home,

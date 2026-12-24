@@ -15,7 +15,7 @@ pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 /// it as prompt text, so their drivers and translators remove it.
 pub const BILLING_PREFIX: &str = "x-anthropic-billing-header:";
 
-pub const USER_AGENT: &str = "zclaude-router";
+pub const USER_AGENT: &str = "cdeck-router";
 
 /// Headers the router sets itself, so a client's never goes through.
 const REWRITTEN: [&str; 7] = [
@@ -170,8 +170,8 @@ mod tests {
             ("anthropic-version", "1999-01-01"),
             ("accept-encoding", "gzip"),
             ("content-type", "text/plain"),
-            ("x-zclaude-token", "zcr_secret"),
-            ("x-zclaude-profile", "gramini"),
+            ("x-cdeck-token", "zcr_secret"),
+            ("x-cdeck-profile", "gramini"),
             ("x-claude-code-session-id", "s-1"),
             ("user-agent", "claude-cli/2.1"),
             ("anthropic-beta", "a, b"),
@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(get("anthropic-beta").as_deref(), Some("a,b,c"));
         assert_eq!(get("x-claude-code-session-id").as_deref(), Some("s-1"));
         assert_eq!(get("user-agent").as_deref(), Some("claude-cli/2.1"));
-        for gone in ["host", "connection", "x-zclaude-token", "x-zclaude-profile"] {
+        for gone in ["host", "connection", "x-cdeck-token", "x-cdeck-profile"] {
             assert!(out.get(gone).is_none(), "{gone} must not go upstream");
         }
     }

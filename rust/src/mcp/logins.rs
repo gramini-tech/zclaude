@@ -1,4 +1,4 @@
-//! The Antigravity logins this machine holds: `<zclaude home>/harness/logins.json`, which the
+//! The Antigravity logins this machine holds: `<cdeck home>/harness/logins.json`, which the
 //! sign-in flow fills (one entry per login, each with its own environment root). This module
 //! only reads it; the file holds no credential, only where each login's environment lives.
 

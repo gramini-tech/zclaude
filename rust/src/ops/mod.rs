@@ -49,7 +49,7 @@ fn sessions(ctx: &Ctx<'_>) -> Value {
     ))
 }
 
-/// The `zclaude` commands this area owns.
+/// The `cdeck` commands this area owns.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     commands::run(parsed, env)
 }

@@ -31,7 +31,7 @@ pub async fn run(router: Arc<Router>, machine: Arc<Machine>, home: Home, watchin
     let mut announced = serde_json::Value::Null;
     loop {
         let mtime = modified(&home.route_table());
-        // A state file written outside the API (the sync job, another zclaude) changes what the
+        // A state file written outside the API (the sync job, another cdeck) changes what the
         // pages show without moving the ranking: announce it, so no client has to poll for it.
         let now_files = state_files(&home);
         if files.as_ref().is_some_and(|before| *before != now_files) {

@@ -1,4 +1,4 @@
-// Package extension/ into extension/zclaude.vsix, which is committed.
+// Package extension/ into extension/cdeck.vsix, which is committed.
 //
 // The vsix is a zip, and a zip carries timestamps, so two builds of identical
 // files differ byte for byte. The contract test therefore compares the files
@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const extensionDir = join(root, "extension");
-export const VSIX_PATH = join(extensionDir, "zclaude.vsix");
+export const VSIX_PATH = join(extensionDir, "cdeck.vsix");
 
 /** vsce, from this repo's node_modules rather than whatever npx resolves. */
 function vscePath() {
@@ -85,7 +85,7 @@ async function main() {
     process.stdout.write(`packaged ${manifest.name} ${manifest.version} -> ${VSIX_PATH}\n`);
     return;
   }
-  const dir = await mkdtemp(join(tmpdir(), "zclaude-vsix-"));
+  const dir = await mkdtemp(join(tmpdir(), "cdeck-vsix-"));
   try {
     const fresh = join(dir, "fresh.vsix");
     await pack(fresh);
@@ -97,7 +97,7 @@ async function main() {
     const names = [...new Set([...Object.keys(a), ...Object.keys(b)])].toSorted((x, y) => x.localeCompare(y));
     const differing = names.filter((name) => a[name] !== b[name]);
     process.stderr.write(
-      `extension/zclaude.vsix is out of date. Run \`npm run build:extension\` and commit it.\n` +
+      `extension/cdeck.vsix is out of date. Run \`npm run build:extension\` and commit it.\n` +
         `Differs in: ${differing.join(", ")}\n`,
     );
     process.exitCode = 1;

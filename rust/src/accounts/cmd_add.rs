@@ -1,4 +1,4 @@
-//! `zclaude account add`: create a profile and sign it in. A sign-in that does
+//! `cdeck account add`: create a profile and sign it in. A sign-in that does
 //! not finish takes the new profile away again, so a half-made profile never
 //! lingers. Asks only what it must: a name, a provider, and what to share.
 
@@ -56,7 +56,7 @@ pub(crate) fn node_words(error: &PathError) -> String {
 
 pub(crate) fn name_hint(error: &PathError) -> String {
     match error {
-        PathError::EmptyName => "Example: zclaude account add work".to_owned(),
+        PathError::EmptyName => "Example: cdeck account add work".to_owned(),
         PathError::BadCharacters(_) => {
             "Use letters, digits, dots, dashes and underscores.".to_owned()
         }
@@ -149,7 +149,7 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
         return Err(CliError::usage(
             "Adding a profile without a terminal needs both a name and a provider.",
         )
-        .with_hint("Example: zclaude account add work --provider anthropic --no-login"));
+        .with_hint("Example: cdeck account add work --provider anthropic --no-login"));
     }
     let client = client::connect(env)?;
     let taken = client::names(&client)?;
@@ -195,7 +195,7 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
         provider == ProviderId::Zai && crate::accounts::store::explicit_zai_key(env).is_some();
     if parsed.flag("noLogin") || (!interactive && !zai_key_given) {
         cli::info(&format!(
-            "Sign it in with `zclaude account login {record_name}`, or just run `zclaude {record_name}`."
+            "Sign it in with `cdeck account login {record_name}`, or just run `cdeck {record_name}`."
         ));
         return Ok(exit::OK);
     }
@@ -218,11 +218,11 @@ fn ask_provider(flag: Option<ProviderId>, interactive: bool) -> Result<ProviderI
         return Err(CliError::usage(
             "Adding a profile without a terminal needs both a name and a provider.",
         )
-        .with_hint("Example: zclaude account add work --provider anthropic --no-login"));
+        .with_hint("Example: cdeck account add work --provider anthropic --no-login"));
     }
     let choice = wizard::ask(&mut wizard::provider())?;
     ProviderId::parse(&choice).ok_or_else(|| {
-        CliError::internal(format!("{choice} is not a provider this zclaude can add."))
+        CliError::internal(format!("{choice} is not a provider this cdeck can add."))
     })
 }
 
@@ -255,7 +255,7 @@ fn first_sign_in(
                 format!("\"{record_name}\" was not added, because its sign-in did not finish."),
             )
             .with_hint(format!(
-                "Run `zclaude account add {record_name}` to try again, or add --no-login to sign in later."
+                "Run `cdeck account add {record_name}` to try again, or add --no-login to sign in later."
             )))
         }
         Err(error) => {
@@ -366,7 +366,7 @@ fn add_local(
             "  The main agent's {stand_in} work stays on Claude: it reaches this server only where you route that tier to the alternates."
         ));
     }
-    cli::info("  It takes work when the router is on (`zclaude router on`).");
+    cli::info("  It takes work when the router is on (`cdeck router on`).");
     Ok(exit::OK)
 }
 
@@ -408,7 +408,7 @@ fn add_google(
             "A Google profile needs the GCP project its key belongs to: --project <id>.",
         )
         .with_hint(
-            r#"Example: zclaude account add research --provider google --project my-research-1234 --limits '{"plan":"free"}'"#,
+            r#"Example: cdeck account add research --provider google --project my-research-1234 --limits '{"plan":"free"}'"#,
         ));
     };
     let limits: Value = match parsed.value("limits") {
@@ -447,7 +447,7 @@ fn add_google(
     {
         cli::warn(&format!("  {warning}"));
     }
-    cli::info("  It takes research work when the router is on (`zclaude router on`).");
+    cli::info("  It takes research work when the router is on (`cdeck router on`).");
     Ok(exit::OK)
 }
 

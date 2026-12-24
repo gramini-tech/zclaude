@@ -1,0 +1,14 @@
+# cdeck
+
+One command deck from which one person leads many coding teams on many machines, answers what they ask and trusts
+what they report. Read [docs/deck.md](docs/deck.md) before you design anything here: every change names the line of it
+that it serves.
+
+- One crate, one binary, one test binary: `rust/`. `unsafe` only in `rust/win/`.
+- The interface texts, goldens and docs change with the code that they describe, in the same commit.
+- Model ids and provider lists are never written into code: they come from catalogues and `rust/assets/*.json`.
+- One login has one refresher, the daemon. Never copy a token; never write another program's credential store.
+- Ask what a harness, tool, surface or driver can do, never which one it is.
+- The commit hook (`npm --prefix tools run hooks`, or `git config core.hooksPath .githooks`) holds the static rules.
+  Tests run once, by impact, when a batch is finished.
+- This repository is public. No private project, machine, account or usage figure goes into a tracked file.

@@ -23,7 +23,7 @@ fn this_machines_state_is_what_node_pushed_key_for_key_and_value_for_value() {
         ]
     );
     // (A round applies and pushes profiles before secrets; this is the order Node lists them in.)
-    // A profile hashes as this zclaude writes it (the registry's version 2), the rest as Node did.
+    // A profile hashes as this cdeck writes it (the registry's version 2), the rest as Node did.
     for (key, value) in &snapshot {
         let mine = state["applied"][key]["hash"]
             .as_str()
@@ -32,7 +32,7 @@ fn this_machines_state_is_what_node_pushed_key_for_key_and_value_for_value() {
             assert_ne!(
                 hash_of(value),
                 mine,
-                "{key}: this zclaude's shape against Node's"
+                "{key}: this cdeck's shape against Node's"
             );
         } else {
             assert_eq!(hash_of(value), mine, "{key} hashes as Node hashed it");
@@ -43,7 +43,7 @@ fn this_machines_state_is_what_node_pushed_key_for_key_and_value_for_value() {
     for (key, value) in node_journal_values() {
         let mine = snapshot.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
         if key.starts_with("secret/") {
-            // Node's `{kind: "zai"}` is this zclaude's `{kind: "key", provider: "zai"}`.
+            // Node's `{kind: "zai"}` is this cdeck's `{kind: "key", provider: "zai"}`.
             let expected = serde_json::json!({
                 "kind": "key", "provider": "zai",
                 "apiKey": value["apiKey"], "email": value["email"],

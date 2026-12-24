@@ -20,8 +20,8 @@ globalThis.Date = class extends RealDate {
 };
 
 const out = new URL("model/", import.meta.url).pathname;
-const home = await mkdtemp(path.join(tmpdir(), "zclaude-goldens-"));
-const environment = { ...process.env, ZCLAUDE_HOME: home };
+const home = await mkdtemp(path.join(tmpdir(), "cdeck-goldens-"));
+const environment = { ...process.env, CDECK_HOME: home };
 const { putRegistered } = await import("../../legacy/node/src/profiles/registry.js");
 
 try {
@@ -29,7 +29,7 @@ try {
     {
       name: "gramini",
       provider: "anthropic",
-      dir: "/Users/u/.zclaude/profiles/gramini/home",
+      dir: "/Users/u/.cdeck/profiles/gramini/home",
       share: { history: false },
       account: {
         accountUuid: "a-1",
@@ -42,7 +42,7 @@ try {
     environment,
   );
   await putRegistered(
-    { name: "chinese", provider: "zai", label: "GLM", dir: "/Users/u/.zclaude/profiles/chinese/home" },
+    { name: "chinese", provider: "zai", label: "GLM", dir: "/Users/u/.cdeck/profiles/chinese/home" },
     environment,
   );
   await putRegistered(
@@ -113,7 +113,7 @@ try {
     profile: "gramini",
     account: "me@example.com",
     accountKey: "a-1/o-1",
-    configDir: "/Users/u/.zclaude/profiles/gramini/home",
+    configDir: "/Users/u/.cdeck/profiles/gramini/home",
     cwd: "/work",
     routed: true,
     pid: 4242,

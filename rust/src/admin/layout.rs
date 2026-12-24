@@ -1,4 +1,4 @@
-//! Where this zclaude lives and how it got there: the managed install in
+//! Where this cdeck lives and how it got there: the managed install in
 //! `<home>/bin`, a build in a source checkout, or a binary somewhere else.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use crate::model::paths::Home;
 /// How the running binary was installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// `<home>/bin/zclaude`, put there by the installer or `self install`.
+    /// `<home>/bin/cdeck`, put there by the installer or `self install`.
     Managed,
     /// A cargo build inside a source checkout: updated with git and cargo.
     Checkout,
@@ -30,11 +30,7 @@ impl Kind {
 /// The file name of the binary on this platform.
 #[must_use]
 pub const fn binary_name() -> &'static str {
-    if cfg!(windows) {
-        "zclaude.exe"
-    } else {
-        "zclaude"
-    }
+    if cfg!(windows) { "cdeck.exe" } else { "cdeck" }
 }
 
 /// The directory the managed install lives in.
@@ -93,14 +89,14 @@ mod tests {
         let repo = dir.path().join("repo");
         std::fs::create_dir_all(repo.join("rust/target/release")).unwrap();
         std::fs::write(repo.join("rust/Cargo.toml"), "").unwrap();
-        std::fs::write(repo.join("rust/target/release/zclaude"), "x").unwrap();
+        std::fs::write(repo.join("rust/target/release/cdeck"), "x").unwrap();
         assert_eq!(
-            kind_of(&repo.join("rust/target/release/zclaude"), &home),
+            kind_of(&repo.join("rust/target/release/cdeck"), &home),
             Kind::Checkout
         );
 
         std::fs::create_dir_all(dir.path().join("usr")).unwrap();
-        std::fs::write(dir.path().join("usr/zclaude"), "x").unwrap();
-        assert_eq!(kind_of(&dir.path().join("usr/zclaude"), &home), Kind::Other);
+        std::fs::write(dir.path().join("usr/cdeck"), "x").unwrap();
+        assert_eq!(kind_of(&dir.path().join("usr/cdeck"), &home), Kind::Other);
     }
 }

@@ -9,7 +9,7 @@
 //! ```json
 //! "work": {
 //!   "name": "work", "provider": "anthropic", "label": "Work", "createdAt": "2026-12-20T09:00:00.000Z",
-//!   "login": { "dir": "/Users/u/.zclaude/profiles/work/home",
+//!   "login": { "dir": "/Users/u/.cdeck/profiles/work/home",
 //!              "share": { "config": true, "history": false },
 //!              "account": { "accountUuid": "a-1", "organizationUuid": "o-1", "email": null,
 //!                           "organization": null, "boundAt": null } },
@@ -189,7 +189,7 @@ const fn default_stand_in() -> Tier {
     Tier::T3
 }
 
-/// A profile taken out of contention by hand (`zclaude account lock`): the router never
+/// A profile taken out of contention by hand (`cdeck account lock`): the router never
 /// sends it work, so the account stays untouched for use elsewhere. Written as
 /// `lock: {"until": <ISO-8601 or null>, "why": <text or null>}` and absent when unlocked.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]

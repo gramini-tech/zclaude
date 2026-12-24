@@ -280,7 +280,7 @@ pub fn open_journal(text: &str, vault_key: &Key) -> Result<Journal, CryptoError>
         .filter(|j| j.machine == machine)
         .ok_or_else(|| {
             CryptoError::Format(format!(
-                "The journal of {machine} is not in the format this zclaude reads. Run `zclaude sync off --erase`, then `zclaude sync on`."
+                "The journal of {machine} is not in the format this cdeck reads. Run `cdeck sync off --erase`, then `cdeck sync on`."
             ))
         })
 }

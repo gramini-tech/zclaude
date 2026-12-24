@@ -257,14 +257,14 @@ fn a_key_for_a_profile_not_here_yet_waits_and_an_unknown_kind_is_not_stored() {
 }
 
 #[test]
-fn a_key_this_zclaude_does_not_know_is_reported_not_applied() {
+fn a_key_this_cdeck_does_not_know_is_reported_not_applied() {
     let m = machine();
     let (mut local, _) = local_with_daemon(&m);
     assert!(
         local
             .apply("future/thing", &json!(1))
             .unwrap()
-            .contains("update zclaude")
+            .contains("update cdeck")
     );
 }
 

@@ -155,7 +155,7 @@ pub(crate) fn is_v1_record(value: &Value) -> bool {
 }
 
 /// A version 1 synced profile value in the version 2 portable shape (`sync::local::portable`),
-/// for a vault an earlier zclaude wrote to. A login's `dir` never travelled, so none is
+/// for a vault an earlier cdeck wrote to. A login's `dir` never travelled, so none is
 /// required here; a server's entry is read as Node's `sanitizeLocal` read it. `None` for a
 /// value that is not version 1 or could not be read.
 #[must_use]

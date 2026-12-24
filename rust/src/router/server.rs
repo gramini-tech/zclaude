@@ -1,5 +1,5 @@
 //! The router's HTTP side (Node's router/server.js and the session path of
-//! handler.js): 127.0.0.1 only, `/__zclaude/healthz`, the Host check,
+//! handler.js): 127.0.0.1 only, `/__cdeck/healthz`, the Host check,
 //! admission by token, and every other request relayed. This first cut relays
 //! on the session's own login only (Node's `passthroughOnly` table); account
 //! selection, retries and the ledger build on it.
@@ -47,7 +47,7 @@ pub struct Router {
     /// Where `session` and `anthropic` targets go: the API, or a test's fake.
     pub anthropic_base: String,
     pub upstream_timeout: Duration,
-    /// zclaude's home, for the ledger; `None` keeps no ledger (tests that do not look at it).
+    /// cdeck's home, for the ledger; `None` keeps no ledger (tests that do not look at it).
     pub home: Option<std::path::PathBuf>,
     /// The tier table: what a request's model id is routed as.
     pub tiers: Tiers,
@@ -139,7 +139,7 @@ pub async fn serve(listener: TcpListener, router: Arc<Router>) -> std::io::Resul
     }
 }
 
-/// Where the daemon listens (`ZCLAUDE_LISTEN` in ~/.zclaude/settings).
+/// Where the daemon listens (`CDECK_LISTEN` in ~/.cdeck/settings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listen {
     /// Every IPv4 interface, so the LAN and a VPN (Tailscale) reach it: the default.
@@ -193,7 +193,7 @@ const API_BODY_CAP: usize = 1_048_576;
 /// One admitted call of the API: `events` is the change feed as server-sent
 /// events; anything else goes to the app's areas, off the async runtime.
 async fn api(router: &Router, request: Request<Incoming>, path: &str) -> Response<Body> {
-    let rest = path.trim_start_matches("/__zclaude/api/").to_owned();
+    let rest = path.trim_start_matches("/__cdeck/api/").to_owned();
     if rest == "events" && request.method() == http::Method::GET {
         return events(router);
     }
@@ -310,9 +310,14 @@ fn tokio_stream_of(
 /// from the network (LAN, VPN) must name this machine by an IP address or one of
 /// its own names (so a rebinding page cannot reach it), and its data-plane
 /// requests must carry the router token (never relayed on its own login).
-async fn handle(router: &Router, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
+async fn handle(
+    router: &Router,
+    mut request: Request<Incoming>,
+    peer: SocketAddr,
+) -> Response<Body> {
+    crate::former::request(&mut request);
     let path = request.uri().path().to_owned();
-    if path == "/__zclaude/healthz" {
+    if path == "/__cdeck/healthz" {
         return healthz(router);
     }
     let local = peer.ip().is_loopback();
@@ -330,11 +335,11 @@ async fn handle(router: &Router, request: Request<Incoming>, peer: SocketAddr) -
         );
     }
     // The control plane is not counted as served (Node counts the data plane only).
-    if path.starts_with("/__zclaude/") {
+    if path.starts_with("/__cdeck/") {
         let own = crate::router::control::OWN_API
             .iter()
-            .any(|p| path.strip_prefix("/__zclaude") == Some(p));
-        let to_app = path.starts_with("/__zclaude/api/") && !own;
+            .any(|p| path.strip_prefix("/__cdeck") == Some(p));
+        let to_app = path.starts_with("/__cdeck/api/") && !own;
         // Answered here, or admitted to the app; nothing borrowed from the request outlives this block.
         let refused = {
             let state = || state_of(router);
@@ -375,7 +380,7 @@ async fn handle(router: &Router, request: Request<Incoming>, peer: SocketAddr) -
         return fail(
             StatusCode::UNAUTHORIZED,
             "authentication_error",
-            "a request from another machine needs this router's token in x-zclaude-token",
+            "a request from another machine needs this router's token in x-cdeck-token",
         );
     }
     relay(router, request).await
@@ -445,7 +450,7 @@ fn network_host(host: Option<&http::HeaderValue>, port: u16, names: &[String]) -
 /// The token compared in constant time (its length is not secret).
 fn admitted(router: &Router, headers: &http::HeaderMap) -> bool {
     let given = headers
-        .get("x-zclaude-token")
+        .get("x-cdeck-token")
         .and_then(|v| v.to_str().ok())
         .map_or("", str::trim);
     let want = router.token.as_bytes();
@@ -646,7 +651,7 @@ fn with_sit_outs(routing: &Routing, now_ms: u64) -> serde_json::Value {
     accounts
 }
 
-/// `/__zclaude/api/state` (Node's control.js `state`): the router, the table, the
+/// `/__cdeck/api/state` (Node's control.js `state`): the router, the table, the
 /// accounts as the snapshot sees them, who sits out, and a summary of recent rows.
 fn state_of(router: &Router) -> serde_json::Value {
     let routing = router
@@ -717,7 +722,7 @@ fn state_of(router: &Router) -> serde_json::Value {
     })
 }
 
-/// Who answered, as the ledger and `x-zclaude-target` name it (Node's `whoAnswered`).
+/// Who answered, as the ledger and `x-cdeck-target` name it (Node's `whoAnswered`).
 fn via_of(target: &Resolved) -> String {
     match target {
         Resolved::Session { .. } => "own login".into(),
@@ -954,7 +959,7 @@ fn nothing_to_give(router: &Router, tier: Tier, refusals: &[String]) -> (String,
         format!("{}; no other account has room", each.join("; "))
     };
     let message = format!(
-        "nothing can take {tier} work now ({why}). `zclaude router status` shows when that changes"
+        "nothing can take {tier} work now ({why}). `cdeck router status` shows when that changes"
     );
     (why, message)
 }
@@ -1097,7 +1102,7 @@ fn ledger_account(router: &Router, request: &Classified, target: &Resolved) -> O
 }
 
 /// The login auto mode's command check goes to Claude with. A routed session's own
-/// Authorization is the router's token (zclaude injects it), which Anthropic refuses, so
+/// Authorization is the router's token (cdeck injects it), which Anthropic refuses, so
 /// the check uses the session's own account login, as the router does for the session's
 /// own turns; with no such login it keeps what the session sent.
 fn check_logins(

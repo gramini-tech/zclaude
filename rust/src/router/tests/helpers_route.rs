@@ -160,7 +160,7 @@ async fn haiku(router: &str, checked: bool) -> String {
     reqwest::Client::new()
         .post(format!("{router}/v1/messages"))
         .header("authorization", "Bearer session-oauth")
-        .header("x-zclaude-token", "zcr_test-token-0123456789abcdef")
+        .header("x-cdeck-token", "zcr_test-token-0123456789abcdef")
         .body(body.to_string())
         .send()
         .await

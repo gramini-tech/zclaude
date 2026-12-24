@@ -1,5 +1,5 @@
 //! The launch table (launch-table.js): what the `claude` shim needs to start
-//! claude on the right account without starting zclaude. It is shell code the
+//! claude on the right account without starting cdeck. It is shell code the
 //! shim sources, generated whole and never edited; every write that changes an
 //! answer deletes it (core's `invalidate_launch_table`) and the next launch
 //! that takes the slow path writes a new one, so a stale answer cannot outlive
@@ -85,7 +85,7 @@ pub fn shell_table(table: &Table) -> String {
         .as_ref()
         .map_or(("", 0), |(name, at)| (name.as_str(), at / 1000));
     let mut lines = vec![
-        "# Written by zclaude: the account a `claude` started here runs on. Generated, never edited; deleting it is safe.".to_owned(),
+        "# Written by cdeck: the account a `claude` started here runs on. Generated, never edited; deleting it is safe.".to_owned(),
         format!("ZC_V={TABLE_VERSION}"),
         format!("ZC_CLAUDE={}", crate::model::proc::sh_quote(&table.claude)),
         format!("ZC_ACTIVE={}", crate::model::proc::sh_quote(&table.active)),
@@ -178,14 +178,14 @@ mod tests {
             profiles: vec![
                 TableProfile {
                     name: "work".into(),
-                    dir: "/Users/u/.zclaude/profiles/work/home".into(),
+                    dir: "/Users/u/.cdeck/profiles/work/home".into(),
                     settings: Some(
-                        "/Users/u/.zclaude/profiles/work/session-settings-abc.json".into(),
+                        "/Users/u/.cdeck/profiles/work/session-settings-abc.json".into(),
                     ),
                 },
                 TableProfile {
                     name: "gramini".into(),
-                    dir: "/Users/u/.zclaude/profiles/gramini/home".into(),
+                    dir: "/Users/u/.cdeck/profiles/gramini/home".into(),
                     settings: None,
                 },
             ],
@@ -196,7 +196,7 @@ mod tests {
                 pid: 4242,
             }),
             extra: [
-                ("ZCLAUDE_NO_BANNER", "1"),
+                ("CDECK_NO_BANNER", "1"),
                 ("BAD-NAME", "x"),
                 ("QUOTED", "it's here"),
             ]

@@ -1,8 +1,8 @@
-// The page's way to the daemon: `api` for calls under /__zclaude/api, and
+// The page's way to the daemon: `api` for calls under /__cdeck/api, and
 // `followEvents` for the change feed behind api/events.
 
-const API = "/__zclaude/api";
-const CSRF_COOKIE = "zclaude_router_csrf";
+const API = "/__cdeck/api";
+const CSRF_COOKIE = "cdeck_router_csrf";
 const FIRST_WAIT_MS = 1000;
 const MAX_WAIT_MS = 30_000;
 
@@ -37,7 +37,7 @@ export class ApiError extends Error {
  */
 export function createApi({ fetchFn = fetch, csrf = csrfFrom() } = {}) {
   async function call(method, path, body) {
-    const json = { "content-type": "application/json", "x-zclaude-csrf": csrf };
+    const json = { "content-type": "application/json", "x-cdeck-csrf": csrf };
     const headers = method === "GET" ? {} : json;
     let response;
     try {
@@ -49,7 +49,7 @@ export function createApi({ fetchFn = fetch, csrf = csrfFrom() } = {}) {
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
-      throw new ApiError(0, "The zclaude daemon is not answering.");
+      throw new ApiError(0, "The cdeck daemon is not answering.");
     }
     const raw = await response.text();
     let value = null;

@@ -1,8 +1,8 @@
-//! The one editor setting zclaude writes: Claude Code's process wrapper
+//! The one editor setting cdeck writes: Claude Code's process wrapper
 //! (vscode/settings.js). The extension starts every session through
 //! `claudeCode.claudeProcessWrapper` when it is set and reads it afresh for
 //! each session, so writing it into each editor's user settings makes the
-//! editor follow `zclaude use` from the next session on, with no reload.
+//! editor follow `cdeck use` from the next session on, with no reload.
 //!
 //! The file is JSONC and people keep comments in it, so it is edited in place:
 //! only the property's own text changes (Node's jsonc-parser reformats the
@@ -85,7 +85,7 @@ fn settings_path(vars: &Vars, data_dir: &str) -> PathBuf {
     config.join(data_dir).join("User/settings.json")
 }
 
-/// Whether a wrapper path is zclaude's, and so ours to replace or remove: it ends in the
+/// Whether a wrapper path is cdeck's, and so ours to replace or remove: it ends in the
 /// wrapper's own file name.
 fn is_our_wrapper(value: &str) -> bool {
     let last = value.rsplit(['/', '\\']).next().unwrap_or(value);
@@ -154,7 +154,7 @@ pub struct WrapperSetting {
     pub path: PathBuf,
     /// The setting's value: `None` when the file does not set it.
     pub value: Option<String>,
-    /// Whether the value is zclaude's wrapper (a path ending in the wrapper's file name).
+    /// Whether the value is cdeck's wrapper (a path ending in the wrapper's file name).
     pub ours: bool,
 }
 
@@ -220,14 +220,14 @@ mod tests {
 
     /// The wrapper as setup writes it on this platform (`.exe` on Windows, `shims::WRAPPER_SHIM`).
     const W: &str = if cfg!(windows) {
-        "/h/.zclaude/bin/claude-vscode-wrapper.exe"
+        "/h/.cdeck/bin/claude-vscode-wrapper.exe"
     } else {
-        "/h/.zclaude/bin/claude-vscode-wrapper"
+        "/h/.cdeck/bin/claude-vscode-wrapper"
     };
     const OLD: &str = if cfg!(windows) {
-        "/old/.zclaude/bin/claude-vscode-wrapper.exe"
+        "/old/.cdeck/bin/claude-vscode-wrapper.exe"
     } else {
-        "/old/.zclaude/bin/claude-vscode-wrapper"
+        "/old/.cdeck/bin/claude-vscode-wrapper"
     };
 
     fn set(text: &str) -> String {

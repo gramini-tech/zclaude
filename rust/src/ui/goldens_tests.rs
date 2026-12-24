@@ -19,6 +19,7 @@ use super::theme::Theme;
 use super::wizard::{self, ModelChoice, ModelEntry};
 use crate::ops::table::Counts;
 
+const BANNER_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/goldens/ui/banner.json");
 const BANNER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/goldens/ui/banner.json"
@@ -380,7 +381,7 @@ fn choice_run(file: &Value, case: &Value, colour: bool) -> Option<Run> {
             pick,
         ),
         "save-location" => run_view(
-            &mut wizard::save_location("/work/app/.zclaude/env", "/h/.zclaude/settings", true),
+            &mut wizard::save_location("/work/app/.cdeck/env", "/h/.cdeck/settings", true),
             &keys,
             columns,
             colour,
@@ -535,7 +536,7 @@ fn expected(case: &Value) -> Result<Value, Interrupted> {
 
 /// Set to write what the prompts draw now into the golden files instead of comparing
 /// (Node, which first recorded them, is gone; review the diff before committing it).
-const RECORD: &str = "ZCLAUDE_RECORD_UI_GOLDENS";
+const RECORD: &str = "CDECK_RECORD_UI_GOLDENS";
 
 fn check_file(raw: &str, path: &str, colour: bool) {
     let file: Value = serde_json::from_str(raw).unwrap();
@@ -602,10 +603,11 @@ fn every_prompt_and_menu_draws_what_was_recorded_without_colour() {
 }
 
 #[test]
-fn the_banner_is_node_s_in_each_colour_mode_and_width() {
-    let cases: Vec<Value> = serde_json::from_str(BANNER).unwrap();
+fn the_banner_is_as_recorded_in_each_colour_mode_and_width() {
+    let mut cases: Vec<Value> = serde_json::from_str(BANNER).unwrap();
     assert_eq!(cases.len(), 15);
-    for case in cases {
+    let recording = std::env::var_os(RECORD).is_some();
+    for case in &mut cases {
         let mode = match case["mode"].as_str().unwrap() {
             "none" => Mode::None,
             "256" => Mode::Palette256,
@@ -613,10 +615,19 @@ fn the_banner_is_node_s_in_each_colour_mode_and_width() {
         };
         let columns = usize::try_from(case["columns"].as_u64().unwrap()).unwrap();
         let version = case["version"].as_str().unwrap();
+        let drawn = banner::render_banner(columns, mode, version);
+        if recording {
+            case["text"] = drawn.into();
+            continue;
+        }
         assert_eq!(
-            banner::render_banner(columns, mode, version),
+            drawn,
             case["text"].as_str().unwrap(),
             "{mode:?} at {columns} columns"
         );
+    }
+    if recording {
+        let text = serde_json::to_string_pretty(&cases).unwrap() + "\n";
+        std::fs::write(BANNER_PATH, text).unwrap();
     }
 }

@@ -1,6 +1,6 @@
 //! Signal handling for a launch on unix, for as long as the child runs; dropping the guard
 //! restores the defaults. It is set up before the child is spawned, so no signal falls between
-//! the spawn and the handlers: one that would have killed zclaude there would leave claude
+//! the spawn and the handlers: one that would have killed cdeck there would leave claude
 //! running on a terminal the shell has taken back.
 
 use std::sync::Arc;

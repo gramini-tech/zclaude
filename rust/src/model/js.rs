@@ -1,4 +1,4 @@
-//! The few JavaScript behaviours zclaude's files depend on, so a value read or
+//! The few JavaScript behaviours cdeck's files depend on, so a value read or
 //! written here is the value Node reads or writes.
 
 use std::fmt::Write as _;

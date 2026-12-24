@@ -1,4 +1,4 @@
-# zclaude for VS Code
+# cdeck for VS Code
 
 A `zc` item in the status bar that shows how much of each Claude Code account is left and switches the
 account Claude Code sessions start on, for the whole machine or for one folder.
@@ -8,7 +8,7 @@ account Claude Code sessions start on, for the whole machine or for one folder.
 The item names the account a new session here starts on: `zc work` for the profile `work`, `zc <you>`
 (the local part of the address) for your default login, `zc auto` for whichever account the router
 ranks first. A pin mark means this folder has an account of its own; a warning mark means the claude
-shims are not installed, so the editor's sessions do not follow zclaude yet. A second item shows the
+shims are not installed, so the editor's sessions do not follow cdeck yet. A second item shows the
 permission mode new sessions start in (`claude`, `auto`, `edits` or `bypass`); clicking it moves to
 the next mode. Hovering the first opens the panel.
 
@@ -22,33 +22,33 @@ rest, and every one names what it does in its tooltip:
 - a check: new sessions start here; a pin: this folder is pinned here, and a click unpins it;
 - a pulse: the account answering now, and for which sessions;
 - a dot and a number: the sessions open on it, filled while one is working;
-- play: start new sessions on this account (`zclaude use`);
+- play: start new sessions on this account (`cdeck use`);
 - a padlock: lock the account so no new work goes to it, or, closed, why it is locked;
 - a red error in place of the numbers: the login has expired, is signed out, or holds another account.
-  The link under it names the account to sign in as and opens a terminal running `zclaude account login
+  The link under it names the account to sign in as and opens a terminal running `cdeck account login
 <name>`; for the default login, use `/login` in Claude Code. The status bar turns red and names the
   account too, and a notice asks once.
 
 The line of column titles has the router (a click turns it on or off), the roles mode when roles are
 in use, and sync (a click syncs now), then refresh, add an account, the console and the menu. Sentences
 appear under the accounts only when something needs you. Which account each kind of work goes to next,
-and by when an account must start being spent, is in the console and `zclaude router status`; [how
-zclaude chooses an account](https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md) explains
+and by when an account must start being spent, is in the console and `cdeck router status`; [how
+cdeck chooses an account](https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md) explains
 it.
 
 Clicking the item opens a menu in sections:
 
 - **New sessions start on**: Auto, the default login and each profile, with their usage and resets.
-- **This folder**: pin it to an account, or unpin it (`zclaude pin`).
+- **This folder**: pin it to an account, or unpin it (`cdeck pin`).
 - **Router**: sticky, balanced or off.
 - **More**: set up, run or stop sync, add an account (a terminal, because signing in needs a browser),
-  remove one behind a confirmation, refresh usage past the cache, and turn zclaude off.
+  remove one behind a confirmation, refresh usage past the cache, and turn cdeck off.
 
 A command that needs a terminal (signing in, adding an account, setting up sync) opens one in the
-editor area running zclaude itself, not typed into a shell.
+editor area running cdeck itself, not typed into a shell.
 
 After a switch, sessions already open move to the new account at their next turn boundary, with no
-reload: the wrapper `zclaude setup shims` installs relays each panel's claude and ends it there, and
+reload: the wrapper `cdeck setup shims` installs relays each panel's claude and ends it there, and
 the panel's next message starts a new claude on the new account, resuming the same transcript.
 
 With [sync](https://github.com/gramini-tech/zclaude#sync-the-same-profiles-on-every-machine) on, the
@@ -56,47 +56,47 @@ item shows sync's state and, when another machine asks to join, a notification w
 label and six-digit code and **Allow** / **Deny**: allow it only if the other screen shows the same
 code. Commands also turn the router on and off and start, run and stop sync.
 
-The status bar, its hover and the mode item refresh whenever the zclaude daemon announces a change
+The status bar, its hover and the mode item refresh whenever the cdeck daemon announces a change
 on its event stream (the account in use, a pin, the mode, the router, sync, a profile, a new order),
 and reads only what that change can have moved. Nothing is polled; focusing the window redraws from
 memory. When the daemon is not running the item says
 so, with the command that starts it, and comes back by itself once it does.
 
-**zclaude: Turn zclaude off** (also the last row of the item's menu) is the kill switch: every new
-Claude Code session, here and in every terminal, starts on your default login as if zclaude were not
-installed, and the sessions open here move at their next turn boundary. **zclaude: Turn zclaude back
+**cdeck: Turn cdeck off** (also the last row of the item's menu) is the kill switch: every new
+Claude Code session, here and in every terminal, starts on your default login as if cdeck were not
+installed, and the sessions open here move at their next turn boundary. **cdeck: Turn cdeck back
 on** restores the shims and routing as they were.
 
 ## How the editor reaches the account
 
-Every zclaude profile is its own `CLAUDE_CONFIG_DIR` with its own login. `zclaude setup shims`
-writes a wrapper, `~/.zclaude/bin/claude-vscode-wrapper`, and points Claude Code's
+Every cdeck profile is its own `CLAUDE_CONFIG_DIR` with its own login. `cdeck setup shims`
+writes a wrapper, `~/.cdeck/bin/claude-vscode-wrapper`, and points Claude Code's
 `claudeCode.claudeProcessWrapper` user setting at it in every installed editor. Claude Code reads that
-setting for each session it starts, so this works without a reload. The wrapper runs `zclaude exec`:
+setting for each session it starts, so this works without a reload. The wrapper runs `cdeck exec`:
 the folder's pin, else the machine's active account, decides the config directory, and the bundled
 claude starts in it. Nothing names a profile in your settings, and Z.ai profiles work too, since their
 key goes into the process environment.
 
-A wrapper someone else set is left alone. `zclaude setup shims --remove` removes zclaude's own. The
+A wrapper someone else set is left alone. `cdeck setup shims --remove` removes cdeck's own. The
 CLI is the one writer of that setting: this extension only asks it to.
 
 This extension never moves a login. Copying OAuth tokens between login stores gave one single-use
-refresh token two owners and logged people out, which is why zclaude chooses a directory per session
+refresh token two owners and logged people out, which is why cdeck chooses a directory per session
 instead.
 
 ## What it needs
 
-The Rust [zclaude](https://github.com/gramini-tech/zclaude) on the machine, with its daemon running
-(`zclaude setup services` installs it as a service; `zclaude router serve` runs it in a terminal):
+The Rust [cdeck](https://github.com/gramini-tech/zclaude) on the machine, with its daemon running
+(`cdeck setup services` installs it as a service; `cdeck router serve` runs it in a terminal):
 
 ```sh
 curl -fsSL https://gramini-tech.github.io/zclaude/install | bash
 ```
 
-When the daemon running has no API (a zclaude older than the Rust one) the item says so and offers
-`zclaude self update`. The extension speaks to zclaude only through the Rust daemon's API over HTTP
-(`/__zclaude/api/...`), finding it as the command line does: `ZCLAUDE_HOME`, else `~/.zclaude`, then
-`router/router.json` for the port and the token. It spawns no `zclaude` command to read or change
+When the daemon running has no API (a cdeck older than the Rust one) the item says so and offers
+`cdeck self update`. The extension speaks to cdeck only through the Rust daemon's API over HTTP
+(`/__cdeck/api/...`), finding it as the command line does: `CDECK_HOME`, else `~/.cdeck`, then
+`router/router.json` for the port and the token. It spawns no `cdeck` command to read or change
 anything, and it follows the daemon's change feed (`api/events`, server-sent events) so that every
 change is shown as the daemon announces it. The binary itself runs only where a terminal-style channel
 is needed: `sync on --editor` and `sync login --editor` (one JSON line per step on stdout, the
@@ -105,21 +105,21 @@ no credential logic of its own: every Keychain read happens in the daemon, which
 tests for that live.
 
 If VS Code was started from the dock on macOS its `PATH` is not your shell's, so the extension also
-looks where the Rust installer puts zclaude: `~/.zclaude/bin` (or `$ZCLAUDE_HOME/bin`), a link in
-`~/.local/bin` or `~/bin`, and Homebrew. When it still cannot find zclaude, a command that needs the
-binary (setting up sync, signing in, updating) says so; set `zclaude.path`. Reading the status bar
+looks where the Rust installer puts cdeck: `~/.cdeck/bin` (or `$CDECK_HOME/bin`), a link in
+`~/.local/bin` or `~/bin`, and Homebrew. When it still cannot find cdeck, a command that needs the
+binary (setting up sync, signing in, updating) says so; set `cdeck.path`. Reading the status bar
 needs no binary, only the daemon.
 
 ## Settings
 
-| Setting             | Default | What it does                                                                               |
-| ------------------- | ------- | ------------------------------------------------------------------------------------------ |
-| `zclaude.path`      | `""`    | Where the `zclaude` command is. Empty means search `PATH` and the usual install locations. |
-| `zclaude.showUsage` | `true`  | Show each account's usage reading in the hover. The daemon caches each reading.            |
+| Setting           | Default | What it does                                                                             |
+| ----------------- | ------- | ---------------------------------------------------------------------------------------- |
+| `cdeck.path`      | `""`    | Where the `cdeck` command is. Empty means search `PATH` and the usual install locations. |
+| `cdeck.showUsage` | `true`  | Show each account's usage reading in the hover. The daemon caches each reading.          |
 
 ## Notes
 
-- Local model servers (`zclaude account add <name> --provider local`) show as your own server, with no
+- Local model servers (`cdeck account add <name> --provider local`) show as your own server, with no
   limits: they take subagent work through the router and are never offered as an account to use or pin.
 - Two profiles signed in to one account report one quota, so their rows show the same numbers, and each
   row names the other.
@@ -127,5 +127,5 @@ needs no binary, only the daemon.
 
 ## Licence
 
-MIT, © 2026 Gramini Labs. Part of [zclaude](https://github.com/gramini-tech/zclaude), built by
+MIT, © 2026 Gramini Labs. Part of [cdeck](https://github.com/gramini-tech/zclaude), built by
 [Gramini Labs](https://gramini.com).

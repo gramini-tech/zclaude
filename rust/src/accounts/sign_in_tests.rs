@@ -32,7 +32,7 @@ fn a_sign_in_that_names_no_account_is_refused() {
     );
     assert_eq!(
         fix.as_deref(),
-        Some("Run `zclaude account login work` again.")
+        Some("Run `cdeck account login work` again.")
     );
 }
 

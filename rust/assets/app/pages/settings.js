@@ -10,10 +10,10 @@ import { killSwitch, modeForm } from "./router.js";
 export const SHIMS_OFF_QUESTION =
   "Remove the shims? Plain `claude` is Claude Code's own again in new terminals, and updates leave the shims out until you install them again.";
 export const EDITOR_OFF_QUESTION =
-  "Remove the zclaude item from your editors? Claude Code there goes back to its own login.";
+  "Remove the cdeck item from your editors? Claude Code there goes back to its own login.";
 export const RENEWAL_OFF_QUESTION = "Remove the renewal schedule? Logins are renewed only when a session needs one.";
 export const RESTART_QUESTION =
-  "Restart the daemon? Sessions routed through it reconnect, and this page's session ends: open it again with `zclaude open`.";
+  "Restart the daemon? Sessions routed through it reconnect, and this page's session ends: open it again with `cdeck open`.";
 
 /** The renewal schedule as a sentence. */
 export function renewalLine(renewal) {
@@ -63,7 +63,7 @@ function shimsBlock(data, actions) {
     el("p", {}, state),
     el("p", {
       class: "muted",
-      text: "The shims make plain `claude` (in terminals and editors) start through zclaude.",
+      text: "The shims make plain `claude` (in terminals and editors) start through cdeck.",
     }),
     facts([
       ["Folder", shims.dir],

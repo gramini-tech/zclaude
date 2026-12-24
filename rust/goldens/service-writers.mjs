@@ -16,14 +16,14 @@ const { KEYS_SERVICE } = await import("../../legacy/node/src/sync/keys-agent.js"
 const schedule = await import("../../legacy/node/src/renew/schedule.js");
 const { scopedLabel, scopedUnit, serviceScope } = await import("../../legacy/node/src/os-service.js");
 
-// A scratch zclaude home gets a scope; the account's own ~/.zclaude gets none.
+// A scratch cdeck home gets a scope; the account's own ~/.cdeck gets none.
 // eslint-disable-next-line sonarjs/publicly-writable-directories -- a path string the name writers put into their texts; nothing is written there
-const scratch = { HOME: "/Users/u", ZCLAUDE_HOME: "/tmp/zc-golden/home" };
-const own = { HOME: "/Users/u", ZCLAUDE_HOME: path.join(userInfo().homedir, ".zclaude") };
+const scratch = { HOME: "/Users/u", CDECK_HOME: "/tmp/zc-golden/home" };
+const own = { HOME: "/Users/u", CDECK_HOME: path.join(userInfo().homedir, ".cdeck") };
 // A space and an ampersand in the binary path exercise XML escaping and systemd quoting.
-const plain = ["/Users/u/.zclaude/bin/zclaude"];
-const spaced = ["/Users/u/My Apps & Co/zclaude"];
-const logs = "/Users/u/.zclaude/logs";
+const plain = ["/Users/u/.cdeck/bin/cdeck"];
+const spaced = ["/Users/u/My Apps & Co/cdeck"];
+const logs = "/Users/u/.cdeck/logs";
 const router = [...plain, "router", "serve"];
 const spacedRouter = [...spaced, "router", "serve"];
 const routerLogs = { logFile: `${logs}/router.log` };
@@ -62,15 +62,15 @@ for (const [name, text] of Object.entries(files)) await writeFile(path.join(out,
 
 const xdg = { ...scratch, XDG_CONFIG_HOME: "/Users/u/.config" };
 // eslint-disable-next-line sonarjs/publicly-writable-directories -- a second home path, so the scope is seen to differ from the first
-const other = { HOME: "/Users/u", ZCLAUDE_HOME: "/tmp/other" };
+const other = { HOME: "/Users/u", CDECK_HOME: "/tmp/other" };
 const names = {
   scratchScope: serviceScope(scratch),
   ownScope: serviceScope(own),
   routerLabelScratch: routerLabel(scratch),
   routerLabelOwn: routerLabel(own),
-  syncLabelScratch: scopedLabel("com.zclaude.sync", scratch),
-  keysUnitScratch: scopedUnit("zclaude-keys.service", scratch),
-  renewTimerScratch: scopedUnit("zclaude-renew.timer", scratch),
+  syncLabelScratch: scopedLabel("dev.cdeck.sync", scratch),
+  keysUnitScratch: scopedUnit("cdeck-keys.service", scratch),
+  renewTimerScratch: scopedUnit("cdeck-renew.timer", scratch),
   renewLabelScratch: schedule.LABEL(scratch),
   renewTimerPaths: schedule.timerPaths(xdg),
   syncAgentPath: sync.agentPath(scratch),
@@ -83,7 +83,7 @@ process.stdout.write(`wrote ${Object.keys(files).length + 1} goldens into ${out}
 
 // renew.json, through Node's own writer into a scratch home.
 const { writeRenewState } = await import("../../legacy/node/src/renew/state.js");
-const scratchHome = await mkdtemp(path.join(tmpdir(), "zclaude-service-goldens-"));
+const scratchHome = await mkdtemp(path.join(tmpdir(), "cdeck-service-goldens-"));
 try {
   await writeRenewState(
     {
@@ -97,7 +97,7 @@ try {
       },
       rotates: true,
     },
-    { ...process.env, ZCLAUDE_HOME: scratchHome },
+    { ...process.env, CDECK_HOME: scratchHome },
   );
   await copyFile(path.join(scratchHome, "renew.json"), path.join(out, "renew.json"));
 } finally {

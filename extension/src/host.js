@@ -15,9 +15,9 @@ const state = {
   item: undefined,
   /** The second item: the permission mode new sessions start in, which a click cycles. */
   modeItem: undefined,
-  /** zclaude's binary, found when a command needs to run it. */
+  /** cdeck's binary, found when a command needs to run it. */
   binary: null,
-  /** The zclaude output channel, made on the first line logged. */
+  /** The cdeck output channel, made on the first line logged. */
   output: undefined,
   /** The console's editor tab, while it is open. */
   panel: undefined,
@@ -60,9 +60,9 @@ function sayOutage(error) {
   tell(`${sentence} ${error.hint ?? ""}`.trim(), "warning");
 }
 
-/** One line in the zclaude output channel, made here on the first call. */
+/** One line in the cdeck output channel, made here on the first call. */
 function log(text) {
-  state.output ??= vscode.window.createOutputChannel("zclaude");
+  state.output ??= vscode.window.createOutputChannel("cdeck");
   state.output.appendLine(text.trimEnd());
 }
 

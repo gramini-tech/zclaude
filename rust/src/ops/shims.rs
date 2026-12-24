@@ -13,7 +13,7 @@ pub(crate) fn status(ctx: &Ctx<'_>) -> Value {
     call(ctx, "GET").and_then(Result::ok).unwrap_or(Value::Null)
 }
 
-/// Write the shims (what `zclaude on` puts back).
+/// Write the shims (what `cdeck on` puts back).
 pub(crate) fn install(ctx: &Ctx<'_>) -> Result<Value, ApiError> {
     call(ctx, "POST").unwrap_or(Ok(Value::Null))
 }

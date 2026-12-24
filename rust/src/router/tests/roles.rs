@@ -85,8 +85,8 @@ async fn send(router: &str, body: &serde_json::Value) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("{router}/v1/messages"))
         .header("authorization", "Bearer client")
-        .header("x-zclaude-token", TOKEN)
-        .header("x-zclaude-profile", "main")
+        .header("x-cdeck-token", TOKEN)
+        .header("x-cdeck-profile", "main")
         .body(body.to_string())
         .send()
         .await
@@ -133,22 +133,22 @@ async fn a_subagents_requests_go_to_the_profile_holding_its_role() {
     let main_turn = serde_json::json!({ "model": "claude-opus-5", "stream": true,
         "system": "You are Claude Code.", "messages": [{ "role": "user", "content": "survey the ranking" }] });
     let reply = send(&url, &main_turn).await;
-    assert_eq!(reply.headers()["x-zclaude-target"], "session/own login");
+    assert_eq!(reply.headers()["x-cdeck-target"], "session/own login");
     assert_eq!(reply.text().await.unwrap(), AGENT_STREAM, "bytes untouched");
 
     let first = send(&url, &subagent_turn(false)).await;
-    assert_eq!(first.headers()["x-zclaude-target"], "any/scout");
+    assert_eq!(first.headers()["x-cdeck-target"], "any/scout");
     let _ = first.text().await.unwrap();
     let later = send(&url, &subagent_turn(true)).await;
     assert_eq!(
-        later.headers()["x-zclaude-target"],
+        later.headers()["x-cdeck-target"],
         "any/scout",
         "every turn of the subagent's conversation"
     );
     let _ = later.text().await.unwrap();
     let main_again = send(&url, &main_turn).await;
     assert_eq!(
-        main_again.headers()["x-zclaude-target"],
+        main_again.headers()["x-cdeck-target"],
         "session/own login",
         "the main agent stays on its master"
     );

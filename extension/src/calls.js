@@ -10,7 +10,7 @@ const { View } = require("./view.js");
 const { folder, state, log, sayOutage, tell } = require("./host.js");
 
 function settings() {
-  return vscode.workspace.getConfiguration("zclaude");
+  return vscode.workspace.getConfiguration("cdeck");
 }
 
 /**
@@ -25,7 +25,7 @@ async function optional(path, fallback = null) {
     return value && typeof value === "object" && !Array.isArray(value) ? value : fallback;
   } catch (error) {
     if (error.kind !== "refused") throw error;
-    log(`zclaude ${path}: ${error.message}`);
+    log(`cdeck ${path}: ${error.message}`);
     return fallback;
   }
 }

@@ -1,4 +1,4 @@
-//! Claude Code's own settings files, read only (claude-settings.js): zclaude
+//! Claude Code's own settings files, read only (claude-settings.js): cdeck
 //! never writes into them, it only needs to know when an `env` block there
 //! would outrank the environment it is about to set. Claude Code applies its
 //! tiers in order (user, project, local, managed) and each tier's `env` block
@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::launch::envs::Vars;
 
-/// Variables zclaude sets for a session which a settings `env` block could override.
+/// Variables cdeck sets for a session which a settings `env` block could override.
 const SESSION_KEYS: [&str; 9] = [
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_AUTH_TOKEN",
@@ -24,7 +24,7 @@ const SESSION_KEYS: [&str; 9] = [
     "CLAUDE_CONFIG_DIR",
 ];
 
-/// Aliases resolve through the `ANTHROPIC_DEFAULT_*` values zclaude sets, so they are not a conflict.
+/// Aliases resolve through the `ANTHROPIC_DEFAULT_*` values cdeck sets, so they are not a conflict.
 const ALIAS_MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

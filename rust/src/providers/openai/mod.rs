@@ -45,7 +45,7 @@ static AUTH: [AuthScheme; 2] = [
         kind: AuthKind::SubscriptionOAuth,
         sign_in: &[SignIn::BrowserPkce],
         isolation: Isolation::PerDir { env: "CODEX_HOME" },
-        refresher: Refresher::Zclaude,
+        refresher: Refresher::Cdeck,
         syncs: false,
         enabled: false,
     },
@@ -170,7 +170,7 @@ mod tests {
         );
         let value = |k: &str| got.seen.header(k).unwrap().to_owned();
         assert_eq!(value("authorization"), "Bearer sk-test-key");
-        assert_eq!(value("user-agent"), "zclaude-router");
+        assert_eq!(value("user-agent"), "cdeck-router");
         assert_eq!(value("accept"), "text/event-stream");
         assert_eq!(got.body["model"], "gpt-6.2-sol");
         assert_eq!(got.body["max_completion_tokens"], 64);

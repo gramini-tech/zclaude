@@ -4,7 +4,7 @@
 //! nowhere else, so a profile needs that file to carry the user's hooks,
 //! permissions, env and status line. It cannot be a symlink: Claude Code writes
 //! the file with a temp file and a rename, which would replace the link with a
-//! copy. So zclaude writes the copy and remembers what it wrote
+//! copy. So cdeck writes the copy and remembers what it wrote
 //! (`settings.base.json` beside the profile's home). Next time, any difference
 //! between the profile's file and that base is something Claude Code wrote inside
 //! the profile, and it is folded back into the default settings.json before the
@@ -29,7 +29,7 @@ const STAMP_FILE: &str = "settings.base.stamp";
 /// How often a plan is remade when another session changed the files under it.
 const MAX_ATTEMPTS: usize = 3;
 
-/// The arguments of a launch without the settings file zclaude wrote for an earlier session. Such a
+/// The arguments of a launch without the settings file cdeck wrote for an earlier session. Such a
 /// file names that session's profile to the router, and Claude Code repeats it in the command it
 /// suggests for resuming: pasted under another account, every request carried the wrong name (mini,
 /// 22 Dec 2026: a session on the default login filed its usage under gramini). The launch adds its own.

@@ -65,7 +65,7 @@ pub struct AccountState {
     pub drifted: bool,
     /// The account the profile is for, as a person reads it: who to sign in as when it needs it.
     pub own: Option<String>,
-    /// Taken out of contention by hand (`zclaude account lock`), while the lock holds.
+    /// Taken out of contention by hand (`cdeck account lock`), while the lock holds.
     pub locked: Option<Hold>,
     /// Five-hour windows per weekly budget, learned from its readings (`None`: the prior).
     pub windows_per_week: Option<f64>,
@@ -278,7 +278,7 @@ pub struct Machine {
     pub home: Home,
     pub env: Env,
     pub cwd: PathBuf,
-    /// The tier table (built in, with `~/.zclaude/tiers.json` over it), read once.
+    /// The tier table (built in, with `~/.cdeck/tiers.json` over it), read once.
     pub tiers: Tiers,
     zai_models: Mutex<Vec<ModelEntry>>,
     /// Each Google profile's models as its key lists them (`refresh_google_models`).
@@ -389,7 +389,7 @@ impl Machine {
         Registry::read(&self.home.registry(), &self.cwd).0
     }
 
-    /// Node's `loadCredential` for Z.ai: the secure store's `zclaude` item for the profile's
+    /// Node's `loadCredential` for Z.ai: the secure store's `cdeck` item for the profile's
     /// directory, else its file (`accounts::store::key_at`).
     pub fn zai_key(&self, profile: Option<&str>) -> Result<String, String> {
         let record = self
@@ -1102,7 +1102,7 @@ mod tests {
             });
             std::fs::write(home.usage(), usage.to_string()).unwrap();
         };
-        let env = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let env = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
         let machine = Machine::new(home.clone(), env, PathBuf::from("/"));
         let signed_out = || {
             machine
@@ -1144,7 +1144,7 @@ mod tests {
         let registry = serde_json::json!({ "version": 1, "profiles": {
             "work": { "provider": "anthropic", "dir": config.to_str() } } });
         std::fs::write(home.registry(), registry.to_string()).unwrap();
-        let env = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let env = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
         let machine = Machine::new(home, env, PathBuf::from("/"));
         let sent = |token: &str| {
             let mut headers = http::HeaderMap::new();
@@ -1174,7 +1174,7 @@ mod tests {
         let registry = serde_json::json!({ "version": 1, "profiles": {
             "work": { "provider": "anthropic", "dir": config.to_str() } } });
         std::fs::write(home.registry(), registry.to_string()).unwrap();
-        let env = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let env = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
         let machine = Machine::new(home.clone(), env, PathBuf::from("/"));
         store("one");
         assert_eq!(machine.accounts().len(), 1);
@@ -1245,7 +1245,7 @@ mod tests {
                        "lock": { "until": ends(1), "why": null } },
         } });
         std::fs::write(home.registry(), registry.to_string()).unwrap();
-        let env = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let env = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
         let machine = Machine::new(home, env, PathBuf::from("/"));
         let snapshot = machine.snapshot();
         assert_eq!(
@@ -1300,7 +1300,7 @@ mod tests {
                 "zai:glm": { "state": "ok", "fiveHour": { "pct": 20, "resetsAt": ahead } },
             } });
         std::fs::write(home.usage(), usage.to_string()).unwrap();
-        let env = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let env = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
         let machine = Machine::new(home.clone(), env, PathBuf::from("/"));
         let accounts = machine.accounts();
         let by = |name: &str| accounts.iter().find(|a| a.name == name).unwrap();
@@ -1325,7 +1325,7 @@ mod tests {
         assert_eq!(
             scoped,
             [("Opus", &[Tier::T2][..])],
-            "a scope the table has no model for binds nothing zclaude can place, and is left out"
+            "a scope the table has no model for binds nothing cdeck can place, and is left out"
         );
         // Allowed by the owner, it counts again.
         std::fs::write(crate::model::roles::file(&home), r#"{"overageOk":true}"#).unwrap();

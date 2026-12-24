@@ -34,7 +34,7 @@ pub fn text(value: &Value, key: &str) -> String {
 pub fn profile(client: &Client, name: &str, what: Option<&str>) -> Result<Value, CliError> {
     if name.is_empty() {
         return Err(CliError::usage("Which profile?")
-            .with_hint("Run `zclaude account list` to see the names."));
+            .with_hint("Run `cdeck account list` to see the names."));
     }
     let value = client.get(&format!("profiles/{name}"))?;
     if value.get("provider").and_then(Value::as_str) == Some("local")

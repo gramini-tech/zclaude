@@ -9,7 +9,7 @@ const { DEFAULT_LOGIN, profilesOf } = require("./accounts.js");
 const { ask, change, readRoles, readView } = require("./calls.js");
 const { assignable, modeChoices, roleChoices } = require("./roles.js");
 const { refreshAll } = require("./bar.js");
-const { zclaudeTerminal } = require("./terminal.js");
+const { cdeckTerminal } = require("./terminal.js");
 const { folder, tell } = require("./host.js");
 const { durations, isManual, lockBody, lockedLine, unlockQuestion } = require("./lock.js");
 
@@ -58,12 +58,12 @@ async function offerRestart(message) {
 async function installShims() {
   if (!(await change("POST", "setup/shims", null, "install the claude shims"))) return;
   await refreshAll();
-  await offerRestart("Claude Code sessions in this editor now follow `zclaude use`.");
+  await offerRestart("Claude Code sessions in this editor now follow `cdeck use`.");
 }
 
 /** Signing in needs a browser and a terminal, so this opens one. */
 function addProfile() {
-  zclaudeTerminal("zclaude: add account", ["account", "add"]);
+  cdeckTerminal("cdeck: add account", ["account", "add"]);
 }
 
 async function removeProfile(entries) {

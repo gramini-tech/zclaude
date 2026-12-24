@@ -1,4 +1,4 @@
-//! zclaude in Rust: one binary for the daemon (`zclaude router serve`, which
+//! cdeck in Rust: one binary for the daemon (`cdeck router serve`, which
 //! routes and serves the console and the API) and the command line, whose
 //! commands each belong to one area crate and reach the machine's state
 //! through the daemon's API.
@@ -6,26 +6,26 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
+use cdeck::model::api::{Call, Client, Ctx, Reply, query_value};
+use cdeck::model::cli::{self, CliError, Outcome, Parsed};
+use cdeck::model::env::Env;
+use cdeck::model::logger;
 use serde_json::json;
-use zclaude::model::api::{Call, Client, Ctx, Reply, query_value};
-use zclaude::model::cli::{self, CliError, Outcome, Parsed};
-use zclaude::model::env::Env;
-use zclaude::model::logger;
 
 /// This build's version, as the run log's header and `--version` print it.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-use zclaude::model::paths::Home;
-use zclaude::model::route_table::RouteTable;
-use zclaude::model::router_state::{self, RouterState};
-use zclaude::router::machine::Machine;
-use zclaude::router::server::{self, ANTHROPIC_BASE, Router};
+use cdeck::model::paths::Home;
+use cdeck::model::route_table::RouteTable;
+use cdeck::model::router_state::{self, RouterState};
+use cdeck::router::machine::Machine;
+use cdeck::router::server::{self, ANTHROPIC_BASE, Router};
 
 fn main() -> std::process::ExitCode {
     // On Windows a `claude.exe` or `claude-vscode-wrapper.exe` in the shim directory is this
-    // binary under another name: it only forwards to the zclaude beside it.
+    // binary under another name: it only forwards to the cdeck beside it.
     #[cfg(windows)]
-    if let Some(shim) = zclaude::launch::started_as_shim() {
-        return zclaude::launch::forward_as_shim(
+    if let Some(shim) = cdeck::launch::started_as_shim() {
+        return cdeck::launch::forward_as_shim(
             shim,
             &std::env::args_os().skip(1).collect::<Vec<_>>(),
         );
@@ -34,12 +34,12 @@ fn main() -> std::process::ExitCode {
     let daemon = matches!(argv.first().map(String::as_str), Some("router"))
         && matches!(argv.get(1).map(String::as_str), Some("serve" | "snapshot"));
     if argv.first().map(String::as_str) == Some("host") {
-        return zclaude::host::main(argv.get(1..).unwrap_or_default());
+        return cdeck::host::main(argv.get(1..).unwrap_or_default());
     }
     let env = Env::process();
     // The MCP server owns stdout for protocol: no banner, no run log on it.
     if argv.first().map(String::as_str) == Some("mcp") && argv.len() == 1 {
-        return zclaude::mcp::serve_stdio(&env);
+        return cdeck::mcp::serve_stdio(&env);
     }
     if daemon {
         // The daemon's run log, with its events also on stderr (launchd keeps that stream).
@@ -95,28 +95,28 @@ fn main() -> std::process::ExitCode {
 fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
     cli::set_levels(parsed.flag("quiet"), parsed.flag("verbose"));
     match parsed.command.as_str() {
-        "launch" | "exec" => zclaude::launch::command(parsed, env),
-        "account" => zclaude::accounts::command(parsed, env),
+        "launch" | "exec" => cdeck::launch::command(parsed, env),
+        "account" => cdeck::accounts::command(parsed, env),
         "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" => {
-            zclaude::ops::command(parsed, env)
+            cdeck::ops::command(parsed, env)
         }
-        "sync" => zclaude::sync::command(parsed, env),
-        "setup" if parsed.arg(0) == Some("shims") => zclaude::launch::command(parsed, env),
-        "setup" if parsed.arg(0) == Some("mcp") => zclaude::mcp::command(parsed, env),
+        "sync" => cdeck::sync::command(parsed, env),
+        "setup" if parsed.arg(0) == Some("shims") => cdeck::launch::command(parsed, env),
+        "setup" if parsed.arg(0) == Some("mcp") => cdeck::mcp::command(parsed, env),
         "setup" if parsed.arg(0) == Some("editor") && parsed.flag("acp") => {
-            zclaude::mcp::command(parsed, env)
+            cdeck::mcp::command(parsed, env)
         }
-        "setup" if parsed.arg(0) == Some("editor") => zclaude::admin::command(parsed, env),
-        "router" | "setup" => zclaude::service::command(parsed, env),
+        "setup" if parsed.arg(0) == Some("editor") => cdeck::admin::command(parsed, env),
+        "router" | "setup" => cdeck::service::command(parsed, env),
         // The renewal schedule runs this with the daemon possibly down: in process, under the lock.
-        "self" if parsed.arg(0) == Some("renew") => zclaude::service::renew_now(parsed, env),
-        "self" | "help" | "version" => zclaude::admin::command(parsed, env),
-        "open" => zclaude::host::open_app(parsed.flag("print"), parsed.flag("lan"))
+        "self" if parsed.arg(0) == Some("renew") => cdeck::service::renew_now(parsed, env),
+        "self" | "help" | "version" => cdeck::admin::command(parsed, env),
+        "open" => cdeck::host::open_app(parsed.flag("print"), parsed.flag("lan"))
             .map(|()| cli::exit::OK)
             .map_err(|e| CliError::internal(format!("{e:#}"))),
         "api" => legacy_api(parsed, env),
         other => Err(CliError::usage(format!(
-            "`zclaude {other}` is not a command."
+            "`cdeck {other}` is not a command."
         ))),
     }
 }
@@ -129,7 +129,7 @@ struct Daemon {
     env: Env,
 }
 
-impl zclaude::router::control::App for Daemon {
+impl cdeck::router::control::App for Daemon {
     fn overview(&self) -> serde_json::Value {
         self.machine.overview()
     }
@@ -140,19 +140,19 @@ impl zclaude::router::control::App for Daemon {
             env: &self.env,
             emit,
         };
-        zclaude::answer(&ctx, call)
+        cdeck::answer(&ctx, call)
     }
 }
 
 /// One typed call of the daemon's API, its reply printed as JSON.
-fn typed(env: &Env, call: impl FnOnce(&Client) -> zclaude::model::api::Reply) -> Outcome {
+fn typed(env: &Env, call: impl FnOnce(&Client) -> cdeck::model::api::Reply) -> Outcome {
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
     let value = call(&Client::connect(&home)?)?;
     cli::print_json(&value);
     Ok(cli::exit::OK)
 }
 
-/// `zclaude api <verb>`: the verbs the editor extension spoke to Node, each now
+/// `cdeck api <verb>`: the verbs the editor extension spoke to Node, each now
 /// one call of the daemon's API, printed as JSON. Kept until the extension
 /// calls the API itself (sync's editor channel stays a local command).
 fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
@@ -185,7 +185,7 @@ fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
         "sync-off" => ("POST", "sync/off".into(), None),
         "sync-approve" => ("POST", "sync/approve".into(), Some(named)),
         "sync-deny" => ("POST", "sync/deny".into(), Some(named)),
-        "sync-on" | "sync-login" => return zclaude::sync::command(parsed, env),
+        "sync-on" | "sync-login" => return cdeck::sync::command(parsed, env),
         "remove" => ("DELETE", format!("profiles/{name}"), None),
         "off" => return typed(env, Client::kill_switch_off),
         "on" => return typed(env, Client::kill_switch_on),
@@ -197,7 +197,7 @@ fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
         ),
         _ => {
             return Err(CliError::usage(format!(
-                "`zclaude api {verb}` is not a verb."
+                "`cdeck api {verb}` is not a verb."
             )));
         }
     };
@@ -207,13 +207,13 @@ fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
     Ok(cli::exit::OK)
 }
 
-// `zclaude open` (the console's one-time link) lives with the host: host/console.rs.
+// `cdeck open` (the console's one-time link) lives with the host: host/console.rs.
 
 /// The names a peer from the network may call this machine: its host name,
-/// `<host>.local` (Bonjour), and any listed in `ZCLAUDE_LISTEN_NAMES` (comma
+/// `<host>.local` (Bonjour), and any listed in `CDECK_LISTEN_NAMES` (comma
 /// separated, e.g. a Tailscale `MagicDNS` name). IP addresses need no listing.
 fn own_names(configured: Option<&str>) -> Vec<String> {
-    let host = zclaude::model::router_state::hostname().to_lowercase();
+    let host = cdeck::model::router_state::hostname().to_lowercase();
     let short = host.split('.').next().unwrap_or(&host).to_owned();
     let mut names = vec![host.clone(), format!("{short}.local"), short];
     names.extend(
@@ -251,7 +251,7 @@ fn snapshot() -> Result<()> {
             }
         ));
     }
-    for tier in zclaude::model::tiers::Tier::ALL {
+    for tier in cdeck::model::tiers::Tier::ALL {
         cli::out(&format!(
             "rank     {tier:<7} {}",
             snap.ranked
@@ -297,8 +297,13 @@ fn serve(rest: &[&str]) -> Result<()> {
             let port = loaded.table.port as u16;
             port
         }
-        _ => bail!("usage: zclaude router serve [--port N]"),
+        _ => bail!("usage: cdeck router serve [--port N]"),
     };
+    cdeck::former::adopt::finish_secrets(
+        &home,
+        &Env::process(),
+        &cdeck::model::keychain::SystemKeychain,
+    );
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
@@ -306,14 +311,14 @@ fn serve(rest: &[&str]) -> Result<()> {
 }
 
 async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
-    let settings = zclaude::model::settings::read(&home);
-    let listen = server::Listen::from_setting(settings.get("ZCLAUDE_LISTEN"));
+    let settings = cdeck::model::settings::read(&home);
+    let listen = server::Listen::from_setting(settings.get("CDECK_LISTEN"));
     let listener = match server::bind(port, listen).await {
         Ok(listener) => listener,
         Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
             let held = RouterState::read(&home).map_or_else(
-                || "something that is not a zclaude router".to_owned(),
-                |state| format!("a zclaude router (pid {})", state.pid),
+                || "something that is not a cdeck router".to_owned(),
+                |state| format!("a cdeck router (pid {})", state.pid),
             );
             bail!("port {port} is already held by {held}.");
         }
@@ -322,10 +327,10 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     let bound = listener.local_addr()?.port();
     let token =
         router_state::router_token(&home).context("could not read or make the router token")?;
-    // ZCLAUDE_UPSTREAM_ANTHROPIC points the daemon at another Anthropic endpoint (gate 10's
+    // CDECK_UPSTREAM_ANTHROPIC points the daemon at another Anthropic endpoint (gate 10's
     // fake upstream, a recording proxy); unset, the real API.
     let upstream = Env::process()
-        .pick("ZCLAUDE_UPSTREAM_ANTHROPIC")
+        .pick("CDECK_UPSTREAM_ANTHROPIC")
         .unwrap_or(ANTHROPIC_BASE)
         .to_owned();
     if upstream != ANTHROPIC_BASE {
@@ -339,8 +344,8 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             std::time::Duration::from_millis(table.upstream_timeout_ms as u64);
     }
     router.home = Some(home.root().to_owned());
-    router.tiers = zclaude::model::tiers::Tiers::load(&home);
-    router.names = own_names(settings.get("ZCLAUDE_LISTEN_NAMES"));
+    router.tiers = cdeck::model::tiers::Tiers::load(&home);
+    router.names = own_names(settings.get("CDECK_LISTEN_NAMES"));
     if listen == server::Listen::All {
         tracing::info!(names = ?router.names, "listening on every interface; other machines need the router token");
     }
@@ -350,12 +355,12 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         std::env::current_dir().unwrap_or_default(),
     ));
     router.logins = Arc::<Machine>::clone(&machine);
-    router.harness = Some(Arc::new(zclaude::router::harness::Host::live(
+    router.harness = Some(Arc::new(cdeck::router::harness::Host::live(
         home.clone(),
         std::env::current_dir().unwrap_or_default(),
-        zclaude::providers::harness::antigravity::Antigravity::new(router.tiers.clone()),
+        cdeck::providers::harness::antigravity::Antigravity::new(router.tiers.clone()),
     )));
-    router.control = Arc::new(zclaude::router::control::Control::with_app(Arc::new(
+    router.control = Arc::new(cdeck::router::control::Control::with_app(Arc::new(
         Daemon {
             machine: Arc::clone(&machine),
             home: home.clone(),
@@ -363,13 +368,13 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         },
     )));
     let feed = Arc::clone(&router.control);
-    zclaude::model::api::set_announcer(move |event| feed.events.emit(event));
+    cdeck::model::api::set_announcer(move |event| feed.events.emit(event));
     let state = RouterState {
         pid: std::process::id(),
         port: bound,
         token,
         host: router_state::hostname(),
-        started_at_ms: zclaude::model::time::now_ms().unsigned_abs(),
+        started_at_ms: cdeck::model::time::now_ms().unsigned_abs(),
     };
     state
         .write(&home)
@@ -386,7 +391,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         );
     let router = Arc::new(router);
     let keep_router = Arc::clone(&router);
-    let _following = zclaude::router::ranker::start(&router, machine, &home);
+    let _following = cdeck::router::ranker::start(&router, machine, &home);
     let served = tokio::spawn(server::serve(listener, router));
     let mut terminate = Terminate::new()?;
     tokio::select! {

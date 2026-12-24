@@ -143,7 +143,7 @@ fn cancelled(_: Interrupted) -> CliError {
 }
 
 /// Ask which profile to launch. With the daemon up the rows carry usage and
-/// the keys above work; without it (or with `ZCLAUDE_NO_USAGE`) it is a plain
+/// the keys above work; without it (or with `CDECK_NO_USAGE`) it is a plain
 /// list of names and accounts. A profile added or signed in from the picker is
 /// carried into: the launch goes on with it, as Node's did.
 pub fn pick_profile(
@@ -154,7 +154,7 @@ pub fn pick_profile(
     env: &Env,
 ) -> Result<Picked, CliError> {
     let profiles = menu_rows(rows, home);
-    let feed = (!env.flag("ZCLAUDE_NO_USAGE"))
+    let feed = (!env.flag("CDECK_NO_USAGE"))
         .then(|| Feed::start(home))
         .flatten();
     let terminal = Terminal::detect(env);
@@ -225,7 +225,7 @@ pub fn pick_profile(
     }
 }
 
-/// `zclaude account add`, from the picker: the profile it makes is the one to launch.
+/// `cdeck account add`, from the picker: the profile it makes is the one to launch.
 fn add_profile(home: &Home, env: &Env) -> Result<Picked, CliError> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let before = Registry::read(&home.registry(), &cwd).0.names();
@@ -245,7 +245,7 @@ fn add_profile(home: &Home, env: &Env) -> Result<Picked, CliError> {
         .ok_or_else(|| CliError::new(exit::INTERRUPTED, "No profile was added."))
 }
 
-/// `zclaude account login <id>`, from the picker. A sign-in that fails has said
+/// `cdeck account login <id>`, from the picker. A sign-in that fails has said
 /// so and how to retry, and the launch goes ahead: Claude Code asks for a login
 /// itself, which is no worse than before.
 fn sign_in(id: &str, env: &Env) {

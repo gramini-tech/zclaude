@@ -1,4 +1,4 @@
-//! The daemon's operating-system side and everything that keeps zclaude
+//! The daemon's operating-system side and everything that keeps cdeck
 //! running on a machine: the OS services (launchd, systemd) for the daemon,
 //! sync and keys, the `router` command group that switches and reads routing,
 //! `setup` for the services and the renewal schedule, and login renewal.
@@ -8,7 +8,7 @@
 
 mod api;
 mod busy;
-mod defs;
+pub(crate) mod defs;
 pub(crate) mod keychain;
 pub(crate) mod lineage;
 pub(crate) mod manager;
@@ -33,13 +33,13 @@ pub use manager::Installed;
 pub use renew::renew_now;
 pub use system::{ensure_daemon, install, remove_all};
 
-/// The `zclaude` commands this area owns: `router ...` and `setup services|renewal`.
+/// The `cdeck` commands this area owns: `router ...` and `setup services|renewal`.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.command.as_str() {
         "router" => router_cmd::run(parsed, env),
         "setup" => setup_cmd::run(parsed, env),
         other => Err(CliError::internal(format!(
-            "`zclaude {other}` is not a service command"
+            "`cdeck {other}` is not a service command"
         ))),
     }
 }

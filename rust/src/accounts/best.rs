@@ -1,4 +1,4 @@
-//! Which Anthropic account should take a tier of work next (`zclaude account best`, the
+//! Which Anthropic account should take a tier of work next (`cdeck account best`, the
 //! extension's `api best`): every account with what ranking needs to know about it, then the
 //! router's own ranking over that snapshot (the one whose room runs out first, else the one
 //! with the most room).

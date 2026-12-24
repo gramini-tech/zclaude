@@ -1,4 +1,4 @@
-//! The Win32 calls zclaude makes that need `unsafe`: telling every window that the user's
+//! The Win32 calls cdeck makes that need `unsafe`: telling every window that the user's
 //! environment changed, after `HKCU\Environment` was written, and counting a file's hard links
 //! (std's `number_of_links` is unstable). The main crate forbids `unsafe` (rust/Cargo.toml), so
 //! the calls live here, each whole in one function.

@@ -1,4 +1,4 @@
-//! The long-running services zclaude asks the operating system to keep:
+//! The long-running services cdeck asks the operating system to keep:
 //! labels, units, commands and log names as Node's router/daemon.js,
 //! sync/service.js and sync/keys-agent.js define them.
 
@@ -10,26 +10,26 @@ pub struct Def {
     pub label: &'static str,
     pub unit: &'static str,
     pub description: &'static str,
-    /// What the zclaude binary is run with.
+    /// What the cdeck binary is run with.
     pub args: &'static [&'static str],
     pub log_name: &'static str,
 }
 
-/// The daemon: routes, serves the console and the API. A clean exit (never, in Rust, while zclaude is on) stays down.
+/// The daemon: routes, serves the console and the API. A clean exit (never, in Rust, while cdeck is on) stays down.
 pub const ROUTER: Def = Def {
     name: "router",
-    label: "com.zclaude.router",
-    unit: "zclaude-router.service",
-    description: "zclaude router: one router for every Claude Code session on this machine",
+    label: "dev.cdeck.router",
+    unit: "cdeck-router.service",
+    description: "cdeck router: one router for every Claude Code session on this machine",
     args: &["router", "serve"],
     log_name: "router.log",
 };
 
 pub const SYNC: Def = Def {
     name: "sync",
-    label: "com.zclaude.sync",
-    unit: "zclaude-sync.service",
-    description: "zclaude sync: keeps this machine's profiles in step with your other machines",
+    label: "dev.cdeck.sync",
+    unit: "cdeck-sync.service",
+    description: "cdeck sync: keeps this machine's profiles in step with your other machines",
     args: &["sync", "watch"],
     log_name: "sync.log",
 };
@@ -37,9 +37,9 @@ pub const SYNC: Def = Def {
 /// Started on demand, exits when idle.
 pub const KEYS: Def = Def {
     name: "keys",
-    label: "com.zclaude.keys",
-    unit: "zclaude-keys.service",
-    description: "zclaude keys: sync's Keychain secrets for commands in an SSH session",
+    label: "dev.cdeck.keys",
+    unit: "cdeck-keys.service",
+    description: "cdeck keys: sync's Keychain secrets for commands in an SSH session",
     args: &["sync", "keys"],
     log_name: "keys.log",
 };
@@ -47,10 +47,21 @@ pub const KEYS: Def = Def {
 /// Every service, in the order `setup services` lists them.
 pub const SERVICES: [&Def; 3] = [&ROUTER, &SYNC, &KEYS];
 
-/// The renewal schedule's launchd label and systemd timer (a timer and its same-named service).
-pub const RENEW_LABEL: &str = "com.zclaude.renew";
-pub const RENEW_TIMER: &str = "zclaude-renew.timer";
-pub const RENEW_SERVICE: &str = "zclaude-renew.service";
+/// Where the renewal schedule goes under each system's scheduler.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Schedule {
+    pub label: &'static str,
+    pub timer: &'static str,
+    pub service: &'static str,
+    /// The end of its crontab line.
+    pub marker: &'static str,
+}
+pub const RENEW: Schedule = Schedule {
+    label: "dev.cdeck.renew",
+    timer: "cdeck-renew.timer",
+    service: "cdeck-renew.service",
+    marker: "# cdeck renew",
+};
 /// What the schedule runs.
 pub const RENEW_ARGS: [&str; 2] = ["self", "renew"];
 /// An hour. A run refreshes only the tokens inside `renew::HORIZON_MS` (two hours), so a

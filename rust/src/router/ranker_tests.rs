@@ -38,7 +38,7 @@ async fn next(
 async fn a_reading_and_a_reset_each_re_rank_without_a_poll() {
     let dir = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(dir.path()).unwrap();
-    let home = Home::at(base.join(".zclaude"));
+    let home = Home::at(base.join(".cdeck"));
     let config = home.root().join("profiles/work/home");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::create_dir_all(base.join(".claude")).unwrap();
@@ -62,7 +62,7 @@ async fn a_reading_and_a_reset_each_re_rank_without_a_poll() {
     )
     .unwrap();
     let base_text = base.to_string_lossy().into_owned();
-    let env = Env::from_pairs([("HOME", base_text.as_str()), ("ZCLAUDE_NO_KEYCHAIN", "1")]);
+    let env = Env::from_pairs([("HOME", base_text.as_str()), ("CDECK_NO_KEYCHAIN", "1")]);
     let machine = Arc::new(Machine::new(
         home.clone(),
         env.clone(),

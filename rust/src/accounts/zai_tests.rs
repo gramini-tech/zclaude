@@ -94,7 +94,7 @@ fn an_id_is_encoded_as_a_path_segment() {
 #[test]
 fn a_stale_handler_is_restored_only_when_it_was_someone_real_s() {
     assert_eq!(restore_target(""), "none");
-    assert_eq!(restore_target("dev.zclaude.oauth-callback.abc"), "none");
+    assert_eq!(restore_target("dev.cdeck.oauth-callback.abc"), "none");
     assert_eq!(restore_target("dev.omp.oauth-callback.x"), "none");
     assert_eq!(restore_target("com.real.app"), "com.real.app");
 }
@@ -102,26 +102,26 @@ fn a_stale_handler_is_restored_only_when_it_was_someone_real_s() {
 #[test]
 fn only_our_own_journal_entries_are_trusted() {
     let home = std::path::Path::new("/Users/u");
-    let ours = json!({ "appPath": "/Users/u/Applications/zclaude OAuth Callback 0123456789.app", "bundleId": "dev.zclaude.oauth-callback.0123456789", "pid": 12, "previousHandler": "", "scheme": "zcode" });
+    let ours = json!({ "appPath": "/Users/u/Applications/cdeck OAuth Callback 0123456789.app", "bundleId": "dev.cdeck.oauth-callback.0123456789", "pid": 12, "previousHandler": "", "scheme": "zcode" });
     assert!(is_managed_journal(&ours, home));
-    let outside = json!({ "appPath": "/Applications/System.app", "bundleId": "dev.zclaude.oauth-callback.x", "pid": 1, "previousHandler": "", "scheme": "zcode" });
+    let outside = json!({ "appPath": "/Applications/System.app", "bundleId": "dev.cdeck.oauth-callback.x", "pid": 1, "previousHandler": "", "scheme": "zcode" });
     assert!(
         !is_managed_journal(&outside, home),
         "a path outside ~/Applications is never deleted"
     );
-    let foreign = json!({ "appPath": "/Users/u/Applications/zclaude OAuth Callback 0123456789.app", "bundleId": "com.other", "pid": 1, "previousHandler": "", "scheme": "zcode" });
+    let foreign = json!({ "appPath": "/Users/u/Applications/cdeck OAuth Callback 0123456789.app", "bundleId": "com.other", "pid": 1, "previousHandler": "", "scheme": "zcode" });
     assert!(!is_managed_journal(&foreign, home));
 }
 
 #[test]
 fn the_callback_app_writes_the_url_and_puts_the_previous_handler_back() {
-    let lines = callback_apple_script("/tmp/zclaude-oauth-x/callback.url", "zcode", "com.real.app");
+    let lines = callback_apple_script("/tmp/cdeck-oauth-x/callback.url", "zcode", "com.real.app");
     assert_eq!(lines.first().unwrap(), "on open location theURL");
     assert!(
         lines
             .iter()
             .any(|l| l
-                .contains("set outputFile to POSIX file \"/tmp/zclaude-oauth-x/callback.url\""))
+                .contains("set outputFile to POSIX file \"/tmp/cdeck-oauth-x/callback.url\""))
     );
     let restore = lines
         .iter()

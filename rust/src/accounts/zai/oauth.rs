@@ -139,7 +139,7 @@ pub fn parse_callback(
     if !state.is_empty() && state != expected_state {
         return Err(auth(
             "OAuth state mismatch: the callback belongs to a different login attempt.",
-            "Start `zclaude account login` again and use the URL from that browser window.",
+            "Start `cdeck account login` again and use the URL from that browser window.",
         ));
     }
     let state = if state.is_empty() {

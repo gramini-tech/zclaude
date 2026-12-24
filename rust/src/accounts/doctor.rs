@@ -1,4 +1,4 @@
-//! `zclaude account check`: what is wrong with the profiles and the shell. Every
+//! `cdeck account check`: what is wrong with the profiles and the shell. Every
 //! profile is read once, and every check is answered from that one read.
 
 use crate::model::credentials::Security;
@@ -65,7 +65,7 @@ pub fn check_profile(profile: &Profile, probed: &crate::accounts::probe::Probe) 
     if !exists(std::path::Path::new(dir)) {
         problems.push(
             Problem::new(format!("{dir} is gone")).with(format!(
-                "Recreate it with `zclaude account add {name}` after `zclaude account remove {name}`. An empty directory at the same path would reuse the old credential."
+                "Recreate it with `cdeck account add {name}` after `cdeck account remove {name}`. An empty directory at the same path would reuse the old credential."
             )),
         );
         return problems;
@@ -77,15 +77,15 @@ pub fn check_profile(profile: &Profile, probed: &crate::accounts::probe::Probe) 
                 "{name}: {} stopped being shared (a write replaced the link)",
                 detached.join(", ")
             ))
-            .with("Run `zclaude account check --fix` to relink after moving the local copy aside."),
+            .with("Run `cdeck account check --fix` to relink after moving the local copy aside."),
         );
     }
     if CLAUDE_COMMANDS.contains(&name.as_str()) {
         problems.push(
             Problem::new(format!(
-                "{name}: shares a name with a claude command, so `zclaude {name}` starts the profile"
+                "{name}: shares a name with a claude command, so `cdeck {name}` starts the profile"
             ))
-            .with("Use `zclaude -- {name}` to reach claude's own command, or rename the profile."),
+            .with("Use `cdeck -- {name}` to reach claude's own command, or rename the profile."),
         );
     }
     match probed.credential {
@@ -104,7 +104,7 @@ pub fn check_profile(profile: &Profile, probed: &crate::accounts::probe::Probe) 
     if holds_key && probed.key.is_none() {
         problems.push(
             Problem::new(format!("{name}: no Z.ai key stored"))
-                .with(format!("Run `zclaude account login {name}`.")),
+                .with(format!("Run `cdeck account login {name}`.")),
         );
     }
     problems
@@ -134,7 +134,7 @@ fn check_local(profile: &Profile) -> Vec<Problem> {
                 profile.name, served_model.id
             ))
             .with(format!(
-                "`zclaude account remove {}` and add it again for the model it serves now.",
+                "`cdeck account remove {}` and add it again for the model it serves now.",
                 profile.name
             )),
         ],
@@ -171,14 +171,14 @@ pub fn check_shared_accounts(rows: &[Row]) -> Vec<Problem> {
                 names.join(" and ")
             ))
             .with(format!(
-                "One address can hold two accounts in two organisations. `zclaude account login {last}` and pick the other organisation, or remove the profile you do not need."
+                "One address can hold two accounts in two organisations. `cdeck account login {last}` and pick the other organisation, or remove the profile you do not need."
             ))
         })
         .collect()
 }
 
 /// A profile signed in to an account it is not for. It cannot happen through
-/// `zclaude account login`, which undoes such a sign-in; it can still happen from
+/// `cdeck account login`, which undoes such a sign-in; it can still happen from
 /// outside: `/logout` inside a session, or a plain `claude` in that directory.
 #[must_use]
 pub fn check_drift(rows: &[Row]) -> Vec<Problem> {
@@ -199,7 +199,7 @@ pub fn check_drift(rows: &[Row]) -> Vec<Problem> {
                     describe_binding(found.as_ref())
                 ))
                 .with(format!(
-                    "`zclaude account login {}` to sign back in as the right one; another account gets a profile of its own (`zclaude account add <name>`).",
+                    "`cdeck account login {}` to sign back in as the right one; another account gets a profile of its own (`cdeck account add <name>`).",
                     row.profile.name
                 )),
             )

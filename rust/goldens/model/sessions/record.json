@@ -6,7 +6,7 @@
   "profile": "gramini",
   "account": "me@example.com",
   "accountKey": "a-1/o-1",
-  "configDir": "/Users/u/.zclaude/profiles/gramini/home",
+  "configDir": "/Users/u/.cdeck/profiles/gramini/home",
   "cwd": "/work",
   "routed": true,
   "pid": 4242,

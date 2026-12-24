@@ -81,9 +81,8 @@ fn prompt_for_callback() -> Option<String> {
 pub fn receive(options: Receive, url: &str, env: &Env) -> Result<Received, CliError> {
     let interactive = cli::interactive();
     let paste_available = options.allow_paste && interactive;
-    let wanted = options.allow_native
-        && cfg!(target_os = "macos")
-        && !env.flag("ZCLAUDE_NO_NATIVE_CALLBACK");
+    let wanted =
+        options.allow_native && cfg!(target_os = "macos") && !env.flag("CDECK_NO_NATIVE_CALLBACK");
     let native = if wanted {
         match native::Receiver::create("zcode", env) {
             Ok(receiver) => Some(receiver),
@@ -167,8 +166,6 @@ pub fn receive(options: Receive, url: &str, env: &Env) -> Result<Received, CliEr
                 options.timeout.as_secs()
             ),
         )
-        .with_hint(
-            "Run `zclaude account login` again, or set ZCLAUDE_LOGIN_TIMEOUT to wait longer.",
-        )
+        .with_hint("Run `cdeck account login` again, or set CDECK_LOGIN_TIMEOUT to wait longer.")
     })
 }

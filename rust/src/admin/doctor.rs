@@ -5,7 +5,7 @@
 //! daemon and its version, the services and the renewal schedule (a unit that names a missing
 //! binary makes launchd restart it in a loop), the claude shims and the editors' wrapper
 //! setting, the editor extension, and the kill switch (everything else reads green while no
-//! claude goes through zclaude).
+//! claude goes through cdeck).
 
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
@@ -57,14 +57,14 @@ fn binary(exe: &Path, home: &Home) -> Value {
             "warn",
             detail,
             Some(
-                "A source build; `self update` does not replace it. `zclaude self install` puts it in ~/.zclaude/bin.",
+                "A source build; `self update` does not replace it. `cdeck self install` puts it in ~/.cdeck/bin.",
             ),
         ),
         Kind::Other => check(
             "binary",
             "warn",
             detail,
-            Some("Not in ~/.zclaude/bin; `zclaude self install` moves it there."),
+            Some("Not in ~/.cdeck/bin; `cdeck self install` moves it there."),
         ),
     }
 }
@@ -93,7 +93,7 @@ fn home_dir(home: &Home) -> Value {
             "home",
             "fail",
             format!("{} does not exist", root.display()),
-            Some("Run any zclaude command, or `zclaude setup services`."),
+            Some("Run any cdeck command, or `cdeck setup services`."),
         );
     };
     #[cfg(unix)]
@@ -119,20 +119,20 @@ fn on_path(exe: &Path, env: &Env) -> Value {
         Some(first) if same(&first, exe) => check(
             "path",
             "ok",
-            format!("`zclaude` resolves to {}", first.display()),
+            format!("`cdeck` resolves to {}", first.display()),
             None,
         ),
         Some(first) => check(
             "path",
             "warn",
-            format!("`zclaude` resolves to {}, not this binary", first.display()),
+            format!("`cdeck` resolves to {}, not this binary", first.display()),
             Some("Another install comes first on PATH; remove it or reorder PATH."),
         ),
         None => check(
             "path",
             "warn",
-            "`zclaude` is not on PATH in this shell",
-            Some("`zclaude self install` adds it; open a new terminal after."),
+            "`cdeck` is not on PATH in this shell",
+            Some("`cdeck self install` adds it; open a new terminal after."),
         ),
     }
 }
@@ -143,9 +143,7 @@ fn daemon(home: &Home, probe: &Probe<'_>, version: &str) -> Value {
             "daemon",
             "warn",
             "not running",
-            Some(
-                "`zclaude setup services` installs it; `zclaude router serve` runs it in a terminal.",
-            ),
+            Some("`cdeck setup services` installs it; `cdeck router serve` runs it in a terminal."),
         );
     };
     let address = SocketAddr::from(([127, 0, 0, 1], state.port));
@@ -157,7 +155,7 @@ fn daemon(home: &Home, probe: &Probe<'_>, version: &str) -> Value {
                 "pid {} is alive but port {} does not answer",
                 state.pid, state.port
             ),
-            Some("`zclaude router off` then `zclaude router on` restarts it."),
+            Some("`cdeck router off` then `cdeck router on` restarts it."),
         );
     }
     let at = format!("pid {} on port {}", state.pid, state.port);
@@ -175,26 +173,26 @@ fn daemon(home: &Home, probe: &Probe<'_>, version: &str) -> Value {
                 "daemon",
                 "warn",
                 format!("{at} runs {running}; this binary is {version}"),
-                Some("`zclaude setup services` restarts it onto this binary."),
+                Some("`cdeck setup services` restarts it onto this binary."),
             ),
             None => check(
                 "daemon",
                 "warn",
                 format!("{at} does not say which version it is"),
-                Some("`zclaude setup services` restarts it onto this binary."),
+                Some("`cdeck setup services` restarts it onto this binary."),
             ),
         },
         Err(e) if matches!(e.kind, ErrorKind::NotFound | ErrorKind::Invalid) => check(
             "daemon",
             "warn",
             format!("{at} is an older daemon: it does not know `self`"),
-            Some("`zclaude setup services` restarts it onto this binary."),
+            Some("`cdeck setup services` restarts it onto this binary."),
         ),
         Err(e) => check(
             "daemon",
             "fail",
             format!("{at} did not answer `self`: {}", e.message),
-            Some("`zclaude router off` then `zclaude router on` restarts it."),
+            Some("`cdeck router off` then `cdeck router on` restarts it."),
         ),
     }
 }
@@ -286,9 +284,7 @@ fn extension(probe: &Probe<'_>) -> Value {
             "extension",
             "warn",
             problems.join("; "),
-            Some(
-                "`zclaude setup editor` installs the packaged one; reload the editor window after.",
-            ),
+            Some("`cdeck setup editor` installs the packaged one; reload the editor window after."),
         )
     }
 }
@@ -367,18 +363,18 @@ fn services(home: &Home, env: &Env, probe: &Probe<'_>) -> Value {
         "services",
         worst,
         if notes.is_empty() { "none installed".to_owned() } else { notes.join(", ") },
-        (worst != "ok").then_some("`zclaude setup services all` and `zclaude setup renewal` rewrite them; `zclaude self install` first if the binary is missing."),
+        (worst != "ok").then_some("`cdeck setup services all` and `cdeck setup renewal` rewrite them; `cdeck self install` first if the binary is missing."),
     )
 }
 
-/// Where zclaude's own secrets are kept (Z.ai keys, sync's vault and device keys) and whether
+/// Where cdeck's own secrets are kept (Z.ai keys, sync's vault and device keys) and whether
 /// that store can be used from here (`model::keychain`).
 fn secrets(env: &Env, home: &Home) -> Value {
     match keychain::health(env) {
         Health::Ready(store) => check(
             "secrets",
             "ok",
-            format!("zclaude's own secrets are in the {}", store.name()),
+            format!("cdeck's own secrets are in the {}", store.name()),
             None,
         ),
         Health::Locked => check(
@@ -393,11 +389,11 @@ fn secrets(env: &Env, home: &Home) -> Value {
             "secrets",
             "ok",
             format!(
-                "{why}: zclaude's own secrets are 0600 files under {}",
+                "{why}: cdeck's own secrets are 0600 files under {}",
                 home.root().display()
             ),
             Some(
-                "Fine on a single-user machine. For a keyring, install and unlock GNOME Keyring or KWallet, or clear ZCLAUDE_NO_KEYCHAIN.",
+                "Fine on a single-user machine. For a keyring, install and unlock GNOME Keyring or KWallet, or clear CDECK_NO_KEYCHAIN.",
             ),
         ),
     }
@@ -429,7 +425,7 @@ fn shims(home: &Home, env: &Env) -> Value {
         if !status.stale.is_empty() {
             worst = "fail";
             notes.push(format!(
-                "{} {} not this zclaude's binary (left by an update), so {} start the old one",
+                "{} {} not this cdeck's binary (left by an update), so {} start the old one",
                 names(&status.stale),
                 if status.stale.len() == 1 { "is" } else { "are" },
                 if status.stale.len() == 1 {
@@ -452,7 +448,7 @@ fn shims(home: &Home, env: &Env) -> Value {
             ));
         }
     } else if state_flag(home, "shimsDeclined") {
-        notes.push("removed by choice (`zclaude setup shims` puts them back)".to_owned());
+        notes.push("removed by choice (`cdeck setup shims` puts them back)".to_owned());
     } else {
         worst = "warn";
         notes.push("not installed".to_owned());
@@ -469,9 +465,9 @@ fn shims(home: &Home, env: &Env) -> Value {
             )),
             None if status.installed => {
                 worst = worst_of(worst, "warn");
-                notes.push(format!("{} does not follow zclaude", setting.label));
+                notes.push(format!("{} does not follow cdeck", setting.label));
             }
-            // Zclaude's own and present, or unset with no shims to follow: nothing to say.
+            // Cdeck's own and present, or unset with no shims to follow: nothing to say.
             Some(_) | None => {}
         }
     }
@@ -480,7 +476,7 @@ fn shims(home: &Home, env: &Env) -> Value {
         worst,
         notes.join(", "),
         (worst != "ok")
-            .then_some("`zclaude setup shims` writes them and points the editors at them."),
+            .then_some("`cdeck setup shims` writes them and points the editors at them."),
     )
 }
 
@@ -498,14 +494,14 @@ fn names(paths: &[std::path::PathBuf]) -> String {
         .join(" and ")
 }
 
-/// Everything reads green while no claude goes through zclaude, if the kill switch is set.
+/// Everything reads green while no claude goes through cdeck, if the kill switch is set.
 fn kill_switch_check(home: &Home) -> Value {
     if kill_switch::is_off(home) {
         check(
             "kill-switch",
             "warn",
-            "zclaude is off: every claude starts on your default login",
-            Some("`zclaude on` puts back what `zclaude off` turned off."),
+            "cdeck is off: every claude starts on your default login",
+            Some("`cdeck on` puts back what `cdeck off` turned off."),
         )
     } else {
         check("kill-switch", "ok", "on", None)
@@ -519,7 +515,7 @@ fn newer_release(home: &Home, env: &Env, current: &str) -> Value {
             "release",
             "warn",
             format!("{l} is available (this is {current})"),
-            Some("`zclaude self update`"),
+            Some("`cdeck self update`"),
         ),
         Some(l) => check(
             "release",
@@ -627,7 +623,7 @@ mod tests {
             let env = Env::from_pairs([
                 ("HOME", dir.path().to_str().unwrap()),
                 ("PATH", layout::bin_dir(&home).to_str().unwrap()),
-                ("ZCLAUDE_NO_UPDATE_CHECK", "1"),
+                ("CDECK_NO_UPDATE_CHECK", "1"),
             ]);
             Self {
                 dir,
@@ -699,12 +695,12 @@ mod tests {
         let bed = Bed::new();
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("missing"));
-        let exe = dir.path().join("zclaude");
+        let exe = dir.path().join("cdeck");
         std::fs::write(&exe, "x").unwrap();
         let env = Env::from_pairs([
             ("HOME", dir.path().to_str().unwrap()),
             ("PATH", "/nonexistent"),
-            ("ZCLAUDE_NO_UPDATE_CHECK", "1"),
+            ("CDECK_NO_UPDATE_CHECK", "1"),
         ]);
         let report = run_with(
             &home,
@@ -778,7 +774,7 @@ mod tests {
             "not installed and not declined"
         );
         let vars = vars_of(&bed.env);
-        crate::launch::shims::install_shims(&bed.home, &vars, Path::new("/z/zclaude")).unwrap();
+        crate::launch::shims::install_shims(&bed.home, &vars, Path::new("/z/cdeck")).unwrap();
         assert_eq!(bed.status("shims"), "ok");
         let code = bed.dir.path().join(if cfg!(target_os = "macos") {
             "Library/Application Support/Code/User"

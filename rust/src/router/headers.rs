@@ -1,6 +1,6 @@
 //! The headers a reply goes back to the client with (Node's router/headers.js `downstreamHeaders`,
 //! port spec 3.1): hop-by-hop, `content-encoding` and `content-length` go, the router's
-//! `x-zclaude-*` are added; `retry-after` and the ratelimit block pass through. The request side
+//! `x-cdeck-*` are added; `retry-after` and the ratelimit block pass through. The request side
 //! belongs to the drivers (`providers::wire`).
 
 use http::{HeaderMap, HeaderName, HeaderValue};
@@ -11,7 +11,7 @@ use crate::providers::ALWAYS_DROPPED;
 /// What the response says about who answered.
 #[derive(Debug, Clone)]
 pub struct Answered<'a> {
-    /// `x-zclaude-target`: `<target>` or `<target>/<via>`.
+    /// `x-cdeck-target`: `<target>` or `<target>/<via>`.
     pub target: String,
     pub tier: Tier,
     pub model: &'a str,
@@ -35,10 +35,10 @@ pub fn downstream(upstream: &HeaderMap, answered: &Answered<'_>) -> HeaderMap {
             out.insert(HeaderName::from_static(name), value);
         }
     };
-    set("x-zclaude-target", &answered.target);
-    set("x-zclaude-tier", answered.tier.as_str());
-    set("x-zclaude-model", answered.model);
-    set("x-zclaude-attempt", &answered.attempt.to_string());
+    set("x-cdeck-target", &answered.target);
+    set("x-cdeck-tier", answered.tier.as_str());
+    set("x-cdeck-model", answered.model);
+    set("x-cdeck-attempt", &answered.attempt.to_string());
     out
 }
 
@@ -82,7 +82,7 @@ mod tests {
                 .unwrap(),
             "0.42"
         );
-        assert_eq!(out.get("x-zclaude-target").unwrap(), "session/own login");
-        assert_eq!(out.get("x-zclaude-attempt").unwrap(), "1");
+        assert_eq!(out.get("x-cdeck-target").unwrap(), "session/own login");
+        assert_eq!(out.get("x-cdeck-attempt").unwrap(), "1");
     }
 }

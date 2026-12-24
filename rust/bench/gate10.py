@@ -2,7 +2,7 @@
 """Gate 10: the daemon's cost, measured on this machine (tmp/plans/rust-build.md, "Gate 10").
 
 Starts a fake Anthropic (streams an SSE reply in chunks), then the release daemon on a scratch home
-pointed at it (ZCLAUDE_UPSTREAM_ANTHROPIC), and measures against the budgets:
+pointed at it (CDECK_UPSTREAM_ANTHROPIC), and measures against the budgets:
 
   added latency to first byte, daemon vs direct   p50 <= 1 ms, p99 <= 5 ms
   resident memory                                 <= 15 MB idle, <= 40 MB with 20 concurrent streams
@@ -10,8 +10,8 @@ pointed at it (ZCLAUDE_UPSTREAM_ANTHROPIC), and measures against the budgets:
   start to listening                              <= 50 ms
   release binary                                  <= 8 MB
 
-Usage: python3 rust/bench/gate10.py [--binary rust/target/release/zclaude] [--requests 400] [--idle 30]
-Prints one table and exits non-zero when a budget is missed. Never touches ~/.zclaude or port 34317.
+Usage: python3 rust/bench/gate10.py [--binary rust/target/release/cdeck] [--requests 400] [--idle 30]
+Prints one table and exits non-zero when a budget is missed. Never touches ~/.cdeck or port 34317.
 """
 
 import argparse
@@ -103,8 +103,8 @@ def start_daemon(binary: str, home: Path, upstream: int) -> tuple[subprocess.Pop
         **os.environ,
         # Both homes scratch: nothing of this machine's logins, settings or ~/.claude is read.
         "HOME": str(home),
-        "ZCLAUDE_HOME": str(home),
-        "ZCLAUDE_UPSTREAM_ANTHROPIC": f"http://127.0.0.1:{upstream}",
+        "CDECK_HOME": str(home),
+        "CDECK_UPSTREAM_ANTHROPIC": f"http://127.0.0.1:{upstream}",
     }
     state = home / "router" / "router.json"
     # macOS assesses a freshly linked binary on its first launch (seconds); a daemon is started
@@ -129,7 +129,7 @@ def start_daemon(binary: str, home: Path, upstream: int) -> tuple[subprocess.Pop
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--binary", default="rust/target/release/zclaude")
+    parser.add_argument("--binary", default="rust/target/release/cdeck")
     parser.add_argument("--requests", type=int, default=400)
     parser.add_argument("--idle", type=int, default=30)
     args = parser.parse_args()

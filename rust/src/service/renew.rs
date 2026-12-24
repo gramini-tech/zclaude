@@ -70,7 +70,7 @@ impl Step {
         }
     }
 
-    /// One line per profile, for `zclaude setup` and the run's own output.
+    /// One line per profile, for `cdeck setup` and the run's own output.
     #[must_use]
     pub fn describe(&self) -> String {
         match self {
@@ -336,7 +336,7 @@ pub fn run_now(
     )
 }
 
-/// `zclaude self renew [--force] [--json]`: what the renewal schedule runs. It
+/// `cdeck self renew [--force] [--json]`: what the renewal schedule runs. It
 /// runs in this process, not through the daemon: the schedule must keep logins
 /// alive while the daemon is down, and the credentials lock is what keeps it
 /// the only refresher.

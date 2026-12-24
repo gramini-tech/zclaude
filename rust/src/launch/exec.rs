@@ -1,12 +1,12 @@
-//! `zclaude exec [--wrapper] -- <claude args>`: what the shims run (cli.js
-//! `cmdExec`). Not for people; `zclaude <profile>` is.
+//! `cdeck exec [--wrapper] -- <claude args>`: what the shims run (cli.js
+//! `cmdExec`). Not for people; `cdeck <profile>` is.
 //!
 //! The account comes from [`resolve_account`]: a config directory the
 //! environment already names (a pinned shell, or a claude started by another
 //! claude) is left exactly as it is; otherwise a folder pin, then the active
 //! account. Nothing reaches stdout but claude's own output, because an editor
 //! speaks to claude over it, and nothing prompts. Every editor session and
-//! every plain `claude` starts here, so a zclaude defect must never be the
+//! every plain `claude` starts here, so a cdeck defect must never be the
 //! reason claude does not start: before claude is running, an error is said
 //! and claude starts as the environment has it; after, it is claude's own.
 
@@ -60,11 +60,11 @@ fn resolve_account(vars: &Vars, home: &Home, cwd: &Path) -> (Source, Option<Stri
     }
 }
 
-/// How many times `exec` may call itself before it is a loop (a shim set as `ZCLAUDE_CLAUDE_BIN`).
+/// How many times `exec` may call itself before it is a loop (a shim set as `CDECK_CLAUDE_BIN`).
 const MAX_DEPTH: u32 = 8;
 
 /// The launch table's refresh, started once claude is running so it never
-/// delays that launch; the next plain `claude` then starts without zclaude.
+/// delays that launch; the next plain `claude` then starts without cdeck.
 #[derive(Clone, Default)]
 struct Refresh(Arc<Mutex<Option<JoinHandle<()>>>>);
 
@@ -106,22 +106,22 @@ pub fn cmd_exec(parsed: &Parsed, env: &Env) -> Outcome {
     };
     let args = without_injected_settings(&args);
     let depth = vars
-        .get("ZCLAUDE_EXEC_DEPTH")
+        .get("CDECK_EXEC_DEPTH")
         .and_then(|d| d.parse::<u32>().ok())
         .unwrap_or(0)
         + 1;
     if depth > MAX_DEPTH {
         return Err(CliError::usage(
-            "zclaude exec is calling itself; is a shim set as ZCLAUDE_CLAUDE_BIN?",
+            "cdeck exec is calling itself; is a shim set as CDECK_CLAUDE_BIN?",
         ));
     }
     let mut base = vars.clone();
-    base.insert("ZCLAUDE_EXEC_DEPTH".to_owned(), depth.to_string());
+    base.insert("CDECK_EXEC_DEPTH".to_owned(), depth.to_string());
     let forward_signals = !std::io::IsTerminal::is_terminal(&std::io::stdin());
     // The kill switch: claude as the environment has it, which is the default
     // login unless the shell chose otherwise itself.
     if is_off(&home) {
-        tracing::info!("zclaude is off; claude started untouched");
+        tracing::info!("cdeck is off; claude started untouched");
         return untouched(&home, &bin, &args, &base, forward_signals);
     }
     let spawned = Arc::new(AtomicBool::new(false));
@@ -158,7 +158,7 @@ pub fn cmd_exec(parsed: &Parsed, env: &Env) -> Outcome {
     match ran {
         Err(error) if !spawned.load(Ordering::Relaxed) => {
             cli::warn(&format!(
-                "zclaude: {}. Starting claude without zclaude's account choice.",
+                "cdeck: {}. Starting claude without cdeck's account choice.",
                 error.message
             ));
             tracing::error!(%error, "account choice failed; claude started as the environment has it");
@@ -288,7 +288,7 @@ fn pick_account(exec: &Exec<'_>, choices: &[Choice], account: &str, source: Sour
             "active"
         };
         cli::warn(&format!(
-            "zclaude: the {which} account \"{account}\" no longer exists; starting your default login."
+            "cdeck: the {which} account \"{account}\" no longer exists; starting your default login."
         ));
         return default_login();
     };

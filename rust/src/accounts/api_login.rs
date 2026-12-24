@@ -174,7 +174,7 @@ fn post(
             let Some(snapshot) = take(handle) else {
                 return Err(
                     ApiError::invalid("that sign-in is no longer known to the daemon")
-                        .with_hint("Run `zclaude account login` again."),
+                        .with_hint("Run `cdeck account login` again."),
                 );
             };
             finish(ctx, call, &profile, &snapshot, &security, kc, now)
@@ -184,7 +184,7 @@ fn post(
             let _ = take(call.field("handle").unwrap_or_default());
             Ok(json!({ "ok": false, "abandoned": true }))
         }
-        // A Z.ai profile's key, forgotten (`zclaude account logout`).
+        // A Z.ai profile's key, forgotten (`cdeck account logout`).
         Some("forget") if holds_key => {
             let removed =
                 crate::accounts::store::delete_key(ctx.home, &registry, &profile.name, ctx.env, kc);
@@ -292,7 +292,7 @@ pub fn judge(
                 "{}/.claude.json names no account after that sign-in, so it cannot be checked to be \"{}\"'s",
                 dir, profile.name
             ),
-            format!("Run `zclaude account login {}` again.", profile.name),
+            format!("Run `cdeck account login {}` again.", profile.name),
         );
     };
     if let Some(taken) = taken {
@@ -314,7 +314,7 @@ pub fn judge(
                 describe_binding(Some(bound))
             ),
             format!(
-                "One address can hold two accounts: pick the other organisation on the consent screen. For {landed}, add a profile of its own: `zclaude account add <name>`."
+                "One address can hold two accounts: pick the other organisation on the consent screen. For {landed}, add a profile of its own: `cdeck account add <name>`."
             ),
         );
     }

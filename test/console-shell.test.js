@@ -27,7 +27,7 @@ test("each page reads only what it shows, and a change on the feed re-reads exac
   const { app, main, nav, location } = boot(world);
   await app.start();
   assert.equal(location.hash, "#overview");
-  assert.match(read(main), /^Overview zclaude on/u);
+  assert.match(read(main), /^Overview cdeck on/u);
   assert.deepEqual(world.reads().toSorted(alphabetical), ["/overview", "/state"]);
   assert.deepEqual(
     nav.byTag("a").map((a) => `${a.textContent}${a.className === "active" ? "*" : ""}`),
@@ -74,7 +74,7 @@ test("a profile is opened by the hash, and its removal asks first, sends the wri
   const [remove] = world.writes();
   assert.equal(remove.method, "DELETE");
   assert.equal(remove.path, "profiles/work");
-  assert.deepEqual(remove.headers, { "content-type": "application/json", "x-zclaude-csrf": "csrf-value" });
+  assert.deepEqual(remove.headers, { "content-type": "application/json", "x-cdeck-csrf": "csrf-value" });
   assert.equal(location.hash, "#profiles");
   assert.match(read(main), /Removed work\./u);
 });
@@ -151,7 +151,7 @@ test("an ended session is said and nothing more is read", async () => {
   await app.start();
   world.ended = true;
   await app.store.handle({ kind: "files" });
-  assert.match(read(main), /This page's session has ended: open it again with `zclaude open`\./u);
+  assert.match(read(main), /This page's session has ended: open it again with `cdeck open`\./u);
   const reads = world.reads().length;
   await app.followHash("#router");
   assert.equal(world.reads().length, reads);
@@ -187,7 +187,7 @@ test("a changed chain is saved as one PUT per class; one the daemon refused stay
     [{ tier: "T3", to: ["alternates"] }],
   );
   assert.equal(puts[0].method, "PUT");
-  assert.deepEqual(puts[0].headers, { "content-type": "application/json", "x-zclaude-csrf": "csrf-value" });
+  assert.deepEqual(puts[0].headers, { "content-type": "application/json", "x-cdeck-csrf": "csrf-value" });
   assert.equal(buttonNamed(main, "Save routes").disabled, true, "a saved chain is no longer a draft");
   assert.match(read(main), /Routes saved\./u);
 
@@ -246,7 +246,7 @@ test("a model's context window is set by hand, refused with the daemon's words, 
   const put = world.writes().find((call) => call.path === "router/models/context");
   assert.equal(put.method, "PUT");
   assert.deepEqual(put.body, { id: "glm-5", contextWindow: 1_000_000 });
-  assert.deepEqual(put.headers, { "content-type": "application/json", "x-zclaude-csrf": "csrf-value" });
+  assert.deepEqual(put.headers, { "content-type": "application/json", "x-cdeck-csrf": "csrf-value" });
   const refused = main.byTag("tr").find((tr) => read(tr).startsWith("glm-5 "));
   assert.equal(
     refused.byClass("refused")[0].textContent,

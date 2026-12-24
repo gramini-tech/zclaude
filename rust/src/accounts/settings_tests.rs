@@ -9,13 +9,13 @@ use crate::accounts::settings_sync::{
 };
 use crate::accounts::test_support::{Scratch, put};
 
-const DEFAULT: &str = "{\n  \"env\": {\n    \"ANTHROPIC_API_KEY\": \"sk-x\",\n    \"ANTHROPIC_MODEL\": \"claude-z\",\n    \"ZCLAUDE_SAY\": \"hi\"\n  },\n  \"model\": \"claude-z\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(ls)\"\n    ]\n  }\n}\n";
+const DEFAULT: &str = "{\n  \"env\": {\n    \"ANTHROPIC_API_KEY\": \"sk-x\",\n    \"ANTHROPIC_MODEL\": \"claude-z\",\n    \"CDECK_SAY\": \"hi\"\n  },\n  \"model\": \"claude-z\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(ls)\"\n    ]\n  }\n}\n";
 
 fn setup() -> (Scratch, Paths, std::path::PathBuf) {
     let scratch = Scratch::new();
     put(&scratch.path("home/.claude/settings.json"), DEFAULT);
-    let config = scratch.path("zclaude/profiles/a/home");
-    let root = scratch.path("zclaude/profiles/a");
+    let config = scratch.path("cdeck/profiles/a/home");
+    let root = scratch.path("cdeck/profiles/a");
     std::fs::create_dir_all(&config).unwrap();
     let paths = Paths::new(
         &scratch.default_dir(),
@@ -110,7 +110,7 @@ fn neither_the_auth_keys_nor_the_zai_model_keys_cross_into_a_profile() {
     let (_scratch, paths, lock) = setup();
     sync_settings(&paths, true, &lock).unwrap();
     let zai = std::fs::read_to_string(&paths.home).unwrap();
-    assert!(zai.contains("ZCLAUDE_SAY") && zai.contains("permissions"));
+    assert!(zai.contains("CDECK_SAY") && zai.contains("permissions"));
     assert!(
         !zai.contains("ANTHROPIC_API_KEY")
             && !zai.contains("ANTHROPIC_MODEL")
@@ -125,8 +125,8 @@ fn a_change_made_inside_a_profile_to_a_private_path_is_not_folded_back() {
     let (scratch, paths, lock) = setup();
     sync_settings(&paths, false, &lock).unwrap();
     let home = std::fs::read_to_string(&paths.home).unwrap().replace(
-        "\"ZCLAUDE_SAY\": \"hi\"",
-        "\"ZCLAUDE_SAY\": \"hi\",\n    \"ANTHROPIC_BASE_URL\": \"http://elsewhere\"",
+        "\"CDECK_SAY\": \"hi\"",
+        "\"CDECK_SAY\": \"hi\",\n    \"ANTHROPIC_BASE_URL\": \"http://elsewhere\"",
     );
     std::fs::write(&paths.home, home).unwrap();
     let done = sync_settings(&paths, false, &lock).unwrap();
@@ -165,7 +165,7 @@ fn an_unparseable_main_settings_file_leaves_the_copy_alone_and_says_so() {
 #[test]
 fn a_launch_drops_the_settings_file_of_an_earlier_session() {
     let args = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
-    let old = "/h/.zclaude/profiles/gramini/session-settings-6667f17292bb.json";
+    let old = "/h/.cdeck/profiles/gramini/session-settings-6667f17292bb.json";
     for (given, left) in [
         (format!("--settings {old} --resume 4e84"), "--resume 4e84"),
         (format!("--resume 4e84 --settings={old}"), "--resume 4e84"),

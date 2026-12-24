@@ -140,7 +140,7 @@ fn claude_code_headers(session: Option<&str>) -> HeaderMap {
         ("x-app", "cli"),
         ("x-stainless-os", "MacOS"),
         ("x-stainless-lang", "js"),
-        ("x-zclaude-profile", "research"),
+        ("x-cdeck-profile", "research"),
         ("content-type", "application/json"),
         ("accept", "application/json"),
         ("accept-encoding", "gzip, br"),
@@ -370,7 +370,7 @@ fn claude_code_s_identity_headers_never_reach_google_and_the_key_is_never_in_the
         "x-app",
         "x-stainless-os",
         "x-stainless-lang",
-        "x-zclaude-profile",
+        "x-cdeck-profile",
         "x-claude-code-session-id",
     ] {
         assert!(
@@ -381,7 +381,7 @@ fn claude_code_s_identity_headers_never_reach_google_and_the_key_is_never_in_the
     }
     let agent = seen.header("user-agent").unwrap();
     assert!(
-        agent.starts_with("zclaude/") && !agent.contains("claude-cli"),
+        agent.starts_with("cdeck/") && !agent.contains("claude-cli"),
         "its own agent: {agent}"
     );
     assert!(
@@ -421,7 +421,7 @@ fn the_profile_s_extra_headers_are_added_but_never_replace_the_driver_s() {
             .unwrap()
             .to_str()
             .unwrap()
-            .starts_with("zclaude/")
+            .starts_with("cdeck/")
     );
     assert!(
         up.url

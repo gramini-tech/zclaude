@@ -3,18 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>zclaude: run Claude Code on more than one account</title>
+    <title>cdeck: run Claude Code on more than one account</title>
     <meta
       name="description"
-      content="Claude Code keeps one login. zclaude runs your accounts side by side, shows what is left on each, and carries a session across them when a five-hour limit hits."
+      content="Claude Code keeps one login. cdeck runs your accounts side by side, shows what is left on each, and carries a session across them when a five-hour limit hits."
     />
     <meta name="color-scheme" content="dark light" />
     <link rel="canonical" href="https://gramini-tech.github.io/zclaude/" />
     <link rel="icon" href="site/favicon.svg" type="image/svg+xml" />
-    <meta property="og:title" content="zclaude: run Claude Code on more than one account" />
+    <meta property="og:title" content="cdeck: run Claude Code on more than one account" />
     <meta
       property="og:description"
-      content="Two Claude plans you can only use one at a time, and a five-hour limit that stops you. zclaude runs every account at once and keeps a session going across them. Open source, MIT."
+      content="Two Claude plans you can only use one at a time, and a five-hour limit that stops you. cdeck runs every account at once and keeps a session going across them. Open source, MIT."
     />
     <meta property="og:url" content="https://gramini-tech.github.io/zclaude/" />
     <meta property="og:type" content="website" />
@@ -29,9 +29,9 @@
   <body>
     <header class="top">
       <div class="wrap top-inner">
-        <a class="brand" href="#top" aria-label="zclaude home">
+        <a class="brand" href="#top" aria-label="cdeck home">
           <img src="site/favicon.svg" alt="" width="24" height="24" />
-          <span>zclaude</span>
+          <span>cdeck</span>
         </a>
         <nav aria-label="Sections">
           <a href="#install">Install</a>
@@ -49,11 +49,11 @@
 
     <main id="top">
       <section class="hero wrap">
-        <img class="logo" src="site/logo.svg" alt="zclaude" width="670" height="130" />
+        <img class="logo" src="site/logo.svg" alt="cdeck" width="500" height="130" />
         <h1>Run Claude Code on more than one account</h1>
         <p class="lede">
           Claude Code keeps one login. If you have a work seat and a personal plan, you sign in and out all day to use
-          both. And when the five-hour window runs out, you wait for it. zclaude runs your accounts side by side, shows
+          both. And when the five-hour window runs out, you wait for it. cdeck runs your accounts side by side, shows
           what is left on each, and can carry one session across them, so work continues on the next account instead of
           stopping. It never touches your default login, so a sign-in made anywhere else cannot confuse it. It is one
           Rust binary, rewritten from Node.js in December 2026, with a small daemon of its own.
@@ -77,25 +77,25 @@
               </p>
             </div>
             <div class="panel" data-for="tab-release">
-              <pre><code id="cmd-release">zclaude self install</code></pre>
+              <pre><code id="cmd-release">cdeck self install</code></pre>
               <button class="copy" type="button" data-copy="cmd-release">Copy</button>
               <p class="hint">
                 Each <a href="https://github.com/gramini-tech/zclaude/releases">release</a> carries one binary per
                 platform and a SHA256SUMS file: macOS (arm64, x86_64), Linux (static musl, arm64, x86_64) and Windows
-                (x86_64, <code>zclaude-x86_64-pc-windows-msvc.exe</code>). Check the download against the sums, put it
-                on your PATH and run the command above. On Windows, keep the <code>.exe</code> on your PATH: that is the
+                (x86_64, <code>cdeck-x86_64-pc-windows-msvc.exe</code>). Check the download against the sums, put it on
+                your PATH and run the command above. On Windows, keep the <code>.exe</code> on your PATH: that is the
                 way there.
               </p>
             </div>
             <div class="panel" data-for="tab-source">
-              <pre><code id="cmd-source">git clone https://github.com/gramini-tech/zclaude.git &amp;&amp; cd zclaude &amp;&amp; cargo build --release --manifest-path rust/Cargo.toml &amp;&amp; rust/target/release/zclaude self install</code></pre>
+              <pre><code id="cmd-source">git clone https://github.com/gramini-tech/zclaude.git &amp;&amp; cd cdeck &amp;&amp; cargo build --release --manifest-path rust/Cargo.toml &amp;&amp; rust/target/release/cdeck self install</code></pre>
               <button class="copy" type="button" data-copy="cmd-source">Copy</button>
               <p class="hint">From source, with a recent Rust toolchain. Nothing else is built or installed.</p>
             </div>
           </div>
         </div>
 
-        <p class="then">Then open a new terminal and type <code>zclaude</code>.</p>
+        <p class="then">Then open a new terminal and type <code>cdeck</code>.</p>
       </section>
 
       <section class="wrap demo" id="why" aria-labelledby="why-title">
@@ -115,13 +115,13 @@
           </div>
           <div class="terminal" role="img" aria-label="The same work continuing on a second account">
             <div class="terminal-bar"><span></span><span></span><span></span></div>
-            <pre><span class="dim">// with zclaude</span>
-<span class="prompt">$</span> zclaude work
+            <pre><span class="dim">// with cdeck</span>
+<span class="prompt">$</span> cdeck work
 <span class="dim">…</span>
 <span class="dim">  work's window fills up mid-task</span>
 <span class="dim">…</span> <span class="ok">and it keeps going</span>
 
-<span class="prompt">$</span> zclaude router log
+<span class="prompt">$</span> cdeck router log
 <span class="dim">19:32</span> <span class="ok">200</span> opus  any<span class="dim">→</span><span class="sel">work</span>      8129ms
 <span class="dim">19:41</span> <span class="ok">200</span> opus  any<span class="dim">→</span><span class="sel">personal</span>  7204ms</pre>
           </div>
@@ -141,20 +141,20 @@
           its own config directory. The account you were already signed into carries on working in VS Code and in plain
           <code>claude</code>.
         </p>
-        <pre class="code"><code>zclaude account add work             # creates the profile and signs it in
-zclaude account add personal
-zclaude work                 # terminal one
-zclaude personal             # terminal two</code></pre>
+        <pre class="code"><code>cdeck account add work             # creates the profile and signs it in
+cdeck account add personal
+cdeck work                 # terminal one
+cdeck personal             # terminal two</code></pre>
 
         <h3>Carry on past a limit</h3>
         <p>
           Turn the router on and a session picks an account for every request instead of once at startup. When one
           account's window fills, the next request goes to another. You do not restart anything, and you do not lose the
           conversation. Read <a href="#router-risk">the risk to your accounts</a> first: Anthropic's terms restrict
-          this, and <code>zclaude router on</code> asks you to accept that before it does anything.
+          this, and <code>cdeck router on</code> asks you to accept that before it does anything.
         </p>
-        <pre class="code"><code>zclaude router on
-zclaude work</code></pre>
+        <pre class="code"><code>cdeck router on
+cdeck work</code></pre>
 
         <h3>Send the small work somewhere cheaper</h3>
         <p>
@@ -162,22 +162,22 @@ zclaude work</code></pre>
           a <a href="https://z.ai/subscribe">Z.ai GLM Coding Plan</a> and keep the hard reasoning on Anthropic. Your
           Claude window then lasts through a lot more work.
         </p>
-        <pre class="code"><code>zclaude router route haiku glm-fast     # helpers go to GLM
-zclaude router route sonnet glm any    # subagents too, then fall back
-zclaude router route opus work         # the hard turns stay on Claude</code></pre>
+        <pre class="code"><code>cdeck router route haiku glm-fast     # helpers go to GLM
+cdeck router route sonnet glm any    # subagents too, then fall back
+cdeck router route opus work         # the hard turns stay on Claude</code></pre>
 
         <h3>Know what is left before you start</h3>
         <p>
           Claude Code says nothing about your remaining quota until it stops you. This is every account's five-hour
           window, its week, each model metered separately, and the time each one comes back in your own zone.
         </p>
-        <pre class="code"><code>$ zclaude usage
+        <pre class="code"><code>$ cdeck usage
   account   5 hours                  week                     Fable
 ✓ work      ████████░░  80%  2h 30m  ██░░░░░░░░  21%  6d 7h   ███░░░░░░░  33%
   personal  ░░░░░░░░░░   3%  4h 10m  █░░░░░░░░░  12%</code></pre>
         <p>
           The same table is in the menu while you pick a profile, and in a VS Code status bar item that shows every
-          account from a hover. <code>zclaude auto</code> launches the Anthropic account the router ranks first: the one
+          account from a hover. <code>cdeck auto</code> launches the Anthropic account the router ranks first: the one
           whose room runs out first, counted in work rather than percent, so 3% of a Max 20x seat counts as more room
           than 55% of a 5x one.
         </p>
@@ -193,7 +193,7 @@ zclaude router route opus work         # the hard turns stay on Claude</code></p
         <div class="terminals">
           <div class="terminal" role="img" aria-label="Setting up the route table">
             <div class="terminal-bar"><span></span><span></span><span></span></div>
-            <pre><span class="prompt">$</span> zclaude router status
+            <pre><span class="prompt">$</span> cdeck router status
 <span class="dim">mode      session</span>
 <span class="dim">serving   http://127.0.0.1:34317</span>
   opus     <span class="sel">work</span> <span class="dim">then</span> any
@@ -203,7 +203,7 @@ zclaude router route opus work         # the hard turns stay on Claude</code></p
           </div>
           <div class="terminal" role="img" aria-label="The router log showing where each request went">
             <div class="terminal-bar"><span></span><span></span><span></span></div>
-            <pre><span class="prompt">$</span> zclaude router log
+            <pre><span class="prompt">$</span> cdeck router log
 <span class="dim">19:41:07</span> <span class="ok">200</span> opus    any<span class="dim">→</span><span class="sel">personal</span>   7204ms <span class="dim">2 tries</span>
 <span class="dim">19:32:45</span> <span class="ok">200</span> sonnet  any<span class="dim">→</span><span class="sel">work</span>       3454ms
 <span class="dim">19:32:45</span> <span class="ok">200</span> sonnet  any<span class="dim">→</span><span class="sel">personal</span>   1380ms
@@ -238,25 +238,25 @@ zclaude router route opus work         # the hard turns stay on Claude</code></p
           urgent, because a move makes the new account re-read its cached context. On 120 simulated weeks it let less
           room lapse than earliest deadline alone, most room first, round robin and least loaded, as little as a planner
           that knows the next six hours, and stalled least in two sets of weeks out of three.
-          <code>zclaude router status</code> shows the order and when each window resets. The tables are in
+          <code>cdeck router status</code> shows the order and when each window resets. The tables are in
           <a href="https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md">docs/ranking.md</a>.
         </p>
         <h3 id="router-risk">Before you turn it on: the risk to your accounts</h3>
         <p>
           Routing an Anthropic class means your Claude subscription logins answer through a local proxy: the request is
-          sent by zclaude's process with the profile's access token, and the client is no longer Claude Code.
-          Anthropic's <a href="https://code.claude.com/docs/en/legal-and-compliance">legal and compliance page</a> says
-          third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" or "route
-          requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users", and
+          sent by cdeck's process with the profile's access token, and the client is no longer Claude Code. Anthropic's
+          <a href="https://code.claude.com/docs/en/legal-and-compliance">legal and compliance page</a> says third
+          parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" or "route requests
+          through Free, Pro, Max, or Ultra plan credentials on behalf of their users", and
           <a href="https://github.com/tombii/better-ccflare">better-ccflare</a>, a proxy that does the same, warns that
           Anthropic bans accounts used outside Claude Code.
         </p>
         <p>
-          zclaude cannot tell you whether your own use is allowed, and a suspended account is yours. So routing stays
-          off until you accept this in <code>zclaude router on</code> (the answer defaults to no; scripts pass
-          <code>--yes</code>), and <code>zclaude router status</code> keeps saying so while any class routes to
-          Anthropic. Routing only to Z.ai uses a Z.ai key and is not affected, and launching a profile without the
-          router runs the unmodified <code>claude</code> with its own login, which is the setup Anthropic documents.
+          cdeck cannot tell you whether your own use is allowed, and a suspended account is yours. So routing stays off
+          until you accept this in <code>cdeck router on</code> (the answer defaults to no; scripts pass
+          <code>--yes</code>), and <code>cdeck router status</code> keeps saying so while any class routes to Anthropic.
+          Routing only to Z.ai uses a Z.ai key and is not affected, and launching a profile without the router runs the
+          unmodified <code>claude</code> with its own login, which is the setup Anthropic documents.
         </p>
       </section>
 
@@ -268,23 +268,23 @@ zclaude router route opus work         # the hard turns stay on Claude</code></p
           with Google once per machine. The first machine sets a recovery passphrase; every other one joins when a
           machine already syncing approves it, after you compare a six-digit code shown on both screens.
         </p>
-        <pre class="code"><code>zclaude sync on          # on the first machine: sign in, set a recovery passphrase
-zclaude sync on          # on the next one: it shows a code and waits
-zclaude sync approve     # on a machine already syncing: same code, then allow it</code></pre>
+        <pre class="code"><code>cdeck sync on          # on the first machine: sign in, set a recovery passphrase
+cdeck sync on          # on the next one: it shows a code and waits
+cdeck sync approve     # on a machine already syncing: same code, then allow it</code></pre>
         <p>
           Claude Code's own settings, rules, instructions and auto-memory travel the same way; transcripts stay on their
           machine. Everything is encrypted on your machine before it reaches a private folder in your own Google Drive,
           under a key that only your machines hold. Gramini runs no server for sync and never receives any of it.
           Machine names, public keys and join requests sit in that folder unencrypted; they open nothing.
-          <code>zclaude sync off</code> stops it on this machine, <code>--forget</code> also removes its journal and
-          <code>--erase</code> deletes the whole vault. Details: <code>zclaude help sync</code>.
+          <code>cdeck sync off</code> stops it on this machine, <code>--forget</code> also removes its journal and
+          <code>--erase</code> deletes the whole vault. Details: <code>cdeck help sync</code>.
         </p>
       </section>
 
       <section class="wrap usage" id="performance" aria-labelledby="performance-title">
         <h2 id="performance-title">Built to cost nothing you notice</h2>
         <p>
-          zclaude sits in the path of every Claude Code request on your machine. It is one async Rust daemon (hyper for
+          cdeck sits in the path of every Claude Code request on your machine. It is one async Rust daemon (hyper for
           the server, rustls for upstream) and one binary, with no runtime beside it.
           <code>rust/bench/gate10.py</code> measures it against a fake Anthropic API that streams replies in chunks,
           comparing requests through the daemon with requests made directly. Measured on an Apple-silicon MacBook Pro,
@@ -341,15 +341,15 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           <li>
             <h3>A status row under Claude Code</h3>
             <p>
-              <code>zclaude work</code> runs Claude Code above one row with the account, its five-hour and weekly use
-              and their resets, and the account the router would use next, live. Ctrl-] opens a menu for routing, the
+              <code>cdeck work</code> runs Claude Code above one row with the account, its five-hour and weekly use and
+              their resets, and the account the router would use next, live. Ctrl-] opens a menu for routing, the
               account new sessions start on, the console and locks.
             </p>
           </li>
           <li>
             <h3>Hold an account back</h3>
             <p>
-              <code>zclaude account lock personal --for 2h</code> keeps the router off an account while you use it in
+              <code>cdeck account lock personal --for 2h</code> keeps the router off an account while you use it in
               Claude Desktop or on claude.ai; the lock holds on every machine and ends by itself.
             </p>
           </li>
@@ -371,9 +371,9 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           <li>
             <h3>What is already running</h3>
             <p>
-              <code>zclaude sessions</code> lists the sessions on this machine and which account each is spending,
-              including ones zclaude did not start: it reads each process's config directory. You do not start a third
-              one on an account two are already using.
+              <code>cdeck sessions</code> lists the sessions on this machine and which account each is spending,
+              including ones cdeck did not start: it reads each process's config directory. You do not start a third one
+              on an account two are already using.
             </p>
           </li>
           <li>
@@ -386,21 +386,21 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           <li>
             <h3>A shell where plain claude is a profile</h3>
             <p>
-              <code>zclaude account shell work</code> opens a subshell in which <code>claude</code> is that account.
-              Leave it and you are back where you started. Nothing global is written.
+              <code>cdeck account shell work</code> opens a subshell in which <code>claude</code> is that account. Leave
+              it and you are back where you started. Nothing global is written.
             </p>
           </li>
           <li>
             <h3>Straight answers when something is off</h3>
             <p>
-              <code>zclaude account check</code> names a shell that pins a config directory, a share that came unlinked,
+              <code>cdeck account check</code> names a shell that pins a config directory, a share that came unlinked,
               and any employer policy no profile can escape.
             </p>
           </li>
           <li>
             <h3>Updates itself</h3>
             <p>
-              <code>zclaude self info</code> says when a newer release is out. <code>zclaude self update</code>
+              <code>cdeck self info</code> says when a newer release is out. <code>cdeck self update</code>
               downloads the release binary for this platform, checks its SHA-256 and swaps it in; the daemon restarts
               onto it.
             </p>
@@ -418,7 +418,7 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
             <p>
               Every profile links to one global <code>~/.claude</code>: skills, agents, rules, memory and history are
               one copy for every account, and a setting changed inside one profile reaches the others within about 150
-              ms. <code>zclaude account share work none</code> makes a profile private.
+              ms. <code>cdeck account share work none</code> makes a profile private.
             </p>
           </li>
         </ul>
@@ -430,79 +430,79 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           <table>
             <tbody>
               <tr>
-                <td><code>zclaude</code></td>
+                <td><code>cdeck</code></td>
                 <td>Menu of your profiles, with usage, then launch.</td>
               </tr>
               <tr>
-                <td><code>zclaude work</code></td>
+                <td><code>cdeck work</code></td>
                 <td>Skip the menu. Anything after the name goes to <code>claude</code>.</td>
               </tr>
               <tr>
-                <td><code>zclaude account add</code></td>
+                <td><code>cdeck account add</code></td>
                 <td>
                   Set up another account and sign in to it. <code>remove</code> and <code>rename</code> do the rest.
                 </td>
               </tr>
               <tr>
-                <td><code>zclaude usage</code></td>
+                <td><code>cdeck usage</code></td>
                 <td>Every account, with what is left on each.</td>
               </tr>
               <tr>
-                <td><code>zclaude router on</code></td>
+                <td><code>cdeck router on</code></td>
                 <td>
                   Route the sessions you start. <code>router off</code> stops, keeping each session on the account in
                   use.
                 </td>
               </tr>
               <tr>
-                <td><code>zclaude off</code></td>
+                <td><code>cdeck off</code></td>
                 <td>
-                  The kill switch: every new claude on your default login, as if zclaude were not installed.
-                  <code>zclaude on</code> puts it back.
+                  The kill switch: every new claude on your default login, as if cdeck were not installed.
+                  <code>cdeck on</code> puts it back.
                 </td>
               </tr>
               <tr>
-                <td><code>zclaude router route sonnet glm</code></td>
+                <td><code>cdeck router route sonnet glm</code></td>
                 <td>Send a class of model somewhere. One target pins it there.</td>
               </tr>
               <tr>
-                <td><code>zclaude router log</code></td>
+                <td><code>cdeck router log</code></td>
                 <td>Where each request went. Metadata only.</td>
               </tr>
               <tr>
-                <td><code>zclaude router status</code></td>
+                <td><code>cdeck router status</code></td>
                 <td>The mode, the order the accounts are used in, and when each one comes back.</td>
               </tr>
               <tr>
-                <td><code>zclaude open</code></td>
+                <td><code>cdeck open</code></td>
                 <td>
                   The console in a browser: accounts, usage, the table and a live log. <code>--lan</code> prints a link
                   for another device.
                 </td>
               </tr>
               <tr>
-                <td><code>zclaude auto</code></td>
+                <td><code>cdeck auto</code></td>
                 <td>Launch the Anthropic account the router ranks first: the one whose room runs out first.</td>
               </tr>
               <tr>
-                <td><code>zclaude sessions</code></td>
+                <td><code>cdeck sessions</code></td>
                 <td>What is running now, and on which account.</td>
               </tr>
               <tr>
-                <td><code>zclaude router models</code></td>
+                <td><code>cdeck router models</code></td>
                 <td>What each provider publishes today, asked live.</td>
               </tr>
               <tr>
-                <td><code>zclaude account check</code></td>
+                <td><code>cdeck account check</code></td>
                 <td>Check every profile and this shell.</td>
               </tr>
               <tr>
-                <td><code>zclaude sync on</code></td>
+                <td><code>cdeck sync on</code></td>
                 <td>Sign in with Google; the first machine sets a recovery passphrase, the rest are approved by it.</td>
               </tr>
               <tr>
-                <td><code>zclaude -- --help</code></td>
-                <td>Claude Code's own help. <code>zclaude --help</code> shows zclaude's.</td>
+                <td><code>cdeck -- --help</code></td>
+                <td>Claude Code's own help. <code>cdeck --help</code> shows cdeck's.</td>
               </tr>
             </tbody>
           </table>
@@ -520,15 +520,15 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           <li>
             <strong>Routing covers the sessions started on this machine.</strong> With the claude shims installed that
             is every new <code>claude</code>, in terminals and editors alike; without them, only the ones started
-            through zclaude. When the router is not answering, a session starts unrouted.
+            through cdeck. When the router is not answering, a session starts unrouted.
           </li>
           <li>
             <strong>It never logs your prompts.</strong> The router records the class, the account, the model id, the
             status, the duration and the token counts. No prompts, no responses, no flag that changes it.
           </li>
           <li>
-            <strong>The daemon listens on the LAN and a VPN by default.</strong> <code>ZCLAUDE_LISTEN=local</code> in
-            <code>~/.zclaude/settings</code> keeps it on this machine. From another machine a request must name this one
+            <strong>The daemon listens on the LAN and a VPN by default.</strong> <code>CDECK_LISTEN=local</code> in
+            <code>~/.cdeck/settings</code> keeps it on this machine. From another machine a request must name this one
             and carry the router token, and the console needs a single-use link; the link is plain HTTP, so use it on a
             network you trust or over an encrypted VPN.
           </li>
@@ -556,9 +556,9 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           <summary>How can two accounts run at the same time?</summary>
           <p>
             Claude Code reads its configuration from <code>CLAUDE_CONFIG_DIR</code> and stores its login keyed by that
-            directory. zclaude gives each profile a directory and sets the variable for the one process it starts, so
-            each terminal has a login of its own. It never sets the variable for your default account, because Claude
-            Code treats the variable being set at all, whatever its value, as a different account.
+            directory. cdeck gives each profile a directory and sets the variable for the one process it starts, so each
+            terminal has a login of its own. It never sets the variable for your default account, because Claude Code
+            treats the variable being set at all, whatever its value, as a different account.
           </p>
         </details>
 
@@ -566,19 +566,19 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           <summary>Will this sign me out of VS Code?</summary>
           <p>
             No. The VS Code extension uses your default login unless you pick another account or pin the folder to one,
-            and zclaude never writes that login: not the Keychain item <code>Claude Code-credentials</code>, not
-            <code>~/.claude.json</code>. A pin is a folder in <code>zclaude pin</code>'s list; nothing names a profile
-            in a workspace's settings.
+            and cdeck never writes that login: not the Keychain item <code>Claude Code-credentials</code>, not
+            <code>~/.claude.json</code>. A pin is a folder in <code>cdeck pin</code>'s list; nothing names a profile in
+            a workspace's settings.
           </p>
         </details>
 
         <details>
-          <summary>Why does zclaude never touch my default login?</summary>
+          <summary>Why does cdeck never touch my default login?</summary>
           <p>
             Anthropic refresh tokens are single-use and rotate. Copy one login into two Keychain items and you have two
             refreshers; the one that loses the race gets <code>invalid_grant</code> and Claude Code signs out (see
             <a href="https://github.com/anthropics/claude-code/issues/61923">anthropics/claude-code#61923</a>). Earlier
-            versions copied credentials between the default slot and profiles, and a login made outside zclaude, by
+            versions copied credentials between the default slot and profiles, and a login made outside cdeck, by
             <code>claude /login</code> for example, then changed the slot under it. Now each profile is its own config
             directory with its own lineage, and nothing is copied.
           </p>
@@ -587,10 +587,10 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
         <details>
           <summary>I used the old switch or auto commands. What do I run now?</summary>
           <p>
-            For a terminal, <code>zclaude account shell work</code>, or <code>eval "$(zclaude account env work)"</code>.
-            For the editor, pick the account in the VS Code item or pin the folder. For failover in the middle of a
-            session, the router. To start new work on the account the router ranks first, <code>zclaude auto</code>. The
-            watcher, the leases and <code>auto.json</code> are gone.
+            For a terminal, <code>cdeck account shell work</code>, or <code>eval "$(cdeck account env work)"</code>. For
+            the editor, pick the account in the VS Code item or pin the folder. For failover in the middle of a session,
+            the router. To start new work on the account the router ranks first, <code>cdeck auto</code>. The watcher,
+            the leases and <code>auto.json</code> are gone.
           </p>
         </details>
 
@@ -610,7 +610,7 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           <p>
             It runs accounts you pay for, one session at a time each, on your own machine. It does not share a
             subscription between people, resell access, or use the API on a plan that does not include it. If your
-            employer's seat has rules about where it can be used, those still apply; zclaude does not change them.
+            employer's seat has rules about where it can be used, those still apply; cdeck does not change them.
           </p>
         </details>
 
@@ -640,7 +640,7 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
             No, and it is built to stop you trying. Routes are written against the class of model, so a model released
             tomorrow is routed correctly with no edit. A Z.ai target names <code>latest</code> or
             <code>latest:fast</code> and is resolved against what the provider publishes when the request goes out.
-            <code>zclaude router models</code> shows what each one means today.
+            <code>cdeck router models</code> shows what each one means today.
           </p>
         </details>
 
@@ -648,7 +648,7 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           <summary>I use one email for a company seat and a personal plan. One profile or two?</summary>
           <p>
             Two. They are separate organizations with separate billing and separate usage, and Claude Code stores them
-            as different logins. <code>zclaude account list</code> prints the organization after the address, so the
+            as different logins. <code>cdeck account list</code> prints the organization after the address, so the
             company name and <code>personal</code> tell the two rows apart.
           </p>
         </details>
@@ -671,7 +671,7 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
             That is the default. Agents, commands, skills, rules, output styles, workflows, themes and
             <code>CLAUDE.md</code> are linked to your originals, so edits follow. Your <code>settings.json</code> is
             copied through a filter that drops anything holding a credential. <code>--share none</code> at
-            <code>account add</code>, or <code>zclaude account share work none</code> later, gives you a private profile
+            <code>account add</code>, or <code>cdeck account share work none</code> later, gives you a private profile
             instead.
           </p>
         </details>
@@ -679,10 +679,10 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
         <details>
           <summary>Where are my credentials kept?</summary>
           <p>
-            Anthropic logins are stored by Claude Code itself, in the macOS Keychain, one item per profile. zclaude
-            reads one only to ask how much quota is left, and never copies one anywhere. A Z.ai key goes in the Keychain
-            under the service name <code>zclaude</code>, written over stdin so it never appears in a process listing. On
-            Linux, both fall back to a 0600 file inside the profile.
+            Anthropic logins are stored by Claude Code itself, in the macOS Keychain, one item per profile. cdeck reads
+            one only to ask how much quota is left, and never copies one anywhere. A Z.ai key goes in the Keychain under
+            the service name <code>cdeck</code>, written over stdin so it never appears in a process listing. On Linux,
+            both fall back to a 0600 file inside the profile.
           </p>
         </details>
 
@@ -696,22 +696,22 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
         </details>
 
         <details>
-          <summary>How do I take zclaude out of the way without removing it?</summary>
+          <summary>How do I take cdeck out of the way without removing it?</summary>
           <p>
-            <code>zclaude off</code>. Every new claude, in a terminal or an editor, starts on your default login:
-            routing goes off once the sessions on it finish, and the shims, their PATH line and the editor setting are
-            removed. Profiles and their logins stay, and <code>zclaude on</code> puts back the rest. If zclaude itself
-            will not run, <code>touch ~/.zclaude/off</code> does the same for every shim.
+            <code>cdeck off</code>. Every new claude, in a terminal or an editor, starts on your default login: routing
+            goes off once the sessions on it finish, and the shims, their PATH line and the editor setting are removed.
+            Profiles and their logins stay, and <code>cdeck on</code> puts back the rest. If cdeck itself will not run,
+            <code>touch ~/.cdeck/off</code> does the same for every shim.
           </p>
         </details>
 
         <details>
           <summary>How do I remove it?</summary>
           <p>
-            <code>zclaude self uninstall</code>, or
+            <code>cdeck self uninstall</code>, or
             <code>curl -fsSL https://gramini-tech.github.io/zclaude/install | bash -s -- --uninstall</code> if the
-            command is already gone. It takes out zclaude, the scheduled renewal and the VS Code item. Note that it also
-            signs every profile out, because each profile's login lives outside <code>~/.zclaude</code> and has to be
+            command is already gone. It takes out cdeck, the scheduled renewal and the VS Code item. Note that it also
+            signs every profile out, because each profile's login lives outside <code>~/.cdeck</code> and has to be
             removed by name; <code>--keep-config</code> keeps the profiles and their logins. Your original Claude Code
             account is untouched either way.
           </p>
@@ -721,8 +721,8 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
           <summary>Something went wrong. Where do I look?</summary>
           <p>
             Every run writes a redacted JSON log and the error line tells you its path.
-            <code>zclaude self log</code> opens the last one, <code>--json</code> makes it easy to attach to an issue,
-            and secrets are masked in every line before anything is written.
+            <code>cdeck self log</code> opens the last one, <code>--json</code> makes it easy to attach to an issue, and
+            secrets are masked in every line before anything is written.
           </p>
         </details>
       </section>
@@ -731,7 +731,7 @@ zclaude sync approve     # on a machine already syncing: same code, then allow i
     <footer class="foot">
       <div class="wrap foot-inner">
         <p>
-          <strong>zclaude</strong> · MIT License · <a href="https://github.com/gramini-tech/zclaude">GitHub</a> ·
+          <strong>cdeck</strong> · MIT License · <a href="https://github.com/gramini-tech/zclaude">GitHub</a> ·
           <a href="https://github.com/gramini-tech/zclaude#readme">README</a> ·
           <a href="https://github.com/gramini-tech/zclaude/blob/main/CHANGELOG.md">Changelog</a> ·
           <a href="https://github.com/gramini-tech/zclaude/issues">Report an issue</a>

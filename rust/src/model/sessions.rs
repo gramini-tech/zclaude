@@ -212,7 +212,7 @@ mod tests {
             profile: "gramini".into(),
             account: Some("me@example.com".into()),
             account_key: Some("a/o".into()),
-            config_dir: "/Users/u/.zclaude/profiles/gramini/home".into(),
+            config_dir: "/Users/u/.cdeck/profiles/gramini/home".into(),
             cwd: "/work".into(),
             routed: true,
             pid,

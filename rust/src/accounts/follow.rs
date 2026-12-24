@@ -119,7 +119,7 @@ fn settle(home: &Home, global_dir: &str) {
     }
 }
 
-/// Files in zclaude's home whose change wakes the ranker: its inputs, and the state files the
+/// Files in cdeck's home whose change wakes the ranker: its inputs, and the state files the
 /// pages show (announced on `api/events` when written outside the API).
 const RANKING_FILES: [&str; 7] = [
     "profiles.json",
@@ -305,7 +305,7 @@ mod tests {
 
     fn scratch() -> (tempfile::TempDir, Home, String) {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join(".zclaude"));
+        let home = Home::at(dir.path().join(".cdeck"));
         let global = dir.path().join(".claude");
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(home.root()).unwrap();

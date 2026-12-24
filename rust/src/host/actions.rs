@@ -1,6 +1,6 @@
 //! What the menu can do, each one a call of the daemon's API (the same call the
 //! command line makes), and the sentence the bar shows for its result. The
-//! console opens through the path `zclaude open` takes.
+//! console opens through the path `cdeck open` takes.
 
 use std::time::Duration;
 
@@ -40,8 +40,8 @@ impl Action {
                 },
             ),
             Self::RoutingOff => (client.routing_off(), "routing off".to_owned()),
-            Self::Off => (client.kill_switch_off(), "zclaude is off".to_owned()),
-            Self::On => (client.kill_switch_on(), "zclaude is on".to_owned()),
+            Self::Off => (client.kill_switch_off(), "cdeck is off".to_owned()),
+            Self::On => (client.kill_switch_on(), "cdeck is on".to_owned()),
             Self::Use { name } => (
                 client.use_account(name),
                 format!("new sessions start on {name}"),
@@ -73,7 +73,7 @@ impl Action {
         let tell = std::sync::Arc::new(tell);
         let said = std::sync::Arc::clone(&tell);
         let spawned = std::thread::Builder::new()
-            .name("zclaude-bar-action".into())
+            .name("cdeck-bar-action".into())
             .spawn(move || {
                 let outcome = match Client::connect(&home) {
                     Ok(client) => self.run(&client.with_timeout(CALL)),
@@ -88,7 +88,7 @@ impl Action {
 }
 
 /// What a lock from the bar says for itself.
-const LOCK_WHY: &str = "locked from the zclaude bar";
+const LOCK_WHY: &str = "locked from the cdeck bar";
 
 /// How long an action waits for the daemon.
 const CALL: Duration = Duration::from_secs(10);
@@ -139,12 +139,12 @@ mod tests {
             vec![
                 (
                     "POST".to_owned(),
-                    "/__zclaude/api/router/on".to_owned(),
+                    "/__cdeck/api/router/on".to_owned(),
                     json!({"balanced": true})
                 ),
                 (
                     "POST".to_owned(),
-                    "/__zclaude/api/router/on".to_owned(),
+                    "/__cdeck/api/router/on".to_owned(),
                     json!({"balanced": false})
                 ),
             ]
@@ -155,8 +155,8 @@ mod tests {
     fn routing_off_the_kill_switch_and_use_call_their_paths() {
         let (client, seen) = fake();
         assert_eq!(Action::RoutingOff.run(&client).unwrap(), "routing off");
-        assert_eq!(Action::Off.run(&client).unwrap(), "zclaude is off");
-        assert_eq!(Action::On.run(&client).unwrap(), "zclaude is on");
+        assert_eq!(Action::Off.run(&client).unwrap(), "cdeck is off");
+        assert_eq!(Action::On.run(&client).unwrap(), "cdeck is on");
         assert_eq!(
             Action::Use {
                 name: "work".into()
@@ -170,22 +170,18 @@ mod tests {
             vec![
                 (
                     "POST".to_owned(),
-                    "/__zclaude/api/router/off".to_owned(),
+                    "/__cdeck/api/router/off".to_owned(),
                     Value::Null
                 ),
                 (
                     "POST".to_owned(),
-                    "/__zclaude/api/off".to_owned(),
+                    "/__cdeck/api/off".to_owned(),
                     Value::Null
                 ),
+                ("POST".to_owned(), "/__cdeck/api/on".to_owned(), Value::Null),
                 (
                     "POST".to_owned(),
-                    "/__zclaude/api/on".to_owned(),
-                    Value::Null
-                ),
-                (
-                    "POST".to_owned(),
-                    "/__zclaude/api/use".to_owned(),
+                    "/__cdeck/api/use".to_owned(),
                     json!({"name": "work"})
                 ),
             ]
@@ -226,18 +222,18 @@ mod tests {
             vec![
                 (
                     "DELETE".to_owned(),
-                    "/__zclaude/api/profiles/side/lock".to_owned(),
+                    "/__cdeck/api/profiles/side/lock".to_owned(),
                     Value::Null
                 ),
                 (
                     "POST".to_owned(),
-                    "/__zclaude/api/profiles/side/lock".to_owned(),
-                    json!({ "forMs": 3_600_000, "why": "locked from the zclaude bar" })
+                    "/__cdeck/api/profiles/side/lock".to_owned(),
+                    json!({ "forMs": 3_600_000, "why": "locked from the cdeck bar" })
                 ),
                 (
                     "POST".to_owned(),
-                    "/__zclaude/api/profiles/side/lock".to_owned(),
-                    json!({ "forMs": null, "why": "locked from the zclaude bar" })
+                    "/__cdeck/api/profiles/side/lock".to_owned(),
+                    json!({ "forMs": null, "why": "locked from the cdeck bar" })
                 ),
             ]
         );

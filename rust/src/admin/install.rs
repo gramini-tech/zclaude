@@ -1,4 +1,4 @@
-//! Putting this binary where `zclaude` is found, and taking it out again
+//! Putting this binary where `cdeck` is found, and taking it out again
 //! (`self install`, the file half of `self uninstall`). The same marks and
 //! directories as the Node installer used, so one uninstall reads both.
 
@@ -11,7 +11,7 @@ use crate::model::paths::Home;
 use crate::admin::layout::{bin_dir, binary_name, managed_binary};
 
 /// The comment on the PATH line the installer adds to a shell profile.
-pub const PATH_MARK: &str = "# added by the zclaude installer";
+pub const PATH_MARK: &str = "# added by the cdeck installer";
 
 /// What `self install` did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -57,7 +57,7 @@ fn copy_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir)?;
     }
-    let staged = to.with_file_name(format!(".zclaude-install-{}.tmp", std::process::id()));
+    let staged = to.with_file_name(format!(".cdeck-install-{}.tmp", std::process::id()));
     let result = fs::copy(from, &staged)
         .and_then(|_| crate::admin::update::make_executable(&staged))
         .and_then(|()| crate::admin::update::replace_binary(&staged, to));
@@ -86,8 +86,8 @@ fn replaceable(at: &Path, home: &Home, binary: &Path) -> bool {
     }
 }
 
-/// Install the running binary at `<home>/bin/zclaude` (a no-op when it already is that file),
-/// then make `zclaude` findable: a link in `~/.local/bin` or `~/bin` when one is on `PATH`, else a
+/// Install the running binary at `<home>/bin/cdeck` (a no-op when it already is that file),
+/// then make `cdeck` findable: a link in `~/.local/bin` or `~/bin` when one is on `PATH`, else a
 /// PATH line in the shell profile.
 pub fn install_self(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result<Installed> {
     let mut done = place_binary(exe, home, env, os)?;
@@ -97,14 +97,14 @@ pub fn install_self(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Re
         && done.note.is_none()
     {
         done.note = Some(format!(
-            "the shims in {} still start the old binary: {error}; `zclaude setup shims` relinks them",
+            "the shims in {} still start the old binary: {error}; `cdeck setup shims` relinks them",
             bin_dir(home).display()
         ));
     }
     Ok(done)
 }
 
-/// Copy the running binary to `<home>/bin/zclaude` and make `zclaude` findable.
+/// Copy the running binary to `<home>/bin/cdeck` and make `cdeck` findable.
 fn place_binary(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result<Installed> {
     let binary = managed_binary(home);
     let same = fs::canonicalize(exe).ok() == fs::canonicalize(&binary).ok();
@@ -133,7 +133,7 @@ fn place_binary(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result
     if path_has(&dir, env) {
         return Ok(done);
     }
-    if env.flag("ZCLAUDE_INSTALL_NO_RC") {
+    if env.flag("CDECK_INSTALL_NO_RC") {
         done.note = Some(format!(
             "{} is not on PATH; add it yourself: export PATH=\"{}:$PATH\"",
             dir.display(),
@@ -242,10 +242,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let user = dir.path().join("user");
         fs::create_dir_all(&user).unwrap();
-        let exe = dir.path().join("built-zclaude");
+        let exe = dir.path().join("built-cdeck");
         fs::write(&exe, "binary").unwrap();
         World {
-            home: Home::at(user.join(".zclaude")),
+            home: Home::at(user.join(".cdeck")),
             user,
             exe,
             _dir: dir,
@@ -268,8 +268,8 @@ mod tests {
         let env = env_of(&w.user, local.to_str().unwrap(), "/bin/zsh");
         let done = install_self(&w.exe, &w.home, &env, "macos").unwrap();
         assert_eq!(fs::read_to_string(&done.binary).unwrap(), "binary");
-        assert_eq!(done.link, Some(local.join("zclaude")));
-        assert_eq!(fs::read_link(local.join("zclaude")).unwrap(), done.binary);
+        assert_eq!(done.link, Some(local.join("cdeck")));
+        assert_eq!(fs::read_link(local.join("cdeck")).unwrap(), done.binary);
         assert!(done.profile.is_none());
         let again = install_self(&done.binary, &w.home, &env, "macos").unwrap();
         assert_eq!(
@@ -307,12 +307,12 @@ mod tests {
         let w = world();
         let local = w.user.join(".local/bin");
         fs::create_dir_all(&local).unwrap();
-        fs::write(local.join("zclaude"), "someone else's").unwrap();
+        fs::write(local.join("cdeck"), "someone else's").unwrap();
         let env = env_of(&w.user, local.to_str().unwrap(), "/bin/fish");
         let done = install_self(&w.exe, &w.home, &env, "linux").unwrap();
         assert!(done.link.is_none());
         assert_eq!(
-            fs::read_to_string(local.join("zclaude")).unwrap(),
+            fs::read_to_string(local.join("cdeck")).unwrap(),
             "someone else's"
         );
         assert!(
@@ -326,14 +326,13 @@ mod tests {
         let w = world();
         let local = w.user.join(".local/bin");
         fs::create_dir_all(&local).unwrap();
-        std::os::unix::fs::symlink(w.home.root().join("app/zclaude"), local.join("zclaude"))
-            .unwrap();
+        std::os::unix::fs::symlink(w.home.root().join("app/cdeck"), local.join("cdeck")).unwrap();
         let env = env_of(&w.user, local.to_str().unwrap(), "/bin/zsh");
         let done = install_self(&w.exe, &w.home, &env, "macos").unwrap();
-        assert_eq!(fs::read_link(local.join("zclaude")).unwrap(), done.binary);
+        assert_eq!(fs::read_link(local.join("cdeck")).unwrap(), done.binary);
         assert_eq!(
             remove_traces(&w.home, &env).links,
-            vec![local.join("zclaude")]
+            vec![local.join("cdeck")]
         );
     }
 

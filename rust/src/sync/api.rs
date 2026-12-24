@@ -1,8 +1,8 @@
-//! The sync endpoints of the daemon's API (paths after `/__zclaude/api/`):
+//! The sync endpoints of the daemon's API (paths after `/__cdeck/api/`):
 //!
 //! | call | does |
 //! |---|---|
-//! | `GET sync` | the sync record, shaped as Node's `zclaude api sync` |
+//! | `GET sync` | the sync record, shaped as Node's `cdeck api sync` |
 //! | `GET sync/requests` | the join requests standing in the vault now |
 //! | `POST sync/on {email?}` | finish turning sync on: new session, first round, the watch job |
 //! | `POST sync/off {erase?, forget?, yes?}` | leave the vault |
@@ -24,7 +24,7 @@ impl From<SyncError> for ApiError {
     fn from(error: SyncError) -> Self {
         let message = error.to_string();
         match error {
-            SyncError::Off => Self::invalid(message).with_hint("`zclaude sync on` turns it on."),
+            SyncError::Off => Self::invalid(message).with_hint("`cdeck sync on` turns it on."),
             SyncError::SignedOut(_) => Self::invalid(message),
             SyncError::Busy => Self::conflict(message),
             SyncError::Unreachable(_) | SyncError::Drive(_) | SyncError::WrongVaultKey => {
@@ -150,7 +150,7 @@ fn deny(ctx: &Ctx<'_>, call: &Call) -> Reply {
         .field("name")
         .or_else(|| call.field("machine"))
         .ok_or_else(|| {
-            ApiError::invalid("Which machine?").with_hint("zclaude sync deny <machine>")
+            ApiError::invalid("Which machine?").with_hint("cdeck sync deny <machine>")
         })?;
     Ok(json!({ "removed": ops::deny_request(ctx.home, ctx.env, machine)? }))
 }

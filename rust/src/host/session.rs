@@ -82,9 +82,9 @@ fn nonzero(value: u16) -> std::num::NonZeroU16 {
     std::num::NonZeroU16::new(value).unwrap_or(std::num::NonZeroU16::MIN)
 }
 
-/// A line to the file named by `ZCLAUDE_HOST_LOG`, when set: what the host saw of the terminal.
+/// A line to the file named by `CDECK_HOST_LOG`, when set: what the host saw of the terminal.
 fn trace(line: &str) {
-    if let Some(path) = std::env::var_os("ZCLAUDE_HOST_LOG")
+    if let Some(path) = std::env::var_os("CDECK_HOST_LOG")
         && let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)

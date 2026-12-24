@@ -42,7 +42,7 @@ async function pick() {
   const chosen = await vscode.window.showQuickPick(
     quickPickItems({ entries, chosen: current, folder: folder(), auto, busy, router, sync, roles }),
     {
-      title: "zclaude",
+      title: "cdeck",
       placeHolder: "Pick the account new Claude Code sessions start on, or an action",
       matchOnDescription: true,
     },

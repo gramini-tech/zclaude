@@ -94,9 +94,8 @@ fn http() -> Result<reqwest::blocking::Client> {
 /// one, cached for a day and used from the cache when gramini.com cannot be reached.
 pub fn load_client(home: &Home, env: &Env) -> Result<ClientConfig> {
     if let (Some(id), Some(secret)) = (
-        env.get("ZCLAUDE_GOOGLE_CLIENT_ID")
-            .filter(|v| !v.is_empty()),
-        env.get("ZCLAUDE_GOOGLE_CLIENT_SECRET")
+        env.get("CDECK_GOOGLE_CLIENT_ID").filter(|v| !v.is_empty()),
+        env.get("CDECK_GOOGLE_CLIENT_SECRET")
             .filter(|v| !v.is_empty()),
     ) {
         return Ok(ClientConfig {
@@ -126,7 +125,7 @@ pub fn load_client(home: &Home, env: &Env) -> Result<ClientConfig> {
         return Ok(config);
     }
     let url = env
-        .get("ZCLAUDE_GOOGLE_CLIENT_URL")
+        .get("CDECK_GOOGLE_CLIENT_URL")
         .filter(|v| !v.is_empty())
         .unwrap_or(CLIENT_CONFIG_URL);
     let fetched = fetch_client(url);
@@ -144,7 +143,7 @@ pub fn load_client(home: &Home, env: &Env) -> Result<ClientConfig> {
             Ok(config)
         }
         (Err(error), None) => Err(SyncError::Drive(format!(
-            "Could not read zclaude's Google sign-in settings from {CLIENT_CONFIG_URL}: {error}"
+            "Could not read cdeck's Google sign-in settings from {CLIENT_CONFIG_URL}: {error}"
         ))),
     }
 }
@@ -427,7 +426,7 @@ impl Drive for HttpDrive {
     }
 
     fn create(&self, name: &str, text: &str) -> Result<String> {
-        let boundary = format!("zclaude{}", crate::model::paths::hex(&random_bytes::<8>()?));
+        let boundary = format!("cdeck{}", crate::model::paths::hex(&random_bytes::<8>()?));
         let meta = json!({ "name": name, "parents": ["appDataFolder"] }).to_string();
         let part = "content-type: application/json; charset=utf-8";
         let body = format!(
@@ -633,7 +632,7 @@ pub fn sign_in(home: &Home, env: &Env, mut ux: SignInUx<'_>) -> Result<SignedIn>
         .unwrap_or_default();
     if !scopes.split(' ').any(|s| s == APPDATA_SCOPE) {
         return Err(SyncError::local(
-            "zclaude needs access to its own Drive folder to sync; sign in again and leave that box ticked.",
+            "cdeck needs access to its own Drive folder to sync; sign in again and leave that box ticked.",
         ));
     }
     let refresh_token = tokens
@@ -729,7 +728,7 @@ pub fn landing_page(ok: bool, return_to: &str) -> String {
         .collect();
     let body = if ok {
         format!(
-            "<h1>Almost done</h1><p>zclaude is signed in to Google. Go back to <b>{place}</b> to finish setting up sync:</p>\
+            "<h1>Almost done</h1><p>cdeck is signed in to Google. Go back to <b>{place}</b> to finish setting up sync:</p>\
 <ul><li>on your first machine, choose a recovery passphrase there;</li><li>on any other, approve it from a machine that already syncs.</li></ul>\
 <p class=\"quiet\">You can close this tab.</p>"
         )
@@ -739,7 +738,7 @@ pub fn landing_page(ok: bool, return_to: &str) -> String {
         )
     };
     format!(
-        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><link rel=\"icon\" href=\"data:,\"><title>zclaude · sign-in</title>\
+        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><link rel=\"icon\" href=\"data:,\"><title>cdeck · sign-in</title>\
 <style>:root{{color-scheme:light dark}}body{{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,-apple-system,sans-serif;background:Canvas;color:CanvasText}}\
 main{{max-width:34em;padding:2em 2.25em;border:1px solid color-mix(in srgb,CanvasText 15%,transparent);border-radius:12px}}h1{{font-size:1.5em;margin:0 0 .5em}}ul{{padding-left:1.2em}}.quiet{{opacity:.6;font-size:.9em;margin-bottom:0}}</style><main>{body}</main>"
     )

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::accounts::client;
 use crate::ui::wizard;
 
-/// `zclaude account remove <name> [--yes] [--force]`.
+/// `cdeck account remove <name> [--yes] [--force]`.
 pub fn remove(parsed: &Parsed, env: &Env) -> Outcome {
     let client = client::connect(env)?;
     let mut name = parsed.arg(1).unwrap_or_default().to_owned();
@@ -26,7 +26,7 @@ pub fn remove(parsed: &Parsed, env: &Env) -> Outcome {
         }
         if !cli::interactive() {
             return Err(CliError::usage("Which profile?")
-                .with_hint("Example: zclaude account remove work --yes"));
+                .with_hint("Example: cdeck account remove work --yes"));
         }
         let rows: Vec<(String, String)> = profiles
             .iter()
@@ -88,7 +88,7 @@ fn confirm_removal(parsed: &Parsed, record: &Value, name: &str) -> Result<(), Cl
     if !cli::interactive() {
         return Err(
             CliError::usage("Removing a profile without a terminal needs --yes.")
-                .with_hint(format!("Example: zclaude account remove {name} --yes")),
+                .with_hint(format!("Example: cdeck account remove {name} --yes")),
         );
     }
     let question = match record.get("provider").and_then(Value::as_str) {
@@ -123,7 +123,7 @@ fn parent(dir: &str) -> String {
         .map_or_else(|| dir.to_owned(), |p| p.display().to_string())
 }
 
-/// `zclaude account share <name> <all|config|history|none>`: what the profile
+/// `cdeck account share <name> <all|config|history|none>`: what the profile
 /// borrows from the main setup. Privacy on starts private settings as a copy of
 /// the main ones and private history empty; privacy off keeps the private items
 /// under the profile's `private-archive`.
@@ -133,7 +133,7 @@ pub fn share(parsed: &Parsed, env: &Env) -> Outcome {
     let Some(to) = crate::accounts::cmd_add::parse_share(Some(choice))? else {
         return Err(
             CliError::usage("--share does not accept that; name what to share.").with_hint(
-                "Example: zclaude account share work config (all, config, history or none)",
+                "Example: cdeck account share work config (all, config, history or none)",
             ),
         );
     };
@@ -230,7 +230,7 @@ fn report_links(change: &Value) {
     }
 }
 
-/// `zclaude account rename <from> <to>`. Its directory keeps the path it was
+/// `cdeck account rename <from> <to>`. Its directory keeps the path it was
 /// created with, because Claude Code names the profile's Keychain item after it.
 pub fn rename(parsed: &Parsed, env: &Env) -> Outcome {
     let from = parsed.arg(1).unwrap_or_default();
@@ -238,7 +238,7 @@ pub fn rename(parsed: &Parsed, env: &Env) -> Outcome {
     if from.is_empty() || to.is_empty() {
         return Err(
             CliError::usage("Rename needs the current name and the new one.")
-                .with_hint("Example: zclaude account rename work acme"),
+                .with_hint("Example: cdeck account rename work acme"),
         );
     }
     let client = client::connect(env)?;
@@ -262,7 +262,7 @@ pub fn rename(parsed: &Parsed, env: &Env) -> Outcome {
         .unwrap_or_default();
     if !routes.is_empty() {
         cli::warn(&format!(
-            "The router's {} still name \"{from}\". Point them at \"{new}\" with `zclaude router route`.",
+            "The router's {} still name \"{from}\". Point them at \"{new}\" with `cdeck router route`.",
             routes.join(", ")
         ));
     }

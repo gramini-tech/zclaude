@@ -21,10 +21,10 @@ use crate::providers::harness::acp::CancelToken;
 /// other request is answered with the newest.
 pub const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-/// The tool's name; with the server's name it is `mcp__zclaude__antigravity_task` in Claude Code.
+/// The tool's name; with the server's name it is `mcp__cdeck__antigravity_task` in Claude Code.
 pub const TOOL: &str = "antigravity_task";
 /// The name the server is registered under.
-pub const SERVER_NAME: &str = "zclaude";
+pub const SERVER_NAME: &str = "cdeck";
 
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
@@ -83,7 +83,7 @@ fn initialize(params: &Value) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": SERVER_NAME, "title": "zclaude", "version": env!("CARGO_PKG_VERSION") },
+        "serverInfo": { "name": SERVER_NAME, "title": "cdeck", "version": env!("CARGO_PKG_VERSION") },
         "instructions": "One tool, antigravity_task: delegate a whole research or planning task to \
             Antigravity. It takes minutes; progress is reported while it runs."
     })

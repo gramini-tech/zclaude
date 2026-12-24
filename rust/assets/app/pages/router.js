@@ -19,7 +19,7 @@ const MODES = [
   ],
 ];
 const ON_QUESTION = "Turn routing on for your Anthropic accounts anyway?";
-export const OFF_QUESTION = "Switch zclaude off? No session starts until it is switched on again.";
+export const OFF_QUESTION = "Switch cdeck off? No session starts until it is switched on again.";
 
 function modeText(mode) {
   return MODES.find(([value]) => value === mode)?.[1] ?? "";
@@ -48,7 +48,7 @@ export function riskPanel(lines, mode) {
 
 export function alternatesTable(alternates) {
   if (!alternates || alternates.length === 0) {
-    const text = "No alternates. `zclaude account add <name> --provider local` adds a server of your own.";
+    const text = "No alternates. `cdeck account add <name> --provider local` adds a server of your own.";
     return el("p", { class: "empty", text });
   }
   const rows = alternates.map((alternate) => {
@@ -81,15 +81,15 @@ export function modeForm(mode, actions) {
 }
 
 function offSwitch(actions) {
-  const text = el("p", { text: "zclaude is switched off. Switching it on restores what was on before." });
-  const on = button("Switch zclaude on", () => actions.on(), "primary");
+  const text = el("p", { text: "cdeck is switched off. Switching it on restores what was on before." });
+  const on = button("Switch cdeck on", () => actions.on(), "primary");
   return section("Kill switch", text, buttonRow(on));
 }
 
 function onSwitch(actions) {
-  const text = el("p", { class: "muted", text: "Off stops every session zclaude starts, and the routing." });
+  const text = el("p", { class: "muted", text: "Off stops every session cdeck starts, and the routing." });
   const off = button(
-    "Switch zclaude off",
+    "Switch cdeck off",
     () => {
       if (actions.confirm(OFF_QUESTION)) actions.off();
     },

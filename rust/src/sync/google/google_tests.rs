@@ -248,8 +248,8 @@ fn write_client_cache(m: &crate::sync::testkit::Machine, fetched_at: i64, base: 
 fn the_client_comes_from_the_environment_then_a_fresh_cache_then_the_published_file() {
     let m = machine();
     let own = Env::from_pairs([
-        ("ZCLAUDE_GOOGLE_CLIENT_ID", "id"),
-        ("ZCLAUDE_GOOGLE_CLIENT_SECRET", "sec"),
+        ("CDECK_GOOGLE_CLIENT_ID", "id"),
+        ("CDECK_GOOGLE_CLIENT_SECRET", "sec"),
     ]);
     let config = load_client(&m.home, &own).unwrap();
     assert_eq!(
@@ -264,7 +264,7 @@ fn the_client_comes_from_the_environment_then_a_fresh_cache_then_the_published_f
     let (base, seen) = http_server(|_| Answer::ok(&client("http://published.invalid").to_value()));
     write_client_cache(&m, now_ms() - 2 * 86_400_000, "http://stale.invalid");
     let url = format!("{base}/google-oauth.json");
-    let env = Env::from_pairs([("ZCLAUDE_GOOGLE_CLIENT_URL", url.as_str())]);
+    let env = Env::from_pairs([("CDECK_GOOGLE_CLIENT_URL", url.as_str())]);
     assert_eq!(
         load_client(&m.home, &env).unwrap().token_uri,
         "http://published.invalid/token"
@@ -280,7 +280,7 @@ fn the_client_comes_from_the_environment_then_a_fresh_cache_then_the_published_f
 #[test]
 fn an_unreachable_publisher_falls_back_to_a_stale_cache_and_else_is_an_error() {
     let m = machine();
-    let env = Env::from_pairs([("ZCLAUDE_GOOGLE_CLIENT_URL", "http://127.0.0.1:1/none")]);
+    let env = Env::from_pairs([("CDECK_GOOGLE_CLIENT_URL", "http://127.0.0.1:1/none")]);
     assert!(
         load_client(&m.home, &env)
             .unwrap_err()

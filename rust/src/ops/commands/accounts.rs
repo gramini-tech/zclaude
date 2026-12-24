@@ -1,4 +1,4 @@
-//! `zclaude use` and `zclaude pin` (Node's account-commands.js).
+//! `cdeck use` and `cdeck pin` (Node's account-commands.js).
 
 use crate::model::active::{AUTO_ACCOUNT, DEFAULT_ACCOUNT};
 use crate::model::api::Client;
@@ -43,10 +43,10 @@ fn since_text(iso: &str) -> Option<String> {
     )
 }
 
-/// `zclaude use [account]`: show or set the account every new claude starts on.
+/// `cdeck use [account]`: show or set the account every new claude starts on.
 pub fn use_command(parsed: &Parsed, env: &Env) -> Outcome {
     if parsed.args.len() > 1 {
-        return Err(CliError::usage("`zclaude use` takes one account."));
+        return Err(CliError::usage("`cdeck use` takes one account."));
     }
     let client = connect(env)?;
     let Some(name) = parsed.arg(0) else {
@@ -71,9 +71,7 @@ pub fn use_command(parsed: &Parsed, env: &Env) -> Outcome {
         "  Running sessions keep the account they started on. To carry one over, leave it and run `claude -c`.",
     );
     if kill_switch::is_off(&home(env)?) {
-        cli::warn(
-            "  zclaude is off: plain `claude` starts on your default login until `zclaude on`.",
-        );
+        cli::warn("  cdeck is off: plain `claude` starts on your default login until `cdeck on`.");
         return Ok(exit::OK);
     }
     if client
@@ -87,20 +85,20 @@ pub fn use_command(parsed: &Parsed, env: &Env) -> Outcome {
         ));
     }
     if next.pointer("/shims/installed") != Some(&Value::Bool(true)) {
-        cli::info("  `zclaude setup shims` makes plain `claude` and editors follow this.");
+        cli::info("  `cdeck setup shims` makes plain `claude` and editors follow this.");
     }
     Ok(exit::OK)
 }
 
-/// `zclaude use` with no account: where new sessions start, then the router,
+/// `cdeck use` with no account: where new sessions start, then the router,
 /// sync, the shims and the pins, each with the command that changes it.
 fn show_overview(client: &Client, state: &Value, env: &Env) -> Outcome {
     if kill_switch::is_off(&home(env)?) {
         view::print(
-            Some("zclaude is off: every claude starts on your default login"),
+            Some("cdeck is off: every claude starts on your default login"),
             &[],
             &[],
-            Some("`zclaude on` puts zclaude back as it was."),
+            Some("`cdeck on` puts cdeck back as it was."),
         );
         return Ok(exit::OK);
     }
@@ -119,10 +117,10 @@ fn show_overview(client: &Client, state: &Value, env: &Env) -> Outcome {
             Row::new(
                 "router",
                 format!("on · {}", text(&router, "anthropic")),
-                Some("zclaude router off"),
+                Some("cdeck router off"),
             )
         } else {
-            Row::new("router", "off", Some("zclaude router on"))
+            Row::new("router", "off", Some("cdeck router on"))
         });
     }
     if let Some(sync) = sync {
@@ -133,9 +131,9 @@ fn show_overview(client: &Client, state: &Value, env: &Env) -> Outcome {
             } else {
                 format!(" · {email}")
             };
-            Row::new("sync", format!("on{who}"), Some("zclaude sync status"))
+            Row::new("sync", format!("on{who}"), Some("cdeck sync status"))
         } else {
-            Row::new("sync", "off", Some("zclaude sync on"))
+            Row::new("sync", "off", Some("cdeck sync on"))
         });
     }
     let shims = state.get("shims");
@@ -150,8 +148,8 @@ fn show_overview(client: &Client, state: &Value, env: &Env) -> Outcome {
     } else {
         rows.push(Row::new(
             "shims",
-            "not installed: only `zclaude` launches follow this",
-            Some("zclaude setup shims"),
+            "not installed: only `cdeck` launches follow this",
+            Some("cdeck setup shims"),
         ));
     }
     for (dir, account) in state
@@ -173,18 +171,16 @@ fn show_overview(client: &Client, state: &Value, env: &Env) -> Outcome {
         )),
         &rows,
         &[],
-        Some(
-            "Switch: `zclaude use <account>` · usage: `zclaude usage` · kill switch: `zclaude off`",
-        ),
+        Some("Switch: `cdeck use <account>` · usage: `cdeck usage` · kill switch: `cdeck off`"),
     );
     Ok(exit::OK)
 }
 
-/// `zclaude pin [account] [--dir d]`, `zclaude pin --clear`: a folder that keeps
-/// its own account whatever `zclaude use` says.
+/// `cdeck pin [account] [--dir d]`, `cdeck pin --clear`: a folder that keeps
+/// its own account whatever `cdeck use` says.
 pub fn pin_command(parsed: &Parsed, env: &Env) -> Outcome {
     if parsed.args.len() > 1 {
-        return Err(CliError::usage("`zclaude pin` takes one account."));
+        return Err(CliError::usage("`cdeck pin` takes one account."));
     }
     let cwd = std::env::current_dir()?;
     let raw = parsed
@@ -195,7 +191,7 @@ pub fn pin_command(parsed: &Parsed, env: &Env) -> Outcome {
     let json = parsed.flag("json");
     if parsed.flag("clear") {
         if parsed.arg(0).is_some() {
-            return Err(CliError::usage("`zclaude pin --clear` takes no account."));
+            return Err(CliError::usage("`cdeck pin --clear` takes no account."));
         }
         let done = client.delete(&format!("pin?dir={}", query_value(&dir)))?;
         if json {

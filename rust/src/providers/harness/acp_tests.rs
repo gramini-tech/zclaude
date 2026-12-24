@@ -575,7 +575,7 @@ mod child {
     #[test]
     fn a_missing_program_is_an_error_not_a_hang() {
         let command = Command {
-            program: "/nonexistent/zclaude-agent".to_owned(),
+            program: "/nonexistent/cdeck-agent".to_owned(),
             args: vec![],
             env: vec![],
             over_ssh: None,

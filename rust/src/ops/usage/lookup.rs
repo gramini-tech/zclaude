@@ -333,7 +333,7 @@ fn claim_lookups(
             .collect()
     };
     let Ok(_lock) = Lock::acquire(&home.usage_lock(), Policy::USAGE) else {
-        return refuse("another zclaude holds the usage cache");
+        return refuse("another cdeck holds the usage cache");
     };
     let mut cache = UsageCache::read(&home.usage());
     let mut changed = false;

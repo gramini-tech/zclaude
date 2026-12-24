@@ -1,4 +1,4 @@
-//! zclaude's own secrets, each under a service name of its own, in whatever secure store the
+//! cdeck's own secrets, each under a service name of its own, in whatever secure store the
 //! machine has. Which items may be touched is a type: [`OwnItem`] cannot name the default login's
 //! bare `Claude Code-credentials`, which belongs to Claude Code.
 //!
@@ -7,8 +7,8 @@
 //!   Linux    the Secret Service on the session bus (`org.freedesktop.secrets`: GNOME Keyring,
 //!            `KWallet`) when one is running ([`secret_service`]); else the file fallback
 //!   Windows  the Credential Manager, generic credentials ([`wincred`])
-//!   none     0600 files under `ZCLAUDE_HOME`, each area's own fallback ([`Store::Files`]);
-//!            `zclaude self doctor` names the store in use
+//!   none     0600 files under `CDECK_HOME`, each area's own fallback ([`Store::Files`]);
+//!            `cdeck self doctor` names the store in use
 //!
 //! Claude Code's own logins follow Claude Code, not this choice: on macOS they are Keychain items
 //! too ([`crate::model::credentials`]), elsewhere `.credentials.json` files; [`claude_uses_keychain`]
@@ -26,8 +26,8 @@ use crate::model::env::Env;
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeychainError {
-    /// The item is not zclaude's: the default login is never served or written.
-    #[error("{0} is not a zclaude item")]
+    /// The item is not cdeck's: the default login is never served or written.
+    #[error("{0} is not a cdeck item")]
     NotOwn(String),
     /// The store refused this process: a locked keyring, or an SSH session with no part in the
     /// desktop session's Keychain. Never read as "absent".
@@ -39,7 +39,7 @@ pub enum KeychainError {
     Failed(String),
 }
 
-/// A machine's secure store, as the three operations zclaude needs.
+/// A machine's secure store, as the three operations cdeck needs.
 pub trait Keychain: Send + Sync {
     /// An item's text; `None` when there is none. A refusal is an error, never "absent".
     fn read(&self, service: &str, account: &str) -> Result<Option<String>, KeychainError>;
@@ -74,7 +74,7 @@ use mac as platform;
 #[cfg(windows)]
 use wincred as platform;
 
-/// Where zclaude's own secrets are kept on this machine, for this process.
+/// Where cdeck's own secrets are kept on this machine, for this process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Store {
     /// The macOS login Keychain.
@@ -83,7 +83,7 @@ pub enum Store {
     SecretService,
     /// The Windows Credential Manager.
     CredentialManager,
-    /// No secure store here (a headless server, or `ZCLAUDE_NO_KEYCHAIN`): 0600 files under `ZCLAUDE_HOME`.
+    /// No secure store here (a headless server, or `CDECK_NO_KEYCHAIN`): 0600 files under `CDECK_HOME`.
     Files,
 }
 
@@ -93,7 +93,7 @@ impl Store {
     /// from cron; each area's file fallback takes the latter.
     #[must_use]
     pub fn now(env: &Env) -> Self {
-        if env.flag("ZCLAUDE_NO_KEYCHAIN") {
+        if env.flag("CDECK_NO_KEYCHAIN") {
             Self::Files
         } else {
             Self::of_this_system()
@@ -127,7 +127,7 @@ impl Store {
     }
 }
 
-/// Whether this process keeps zclaude's own secrets in the machine's secure store (Node's
+/// Whether this process keeps cdeck's own secrets in the machine's secure store (Node's
 /// `keychainAvailable`, which knew only the macOS Keychain).
 #[must_use]
 pub fn available(env: &Env) -> bool {
@@ -138,7 +138,7 @@ pub fn available(env: &Env) -> bool {
 /// `credentials/keychain.js`; 2.1.220 on Windows and 2.1.353 on Linux read `.credentials.json`).
 #[must_use]
 pub fn claude_uses_keychain(env: &Env) -> bool {
-    cfg!(target_os = "macos") && !env.flag("ZCLAUDE_NO_KEYCHAIN")
+    cfg!(target_os = "macos") && !env.flag("CDECK_NO_KEYCHAIN")
 }
 
 /// What `self doctor` says about the store.
@@ -155,8 +155,8 @@ pub enum Health {
 /// One look at the store for a person: [`available`] with the reason attached.
 #[must_use]
 pub fn health(env: &Env) -> Health {
-    if env.flag("ZCLAUDE_NO_KEYCHAIN") {
-        return Health::Files("ZCLAUDE_NO_KEYCHAIN is set".to_owned());
+    if env.flag("CDECK_NO_KEYCHAIN") {
+        return Health::Files("CDECK_NO_KEYCHAIN is set".to_owned());
     }
     system_health()
 }
@@ -192,8 +192,8 @@ fn linux_health() -> Health {
     }
 }
 
-/// A Keychain item that is zclaude's own: its Z.ai keys (`zclaude`), its own
-/// secrets and shadows (`zclaude-<word>`) and the profiles' logins
+/// A Keychain item that is cdeck's own: its Z.ai keys (`cdeck`), its own
+/// secrets and shadows (`cdeck-<word>`) and the profiles' logins
 /// (`Claude Code-credentials-<8 hex>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnItem {
@@ -207,8 +207,8 @@ impl OwnItem {
                 && s.chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
         };
-        let own = service == "zclaude"
-            || service.strip_prefix("zclaude-").is_some_and(word)
+        let own = service == "cdeck"
+            || service.strip_prefix("cdeck-").is_some_and(word)
             || service
                 .strip_prefix("Claude Code-credentials-")
                 .is_some_and(|h| {
@@ -354,19 +354,19 @@ mod tests {
     use crate::model::env::Env;
 
     #[test]
-    fn only_zclaudes_own_items_can_be_named() {
+    fn only_cdecks_own_items_can_be_named() {
         for own in [
-            "zclaude",
-            "zclaude-sync-key",
-            "zclaude-shadow-work",
+            "cdeck",
+            "cdeck-sync-key",
+            "cdeck-shadow-work",
             "Claude Code-credentials-0a1b2c3d",
         ] {
             assert!(OwnItem::new(own).is_ok(), "{own}");
         }
         for not_own in [
             "Claude Code-credentials",
-            "zclaudes",
-            "zclaude-",
+            "cdecks",
+            "cdeck-",
             "Claude Code-credentials-0A1B2C3D",
             "other",
         ] {
@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn a_write_is_read_back_and_a_remove_says_whether_there_was_one() {
         let kc = fake::Memory::default();
-        let item = OwnItem::new("zclaude").unwrap();
+        let item = OwnItem::new("cdeck").unwrap();
         write(&kc, &item, "zai:work", "{\"key\":\"x\"}").unwrap();
         assert_eq!(
             read(&kc, &item, "zai:work").unwrap().as_deref(),
@@ -388,11 +388,11 @@ mod tests {
         assert_eq!(
             kc.calls(),
             [
-                "write zclaude zai:work",
-                "read zclaude zai:work",
-                "read zclaude zai:work",
-                "remove zclaude zai:work",
-                "remove zclaude zai:work",
+                "write cdeck zai:work",
+                "read cdeck zai:work",
+                "read cdeck zai:work",
+                "remove cdeck zai:work",
+                "remove cdeck zai:work",
             ]
         );
     }
@@ -401,12 +401,12 @@ mod tests {
     fn a_write_the_store_loses_is_an_error_and_an_empty_secret_is_never_written() {
         let kc = fake::Memory::default();
         *kc.loses_writes.lock().unwrap() = true;
-        let item = OwnItem::new("zclaude").unwrap();
+        let item = OwnItem::new("cdeck").unwrap();
         assert!(matches!(
             write(&kc, &item, "a", "s"),
             Err(KeychainError::Failed(_))
         ));
-        assert_eq!(kc.calls(), ["write zclaude a", "read zclaude a"]);
+        assert_eq!(kc.calls(), ["write cdeck a", "read cdeck a"]);
         assert!(matches!(
             write(&kc, &item, "a", ""),
             Err(KeychainError::Failed(_))
@@ -416,7 +416,7 @@ mod tests {
     #[test]
     fn a_refusal_is_never_absence() {
         let kc = fake::Memory::default();
-        let item = OwnItem::new("zclaude-sync-vault").unwrap();
+        let item = OwnItem::new("cdeck-sync-vault").unwrap();
         write(&kc, &item, "me", "v").unwrap();
         *kc.shut_out.lock().unwrap() = true;
         assert!(matches!(
@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn the_store_follows_the_platform_and_the_flag() {
         let on = Env::default();
-        let off = Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]);
+        let off = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
         assert_eq!(Store::now(&off), Store::Files);
         assert!(!available(&off));
         if cfg!(target_os = "macos") {

@@ -1,4 +1,4 @@
-//! The text of every service file zclaude writes: the launchd plists, the
+//! The text of every service file cdeck writes: the launchd plists, the
 //! systemd units and the crontab line. Pure, and byte for byte what Node's
 //! daemon.js and renew/schedule.js write for the same inputs, so a service
 //! Node installed compares equal to the one Rust would write and is only
@@ -92,11 +92,11 @@ fn systemd_arg(part: &str) -> String {
 pub fn renew_units(parts: &[String], interval_secs: u64) -> (String, String) {
     let exec: Vec<String> = parts.iter().map(|p| systemd_arg(p)).collect();
     let service = format!(
-        "[Unit]\nDescription=Keep zclaude profile logins alive\n\n[Service]\nType=oneshot\nExecStart={}\n",
+        "[Unit]\nDescription=Keep cdeck profile logins alive\n\n[Service]\nType=oneshot\nExecStart={}\n",
         exec.join(" ")
     );
     let timer = format!(
-        "[Unit]\nDescription=Keep zclaude profile logins alive\n\n[Timer]\nOnBootSec=10min\nOnUnitActiveSec={interval_secs}s\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
+        "[Unit]\nDescription=Keep cdeck profile logins alive\n\n[Timer]\nOnBootSec=10min\nOnUnitActiveSec={interval_secs}s\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
     );
     (service, timer)
 }
@@ -154,7 +154,7 @@ pub fn service_task(description: &str, parts: &[String], user: Option<&str>) -> 
     )
 }
 
-/// The settings every zclaude task shares: one instance, however long it takes, on batteries too.
+/// The settings every cdeck task shares: one instance, however long it takes, on batteries too.
 const SETTINGS: &str = "  <Settings>\n    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n    <AllowHardTerminate>true</AllowHardTerminate>\n    <StartWhenAvailable>true</StartWhenAvailable>\n    <AllowStartOnDemand>true</AllowStartOnDemand>\n    <Enabled>true</Enabled>\n    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n  </Settings>\n";
 
 fn task_head(description: &str, user: Option<&str>) -> String {
@@ -195,7 +195,7 @@ mod tests {
     use super::*;
 
     fn plain() -> Vec<String> {
-        vec!["/Users/u/.zclaude/bin/zclaude".into()]
+        vec!["/Users/u/.cdeck/bin/cdeck".into()]
     }
 
     fn with(args: &[&str]) -> Vec<String> {
@@ -206,12 +206,12 @@ mod tests {
     }
 
     fn spaced(args: &[&str]) -> Vec<String> {
-        std::iter::once("/Users/u/My Apps & Co/zclaude".to_owned())
+        std::iter::once("/Users/u/My Apps & Co/cdeck".to_owned())
             .chain(args.iter().map(|a| (*a).to_owned()))
             .collect()
     }
 
-    const LOGS: &str = "/Users/u/.zclaude/logs";
+    const LOGS: &str = "/Users/u/.cdeck/logs";
     const SCRATCH: &str = "9da23ec5";
 
     #[test]
@@ -219,7 +219,7 @@ mod tests {
         let router = with(&["router", "serve"]);
         assert_eq!(
             service_plist(
-                &format!("com.zclaude.router.{SCRATCH}"),
+                &format!("dev.cdeck.router.{SCRATCH}"),
                 &router,
                 &format!("{LOGS}/router.log")
             ),
@@ -229,7 +229,7 @@ mod tests {
             ))
         );
         assert_eq!(
-            service_plist("com.zclaude.router", &router, &format!("{LOGS}/router.log")),
+            service_plist("dev.cdeck.router", &router, &format!("{LOGS}/router.log")),
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/router.own.plist"
@@ -237,7 +237,7 @@ mod tests {
         );
         assert_eq!(
             service_plist(
-                &format!("com.zclaude.router.{SCRATCH}"),
+                &format!("dev.cdeck.router.{SCRATCH}"),
                 &spaced(&["router", "serve"]),
                 &format!("{LOGS}/router.log")
             ),
@@ -249,7 +249,7 @@ mod tests {
         );
         assert_eq!(
             service_plist(
-                &format!("com.zclaude.sync.{SCRATCH}"),
+                &format!("dev.cdeck.sync.{SCRATCH}"),
                 &with(&["sync", "watch"]),
                 &format!("{LOGS}/sync.log")
             ),
@@ -260,7 +260,7 @@ mod tests {
         );
         assert_eq!(
             service_plist(
-                "com.zclaude.keys",
+                "dev.cdeck.keys",
                 &with(&["sync", "keys"]),
                 &format!("{LOGS}/keys.log")
             ),
@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn service_units_equal_nodes() {
         let router_description =
-            "zclaude router: one router for every Claude Code session on this machine";
+            "cdeck router: one router for every Claude Code session on this machine";
         assert_eq!(
             service_unit(router_description, &with(&["router", "serve"])),
             include_str!(concat!(
@@ -291,7 +291,7 @@ mod tests {
         );
         assert_eq!(
             service_unit(
-                "zclaude sync: keeps this machine's profiles in step with your other machines",
+                "cdeck sync: keeps this machine's profiles in step with your other machines",
                 &with(&["sync", "watch"])
             ),
             include_str!(concat!(
@@ -301,7 +301,7 @@ mod tests {
         );
         assert_eq!(
             service_unit(
-                "zclaude keys: sync's Keychain secrets for commands in an SSH session",
+                "cdeck keys: sync's Keychain secrets for commands in an SSH session",
                 &with(&["sync", "keys"])
             ),
             include_str!(concat!(
@@ -318,7 +318,7 @@ mod tests {
         let log = format!("{LOGS}/renew.log");
         assert_eq!(
             renew_plist(
-                &format!("com.zclaude.renew.{SCRATCH}"),
+                &format!("dev.cdeck.renew.{SCRATCH}"),
                 &renew,
                 every,
                 Some(&log)
@@ -329,14 +329,14 @@ mod tests {
             )))
         );
         assert_eq!(
-            renew_plist("com.zclaude.renew", &renew, every, Some(&log)),
+            renew_plist("dev.cdeck.renew", &renew, every, Some(&log)),
             from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.own.plist"
             )))
         );
         assert_eq!(
-            renew_plist("com.zclaude.renew", &renew, every, None),
+            renew_plist("dev.cdeck.renew", &renew, every, None),
             from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.nolog.plist"
@@ -344,7 +344,7 @@ mod tests {
         );
         assert_eq!(
             renew_plist(
-                "com.zclaude.renew",
+                "dev.cdeck.renew",
                 &spaced(&["self", "renew"]),
                 every,
                 Some(&log)
@@ -383,7 +383,7 @@ mod tests {
         let renew = with(&["self", "renew"]);
         let every = crate::service::defs::RENEW_INTERVAL_SECS;
         assert_eq!(
-            format!("{}\n", cron_line(&renew, every, "# zclaude renew")),
+            format!("{}\n", cron_line(&renew, every, "# cdeck renew")),
             from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.own.cron"
@@ -392,7 +392,7 @@ mod tests {
         assert_eq!(
             format!(
                 "{}\n",
-                cron_line(&renew, every, &format!("# zclaude renew {SCRATCH}"))
+                cron_line(&renew, every, &format!("# cdeck renew {SCRATCH}"))
             ),
             from_node_renewal(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -405,7 +405,7 @@ mod tests {
                 cron_line(
                     &spaced(&["self", "renew"]),
                     every,
-                    &format!("# zclaude renew {SCRATCH}")
+                    &format!("# cdeck renew {SCRATCH}")
                 )
             ),
             from_node_renewal(include_str!(concat!(

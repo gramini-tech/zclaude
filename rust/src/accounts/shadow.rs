@@ -6,7 +6,7 @@
 //! whole life (owner, 20 Dec 2026).
 //!
 //! The shadow is the snapshot a refused sign-in is rolled back from. It is kept
-//! in the machine's secure store, a `zclaude-shadow-*` item (`model::keychain`), or,
+//! in the machine's secure store, a `cdeck-shadow-*` item (`model::keychain`), or,
 //! where there is none, a 0600 file in `<home>/shadow`. It is written only while the login
 //! matches the profile's account, and again whenever that login changes.
 
@@ -34,7 +34,7 @@ pub fn tag(canonical_dir: &str) -> String {
 
 #[must_use]
 pub fn service(canonical_dir: &str) -> String {
-    format!("zclaude-shadow-{}", tag(canonical_dir))
+    format!("cdeck-shadow-{}", tag(canonical_dir))
 }
 
 #[must_use]
@@ -165,7 +165,7 @@ fn works(home: &Home, profile: &Profile, kept: &Value, now_ms: f64) -> bool {
             .is_quarantined(&profile.name, login.lineage().as_deref())
 }
 
-/// Whether a session zclaude started is running on the profile.
+/// Whether a session cdeck started is running on the profile.
 fn in_use(home: &Home, profile: &Profile) -> bool {
     let records: Vec<_> = crate::model::sessions::read_sessions(home)
         .into_iter()

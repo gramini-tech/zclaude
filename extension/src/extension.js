@@ -1,11 +1,11 @@
 // A status bar item that shows each account's usage and switches the account
 // Claude Code sessions start on, on the whole machine or for one folder.
 //
-// Everything it knows comes from the zclaude daemon's API (api.js), and every
+// Everything it knows comes from the cdeck daemon's API (api.js), and every
 // choice is made by the daemon (`use`, `pin`). The daemon announces each
 // change on `api/events`, so the bar, its hover and the mode item refresh when
 // something changes, never on a timer, and read only what that change can have moved. How a
-// session started in the editor reaches the account zclaude chose is Claude
+// session started in the editor reaches the account cdeck chose is Claude
 // Code's `claudeCode.claudeProcessWrapper` user setting, which `setup shims`
 // writes (its one writer) and Claude Code reads for every session it starts,
 // so nothing here needs a reload. No login is ever touched, and nothing names
@@ -38,33 +38,33 @@ const { killSwitchOff, killSwitchOn, routerOff, routerOn } = require("./router.j
 const { syncLogin, syncNow, syncOff, syncOn } = require("./sync.js");
 const { readView, view } = require("./calls.js");
 
-/** Claude Code's setting that starts each session through zclaude; `setup shims` writes it. */
+/** Claude Code's setting that starts each session through cdeck; `setup shims` writes it. */
 const WRAPPER_SETTING = "claudeCode.claudeProcessWrapper";
 
 function activate(context) {
   state.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-  state.item.command = "zclaude.pick";
-  state.item.name = "zclaude account";
+  state.item.command = "cdeck.pick";
+  state.item.name = "cdeck account";
   state.item.text = "zc";
-  state.item.tooltip = "zclaude: click to choose the account Claude Code sessions start on";
+  state.item.tooltip = "cdeck: click to choose the account Claude Code sessions start on";
   // Visible before anything is asked of the daemon. Nothing below this line is
   // allowed to decide whether the item exists.
   state.item.show();
   state.modeItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
-  state.modeItem.command = "zclaude.cycleMode";
-  state.modeItem.name = "zclaude permission mode";
+  state.modeItem.command = "cdeck.cycleMode";
+  state.modeItem.name = "cdeck permission mode";
   state.daemon = new Daemon();
   context.subscriptions.push(
     state.item,
     state.modeItem,
-    command("zclaude.cycleMode", () => cycleMode()),
-    command("zclaude.pick", () => pick()),
-    command("zclaude.refresh", () => refreshAll({ force: true })),
-    command("zclaude.use", (name) => use(name)),
-    command("zclaude.pinHere", (name) => pinHere(name)),
-    command("zclaude.unpin", () => unpin()),
-    command("zclaude.install", () => installShims()),
-    command("zclaude.routerOn", async () => {
+    command("cdeck.cycleMode", () => cycleMode()),
+    command("cdeck.pick", () => pick()),
+    command("cdeck.refresh", () => refreshAll({ force: true })),
+    command("cdeck.use", (name) => use(name)),
+    command("cdeck.pinHere", (name) => pinHere(name)),
+    command("cdeck.unpin", () => unpin()),
+    command("cdeck.install", () => installShims()),
+    command("cdeck.routerOn", async () => {
       const mode = await vscode.window.showQuickPick(
         [
           { label: "sticky", description: "each session on its own account; subagents on your alternates" },
@@ -74,23 +74,23 @@ function activate(context) {
       );
       if (mode) await routerOn(mode.label);
     }),
-    command("zclaude.routerOff", () => routerOff()),
-    command("zclaude.off", () => killSwitchOff()),
-    command("zclaude.on", () => killSwitchOn()),
-    command("zclaude.syncOn", () => syncOn()),
-    command("zclaude.syncLogin", () => syncLogin()),
-    command("zclaude.syncNow", () => syncNow()),
-    command("zclaude.syncOff", () => syncOff()),
-    command("zclaude.signIn", (name) => signInTerminal(name)),
-    command("zclaude.add", () => addProfile()),
-    command("zclaude.remove", async () => removeProfile((await readView()).entries)),
-    command("zclaude.lock", (name) => lockAccount(name)),
-    command("zclaude.unlock", (name) => unlockAccount(name)),
-    command("zclaude.setRoles", (name) => setRoles(name)),
-    command("zclaude.rolesMode", () => setRolesMode()),
-    command("zclaude.openConsole", () => openConsole()),
+    command("cdeck.routerOff", () => routerOff()),
+    command("cdeck.off", () => killSwitchOff()),
+    command("cdeck.on", () => killSwitchOn()),
+    command("cdeck.syncOn", () => syncOn()),
+    command("cdeck.syncLogin", () => syncLogin()),
+    command("cdeck.syncNow", () => syncNow()),
+    command("cdeck.syncOff", () => syncOff()),
+    command("cdeck.signIn", (name) => signInTerminal(name)),
+    command("cdeck.add", () => addProfile()),
+    command("cdeck.remove", async () => removeProfile((await readView()).entries)),
+    command("cdeck.lock", (name) => lockAccount(name)),
+    command("cdeck.unlock", (name) => unlockAccount(name)),
+    command("cdeck.setRoles", (name) => setRoles(name)),
+    command("cdeck.rolesMode", () => setRolesMode()),
+    command("cdeck.openConsole", () => openConsole()),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration(WRAPPER_SETTING) || event.affectsConfiguration("zclaude.showUsage")) refreshAll();
+      if (event.affectsConfiguration(WRAPPER_SETTING) || event.affectsConfiguration("cdeck.showUsage")) refreshAll();
     }),
     vscode.window.onDidChangeWindowState((window) => {
       // Redraws from memory, so the reset times are right for now; it reads only what is stale.

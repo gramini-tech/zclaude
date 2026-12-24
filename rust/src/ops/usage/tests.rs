@@ -83,7 +83,7 @@ fn world() -> World {
     World {
         _dir: dir,
         home,
-        env: Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]),
+        env: Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]),
         record,
     }
 }
@@ -323,7 +323,7 @@ fn a_retry_after_date_is_read_like_a_count_of_seconds() {
     );
 }
 
-/// A login made by `zclaude sync login` has its credential but no `oauthAccount` block: its
+/// A login made by `cdeck sync login` has its credential but no `oauthAccount` block: its
 /// numbers are filed under the account the profile is bound to, where the ranking reads them,
 /// never under `slot:<name>` (mini, 21 Dec 2026: four accounts ranked blind).
 #[test]
@@ -382,9 +382,9 @@ fn the_daemon_s_own_poll_refreshes_a_reading_no_client_asked_for() {
     let base = url.trim_end_matches("/api/oauth/usage").to_owned();
     let home_dir = dir.path().to_string_lossy().into_owned();
     let env = Env::from_pairs([
-        ("ZCLAUDE_NO_KEYCHAIN", "1"),
+        ("CDECK_NO_KEYCHAIN", "1"),
         ("HOME", home_dir.as_str()),
-        ("ZCLAUDE_BASE_URL", base.as_str()),
+        ("CDECK_BASE_URL", base.as_str()),
     ]);
     super::poll_for_ranking(&home, &env);
     let filed: Value = serde_json::from_str(&cache_text(&home)).unwrap();

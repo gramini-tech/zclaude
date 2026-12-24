@@ -355,7 +355,7 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mSave these choices?\u001b[22m\n\u001b[36m❯ This project\u001b[39m\n  User default (update)\n  Don't save\n\n\u001b[36m/work/app/.zclaude/env\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mSave these choices?\u001b[22m\n\u001b[36m❯ This project\u001b[39m\n  User default (update)\n  Don't save\n\n\u001b[36m/work/app/.cdeck/env\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\r",
@@ -500,11 +500,11 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[2m(work)\u001b[22m\u001b[71G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m \u001b[2m(work)\u001b[22m\u001b[71G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[2m(work)\u001b[22m\u001b[71G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m work\u001b[68G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[36mwork\u001b[39m\u001b[68G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m \u001b[2m(work)\u001b[22m\u001b[71G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m work\u001b[68G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m \u001b[36mwork\u001b[39m\u001b[68G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "work"
@@ -520,23 +520,23 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m\u001b[64G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m\u001b[64G"
         },
         {
           "keys": "ab",
-          "out": "\u001b[65G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m a\u001b[65G\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m ab\u001b[66G"
+          "out": "\u001b[65G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m a\u001b[65G\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m ab\u001b[66G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m ab\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m ab\n\u001b[31m> Names need at least three characters.\u001b[39m\u001b[1A\u001b[66G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m ab\n\u001b[31m> Names need at least three characters.\u001b[39m\u001b[1A\u001b[66G"
+          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m ab\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m ab\n\u001b[31m> Names need at least three characters.\u001b[39m\u001b[1A\u001b[66G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m ab\n\u001b[31m> Names need at least three characters.\u001b[39m\u001b[1A\u001b[66G"
         },
         {
           "keys": "c",
-          "out": "\u001b[67G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m abc\u001b[67G"
+          "out": "\u001b[67G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m abc\u001b[67G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m abc\u001b[67G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[36mabc\u001b[39m\u001b[67G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m abc\u001b[67G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m \u001b[36mabc\u001b[39m\u001b[67G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "abc"
@@ -551,19 +551,19 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[2m(side)\u001b[22m\u001b[71G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m \u001b[2m(side)\u001b[22m\u001b[71G"
         },
         {
           "keys": "\t",
-          "out": "\u001b[73G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m side\u001b[68G"
+          "out": "\u001b[73G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m side\u001b[68G"
         },
         {
           "keys": "x",
-          "out": "\u001b[69G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m sidex\u001b[69G"
+          "out": "\u001b[69G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m sidex\u001b[69G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m sidex\u001b[69G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[36msidex\u001b[39m\u001b[69G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m sidex\u001b[69G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m \u001b[36msidex\u001b[39m\u001b[69G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "sidex"
@@ -581,11 +581,11 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m\u001b[64G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m\u001b[64G"
         },
         {
           "keys": "abcd",
-          "out": "\u001b[65G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m a\u001b[65G\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m ab\u001b[66G\u001b[67G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m abc\u001b[67G\u001b[68G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m abcd\u001b[68G"
+          "out": "\u001b[65G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m a\u001b[65G\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m ab\u001b[66G\u001b[67G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m abc\u001b[67G\u001b[68G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m abcd\u001b[68G"
         },
         {
           "keys": "\u001b[D",
@@ -597,15 +597,15 @@
         },
         {
           "keys": "",
-          "out": "\u001b[65G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m acd\u001b[65G"
+          "out": "\u001b[65G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m acd\u001b[65G"
         },
         {
           "keys": "X",
-          "out": "\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m aXcd\u001b[66G"
+          "out": "\u001b[66G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m aXcd\u001b[66G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m aXcd\u001b[68G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `zclaude <name>`):\u001b[22m \u001b[36maXcd\u001b[39m\u001b[68G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[64G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m aXcd\u001b[68G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mName for this profile (you will run it as `cdeck <name>`):\u001b[22m \u001b[36maXcd\u001b[39m\u001b[68G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "axcd"

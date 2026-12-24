@@ -1,7 +1,7 @@
 //! The background jobs sync needs, asked of the service area through the daemon's
-//! API: `POST setup/services/sync` installs the watch (`zclaude sync watch`),
+//! API: `POST setup/services/sync` installs the watch (`cdeck sync watch`),
 //! `POST setup/services/keys` installs and starts the keys agent
-//! (`zclaude sync keys`), and `DELETE setup/services/<name>` removes either.
+//! (`cdeck sync keys`), and `DELETE setup/services/<name>` removes either.
 //! Installing a job is the service area's work; this area only asks.
 
 use crate::model::api::Client;

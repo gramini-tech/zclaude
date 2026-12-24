@@ -1,4 +1,4 @@
-//! `zclaude setup` (the status of every part), `setup services [name]
+//! `cdeck setup` (the status of every part), `setup services [name]
 //! [--remove] [--restart]` and `setup renewal [--remove] [--force]` (Node's
 //! command-groups.js `setup` and renew-commands.js). Shims and the editor item
 //! belong to other areas; their status lines come from their own endpoints.
@@ -23,18 +23,18 @@ fn grey(text: &str) -> String {
     paint(text, Style::Grey, Stream::Stdout)
 }
 
-/// The `zclaude setup` commands this area owns.
+/// The `cdeck setup` commands this area owns.
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
     if parsed.args.len() > 2 {
-        return Err(CliError::usage("`zclaude setup` takes one part at a time."));
+        return Err(CliError::usage("`cdeck setup` takes one part at a time."));
     }
     match parsed.arg(0) {
         None => status(&home, env),
         Some("services") => services(&home, env, parsed),
         Some("renewal") => renewal(&home, env, parsed),
         Some(other) => Err(
-            CliError::usage(format!("`zclaude setup {other}` is not a part."))
+            CliError::usage(format!("`cdeck setup {other}` is not a part."))
                 .with_hint(format!("One of: shims, editor, {}.", PARTS.join(", "))),
         ),
     }
@@ -50,7 +50,7 @@ fn service_state(service: &Value) -> String {
     };
     if flag("installed") && !flag("current") {
         state.push_str(&grey(
-            "  (file differs from this installation's; `zclaude setup services` rewrites it)",
+            "  (file differs from this installation's; `cdeck setup services` rewrites it)",
         ));
     }
     state
@@ -74,10 +74,7 @@ fn status(home: &Home, env: &Env) -> Outcome {
     let all = ask(home, env, "GET", "setup", &[], &Value::Null)?;
     for (name, path) in [("shims", "setup/shims"), ("editor", "setup/editor")] {
         if let Some(line) = other_area(home, env, name, path) {
-            cli::out(&format!(
-                "{line}  {}",
-                grey(&format!("zclaude setup {name}"))
-            ));
+            cli::out(&format!("{line}  {}", grey(&format!("cdeck setup {name}"))));
         }
     }
     for service in all
@@ -91,9 +88,9 @@ fn status(home: &Home, env: &Env) -> Outcome {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let hint = if name == "router" {
-            "zclaude setup services"
+            "cdeck setup services"
         } else {
-            &format!("zclaude setup services {name}")
+            &format!("cdeck setup services {name}")
         };
         cli::out(&format!(
             "{:<9}{}  {}",
@@ -105,14 +102,10 @@ fn status(home: &Home, env: &Env) -> Outcome {
             cli::out(&format!("{:<9}{}", "", grey(path)));
         }
     }
-    cli::out(&format!(
-        "{:<9}{}",
-        "renewal",
-        grey("zclaude setup renewal")
-    ));
+    cli::out(&format!("{:<9}{}", "renewal", grey("cdeck setup renewal")));
     print_renewal(all.get("renewal").unwrap_or(&Value::Null));
     cli::info(
-        "Routing is switched with `zclaude router on` and `off`; `zclaude router status` shows it.",
+        "Routing is switched with `cdeck router on` and `off`; `cdeck router status` shows it.",
     );
     Ok(cli::exit::OK)
 }
@@ -285,7 +278,7 @@ fn renewal(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     if done.get("skipped").and_then(Value::as_str) == Some("no-profiles") {
         cli::info("There are no Anthropic profiles to keep alive yet, so nothing was scheduled.");
         cli::info(
-            "Run this again after `zclaude account add`, or pass --force to schedule it anyway.",
+            "Run this again after `cdeck account add`, or pass --force to schedule it anyway.",
         );
         return Ok(cli::exit::OK);
     }

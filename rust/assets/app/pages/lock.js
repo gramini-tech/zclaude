@@ -1,5 +1,5 @@
 // Locking an account: taking it out of contention while someone uses it
-// elsewhere (the web, Claude Desktop), or showing why zclaude has set it aside
+// elsewhere (the web, Claude Desktop), or showing why cdeck has set it aside
 // itself (a login that expired, errors, a quarantined login). The daemon owns
 // the lock; this module words it and offers the toggle.
 

@@ -26,7 +26,7 @@ const HEAD: usize = 30 * 1024;
 const TAIL: usize = 8 * 1024;
 
 /// What the owner does when no login can take a task.
-const SIGN_IN_HELP: &str = "Run `zclaude open` and add an Antigravity login in the console \
+const SIGN_IN_HELP: &str = "Run `cdeck open` and add an Antigravity login in the console \
     (Providers, Antigravity, Sign in); the tool works as soon as a login is listed.";
 
 /// Starts the agent for a login in a directory.

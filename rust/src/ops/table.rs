@@ -1,6 +1,6 @@
 //! The usage table for a terminal that can hold one (Node's usage/table.js): a
 //! gauge and a number per window, dropping columns rather than wrapping when
-//! the terminal is narrow. One row renderer for every table: `zclaude usage`,
+//! the terminal is narrow. One row renderer for every table: `cdeck usage`,
 //! the launch picker and the host's menu and bar.
 
 use serde_json::Value;

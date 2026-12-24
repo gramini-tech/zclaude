@@ -56,9 +56,9 @@ fn removing_a_secret_leaves_the_others_and_a_missing_one_is_success() {
 #[test]
 fn the_keychain_services_are_syncs_own() {
     for (secret, service) in [
-        (Secret::Google, "zclaude-sync-google"),
-        (Secret::Vault, "zclaude-sync-vault"),
-        (Secret::Device, "zclaude-sync-device"),
+        (Secret::Google, "cdeck-sync-google"),
+        (Secret::Vault, "cdeck-sync-vault"),
+        (Secret::Device, "cdeck-sync-device"),
     ] {
         assert_eq!(secret.service(), service);
         assert!(OwnItem::new(service).is_ok());

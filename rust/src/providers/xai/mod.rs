@@ -133,7 +133,7 @@ mod tests {
         );
         let value = |k: &str| got.seen.header(k).unwrap().to_owned();
         assert_eq!(value("authorization"), "Bearer sk-test-key");
-        assert_eq!(value("user-agent"), "zclaude-router");
+        assert_eq!(value("user-agent"), "cdeck-router");
         assert_eq!(value("accept"), "text/event-stream");
         assert_eq!(got.body["model"], "grok-4.7");
         assert_eq!(got.body["max_completion_tokens"], 64);

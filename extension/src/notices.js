@@ -13,7 +13,7 @@ let movesSeen = null;
 
 /**
  * Say when the router moved a session to an account in another organization,
- * and whether that worked (\`zclaude router status\` keeps the tally). Each
+ * and whether that worked (\`cdeck router status\` keeps the tally). Each
  * move is said once; one made before this window opened is not replayed.
  */
 function announceMoves(router) {
@@ -27,8 +27,8 @@ function announceMoves(router) {
   const what = `${last.session} moved to ${last.account}, an account in another organization`;
   if (last.status >= 200 && last.status < 300) {
     const dropped = last.dropped ? `; ${last.dropped} thinking block${last.dropped === 1 ? "" : "s"} dropped` : "";
-    tell(`zclaude: ${what}. It worked${dropped}.`);
-  } else tell(`zclaude: ${what}. It failed: HTTP ${last.status}${last.error ? `, ${last.error}` : ""}.`, "error");
+    tell(`cdeck: ${what}. It worked${dropped}.`);
+  } else tell(`cdeck: ${what}. It failed: HTTP ${last.status}${last.error ? `, ${last.error}` : ""}.`, "error");
 }
 
 /** The sign-ins already asked for in this window, by account and what is wrong; one that was made is forgotten. */
@@ -75,7 +75,7 @@ async function offerJoins(sync) {
     askedJoins.add(request.machine);
     const code = `${request.code.slice(0, 3)} ${request.code.slice(3)}`;
     const answer = await vscode.window.showInformationMessage(
-      `"${request.label}" asks to sync your zclaude profiles. Allow it only if its screen shows ${code}.`,
+      `"${request.label}" asks to sync your cdeck profiles. Allow it only if its screen shows ${code}.`,
       { modal: true },
       `Allow (${code})`,
       "Deny",

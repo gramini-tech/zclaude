@@ -1,5 +1,5 @@
 //! A launch on a scratch home with a fake `claude` that records its argv and
-//! environment: what zclaude hands Claude Code, per profile kind.
+//! environment: what cdeck hands Claude Code, per profile kind.
 
 use crate::model::router_state::{RouterState, hostname};
 use serde_json::json;
@@ -59,7 +59,7 @@ fn a_named_profile_gets_its_directory_and_loses_the_hijack_keys() {
     registry(&w, &[login(&w, "work", "anthropic")]);
     std::fs::write(
         w.home.root().join("settings"),
-        "ZCLAUDE_NO_BANNER=1\nZCLAUDE_PERMISSION_MODE=edits\nZCLAUDE_MODEL=ignored\n",
+        "CDECK_NO_BANNER=1\nCDECK_PERMISSION_MODE=edits\nCDECK_MODEL=ignored\n",
     )
     .unwrap();
     assert_eq!(
@@ -74,11 +74,11 @@ fn a_named_profile_gets_its_directory_and_loses_the_hijack_keys() {
     );
     assert!(!s.env.contains_key("ANTHROPIC_PROFILE"));
     assert_eq!(
-        s.env.get("ZCLAUDE_NO_BANNER").map(String::as_str),
+        s.env.get("CDECK_NO_BANNER").map(String::as_str),
         Some("1"),
         "the passthrough lines reach claude"
     );
-    assert!(!s.env.contains_key("ZCLAUDE_MODEL"), "managed keys do not");
+    assert!(!s.env.contains_key("CDECK_MODEL"), "managed keys do not");
     assert_eq!(s.argv, ["--permission-mode", "acceptEdits", "--resume"]);
     assert!(dir.is_dir(), "the profile's directory is made");
 }
@@ -112,16 +112,14 @@ fn a_routed_session_carries_the_router_and_its_admission_token_in_a_settings_fil
         s.env.get("ANTHROPIC_BASE_URL"),
         Some(&format!("http://127.0.0.1:{port}"))
     );
-    assert_eq!(s.env.get("ZCLAUDE_ROUTER"), Some(&port.to_string()));
+    assert_eq!(s.env.get("CDECK_ROUTER"), Some(&port.to_string()));
     assert_eq!(
         s.env.get("ENABLE_TOOL_SEARCH").map(String::as_str),
         Some("true")
     );
     assert_eq!(s.argv.first().map(String::as_str), Some("--settings"));
     let settings = std::fs::read_to_string(s.argv.get(1).unwrap()).unwrap();
-    assert!(settings.contains(&format!(
-        "x-zclaude-token: {token}\\nx-zclaude-profile: work"
-    )));
+    assert!(settings.contains(&format!("x-cdeck-token: {token}\\nx-cdeck-profile: work")));
     let sessions = crate::model::sessions::read_sessions(&w.home);
     assert!(
         sessions.is_empty(),
@@ -140,9 +138,9 @@ fn a_zai_profile_gets_its_key_models_and_endpoint_and_never_the_router() {
         r#"{"apiKey":"id.secret"}"#,
     )
     .unwrap();
-    std::fs::write(w.home.root().join("settings"), "ZCLAUDE_MODEL=glm-5.1\n").unwrap();
+    std::fs::write(w.home.root().join("settings"), "CDECK_MODEL=glm-5.1\n").unwrap();
     let mut w = w;
-    w.vars.insert("ZCLAUDE_NO_KEYCHAIN".into(), "1".into());
+    w.vars.insert("CDECK_NO_KEYCHAIN".into(), "1".into());
     w.vars
         .insert("ANTHROPIC_API_KEY".into(), "sk-ant-inherited".into());
     w.env = env_of(&w.vars);
@@ -174,11 +172,11 @@ fn a_zai_profile_gets_its_key_models_and_endpoint_and_never_the_router() {
 fn a_zai_profile_without_a_key_is_the_auth_error_with_the_way_to_fix_it() {
     let mut w = world();
     registry(&w, &[login(&w, "glm", "zai")]);
-    w.vars.insert("ZCLAUDE_NO_KEYCHAIN".into(), "1".into());
+    w.vars.insert("CDECK_NO_KEYCHAIN".into(), "1".into());
     w.env = env_of(&w.vars);
     let error = launch(&w, "glm", &[], RoutingPlan::Given(None), false).unwrap_err();
     assert_eq!(error.code, exit::AUTH);
-    assert!(error.hint.unwrap().contains("zclaude account login glm"));
+    assert!(error.hint.unwrap().contains("cdeck account login glm"));
     assert!(!w.out.exists(), "claude never started");
 }
 
@@ -223,7 +221,7 @@ fn a_settings_env_block_that_overrides_the_session_stops_a_scripted_launch_and_o
         error
             .hint
             .unwrap()
-            .contains("ZCLAUDE_ALLOW_SETTINGS_OVERRIDE")
+            .contains("CDECK_ALLOW_SETTINGS_OVERRIDE")
     );
     assert!(!w.out.exists());
     assert_eq!(

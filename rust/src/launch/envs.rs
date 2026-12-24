@@ -41,7 +41,7 @@ pub fn vars_of(env: &Env) -> Vars {
         .collect()
 }
 
-/// `vars` as the `Env` the rest of zclaude reads.
+/// `vars` as the `Env` the rest of cdeck reads.
 #[must_use]
 pub fn env_of(vars: &Vars) -> Env {
     Env::from_pairs(vars.iter().map(|(k, v)| (k.as_str(), v.as_str())))

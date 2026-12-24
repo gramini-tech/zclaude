@@ -100,10 +100,9 @@ pub(crate) struct Menu {
 }
 
 /// What the menu says when routing was never turned on: the risk is read in a terminal first.
-const NO_CONSENT: &str = "Run `zclaude router on` in a terminal to turn routing on";
+const NO_CONSENT: &str = "Run `cdeck router on` in a terminal to turn routing on";
 
-const NO_DAEMON: &str =
-    "The zclaude daemon is not running; start it with `zclaude setup services`.";
+const NO_DAEMON: &str = "The cdeck daemon is not running; start it with `cdeck setup services`.";
 
 /// How many lines a page shows: the table and the footer fit a 24-row screen.
 const PAGE_SIZE: usize = 12;
@@ -128,16 +127,13 @@ impl Menu {
             Page::Accounts => accounts_page(live, theme, columns, now),
             Page::Actions(name) => actions_page(name, live, self.consented, now),
             Page::ConfirmOff => PageView {
-                message: "Switch zclaude off?".to_owned(),
+                message: "Switch cdeck off?".to_owned(),
                 items: vec![
-                    Item::choice("Yes, switch zclaude off", None),
+                    Item::choice("Yes, switch cdeck off", None),
                     Item::choice("No, back", None),
                 ],
                 choices: BTreeMap::from([
-                    (
-                        "Yes, switch zclaude off".to_owned(),
-                        Choice::Run(Action::Off),
-                    ),
+                    ("Yes, switch cdeck off".to_owned(), Choice::Run(Action::Off)),
                     ("No, back".to_owned(), Choice::Page(Page::Accounts)),
                 ]),
             },
@@ -559,10 +555,10 @@ fn machine_actions(items: &mut Vec<Item>, choices: &mut Choices, live: &Live, co
         add(items, choices, "Routing: off. Turn it on", choice);
     }
     let kill = if live.off {
-        ("zclaude is off. Switch it back on", Choice::Run(Action::On))
+        ("cdeck is off. Switch it back on", Choice::Run(Action::On))
     } else {
         (
-            "Switch zclaude off (every claude on the default login)",
+            "Switch cdeck off (every claude on the default login)",
             Choice::Page(Page::ConfirmOff),
         )
     };
@@ -589,8 +585,8 @@ mod tests {
     /// The accounts page without colour: the launch picker's table, the cursor on `side`.
     const ACCOUNTS_120: &str = "\r\n? Which account?\r\n  profile  5 hours                  week                     Fable            sessions\r\n  Auto\r\n  Claude Code\r\n  work     ████░░░░░░  42%  3h      ██░░░░░░░░  18%  2d 2h          –\r\n❯ side     █░░░░░░░░░   7%  6h      █░░░░░░░░░   3%  2d 22h  ██████░░░░  55%  2 open\r\n \r\nPro · locked (in use on the web)\r\n↑↓ navigate • ⏎ select • 1-9 select • q close";
     const ACCOUNTS_60: &str = "\r\n? Which account?\r\n  profile  5 hours          week\r\n  Auto\r\n  Claude Code\r\n  work     ████░░░░░░  42%  ██░░░░░░░░  18%\r\n❯ side     █░░░░░░░░░   7%  █░░░░░░░░░   3%\r\n \r\nPro · locked (in use on the web)\r\n↑↓ navigate • ⏎ select • 1-9 select • q close";
-    const ACTIONS: &str = "\r\n? side: what do you want to do?\r\n❯ Start new sessions on side\r\n  Unlock side\r\n ──────────────\r\n  Routing: on. Turn it off\r\n  Mode: balanced. Switch to sticky\r\n  Switch zclaude off (every claude on the default login)\r\n  Open the console\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q back • esc back";
-    const CONFIRM: &str = "\r\n? Switch zclaude off?\r\n❯ Yes, switch zclaude off\r\n  No, back\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q back • esc back";
+    const ACTIONS: &str = "\r\n? side: what do you want to do?\r\n❯ Start new sessions on side\r\n  Unlock side\r\n ──────────────\r\n  Routing: on. Turn it off\r\n  Mode: balanced. Switch to sticky\r\n  Switch cdeck off (every claude on the default login)\r\n  Open the console\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q back • esc back";
+    const CONFIRM: &str = "\r\n? Switch cdeck off?\r\n❯ Yes, switch cdeck off\r\n  No, back\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q back • esc back";
     const LOCK: &str = "\r\n? Lock side for how long?\r\n❯ Until unlocked\r\n  For 1 hour\r\n  For 4 hours\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q back • esc back";
 
     fn live() -> Live {
@@ -680,7 +676,7 @@ mod tests {
             "{drawn:?}"
         );
         assert!(
-            !drawn.contains("zclaude\x1b[0m\r\n\r\n"),
+            !drawn.contains("cdeck\x1b[0m\r\n\r\n"),
             "no banner inside a session: {drawn:?}"
         );
     }
@@ -731,7 +727,7 @@ mod tests {
         let mut menu = Menu::new(false, true);
         assert_eq!(
             shown(&mut menu, &Live::AWAY, "work", 80),
-            "\r\n? Which account?\r\n The zclaude daemon is not running; start it with `zclaude setup services`.\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q close"
+            "\r\n? Which account?\r\n The cdeck daemon is not running; start it with `cdeck setup services`.\r\n \r\n↑↓ navigate • ⏎ select • 1-9 select • q close"
         );
         for key in [b"1".as_slice(), b"\r", b"\x1b[B", b"\x1b[A", b"x"] {
             assert_eq!(

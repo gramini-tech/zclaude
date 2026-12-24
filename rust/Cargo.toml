@@ -1,5 +1,5 @@
 [package]
-name = "zclaude"
+name = "cdeck"
 version = "0.7.0"
 edition = "2024"
 license = "MIT"
@@ -10,7 +10,7 @@ rust-version = "1.90"
 doctest = false
 
 [[bin]]
-name = "zclaude"
+name = "cdeck"
 path = "src/main.rs"
 test = false
 
@@ -52,7 +52,7 @@ x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
 [target."cfg(unix)".dependencies]
 nix = { version = "0.32.0", features = ["fs", "poll", "signal", "term", "user"] }
 
-# Linux needs no dependency for the Secret Service: zclaude drives the system's own `secret-tool`
+# Linux needs no dependency for the Secret Service: cdeck drives the system's own `secret-tool`
 # and `busctl` (model::keychain/secret_service.rs). The Secret Service crates (zbus underneath)
 # measured +1,145,072 bytes on the static musl binary (9,151,824 against the 8 MiB budget that
 # the build already fills to 8,005,752; srv1, 21 Dec 2026).
@@ -63,7 +63,7 @@ keyring = { version = "3.6.3", default-features = false, features = ["windows-na
 # the registry: `setx` truncates a value at 1024 characters.
 winreg = { version = "0.10.1" }
 # The one Win32 call that needs `unsafe`, which this crate forbids: the environment-change broadcast.
-zclaude-win = { path = "win" }
+cdeck-win = { path = "win" }
 
 [dev-dependencies]
 tempfile = { version = "3.27.0" }
@@ -94,9 +94,9 @@ large_futures = "warn"
 unimplemented = "warn"
 
 [profile.release]
-# Size (gate 10, binary <= 8 MB, the static Linux build included): fat LTO, opt-level "z" for zclaude's own code
+# Size (gate 10, binary <= 8 MB, the static Linux build included): fat LTO, opt-level "z" for cdeck's own code
 # and "s" for the dependencies below, with the request path (hyper, h2, tokio, rustls, serde_json, http) at full
-# speed. "z" for zclaude's crate (21 Dec 2026) took macOS from 7,541,376 to 6,544,272 bytes for the same code,
+# speed. "z" for cdeck's crate (21 Dec 2026) took macOS from 7,541,376 to 6,544,272 bytes for the same code,
 # and the static Linux build (musl, srv1) from 8,521,376 to 8,056,760 (budget 8 MiB = 8,388,608); gate10.py on both: first byte p50 0.049 ms against 0.056, p99 0.475
 # against 0.404, start 7.7 against 7.5 ms, idle 8.8 against 9.0 MB (noise).
 opt-level = "z"

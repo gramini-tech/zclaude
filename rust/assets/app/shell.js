@@ -48,7 +48,7 @@ export function hashFor(page, name = "") {
 
 /** The mode whose switch asks first: nothing asks and nothing is checked. */
 export const BYPASS_QUESTION =
-  "Set the permission mode to bypass? Nothing asks and nothing is checked in any session zclaude starts, for any model.";
+  "Set the permission mode to bypass? Nothing asks and nothing is checked in any session cdeck starts, for any model.";
 
 /** What the lock call answered, as a line. */
 export function lockLine(name, locked) {
@@ -182,7 +182,7 @@ function createActions(api, store, confirm, open) {
       write(
         () => api.post("/setup/restart"),
         [],
-        () => "The daemon is restarting. Open this page again with `zclaude open`.",
+        () => "The daemon is restarting. Open this page again with `cdeck open`.",
       ),
     renewalOn: () =>
       write(
@@ -263,8 +263,8 @@ function createActions(api, store, confirm, open) {
           done.outcome !== "updated"
             ? `Already on the latest release (${done.to}).`
             : done.restart === "scheduled"
-              ? `Updated ${done.from} to ${done.to}. The daemon is restarting: open this page again with \`zclaude open\`.`
-              : `Updated ${done.from} to ${done.to}. The daemon was started by hand and still runs ${done.from}: stop it and run \`zclaude router serve\` again.`,
+              ? `Updated ${done.from} to ${done.to}. The daemon is restarting: open this page again with \`cdeck open\`.`
+              : `Updated ${done.from} to ${done.to}. The daemon was started by hand and still runs ${done.from}: stop it and run \`cdeck router serve\` again.`,
       ),
     use: (name) =>
       write(
@@ -332,13 +332,13 @@ function createActions(api, store, confirm, open) {
       write(
         () => api.post("/off"),
         ["overview", "router"],
-        () => "zclaude is switched off.",
+        () => "cdeck is switched off.",
       ),
     on: () =>
       write(
         () => api.post("/on"),
         ["overview", "router"],
-        () => "zclaude is switched on.",
+        () => "cdeck is switched on.",
       ),
   };
 }
@@ -367,7 +367,7 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
 
   function drawMain(data) {
     const { message } = data;
-    const ended = "This page's session has ended: open it again with `zclaude open`.";
+    const ended = "This page's session has ended: open it again with `cdeck open`.";
     const parts = [
       data.ended ? notice(ended, "error") : null,
       data.failure ? notice(data.failure, "error") : null,

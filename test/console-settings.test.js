@@ -13,7 +13,7 @@ import { alphabetical, boot, daemon, installFakeDocument, NOW, settled } from ".
 
 installFakeDocument();
 
-const HEADERS = { "content-type": "application/json", "x-zclaude-csrf": "csrf-value" };
+const HEADERS = { "content-type": "application/json", "x-cdeck-csrf": "csrf-value" };
 const reads = (world) => world.reads().toSorted(alphabetical);
 
 const RENEWAL = {
@@ -30,7 +30,7 @@ function settingsWorld() {
     setup: { services: [], renewal: RENEWAL },
     "setup/shims": { installed: true, dir: "/z/bin", wrapper: "/z/bin/claude", onPath: false },
     "setup/editor": {
-      extension: "gramini-labs.zclaude",
+      extension: "gramini-labs.cdeck",
       packaged: "0.17.0",
       editors: [{ id: "code", label: "VS Code", bin: "/usr/local/bin/code", state: "installed" }],
     },
@@ -203,7 +203,7 @@ test("sync that is off says how to turn it on and asks for no requests; a refuse
   const { app, main } = boot(world, { hash: "#sync" });
   await app.start();
   assert.deepEqual(reads(world), ["/sync"], "a machine that does not sync has no join requests to read");
-  assert.match(read(main), /Sync is off on this machine\. Turning it on signs in with Google .* zclaude sync on/u);
+  assert.match(read(main), /Sync is off on this machine\. Turning it on signs in with Google .* cdeck sync on/u);
   assert.equal(main.byTag("button").length, 0);
 
   world.answers.sync = { enabled: true, state: "on", machine: { label: "Studio" }, machines: [] };
@@ -227,7 +227,7 @@ test("updates shows the version and the doctor after the page; an update asks fi
     version: "0.7.0",
     latest: "0.8.0",
     updateAvailable: true,
-    install: { kind: "managed", path: "/z/bin/zclaude" },
+    install: { kind: "managed", path: "/z/bin/cdeck" },
     platform: "macos-aarch64",
     home: "/z",
   };
@@ -236,7 +236,7 @@ test("updates shows the version and the doctor after the page; an update asks fi
   world.answers["self/doctor"] = {
     ok: true,
     checks: [
-      { name: "binary", status: "ok", detail: "/z/bin/zclaude" },
+      { name: "binary", status: "ok", detail: "/z/bin/cdeck" },
       { name: "home", status: "warn", detail: "/z is readable by other users", hint: "chmod 700 it" },
     ],
   };
@@ -272,7 +272,7 @@ test("updates shows the version and the doctor after the page; an update asks fi
   assert.deepEqual(update.headers, HEADERS);
   assert.match(
     read(main),
-    /Updated 0\.7\.0 to 0\.8\.0\. The daemon is restarting: open this page again with `zclaude open`\./u,
+    /Updated 0\.7\.0 to 0\.8\.0\. The daemon is restarting: open this page again with `cdeck open`\./u,
   );
 });
 
@@ -282,7 +282,7 @@ test("an update that leaves a hand-started daemon on the old version says so, pr
     version: "0.7.0",
     latest: "0.8.0",
     updateAvailable: true,
-    install: { kind: "managed", path: "/z/bin/zclaude" },
+    install: { kind: "managed", path: "/z/bin/cdeck" },
     platform: "macos-aarch64",
     home: "/z",
   };
@@ -296,7 +296,7 @@ test("an update that leaves a hand-started daemon on the old version says so, pr
   assert.doesNotMatch(read(main), /is restarting/u);
   assert.match(
     read(main),
-    /Updated 0\.7\.0 to 0\.8\.0\. The daemon was started by hand and still runs 0\.7\.0: stop it and run `zclaude router serve` again\./u,
+    /Updated 0\.7\.0 to 0\.8\.0\. The daemon was started by hand and still runs 0\.7\.0: stop it and run `cdeck router serve` again\./u,
   );
 });
 

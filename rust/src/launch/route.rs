@@ -2,7 +2,7 @@
 //!
 //! The session keeps its own login: Claude Code sends it in `authorization` and
 //! the router passes it to Anthropic untouched. What the session adds is the
-//! router's address and two headers of zclaude's own through
+//! router's address and two headers of cdeck's own through
 //! `ANTHROPIC_CUSTOM_HEADERS`: the token that admits it and the profile it
 //! started on, so the quota readings on its responses are filed under the right
 //! account. Headers the person set already are kept, ours after them.
@@ -27,7 +27,7 @@ use crate::launch::envs::{Vars, env_of};
 use crate::model::pairs::Pairs;
 
 /// The header a session carries the router's admission token in.
-const TOKEN_HEADER: &str = "x-zclaude-token";
+const TOKEN_HEADER: &str = "x-cdeck-token";
 const HOST: &str = "127.0.0.1";
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const START_WAIT: Duration = Duration::from_secs(5);
@@ -84,16 +84,16 @@ pub fn own_custom_headers(vars: &Vars, cwd: &Path) -> Vec<String> {
 }
 
 /// The variables a session routed through `url` is started with. `own` are the
-/// person's header lines; any `x-zclaude-` line among them is replaced by ours.
+/// person's header lines; any `x-cdeck-` line among them is replaced by ours.
 #[must_use]
 pub fn routing_inject(url: &str, token: &str, profile: &str, own: &[String]) -> Pairs {
     let ours = [
         format!("{TOKEN_HEADER}: {token}"),
-        format!("x-zclaude-profile: {profile}"),
+        format!("x-cdeck-profile: {profile}"),
     ];
     let headers: Vec<String> = own
         .iter()
-        .filter(|line| !line.to_lowercase().starts_with("x-zclaude-"))
+        .filter(|line| !line.to_lowercase().starts_with("x-cdeck-"))
         .cloned()
         .chain(ours)
         .collect();
@@ -101,7 +101,7 @@ pub fn routing_inject(url: &str, token: &str, profile: &str, own: &[String]) -> 
     [
         ("ANTHROPIC_BASE_URL", url),
         ("ANTHROPIC_CUSTOM_HEADERS", headers.join("\n").as_str()),
-        ("ZCLAUDE_ROUTER", port),
+        ("CDECK_ROUTER", port),
         ("ENABLE_TOOL_SEARCH", "true"),
     ]
     .into_iter()
@@ -113,7 +113,7 @@ pub fn router_url(state: &RouterState) -> String {
     format!("http://{HOST}:{}", state.port)
 }
 
-/// Whether something at this port is a router (`/__zclaude/healthz` answers `{"ok":true}`).
+/// Whether something at this port is a router (`/__cdeck/healthz` answers `{"ok":true}`).
 #[must_use]
 pub fn probe(port: u16) -> bool {
     let Ok(ip) = HOST.parse() else { return false };
@@ -124,7 +124,7 @@ pub fn probe(port: u16) -> bool {
     let _ = stream.set_read_timeout(Some(PROBE_TIMEOUT));
     let _ = stream.set_write_timeout(Some(PROBE_TIMEOUT));
     let request = format!(
-        "GET /__zclaude/healthz HTTP/1.1\r\nHost: {HOST}:{port}\r\nConnection: close\r\n\r\n"
+        "GET /__cdeck/healthz HTTP/1.1\r\nHost: {HOST}:{port}\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(request.as_bytes()).is_err() {
         return false;
@@ -188,7 +188,7 @@ pub fn maybe_route(
     }
     let Some((url, state_token)) = ensure_router(home, &env_of(vars), START_WAIT) else {
         cli::warn(
-            "The router is not answering, so this session goes straight to Anthropic. `zclaude router status` says why.",
+            "The router is not answering, so this session goes straight to Anthropic. `cdeck router status` says why.",
         );
         return None;
     };
@@ -211,8 +211,8 @@ mod tests {
     fn the_inject_set_has_the_router_headers_after_the_persons_own() {
         let own = vec![
             "X-Mine: 1".to_owned(),
-            "x-zclaude-token: stale".to_owned(),
-            "x-zclaude-profile: old".to_owned(),
+            "x-cdeck-token: stale".to_owned(),
+            "x-cdeck-profile: old".to_owned(),
         ];
         let inject = routing_inject("http://127.0.0.1:34317", "zcr_t", "work", &own);
         assert_eq!(
@@ -221,9 +221,9 @@ mod tests {
         );
         assert_eq!(
             inject.get("ANTHROPIC_CUSTOM_HEADERS"),
-            Some("X-Mine: 1\nx-zclaude-token: zcr_t\nx-zclaude-profile: work")
+            Some("X-Mine: 1\nx-cdeck-token: zcr_t\nx-cdeck-profile: work")
         );
-        assert_eq!(inject.get("ZCLAUDE_ROUTER"), Some("34317"));
+        assert_eq!(inject.get("CDECK_ROUTER"), Some("34317"));
         assert_eq!(inject.get("ENABLE_TOOL_SEARCH"), Some("true"));
         let keys: Vec<_> = inject.iter().map(|(k, _)| k).collect();
         assert_eq!(
@@ -231,7 +231,7 @@ mod tests {
             [
                 "ANTHROPIC_BASE_URL",
                 "ANTHROPIC_CUSTOM_HEADERS",
-                "ZCLAUDE_ROUTER",
+                "CDECK_ROUTER",
                 "ENABLE_TOOL_SEARCH"
             ],
             "Node's order"

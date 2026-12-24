@@ -1,6 +1,6 @@
-# How zclaude chooses an account
+# How cdeck chooses an account
 
-zclaude routes Claude Code turns across several subscription accounts. This page describes how it decides which
+cdeck routes Claude Code turns across several subscription accounts. This page describes how it decides which
 account takes the next turn, when it changes its mind, and what it avoids doing while it waits. The code is
 `rust/src/router/rank.rs` (the order), `rust/src/router/ranker.rs` (when it is recomputed), `rust/src/router/select.rs`
 (the per-turn choice) and `rust/src/router/pace.rs` (what is learned from the traffic).
@@ -86,10 +86,10 @@ half a percent of each other in the benchmark below.
 ### What the daemon learns
 
 `rust/src/router/pace.rs` learns three things from the daemon's own traffic and keeps them in
-`~/.zclaude/router/pace.json`:
+`~/.cdeck/router/pace.json`:
 
 - **Windows per week.** Anthropic does not publish the ratio between a plan's five-hour window and its weekly budget.
-  zclaude starts from 8 and learns each account's own ratio from its quota headers: between two readings inside the
+  cdeck starts from 8 and learns each account's own ratio from its quota headers: between two readings inside the
   same windows, it adds up how far the five-hour and weekly percentages each rose. Once the weekly side has risen by 5
   points, the ratio of the two sums replaces the prior (bounded to 1 to 40). Past 50 weekly points both sums halve, so
   a plan change shows within a week or two. Rises across a reset are skipped.
@@ -110,14 +110,14 @@ a five-hour limit. Lapsed is weekly room (points times plan weight) that reset u
 
 | Policy                                   | 24 tuned: stalled | lapsed | 48 unseen: stalled | lapsed | 48 with Ultra: stalled | lapsed |
 | ---------------------------------------- | ----------------: | -----: | -----------------: | -----: | ---------------------: | -----: |
-| zclaude                                  |              7025 |  21034 |              21930 |  39392 |                   8726 |  50613 |
+| cdeck                                    |              7025 |  21034 |              21930 |  39392 |                   8726 |  50613 |
 | Earliest deadline alone (0.7.0)          |              7244 |  21129 |              22185 |  39523 |                   9010 |  50912 |
 | Most room first (Node 0.6.7)             |              7114 |  32110 |              22445 |  53073 |                   9412 |  70141 |
 | Round robin                              |              7111 |  28802 |              22701 |  50939 |                   8698 |  64333 |
 | Least loaded                             |              7064 |  27906 |              22434 |  48876 |                   8872 |  66888 |
 | Clairvoyant 6-hour rollout (tuned weeks) |              7022 |  21034 |                    |        |                        |        |
 
-- zclaude lapses less than every other policy in all three sets, and on the tuned weeks as little as a planner that
+- cdeck lapses less than every other policy in all three sets, and on the tuned weeks as little as a planner that
   knows the next six hours of demand and tries every account at every minute.
 - It stalls least in the first two sets. With Ultra-class plans, round robin stalls 28 minutes fewer (0.3%) while
   lapsing 27% more.
@@ -138,7 +138,7 @@ every candidate, costs about 650 µs per decision with perfect knowledge of dema
   preemptive scheduling on one processor whenever any order meets every deadline; the demand test above is the
   feasibility check for it (Baruah, Rosier and Howell, "Algorithms and complexity concerning the preemptive scheduling
   of periodic, real-time tasks on one processor", Real-Time Systems, 1990).
-- Least laxity first (Mok, 1983) orders by slack the way the latest start does; zclaude uses slack only to decide
+- Least laxity first (Mok, 1983) orders by slack the way the latest start does; cdeck uses slack only to decide
   between the two states and keeps the deadline order inside the urgent one.
 - Perishable inventory is issued first-expired-first-out for the same reason the earliest reset goes first.
 - No online policy is optimal for every future demand. For online allocation of reusable resources, 1 − 1/e of the
@@ -198,9 +198,9 @@ account's room is lapsing that much sooner. Balanced mode always takes the order
 
 The daemon keeps the order in memory and every client reads that copy:
 
-- `zclaude router status` prints it as `rank` rows: `rank T1, T2 → pro (spend by 14:20) then ultra`, who sits out
+- `cdeck router status` prints it as `rank` rows: `rank T1, T2 → pro (spend by 14:20) then ultra`, who sits out
   until when, and when the next re-rank is due.
-- `zclaude account best` names the account the router ranks first and why.
-- `GET /__zclaude/api/state` returns it as `ranking`, and `/__zclaude/api/events` (server-sent events) announces each
+- `cdeck account best` names the account the router ranks first and why.
+- `GET /__cdeck/api/state` returns it as `ranking`, and `/__cdeck/api/events` (server-sent events) announces each
   change as `{"kind":"ranking", ...}`. The VS Code extension and the web console follow that feed and redraw when
   it speaks. A state file written outside the API (by the sync job, say) is announced as `{"kind":"files"}`.

@@ -107,7 +107,7 @@ fn the_listing_carries_what_node_prints_and_the_extension_reads() {
     );
     let work = text.lines().find(|l| l.starts_with("work")).unwrap();
     assert!(
-        work.starts_with("work    anthropic sign in on this machine: `zclaude account login work`")
+        work.starts_with("work    anthropic sign in on this machine: `cdeck account login work`")
             && work.ends_with("shares history"),
         "{work}"
     );
@@ -639,7 +639,7 @@ mod lock {
         assert_eq!(status(&scratch, "work")["source"], "auth");
         assert_eq!(
             status(&scratch, "work")["why"],
-            "sign in on this machine: `zclaude account login work` or the console's sign-in"
+            "sign in on this machine: `cdeck account login work` or the console's sign-in"
         );
         call(
             &scratch,

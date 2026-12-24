@@ -1,6 +1,6 @@
-//! `~/.zclaude/settings`: zclaude's own dotenv file (Node's settings.js),
+//! `~/.cdeck/settings`: cdeck's own dotenv file (Node's settings.js),
 //! read only here. Only the user's file is ever read for settings that change
-//! behaviour, never a project's `.zclaude/env` (a cloned repository must not
+//! behaviour, never a project's `.cdeck/env` (a cloned repository must not
 //! be able to switch checks off).
 
 use crate::model::pairs::Pairs;
@@ -9,7 +9,7 @@ use crate::model::paths::Home;
 /// The permission modes, in the order a switch cycles through them (Node's `PERMISSION_MODES`).
 pub const PERMISSION_MODES: [&str; 4] = ["claude", "auto", "edits", "bypass"];
 
-/// `~/.zclaude/settings` as Node reads it: dotenv lines, the same parser as every
+/// `~/.cdeck/settings` as Node reads it: dotenv lines, the same parser as every
 /// other settings file (a file that cannot be read is empty here; the launcher's
 /// layered read reports why).
 #[must_use]
@@ -103,7 +103,7 @@ pub fn parse_dotenv(text: &str, file: &str) -> (Pairs, Vec<String>) {
 #[must_use]
 pub fn permission_mode(home: &Home) -> &'static str {
     let settings = read(home);
-    let set = settings.get("ZCLAUDE_PERMISSION_MODE").unwrap_or_default();
+    let set = settings.get("CDECK_PERMISSION_MODE").unwrap_or_default();
     PERMISSION_MODES
         .iter()
         .copied()
@@ -111,10 +111,10 @@ pub fn permission_mode(home: &Home) -> &'static str {
         .unwrap_or("claude")
 }
 
-/// The key `zclaude mode` keeps its choice under.
-const MODE_KEY: &str = "ZCLAUDE_PERMISSION_MODE";
+/// The key `cdeck mode` keeps its choice under.
+const MODE_KEY: &str = "CDECK_PERMISSION_MODE";
 
-const FILE_HEADER: &str = "# managed by zclaude (https://github.com/gramini-tech/zclaude)\n# Model choices for Claude Code on the Z.ai GLM Coding Plan.\n# Credentials never live here; this file is safe to commit.";
+const FILE_HEADER: &str = "# managed by cdeck (https://github.com/gramini-tech/zclaude)\n# Model choices for Claude Code on the Z.ai GLM Coding Plan.\n# Credentials never live here; this file is safe to commit.";
 
 /// The mode after `mode`, for a switch that cycles (Node's `nextPermissionMode`).
 #[must_use]
@@ -185,7 +185,7 @@ pub fn update_dotenv(existing: &str, key: &str, value: Option<&str>) -> String {
     format!("{}\n", out.join("\n"))
 }
 
-/// Set (`Some`) or remove (`None`) one line of `~/.zclaude/settings`, keeping every other
+/// Set (`Some`) or remove (`None`) one line of `~/.cdeck/settings`, keeping every other
 /// line; the file is written 0644 as Node writes it.
 pub fn set_value(home: &Home, key: &str, value: Option<&str>) -> std::io::Result<()> {
     let path = home.root().join("settings");
@@ -214,16 +214,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path());
         assert_eq!(permission_mode(&home), "claude");
-        std::fs::write(dir.path().join("settings"), "# managed by zclaude\nZCLAUDE_MODEL=\"glm-5.4\"\nexport ZCLAUDE_PERMISSION_MODE=edits # note\nODD='x y'\n").unwrap();
+        std::fs::write(dir.path().join("settings"), "# managed by cdeck\nCDECK_MODEL=\"glm-5.4\"\nexport CDECK_PERMISSION_MODE=edits # note\nODD='x y'\n").unwrap();
         let values = read(&home);
-        assert_eq!(values.get("ZCLAUDE_MODEL"), Some("glm-5.4"));
+        assert_eq!(values.get("CDECK_MODEL"), Some("glm-5.4"));
         assert_eq!(values.get("ODD"), Some("x y"));
         assert_eq!(permission_mode(&home), "edits");
-        std::fs::write(
-            dir.path().join("settings"),
-            "ZCLAUDE_PERMISSION_MODE=yolo\n",
-        )
-        .unwrap();
+        std::fs::write(dir.path().join("settings"), "CDECK_PERMISSION_MODE=yolo\n").unwrap();
         assert_eq!(
             permission_mode(&home),
             "claude",

@@ -8,10 +8,10 @@
 //! software, a raw model proxy for an external agent loop, and pooling entitlements across
 //! users. So a harness is handed a whole task (a research subagent's prompt), runs its own
 //! loop with its own tools under the role's permission policy, and returns the answer;
-//! zclaude never reads its credential and never relays Claude Code's model calls through it.
+//! cdeck never reads its credential and never relays Claude Code's model calls through it.
 //!
-//! Each login runs in its own environment ([`super::Isolation`]), hosted by zclaude in a pty
-//! for sign-in (the URL to the console, the code back into its terminal), exactly as zclaude
+//! Each login runs in its own environment ([`super::Isolation`]), hosted by cdeck in a pty
+//! for sign-in (the URL to the console, the code back into its terminal), exactly as cdeck
 //! holds several Claude logins.
 
 pub mod acp;
@@ -135,7 +135,7 @@ pub trait Harness: Send + Sync {
     /// The command that serves ACP for a login and a working directory.
     fn command(&self, login: &HarnessLogin, cwd: &std::path::Path) -> Command;
 
-    /// The command that signs a login in, run in a pty hosted by zclaude.
+    /// The command that signs a login in, run in a pty hosted by cdeck.
     fn sign_in(&self, root: &std::path::Path) -> Command;
 
     /// The login's windows (blocking; the poller's thread).

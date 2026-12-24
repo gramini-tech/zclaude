@@ -1,7 +1,7 @@
-//! `mode`: the permission mode every session zclaude starts runs in (Node's
+//! `mode`: the permission mode every session cdeck starts runs in (Node's
 //! mode-commands.js). `claude` leaves it to Claude Code, `auto` is auto mode,
 //! `edits` is Accept edits and `bypass` is bypass-permissions. Kept in
-//! `~/.zclaude/settings` only, never a project's file.
+//! `~/.cdeck/settings` only, never a project's file.
 
 use crate::model::api::{ApiError, Call, Ctx, Reply};
 use crate::model::paths::Home;
@@ -19,7 +19,7 @@ pub fn mode_text(mode: &str) -> &'static str {
     }
 }
 
-/// `{mode, text, modes, next}`, as `zclaude mode --json` prints it.
+/// `{mode, text, modes, next}`, as `cdeck mode --json` prints it.
 fn body(mode: &str) -> Value {
     json!({
         "mode": mode,
@@ -126,7 +126,7 @@ mod tests {
     fn next_cycles_and_claude_removes_the_line_but_keeps_the_rest() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path());
-        std::fs::write(dir.path().join("settings"), "ZCLAUDE_MODEL=glm-5.4\n").unwrap();
+        std::fs::write(dir.path().join("settings"), "CDECK_MODEL=glm-5.4\n").unwrap();
         assert_eq!(
             put_mode(&home, "next").unwrap().get("mode"),
             Some(&json!("auto"))
@@ -138,7 +138,7 @@ mod tests {
         put_mode(&home, "claude").unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.path().join("settings")).unwrap(),
-            "ZCLAUDE_MODEL=glm-5.4\n"
+            "CDECK_MODEL=glm-5.4\n"
         );
         assert_eq!(get(&home).get("mode"), Some(&json!("claude")));
     }

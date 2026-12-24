@@ -1,4 +1,4 @@
-//! `zclaude [profile] [claude args...]` (cli.js `cmdLaunch`, `launchProfile`,
+//! `cdeck [profile] [claude args...]` (cli.js `cmdLaunch`, `launchProfile`,
 //! `launchAnthropic`, `launchZai`): choose the profile, build its environment,
 //! route it through the daemon when routing is on, apply the permission mode,
 //! start Claude Code and wait. `exec` (the shims' entry) comes through
@@ -63,9 +63,9 @@ pub struct Request<'a> {
 }
 
 const PROFILE_SOURCES: [(&str, &str); 3] = [
-    ("env", "ZCLAUDE_PROFILE in this shell"),
-    ("project", "the project's .zclaude/env"),
-    ("user", "your ~/.zclaude/settings"),
+    ("env", "CDECK_PROFILE in this shell"),
+    ("project", "the project's .cdeck/env"),
+    ("user", "your ~/.cdeck/settings"),
 ];
 
 fn flags_of(parsed: &Parsed) -> ModelFlags {
@@ -81,7 +81,7 @@ fn ctx_error(error: impl std::fmt::Display) -> CliError {
     CliError::internal(error.to_string())
 }
 
-/// `zclaude [profile] [claude args...]`.
+/// `cdeck [profile] [claude args...]`.
 pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
     let vars = process_vars();
     let home = Home::from_env(env).map_err(ctx_error)?;
@@ -94,7 +94,7 @@ pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
             cli::warn(warning);
         }
     }
-    // The wordmark, on an interactive launch only (Node's cmdLaunch): not with --no-banner or ZCLAUDE_NO_BANNER.
+    // The wordmark, on an interactive launch only (Node's cmdLaunch): not with --no-banner or CDECK_NO_BANNER.
     if interactive {
         crate::ui::banner::print_banner(env, parsed.flag("noBanner"));
     }
@@ -102,7 +102,7 @@ pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
     for warning in &registry_warnings {
         cli::warn(warning);
     }
-    // `zclaude work` is `zclaude --account work`; anything that is not a profile
+    // `cdeck work` is `cdeck --account work`; anything that is not a profile
     // name is left alone and reaches claude as before.
     let (named, claude_input) = match parsed.value("profile") {
         Some(_) => (None, parsed.passthrough.clone()),
@@ -149,7 +149,7 @@ fn select_profile(
         .map(str::to_owned)
         .or_else(|| configured.map(|(_, v)| v));
     // A profile named by a config file may simply not exist on this machine:
-    // .zclaude/env is committed and a teammate has their own profiles. That is a
+    // .cdeck/env is committed and a teammate has their own profiles. That is a
     // reason to ask rather than to fail; a wrong --account is still an error.
     if let Some(name) = &id
         && via != "flag"
@@ -200,12 +200,12 @@ fn ask_which(ctx: &Ctx<'_>, choices: &[Choice]) -> Result<(String, Option<Vec<Ch
     if !ctx.interactive {
         return Err(
             CliError::usage("No profile selected and no terminal to ask.")
-                .with_hint("Name one (`zclaude work`), pass --account, or set ZCLAUDE_PROFILE."),
+                .with_hint("Name one (`cdeck work`), pass --account, or set CDECK_PROFILE."),
         );
     }
     // A local model server is not something to launch, so the menu offers only what a session can run on.
     let rows: Vec<&Choice> = choices.iter().filter(|c| c.launchable()).collect();
-    let busy = if ctx.env.flag("ZCLAUDE_NO_SESSIONS") {
+    let busy = if ctx.env.flag("CDECK_NO_SESSIONS") {
         std::collections::BTreeMap::default()
     } else {
         busy_by_profile(ctx, &rows)
@@ -307,7 +307,7 @@ pub fn usage_key(choice: &Choice, vars: &Vars) -> Option<String> {
     }
 }
 
-/// Start claude on a chosen profile. The one launch path: `zclaude <profile>`,
+/// Start claude on a chosen profile. The one launch path: `cdeck <profile>`,
 /// the menu and the shims all end here.
 pub fn launch_profile(
     ctx: &Ctx<'_>,
@@ -406,7 +406,7 @@ fn settle_account(home: &Home, vars: &Vars, name: &str) -> Result<(), CliError> 
 fn report_preparation(prepared: &Prepared, name: &str) {
     if prepared.recreated {
         cli::warn(&format!(
-            "{name}: its directory was missing and has been recreated. Claude Code keys credentials by that path, so an earlier login for it may still apply; run `zclaude account login {name}` if it is signed out."
+            "{name}: its directory was missing and has been recreated. Claude Code keys credentials by that path, so an earlier login for it may still apply; run `cdeck account login {name}` if it is signed out."
         ));
     }
     if !prepared.occupied.is_empty() {
@@ -428,7 +428,7 @@ fn report_preparation(prepared: &Prepared, name: &str) {
     }
     if !prepared.detached.is_empty() {
         cli::warn(&format!(
-            "{name}: {} stopped being shared. Run `zclaude account check`.",
+            "{name}: {} stopped being shared. Run `cdeck account check`.",
             prepared.detached.join(", ")
         ));
     }
@@ -544,10 +544,7 @@ fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl Fn
                 exit::AUTH,
                 format!("Profile \"{}\" has no Z.ai key stored.", record.name),
             )
-            .with_hint(format!(
-                "Run `zclaude account login {}` first.",
-                record.name
-            )));
+            .with_hint(format!("Run `cdeck account login {}` first.", record.name)));
         }
         Err(why) => {
             return Err(CliError::new(
@@ -602,7 +599,7 @@ fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl Fn
 /// Ask what to do when a settings file would override this session. Claude
 /// Code applies its settings `env` block over the process environment, so a
 /// value there silently wins; that is a decision for the user, never a warning
-/// zclaude shrugs off, and zclaude never edits those files itself.
+/// cdeck shrugs off, and cdeck never edits those files itself.
 fn resolve_settings_conflict(
     ctx: &Ctx<'_>,
     child: &Vars,
@@ -618,9 +615,9 @@ fn resolve_settings_conflict(
         files = found.len(),
         "settings env block overrides the session"
     );
-    if ctx.env.flag("ZCLAUDE_ALLOW_SETTINGS_OVERRIDE") {
+    if ctx.env.flag("CDECK_ALLOW_SETTINGS_OVERRIDE") {
         cli::warn(&format!(
-            "{explanation}\nContinuing because ZCLAUDE_ALLOW_SETTINGS_OVERRIDE is set."
+            "{explanation}\nContinuing because CDECK_ALLOW_SETTINGS_OVERRIDE is set."
         ));
         return Ok(());
     }
@@ -628,7 +625,7 @@ fn resolve_settings_conflict(
         // A session started through a shim has nobody at a prompt, and refusing
         // would leave an editor with a panel that never starts. Said, then run.
         cli::warn(&format!(
-            "{explanation}\nStarting anyway: this claude was started through the zclaude shim."
+            "{explanation}\nStarting anyway: this claude was started through the cdeck shim."
         ));
         return Ok(());
     }
@@ -638,8 +635,8 @@ fn resolve_settings_conflict(
         );
     }
     if !ctx.interactive {
-        return Err(CliError::usage(format!("{explanation}\nThe session would not run the way zclaude configured it."))
-            .with_hint("Edit that env block, or set ZCLAUDE_ALLOW_SETTINGS_OVERRIDE=1 to launch anyway. zclaude never edits Claude Code's files."));
+        return Err(CliError::usage(format!("{explanation}\nThe session would not run the way cdeck configured it."))
+            .with_hint("Edit that env block, or set CDECK_ALLOW_SETTINGS_OVERRIDE=1 to launch anyway. cdeck never edits Claude Code's files."));
     }
     eprintln!("{explanation}");
     if prompt::quit_or_continue("Claude Code will apply those settings values.") {
@@ -651,7 +648,7 @@ fn resolve_settings_conflict(
         .collect();
     keys.dedup();
     cli::info(&format!(
-        "Remove or adjust {} in {}, then run zclaude again.",
+        "Remove or adjust {} in {}, then run cdeck again.",
         keys.join(", "),
         files_of(&found)
     ));
@@ -676,7 +673,7 @@ fn explain(found: &[Found]) -> String {
         "have env blocks"
     };
     format!(
-        "{} {verb} that Claude Code applies over the environment zclaude sets:\n{}",
+        "{} {verb} that Claude Code applies over the environment cdeck sets:\n{}",
         files_of(found),
         conflicts::describe(found).join("\n")
     )
@@ -706,7 +703,7 @@ fn report_inherited_auth(child: &Vars, profile: &str, routing: Option<&Routing>)
 /// sessions on one account is legitimate, and the reason to mention it is that
 /// the second one shares the first one's five-hour window.
 fn warn_if_busy(ctx: &Ctx<'_>, session: &SessionSeed) {
-    if !ctx.interactive || ctx.env.flag("ZCLAUDE_NO_SESSIONS") {
+    if !ctx.interactive || ctx.env.flag("CDECK_NO_SESSIONS") {
         return;
     }
     let Some(key) = &session.account_key else {
@@ -727,7 +724,7 @@ fn warn_if_busy(ctx: &Ctx<'_>, session: &SessionSeed) {
         "\"{}\" already has {mine} session{plural} running.",
         session.profile
     ));
-    cli::info("  They share one account's limits. `zclaude sessions` shows what is where.");
+    cli::info("  They share one account's limits. `cdeck sessions` shows what is where.");
 }
 
 #[cfg(test)]

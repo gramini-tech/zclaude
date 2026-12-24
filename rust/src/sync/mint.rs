@@ -527,7 +527,7 @@ fn begin(shared: &Shared<'_>, id: &str, paste: bool) -> Response {
             200,
             notice(
                 "This sign-in has finished",
-                "<p>Run <code>zclaude sync login</code> again for what is left.</p>",
+                "<p>Run <code>cdeck sync login</code> again for what is left.</p>",
                 "",
                 "",
             ),
@@ -601,7 +601,7 @@ fn answer(request: &Request, shared: &Shared<'_>) -> Response {
             400,
             notice(
                 "Not signed in",
-                "<p>This page was not an answer zclaude asked for.</p>",
+                "<p>This page was not an answer cdeck asked for.</p>",
                 "bad",
                 "",
             ),

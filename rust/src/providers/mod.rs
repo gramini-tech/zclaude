@@ -1,4 +1,4 @@
-//! Providers: what zclaude needs from each upstream, as one contract.
+//! Providers: what cdeck needs from each upstream, as one contract.
 //!
 //! A [`Driver`] serves one model call for one provider (Anthropic, Z.ai, a local server,
 //! Google's Gemini API, and reference drivers for `OpenAI` and `xAI`). A
@@ -160,16 +160,16 @@ pub enum AuthKind {
 /// these, so adding a provider adds no per-provider UI code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignIn {
-    /// Claude Code's own `claude auth login`, run by zclaude, its URL shown in the console.
+    /// Claude Code's own `claude auth login`, run by cdeck, its URL shown in the console.
     ClaudeCodeBrowser,
-    /// A browser OAuth flow zclaude runs itself (PKCE), as `sync login` and Z.ai's mint do.
+    /// A browser OAuth flow cdeck runs itself (PKCE), as `sync login` and Z.ai's mint do.
     BrowserPkce,
     /// A key pasted into the console or the terminal.
     PasteKey,
     /// A key read from this environment variable.
     EnvKey(&'static str),
-    /// Another program's own terminal sign-in, hosted by zclaude in a pty: the URL it prints
-    /// goes to the console, the code the owner pastes back goes into its terminal. zclaude
+    /// Another program's own terminal sign-in, hosted by cdeck in a pty: the URL it prints
+    /// goes to the console, the code the owner pastes back goes into its terminal. cdeck
     /// never reads the credential that results (`agy`).
     HostedTerminal,
     /// Nothing to sign in.
@@ -212,15 +212,15 @@ pub enum Isolation {
     PerDir { env: &'static str },
     /// The secret goes into the child's environment; any number run side by side.
     PerProcessEnv,
-    /// One login per machine in a global slot. zclaude never writes such a slot.
+    /// One login per machine in a global slot. cdeck never writes such a slot.
     MachineSingleton,
 }
 
 /// Who refreshes a login.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refresher {
-    /// zclaude's renewal service, one lineage per machine, and never while a holder runs it.
-    Zclaude,
+    /// cdeck's renewal service, one lineage per machine, and never while a holder runs it.
+    Cdeck,
     /// The client that owns the login (Claude Code for its default login, `agy` for its own).
     Client,
     /// Nothing expires.
@@ -809,7 +809,7 @@ pub fn filtered(policy: HeaderPolicy, client: &HeaderMap) -> HeaderMap {
     let mut out = HeaderMap::new();
     for (name, value) in client {
         let lower = name.as_str();
-        if ALWAYS_DROPPED.contains(&lower) || lower.starts_with("x-zclaude-") {
+        if ALWAYS_DROPPED.contains(&lower) || lower.starts_with("x-cdeck-") {
             continue;
         }
         let keep = match policy {
@@ -897,12 +897,12 @@ mod tests {
         client.insert("anthropic-beta", "oauth-2025-04-20".parse().unwrap());
         client.insert("content-type", "application/json".parse().unwrap());
         client.insert("connection", "keep-alive".parse().unwrap());
-        client.insert("x-zclaude-profile", "work".parse().unwrap());
+        client.insert("x-cdeck-profile", "work".parse().unwrap());
         let allowed = filtered(HeaderPolicy::Allow(&["content-type", "accept"]), &client);
         assert_eq!(allowed.len(), 1);
         assert!(allowed.contains_key("content-type"));
         let passed = filtered(HeaderPolicy::Passthrough, &client);
         assert!(passed.contains_key("x-stainless-os") && passed.contains_key("anthropic-beta"));
-        assert!(!passed.contains_key("connection") && !passed.contains_key("x-zclaude-profile"));
+        assert!(!passed.contains_key("connection") && !passed.contains_key("x-cdeck-profile"));
     }
 }

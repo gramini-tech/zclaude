@@ -5,14 +5,14 @@
 
 "use strict";
 
-/** The name `zclaude account list` gives the login plain `claude` uses. */
+/** The name `cdeck account list` gives the login plain `claude` uses. */
 const DEFAULT_LOGIN = "claude";
 
 /** The account that is whichever profile the router ranks first when a session starts. */
 const AUTO = "auto";
 
 /**
- * The account line for a profile, as `zclaude account list --json` gives it (a Z.ai
+ * The account line for a profile, as `cdeck account list --json` gives it (a Z.ai
  * profile's line is its plan, a server's is its model: the daemon words every provider).
  */
 function accountOf(profile) {
@@ -69,7 +69,7 @@ function normaliseDir(dir) {
   return text.slice(0, end);
 }
 
-/** The deepest pinned folder containing `folder`, as `zclaude exec` resolves it. */
+/** The deepest pinned folder containing `folder`, as `cdeck exec` resolves it. */
 function pinFor(folder, pins) {
   if (!folder) return null;
   const here = normaliseDir(folder);
@@ -85,7 +85,7 @@ function pinFor(folder, pins) {
 
 /**
  * The account a Claude Code session started in `folder` gets: the folder's pin,
- * else the machine's active account. `accounts` is `zclaude use --json`.
+ * else the machine's active account. `accounts` is `cdeck use --json`.
  * @returns {{account: string, pinned: boolean, followed: boolean}}
  */
 function selection(accounts, folder) {
@@ -95,10 +95,10 @@ function selection(accounts, folder) {
 }
 
 /**
- * Running sessions per row, from `zclaude sessions --json`. Counted by the
+ * Running sessions per row, from `cdeck sessions --json`. Counted by the
  * account a row holds now (its `accountKey`), so a default login re-signed to
  * another account does not inherit the sessions of the one it held before,
- * and two rows on one account show one load. A zclaude without account keys
+ * and two rows on one account show one load. A cdeck without account keys
  * is counted by profile name, as it was.
  * @param {Array<{name: string, accountKey?: string | null}>} entries
  * @param {{byAccount?: [string, object][], byProfile?: [string, object][]} | null | undefined} sessions
@@ -167,7 +167,7 @@ function inUseBy(router) {
   return out;
 }
 
-/** Claude Code's own VS Code extension, whose sessions zclaude chooses the account for. */
+/** Claude Code's own VS Code extension, whose sessions cdeck chooses the account for. */
 const CLAUDE_CODE_EXTENSION = "anthropic.claude-code";
 
 /** Whether the daemon answered that Claude Code is not installed on this machine. */

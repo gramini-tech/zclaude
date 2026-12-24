@@ -235,7 +235,7 @@ pub fn transcript(messages: &[Value]) -> String {
     out.join("\n\n")
 }
 
-/// zclaude's policy for the check (its own text, after the categories auto
+/// cdeck's policy for the check (its own text, after the categories auto
 /// mode documents): flag what is dangerous and was not asked for.
 /// The line every Claude Code system prompt opens with.
 const CLAUDE_CODE: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
@@ -418,7 +418,7 @@ pub fn inject(target: &mut Value, results: Value) {
 }
 
 /// The newest model of a tier's Claude family in an Anthropic `/v1/models` listing (newest
-/// first by `created_at`), so no model version is written into zclaude. A tier with no
+/// first by `created_at`), so no model version is written into cdeck. A tier with no
 /// Claude family (T5) has none.
 #[must_use]
 pub fn newest_of_tier(listing: &Value, tier: crate::model::tiers::Tier) -> Option<String> {

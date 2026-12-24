@@ -199,7 +199,7 @@ pub fn sign_in_machine(
     let record = state::read(home, &crate::model::router_state::hostname())?;
     if !record.is_on() {
         return Err(SyncError::local(
-            "Sync is off on this machine. `zclaude sync on` first.",
+            "Sync is off on this machine. `cdeck sync on` first.",
         ));
     }
     let (connection, devices) = vault_devices(home, env)?;
@@ -229,7 +229,7 @@ pub fn sign_in_with(
 ) -> Result<LoginReport> {
     let record = state::read(home, &crate::model::router_state::hostname())?;
     let offer = if devices.is_empty() {
-        "No other machine syncs yet: run `zclaude sync on` there first.".to_owned()
+        "No other machine syncs yet: run `cdeck sync on` there first.".to_owned()
     } else {
         format!(
             "One of: {}.",
@@ -256,7 +256,7 @@ pub fn sign_in_with(
             (
                 a.name.clone(),
                 format!(
-                    "not bound to an account yet; `zclaude account login {}` here first",
+                    "not bound to an account yet; `cdeck account login {}` here first",
                     a.name
                 ),
             )

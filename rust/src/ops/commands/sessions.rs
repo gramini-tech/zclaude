@@ -1,4 +1,4 @@
-//! `zclaude sessions`: what is running, on which account, and whether it is
+//! `cdeck sessions`: what is running, on which account, and whether it is
 //! doing anything (Node's session-commands.js).
 //!
 //! Two terminals on one account share its five-hour window, so before starting
@@ -16,7 +16,7 @@ use crate::ops::when::elapsed;
 fn state_text(state: &str) -> &str {
     match state {
         "working" => "active",
-        // Started outside zclaude: running, but its activity is not tracked.
+        // Started outside cdeck: running, but its activity is not tracked.
         "unknown" => "outside",
         other => other,
     }
@@ -89,7 +89,7 @@ pub fn sessions(parsed: &Parsed, env: &Env) -> Outcome {
         .collect();
     if list.is_empty() {
         cli::info("Nothing is running.");
-        cli::info("Sessions started by zclaude are tracked here; this machine only.");
+        cli::info("Sessions started by cdeck are tracked here; this machine only.");
         return Ok(exit::OK);
     }
     let width = list
@@ -132,7 +132,7 @@ pub fn sessions(parsed: &Parsed, env: &Env) -> Outcome {
         &[],
         &notes,
         routed.then_some(
-            "A routed session's name is where it started; `zclaude router log` shows where each request went.",
+            "A routed session's name is where it started; `cdeck router log` shows where each request went.",
         ),
     );
     Ok(exit::OK)

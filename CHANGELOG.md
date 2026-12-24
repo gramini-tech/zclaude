@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: zclaude is now cdeck
+
+The program, its folder, its variables, its services and its extension are called cdeck. The repository's address stays.
+
+- `cdeck self install` moves a machine from 0.7.0: `~/.zclaude` becomes `~/.cdeck` by one rename and stays as a link, so
+  every profile keeps its login and an open session goes on. Services, the renewal schedule, shims, secrets, the MCP
+  entry and the VS Code item move to the new name. An interrupted move is finished by running it again.
+- `cdeck self restore-home` gives the machine back to 0.7.0.
+- For this one release the daemon also reads the variables, headers and paths that a session opened by 0.7.0 sends.
+- 0.7.0's `self update` refuses this version, because the binary answers with another name. Use the installer once.
+
 ## 0.7.0: zclaude in Rust
 
 zclaude is one Rust binary of about 7 MB with a daemon of its own; the Node.js version ends at 0.6.7 (tagged

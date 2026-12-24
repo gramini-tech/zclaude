@@ -20,7 +20,7 @@ async function routerOn(mode) {
   });
   const risk = router?.risk?.[mode] ?? [];
   const answer = await vscode.window.showWarningMessage(
-    `Turn the zclaude router on, ${mode}?`,
+    `Turn the cdeck router on, ${mode}?`,
     { modal: true, detail: risk.join("\n\n") },
     "Turn it on",
   );
@@ -41,29 +41,29 @@ async function routerOff() {
 }
 
 /**
- * The kill switch (`zclaude off`): every new claude on the default login, as
- * if zclaude were not installed. Asked first, since it removes the editor's
- * process wrapper setting and routing with it; `zclaude.on` puts them back.
+ * The kill switch (`cdeck off`): every new claude on the default login, as
+ * if cdeck were not installed. Asked first, since it removes the editor's
+ * process wrapper setting and routing with it; `cdeck.on` puts them back.
  */
 async function killSwitchOff() {
   const answer = await vscode.window.showWarningMessage(
-    "Turn zclaude off?",
+    "Turn cdeck off?",
     {
       modal: true,
       detail:
-        'Every new Claude Code session, here and in every terminal, starts on your default login as if zclaude were not installed. Routing goes off and the router finishes the sessions still on it. Open sessions here move at their next turn boundary. Profiles stay; "zclaude: Turn zclaude back on" restores the rest.',
+        'Every new Claude Code session, here and in every terminal, starts on your default login as if cdeck were not installed. Routing goes off and the router finishes the sessions still on it. Open sessions here move at their next turn boundary. Profiles stay; "cdeck: Turn cdeck back on" restores the rest.',
     },
-    "Turn zclaude off",
+    "Turn cdeck off",
   );
-  if (answer !== "Turn zclaude off" || !(await change("POST", "off", null, "turn zclaude off"))) return;
+  if (answer !== "Turn cdeck off" || !(await change("POST", "off", null, "turn cdeck off"))) return;
   await refreshAll();
-  tell("zclaude is off. New sessions start on your default login.");
+  tell("cdeck is off. New sessions start on your default login.");
 }
 
 async function killSwitchOn() {
-  if (!(await change("POST", "on", null, "turn zclaude back on"))) return;
+  if (!(await change("POST", "on", null, "turn cdeck back on"))) return;
   await refreshAll();
-  tell("zclaude is on again.");
+  tell("cdeck is on again.");
 }
 
 module.exports = { killSwitchOff, killSwitchOn, routerOff, routerOn };

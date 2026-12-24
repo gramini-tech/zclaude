@@ -1,9 +1,9 @@
-// The zclaude daemon over HTTP: the one API every client speaks.
+// The cdeck daemon over HTTP: the one API every client speaks.
 //
 // The extension knows nothing about credentials, Keychains or config files. It
-// finds the daemon the way the command line does (ZCLAUDE_HOME, else ~/.zclaude,
+// finds the daemon the way the command line does (CDECK_HOME, else ~/.cdeck,
 // then router/router.json for the port and the token), calls
-// `/__zclaude/api/<path>` with the token as a bearer, and renders what comes
+// `/__cdeck/api/<path>` with the token as a bearer, and renders what comes
 // back. Nothing here is written to disk, so this file can be tested without VS
 // Code. The two flows that need a terminal-style channel (`sync on` and
 // `sync login`) still run the binary: that is cli.js.
@@ -16,7 +16,7 @@ const { hostname, homedir } = require("node:os");
 const { join } = require("node:path");
 
 /** Where the API lives on the daemon. */
-const PREFIX = "/__zclaude/api/";
+const PREFIX = "/__cdeck/api/";
 
 /** The daemon listens on the loopback; nothing else is ever asked. */
 const HOST = "127.0.0.1";
@@ -40,7 +40,7 @@ const AGENT = new http.Agent({ keepAlive: false });
  * Why a call failed. `kind` is what a view switches on; `message` and `hint`
  * are for a person (the daemon's own words when it refused).
  * - `notRunning`: no daemon answers. The hint says what starts it.
- * - `noApi`: the daemon answers but has no API (a zclaude older than the Rust one): update it.
+ * - `noApi`: the daemon answers but has no API (a cdeck older than the Rust one): update it.
  * - `refused`: the daemon refused this call.
  * - `unreachable`: the daemon did not answer in time.
  */
@@ -55,20 +55,20 @@ class ApiError extends Error {
 }
 
 const NOT_RUNNING = () =>
-  new ApiError("notRunning", "the zclaude daemon is not running", {
-    hint: "Start it with `zclaude setup services`, or run `zclaude router serve` in a terminal.",
+  new ApiError("notRunning", "the cdeck daemon is not running", {
+    hint: "Start it with `cdeck setup services`, or run `cdeck router serve` in a terminal.",
   });
 
 const NO_API = () =>
-  new ApiError("noApi", "the zclaude on this machine has no daemon API", {
-    hint: "This build of the extension needs the Rust zclaude. Update it with `zclaude self update`.",
+  new ApiError("noApi", "the cdeck on this machine has no daemon API", {
+    hint: "This build of the extension needs the Rust cdeck. Update it with `cdeck self update`.",
   });
 
-/** zclaude's home, as the command line finds it: ZCLAUDE_HOME, else ~/.zclaude. */
-function zclaudeHome(env = process.env) {
-  const configured = String(env.ZCLAUDE_HOME ?? "").trim();
+/** cdeck's home, as the command line finds it: CDECK_HOME, else ~/.cdeck. */
+function cdeckHome(env = process.env) {
+  const configured = String(env.CDECK_HOME ?? "").trim();
   if (configured) return configured;
-  return join(env.HOME || env.USERPROFILE || homedir(), ".zclaude");
+  return join(env.HOME || env.USERPROFILE || homedir(), ".cdeck");
 }
 
 /**
@@ -109,7 +109,7 @@ function readDaemon(home, { host = hostname(), kill = process.kill } = {}) {
 /** A connection that failed before any reply: the daemon stopped, or never answered. */
 function connectionFailed(error) {
   if (error.code === "ETIMEDOUT") {
-    return new ApiError("unreachable", "the zclaude daemon did not answer");
+    return new ApiError("unreachable", "the cdeck daemon did not answer");
   }
   return NOT_RUNNING();
 }
@@ -160,7 +160,7 @@ class Daemon {
   /**
    * @param {{env?: NodeJS.ProcessEnv, home?: string, host?: string, kill?: (pid: number, signal: number) => void}} [options]
    */
-  constructor({ env = process.env, home = zclaudeHome(env), host = hostname(), kill = process.kill } = {}) {
+  constructor({ env = process.env, home = cdeckHome(env), host = hostname(), kill = process.kill } = {}) {
     this.home = home;
     this.findOptions = { host, kill };
     /** What `GET self` answered for the daemon last asked, by its pid and start time. */
@@ -179,7 +179,7 @@ class Daemon {
    * record is read first, so a daemon restarted since the last call is found;
    * a token refused once is re-read once (the restart fell between the two).
    * @param {string} method
-   * @param {string} path after `/__zclaude/api/`
+   * @param {string} path after `/__cdeck/api/`
    * @param {object} [body]
    * @returns {Promise<any>} the reply's JSON
    */
@@ -216,11 +216,11 @@ class Daemon {
 
   /**
    * A one-time link to the console, which a framed page may use: the daemon's own
-   * `POST /__zclaude/ticket?embed=1`, proved with the token, the same call `zclaude open` makes.
+   * `POST /__cdeck/ticket?embed=1`, proved with the token, the same call `cdeck open` makes.
    * @returns {Promise<string>} the link, good for one use within a minute
    */
   async mintLink() {
-    const reply = await send(this.find(), "POST", "/__zclaude/ticket?embed=1", {});
+    const reply = await send(this.find(), "POST", "/__cdeck/ticket?embed=1", {});
     if (reply.status !== 200 || typeof reply.value?.url !== "string") throw refused(reply.status, reply.value);
     return reply.value.url;
   }
@@ -289,7 +289,7 @@ function follow({ onEvent, onDown, onUp }, options = {}) {
   const later = options.setTimeout ?? setTimeout;
   const cancel = options.clearTimeout ?? clearTimeout;
   const findOptions = { host: options.host ?? hostname(), kill: options.kill ?? process.kill };
-  const home = options.home ?? zclaudeHome(env);
+  const home = options.home ?? cdeckHome(env);
   let stopped = false;
   let down = false;
   let attempt = 0;
@@ -380,4 +380,4 @@ function follow({ onEvent, onDown, onUp }, options = {}) {
   };
 }
 
-module.exports = { ApiError, Daemon, follow, zclaudeHome };
+module.exports = { ApiError, Daemon, follow, cdeckHome };

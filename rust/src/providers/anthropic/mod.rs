@@ -41,7 +41,7 @@ static AUTH: [AuthScheme; 1] = [AuthScheme {
     isolation: Isolation::PerDir {
         env: "CLAUDE_CONFIG_DIR",
     },
-    refresher: Refresher::Zclaude,
+    refresher: Refresher::Cdeck,
     syncs: false,
     enabled: true,
 }];

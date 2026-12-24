@@ -468,11 +468,11 @@ fn listening_on_the_lan_is_read_and_set_in_the_settings_and_announced() {
     assert_eq!(reply.unwrap().unwrap()["listen"], "local");
     assert_eq!(events, vec![json!({ "kind": "setup", "listen": "local" })]);
     let settings = std::fs::read_to_string(scratch.home.root().join("settings")).unwrap();
-    assert!(settings.contains("ZCLAUDE_LISTEN=local"), "{settings}");
+    assert!(settings.contains("CDECK_LISTEN=local"), "{settings}");
     let (reply, _) = call(&scratch, "PUT", "setup/listen", json!({ "listen": "all" }));
     assert_eq!(reply.unwrap().unwrap()["listen"], "all");
     let settings = std::fs::read_to_string(scratch.home.root().join("settings")).unwrap();
-    assert!(!settings.contains("ZCLAUDE_LISTEN"), "{settings}");
+    assert!(!settings.contains("CDECK_LISTEN"), "{settings}");
     let (refused, _) = call(&scratch, "PUT", "setup/listen", json!({ "listen": "lan" }));
     assert_eq!(
         refused.unwrap().unwrap_err().hint.as_deref(),

@@ -1,5 +1,5 @@
 //! The accounts area's side of the one API: the profiles, their logins and the
-//! ranking. The daemon asks this module with every call under `/__zclaude/api/`;
+//! ranking. The daemon asks this module with every call under `/__cdeck/api/`;
 //! `None` says the path is another area's. Each handler does the work with the
 //! code beside it, so the command line, the console and the extension cannot
 //! disagree with each other.
@@ -92,14 +92,14 @@ pub(crate) fn require(
 ) -> Result<Profile, ApiError> {
     if name.is_empty() {
         return Err(ApiError::invalid("Which profile?")
-            .with_hint("Run `zclaude account list` to see the names."));
+            .with_hint("Run `cdeck account list` to see the names."));
     }
     let Some(profile) = registry.get(name) else {
         let known = registry.names();
         return Err(
             ApiError::invalid(format!("There is no profile named \"{name}\".")).with_hint(
                 if known.is_empty() {
-                    "Create one with `zclaude account add`.".to_owned()
+                    "Create one with `cdeck account add`.".to_owned()
                 } else {
                     format!("Known profiles: {}.", known.join(", "))
                 },
@@ -370,7 +370,7 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
     if to.is_empty() && share_given.is_none() && lock_given.is_none() {
         return Err(
             ApiError::invalid("Rename needs the current name and the new one.")
-                .with_hint("Example: zclaude account rename work acme"),
+                .with_hint("Example: cdeck account rename work acme"),
         );
     }
     let mut registry = support::registry(ctx.home);
@@ -576,7 +576,7 @@ fn remove(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let mut removed_login = false;
     let mut service = None;
     // What the driver declares decides what there is to take away: a scheme whose secret
-    // syncs keeps a key in zclaude's store; a login under its own directory holds Claude
+    // syncs keeps a key in cdeck's store; a login under its own directory holds Claude
     // Code's credential there.
     let scheme = crate::providers::driver(record.provider)
         .auth()

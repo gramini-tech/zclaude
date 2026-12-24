@@ -1,6 +1,6 @@
 //! Which models each provider has, asked rather than remembered (Node's
 //! router/catalogue.js). Both providers publish a list and both are reachable
-//! with credentials zclaude already holds: Anthropic's `/v1/models` accepts the
+//! with credentials cdeck already holds: Anthropic's `/v1/models` accepts the
 //! OAuth bearer a subscription login carries, Z.ai's answers with ids only.
 //!
 //! Two rules hold it together. It never mints a token: listing models is not
@@ -110,7 +110,7 @@ pub fn set_context_override(home: &Home, id: &str, window: Option<u64>) -> std::
     )
 }
 
-/// Every context window zclaude knows without asking anyone: the last catalogue's (from
+/// Every context window cdeck knows without asking anyone: the last catalogue's (from
 /// the provider or Z.ai's published table), then the ones set by hand over them. Read by
 /// the launcher, which never waits on the network.
 #[must_use]

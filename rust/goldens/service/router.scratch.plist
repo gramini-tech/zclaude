@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>com.zclaude.router.9da23ec5</string>
+  <key>Label</key><string>dev.cdeck.router.9da23ec5</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/u/.zclaude/bin/zclaude</string>
+    <string>/Users/u/.cdeck/bin/cdeck</string>
     <string>router</string>
     <string>serve</string>
   </array>
@@ -13,8 +13,8 @@
   <key>KeepAlive</key>
   <dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>5</integer>
-  <key>StandardOutPath</key><string>/Users/u/.zclaude/logs/router.log</string>
-  <key>StandardErrorPath</key><string>/Users/u/.zclaude/logs/router.log</string>
+  <key>StandardOutPath</key><string>/Users/u/.cdeck/logs/router.log</string>
+  <key>StandardErrorPath</key><string>/Users/u/.cdeck/logs/router.log</string>
   <key>ProcessType</key><string>Interactive</string>
 </dict>
 </plist>

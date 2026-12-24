@@ -1,4 +1,4 @@
-//! `zclaude account lock <name> [--for 30m] [--why text]` and `account unlock <name>`: take an
+//! `cdeck account lock <name> [--for 30m] [--why text]` and `account unlock <name>`: take an
 //! account out of the router's contention while it is used elsewhere (web, Claude desktop),
 //! so its usage is not spent behind your back. The same two calls the console and the editor make.
 
@@ -34,7 +34,7 @@ pub fn parse_span(text: &str) -> Result<u64, CliError> {
         })
 }
 
-/// `zclaude account lock <name> [--for <length>] [--why <text>] [--json]`.
+/// `cdeck account lock <name> [--for <length>] [--why <text>] [--json]`.
 pub fn lock(parsed: &Parsed, env: &Env) -> Outcome {
     let name = parsed.arg(1).unwrap_or_default();
     let for_ms = parsed.value("for").map(parse_span).transpose()?;
@@ -70,11 +70,11 @@ pub fn locked_line(name: &str, done: &Value, now_ms: f64) -> String {
         .map(|w| format!(" ({w})"))
         .unwrap_or_default();
     format!(
-        "Locked \"{name}\"{when}{why}; the router sends it nothing. `zclaude account unlock {name}` gives it back."
+        "Locked \"{name}\"{when}{why}; the router sends it nothing. `cdeck account unlock {name}` gives it back."
     )
 }
 
-/// `zclaude account unlock <name> [--json]`.
+/// `cdeck account unlock <name> [--json]`.
 pub fn unlock(parsed: &Parsed, env: &Env) -> Outcome {
     let name = parsed.arg(1).unwrap_or_default();
     let client = client::connect(env)?;
@@ -156,13 +156,13 @@ mod tests {
             "{line}"
         );
         assert!(
-            line.ends_with("`zclaude account unlock work` gives it back."),
+            line.ends_with("`cdeck account unlock work` gives it back."),
             "{line}"
         );
         let open = json!({ "name": "work", "locked": true, "until": null, "why": null });
         assert_eq!(
             locked_line("work", &open, now),
-            "Locked \"work\" until you unlock it; the router sends it nothing. `zclaude account unlock work` gives it back."
+            "Locked \"work\" until you unlock it; the router sends it nothing. `cdeck account unlock work` gives it back."
         );
     }
 }

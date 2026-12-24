@@ -45,7 +45,7 @@ pub fn profile_name<'a>(
     suggestion: &str,
 ) -> Input<'a> {
     Input::new(
-        "Name for this profile (you will run it as `zclaude <name>`):",
+        "Name for this profile (you will run it as `cdeck <name>`):",
         suggestion,
     )
     .validated(check)

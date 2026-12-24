@@ -25,7 +25,7 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
         ("GET", "self/doctor") => doctor_report(ctx),
         ("GET", "setup/editor") => Ok(editors(ctx).status()),
         ("POST", "setup/editor") => editors(ctx).install_all(ctx.home).map_err(ApiError::from),
-        ("DELETE", "setup/editor") => Ok(editors(ctx).uninstall_all()),
+        ("DELETE", "setup/editor") => Ok(editors(ctx).uninstall(editor::EXTENSION_ID)),
         (method, path) => Err(ApiError::invalid(format!(
             "{method} is not allowed on {path}"
         ))),

@@ -1,6 +1,6 @@
 //! Google Antigravity's CLI as a harness: the unmodified `agy` binary serving ACP
 //! (`agy acp`), signed in by the owner through its own terminal login in an environment of
-//! its own. zclaude never reads, copies or swaps its credential, never passes
+//! its own. cdeck never reads, copies or swaps its credential, never passes
 //! `--dangerously-skip-permissions`, and hands it whole tasks (Antigravity's terms, section
 //! 6), never a model call at a time.
 //!

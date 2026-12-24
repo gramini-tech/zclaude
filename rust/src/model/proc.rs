@@ -1,5 +1,5 @@
 //! Running a program with a time limit and its output captured: the one runner for
-//! every child zclaude starts and waits on (`security`, `launchctl`, `systemctl`,
+//! every child cdeck starts and waits on (`security`, `launchctl`, `systemctl`,
 //! `claude --version`, editors). Both pipes are drained on their own threads while
 //! the child runs, so a child that writes more than a pipe buffer never blocks.
 

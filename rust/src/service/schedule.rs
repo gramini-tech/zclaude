@@ -8,9 +8,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::service::defs::{
-    RENEW_ARGS, RENEW_INTERVAL_SECS, RENEW_LABEL, RENEW_SERVICE, RENEW_TIMER,
-};
+use crate::service::defs::{RENEW, RENEW_ARGS, RENEW_INTERVAL_SECS, Schedule};
 use crate::service::manager::{Manager, Platform, said, write_file};
 use crate::service::text;
 
@@ -62,7 +60,7 @@ impl Manager<'_> {
 
     fn renew_plist(&self) -> String {
         text::renew_plist(
-            &self.place.label(RENEW_LABEL),
+            &self.place.label(RENEW.label),
             &self.renew_command(),
             RENEW_INTERVAL_SECS,
             Some(&self.renew_log()),
@@ -71,8 +69,8 @@ impl Manager<'_> {
 
     fn renew_unit_paths(&self) -> (PathBuf, PathBuf) {
         (
-            self.place.unit_path(RENEW_SERVICE),
-            self.place.unit_path(RENEW_TIMER),
+            self.place.unit_path(RENEW.service),
+            self.place.unit_path(RENEW.timer),
         )
     }
 
@@ -83,7 +81,12 @@ impl Manager<'_> {
     }
 
     fn is_ours(&self, line: &str) -> bool {
-        line.trim_end().ends_with(&self.place.cron_marker())
+        self.is_line_of(line, &RENEW)
+    }
+
+    fn is_line_of(&self, line: &str, schedule: &Schedule) -> bool {
+        line.trim_end()
+            .ends_with(&self.place.cron_marker(schedule.marker))
     }
 
     /// Ask the system to run the renewal every few hours.
@@ -91,12 +94,12 @@ impl Manager<'_> {
         let command = self.renew_command();
         match self.platform {
             Platform::Darwin => {
-                let path = self.place.agent_path(RENEW_LABEL);
+                let path = self.place.agent_path(RENEW.label);
                 let result = self
                     .make_log_dir()
                     .and_then(|()| write_file(&path, &self.renew_plist()))
                     .map_err(|e| e.to_string())
-                    .and_then(|()| self.load_agent(&self.place.label(RENEW_LABEL), &path));
+                    .and_then(|()| self.load_agent(&self.place.label(RENEW.label), &path));
                 Scheduled {
                     installed: result.is_ok(),
                     mechanism: "launchd",
@@ -112,7 +115,7 @@ impl Manager<'_> {
                 path: None,
                 detail: None,
                 manual: Some(format!(
-                    "schtasks /create /tn \"zclaude renew\" /tr \"{}\" /sc hourly /mo {}",
+                    "schtasks /create /tn \"cdeck renew\" /tr \"{}\" /sc hourly /mo {}",
                     command
                         .iter()
                         .map(|p| if p.contains(char::is_whitespace) {
@@ -146,14 +149,14 @@ impl Manager<'_> {
             return made(false, Some(error.to_string()));
         }
         let _ = self.systemctl(&["daemon-reload"]);
-        let enabled = self.systemctl(&["enable", "--now", &self.place.unit(RENEW_TIMER)]);
+        let enabled = self.systemctl(&["enable", "--now", &self.place.unit(RENEW.timer)]);
         made(enabled.ok, (!enabled.ok).then_some(enabled.stderr))
     }
 
     /// `schtasks /create /sc hourly /mo N`: one task, run in this user's session, however
     /// long since the last one was missed.
     fn install_task_schedule(&self, command: &[String]) -> Scheduled {
-        let task = self.task(RENEW_TIMER);
+        let task = self.task(RENEW.timer);
         let line = command
             .iter()
             .map(|p| text::windows_arg(p))
@@ -189,7 +192,7 @@ impl Manager<'_> {
         lines.push(text::cron_line(
             command,
             RENEW_INTERVAL_SECS,
-            &self.place.cron_marker(),
+            &self.place.cron_marker(RENEW.marker),
         ));
         let written = self
             .run
@@ -205,20 +208,28 @@ impl Manager<'_> {
 
     /// Remove whatever was installed; what was removed, by name. Safe when nothing was.
     pub fn remove_renewal(&self) -> Vec<String> {
+        self.remove_schedule(&RENEW)
+    }
+
+    /// [`Self::remove_renewal`] for a schedule under any name.
+    pub fn remove_schedule(&self, schedule: &Schedule) -> Vec<String> {
         let mut removed = Vec::new();
         match self.platform {
             Platform::Darwin => {
-                let path = self.place.agent_path(RENEW_LABEL);
+                let path = self.place.agent_path(schedule.label);
                 if path.is_file() {
-                    self.unload_agent(&self.place.label(RENEW_LABEL));
+                    self.unload_agent(&self.place.label(schedule.label));
                     let _ = std::fs::remove_file(&path);
                     removed.push(path.to_string_lossy().into_owned());
                 }
             }
             Platform::Linux => {
-                let (service, timer) = self.renew_unit_paths();
+                let (service, timer) = (
+                    self.place.unit_path(schedule.service),
+                    self.place.unit_path(schedule.timer),
+                );
                 if timer.is_file() {
-                    let _ = self.systemctl(&["disable", "--now", &self.place.unit(RENEW_TIMER)]);
+                    let _ = self.systemctl(&["disable", "--now", &self.place.unit(schedule.timer)]);
                     let _ = std::fs::remove_file(&timer);
                     let _ = std::fs::remove_file(&service);
                     let _ = self.systemctl(&["daemon-reload"]);
@@ -226,11 +237,11 @@ impl Manager<'_> {
                 }
                 if let Some(lines) = self
                     .cron_lines()
-                    .filter(|l| l.iter().any(|x| self.is_ours(x)))
+                    .filter(|l| l.iter().any(|x| self.is_line_of(x, schedule)))
                 {
                     let kept: Vec<String> = lines
                         .into_iter()
-                        .filter(|l| !l.is_empty() && !self.is_ours(l))
+                        .filter(|l| !l.is_empty() && !self.is_line_of(l, schedule))
                         .collect();
                     let body = if kept.is_empty() {
                         String::new()
@@ -242,7 +253,7 @@ impl Manager<'_> {
                 }
             }
             Platform::Windows => {
-                let task = self.task(RENEW_TIMER);
+                let task = self.task(schedule.timer);
                 if self.task_registered(&task).ok {
                     let _ = self.schtasks(&["/end", "/tn", &task]);
                     let _ = self.schtasks(&["/delete", "/tn", &task, "/f"]);
@@ -266,11 +277,11 @@ impl Manager<'_> {
         };
         match self.platform {
             Platform::Darwin => {
-                let path = self.place.agent_path(RENEW_LABEL);
+                let path = self.place.agent_path(RENEW.label);
                 let Ok(plist) = std::fs::read_to_string(&path) else {
                     return absent("launchd");
                 };
-                let listed = self.launchctl(&["list", &self.place.label(RENEW_LABEL)]);
+                let listed = self.launchctl(&["list", &self.place.label(RENEW.label)]);
                 ScheduleStatus {
                     installed: true,
                     mechanism: "launchd",
@@ -281,7 +292,7 @@ impl Manager<'_> {
                 }
             }
             Platform::Windows => {
-                let task = self.task(RENEW_TIMER);
+                let task = self.task(RENEW.timer);
                 let registered = self.task_registered(&task);
                 if !registered.ok {
                     return absent("task scheduler");
@@ -292,7 +303,7 @@ impl Manager<'_> {
                     path: None,
                     loaded: Some(true),
                     // The stored definition is compared by the program it runs: `schtasks`
-                    // rewrites its own XML, so the text is not zclaude's to compare.
+                    // rewrites its own XML, so the text is not cdeck's to compare.
                     current: self
                         .schtasks(&["/query", "/xml", "/tn", &task])
                         .stdout
@@ -310,7 +321,7 @@ impl Manager<'_> {
                         installed: true,
                         mechanism: "systemd",
                         loaded: Some(
-                            self.systemctl(&["is-enabled", &self.place.unit(RENEW_TIMER)])
+                            self.systemctl(&["is-enabled", &self.place.unit(RENEW.timer)])
                                 .ok,
                         ),
                         current: timer == want_timer && service == want_service,
@@ -331,7 +342,7 @@ impl Manager<'_> {
                             == text::cron_line(
                                 &self.renew_command(),
                                 RENEW_INTERVAL_SECS,
-                                &self.place.cron_marker(),
+                                &self.place.cron_marker(RENEW.marker),
                             ),
                         since: None,
                     },

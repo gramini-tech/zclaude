@@ -1,5 +1,5 @@
 //! Signal handling for a launch where there is no SIGHUP and no signal to pass on (Windows):
-//! Ctrl-C reaches every process on the console, claude included, so zclaude only stays alive
+//! Ctrl-C reaches every process on the console, claude included, so cdeck only stays alive
 //! until its child has ended and passes the exit code on.
 
 use std::sync::Arc;
@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use signal_hook::consts::{SIGINT, SIGTERM};
 
-/// Keeps SIGINT and SIGTERM from ending zclaude while claude runs; dropping it restores them.
+/// Keeps SIGINT and SIGTERM from ending cdeck while claude runs; dropping it restores them.
 pub struct SignalGuard {
     ids: Vec<signal_hook::SigId>,
 }

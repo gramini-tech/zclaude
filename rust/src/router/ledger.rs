@@ -1,5 +1,5 @@
 //! The ledger: one row per answered request, appended to
-//! `<home>/router/ledger.jsonl`, which `zclaude router status` and `log`, the
+//! `<home>/router/ledger.jsonl`, which `cdeck router status` and `log`, the
 //! ranking and VS Code read (Node's router/ledger.js and ledger-file.js, as
 //! of 0.6.6: the whitelist plus the move and auto-mode marks).
 

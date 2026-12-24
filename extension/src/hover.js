@@ -30,13 +30,13 @@ const { rolesText } = require("./roles.js");
 
 /**
  * What keeps the bar from showing an account: null (nothing does), "down" (no daemon
- * answering), "update" (the zclaude running has no daemon API), "noClaude" (Claude Code is not
+ * answering), "update" (the cdeck running has no daemon API), "noClaude" (Claude Code is not
  * installed) or "failed" (the daemon could not give the accounts).
  */
 const PROBLEMS = Object.freeze({ down: "down", update: "update", noClaude: "noClaude", failed: "failed" });
 
-/** What to say about a zclaude with no daemon API, which the extension reads everything through. */
-const OUTDATED = "The zclaude on this machine has no daemon API, which is what this build of the extension reads.";
+/** What to say about a cdeck with no daemon API, which the extension reads everything through. */
+const OUTDATED = "The cdeck on this machine has no daemon API, which is what this build of the extension reads.";
 
 /** Extra space between two groups of columns, beyond the few pixels a table has by itself. */
 const GUTTER = "&nbsp;&nbsp;";
@@ -45,20 +45,20 @@ const GUTTER = "&nbsp;&nbsp;";
 function problemPanel(problem, detail) {
   const lines = {
     [PROBLEMS.down]: [
-      `${icon("debug-disconnect")} <b>The zclaude daemon is not answering</b>`,
-      "Start it with <code>zclaude setup services</code>. This comes back on its own once it does.",
+      `${icon("debug-disconnect")} <b>The cdeck daemon is not answering</b>`,
+      "Start it with <code>cdeck setup services</code>. This comes back on its own once it does.",
     ],
     [PROBLEMS.update]: [
-      `${icon("warning")} <b>zclaude needs an update</b>`,
-      `${OUTDATED} ${link("Update", "Update zclaude in a terminal", "zclaude.pick")}`,
+      `${icon("warning")} <b>cdeck needs an update</b>`,
+      `${OUTDATED} ${link("Update", "Update cdeck in a terminal", "cdeck.pick")}`,
     ],
     [PROBLEMS.noClaude]: [
       `${icon("warning")} <b>Claude Code is not installed on this machine</b>`,
       "Install it, then reload this window:<br><code>curl -fsSL https://claude.ai/install.sh | bash</code>",
     ],
     [PROBLEMS.failed]: [
-      `${icon("warning")} <b>zclaude could not read your accounts</b>`,
-      `${escapeHtml(detail)}<br>See the zclaude output channel.`,
+      `${icon("warning")} <b>cdeck could not read your accounts</b>`,
+      `${escapeHtml(detail)}<br>See the cdeck output channel.`,
     ],
   };
   return `<div>${lines[problem].join("<br>")}</div>`;
@@ -116,15 +116,15 @@ function heading({ chosen, router, sync, roles, now, windows }) {
     chosen?.account === AUTO ? quiet(icon("sparkle", "Auto: each session starts on the account ranked first")) : "",
     routerControl(router),
     roles?.inUse
-      ? button("organization", `Roles are in use, ${roles.mode}. Click to change the mode.`, "zclaude.rolesMode")
+      ? button("organization", `Roles are in use, ${roles.mode}. Click to change the mode.`, "cdeck.rolesMode")
       : "",
     syncControl(sync, now),
   ].filter(Boolean);
   const right = [
-    button("refresh", "Look up every account's usage again", "zclaude.refresh"),
-    button("add", "Add an account", "zclaude.add"),
-    button("browser", "Open the console", "zclaude.openConsole"),
-    button("list-unordered", "Switch account, pin this folder, and everything else", "zclaude.pick"),
+    button("refresh", "Look up every account's usage again", "cdeck.refresh"),
+    button("add", "Add an account", "cdeck.add"),
+    button("browser", "Open the console", "cdeck.openConsole"),
+    button("list-unordered", "Switch account, pin this folder, and everything else", "cdeck.pick"),
   ];
   return [
     `<tr><td></td><td>${left.join(GUTTER)}</td>`,
@@ -136,9 +136,9 @@ function heading({ chosen, router, sync, roles, now, windows }) {
 /** The router's switch: struck through while it is off. */
 function routerControl(router) {
   if (!router) return "";
-  if (!router.enabled) return button("circle-slash", "The router is off. Click to turn it on.", "zclaude.routerOn");
+  if (!router.enabled) return button("circle-slash", "The router is off. Click to turn it on.", "cdeck.routerOn");
   const mode = router.anthropic === "balanced" ? "balanced" : "sticky";
-  return button("arrow-swap", `The router is on, ${mode}. Click to turn it off.`, "zclaude.routerOff");
+  return button("arrow-swap", `The router is on, ${mode}. Click to turn it off.`, "cdeck.routerOff");
 }
 
 /** Sync: a click syncs now, or sets it up while it is off. */
@@ -148,10 +148,10 @@ function syncControl(sync, now) {
     return button(
       "cloud-upload",
       "Sync is off. Click to keep the same profiles on your other machines.",
-      "zclaude.syncOn",
+      "cdeck.syncOn",
     );
   const when = ago(sync.lastSync, now);
-  return button("cloud", `Sync is on${when ? `, last run ${when}` : ""}. Click to sync now.`, "zclaude.syncNow");
+  return button("cloud", `Sync is on${when ? `, last run ${when}` : ""}. Click to sync now.`, "cdeck.syncNow");
 }
 
 /**
@@ -219,7 +219,7 @@ function accountRow({ entry, names }, { windows, now, busy, answering, current, 
 /** The marks before a name: where new sessions start, and the account answering now. */
 function lead({ here, pinned, serving }) {
   const start = pinned
-    ? button("pinned", "This folder is pinned here. Click to follow the machine's account.", "zclaude.unpin")
+    ? button("pinned", "This folder is pinned here. Click to follow the machine's account.", "cdeck.unpin")
     : quiet(icon("check", "New sessions start here, in every window and terminal"));
   const others = (serving ?? []).map(shown);
   const forWhom = others.length > 0 ? ` for sessions started on ${others.join(", ")}` : "";
@@ -227,7 +227,7 @@ function lead({ here, pinned, serving }) {
   return marks.join("");
 }
 
-/** A name as the panel shows it: the default login is "default", as `zclaude use` has it. */
+/** A name as the panel shows it: the default login is "default", as `cdeck use` has it. */
 function shown(name) {
   return name === DEFAULT_LOGIN ? "default" : name;
 }
@@ -264,8 +264,8 @@ function signIn(entry, { what, as }) {
   const said = as ? alarm(`${icon("error")}&nbsp;<b>${unbroken(what)}</b>`) : quiet(unbroken(what));
   const how = as ? `sign in as ${as}` : "sign in";
   if (entry.name === DEFAULT_LOGIN) return `${said}<br>${quiet(`${escapeHtml(how)}, with /login in Claude Code`)}`;
-  const title = `Opens a terminal running zclaude account login ${entry.name}`;
-  return `${said}<br>${link(`${icon("key")}&nbsp;${unbroken(how)}`, title, "zclaude.signIn", entry.name)}`;
+  const title = `Opens a terminal running cdeck account login ${entry.name}`;
+  return `${said}<br>${link(`${icon("key")}&nbsp;${unbroken(how)}`, title, "cdeck.signIn", entry.name)}`;
 }
 
 /** One window: the number and when it resets (no time while nothing of it is running), over its bar. */
@@ -312,16 +312,16 @@ function actionCells(entry, here, now) {
   const start =
     here || signInNeed(entry)
       ? ""
-      : button("play", `Start new sessions on ${shown(entry.name)}`, "zclaude.use", entry.name);
+      : button("play", `Start new sessions on ${shown(entry.name)}`, "cdeck.use", entry.name);
   return `<td>${start}</td><td align="right">&nbsp;${padlock(entry, now)}</td>`;
 }
 
 /** Open: a click locks the account. Closed: what locked it, and a click lifts it when the person set it. */
 function padlock(entry, now) {
   const { name, locked } = entry;
-  if (!locked) return button("unlock", `Lock ${shown(name)}, so no new work goes to it`, "zclaude.lock", name);
+  if (!locked) return button("unlock", `Lock ${shown(name)}, so no new work goes to it`, "cdeck.lock", name);
   if (!isManual(locked)) return quiet(icon("lock", lockText(locked, now)));
-  return button("lock", `${lockText(locked, now)} Click to unlock.`, "zclaude.unlock", name);
+  return button("lock", `${lockText(locked, now)} Click to unlock.`, "cdeck.unlock", name);
 }
 
 /** The sentences: only what is wrong or has changed, each with the way out where there is one. */
@@ -334,7 +334,7 @@ function notesFor({ entries, chosen, router, sync, editorClaude, now }) {
       ? ""
       : `Claude Code's extension is not installed in this editor. ${link("Install", "Find it in the marketplace", "workbench.extensions.search", CLAUDE_CODE_EXTENSION)}`,
     chosen && !chosen.followed
-      ? `Only <code>zclaude</code> launches follow this choice. ${link("Install the shims", "So plain claude and this editor follow it too", "zclaude.install")}`
+      ? `Only <code>cdeck</code> launches follow this choice. ${link("Install the shims", "So plain claude and this editor follow it too", "cdeck.install")}`
       : "",
     ...unreachable,
     sync?.enabled && sync.lastError ? `The last sync failed: ${escapeHtml(sync.lastError)}` : "",
@@ -346,12 +346,12 @@ function notesFor({ entries, chosen, router, sync, editorClaude, now }) {
   ];
 }
 
-/** That the default login was re-signed outside zclaude, or null. */
+/** That the default login was re-signed outside cdeck, or null. */
 function defaultLoginChange(entries, now) {
   const changed = defaultEntry(entries);
   if (!changed?.previous) return null;
   const when = changed.since ? ` at ${escapeHtml(localTime(Date.parse(changed.since), now))}` : "";
-  return `Your default login is now ${escapeHtml(accountOf(changed))} (signed in outside zclaude${when}; it was ${escapeHtml(changed.previous)}).`;
+  return `Your default login is now ${escapeHtml(accountOf(changed))} (signed in outside cdeck${when}; it was ${escapeHtml(changed.previous)}).`;
 }
 
 /**

@@ -23,7 +23,7 @@ fn serving_lines_say_where_a_session_was_moved() {
 
 #[test]
 fn an_unknown_subcommand_lists_the_known_ones() {
-    let env = Env::from_pairs([("ZCLAUDE_HOME", "/nonexistent-zc")]);
+    let env = Env::from_pairs([("CDECK_HOME", "/nonexistent-zc")]);
     let parsed = Parsed {
         command: "router".into(),
         args: vec!["bogus".into()],

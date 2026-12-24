@@ -6,7 +6,7 @@ import { buttonRow, head, notice, pill, section } from "../ui.js";
 
 /** What the update asks, naming both versions. */
 export function updateQuestion(self) {
-  return `Update zclaude ${self.version} to ${self.latest}? The binary is replaced and the daemon restarts. Running sessions reconnect, and this page's session ends: open it again with \`zclaude open\`.`;
+  return `Update cdeck ${self.version} to ${self.latest}? The binary is replaced and the daemon restarts. Running sessions reconnect, and this page's session ends: open it again with \`cdeck open\`.`;
 }
 
 const TONES = { ok: "ok", warn: "warn", fail: "hot", error: "hot" };

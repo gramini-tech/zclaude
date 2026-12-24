@@ -33,9 +33,9 @@ fn node_verify(dir: &std::path::Path) -> std::process::Output {
         .arg("--verify")
         .arg(dir)
         .env("HOME", scratch.path())
-        .env("ZCLAUDE_HOME", scratch.path().join(".zclaude"))
+        .env("CDECK_HOME", scratch.path().join(".cdeck"))
         .output()
-        .expect("node is needed to check the interop (it is a build and test tool, never run by zclaude itself)");
+        .expect("node is needed to check the interop (it is a build and test tool, never run by cdeck itself)");
     out
 }
 
@@ -127,7 +127,7 @@ fn node_opens_and_applies_what_a_rust_machine_pushed_approved_and_sealed() {
     )
     .unwrap();
 
-    // Files a later version of zclaude keeps beside the journals: Node must leave them be.
+    // Files a later version of cdeck keeps beside the journals: Node must leave them be.
     drive.plant(
         "config-33333333.json",
         r#"{"v":1,"machine":"x","sealed":{}}"#,

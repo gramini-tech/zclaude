@@ -1,21 +1,21 @@
-# zclaude in Rust
+# cdeck in Rust
 
 One crate (`src/lib.rs` holds every module, `src/main.rs` is the binary): `model` (the machine's state as
 files), `router` (the daemon: routing, the console, the API), and the command areas `ops`, `accounts`,
-`launch`, `service`, `admin` (zclaude itself) and `sync`. One test binary, the library's
+`launch`, `service`, `admin` (cdeck itself) and `sync`. One test binary, the library's
 (`scripts/one-test-binary.sh` holds it).
 
-`zclaude host` (module `host`) is a prototype of the session host: it runs a program (Claude Code by default)
+`cdeck host` (module `host`) is a prototype of the session host: it runs a program (Claude Code by default)
 in a pseudo-terminal one row shorter than the terminal, passes its output straight through, keeps a
 shadow screen beside it, and draws a bar on the bottom row with a menu on a key.
 
 ```sh
 cargo build --manifest-path rust/Cargo.toml
-rust/target/debug/zclaude host                 # Claude Code under the bar
-rust/target/debug/zclaude host -- bash         # any program
+rust/target/debug/cdeck host                 # Claude Code under the bar
+rust/target/debug/cdeck host -- bash         # any program
 ```
 
-`ZCLAUDE_HOST_LOG=<file>` appends what the host saw of the terminal (its size and cursor at start,
+`CDECK_HOST_LOG=<file>` appends what the host saw of the terminal (its size and cursor at start,
 every resize) to that file.
 
 Ctrl-] or ⌥Z opens the menu (its items do nothing yet but show on the bar); q, Esc or Ctrl-] closes

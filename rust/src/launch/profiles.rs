@@ -3,10 +3,10 @@
 //!
 //! `auto` stands for "the account the router ranks first" and resolves to a
 //! real profile at launch. `claude` is the default Claude Code login, launched
-//! with nothing changed (zclaude never sets `CLAUDE_CONFIG_DIR` for it and never
+//! with nothing changed (cdeck never sets `CLAUDE_CONFIG_DIR` for it and never
 //! writes its login). Every other entry is a registered profile: its own config
 //! directory and login (Anthropic or Z.ai), or a server of the owner's own, which is
-//! listed so `zclaude` can say what it is but is never launched.
+//! listed so `cdeck` can say what it is but is never launched.
 
 use crate::model::paths::{Home, folds_case};
 use crate::model::registry::Registry;
@@ -90,7 +90,7 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
         },
     ];
     choices.extend(registry.profiles.iter().filter_map(|profile| {
-        // A server of the owner's own is listed so `zclaude` can say what it is, never launched;
+        // A server of the owner's own is listed so `cdeck` can say what it is, never launched;
         // a profile with neither a server nor a login (a key provider) has nothing to launch.
         if let Some(server) = &profile.server {
             return Some(Choice {
@@ -153,7 +153,7 @@ pub fn find_profile<'a>(choices: &'a [Choice], id: &str) -> Option<&'a Choice> {
     })
 }
 
-/// `zclaude work` means `zclaude --account work`. Only an exact name that
+/// `cdeck work` means `cdeck --account work`. Only an exact name that
 /// exists is taken, so claude's own arguments keep passing straight through;
 /// profile names cannot be one of claude's commands. Returns the profile and
 /// what is left for claude.
@@ -165,7 +165,7 @@ pub fn take_profile_argument(args: &[String], choices: &[Choice]) -> (Option<Str
     let Some(found) = find_profile(choices, first) else {
         return (None, args.to_vec());
     };
-    // `zclaude work -- --help`: the separator has done its job once the name is
+    // `cdeck work -- --help`: the separator has done its job once the name is
     // taken, and claude would treat it as an argument of its own.
     let rest = args.get(1..).unwrap_or_default();
     let rest = if rest.first().is_some_and(|a| a == "--") {

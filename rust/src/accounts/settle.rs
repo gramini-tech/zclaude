@@ -1,5 +1,5 @@
 //! What a launch says about the account a profile is about to run as, on the
-//! launcher's behalf. A profile's account can change from outside zclaude
+//! launcher's behalf. A profile's account can change from outside cdeck
 //! (`/login` in a session, a plain `claude` in its directory), and a profile
 //! running as another account makes its usage row, plan size and every rotation
 //! decision describe someone else (owner, 20 Dec 2026: wrong accounts are never
@@ -8,7 +8,7 @@
 //! while the login matches. Otherwise the launch runs on the login that is there
 //! and says so: its usage is filed under the account it is, whatever the profile.
 //!
-//! A profile with no binding (signed in outside zclaude) acquires one here: the
+//! A profile with no binding (signed in outside cdeck) acquires one here: the
 //! first launch is when the profile is being used as that account.
 
 use crate::model::credentials::Security;
@@ -97,7 +97,7 @@ pub fn report_account(
                         "\"{name}\" is for {own}, but it is signed in as {was}, and that is what this session uses ({why})."
                     ),
                     format!(
-                        "  `zclaude account login {name}` signs it back in as {own}; for {was}, add a profile of its own: `zclaude account add <name>`."
+                        "  `cdeck account login {name}` signs it back in as {own}; for {was}, add a profile of its own: `cdeck account add <name>`."
                     ),
                 ],
             };
@@ -117,7 +117,7 @@ pub fn report_account(
                 ));
                 report.lines.push((
                     "info",
-                    format!("  `zclaude account login {}` and pick the other organisation, or remove one of them.", profile.name),
+                    format!("  `cdeck account login {}` and pick the other organisation, or remove one of them.", profile.name),
                 ));
                 return Ok(report);
             }

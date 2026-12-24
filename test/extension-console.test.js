@@ -174,14 +174,14 @@ describe("the menu and the hover carry the padlock", () => {
     const hover = hoverPanel({ entries: ENTRIES, now: NOW });
     const padlock = (command, name) =>
       new RegExp(
-        `command:zclaude\\.${command}\\?%5B%22${name}%22%5D" title="([^"]*)">(?:<small><span[^>]*>)?<span class="codicon codicon-(lock|unlock)"`,
+        `command:cdeck\\.${command}\\?%5B%22${name}%22%5D" title="([^"]*)">(?:<small><span[^>]*>)?<span class="codicon codicon-(lock|unlock)"`,
         "u",
       ).exec(hover);
     assert.equal(padlock("lock", "claude")[2], "unlock");
     const [, why, closed] = padlock("unlock", "work");
     assert.equal(closed, "lock");
     assert.equal(why, "Locked by you (web), until you unlock it. Click to unlock.");
-    assert.equal(padlock("unlock", "side"), null, "zclaude's own lock is not the person's to lift");
+    assert.equal(padlock("unlock", "side"), null, "cdeck's own lock is not the person's to lift");
     assert.match(hover, /codicon-lock" title="Sitting out after errors until .+ \(in 1h\): rate limited\."/u);
     assert.equal(padlock("lock", "ml"), null, "a server of your own has no account to lock");
   });
@@ -261,7 +261,7 @@ describe("locking from the editor", () => {
 });
 
 describe("the console panel", () => {
-  const link = "http://127.0.0.1:34317/__zclaude/app?ticket=abc_DEF-123";
+  const link = "http://127.0.0.1:34317/__cdeck/app?ticket=abc_DEF-123";
 
   it("frames the daemon's link under a policy that allows that origin's frame, one styling rule and nothing else", () => {
     assert.equal(originOf(link), "http://127.0.0.1:34317");
@@ -269,7 +269,7 @@ describe("the console panel", () => {
     const policy = /Content-Security-Policy" content="([^"]+)"/u.exec(html)[1];
     assert.equal(policy, "default-src 'none'; frame-src http://127.0.0.1:34317; style-src 'nonce-N0nce'");
     assert.match(html, /<style nonce="N0nce">/u);
-    assert.match(html, /<iframe src="http:\/\/127\.0\.0\.1:34317\/__zclaude\/app\?ticket=abc_DEF-123"/u);
+    assert.match(html, /<iframe src="http:\/\/127\.0\.0\.1:34317\/__cdeck\/app\?ticket=abc_DEF-123"/u);
     assert.doesNotMatch(html, /<script|style="/u, "no script and no inline style attribute");
     assert.doesNotMatch(
       consoleHtml('http://127.0.0.1:1/x?"><script>', "n"),
@@ -282,7 +282,7 @@ describe("the console panel", () => {
     state.daemon = fakeDaemon({ link });
     await openConsole();
     const [panel] = editor.panels;
-    assert.equal(panel.type, "zclaude.console");
+    assert.equal(panel.type, "cdeck.console");
     assert.equal(panel.options.enableScripts, false);
     assert.equal(panel.options.retainContextWhenHidden, true);
     assert.match(panel.webview.html, /ticket=abc_DEF-123/u);
@@ -299,13 +299,13 @@ describe("the console panel", () => {
   it("says why when the daemon gives no link, and opens nothing", async () => {
     state.daemon = fakeDaemon();
     state.daemon.mintLink = async () => {
-      throw Object.assign(new Error("the zclaude daemon is not running"), {
-        hint: "Start it with `zclaude setup services`.",
+      throw Object.assign(new Error("the cdeck daemon is not running"), {
+        hint: "Start it with `cdeck setup services`.",
       });
     };
     await openConsole();
     assert.equal(editor.panels.length, 0);
-    assert.match(editor.messages.at(-1), /Could not open the console: the zclaude daemon is not running Start it/u);
+    assert.match(editor.messages.at(-1), /Could not open the console: the cdeck daemon is not running Start it/u);
   });
 });
 
@@ -336,7 +336,7 @@ describe("roles in the menu and the hover", () => {
   it("shows a profile's roles in its name's tooltip and, once any is assigned, the mode, which a click changes", () => {
     const hover = hoverPanel({ entries: WITH_ROLES, roles: { mode: "failover", inUse: true }, now: NOW });
     assert.match(hover, /title="[^"]*master, coding">work</u);
-    assert.match(hover, /command:zclaude\.rolesMode" title="Roles are in use, failover\./u);
+    assert.match(hover, /command:cdeck\.rolesMode" title="Roles are in use, failover\./u);
     for (const roles of [{ mode: "failover", inUse: false }, null])
       assert.doesNotMatch(hoverPanel({ entries: WITH_ROLES, roles, now: NOW }), /rolesMode/u);
   });

@@ -144,7 +144,7 @@ fn a_signed_out_row_says_where_to_sign_in_on_this_machine() {
     // Sync off: the two ways that need no other machine.
     assert_eq!(
         signed_out(&home),
-        "sign in on this machine: `zclaude account login work` or the console's sign-in"
+        "sign in on this machine: `cdeck account login work` or the console's sign-in"
     );
     // Sync on: a machine that already has the login can mint one for this one.
     std::fs::write(
@@ -154,7 +154,7 @@ fn a_signed_out_row_says_where_to_sign_in_on_this_machine() {
     .unwrap();
     assert_eq!(
         signed_out(&home),
-        "sign in on this machine: `zclaude account login work` or the console's sign-in, or `zclaude sync login mini` from a signed-in one"
+        "sign in on this machine: `cdeck account login work` or the console's sign-in, or `cdeck sync login mini` from a signed-in one"
     );
     // The same text wherever a row is built from the place: the listing's row says it too.
     assert_eq!(

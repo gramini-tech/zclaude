@@ -3,8 +3,8 @@
   "passphrase": "correct horse battery staple",
   "vaultKey": "aE1+fcNoV0H60BSYPA5eiYwgE0yKkaW6WT3TvQnrqHk=",
   "n1": {
-    "home": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n1/.zclaude",
-    "userHome": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n1",
+    "home": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-sync-goldens-Jmm49F/n1/.cdeck",
+    "userHome": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-sync-goldens-Jmm49F/n1",
     "machine": "8930abfb-e711-4de2-b871-8b41aefc066b",
     "label": "MacBook-Pro.local",
     "round": {
@@ -26,8 +26,8 @@
     }
   },
   "n2": {
-    "home": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n2/.zclaude",
-    "userHome": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n2",
+    "home": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-sync-goldens-Jmm49F/n2/.cdeck",
+    "userHome": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-sync-goldens-Jmm49F/n2",
     "machine": "ae0d6753-0227-4da6-a158-4e2521c9f36a",
     "label": "MacBook-Pro.local",
     "round": {
@@ -68,7 +68,7 @@
   "registryWork": {
     "name": "work",
     "provider": "anthropic",
-    "dir": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n1/.zclaude/profiles/work/home",
+    "dir": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-sync-goldens-Jmm49F/n1/.cdeck/profiles/work/home",
     "share": {
       "config": true,
       "history": false

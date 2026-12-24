@@ -297,7 +297,7 @@ pub fn apply(
 ) -> Result<String> {
     let Some(file) = local_file(env, entry) else {
         return Err(SyncError::local(format!(
-            "{entry} is not a path this zclaude syncs"
+            "{entry} is not a path this cdeck syncs"
         )));
     };
     let Some(key) = settings_key(entry) else {

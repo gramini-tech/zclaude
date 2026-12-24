@@ -24,20 +24,20 @@ pub const TERMS_URL: &str = "https://code.claude.com/docs/en/legal-and-complianc
 #[must_use]
 pub fn passthrough_risk() -> Vec<String> {
     vec![
-        "Routing sends your sessions' requests through a small proxy in zclaude's process on this machine. Requests for Anthropic carry your session's own login unchanged; zclaude does not read, store or refresh it.".into(),
-        format!("Anthropic's terms say third parties \"may not collect, store, or intermediate Claude.ai credentials or session tokens\": {TERMS_URL}. Whether a proxy of your own Claude Code on your own machine counts is not something zclaude can tell you."),
+        "Routing sends your sessions' requests through a small proxy in cdeck's process on this machine. Requests for Anthropic carry your session's own login unchanged; cdeck does not read, store or refresh it.".into(),
+        format!("Anthropic's terms say third parties \"may not collect, store, or intermediate Claude.ai credentials or session tokens\": {TERMS_URL}. Whether a proxy of your own Claude Code on your own machine counts is not something cdeck can tell you."),
         "T3 and T4 (sonnet- and haiku-class) requests that one of your alternates (your own model servers, Z.ai) answers never reach Anthropic at all.".into(),
-        "When a session's own account is full (95% of a window, or its quota spent), or another account's room would lapse unused much sooner, its requests move to the account whose room runs out first: zclaude then reads that account's login and sends them with it, as balancing does, until the session's own account ranks first again.".into(),
+        "When a session's own account is full (95% of a window, or its quota spent), or another account's room would lapse unused much sooner, its requests move to the account whose room runs out first: cdeck then reads that account's login and sends them with it, as balancing does, until the session's own account ranks first again.".into(),
     ]
 }
 
-/// What balancing risks: zclaude reads and injects your accounts' logins.
+/// What balancing risks: cdeck reads and injects your accounts' logins.
 #[must_use]
 pub fn balanced_risk() -> Vec<String> {
     vec![
-        "Balancing puts your Claude subscription logins (Pro, Max, Team) behind a local proxy: zclaude reads each account's login and sends requests to Anthropic with it, from zclaude's process, not from Claude Code.".into(),
+        "Balancing puts your Claude subscription logins (Pro, Max, Team) behind a local proxy: cdeck reads each account's login and sends requests to Anthropic with it, from cdeck's process, not from Claude Code.".into(),
         format!("Anthropic's terms say third parties \"may not collect, store, or intermediate Claude.ai credentials or session tokens\" or \"route requests through Free, Pro, Max, or Ultra plan credentials\": {TERMS_URL}"),
-        "better-ccflare, a proxy that does the same thing, warns that Anthropic bans subscription accounts used outside Claude Code. zclaude cannot tell you whether your own use is allowed, and an account it gets actioned is yours.".into(),
+        "better-ccflare, a proxy that does the same thing, warns that Anthropic bans subscription accounts used outside Claude Code. cdeck cannot tell you whether your own use is allowed, and an account it gets actioned is yours.".into(),
         "Routes that only send work to Z.ai use a Z.ai key and are not affected. Launching a profile without the router runs the unmodified claude and is not affected either.".into(),
     ]
 }
@@ -241,7 +241,7 @@ pub fn turn_off(home: &Home) -> Result<(), ApiError> {
 /// The tier a person typed (`T3`), or the refusal that lists the tiers.
 pub fn parse_tier(text: &str) -> Result<Tier, ApiError> {
     Tier::parse(text).ok_or_else(|| {
-        ApiError::invalid(format!("\"{text}\" is not a tier zclaude routes.")).with_hint(
+        ApiError::invalid(format!("\"{text}\" is not a tier cdeck routes.")).with_hint(
             "One of: T1, T2, T3, T4, T5 (T1 is fable work, T2 opus, T3 sonnet, T4 haiku).",
         )
     })
@@ -596,7 +596,7 @@ fn ask_up(url: &str) -> bool {
         .is_some_and(|r| r.status().is_success())
 }
 
-/// The daemon's health, from its own `/__zclaude/healthz`.
+/// The daemon's health, from its own `/__cdeck/healthz`.
 #[must_use]
 pub fn health(port: u16) -> Option<Value> {
     const LIMIT: Duration = Duration::from_millis(1500);
@@ -607,9 +607,7 @@ pub fn health(port: u16) -> Option<Value> {
     stream.set_read_timeout(Some(LIMIT)).ok()?;
     stream.set_write_timeout(Some(LIMIT)).ok()?;
     stream
-        .write_all(
-            b"GET /__zclaude/healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
-        )
+        .write_all(b"GET /__cdeck/healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
         .ok()?;
     let mut reply = String::new();
     // Bounded: this port may be another program's.

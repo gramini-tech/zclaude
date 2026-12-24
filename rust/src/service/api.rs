@@ -165,7 +165,7 @@ pub fn catalogue(home: &Home, env: &crate::model::env::Env, force: bool) -> Valu
             anthropic_url: crate::providers::anthropic::MODELS_URL,
             zai_url: crate::providers::zai::models_url(env),
             zai_docs_url: env
-                .pick("ZCLAUDE_ZAI_DOCS_URL")
+                .pick("CDECK_ZAI_DOCS_URL")
                 .unwrap_or(crate::providers::zai::DOCS_URL)
                 .to_owned(),
             zai_key,
@@ -241,7 +241,7 @@ fn services(ctx: &Ctx<'_>, call: &Call, name: Option<&&str>) -> Reply {
                     // Reloading the daemon from inside the daemon would cut this very reply.
                     return Err(
                         ApiError::conflict("the daemon's service file is out of date").with_hint(
-                            "Run `zclaude setup services` in a terminal: it restarts the daemon.",
+                            "Run `cdeck setup services` in a terminal: it restarts the daemon.",
                         ),
                     );
                 }
@@ -256,7 +256,7 @@ fn services(ctx: &Ctx<'_>, call: &Call, name: Option<&&str>) -> Reply {
                 return Err(ApiError::conflict(
                     "the daemon cannot remove its own service while it serves this call",
                 )
-                .with_hint("Run `zclaude setup services --remove` in a terminal."));
+                .with_hint("Run `cdeck setup services --remove` in a terminal."));
             }
             let removed: Vec<&str> = with_manager(ctx.home, ctx, |m| {
                 defs.iter()
@@ -307,12 +307,12 @@ fn renewal(ctx: &Ctx<'_>, call: &Call) -> Reply {
 }
 
 /// `GET setup/listen`: whether the daemon listens on every interface (the default) or this machine only.
-/// `PUT setup/listen {listen: "all" | "local"}` writes `ZCLAUDE_LISTEN`; the daemon binds once, so a
+/// `PUT setup/listen {listen: "all" | "local"}` writes `CDECK_LISTEN`; the daemon binds once, so a
 /// change applies when it restarts (`POST setup/restart`).
 fn listen(ctx: &Ctx<'_>, call: &Call) -> Reply {
     let current = |home: &Home| {
         let settings = crate::model::settings::read(home);
-        match crate::router::server::Listen::from_setting(settings.get("ZCLAUDE_LISTEN")) {
+        match crate::router::server::Listen::from_setting(settings.get("CDECK_LISTEN")) {
             crate::router::server::Listen::All => "all",
             crate::router::server::Listen::Local => "local",
         }
@@ -331,7 +331,7 @@ fn listen(ctx: &Ctx<'_>, call: &Call) -> Reply {
                     );
                 }
             };
-            crate::model::settings::set_value(ctx.home, "ZCLAUDE_LISTEN", value).map_err(|e| {
+            crate::model::settings::set_value(ctx.home, "CDECK_LISTEN", value).map_err(|e| {
                 ApiError::internal(format!("could not write the settings file: {e}"))
             })?;
             (ctx.emit)(json!({ "kind": "setup", "listen": wanted }));

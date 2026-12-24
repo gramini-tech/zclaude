@@ -1,4 +1,4 @@
-//! How often zclaude may ask a provider how much quota is left, and which
+//! How often cdeck may ask a provider how much quota is left, and which
 //! process asks (Node's usage/pace.js). Every rule is held machine-wide in the
 //! shared cache file, set well inside anything the endpoint answered 200 to:
 //! one lookup per account at a time (a claim), an account polled at most every
@@ -55,7 +55,7 @@ pub fn may_look_up(
     let entry = cache.accounts.get(key);
     let claim = cache.claims.get(key);
     if number_field(claim, "until") > now {
-        return Err("another zclaude is reading it now");
+        return Err("another cdeck is reading it now");
     }
     let backoff = cache.backoff_until.max(number_field(entry, "backoffUntil"));
     if backoff > now {
@@ -130,7 +130,7 @@ mod tests {
         claim(&mut cache, "k", "anthropic", 1000.0);
         assert_eq!(
             may_look_up(&cache, "k", "anthropic", 2000.0, true),
-            Err("another zclaude is reading it now")
+            Err("another cdeck is reading it now")
         );
         assert_eq!(
             may_look_up(&cache, "k", "anthropic", 1000.0 + CLAIM_MS, true),

@@ -42,11 +42,11 @@ fn root_of(bundle: &Value) -> PathBuf {
 
 fn env_for(root: &Path) -> Env {
     let home = root.join("home").to_string_lossy().into_owned();
-    let zclaude = root.join("zclaude").to_string_lossy().into_owned();
+    let cdeck = root.join("cdeck").to_string_lossy().into_owned();
     Env::from_pairs([
         ("HOME", home.as_str()),
-        ("ZCLAUDE_HOME", zclaude.as_str()),
-        ("ZCLAUDE_NO_KEYCHAIN", "1"),
+        ("CDECK_HOME", cdeck.as_str()),
+        ("CDECK_NO_KEYCHAIN", "1"),
     ])
 }
 
@@ -72,7 +72,7 @@ fn profile_of(registry: &Registry, name: &str) -> Result<Profile, String> {
 /// One writer call, as Node made it.
 #[allow(clippy::too_many_lines)]
 fn replay(step: &Value, root: &Path, env: &Env, now: Now) -> Result<(), String> {
-    let home = Home::at(root.join("zclaude"));
+    let home = Home::at(root.join("cdeck"));
     let mut registry = crate::accounts::support::registry(&home);
     let security = SystemSecurity;
     let kc = SystemKeychain;
@@ -252,7 +252,7 @@ fn share_of(share: Option<&Value>) -> Result<(bool, bool), String> {
 /// Whether a file is as Node left it. Node wrote the registry in version 1: that file is
 /// compared as the records the registry's converter reads in Node's bytes, not as bytes.
 fn same_as_node(rel: &str, found: &str, expected: &str) -> bool {
-    if rel != "zclaude/profiles.json" {
+    if rel != "cdeck/profiles.json" {
         return found == expected;
     }
     let parse = |text: &str| serde_json::from_str::<Value>(text).ok();

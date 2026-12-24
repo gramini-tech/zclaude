@@ -170,7 +170,7 @@ fn a_zai_profile_is_told_by_its_email_which_travels_in_its_secret() {
         )
         .as_deref(),
         Some("http://u|m"),
-        "a value an earlier zclaude wrote to the vault, read through the converter"
+        "a value an earlier cdeck wrote to the vault, read through the converter"
     );
     assert_eq!(profile_identity(&json!({ "provider": "zai" }), None), None);
     assert_eq!(
@@ -296,7 +296,7 @@ fn agreed_as_node(home: &Home) {
         if key.starts_with("profile/") || key.starts_with("secret/") {
             assert_ne!(
                 mine[key]["hash"], agreed["hash"],
-                "{key}: pushed in this zclaude's shape"
+                "{key}: pushed in this cdeck's shape"
             );
         } else {
             assert_eq!(
@@ -322,7 +322,7 @@ fn a_round_on_what_node_left_applies_nothing_and_once_pushes_the_profiles_as_the
     assert_eq!(
         outcome.pushed,
         ["profile/glm", "profile/ml", "profile/work", "secret/glm"],
-        "the vault holds version 1 records and a zai-kind secret; this zclaude's shapes are pushed once"
+        "the vault holds version 1 records and a zai-kind secret; this cdeck's shapes are pushed once"
     );
     agreed_as_node(&m.home);
     let state = crate::sync::state::read(&m.home, "x").unwrap();

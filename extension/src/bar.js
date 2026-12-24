@@ -177,7 +177,7 @@ async function report(error) {
   }
   if (error.kind !== "noApi") {
     log(error.stack ?? error.message);
-    tell(`zclaude: ${error.message}${error.hint ? ` ${error.hint}` : ""}`, "error");
+    tell(`cdeck: ${error.message}${error.hint ? ` ${error.hint}` : ""}`, "error");
     return;
   }
   showProblem(PROBLEMS.update);

@@ -163,7 +163,7 @@ pub fn not_primary(name: &str, what: &str, stand_in: Option<Tier>) -> crate::mod
 #[must_use]
 pub fn not_primary_hint(stand_in: Tier) -> String {
     format!(
-        "It answers {} for your sessions through the router (`zclaude router on`); the main agent stays on Claude.",
+        "It answers {} for your sessions through the router (`cdeck router on`); the main agent stays on Claude.",
         stand_in.answers_phrase()
     )
 }

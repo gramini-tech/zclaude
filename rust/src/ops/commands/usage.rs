@@ -1,4 +1,4 @@
-//! `zclaude usage`: one table, a row per account, each window a coloured gauge
+//! `cdeck usage`: one table, a row per account, each window a coloured gauge
 //! with its number and when it resets; the account new sessions start on is
 //! ticked (Node's `account list --usage`, profiles/commands/list.js).
 //!
@@ -133,7 +133,7 @@ fn notes_for(
         .filter(|p| !p.is_empty());
     if let Some(previous) = previous {
         notes.push(format!(
-            "your default login was signed in outside zclaude; it was {previous}"
+            "your default login was signed in outside cdeck; it was {previous}"
         ));
     }
     notes
@@ -154,7 +154,7 @@ fn sign_in_note(name: &str, need: &Value, arrow: &str) -> String {
     let how = if name == "claude" {
         "/login in Claude Code".to_owned()
     } else {
-        format!("run `zclaude account login {name}`")
+        format!("run `cdeck account login {name}`")
     };
     format!("{name}: {why}{who}   {arrow} {how}")
 }
@@ -241,7 +241,7 @@ fn render_table(inputs: &Inputs<'_>) -> String {
         )
     });
     let body: Vec<String> = lines.chain(helper_lines).collect();
-    let hint = "Switch: `zclaude use <account>` · accounts: `zclaude account list` · refresh: `zclaude usage --force`";
+    let hint = "Switch: `cdeck use <account>` · accounts: `cdeck account list` · refresh: `cdeck usage --force`";
     let notes: Vec<String> = notes_for(rows, &plans, readings, &marks)
         .into_iter()
         .map(|note| table::cut(&note, columns.saturating_sub(4), &marks))

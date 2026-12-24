@@ -1,5 +1,5 @@
-//! Layered configuration (Node's settings.js): `./.zclaude/env` over
-//! `~/.zclaude/settings` over the built-in defaults. Both are dotenv files that
+//! Layered configuration (Node's settings.js): `./.cdeck/env` over
+//! `~/.cdeck/settings` over the built-in defaults. Both are dotenv files that
 //! never hold secrets. The permission mode is read from the user's file only
 //! (core's `settings`), never a project's.
 
@@ -10,13 +10,13 @@ use crate::model::paths::Home;
 
 use crate::model::pairs::Pairs;
 
-/// The keys zclaude manages itself; everything else is passed to Claude Code.
+/// The keys cdeck manages itself; everything else is passed to Claude Code.
 const MANAGED: [&str; 5] = [
-    "ZCLAUDE_MODEL",
-    "ZCLAUDE_SUBAGENT_MODEL",
-    "ZCLAUDE_FAST_MODEL",
-    "ZCLAUDE_PROFILE",
-    "ZCLAUDE_PERMISSION_MODE",
+    "CDECK_MODEL",
+    "CDECK_SUBAGENT_MODEL",
+    "CDECK_FAST_MODEL",
+    "CDECK_PROFILE",
+    "CDECK_PERMISSION_MODE",
 ];
 
 /// The Z.ai default models (config.js `DEFAULT_MODELS`), used when nothing names one.
@@ -53,7 +53,7 @@ pub struct ModelFlags {
 #[must_use]
 pub fn load(cwd: &Path, home: &Home) -> Layered {
     Layered {
-        project: read_file(&cwd.join(".zclaude").join("env")),
+        project: read_file(&cwd.join(".cdeck").join("env")),
         user: read_file(&home.root().join("settings")),
     }
 }
@@ -79,7 +79,7 @@ pub fn extra_env(layered: &Layered) -> Pairs {
     let mut merged = Pairs::default();
     for file in [&layered.user, &layered.project] {
         for (key, value) in file.values.iter() {
-            if key != "ZCLAUDE_ZAI" && !MANAGED.contains(&key) {
+            if key != "CDECK_ZAI" && !MANAGED.contains(&key) {
                 merged.set(key, value);
             }
         }
@@ -102,9 +102,9 @@ fn first_set<'a>(
 #[must_use]
 pub fn profile_default(env: &Env, layered: &Layered) -> Option<(&'static str, String)> {
     first_set([
-        ("env", env.get("ZCLAUDE_PROFILE")),
-        ("project", layered.project.values.get("ZCLAUDE_PROFILE")),
-        ("user", layered.user.values.get("ZCLAUDE_PROFILE")),
+        ("env", env.get("CDECK_PROFILE")),
+        ("project", layered.project.values.get("CDECK_PROFILE")),
+        ("user", layered.user.values.get("CDECK_PROFILE")),
     ])
     .map(|(source, value)| (source, value.to_owned()))
 }
@@ -124,9 +124,9 @@ pub fn resolve_models(flags: &ModelFlags, env: &Env, layered: &Layered) -> Model
         .to_owned()
     };
     Models {
-        primary: slot(&flags.primary, "ZCLAUDE_MODEL", DEFAULT_MODELS[0]),
-        subagent: slot(&flags.subagent, "ZCLAUDE_SUBAGENT_MODEL", DEFAULT_MODELS[1]),
-        fast: slot(&flags.fast, "ZCLAUDE_FAST_MODEL", DEFAULT_MODELS[2]),
+        primary: slot(&flags.primary, "CDECK_MODEL", DEFAULT_MODELS[0]),
+        subagent: slot(&flags.subagent, "CDECK_SUBAGENT_MODEL", DEFAULT_MODELS[1]),
+        fast: slot(&flags.fast, "CDECK_FAST_MODEL", DEFAULT_MODELS[2]),
     }
 }
 
@@ -159,7 +159,7 @@ mod tests {
     fn project_values_win_and_managed_keys_stay_out_of_the_passthrough() {
         let layered = Layered {
             user: SettingsFile {
-                values: [("X", "user"), ("ZCLAUDE_MODEL", "m"), ("Y", "u")]
+                values: [("X", "user"), ("CDECK_MODEL", "m"), ("Y", "u")]
                     .into_iter()
                     .collect(),
                 ..SettingsFile::default()
@@ -183,14 +183,14 @@ mod tests {
     fn models_come_from_flag_then_env_then_files_then_defaults() {
         let layered = Layered {
             project: SettingsFile {
-                values: [("ZCLAUDE_SUBAGENT_MODEL", "from-project")]
+                values: [("CDECK_SUBAGENT_MODEL", "from-project")]
                     .into_iter()
                     .collect(),
                 ..SettingsFile::default()
             },
             ..Layered::default()
         };
-        let env = Env::from_pairs([("ZCLAUDE_MODEL", "from-env"), ("ZCLAUDE_FAST_MODEL", "  ")]);
+        let env = Env::from_pairs([("CDECK_MODEL", "from-env"), ("CDECK_FAST_MODEL", "  ")]);
         let flags = ModelFlags {
             primary: Some("from-flag".into()),
             ..ModelFlags::default()
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn the_profile_default_names_its_source() {
-        let env = Env::from_pairs([("ZCLAUDE_PROFILE", "work")]);
+        let env = Env::from_pairs([("CDECK_PROFILE", "work")]);
         assert_eq!(
             profile_default(&env, &Layered::default()),
             Some(("env", "work".into()))

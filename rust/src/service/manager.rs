@@ -1,7 +1,7 @@
 //! Installing, starting, refreshing and removing the services (Node's
 //! daemon.js `defineService` and os-service.js). Everything that touches
 //! launchd or systemd goes through [`Run`], so tests drive a fake and never
-//! load anything; nothing here is ever run against a real `com.zclaude` job
+//! load anything; nothing here is ever run against a real `dev.cdeck` job
 //! outside an explicit `setup services`.
 
 use std::path::{Path, PathBuf};
@@ -105,14 +105,14 @@ pub struct Status {
     pub path: Option<PathBuf>,
 }
 
-/// The service manager of this machine, for one zclaude home.
+/// The service manager of this machine, for one cdeck home.
 pub struct Manager<'a> {
     pub place: &'a Place,
     pub run: &'a dyn Run,
     pub platform: Platform,
     pub uid: u32,
     pub log_dir: PathBuf,
-    /// The installed zclaude binary the services run.
+    /// The installed cdeck binary the services run.
     pub binary: PathBuf,
     /// The wait between launchd bootstrap retries.
     pub retry: Duration,
@@ -343,7 +343,7 @@ impl Manager<'_> {
                 mechanism: "none",
                 path: None,
                 detail: Some(format!(
-                    "no service manager here; run `zclaude {}` yourself",
+                    "no service manager here; run `cdeck {}` yourself",
                     def.args.join(" ")
                 )),
                 unchanged: false,

@@ -159,6 +159,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "cdeck"
+version = "0.7.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "base64",
+ "bytes",
+ "cdeck-win",
+ "chrono",
+ "crossterm",
+ "futures-util",
+ "gethostname",
+ "getrandom 0.4.4",
+ "hkdf",
+ "http",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "if-addrs",
+ "keyring",
+ "nix 0.32.0",
+ "notify",
+ "portable-pty",
+ "reqwest",
+ "scrypt",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "signal-hook 0.4.6",
+ "tempfile",
+ "terminal_size",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-normalization",
+ "url",
+ "vt100",
+ "winreg",
+ "x25519-dalek",
+]
+
+[[package]]
+name = "cdeck-win"
+version = "0.7.0"
+dependencies = [
+ "windows-sys 0.60.2",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2697,57 +2748,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure",
-]
-
-[[package]]
-name = "zclaude"
-version = "0.7.0"
-dependencies = [
- "aes-gcm",
- "anyhow",
- "base64",
- "bytes",
- "chrono",
- "crossterm",
- "futures-util",
- "gethostname",
- "getrandom 0.4.4",
- "hkdf",
- "http",
- "http-body-util",
- "httpdate",
- "hyper",
- "hyper-util",
- "if-addrs",
- "keyring",
- "nix 0.32.0",
- "notify",
- "portable-pty",
- "reqwest",
- "scrypt",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "signal-hook 0.4.6",
- "tempfile",
- "terminal_size",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "unicode-normalization",
- "url",
- "vt100",
- "winreg",
- "x25519-dalek",
- "zclaude-win",
-]
-
-[[package]]
-name = "zclaude-win"
-version = "0.7.0"
-dependencies = [
- "windows-sys 0.60.2",
 ]
 
 [[package]]

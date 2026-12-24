@@ -1,4 +1,4 @@
-//! Roles and the two routing modes (design: tmp/plans/rust-zclaude.md section 5; owner,
+//! Roles and the two routing modes (design: tmp/plans/rust-cdeck.md section 5; owner,
 //! 21 Dec 2026: "roles also follow the urgency rules, within each role the placement is
 //! decided by the profile/account that is most urgent").
 //!
@@ -6,7 +6,7 @@
 //! its sanitiser keeps known fields only). A profile with none is unassigned and behaves as
 //! before roles existed: an Anthropic login is master-equivalent, a Z.ai or local profile
 //! stays an alternate the route table uses. The routing mode, the subagent-type map and the
-//! failover chain's tie-break live in `~/.zclaude/roles.json`, which only Rust reads.
+//! failover chain's tie-break live in `~/.cdeck/roles.json`, which only Rust reads.
 
 use std::path::{Path, PathBuf};
 
@@ -162,7 +162,7 @@ const BUILT_IN_AGENTS: [(&str, Role); 3] = [
     ("general-purpose", Role::Coding),
 ];
 
-/// `~/.zclaude/roles.json`.
+/// `~/.cdeck/roles.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
     pub mode: Mode,

@@ -7,7 +7,7 @@ import { button, el, facts, shown, table } from "../dom.js";
 import { dateTime } from "../format.js";
 import { buttonRow, head, notice, pill, section } from "../ui.js";
 
-export const TURN_ON = "zclaude sync on";
+export const TURN_ON = "cdeck sync on";
 
 /** What turning sync off asks, naming the machine. */
 export function offQuestion(label) {
@@ -58,7 +58,7 @@ function offView() {
   how.append(
     "Turning it on signs in with Google and creates or joins the vault, so it runs in a terminal: ",
     el("code", { text: TURN_ON }),
-    '. The editor\'s command "zclaude: Sync profiles with your other machines" does the same.',
+    '. The editor\'s command "cdeck: Sync profiles with your other machines" does the same.',
   );
   return [el("p", { text: "Sync is off on this machine." }), how];
 }

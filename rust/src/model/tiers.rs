@@ -1,6 +1,6 @@
 //! Model capability tiers, T1 (best in class) to T5: the routing vocabulary, in place of
 //! Claude's family names. The table is static and hand-maintained (`assets/tiers.json`,
-//! compiled in; `~/.zclaude/tiers.json` overrides or adds rows), built from public
+//! compiled in; `~/.cdeck/tiers.json` overrides or adds rows), built from public
 //! benchmarks: there is no way to infer a model's tier, so it is written down, with its
 //! sources, and changed only on two independent measurements.
 //!
@@ -142,7 +142,7 @@ pub struct Tiers {
 }
 
 impl Tiers {
-    /// The built-in table with `~/.zclaude/tiers.json` laid over it (its rows win on the same
+    /// The built-in table with `~/.cdeck/tiers.json` laid over it (its rows win on the same
     /// word; its roles replace the built-in ones by name). An override that cannot be read is
     /// ignored, and said so in the log.
     #[must_use]

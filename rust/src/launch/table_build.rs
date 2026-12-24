@@ -1,6 +1,6 @@
 //! Gathering the launch table's answers and writing it (launch-build.js).
 //!
-//! Runs after claude has started (`zclaude exec`), so it never delays the
+//! Runs after claude has started (`cdeck exec`), so it never delays the
 //! launch that took the slow path. It reads what a launch would: the active
 //! account and the pins, the profiles with the `--settings` file each is
 //! started with (`prepare_launch`, which also brings its shared settings up to
@@ -170,7 +170,7 @@ mod tests {
 
     fn world() -> (tempfile::TempDir, Home, Vars) {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join(".zclaude"));
+        let home = Home::at(dir.path().join(".cdeck"));
         std::fs::create_dir_all(home.root()).unwrap();
         let bin = dir.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -198,7 +198,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             home.root().join("settings"),
-            "ZCLAUDE_NO_BANNER=1\nZCLAUDE_MODEL=m\n",
+            "CDECK_NO_BANNER=1\nCDECK_MODEL=m\n",
         )
         .unwrap();
         assert!(refresh_launch_table(&home, &vars, dir.path(), 1_000).unwrap());
@@ -212,7 +212,7 @@ mod tests {
             !text.contains("'glm')"),
             "a Z.ai profile's key is not the table's to hold"
         );
-        assert!(text.contains("export ZCLAUDE_NO_BANNER='1'") && !text.contains("ZCLAUDE_MODEL"));
+        assert!(text.contains("export CDECK_NO_BANNER='1'") && !text.contains("CDECK_MODEL"));
         assert!(
             !refresh_launch_table(&home, &vars, dir.path(), 2_000).unwrap(),
             "current"

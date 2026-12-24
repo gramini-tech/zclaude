@@ -108,8 +108,8 @@ async fn send(router: &str) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("{router}/v1/messages"))
         .header("authorization", "Bearer client")
-        .header("x-zclaude-token", "zcr_test-token-0123456789abcdef")
-        .header("x-zclaude-profile", "gramini")
+        .header("x-cdeck-token", "zcr_test-token-0123456789abcdef")
+        .header("x-cdeck-profile", "gramini")
         .body(r#"{"model":"claude-opus-5","stream":true,"messages":[{"role":"user","content":"hi"}]}"#)
         .send()
         .await
@@ -135,8 +135,8 @@ async fn moves_a_spent_session_to_the_account_with_room_on_that_accounts_login()
     let router = router_with(&base, home.path()).await;
     let reply = send(&router).await;
     assert_eq!(reply.status(), 200);
-    assert_eq!(reply.headers()["x-zclaude-target"], "any/roomy");
-    assert_eq!(reply.headers()["x-zclaude-attempt"], "2");
+    assert_eq!(reply.headers()["x-cdeck-target"], "any/roomy");
+    assert_eq!(reply.headers()["x-cdeck-attempt"], "2");
     assert_eq!(reply.text().await.unwrap(), OK_STREAM);
     assert_eq!(
         *seen.lock().unwrap(),
@@ -156,7 +156,7 @@ async fn moves_a_spent_session_to_the_account_with_room_on_that_accounts_login()
     assert_eq!(row["attempts"], 2);
     // The session's profile now sits out: the next turn goes straight to roomy.
     let again = send(&router).await;
-    assert_eq!(again.headers()["x-zclaude-target"], "any/roomy");
+    assert_eq!(again.headers()["x-cdeck-target"], "any/roomy");
 }
 
 #[tokio::test]
@@ -178,7 +178,7 @@ async fn paces_a_burst_on_the_same_login() {
     let reply = send(&router).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(
-        reply.headers()["x-zclaude-target"],
+        reply.headers()["x-cdeck-target"],
         "session/own login",
         "no rotation: the cache stays warm"
     );

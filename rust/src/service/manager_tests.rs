@@ -19,7 +19,7 @@ struct Bed {
 }
 
 impl Bed {
-    /// A scratch zclaude home (so scoped names), whose HOME is a temp directory.
+    /// A scratch cdeck home (so scoped names), whose HOME is a temp directory.
     fn scratch() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let place = Place::new(
@@ -39,7 +39,7 @@ impl Bed {
     fn own() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let place = Place::new(
-            dir.path().join(".zclaude"),
+            dir.path().join(".cdeck"),
             dir.path(),
             dir.path(),
             Some(dir.path().join("xdg")),
@@ -58,7 +58,7 @@ impl Bed {
             platform,
             uid: 501,
             log_dir: self.logs(),
-            binary: PathBuf::from("/Users/u/.zclaude/bin/zclaude"),
+            binary: PathBuf::from("/Users/u/.cdeck/bin/cdeck"),
             retry: Duration::ZERO,
             pin: Vec::new(),
         }
@@ -66,7 +66,7 @@ impl Bed {
 
     /// A real directory, so an install can make it; plists are compared with it said as Node's goldens say it.
     fn logs(&self) -> PathBuf {
-        self.dir.path().join(".zclaude/logs")
+        self.dir.path().join(".cdeck/logs")
     }
 
     /// The goldens say the temp directory as a POSIX path; Windows joins it with backslashes.
@@ -87,7 +87,7 @@ fn a_launchd_install_writes_nodes_plist_then_reloads_under_the_scoped_label() {
     let bed = Bed::scratch();
     let result = bed.manager(Platform::Darwin).install(&ROUTER);
     assert!(result.installed && !result.unchanged);
-    let path = bed.agent("com.zclaude.router");
+    let path = bed.agent("dev.cdeck.router");
     assert_eq!(
         bed.as_node(&std::fs::read_to_string(&path).unwrap()),
         include_str!(concat!(
@@ -97,9 +97,9 @@ fn a_launchd_install_writes_nodes_plist_then_reloads_under_the_scoped_label() {
     );
     let posix = path.to_string_lossy().replace('\\', "/");
     assert!(posix.ends_with(&format!(
-        "Library/LaunchAgents/com.zclaude.router.{GOLDEN_SCOPE}.plist"
+        "Library/LaunchAgents/dev.cdeck.router.{GOLDEN_SCOPE}.plist"
     )));
-    let label = format!("com.zclaude.router.{GOLDEN_SCOPE}");
+    let label = format!("dev.cdeck.router.{GOLDEN_SCOPE}");
     assert_eq!(
         bed.fake.log(),
         [
@@ -125,10 +125,10 @@ fn a_scratch_home_can_never_name_the_live_services() {
     manager.remove_renewal();
     for call in bed.fake.log() {
         for bare in [
-            "com.zclaude.router",
-            "com.zclaude.sync",
-            "com.zclaude.keys",
-            "com.zclaude.renew",
+            "dev.cdeck.router",
+            "dev.cdeck.sync",
+            "dev.cdeck.keys",
+            "dev.cdeck.renew",
         ] {
             for at in call.match_indices(bare).map(|(i, _)| i) {
                 let rest = &call[at + bare.len()..];
@@ -142,7 +142,7 @@ fn a_scratch_home_can_never_name_the_live_services() {
         own.fake
             .log()
             .iter()
-            .any(|c| c.ends_with("gui/501/com.zclaude.router")),
+            .any(|c| c.ends_with("gui/501/dev.cdeck.router")),
         "the account's own home keeps the bare label"
     );
 }
@@ -174,7 +174,7 @@ fn a_loaded_service_with_this_very_file_is_left_running_and_a_clean_exit_is_star
             .log()
             .last()
             .unwrap()
-            .contains("kickstart gui/501/com.zclaude.router"),
+            .contains("kickstart gui/501/dev.cdeck.router"),
         "{:?}",
         exited.fake.log()
     );
@@ -255,10 +255,10 @@ fn a_systemd_install_writes_the_unit_reloads_enables_and_restarts() {
         bed.fake.log(),
         [
             "systemctl --user --version",
-            "systemctl --user is-active zclaude-router.service",
+            "systemctl --user is-active cdeck-router.service",
             "systemctl --user daemon-reload",
-            "systemctl --user enable --now zclaude-router.service",
-            "systemctl --user restart zclaude-router.service",
+            "systemctl --user enable --now cdeck-router.service",
+            "systemctl --user restart cdeck-router.service",
         ]
     );
     let held = Bed::own();
@@ -288,9 +288,9 @@ fn without_a_service_manager_nothing_is_written_and_the_way_by_hand_is_said() {
         result
             .detail
             .unwrap()
-            .contains("run `zclaude router serve` yourself")
+            .contains("run `cdeck router serve` yourself")
     );
-    assert!(!bed.place.unit_path("zclaude-router.service").exists());
+    assert!(!bed.place.unit_path("cdeck-router.service").exists());
     // Windows without an answering Task Scheduler: the one probe, then nothing.
     let windows = Bed::own();
     windows
@@ -317,11 +317,11 @@ fn windows_bed() -> Bed {
         .answer(&["schtasks /query /fo csv /nh"], Fake::ok("\"TaskName\"\n"));
     bed.fake.answer(
         &["schtasks /create"],
-        Fake::ok("SUCCESS: The scheduled task \"zclaude-router\" was successfully created.\n"),
+        Fake::ok("SUCCESS: The scheduled task \"cdeck-router\" was successfully created.\n"),
     );
     bed.fake.answer(
         &["schtasks /run"],
-        Fake::ok("SUCCESS: Attempted to run the scheduled task \"zclaude-router\"."),
+        Fake::ok("SUCCESS: Attempted to run the scheduled task \"cdeck-router\"."),
     );
     bed.fake.answer(
         &["schtasks /query /tn"],
@@ -337,7 +337,7 @@ fn a_windows_service_is_a_task_for_this_account_started_at_sign_in() {
     let result = manager.install(&ROUTER);
     assert!(result.installed, "{:?}", result.detail);
     assert_eq!(result.mechanism, "task scheduler");
-    let path = bed.place.task_path("zclaude-router.service");
+    let path = bed.place.task_path("cdeck-router.service");
     assert_eq!(result.path.as_deref(), Some(path.as_path()));
     let xml = std::fs::read_to_string(&path).unwrap();
     assert!(
@@ -347,7 +347,7 @@ fn a_windows_service_is_a_task_for_this_account_started_at_sign_in() {
     assert!(xml.contains("<UserId>S-1-5-21-1-2-3-4</UserId>"), "{xml}");
     assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"), "{xml}");
     assert!(
-        xml.contains("<Command>/Users/u/.zclaude/bin/zclaude</Command>"),
+        xml.contains("<Command>/Users/u/.cdeck/bin/cdeck</Command>"),
         "{xml}"
     );
     assert!(xml.contains("<Arguments>router serve</Arguments>"), "{xml}");
@@ -360,19 +360,17 @@ fn a_windows_service_is_a_task_for_this_account_started_at_sign_in() {
         [
             "whoami /user /fo csv /nh".to_owned(),
             "schtasks /query /fo csv /nh".to_owned(),
-            "schtasks /query /tn zclaude-router /fo csv /nh".to_owned(),
+            "schtasks /query /tn cdeck-router /fo csv /nh".to_owned(),
             format!(
-                "schtasks /create /tn zclaude-router /xml {} /f",
+                "schtasks /create /tn cdeck-router /xml {} /f",
                 path.display()
             ),
-            "schtasks /run /tn zclaude-router".to_owned(),
+            "schtasks /run /tn cdeck-router".to_owned(),
         ]
     );
     // Registered again while unchanged: left as it is, started again, never re-registered.
-    bed.fake.answer(
-        &["schtasks /query /tn"],
-        Fake::ok("TaskName: zclaude-router"),
-    );
+    bed.fake
+        .answer(&["schtasks /query /tn"], Fake::ok("TaskName: cdeck-router"));
     bed.fake.answer(
         &["schtasks /create"],
         Fake::failed(1, "should not be called"),
@@ -391,9 +389,9 @@ fn a_windows_service_is_a_task_for_this_account_started_at_sign_in() {
         [
             "whoami /user /fo csv /nh",
             "schtasks /query /fo csv /nh",
-            "schtasks /query /tn zclaude-router /fo csv /nh",
-            "schtasks /end /tn zclaude-router",
-            "schtasks /run /tn zclaude-router",
+            "schtasks /query /tn cdeck-router /fo csv /nh",
+            "schtasks /end /tn cdeck-router",
+            "schtasks /run /tn cdeck-router",
         ]
     );
     assert!(manager.uninstall(&ROUTER));
@@ -402,7 +400,7 @@ fn a_windows_service_is_a_task_for_this_account_started_at_sign_in() {
         bed.fake
             .log()
             .iter()
-            .any(|l| l == "schtasks /delete /tn zclaude-router /f")
+            .any(|l| l == "schtasks /delete /tn cdeck-router /f")
     );
 }
 
@@ -413,7 +411,7 @@ fn removal_unloads_before_deleting_and_says_whether_there_was_one() {
     assert!(!manager.uninstall(&KEYS), "nothing installed");
     manager.install(&KEYS);
     assert!(manager.uninstall(&KEYS));
-    assert!(!bed.agent("com.zclaude.keys").exists());
+    assert!(!bed.agent("dev.cdeck.keys").exists());
     let calls = bed.fake.log();
     let bootout = calls.iter().rposition(|c| c.contains("bootout")).unwrap();
     assert!(bootout + 1 == calls.len(), "{calls:?}");
@@ -426,7 +424,7 @@ fn removal_unloads_before_deleting_and_says_whether_there_was_one() {
             .fake
             .log()
             .iter()
-            .any(|c| c.ends_with("disable --now zclaude-keys.service"))
+            .any(|c| c.ends_with("disable --now cdeck-keys.service"))
     );
     assert!(linux.fake.log().last().unwrap().ends_with("daemon-reload"));
 }
@@ -442,8 +440,8 @@ fn status_reports_loaded_running_and_whether_the_file_is_current() {
     bed.fake.answer(&["print"], Fake::ok("state = running\n"));
     let live = manager.status(&ROUTER);
     assert!(live.installed && live.loaded && live.running && live.current);
-    assert_eq!(live.label, format!("com.zclaude.router.{GOLDEN_SCOPE}"));
-    std::fs::write(bed.agent("com.zclaude.router"), "x").unwrap();
+    assert_eq!(live.label, format!("dev.cdeck.router.{GOLDEN_SCOPE}"));
+    std::fs::write(bed.agent("dev.cdeck.router"), "x").unwrap();
     assert!(!manager.status(&ROUTER).current);
 }
 
@@ -466,7 +464,7 @@ fn the_renewal_schedule_is_nodes_plist_units_or_crontab_line() {
     let scheduled = linux.manager(Platform::Linux).install_renewal();
     assert!(scheduled.installed);
     assert_eq!(
-        std::fs::read_to_string(linux.place.unit_path("zclaude-renew.service")).unwrap(),
+        std::fs::read_to_string(linux.place.unit_path("cdeck-renew.service")).unwrap(),
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/goldens/service/renew.own.service"
@@ -485,7 +483,7 @@ fn the_renewal_schedule_is_nodes_plist_units_or_crontab_line() {
             .log()
             .last()
             .unwrap()
-            .ends_with("enable --now zclaude-renew.timer")
+            .ends_with("enable --now cdeck-renew.timer")
     );
     assert!(linux.manager(Platform::Linux).renewal_status().current);
 
@@ -494,7 +492,7 @@ fn the_renewal_schedule_is_nodes_plist_units_or_crontab_line() {
         .answer(&["--version"], Fake::failed(1, "no systemd"));
     cron.fake.answer(
         &["crontab -l"],
-        Fake::ok("MAILTO=me\n0 */1 * * * old >/dev/null 2>&1 # zclaude renew\n"),
+        Fake::ok("MAILTO=me\n0 */1 * * * old >/dev/null 2>&1 # cdeck renew\n"),
     );
     let scheduled = cron.manager(Platform::Linux).install_renewal();
     assert_eq!((scheduled.installed, scheduled.mechanism), (true, "cron"));
@@ -529,7 +527,7 @@ fn removing_the_schedule_takes_only_our_crontab_line_and_files() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/goldens/service/renew.scratch.cron"
             ))),
-            "0 1 * * * other # zclaude renew ffffffff\n"
+            "0 1 * * * other # cdeck renew ffffffff\n"
         )),
     );
     let removed = cron.manager(Platform::Linux).remove_renewal();
@@ -541,7 +539,7 @@ fn removing_the_schedule_takes_only_our_crontab_line_and_files() {
         .find(|c| c.starts_with("crontab - "))
         .unwrap();
     assert_eq!(
-        body, "crontab - <<MAILTO=me\n0 1 * * * other # zclaude renew ffffffff\n",
+        body, "crontab - <<MAILTO=me\n0 1 * * * other # cdeck renew ffffffff\n",
         "another scope's line is not ours"
     );
     let nothing = Bed::own();
@@ -557,7 +555,7 @@ fn removing_the_schedule_takes_only_our_crontab_line_and_files() {
         windows
             .manual
             .unwrap()
-            .starts_with("schtasks /create /tn \"zclaude renew\" /tr \"")
+            .starts_with("schtasks /create /tn \"cdeck renew\" /tr \"")
     );
 }
 
@@ -565,13 +563,11 @@ fn removing_the_schedule_takes_only_our_crontab_line_and_files() {
 fn the_renewal_is_an_hourly_task_on_windows() {
     let bed = windows_bed();
     bed.fake.answer(&["schtasks /create"], Fake::ok("SUCCESS"));
-    bed.fake.answer(
-        &["schtasks /query /tn"],
-        Fake::ok("TaskName: zclaude-renew"),
-    );
+    bed.fake
+        .answer(&["schtasks /query /tn"], Fake::ok("TaskName: cdeck-renew"));
     bed.fake.answer(
         &["schtasks /query /xml"],
-        Fake::ok("<Command>C:\\Users\\u\\.zclaude\\bin\\zclaude.exe</Command>"),
+        Fake::ok("<Command>C:\\Users\\u\\.cdeck\\bin\\cdeck.exe</Command>"),
     );
     let manager = bed.manager(Platform::Windows);
     let scheduled = manager.install_renewal();
@@ -579,7 +575,7 @@ fn the_renewal_is_an_hourly_task_on_windows() {
     assert_eq!(scheduled.mechanism, "task scheduler");
     assert!(
         bed.fake.log().iter().any(|l| l.starts_with(
-            "schtasks /create /tn zclaude-renew /tr /Users/u/.zclaude/bin/zclaude self renew /sc hourly /mo 1"
+            "schtasks /create /tn cdeck-renew /tr /Users/u/.cdeck/bin/cdeck self renew /sc hourly /mo 1"
         )),
         "{:?}",
         bed.fake.log()
@@ -590,7 +586,7 @@ fn the_renewal_is_an_hourly_task_on_windows() {
         !status.current,
         "it runs another program than this installation's"
     );
-    assert_eq!(manager.remove_renewal(), ["zclaude-renew"]);
+    assert_eq!(manager.remove_renewal(), ["cdeck-renew"]);
 }
 
 #[cfg(unix)]
@@ -627,7 +623,7 @@ fn a_service_of_a_scratch_home_runs_with_that_home_and_the_account_own_home_need
     }
     assert_eq!(
         pinned[0],
-        ("ZCLAUDE_HOME".to_owned(), "/tmp/zc-golden/home".to_owned())
+        ("CDECK_HOME".to_owned(), "/tmp/zc-golden/home".to_owned())
     );
     assert_eq!(pinned[1].0, "HOME");
     let mut manager = scratch.manager(Platform::Linux);
@@ -636,31 +632,31 @@ fn a_service_of_a_scratch_home_runs_with_that_home_and_the_account_own_home_need
         manager.command(&["router", "serve"]),
         [
             "/usr/bin/env".to_owned(),
-            "ZCLAUDE_HOME=/tmp/zc-golden/home".to_owned(),
+            "CDECK_HOME=/tmp/zc-golden/home".to_owned(),
             format!("HOME={}", scratch.dir.path().display()),
             format!(
                 "XDG_CONFIG_HOME={}",
                 scratch.dir.path().join("xdg").display()
             ),
-            "/Users/u/.zclaude/bin/zclaude".to_owned(),
+            "/Users/u/.cdeck/bin/cdeck".to_owned(),
             "router".to_owned(),
             "serve".to_owned(),
         ],
         "without it the unit would run on the live home"
     );
     manager.platform = Platform::Windows;
-    manager.pin = vec![("ZCLAUDE_HOME".to_owned(), "C:\\Users\\u\\zh".to_owned())];
+    manager.pin = vec![("CDECK_HOME".to_owned(), "C:\\Users\\u\\zh".to_owned())];
     let parts = manager.command(&["router", "serve"]);
     assert_eq!(&parts[..4], ["cmd.exe", "/d", "/s", "/c"]);
     assert_eq!(
         parts[4],
-        "\"set \"ZCLAUDE_HOME=C:\\Users\\u\\zh\" && /Users/u/.zclaude/bin/zclaude router serve\""
+        "\"set \"CDECK_HOME=C:\\Users\\u\\zh\" && /Users/u/.cdeck/bin/cdeck router serve\""
     );
     let xml = crate::service::text::service_task("d", &parts, None);
     assert!(xml.contains("<Command>cmd.exe</Command>"), "{xml}");
     assert!(
         xml.contains(
-            "<Arguments>/d /s /c \"set \"ZCLAUDE_HOME=C:\\Users\\u\\zh\" &amp;&amp; /Users/u/.zclaude/bin/zclaude router serve\"</Arguments>"
+            "<Arguments>/d /s /c \"set \"CDECK_HOME=C:\\Users\\u\\zh\" &amp;&amp; /Users/u/.cdeck/bin/cdeck router serve\"</Arguments>"
         ),
         "{xml}"
     );
@@ -673,7 +669,7 @@ fn a_windows_task_is_running_when_the_scheduler_says_so_and_is_ended_before_it_i
     assert!(manager.install(&KEYS).installed);
     bed.fake.answer(
         &["schtasks /query /tn"],
-        Fake::ok("\"\\\\zclaude-keys\",\"N/A\",\"Running\"\n"),
+        Fake::ok("\"\\\\cdeck-keys\",\"N/A\",\"Running\"\n"),
     );
     let status = manager.status(&KEYS);
     assert!(
@@ -682,18 +678,18 @@ fn a_windows_task_is_running_when_the_scheduler_says_so_and_is_ended_before_it_i
     );
     bed.fake.answer(
         &["schtasks /query /tn"],
-        Fake::ok("\"\\\\zclaude-keys\",\"N/A\",\"Ready\"\n"),
+        Fake::ok("\"\\\\cdeck-keys\",\"N/A\",\"Ready\"\n"),
     );
     assert!(!manager.status(&KEYS).running, "registered, not running");
     assert!(manager.uninstall(&KEYS));
     let log = bed.fake.log();
     let end = log
         .iter()
-        .position(|c| c == "schtasks /end /tn zclaude-keys")
+        .position(|c| c == "schtasks /end /tn cdeck-keys")
         .unwrap();
     let delete = log
         .iter()
-        .position(|c| c == "schtasks /delete /tn zclaude-keys /f")
+        .position(|c| c == "schtasks /delete /tn cdeck-keys /f")
         .unwrap();
     assert!(
         end < delete,
@@ -707,12 +703,12 @@ fn ending_a_windows_service_ends_the_cmd_wrapper_and_the_service_it_started() {
     bed.fake
         .answer(&["powershell"], Fake::ok("4242\n4300\nnot a pid\n"));
     let mut manager = bed.manager(Platform::Windows);
-    manager.pin = vec![("ZCLAUDE_HOME".to_owned(), "C:\\zh".to_owned())];
+    manager.pin = vec![("CDECK_HOME".to_owned(), "C:\\zh".to_owned())];
     assert!(manager.uninstall(&ROUTER) || !manager.installed(&ROUTER));
     manager.install(&ROUTER);
     bed.fake.answer(
         &["schtasks /query /tn"],
-        Fake::ok("\"\\\\zclaude-router\",\"N/A\",\"Running\"\n"),
+        Fake::ok("\"\\\\cdeck-router\",\"N/A\",\"Running\"\n"),
     );
     assert!(manager.uninstall(&ROUTER));
     let log = bed.fake.log();
@@ -721,7 +717,7 @@ fn ending_a_windows_service_ends_the_cmd_wrapper_and_the_service_it_started() {
         .find(|c| c.starts_with("powershell"))
         .expect("the tree is looked up");
     assert!(
-        script.contains("Contains('/Users/u/.zclaude/bin/zclaude')")
+        script.contains("Contains('/Users/u/.cdeck/bin/cdeck')")
             && script.contains("Contains('router serve')"),
         "found by this home's binary and the service's own arguments: {script}"
     );
@@ -731,12 +727,12 @@ fn ending_a_windows_service_ends_the_cmd_wrapper_and_the_service_it_started() {
             .unwrap_or_else(|| panic!("{needle}: {log:?}"))
     };
     let (end, find, kill, delete) = (
-        at("schtasks /end /tn zclaude-router"),
+        at("schtasks /end /tn cdeck-router"),
         log.iter()
             .position(|c| c.starts_with("powershell"))
             .unwrap(),
         at("taskkill /T /F /PID 4242"),
-        at("schtasks /delete /tn zclaude-router /f"),
+        at("schtasks /delete /tn cdeck-router /f"),
     );
     assert!(end < find && find < kill && kill < delete, "{log:?}");
     assert!(log.iter().any(|c| c == "taskkill /T /F /PID 4300"));
@@ -766,7 +762,7 @@ fn a_restart_touches_a_service_only_when_the_manager_runs_it() {
     assert!(
         bed.fake
             .log()
-            .contains(&"systemctl --user try-restart zclaude-router.service".to_owned())
+            .contains(&"systemctl --user try-restart cdeck-router.service".to_owned())
     );
 
     // macOS: a job launchd does not have running (the daemon was started by hand) is left alone.

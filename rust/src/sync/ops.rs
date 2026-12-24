@@ -40,7 +40,7 @@ pub fn connect(home: &Home, env: &Env) -> Result<Option<Connection>> {
         return Ok(None);
     };
     let value: Value = serde_json::from_str(&stored).map_err(|_| {
-        SyncError::local("the stored Google sign-in is not readable; run `zclaude sync on`")
+        SyncError::local("the stored Google sign-in is not readable; run `cdeck sync on`")
     })?;
     let Some(refresh) = value.get("refreshToken").and_then(Value::as_str) else {
         return Ok(None);
@@ -159,7 +159,7 @@ pub struct Enabled {
 /// goes in even when the round fails: sync is on from here, and the watch is what retries.
 pub fn enable(home: &Home, env: &Env, email: Option<&str>) -> Result<Enabled> {
     let connection = connect(home, env)?.ok_or_else(|| {
-        SyncError::local("this machine is not signed in to Google; run `zclaude sync on`")
+        SyncError::local("this machine is not signed in to Google; run `cdeck sync on`")
     })?;
     enable_with(
         home,
@@ -369,9 +369,7 @@ pub fn vault_devices(
     env: &Env,
 ) -> Result<(Connection, Vec<crate::sync::devices::Device>)> {
     let connection = connect(home, env)?.ok_or_else(|| {
-        SyncError::local(
-            "This machine is signed out of Google. `zclaude sync on` signs it in again.",
-        )
+        SyncError::local("This machine is signed out of Google. `cdeck sync on` signs it in again.")
     })?;
     let record = state::read(home, &label())?;
     let devices = list_devices(&connection.drive, None)?

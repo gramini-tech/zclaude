@@ -1,8 +1,8 @@
 [Unit]
-Description=zclaude sync: keeps this machine's profiles in step with your other machines
+Description=cdeck sync: keeps this machine's profiles in step with your other machines
 
 [Service]
-ExecStart=/Users/u/.zclaude/bin/zclaude sync watch
+ExecStart=/Users/u/.cdeck/bin/cdeck sync watch
 Restart=on-failure
 RestartSec=5
 

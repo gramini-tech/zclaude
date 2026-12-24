@@ -26,10 +26,10 @@ pub const API_BASE: &str = "https://api.z.ai/api/anthropic";
 /// Where Z.ai publishes each model's context window (a markdown table).
 pub const DOCS_URL: &str = "https://docs.z.ai/guides/overview/overview.md";
 
-/// Z.ai's Anthropic-compatible endpoint (`ZCLAUDE_ANTHROPIC_BASE_URL`, else under `ZCLAUDE_BASE_URL`).
+/// Z.ai's Anthropic-compatible endpoint (`CDECK_ANTHROPIC_BASE_URL`, else under `CDECK_BASE_URL`).
 #[must_use]
 pub fn anthropic_base(env: &Env) -> String {
-    env.pick("ZCLAUDE_ANTHROPIC_BASE_URL").map_or_else(
+    env.pick("CDECK_ANTHROPIC_BASE_URL").map_or_else(
         || format!("{}/api/anthropic", env.zai_api_base()),
         str::to_owned,
     )
@@ -147,7 +147,7 @@ mod tests {
             anthropic_base(&Env::default()),
             "https://api.z.ai/api/anthropic"
         );
-        let env = Env::from_pairs([("ZCLAUDE_BASE_URL", "http://h:1//")]);
+        let env = Env::from_pairs([("CDECK_BASE_URL", "http://h:1//")]);
         assert_eq!(anthropic_base(&env), "http://h:1/api/anthropic");
     }
 
@@ -184,7 +184,7 @@ mod tests {
         );
         let value = |k: &str| got.seen.header(k).unwrap().to_owned();
         assert_eq!(value("authorization"), "Bearer sk-test-key");
-        assert_eq!(value("user-agent"), "zclaude-router");
+        assert_eq!(value("user-agent"), "cdeck-router");
         assert_eq!(value("anthropic-version"), "2023-06-01");
         assert_eq!(got.body["model"], "glm-5.4");
         assert!(

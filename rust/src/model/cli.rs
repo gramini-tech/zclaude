@@ -1,5 +1,5 @@
 //! The command line's shared parts: the argument grammar (Node's cli.js
-//! `parseArgs`, same flags and the same rule that anything zclaude does not
+//! `parseArgs`, same flags and the same rule that anything cdeck does not
 //! know goes to Claude Code), exit codes (errors.js `EXIT`), the error a command
 //! fails with, and console output (ui/log.js: `·` info, `✓` success, `!` warn,
 //! `✗` error on stderr, colour only on a terminal without `NO_COLOR`).
@@ -97,7 +97,7 @@ pub struct Parsed {
     pub values: BTreeMap<&'static str, String>,
     /// Boolean flags given, by option name.
     pub flags: Vec<&'static str>,
-    /// What goes to Claude Code untouched: everything after `--`, or from the first argument zclaude does not know.
+    /// What goes to Claude Code untouched: everything after `--`, or from the first argument cdeck does not know.
     pub passthrough: Vec<String>,
 }
 
@@ -173,8 +173,8 @@ pub fn parse(argv: &[String]) -> Result<Parsed, CliError> {
                 continue;
             }
             return Err(
-                CliError::usage(format!("Unknown argument for `zclaude {named}`: {arg}"))
-                    .with_hint("Run `zclaude --help` for the list of options."),
+                CliError::usage(format!("Unknown argument for `cdeck {named}`: {arg}"))
+                    .with_hint("Run `cdeck --help` for the list of options."),
             );
         }
         parsed.passthrough = argv.get(i..).unwrap_or_default().to_vec();
@@ -206,7 +206,7 @@ fn value_flag(
             if inline.is_some() { 1 } else { 2 },
         ))),
         _ => Err(CliError::usage(format!("{name} needs a value."))
-            .with_hint(format!("Example: zclaude {name} glm-5.3"))),
+            .with_hint(format!("Example: cdeck {name} glm-5.3"))),
     }
 }
 

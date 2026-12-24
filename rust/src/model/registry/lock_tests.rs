@@ -69,7 +69,7 @@ fn a_lock_survives_a_re_register_a_rename_and_a_patch() {
     registry.set_lock("chinese", Some(Lock::default()));
     registry
         .put(
-            &json!({ "name": "chinese", "provider": "zai", "dir": "/Users/u/.zclaude/profiles/chinese/home" }),
+            &json!({ "name": "chinese", "provider": "zai", "dir": "/Users/u/.cdeck/profiles/chinese/home" }),
             "2026-12-21T00:00:00.000Z",
             Path::new("/"),
             None,

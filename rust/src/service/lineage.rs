@@ -162,7 +162,7 @@ impl Machine<'_> {
     }
 }
 
-/// Whether zclaude may mint the next token in a lineage, and who holds it.
+/// Whether cdeck may mint the next token in a lineage, and who holds it.
 #[derive(Debug, Clone)]
 pub struct Right {
     pub allowed: bool,

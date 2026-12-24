@@ -1,6 +1,6 @@
 [Unit]
-Description=Keep zclaude profile logins alive
+Description=Keep cdeck profile logins alive
 
 [Service]
 Type=oneshot
-ExecStart="/Users/u/My Apps & Co/zclaude" self renew
+ExecStart="/Users/u/My Apps & Co/cdeck" self renew

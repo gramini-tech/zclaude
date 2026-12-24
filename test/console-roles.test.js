@@ -11,7 +11,7 @@ import { boot, daemon, installFakeDocument, settled, WORK } from "./console-worl
 
 installFakeDocument();
 
-const HEADERS = { "content-type": "application/json", "x-zclaude-csrf": "csrf-value" };
+const HEADERS = { "content-type": "application/json", "x-cdeck-csrf": "csrf-value" };
 const ROLE_NAMES = ["master", "researcher", "coding", "documentation"];
 
 const ROLES = {

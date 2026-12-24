@@ -1,6 +1,6 @@
 # Performance, and the gates every change passes
 
-zclaude sits in the path of every Claude Code request on a machine, so it has to cost nothing you can notice. This
+cdeck sits in the path of every Claude Code request on a machine, so it has to cost nothing you can notice. This
 page lists what was measured, what produces those numbers, and the checks that keep them.
 
 ## Measured
@@ -19,7 +19,7 @@ Apple-silicon MacBook Pro, 20 Dec 2026:
 | Start to listening                               | 50 ms      | 6.6 ms           |
 | Release binary                                   | 8 MB       | 6.7 MB, one file |
 
-For comparison, the Node router zclaude replaced held about 155 MB resident.
+For comparison, the Node router cdeck replaced held about 155 MB resident.
 
 ## What produces those numbers
 
@@ -33,7 +33,7 @@ For comparison, the Node router zclaude replaced held about 155 MB resident.
   Linux), a timer set for the next window reset, a penalty, or a wake from sleep. The full list is in
   [ranking.md](ranking.md). Idle, it does no work at all.
 - **Clients are told, not asked.** The CLI, the VS Code extension and the web console read one HTTP API.
-  `/__zclaude/api/events` is a server-sent event stream: each open client holds one idle connection and one parked
+  `/__cdeck/api/events` is a server-sent event stream: each open client holds one idle connection and one parked
   task, the daemon writes an 11-byte keepalive every 15 seconds, and a change costs one small JSON message per
   client. Nothing re-reads state on a timer.
 - **Quota readings are throttled.** Every response's quota headers are read, but `usage.json` is rewritten only when
@@ -64,7 +64,7 @@ A pre-commit hook judges only the staged paths, in about 30 seconds, and runs no
 
 1. **Tests chosen by impact.** A test runs when one of its inputs changed. Every new test is proven to bite: the
    change it guards is reverted on purpose and the test must fail.
-2. **Compatibility goldens.** Files written by the previous (Node) zclaude, recorded from its own writers, are read
+2. **Compatibility goldens.** Files written by the previous (Node) cdeck, recorded from its own writers, are read
    and rewritten by the Rust code and compared byte for byte, so a machine can move either way and keep its
    profiles, settings, sync vault and logs.
 3. **Gate 10**, the performance table above, re-measured when anything on the request path or the build profile

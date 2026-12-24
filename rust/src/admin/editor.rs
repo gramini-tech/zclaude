@@ -1,4 +1,4 @@
-//! `setup editor`: the zclaude item in VS Code-shaped editors (Node's
+//! `setup editor`: the cdeck item in VS Code-shaped editors (Node's
 //! vscode/index.js). Anything that speaks the `code` CLI takes
 //! `--install-extension <vsix>`: VS Code, Insiders, Cursor, Windsurf and
 //! `VSCodium`. They are separate installs with separate extension directories,
@@ -16,10 +16,10 @@ use serde_json::{Value, json};
 use crate::model::proc::Ran;
 
 /// `publisher.name` from extension/package.json: what `code` calls it.
-pub const EXTENSION_ID: &str = "gramini-labs.zclaude";
+pub const EXTENSION_ID: &str = "gramini-labs.cdeck";
 const VSIX: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../extension/zclaude.vsix"
+    "/../extension/cdeck.vsix"
 ));
 const MANIFEST: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -194,12 +194,13 @@ fn installed_version(editor: &Found) -> Value {
     }
 }
 
-/// What zclaude asks of the editors on a machine. The live one runs their command-line tools;
+/// What cdeck asks of the editors on a machine. The live one runs their command-line tools;
 /// a test supplies its own, so no check or removal ever runs the person's real editor.
 pub trait Editors {
     fn status(&self) -> Value;
     fn install_all(&self, home: &Home) -> std::io::Result<Value>;
-    fn uninstall_all(&self) -> Value;
+    /// Take the extension called `id` out of every editor.
+    fn uninstall(&self, id: &str) -> Value;
 }
 
 /// The editors this machine has, asked through their own CLIs.
@@ -216,8 +217,8 @@ impl Editors for Installed<'_> {
         install_all(home, self.env, std::env::consts::OS)
     }
 
-    fn uninstall_all(&self) -> Value {
-        uninstall_all(self.env, std::env::consts::OS)
+    fn uninstall(&self, id: &str) -> Value {
+        uninstall(self.env, std::env::consts::OS, id)
     }
 }
 
@@ -270,7 +271,7 @@ pub fn install_all(home: &Home, env: &Env, os: &str) -> std::io::Result<Value> {
         let vsix = home
             .root()
             .join("tmp")
-            .join(format!("zclaude-{}.vsix", std::process::id()));
+            .join(format!("cdeck-{}.vsix", std::process::id()));
         write_vsix(&vsix)?;
         for editor in &editors {
             let ran = run(
@@ -309,11 +310,11 @@ fn set_private(_path: &Path) {}
 
 /// Remove the extension from every editor found; an editor that never had it is not a failure.
 #[must_use]
-pub fn uninstall_all(env: &Env, os: &str) -> Value {
+pub fn uninstall(env: &Env, os: &str, id: &str) -> Value {
     let results: Vec<Value> = find_editors(env, os)
         .iter()
         .map(|editor| {
-            let ran = run(&editor.bin, &["--uninstall-extension", EXTENSION_ID]);
+            let ran = run(&editor.bin, &["--uninstall-extension", id]);
             let text = format!("{}{}", ran.stdout, ran.stderr).to_lowercase();
             let absent = !ran.ok && text.contains("not installed");
             json!({
@@ -325,7 +326,7 @@ pub fn uninstall_all(env: &Env, os: &str) -> Value {
             })
         })
         .collect();
-    json!({ "extension": EXTENSION_ID, "editors": results })
+    json!({ "extension": id, "editors": results })
 }
 
 /// Editors a test answers for, so nothing runs the person's real ones.
@@ -384,7 +385,7 @@ pub(crate) mod fake {
             Ok(self.removal.clone())
         }
 
-        fn uninstall_all(&self) -> Value {
+        fn uninstall(&self, _id: &str) -> Value {
             self.note("uninstall");
             self.removal.clone()
         }
@@ -412,11 +413,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        fake_editor(
-            &bin,
-            "code",
-            "other.ext@1.0.0\ngramini-labs.zclaude@0.0.1\n",
-        );
+        fake_editor(&bin, "code", "other.ext@1.0.0\ngramini-labs.cdeck@0.0.1\n");
         fake_editor(&bin, "cursor", "other.ext@1.0.0\n");
         let env = Env::from_pairs([
             ("PATH", bin.to_str().unwrap()),
@@ -462,7 +459,7 @@ mod tests {
     #[test]
     fn removing_where_it_was_never_installed_is_not_a_failure() {
         let (_dir, env, _home) = scratch();
-        let result = uninstall_all(&env, "linux");
+        let result = uninstall(&env, "linux", EXTENSION_ID);
         let rows = result.get("editors").and_then(Value::as_array).unwrap();
         assert!(rows.iter().all(|r| r.get("ok") == Some(&Value::Bool(true))));
         assert!(

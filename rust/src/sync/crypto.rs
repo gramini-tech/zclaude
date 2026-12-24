@@ -176,7 +176,7 @@ pub const KDF: Kdf = Kdf {
 pub fn derive_key(passphrase: &str, salt: &[u8], kdf: Kdf) -> Result<Key, CryptoError> {
     if !kdf.n.is_power_of_two() || kdf.n < 2 {
         return Err(CryptoError::Format(
-            "this vault's key derivation is not in the format this zclaude reads".into(),
+            "this vault's key derivation is not in the format this cdeck reads".into(),
         ));
     }
     let log_n = u8::try_from(kdf.n.trailing_zeros()).unwrap_or(u8::MAX);
@@ -232,7 +232,7 @@ pub fn unlock_keyring(keyring: &Value, passphrase: &str) -> Result<Key, CryptoEr
     let kdf = keyring.get("kdf");
     let format = || {
         CryptoError::Format(
-            "This vault is not in the format this zclaude reads. Run `zclaude sync off --erase`, then `zclaude sync on`."
+            "This vault is not in the format this cdeck reads. Run `cdeck sync off --erase`, then `cdeck sync on`."
                 .into(),
         )
     };

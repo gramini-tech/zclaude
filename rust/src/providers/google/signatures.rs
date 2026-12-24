@@ -59,7 +59,7 @@ impl DiskSignatures {
         }
     }
 
-    /// The store under a zclaude home.
+    /// The store under a cdeck home.
     #[must_use]
     pub fn under(home: &Path) -> Self {
         Self::new(home.join("router").join("signatures"))

@@ -1,4 +1,4 @@
-//! zclaude's model of the machine: paths, profiles, the route table, usage and logins,
+//! cdeck's model of the machine: paths, profiles, the route table, usage and logins,
 //! read and written exactly as the Node version does while both run.
 
 pub mod active;

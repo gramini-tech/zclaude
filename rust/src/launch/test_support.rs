@@ -22,7 +22,7 @@ pub struct World {
 /// A scratch machine: a home, a default `~/.claude`, and a fake claude first on PATH.
 pub fn world() -> World {
     let dir = tempfile::tempdir().unwrap();
-    let home = Home::at(dir.path().join(".zclaude"));
+    let home = Home::at(dir.path().join(".cdeck"));
     std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();

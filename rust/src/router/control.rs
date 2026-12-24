@@ -1,4 +1,4 @@
-//! The control plane under `/__zclaude/` (Node's router/control.js, port spec
+//! The control plane under `/__cdeck/` (Node's router/control.js, port spec
 //! 6.2): who is asking (the router token as a bearer is the CLI; a page
 //! cookie is the browser), one-time tickets that open the local page, its
 //! fixed asset map, and the read endpoints the page re-reads when the daemon
@@ -41,7 +41,7 @@ pub trait App: Send + Sync {
     /// daemon adds the accounts from its live snapshot).
     fn overview(&self) -> Value;
 
-    /// One call of the API under `/__zclaude/api/`, answered by the area that
+    /// One call of the API under `/__cdeck/api/`, answered by the area that
     /// owns its path (`None`: no area does). Runs off the async runtime.
     fn call(
         &self,
@@ -333,7 +333,7 @@ impl Control {
         if bearer.is_some_and(|b| same(b.trim(), token)) {
             return Some(Principal::Cli);
         }
-        let id = cookie(headers, "zclaude_router_ui")?;
+        let id = cookie(headers, "cdeck_router_ui")?;
         let sessions = self
             .sessions
             .lock()
@@ -360,7 +360,7 @@ impl Control {
         let Some(principal) = self.principal(asked.headers, context.token, context.now_ms) else {
             return Err(error(
                 StatusCode::UNAUTHORIZED,
-                "open this page with `zclaude open`",
+                "open this page with `cdeck open`",
             ));
         };
         let Principal::Ui { csrf } = &principal else {
@@ -389,7 +389,7 @@ impl Control {
                 "a JSON content type is required",
             ));
         }
-        if !same(header("x-zclaude-csrf"), csrf) {
+        if !same(header("x-cdeck-csrf"), csrf) {
             return Err(error(
                 StatusCode::FORBIDDEN,
                 "the CSRF header did not match this session",
@@ -403,7 +403,7 @@ impl Control {
         let now = context.now_ms;
         let route = (
             asked.method.as_str(),
-            asked.path.trim_start_matches("/__zclaude"),
+            asked.path.trim_start_matches("/__cdeck"),
         );
         if let ("GET", "/app") = route
             && let Some(ticket) = asked
@@ -415,7 +415,7 @@ impl Control {
         let Some(principal) = self.principal(asked.headers, context.token, now) else {
             return error(
                 StatusCode::UNAUTHORIZED,
-                "open this page with `zclaude router open`",
+                "open this page with `cdeck router open`",
             );
         };
         match route {
@@ -434,7 +434,7 @@ impl Control {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .insert(ticket.clone(), (now + TICKET_MS, embed));
-                let url = format!("http://{}/__zclaude/app?ticket={ticket}", context.host);
+                let url = format!("http://{}/__cdeck/app?ticket={ticket}", context.host);
                 send(
                     StatusCode::OK,
                     &json!({ "ticket": ticket, "url": url, "expiresInMs": TICKET_MS }),
@@ -531,10 +531,10 @@ impl Control {
             "SameSite=Strict"
         };
         let headers = response.headers_mut();
-        headers.insert("location", HeaderValue::from_static("/__zclaude/app"));
+        headers.insert("location", HeaderValue::from_static("/__cdeck/app"));
         for cookie in [
-            format!("zclaude_router_ui={id}; Path=/__zclaude/; HttpOnly; {site}; Max-Age={age}"),
-            format!("zclaude_router_csrf={csrf}; Path=/__zclaude/; {site}; Max-Age={age}"),
+            format!("cdeck_router_ui={id}; Path=/__cdeck/; HttpOnly; {site}; Max-Age={age}"),
+            format!("cdeck_router_csrf={csrf}; Path=/__cdeck/; {site}; Max-Age={age}"),
         ] {
             if let Ok(value) = HeaderValue::from_str(&cookie) {
                 headers.append("set-cookie", value);
@@ -621,9 +621,9 @@ mod tests {
         );
         let cookies_of = |embed: Option<&str>| {
             let minted =
-                body(control.handle(&ask(&post, "/__zclaude/ticket", embed, &cli), &context));
+                body(control.handle(&ask(&post, "/__cdeck/ticket", embed, &cli), &context));
             let query = format!("ticket={}", minted["ticket"].as_str().unwrap());
-            let opened = control.handle(&ask(&get, "/__zclaude/app", Some(&query), &cli), &context);
+            let opened = control.handle(&ask(&get, "/__cdeck/app", Some(&query), &cli), &context);
             opened
                 .headers()
                 .get_all("set-cookie")
@@ -648,10 +648,10 @@ mod tests {
             framed[0].contains("HttpOnly"),
             "the session stays out of the page's reach"
         );
-        let page = control.handle(&ask(&get, "/__zclaude/app", None, &cli), &context);
+        let page = control.handle(&ask(&get, "/__cdeck/app", None, &cli), &context);
         assert_eq!(page.headers()["content-security-policy"], APP_CSP);
         assert!(APP_CSP.contains("frame-ancestors vscode-webview:"));
-        let script = control.handle(&ask(&get, "/__zclaude/app/app.js", None, &cli), &context);
+        let script = control.handle(&ask(&get, "/__cdeck/app/app.js", None, &cli), &context);
         assert_eq!(script.headers()["content-security-policy"], CSP);
         assert!(CSP.contains("frame-ancestors 'none'"));
     }
@@ -676,24 +676,24 @@ mod tests {
         let none = HeaderMap::new();
         assert_eq!(
             control
-                .handle(&ask(&post, "/__zclaude/ticket", None, &none), &context)
+                .handle(&ask(&post, "/__cdeck/ticket", None, &none), &context)
                 .status(),
             401
         );
-        let minted = body(control.handle(&ask(&post, "/__zclaude/ticket", None, &cli), &context));
+        let minted = body(control.handle(&ask(&post, "/__cdeck/ticket", None, &cli), &context));
         let ticket = minted["ticket"].as_str().unwrap().to_owned();
         assert!(
             minted["url"]
                 .as_str()
                 .unwrap()
-                .starts_with("http://127.0.0.1:34317/__zclaude/app?ticket=")
+                .starts_with("http://127.0.0.1:34317/__cdeck/app?ticket=")
         );
         let query = format!("ticket={ticket}");
-        let opened = control.handle(&ask(&get, "/__zclaude/app", Some(&query), &none), &context);
+        let opened = control.handle(&ask(&get, "/__cdeck/app", Some(&query), &none), &context);
         assert_eq!(opened.status(), 303);
         assert_eq!(
             opened.headers()["location"],
-            "/__zclaude/app",
+            "/__cdeck/app",
             "the one page the ticket opens"
         );
         let cookies: Vec<String> = opened
@@ -703,42 +703,42 @@ mod tests {
             .map(|v| v.to_str().unwrap().to_owned())
             .collect();
         assert!(
-            cookies[0].starts_with("zclaude_router_ui=")
+            cookies[0].starts_with("cdeck_router_ui=")
                 && cookies[0].contains("HttpOnly; SameSite=Strict")
         );
         assert_eq!(opened.headers()["content-security-policy"], CSP);
         assert_eq!(
             control
-                .handle(&ask(&get, "/__zclaude/app", Some(&query), &none), &context)
+                .handle(&ask(&get, "/__cdeck/app", Some(&query), &none), &context)
                 .status(),
             403,
             "one use only"
         );
         let id = cookies[0]
-            .trim_start_matches("zclaude_router_ui=")
+            .trim_start_matches("cdeck_router_ui=")
             .split(';')
             .next()
             .unwrap();
         let mut page = HeaderMap::new();
         page.insert(
             "cookie",
-            HeaderValue::from_str(&format!("other=1; zclaude_router_ui={id}")).unwrap(),
+            HeaderValue::from_str(&format!("other=1; cdeck_router_ui={id}")).unwrap(),
         );
         assert_eq!(
             control
-                .handle(&ask(&post, "/__zclaude/ticket", None, &page), &context)
+                .handle(&ask(&post, "/__cdeck/ticket", None, &page), &context)
                 .status(),
             403,
             "the page cannot mint"
         );
         assert_eq!(
-            body(control.handle(&ask(&get, "/__zclaude/api/state", None, &page), &context))["router"]
+            body(control.handle(&ask(&get, "/__cdeck/api/state", None, &page), &context))["router"]
                 ["port"],
             1
         );
         assert_eq!(
             control
-                .handle(&ask(&get, "/__zclaude/nope", None, &page), &context)
+                .handle(&ask(&get, "/__cdeck/nope", None, &page), &context)
                 .status(),
             404
         );
@@ -761,9 +761,9 @@ mod tests {
             "authorization",
             HeaderValue::from_str(&format!("Bearer {TOKEN}")).unwrap(),
         );
-        let minted = body(control.handle(&ask(&post, "/__zclaude/ticket", None, &cli), &context));
+        let minted = body(control.handle(&ask(&post, "/__cdeck/ticket", None, &cli), &context));
         let query = format!("ticket={}", minted["ticket"].as_str().unwrap());
-        let opened = control.handle(&ask(&get, "/__zclaude/app", Some(&query), &cli), &context);
+        let opened = control.handle(&ask(&get, "/__cdeck/app", Some(&query), &cli), &context);
         let first_cookie = opened
             .headers()
             .get_all("set-cookie")
@@ -773,20 +773,16 @@ mod tests {
         let id = first_cookie
             .to_str()
             .unwrap()
-            .trim_start_matches("zclaude_router_ui=")
+            .trim_start_matches("cdeck_router_ui=")
             .split(';')
             .next()
             .unwrap();
         let mut page = HeaderMap::new();
         page.insert(
             "cookie",
-            HeaderValue::from_str(&format!("zclaude_router_ui={id}")).unwrap(),
+            HeaderValue::from_str(&format!("cdeck_router_ui={id}")).unwrap(),
         );
-        for gone in [
-            "/__zclaude/ui",
-            "/__zclaude/ui/app.js",
-            "/__zclaude/ui/app.css",
-        ] {
+        for gone in ["/__cdeck/ui", "/__cdeck/ui/app.js", "/__cdeck/ui/app.css"] {
             assert_eq!(
                 control
                     .handle(&ask(&get, gone, None, &page), &context)
@@ -796,7 +792,7 @@ mod tests {
             );
         }
         let favicon = control.handle(
-            &ask(&get, "/__zclaude/app/favicon.svg", None, &page),
+            &ask(&get, "/__cdeck/app/favicon.svg", None, &page),
             &context,
         );
         assert_eq!(favicon.status(), 200);
@@ -823,10 +819,7 @@ mod tests {
             HeaderValue::from_str(&format!("Bearer {TOKEN}")).unwrap(),
         );
         let get = Method::GET;
-        let log = body(control.handle(
-            &ask(&get, "/__zclaude/api/log", Some("n=3"), &cli),
-            &context,
-        ));
+        let log = body(control.handle(&ask(&get, "/__cdeck/api/log", Some("n=3"), &cli), &context));
         let ats: Vec<u64> = log["entries"]
             .as_array()
             .unwrap()

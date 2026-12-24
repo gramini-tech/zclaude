@@ -207,7 +207,7 @@ fn a_consent_made_as_another_account_is_refused_with_the_way_to_try_again_and_no
                 && text.contains("Try again"),
             "{text}"
         );
-        // A second answer for the same attempt is not one zclaude asked for.
+        // A second answer for the same attempt is not one cdeck asked for.
         let again = http
             .get(format!("{base}/callback?code=x&state={}", q["state"]))
             .send()

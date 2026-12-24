@@ -13,7 +13,7 @@ use crate::sync::error::Result;
 use crate::sync::ops::{connect, round_on};
 use crate::sync::watch::{Deps, TICK_MS, Watch, notify_join};
 
-/// Run the watch until sync is turned off (`zclaude sync watch`). Ends with `Ok` when sync is off,
+/// Run the watch until sync is turned off (`cdeck sync watch`). Ends with `Ok` when sync is off,
 /// so the service manager leaves the job down until `sync on` starts it again.
 pub fn run_watch(home: &Home, env: &Env) -> Result<()> {
     let label = crate::model::router_state::hostname();

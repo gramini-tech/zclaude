@@ -23,7 +23,7 @@ fn temp_for(path: &Path) -> std::path::PathBuf {
     path.with_file_name(name)
 }
 
-/// Write `text` to `path` atomically with the given mode (0600 for zclaude's files).
+/// Write `text` to `path` atomically with the given mode (0600 for cdeck's files).
 pub fn write_text_atomic(path: &Path, text: &str, mode: u32) -> io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         make_private_dir(dir)?;

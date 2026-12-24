@@ -8,11 +8,11 @@ use serde_json::{Value, json};
 
 use crate::accounts::client;
 
-/// `zclaude account list [--json]`.
+/// `cdeck account list [--json]`.
 pub fn list(parsed: &Parsed, env: &Env) -> Outcome {
     let rows = client::connect(env)?.get("profiles")?;
     if parsed.flag("usage") {
-        cli::info("`account list --usage` moved: `zclaude usage` prints the table.");
+        cli::info("`account list --usage` moved: `cdeck usage` prints the table.");
     }
     if parsed.flag("json") {
         cli::print_json(&rows);
@@ -22,7 +22,7 @@ pub fn list(parsed: &Parsed, env: &Env) -> Outcome {
     Ok(exit::OK)
 }
 
-/// `zclaude account show <name> [--json]`.
+/// `cdeck account show <name> [--json]`.
 pub fn show(parsed: &Parsed, env: &Env) -> Outcome {
     let name = parsed.arg(1).unwrap_or_default();
     let payload = client::profile(&client::connect(env)?, name, None)?;
@@ -34,7 +34,7 @@ pub fn show(parsed: &Parsed, env: &Env) -> Outcome {
     Ok(exit::OK)
 }
 
-/// `zclaude account best [--tier T2]`: which account Auto would start a session on.
+/// `cdeck account best [--tier T2]`: which account Auto would start a session on.
 pub fn best(parsed: &Parsed, env: &Env) -> Outcome {
     let tier = parsed.value("tier").unwrap_or("T2");
     let payload = client::connect(env)?.get(&format!("best?tier={tier}"))?;
@@ -70,7 +70,7 @@ pub fn environment_problems(env: &Env) -> Vec<Value> {
     if let Some(pinned) = env.pick("CLAUDE_CONFIG_DIR") {
         problems.push(json!({
             "what": format!("This shell exports CLAUDE_CONFIG_DIR={pinned}"),
-            "fix": "Your default Claude Code login is unreachable from here. Unset it, or use `zclaude account shell` instead of a pinned shell.",
+            "fix": "Your default Claude Code login is unreachable from here. Unset it, or use `cdeck account shell` instead of a pinned shell.",
         }));
     }
     let inherited = crate::launch::envs::overriding_auth_vars(env);
@@ -91,7 +91,7 @@ pub fn environment_problems(env: &Env) -> Vec<Value> {
     problems
 }
 
-/// `zclaude account check [--fix]`: what is wrong with the profiles and the shell.
+/// `cdeck account check [--fix]`: what is wrong with the profiles and the shell.
 pub fn check(parsed: &Parsed, env: &Env) -> Outcome {
     let fix = parsed.flag("fix");
     let body = json!({ "environment": environment_problems(env), "fix": fix });

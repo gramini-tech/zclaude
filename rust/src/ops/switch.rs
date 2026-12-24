@@ -2,7 +2,7 @@
 //! Code's own default login, `on` puts back what it took away (Node's
 //! kill-switch.js).
 //!
-//! The marker file comes first, which every shim and `zclaude exec` honour
+//! The marker file comes first, which every shim and `cdeck exec` honour
 //! before anything else, so the switch holds even for a shim this run cannot
 //! remove. Then routing is turned off (the router serves the sessions still
 //! pointed at it and stops by itself) and the shims, their PATH line and the
@@ -71,7 +71,7 @@ pub(crate) fn off(ctx: &Ctx<'_>, call: &Call) -> Reply {
     let removed = shims::uninstall(ctx)?;
     invalidate_launch_table(ctx.home)
         .map_err(|e| io_error("could not drop the launch table", &e))?;
-    tracing::info!(?record, "zclaude is off");
+    tracing::info!(?record, "cdeck is off");
     (ctx.emit)(json!({ "kind": "off", "off": true }));
     let mut body = serde_json::Map::new();
     body.insert("off".into(), true.into());
@@ -107,7 +107,7 @@ pub(crate) fn on(ctx: &Ctx<'_>) -> Reply {
             return Err(error);
         }
     }
-    tracing::info!(?record, "zclaude is on");
+    tracing::info!(?record, "cdeck is on");
     (ctx.emit)(json!({ "kind": "off", "off": false }));
     Ok(json!({ "off": false, "restored": Value::Object(record_fields(record.as_ref())) }))
 }
@@ -247,12 +247,12 @@ mod tests {
             emit: &emit,
         };
         crate::ops::shims::install(&ctx).unwrap();
-        assert!(std::fs::read_to_string(&rc).unwrap().contains("zclaude"));
+        assert!(std::fs::read_to_string(&rc).unwrap().contains("cdeck"));
         run(&home, "POST", "off").unwrap();
         assert_eq!(std::fs::read_to_string(&rc).unwrap(), "alias a=b\n");
         run(&home, "POST", "on").unwrap();
         assert!(
-            std::fs::read_to_string(&rc).unwrap().contains("zclaude"),
+            std::fs::read_to_string(&rc).unwrap().contains("cdeck"),
             "on puts back what off took"
         );
     }

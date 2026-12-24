@@ -50,11 +50,11 @@ function askRecoveryPassphrase(problem = null) {
 }
 
 /**
- * Set up sync from the editor, with no terminal: zclaude runs as
+ * Set up sync from the editor, with no terminal: cdeck runs as
  * `sync on --editor` and says each step as a JSON line on stdout, taking the
  * passphrase on its stdin (the sync lane's editor channel). The Google page
  * opens in the browser, the recovery passphrase is asked in VS Code's own
- * masked input box and handed to zclaude on its stdin, and a machine that
+ * masked input box and handed to cdeck on its stdin, and a machine that
  * joins shows the code to approve, with the passphrase as the other way in.
  * Nothing says it is done before the vault is open.
  */
@@ -124,7 +124,7 @@ async function syncOn() {
         kept: "this machine already had the key",
       }[finished.how] ?? "done";
     tell(
-      `Sync is on${finished.email ? ` as ${finished.email}` : ""}: ${how}. Other machines join from their own zclaude.`,
+      `Sync is on${finished.email ? ` as ${finished.email}` : ""}: ${how}. Other machines join from their own cdeck.`,
     );
   } else if (outcome.code !== 0) {
     const reason =
@@ -154,11 +154,11 @@ async function pickMachine(machines) {
 
 /**
  * Sign another machine's Claude accounts in from here
- * (`zclaude sync login <machine> --editor`): one page opens listing each
+ * (`cdeck sync login <machine> --editor`): one page opens listing each
  * account with its own link, to paste into the browser profile where that
  * account is signed in, and each login reaches that machine sealed to it. Each
  * step is a JSON line on stdout (the sync lane's editor channel). Progress is
- * one notification; the page's address is also written to the zclaude output.
+ * one notification; the page's address is also written to the cdeck output.
  */
 async function syncLogin() {
   if (!locate()) {
@@ -247,7 +247,7 @@ async function syncOff() {
     {
       modal: true,
       detail:
-        "zclaude signs out of Google here and forgets the vault key. Profiles on this machine stay as they are; the vault and your other machines are untouched.",
+        "cdeck signs out of Google here and forgets the vault key. Profiles on this machine stay as they are; the vault and your other machines are untouched.",
     },
     "Stop syncing",
   );

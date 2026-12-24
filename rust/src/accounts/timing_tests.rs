@@ -11,8 +11,8 @@ use crate::accounts::test_support::{Scratch, rich_default};
 fn the_fast_checks_are_microseconds_and_an_up_to_date_profile_plans_nothing() {
     let scratch = Scratch::new();
     rich_default(&scratch);
-    let config = scratch.path("zclaude/profiles/a/home");
-    let root = scratch.path("zclaude/profiles/a");
+    let config = scratch.path("cdeck/profiles/a/home");
+    let root = scratch.path("cdeck/profiles/a");
     std::fs::create_dir_all(&config).unwrap();
     let config = config.to_string_lossy().into_owned();
     let default = scratch.default_dir();

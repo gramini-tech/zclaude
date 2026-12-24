@@ -53,7 +53,7 @@ pub enum Action {
 /// Who a profile value belongs to, where that can be told: a Claude account's uuid and
 /// organisation, a Z.ai account's email (which travels with its key), a server of the owner's
 /// own by its address and model. `None` when it cannot be told. Reads the synced record
-/// (`sync::local::portable`), or its version 1 shape as an earlier zclaude wrote it.
+/// (`sync::local::portable`), or its version 1 shape as an earlier cdeck wrote it.
 #[must_use]
 pub fn profile_identity(value: &Value, secret: Option<&Value>) -> Option<String> {
     let value = &crate::model::registry::v1::convert_synced(value).unwrap_or_else(|| value.clone());

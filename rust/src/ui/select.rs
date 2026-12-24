@@ -71,7 +71,7 @@ struct Pointer {
     last_active: Option<usize>,
 }
 
-/// A select prompt. Values are strings, as every zclaude choice is a word.
+/// A select prompt. Values are strings, as every cdeck choice is a word.
 #[derive(Debug, Clone)]
 pub struct Select {
     pub message: String,

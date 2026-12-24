@@ -1,11 +1,11 @@
-//! `zclaude mcp`: a stdio MCP server with one tool, `antigravity_task`, that hands a whole
-//! research task to `agy` over ACP; `zclaude setup mcp`, which registers it (and a subagent
-//! that uses it) in Claude Code's config; and `zclaude setup editor --acp`, which points Zed
+//! `cdeck mcp`: a stdio MCP server with one tool, `antigravity_task`, that hands a whole
+//! research task to `agy` over ACP; `cdeck setup mcp`, which registers it (and a subagent
+//! that uses it) in Claude Code's config; and `cdeck setup editor --acp`, which points Zed
 //! and `JetBrains` at `agy acp`.
 
 mod acp_editor;
 pub mod logins;
-mod register;
+pub(crate) mod register;
 mod server;
 mod task;
 
@@ -23,13 +23,13 @@ use crate::providers::harness::antigravity::Antigravity;
 pub use register::{AgentFile, SERVER_KEY};
 pub use server::{SERVER_NAME, TOOL};
 
-/// `zclaude mcp`: serve MCP on stdin and stdout until the client closes the pipe. Nothing but
+/// `cdeck mcp`: serve MCP on stdin and stdout until the client closes the pipe. Nothing but
 /// protocol goes to stdout.
 pub fn serve_stdio(env: &Env) -> std::process::ExitCode {
     let home = match Home::from_env(env) {
         Ok(home) => home,
         Err(error) => {
-            eprintln!("zclaude mcp: {error}");
+            eprintln!("cdeck mcp: {error}");
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -65,7 +65,7 @@ pub fn serve_stdio(env: &Env) -> std::process::ExitCode {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("zclaude mcp: {error}");
+            eprintln!("cdeck mcp: {error}");
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -75,7 +75,7 @@ pub fn serve_stdio(env: &Env) -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
-/// `zclaude setup mcp` and `zclaude setup editor --acp`.
+/// `cdeck setup mcp` and `cdeck setup editor --acp`.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.arg(0) {
         Some("mcp") => register::command(parsed, env),

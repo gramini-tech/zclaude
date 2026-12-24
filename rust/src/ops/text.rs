@@ -10,7 +10,7 @@ pub fn state_text(state: &str) -> Option<&'static str> {
         "unauthorized" => "sign in to see usage",
         "dead" => "login expired",
         // The access token is spent and something else (Claude Code, a live
-        // session) renews it; zclaude does not race it.
+        // session) renews it; cdeck does not race it.
         "stale-token" => "access token expired; Claude Code renews it",
         "throttled" => "usage rate limited, try again shortly",
         "offline" | "error" => "usage unavailable",
@@ -44,7 +44,7 @@ pub fn sign_in_hint(state: &str, profile: &str, builtin: bool) -> Option<SignInH
     let how = if builtin {
         "launch it; Claude Code asks for a login itself".to_owned()
     } else {
-        format!("run `zclaude account login {profile}`")
+        format!("run `cdeck account login {profile}`")
     };
     Some(SignInHint { why, how })
 }
@@ -59,7 +59,7 @@ mod tests {
         assert_eq!(sign_in_hint("throttled", "work", false), None);
         let hint = sign_in_hint("dead", "work", false).unwrap();
         assert_eq!(hint.why, "login expired");
-        assert_eq!(hint.how, "run `zclaude account login work`");
+        assert_eq!(hint.how, "run `cdeck account login work`");
         let default = sign_in_hint("unauthorized", "claude", true).unwrap();
         assert_eq!(
             default.how,

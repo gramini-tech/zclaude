@@ -7,14 +7,14 @@ use crate::sync::state::StateError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {
-    /// Google no longer lets zclaude in (revoked, password change, six months unused).
+    /// Google no longer lets cdeck in (revoked, password change, six months unused).
     #[error(
-        "Google no longer accepts zclaude's sign-in ({0}). Run `zclaude sync on` to sign in again."
+        "Google no longer accepts cdeck's sign-in ({0}). Run `cdeck sync on` to sign in again."
     )]
     SignedOut(String),
     /// The vault was made again under another key and this machine still holds the old one.
     #[error(
-        "The vault in Drive was made again, and this machine's key does not open it. Run `zclaude sync off`, then `zclaude sync on` to join the new one."
+        "The vault in Drive was made again, and this machine's key does not open it. Run `cdeck sync off`, then `cdeck sync on` to join the new one."
     )]
     WrongVaultKey,
     /// No answer came: this machine is offline or just awake, or the service (named) is down.

@@ -1,1 +1,1 @@
-0 */6 * * * /Users/u/.zclaude/bin/zclaude self renew >/dev/null 2>&1 # zclaude renew 9da23ec5
+0 */6 * * * /Users/u/.cdeck/bin/cdeck self renew >/dev/null 2>&1 # cdeck renew 9da23ec5

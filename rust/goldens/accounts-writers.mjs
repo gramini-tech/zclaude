@@ -31,9 +31,9 @@ await mkdir(root, { recursive: true });
 const environment = {
   ...process.env,
   HOME: path.join(root, "home"),
-  ZCLAUDE_HOME: path.join(root, "zclaude"),
+  CDECK_HOME: path.join(root, "cdeck"),
   // Keeps every Keychain call off the real one.
-  ZCLAUDE_NO_KEYCHAIN: "1",
+  CDECK_NO_KEYCHAIN: "1",
 };
 delete environment.CLAUDE_CONFIG_DIR;
 delete environment.ZAI_API_KEY;
@@ -91,7 +91,7 @@ function changeTracker() {
   };
 }
 const delta = changeTracker();
-const home = (name) => path.join(root, "zclaude", "profiles", name, "home");
+const home = (name) => path.join(root, "cdeck", "profiles", name, "home");
 const write = async (relative, text) => {
   const target = path.join(root, relative);
   await mkdir(path.dirname(target), { recursive: true });
@@ -108,7 +108,7 @@ async function step(op, run) {
 // What the main setup already holds. These are inputs the writers read, written
 // plainly; nothing below is a writer's output.
 const settings = {
-  env: { ANTHROPIC_API_KEY: "sk-must-not-cross", ZCLAUDE_SAY: "hi", ANTHROPIC_MODEL: "claude-z" },
+  env: { ANTHROPIC_API_KEY: "sk-must-not-cross", CDECK_SAY: "hi", ANTHROPIC_MODEL: "claude-z" },
   model: "claude-z",
   hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo hi" }] }] },
   permissions: { allow: ["Bash(ls)"] },
@@ -202,11 +202,11 @@ await step(
   {
     op: "saveCredential",
     profile: "zai",
-    credential: { apiKey: "id.deadbeefsecret", email: "me@z.ai", userId: "u-1", keyName: "zclaude", source: "oauth" },
+    credential: { apiKey: "id.deadbeefsecret", email: "me@z.ai", userId: "u-1", keyName: "cdeck", source: "oauth" },
   },
   async () => {
     const { location } = await store.saveCredential(
-      { apiKey: "id.deadbeefsecret", email: "me@z.ai", userId: "u-1", keyName: "zclaude", source: "oauth" },
+      { apiKey: "id.deadbeefsecret", email: "me@z.ai", userId: "u-1", keyName: "cdeck", source: "oauth" },
       { env: environment, platform: "linux", profile: "zai" },
     );
     return { location };
@@ -223,7 +223,7 @@ await step({ op: "patchRegistered", name: "work", patch: { account: binding } },
   const next = await registry.patchRegistered("work", { account: binding }, environment);
   return { dir: next.dir };
 });
-await step({ op: "writeFile", path: "zclaude/profiles/work/home/.credentials.json" }, async () => ({
+await step({ op: "writeFile", path: "cdeck/profiles/work/home/.credentials.json" }, async () => ({
   text: `${JSON.stringify(
     {
       claudeAiOauth: {
@@ -256,7 +256,7 @@ await step({ op: "keepShadow", profile: "work" }, async () => {
 });
 
 // ------------------------------------------------------------- the settings
-const workRoot = path.join(root, "zclaude", "profiles", "work");
+const workRoot = path.join(root, "cdeck", "profiles", "work");
 await step({ op: "syncSettings", profile: "work", provider: "anthropic" }, async () => {
   const done = await sync.syncSettings({
     defaultDir: path.join(root, "home", ".claude"),
@@ -268,7 +268,7 @@ await step({ op: "syncSettings", profile: "work", provider: "anthropic" }, async
 });
 // A change made inside the profile (a /permissions change there), then a sync
 // that folds it back into the main settings.
-await step({ op: "writeFile", path: "zclaude/profiles/work/home/settings.json" }, async () => {
+await step({ op: "writeFile", path: "cdeck/profiles/work/home/settings.json" }, async () => {
   const text = await readFile(path.join(home("work"), "settings.json"), "utf8");
   const current = JSON.parse(text);
   current.permissions.allow.push("Read");
@@ -289,13 +289,13 @@ await step({ op: "syncSettings", profile: "zai", provider: "zai" }, async () => 
   const done = await sync.syncSettings({
     defaultDir: path.join(root, "home", ".claude"),
     configDir: home("zai"),
-    profileRootDir: path.join(root, "zclaude", "profiles", "zai"),
+    profileRootDir: path.join(root, "cdeck", "profiles", "zai"),
     provider: "zai",
   });
   return { folded: done.folded, error: done.error };
 });
 const inject = { ANTHROPIC_BASE_URL: "http://127.0.0.1:34317", ANTHROPIC_AUTH_TOKEN: "zcr_test" };
-await step({ op: "writeInjectSettings", profileRoot: "zclaude/profiles/work", inject }, async () => ({
+await step({ op: "writeInjectSettings", profileRoot: "cdeck/profiles/work", inject }, async () => ({
   path: await sync.writeInjectSettings({ profileRootDir: workRoot, inject }),
 }));
 
@@ -363,7 +363,7 @@ await step({ op: "detach", profile: "zai", item: "skills" }, async () => {
   await mkdir(path.join(record.dir, "skills"));
   return { dir: record.dir };
 });
-await step({ op: "writeFile", path: "zclaude/profiles/zai/home/skills/mine/SKILL.md" }, async () => ({
+await step({ op: "writeFile", path: "cdeck/profiles/zai/home/skills/mine/SKILL.md" }, async () => ({
   text: "# mine\n",
 }));
 await step({ op: "linkShares", profile: "zai", share: { config: true, history: false } }, relinkZai);
@@ -374,10 +374,10 @@ await step({ op: "detach", profile: "zai", item: "skills" }, async () => {
   await mkdir(path.join(record.dir, "skills"));
   return { dir: record.dir };
 });
-await step({ op: "writeFile", path: "zclaude/profiles/zai/home/skills/common/SKILL.md" }, async () => ({
+await step({ op: "writeFile", path: "cdeck/profiles/zai/home/skills/common/SKILL.md" }, async () => ({
   text: "# the profile's own\n",
 }));
-await step({ op: "writeFile", path: "zclaude/profiles/zai/home/skills/other/NOTE.md" }, async () => ({
+await step({ op: "writeFile", path: "cdeck/profiles/zai/home/skills/other/NOTE.md" }, async () => ({
   text: "only here\n",
 }));
 await step({ op: "linkShares", profile: "zai", share: { config: true, history: false } }, relinkZai);

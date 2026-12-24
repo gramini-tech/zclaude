@@ -12,7 +12,7 @@ const ROLES = Object.freeze([
   { role: "documentation", detail: "documentation subagents" },
 ]);
 
-/** What each mode does, as `zclaude account roles` words it. */
+/** What each mode does, as `cdeck account roles` words it. */
 const MODES = Object.freeze({
   failover: "one master does all of a session's work; the next most urgent master takes over when it is spent",
   balance:

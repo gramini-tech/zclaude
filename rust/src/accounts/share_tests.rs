@@ -9,14 +9,14 @@ use crate::accounts::share::{
 use crate::accounts::test_support::{Scratch, put, rich_default};
 
 fn config_dir(scratch: &Scratch, name: &str) -> String {
-    let path = scratch.path(&format!("zclaude/profiles/{name}/home"));
+    let path = scratch.path(&format!("cdeck/profiles/{name}/home"));
     std::fs::create_dir_all(&path).unwrap();
     path.to_string_lossy().into_owned()
 }
 
 fn profile_root(scratch: &Scratch, name: &str) -> String {
     scratch
-        .path(&format!("zclaude/profiles/{name}"))
+        .path(&format!("cdeck/profiles/{name}"))
         .to_string_lossy()
         .into_owned()
 }

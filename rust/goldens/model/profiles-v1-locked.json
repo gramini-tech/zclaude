@@ -3,7 +3,7 @@
     "work": {
       "name": "work",
       "provider": "anthropic",
-      "dir": "/Users/u/.zclaude/profiles/work/home",
+      "dir": "/Users/u/.cdeck/profiles/work/home",
       "share": {
         "config": true,
         "history": false
@@ -29,7 +29,7 @@
     "glm": {
       "name": "glm",
       "provider": "zai",
-      "dir": "/Users/u/.zclaude/profiles/glm/home",
+      "dir": "/Users/u/.cdeck/profiles/glm/home",
       "share": {
         "config": true,
         "history": true

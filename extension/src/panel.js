@@ -1,6 +1,6 @@
 // The console in an editor tab: a webview that frames the page the daemon serves.
 //
-// The daemon mints a one-time link for it (the same call `zclaude open --print` makes,
+// The daemon mints a one-time link for it (the same call `cdeck open --print` makes,
 // marked for a frame), and the webview holds nothing but an iframe on that link. The
 // webview's own policy lets the frame reach the daemon's origin and nothing else, runs
 // no script and styles the frame with one nonce'd rule; the page inside is the daemon's
@@ -14,7 +14,7 @@ const { randomBytes } = require("node:crypto");
 const { log, state, tell } = require("./host.js");
 const { escapeHtml } = require("./html.js");
 
-const VIEW_TYPE = "zclaude.console";
+const VIEW_TYPE = "cdeck.console";
 
 /** The origin of a link: where the frame may connect, which is all the policy lets it. */
 function originOf(link) {
@@ -35,7 +35,7 @@ function consoleHtml(link, nonce) {
     '<html lang="en"><head><meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${policy}">`,
     `<style nonce="${nonce}">${fill}</style></head>`,
-    `<body><iframe src="${escapeHtml(link)}" title="zclaude console"></iframe></body></html>`,
+    `<body><iframe src="${escapeHtml(link)}" title="cdeck console"></iframe></body></html>`,
   ].join("\n");
 }
 
@@ -50,7 +50,7 @@ async function openConsole() {
     return;
   }
   if (!state.panel) {
-    state.panel = vscode.window.createWebviewPanel(VIEW_TYPE, "zclaude", vscode.ViewColumn.Active, {
+    state.panel = vscode.window.createWebviewPanel(VIEW_TYPE, "cdeck", vscode.ViewColumn.Active, {
       enableScripts: false,
       retainContextWhenHidden: true,
     });

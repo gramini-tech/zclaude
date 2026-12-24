@@ -1,9 +1,9 @@
 //! The wordmark shown on interactive launches (Node's ui/font.js and
-//! ui/banner.js): "zclaude" drawn from a pixel font with half-block
+//! ui/banner.js): "cdeck" drawn from a pixel font with half-block
 //! characters, two square pixels per cell, a left-to-right gradient per half
 //! and a one-pixel drop shadow. Truecolor when the terminal says so, else the
 //! nearest of the 256 colours, else plain glyphs without the shadow; under
-//! 69 columns, one line.
+//! 52 columns, one line.
 
 use crate::model::cli::Style;
 use crate::model::env::Env;
@@ -11,25 +11,9 @@ use crate::model::env::Env;
 /// Every glyph is 12 pixels tall: rows 0-3 hold ascenders, rows 4-11 the x-height.
 pub const GLYPH_HEIGHT: usize = 12;
 
-const Z: [&str; 12] = [
-    "........", "........", "........", "........", "########", "########", ".....###", "....###.",
-    "..###...", ".###....", "########", "########",
-];
 const C: [&str; 12] = [
     "........", "........", "........", "........", "..######", ".#######", "###.....", "##......",
     "##......", "###.....", ".#######", "..######",
-];
-const L: [&str; 12] = [
-    "###..", "###..", ".##..", ".##..", ".##..", ".##..", ".##..", ".##..", ".##..", ".##..",
-    ".####", "..###",
-];
-const A: [&str; 12] = [
-    "........", "........", "........", "........", ".######.", "########", "##....##", "##....##",
-    "##....##", "###..###", "########", ".####.##",
-];
-const U: [&str; 12] = [
-    "........", "........", "........", "........", "##....##", "##....##", "##....##", "##....##",
-    "##....##", "###..###", "########", ".####.##",
 ];
 const D: [&str; 12] = [
     "......##", "......##", "......##", "......##", ".#######", "########", "##....##", "##....##",
@@ -40,28 +24,30 @@ const E: [&str; 12] = [
     "########", "##......", ".#######", "..######",
 ];
 
+const K: [&str; 12] = [
+    "##......", "##......", "##......", "##......", "##...###", "##..###.", "##.###..", "#####...",
+    "#####...", "##.###..", "##..###.", "##...###",
+];
+
 fn glyph(letter: char) -> Option<&'static [&'static str; 12]> {
     match letter {
-        'z' => Some(&Z),
         'c' => Some(&C),
-        'l' => Some(&L),
-        'a' => Some(&A),
-        'u' => Some(&U),
         'd' => Some(&D),
         'e' => Some(&E),
+        'k' => Some(&K),
         _ => None,
     }
 }
 
-/// The colour groups: the "z" and the "claude" halves get their own gradients.
-pub const GROUP_Z: i8 = 1;
-pub const GROUP_CLAUDE: i8 = 2;
+/// The colour groups: the "c" and the "deck" parts get their own gradients.
+pub const GROUP_C: i8 = 1;
+pub const GROUP_DECK: i8 = 2;
 const SHADOW: i8 = -1;
 
 pub type Rgb = [u8; 3];
 
-pub const PALETTE_Z: [Rgb; 2] = [[94, 196, 255], [124, 138, 255]];
-pub const PALETTE_CLAUDE: [Rgb; 2] = [[255, 184, 108], [236, 102, 84]];
+pub const PALETTE_C: [Rgb; 2] = [[94, 196, 255], [124, 138, 255]];
+pub const PALETTE_DECK: [Rgb; 2] = [[255, 184, 108], [236, 102, 84]];
 pub const PALETTE_SHADOW: Rgb = [74, 74, 86];
 
 const LETTER_GAP: usize = 2;
@@ -97,7 +83,7 @@ pub struct Layout {
 /// Lay out the wordmark, with its shadow or without.
 #[must_use]
 pub fn layout(shadow: bool) -> Layout {
-    let parts = [("z", GROUP_Z), ("claude", GROUP_CLAUDE)];
+    let parts = [("c", GROUP_C), ("deck", GROUP_DECK)];
     let mut columns: Vec<Option<Vec<i8>>> = Vec::new();
     let mut spans = Vec::new();
     for (part_index, (text, group)) in parts.iter().enumerate() {
@@ -106,7 +92,7 @@ pub fn layout(shadow: bool) -> Layout {
         }
         let start = columns.len();
         for (letter_index, letter) in text.chars().enumerate() {
-            let rows = glyph(letter).unwrap_or(&Z);
+            let rows = glyph(letter).unwrap_or(&C);
             if letter_index > 0 {
                 columns.extend(std::iter::repeat_n(None, LETTER_GAP));
             }
@@ -173,10 +159,10 @@ pub fn pixel_color(value: i8, x: usize, spans: &[(i8, usize, usize)]) -> Option<
     if value == SHADOW {
         return Some(PALETTE_SHADOW);
     }
-    let palette = if value == GROUP_Z {
-        PALETTE_Z
+    let palette = if value == GROUP_C {
+        PALETTE_C
     } else {
-        PALETTE_CLAUDE
+        PALETTE_DECK
     };
     let (_, start, end) = spans.iter().find(|(group, _, _)| *group == value)?;
     let cells = |n: usize| f64::from(u32::try_from(n).unwrap_or(u32::MAX));
@@ -227,13 +213,13 @@ pub fn rgb_to_256(rgb: Rgb) -> u8 {
     16 + 36 * level(r) + 6 * level(g) + level(b)
 }
 
-/// The wordmark on one line: `z` in its gradient's first colour, `claude` in the other
-/// gradient's last, as the banner shows it under 69 columns and the host's bar at its right edge.
+/// The wordmark on one line: `c` in its gradient's first colour, `deck` in the other
+/// gradient's last, as the banner shows it under 52 columns and the host's bar at its right edge.
 #[must_use]
 pub fn wordmark(mode: Mode) -> String {
-    let z = format!("{}z\u{1b}[0m", mode.sgr(PALETTE_Z[0], true));
-    let claude = format!("{}claude\u{1b}[0m", mode.sgr(PALETTE_CLAUDE[1], true));
-    format!("{z}{claude}")
+    let c = format!("{}c\u{1b}[0m", mode.sgr(PALETTE_C[0], true));
+    let deck = format!("{}deck\u{1b}[0m", mode.sgr(PALETTE_DECK[1], true));
+    format!("{c}{deck}")
 }
 
 /// One terminal cell from its top and bottom pixel colours.
@@ -314,7 +300,7 @@ pub fn render_banner(columns: usize, mode: Mode, version: &str) -> String {
         format!("v{version} · several accounts, one session across them · Anthropic + Z.ai");
     if columns < min_columns() {
         if !colored {
-            return format!("zclaude  {tagline}\n");
+            return format!("cdeck  {tagline}\n");
         }
         return format!("{}  {}{}", wordmark(mode), tint(&tagline), "\n");
     }
@@ -330,10 +316,10 @@ pub fn render_banner(columns: usize, mode: Mode, version: &str) -> String {
 }
 
 /// Print the banner on an interactive launch: on a terminal only, and not
-/// with `--no-banner` or `ZCLAUDE_NO_BANNER` (cli.js `cmdLaunch`).
+/// with `--no-banner` or `CDECK_NO_BANNER` (cli.js `cmdLaunch`).
 pub fn print_banner(env: &Env, no_banner: bool) {
     use std::io::Write as _;
-    if no_banner || env.flag("ZCLAUDE_NO_BANNER") {
+    if no_banner || env.flag("CDECK_NO_BANNER") {
         return;
     }
     let mut stdout = std::io::stdout();
@@ -352,9 +338,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_wordmark_is_67_cells_wide_and_13_pixels_tall() {
-        assert_eq!(banner_width(), 67);
-        assert_eq!(min_columns(), 69);
+    fn the_wordmark_is_50_cells_wide_and_13_pixels_tall() {
+        assert_eq!(banner_width(), 50);
+        assert_eq!(min_columns(), 52);
         assert_eq!(layout(true).height, 13);
         assert_eq!(banner_rows().len(), 6, "no shadow row");
         assert_eq!(colored_rows(Mode::Palette256).len(), 7);
@@ -372,10 +358,10 @@ mod tests {
     fn a_narrow_terminal_gets_one_line() {
         assert_eq!(
             render_banner(40, Mode::None, "1.0.0"),
-            "zclaude  v1.0.0 · several accounts, one session across them · Anthropic + Z.ai\n"
+            "cdeck  v1.0.0 · several accounts, one session across them · Anthropic + Z.ai\n"
         );
         let colored = render_banner(40, Mode::Truecolor, "1.0.0");
-        assert!(colored.starts_with("\u{1b}[38;2;94;196;255mz\u{1b}[0m\u{1b}[38;2;236;102;84mclaude\u{1b}[0m  \u{1b}[90mv1.0.0"));
+        assert!(colored.starts_with("\u{1b}[38;2;94;196;255mc\u{1b}[0m\u{1b}[38;2;236;102;84mdeck\u{1b}[0m  \u{1b}[90mv1.0.0"));
     }
 
     #[test]

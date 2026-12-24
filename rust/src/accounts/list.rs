@@ -316,7 +316,7 @@ pub fn summary(row: &Row, shared: &Shared, renew: &RenewState) -> Value {
 /// Everything `account list` shows.
 #[derive(Debug, Clone)]
 pub struct Listing {
-    /// The default login's row: the login plain `claude` and the editor use, which zclaude reads and never changes.
+    /// The default login's row: the login plain `claude` and the editor use, which cdeck reads and never changes.
     pub builtin: Value,
     pub rows: Vec<Row>,
     pub shared: Shared,
@@ -344,7 +344,7 @@ impl Listing {
         all
     }
 
-    /// `zclaude account list`: every account with its provider, its login and what it shares.
+    /// `cdeck account list`: every account with its provider, its login and what it shares.
     pub fn print(&self) {
         print_json(&self.json());
     }
@@ -420,7 +420,7 @@ fn row_tail(row: &Value) -> String {
 
 fn row_base(row: &Value) -> String {
     if row.get("builtin") == Some(&Value::Bool(true)) {
-        return "your default login, never changed by zclaude".to_owned();
+        return "your default login, never changed by cdeck".to_owned();
     }
     if row.get("provider").and_then(Value::as_str) == Some("local") {
         return format!(
@@ -448,7 +448,7 @@ fn plain_why(lock: &Value) -> &str {
         .unwrap_or("login expired")
 }
 
-/// The grey lines under a row: the default login changed outside zclaude, two
+/// The grey lines under a row: the default login changed outside cdeck, two
 /// names for one account (so both rows report one quota), a profile on the wrong account.
 fn notes(row: &Value) -> Vec<String> {
     let mut notes = Vec::new();
@@ -460,7 +460,7 @@ fn notes(row: &Value) -> Vec<String> {
             .and_then(Value::as_str)
             .map(|since| format!("at {since}"))
             .unwrap_or_default();
-        notes.push(format!("signed in outside zclaude {at}; was {previous}"));
+        notes.push(format!("signed in outside cdeck {at}; was {previous}"));
     }
     // Two profiles on one account report one quota, so their rows carry the
     // same numbers. Said here, that is a fact; left unsaid it reads as a bug.
@@ -515,14 +515,14 @@ pub fn describe_lock(lock: &Value, now_ms: f64) -> String {
         .map(|w| format!(" ({w})"))
         .unwrap_or_default();
     match lock.get("source").and_then(Value::as_str) {
-        Some("manual") => format!("locked{when}{why}; `zclaude account unlock` lifts it"),
+        Some("manual") => format!("locked{when}{why}; `cdeck account unlock` lifts it"),
         Some("auth") => format!("out of the ranking ({})", plain_why(lock)),
         Some("penalty") => format!("sitting out{when}{why}"),
-        _ => format!("out of the ranking{why}; `zclaude account lock` holds it out by hand"),
+        _ => format!("out of the ranking{why}; `cdeck account lock` holds it out by hand"),
     }
 }
 
-/// `zclaude account list`, from the rows the daemon answered.
+/// `cdeck account list`, from the rows the daemon answered.
 pub fn print_json(rows: &[Value]) {
     let text = print_json_string(rows);
     if !text.is_empty() {
@@ -533,7 +533,7 @@ pub fn print_json(rows: &[Value]) {
         .filter(|row| row.get("builtin") != Some(&Value::Bool(true)))
         .count();
     if profiles == 0 {
-        cli::info("No profiles yet. `zclaude account add` makes one.");
+        cli::info("No profiles yet. `cdeck account add` makes one.");
     }
 }
 
@@ -578,7 +578,7 @@ pub fn default_login_row(home: &Home, env: &Env, security: &impl Security, now: 
     })
 }
 
-/// The default login is the one slot zclaude does not own: `claude /login`, the
+/// The default login is the one slot cdeck does not own: `claude /login`, the
 /// editor's sign-in, anything can put another account in it. So the account it
 /// held is remembered, and a change is noticed and said, with when. Answers
 /// `(since, previous)`.
@@ -616,7 +616,7 @@ fn notice_default_login(
         tracing::debug!(target: "profile", "state not saved");
     }
     if was_seen {
-        tracing::warn!(target: "profile", "the default login changed outside zclaude; from = {:?}, to = {:?}", text(seen, "label"), label);
+        tracing::warn!(target: "profile", "the default login changed outside cdeck; from = {:?}, to = {:?}", text(seen, "label"), label);
     }
     (since, previous)
 }
@@ -654,7 +654,7 @@ mod lock_tests {
         let manual = json!({ "until": null, "why": "desktop", "source": "manual" });
         assert_eq!(
             describe_lock(&manual, now),
-            "locked until you unlock it (desktop); `zclaude account unlock` lifts it"
+            "locked until you unlock it (desktop); `cdeck account unlock` lifts it"
         );
         // A login problem carries its own fix and no lock hint.
         let auth = json!({ "until": null, "why": "sign in on this machine: x", "source": "auth" });

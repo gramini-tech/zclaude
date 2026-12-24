@@ -1,6 +1,6 @@
 #!/bin/sh
-# Written by zclaude. Starts claude on the account `zclaude use` chose; `zclaude setup shims --remove` removes it.
+# Written by cdeck. Starts claude on the account `cdeck use` chose; `cdeck setup shims --remove` removes it.
 node='/opt/node/bin/node'
-entry='/opt/zclaude/bin/zclaude.js'
+entry='/opt/cdeck/bin/cdeck.js'
 if [ -x "$node" ] && [ -f "$entry" ]; then exec "$node" "$entry" exec --wrapper -- "$@"; fi
-exec '/opt/zclaude/zclaude' exec --wrapper -- "$@"
+exec '/opt/cdeck/cdeck' exec --wrapper -- "$@"

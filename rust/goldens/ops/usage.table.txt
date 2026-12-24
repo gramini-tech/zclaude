@@ -6,7 +6,7 @@
 ✓ work     █████████░  91%  1h 30m  ██████░░░░  64%  3d 4h   █░░░░░░░░░   4%
   ml       your own model server: a helper, no limits
   ! claude: sign in to see usage   → launch it; Claude Code asks for a login itself
-  ! chinese: sign in to see usage   → run `zclaude account login chinese`
-  ! other: sign in to see usage   → run `zclaude account login other`
+  ! chinese: sign in to see usage   → run `cdeck account login chinese`
+  ! other: sign in to see usage   → run `cdeck account login other`
 
-Switch: `zclaude use <account>` · accounts: `zclaude account list` · refresh: `zclaude usage --force`
+Switch: `cdeck use <account>` · accounts: `cdeck account list` · refresh: `cdeck usage --force`

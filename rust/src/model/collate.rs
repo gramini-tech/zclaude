@@ -1,4 +1,4 @@
-//! Node's `a.localeCompare(b, "en")` for the strings zclaude sorts (profile names,
+//! Node's `a.localeCompare(b, "en")` for the strings cdeck sorts (profile names,
 //! JSON keys): ICU collation, not byte order. `_` sorts before digits before
 //! letters, `maxAttempts` before `maxWaitMs`, and `a` before `A` only when the
 //! strings are otherwise equal. The order is the CLDR root order for ASCII,

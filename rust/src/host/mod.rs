@@ -2,7 +2,7 @@
 //! with its output passed straight through. The bar shows the session's account
 //! as the daemon sees it (live.rs) and the menu on the menu key acts through the
 //! daemon's API (menu.rs, actions.rs). The launcher starts every terminal
-//! session under it ([`wanted`]); `zclaude host` is the debugging entry.
+//! session under it ([`wanted`]); `cdeck host` is the debugging entry.
 //!
 //! Without a terminal on both ends the program runs directly, untouched.
 
@@ -34,7 +34,7 @@ pub struct Seed {
 }
 
 /// Whether a launch runs under the host: the launch allows it (a person's
-/// terminal session, never an editor's wrapper), `ZCLAUDE_NO_BAR` is not set,
+/// terminal session, never an editor's wrapper), `CDECK_NO_BAR` is not set,
 /// and there is a terminal on both ends of this process.
 #[must_use]
 pub fn wanted(allowed: bool, opted_out: bool, terminals: bool) -> bool {
@@ -47,14 +47,14 @@ pub fn terminals() -> bool {
     std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
-/// `zclaude host [--profile NAME] [-- program args...]`: the debugging entry.
+/// `cdeck host [--profile NAME] [-- program args...]`: the debugging entry.
 /// The program is `claude` when none is named; the profile names the account
 /// the bar shows (the launcher passes the one it started the session with).
 pub fn main(args: &[String]) -> ExitCode {
     let (profile, command) = match parse(args) {
         Ok(parsed) => parsed,
         Err(why) => {
-            eprintln!("zclaude host: {why}");
+            eprintln!("cdeck host: {why}");
             return ExitCode::from(2);
         }
     };
@@ -62,13 +62,13 @@ pub fn main(args: &[String]) -> ExitCode {
         return plain(&command);
     }
     let seed = Seed {
-        profile: profile.unwrap_or_else(|| "zclaude host".to_owned()),
+        profile: profile.unwrap_or_else(|| "cdeck host".to_owned()),
         routed: false,
     };
     let home = match Home::from_env(&Env::process()) {
         Ok(home) => home,
         Err(error) => {
-            eprintln!("zclaude host: {error}");
+            eprintln!("cdeck host: {error}");
             return ExitCode::FAILURE;
         }
     };
@@ -84,7 +84,7 @@ pub fn main(args: &[String]) -> ExitCode {
     ) {
         Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Err(error) => {
-            eprintln!("zclaude host: {error:#}");
+            eprintln!("cdeck host: {error:#}");
             ExitCode::FAILURE
         }
     }
@@ -105,7 +105,7 @@ fn parse(args: &[String]) -> Result<(Option<String>, Vec<String>), String> {
         Some(0) => rest.get(1..).unwrap_or_default().to_vec(),
         Some(_) => {
             return Err(format!(
-                "`{}` before `--`: the program goes after it (`zclaude host -- {} ...`)",
+                "`{}` before `--`: the program goes after it (`cdeck host -- {} ...`)",
                 rest.first().map_or("", String::as_str),
                 rest.first().map_or("", String::as_str)
             ));
@@ -144,7 +144,7 @@ mod tests {
             !wanted(false, false, true),
             "an editor's wrapper, or no session seed"
         );
-        assert!(!wanted(true, true, true), "ZCLAUDE_NO_BAR");
+        assert!(!wanted(true, true, true), "CDECK_NO_BAR");
         assert!(!wanted(true, false, false), "a pipe on either end");
     }
 
@@ -170,7 +170,7 @@ mod tests {
         );
     }
 
-    /// `zclaude host claude -- foo` is refused, not run as `foo` with `claude` dropped.
+    /// `cdeck host claude -- foo` is refused, not run as `foo` with `claude` dropped.
     #[test]
     fn a_word_before_the_double_dash_is_refused_not_dropped() {
         let refused = parse(&words(&["claude", "--", "foo"])).unwrap_err();

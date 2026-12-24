@@ -1,21 +1,21 @@
-//! The two shims that make every claude on the machine follow `zclaude use`
-//! (global.js). `~/.zclaude/bin/claude` sits first on PATH, so a plain `claude`
-//! typed in any terminal starts through zclaude; `claude-vscode-wrapper` is
+//! The two shims that make every claude on the machine follow `cdeck use`
+//! (global.js). `~/.cdeck/bin/claude` sits first on PATH, so a plain `claude`
+//! typed in any terminal starts through cdeck; `claude-vscode-wrapper` is
 //! what Claude Code's editor extension starts its sessions through. Both hand
-//! over to `zclaude exec`, which picks the account and runs the real claude.
-//! Neither shim holds other logic, so updating zclaude updates them.
+//! over to `cdeck exec`, which picks the account and runs the real claude.
+//! Neither shim holds other logic, so updating cdeck updates them.
 //!
 //! macOS and Linux: shell scripts, Node's, line for line, except that the
 //! lines naming Node and its entry file are gone: the hand-over is
-//! `exec <zclaude> exec -- "$@"`. The terminal shim starts claude itself from
-//! the launch table when it can (a few milliseconds, no zclaude process). The
+//! `exec <cdeck> exec -- "$@"`. The terminal shim starts claude itself from
+//! the launch table when it can (a few milliseconds, no cdeck process). The
 //! shim directory goes first on PATH through the shell rc files.
 //!
 //! Windows ([`windows`]): no shell reads a script, and the editor's extension
 //! starts the wrapper without a shell, where Node refuses a `.cmd`, so the
-//! shims are the zclaude binary itself under two names, hard-linked
+//! shims are the cdeck binary itself under two names, hard-linked
 //! (`claude.exe`, `claude-vscode-wrapper.exe`). Started as one, the binary
-//! only forwards ([`Shim`]): `zclaude.exe exec [--wrapper] -- <arguments>`
+//! only forwards ([`Shim`]): `cdeck.exe exec [--wrapper] -- <arguments>`
 //! beside it, answering with its exit code. The shim directory goes first on
 //! the user's PATH, in the registry (`HKCU\Environment`). A link keeps the
 //! bytes it was made from, so `self install` and `self update` relink the
@@ -47,7 +47,7 @@ use crate::launch::table::{AUTO_PICK_SECONDS, TABLE_VERSION};
 mod windows;
 
 #[cfg(unix)]
-const RC_MARKER: &str = "# zclaude: claude follows `zclaude use`";
+pub const RC_MARKER: &str = "# cdeck: claude follows `cdeck use`";
 /// The wrapper's name without an extension: what the editors' setting names, with the platform's own suffix.
 pub(crate) const WRAPPER_NAME: &str = "claude-vscode-wrapper";
 const TERMINAL_SHIM: &str = if cfg!(windows) {
@@ -61,19 +61,19 @@ pub(crate) const WRAPPER_SHIM: &str = if cfg!(windows) {
     WRAPPER_NAME
 };
 #[cfg(unix)]
-const HEADER: &str = "# Written by zclaude. Starts claude on the account `zclaude use` chose; `zclaude setup shims --remove` removes it.";
+const HEADER: &str = "# Written by cdeck. Starts claude on the account `cdeck use` chose; `cdeck setup shims --remove` removes it.";
 
 #[cfg(unix)]
 /// What a shim is written from.
 pub struct ShimSpec<'a> {
-    /// The zclaude binary the shim hands over to.
+    /// The cdeck binary the shim hands over to.
     pub program: &'a Path,
     pub table: &'a Path,
     pub off: &'a Path,
 }
 
 /// The editor wrapper: it names the binary directly, because an editor started
-/// from the dock has a PATH without it. With zclaude off and the editor's own
+/// from the dock has a PATH without it. With cdeck off and the editor's own
 /// claude first, that claude starts as the editor asked.
 #[cfg(unix)]
 #[must_use]
@@ -93,7 +93,7 @@ pub fn wrapper_script(spec: &ShimSpec<'_>) -> String {
 }
 
 /// The terminal shim: starts claude itself from the launch table, and hands
-/// anything the table cannot answer to `zclaude exec`: a claude started by a
+/// anything the table cannot answer to `cdeck exec`: a claude started by a
 /// claude, a header or project env file of the person's own, no table, `auto`
 /// with no fresh pick, a router that is not running, a profile the table
 /// leaves out (Z.ai).
@@ -110,7 +110,7 @@ pub fn terminal_script(spec: &ShimSpec<'_>) -> String {
         format!("  exec {} exec -- \"$@\"", crate::model::proc::sh_quote(&spec.program.to_string_lossy())),
         "}".to_owned(),
         // The kill switch: the next claude on PATH that is not this shim,
-        // untouched and without zclaude, so it holds when zclaude is broken.
+        // untouched and without cdeck, so it holds when cdeck is broken.
         format!("if [ -e {off} ]; then"),
         "  set -f; zc_ifs=$IFS; IFS=:".to_owned(),
         "  for zc_dir in $PATH; do".to_owned(),
@@ -120,8 +120,8 @@ pub fn terminal_script(spec: &ShimSpec<'_>) -> String {
         "  done".to_owned(),
         "  IFS=$zc_ifs; set +f; slow \"$@\"".to_owned(),
         "fi".to_owned(),
-        "if [ -n \"$ZCLAUDE_EXEC_DEPTH\" ] || [ -n \"$ANTHROPIC_CUSTOM_HEADERS\" ] || [ ! -r \"$table\" ] || [ -e .zclaude/env ]; then slow \"$@\"; fi".to_owned(),
-        // A settings file zclaude wrote for another session: `exec` takes it off.
+        "if [ -n \"$CDECK_EXEC_DEPTH\" ] || [ -n \"$ANTHROPIC_CUSTOM_HEADERS\" ] || [ ! -r \"$table\" ] || [ -e .cdeck/env ]; then slow \"$@\"; fi".to_owned(),
+        // A settings file cdeck wrote for another session: `exec` takes it off.
         format!("case \"$*\" in *{INJECT_PREFIX}*) slow \"$@\" ;; esac"),
         ". \"$table\"".to_owned(),
         format!("[ \"$ZC_V\" = {version} ] || slow \"$@\""),
@@ -140,14 +140,14 @@ pub fn terminal_script(spec: &ShimSpec<'_>) -> String {
         "if [ \"$ZC_ROUTED\" = 1 ]; then".to_owned(),
         "  kill -0 \"$ZC_ROUTER_PID\" 2>/dev/null || slow \"$@\"".to_owned(),
         "  ANTHROPIC_BASE_URL=$ZC_BASE_URL".to_owned(),
-        "  ANTHROPIC_CUSTOM_HEADERS=\"x-zclaude-token: $ZC_TOKEN".to_owned(),
-        "x-zclaude-profile: $name\"".to_owned(),
-        "  ZCLAUDE_ROUTER=$ZC_PORT".to_owned(),
+        "  ANTHROPIC_CUSTOM_HEADERS=\"x-cdeck-token: $ZC_TOKEN".to_owned(),
+        "x-cdeck-profile: $name\"".to_owned(),
+        "  CDECK_ROUTER=$ZC_PORT".to_owned(),
         "  ENABLE_TOOL_SEARCH=true".to_owned(),
-        "  export ANTHROPIC_BASE_URL ANTHROPIC_CUSTOM_HEADERS ZCLAUDE_ROUTER ENABLE_TOOL_SEARCH".to_owned(),
+        "  export ANTHROPIC_BASE_URL ANTHROPIC_CUSTOM_HEADERS CDECK_ROUTER ENABLE_TOOL_SEARCH".to_owned(),
         "fi".to_owned(),
-        "ZCLAUDE_EXEC_DEPTH=1".to_owned(),
-        "export ZCLAUDE_EXEC_DEPTH".to_owned(),
+        "CDECK_EXEC_DEPTH=1".to_owned(),
+        "export CDECK_EXEC_DEPTH".to_owned(),
         "if [ -n \"$dir\" ]; then CLAUDE_CONFIG_DIR=$dir; export CLAUDE_CONFIG_DIR; fi".to_owned(),
         "if [ -n \"$settings\" ]; then exec \"$ZC_CLAUDE\" --settings \"$settings\" \"$@\"; fi".to_owned(),
         "exec \"$ZC_CLAUDE\" \"$@\"".to_owned(),
@@ -162,7 +162,7 @@ pub fn wrapper_path(home: &Home) -> PathBuf {
     shim_dir(home).join(WRAPPER_SHIM)
 }
 
-/// One of the two shims: which zclaude a copy of the binary is started as (Windows).
+/// One of the two shims: which cdeck a copy of the binary is started as (Windows).
 #[cfg(any(windows, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shim {
@@ -323,7 +323,7 @@ pub fn install_shims(home: &Home, vars: &Vars, program: &Path) -> io::Result<Ins
     })
 }
 
-/// Windows: the shims link to the `zclaude.exe` beside them, whichever zclaude is running.
+/// Windows: the shims link to the `cdeck.exe` beside them, whichever cdeck is running.
 #[cfg(windows)]
 pub fn install_shims(home: &Home, vars: &Vars, _program: &Path) -> io::Result<Installed> {
     windows::install(home, vars)
@@ -487,7 +487,7 @@ fn same_entry(a: &str, b: &str) -> bool {
 
 /// After the binary changed (`self install`, `self update`): link every shim that exists to it
 /// again, on Windows, where a shim is the binary under another name. Nothing to do on unix, where
-/// the scripts name zclaude by path.
+/// the scripts name cdeck by path.
 #[cfg(unix)]
 #[allow(clippy::unnecessary_wraps)] // the same signature on every platform: Windows can fail
 pub fn refresh(_home: &Home, _program: &Path) -> io::Result<Refreshed> {
@@ -506,14 +506,14 @@ pub fn forward_as_shim(shim: Shim, args: &[OsString]) -> std::process::ExitCode 
     match std::env::current_exe() {
         Ok(exe) => windows::forward(shim, &exe, args),
         Err(error) => {
-            eprintln!("zclaude: cannot tell where this shim is: {error}");
+            eprintln!("cdeck: cannot tell where this shim is: {error}");
             std::process::ExitCode::FAILURE
         }
     }
 }
 
 /// A copy of the binary started under a shim's name: which shim it is, from this process's own
-/// file name. `None` for `zclaude` itself.
+/// file name. `None` for `cdeck` itself.
 #[cfg(any(windows, test))]
 #[must_use]
 pub fn started_as_shim() -> Option<Shim> {
@@ -542,7 +542,7 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/goldens/launch/shim-wrapper-off.sh"
     ));
-    const RUNNER: &str = "/opt/zclaude/zclaude";
+    const RUNNER: &str = "/opt/cdeck/cdeck";
 
     #[cfg(unix)]
     /// Node's script with the lines that name Node and its entry file dropped.
@@ -570,8 +570,8 @@ mod tests {
     #[test]
     fn the_terminal_shim_is_nodes_byte_for_byte_but_for_the_node_lines_and_the_settings_guard() {
         let script = terminal_script(&spec(
-            Path::new("/h/.zclaude/launch.env"),
-            Path::new("/h/.zclaude/off"),
+            Path::new("/h/.cdeck/launch.env"),
+            Path::new("/h/.cdeck/off"),
         ));
         // One line Node's never had: another session's settings file goes to `exec`, which drops it.
         let node = without_node(NODE_TERMINAL).replacen(
@@ -586,12 +586,12 @@ mod tests {
     #[test]
     fn the_wrapper_is_nodes_byte_for_byte_minus_the_node_lines() {
         let script = wrapper_script(&spec(
-            Path::new("/h/.zclaude/launch.env"),
-            Path::new("/h/.zclaude/off"),
+            Path::new("/h/.cdeck/launch.env"),
+            Path::new("/h/.cdeck/off"),
         ));
         assert_eq!(script, without_node(NODE_WRAPPER_OFF));
         assert!(
-            NODE_WRAPPER.contains("exec '/opt/zclaude/zclaude' exec --wrapper --"),
+            NODE_WRAPPER.contains("exec '/opt/cdeck/cdeck' exec --wrapper --"),
             "the golden without the kill switch ends the same way"
         );
     }
@@ -601,7 +601,7 @@ mod tests {
     fn installs_both_shims_executable_and_one_path_line_that_replaces_itself() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join(".zclaude"));
+        let home = Home::at(dir.path().join(".cdeck"));
         std::fs::write(dir.path().join(".zshrc"), "alias a=b").unwrap();
         let vars: Vars = [("HOME".to_owned(), dir.path().to_string_lossy().into_owned())]
             .into_iter()
@@ -635,7 +635,7 @@ mod tests {
     #[cfg(unix)]
     fn the_status_says_whether_the_shim_comes_first_on_the_path() {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join(".zclaude"));
+        let home = Home::at(dir.path().join(".cdeck"));
         let mut vars: Vars = [("HOME".to_owned(), dir.path().to_string_lossy().into_owned())]
             .into_iter()
             .collect();
@@ -657,16 +657,16 @@ mod tests {
     }
 
     #[test]
-    fn a_shim_runs_zclaude_exec_with_its_arguments_after_a_double_dash() {
+    fn a_shim_runs_cdeck_exec_with_its_arguments_after_a_double_dash() {
         let args = ["--version", "a b", "100%", "c^d", "e\"f"].map(OsString::from);
         for (shim, expected) in [
             (
                 Shim::Terminal,
-                "/opt/zclaude/zclaude|exec|--|--version|a b|100%|c^d|e\"f",
+                "/opt/cdeck/cdeck|exec|--|--version|a b|100%|c^d|e\"f",
             ),
             (
                 Shim::Wrapper,
-                "/opt/zclaude/zclaude|exec|--wrapper|--|--version|a b|100%|c^d|e\"f",
+                "/opt/cdeck/cdeck|exec|--wrapper|--|--version|a b|100%|c^d|e\"f",
             ),
         ] {
             let command = shim.command(Path::new(RUNNER), &args);
@@ -715,7 +715,7 @@ mod tests {
 
     #[test]
     fn the_shim_directory_goes_first_once_and_comes_off_leaving_the_rest_as_it_was() {
-        let dir = r"C:\Users\a\.zclaude\bin";
+        let dir = r"C:\Users\a\.cdeck\bin";
         assert_eq!(path_with_first(None, dir, ';').as_deref(), Some(dir));
         assert_eq!(path_with_first(Some(""), dir, ';').as_deref(), Some(dir));
         assert_eq!(path_without(dir, dir, ';').as_deref(), Some(""));
@@ -733,7 +733,7 @@ mod tests {
             "taking it off gives the PATH back byte for byte"
         );
         assert_eq!(path_without(path, dir, ';'), None, "nothing of ours there");
-        let theirs = r"c:\USERS\a\.zclaude\bin\;C:\Windows;c:\users\a\.zclaude\bin";
+        let theirs = r"c:\USERS\a\.cdeck\bin\;C:\Windows;c:\users\a\.cdeck\bin";
         assert_eq!(
             path_without(theirs, dir, ';').as_deref(),
             Some(r"C:\Windows"),
@@ -756,8 +756,8 @@ mod tests {
         assert_eq!(Shim::named(OsStr::new(TERMINAL_SHIM)), Some(Shim::Terminal));
         assert_eq!(Shim::named(OsStr::new(WRAPPER_SHIM)), Some(Shim::Wrapper));
         for other in [
-            "zclaude",
-            "zclaude.exe",
+            "cdeck",
+            "cdeck.exe",
             "claude.cmd",
             "claude.exe.old",
             "claude-vscode-wrapper.exe.bak",

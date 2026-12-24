@@ -94,7 +94,7 @@ fn the_phrases_read_as_node_wrote_them() {
     );
     assert_eq!(
         refused.hint.unwrap(),
-        "It answers T4 (haiku) work and below for your sessions through the router (`zclaude router on`); the main agent stays on Claude."
+        "It answers T4 (haiku) work and below for your sessions through the router (`cdeck router on`); the main agent stays on Claude."
     );
     let default = not_primary("ml", "be the account sessions start on", None)
         .hint

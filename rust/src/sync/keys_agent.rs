@@ -1,10 +1,10 @@
-//! The keys agent (src/sync/keys-agent.js): zclaude's Keychain items for a process
+//! The keys agent (src/sync/keys-agent.js): cdeck's Keychain items for a process
 //! that cannot reach them. A process in an SSH session can neither read nor write
 //! the macOS Keychain, so, like ssh-agent, one process in the logged-in desktop
-//! session (`zclaude sync keys`, run by a `LaunchAgent`) answers read, write and
-//! remove of zclaude's own items over a Unix socket in the 0700 sync folder, and
+//! session (`cdeck sync keys`, run by a `LaunchAgent`) answers read, write and
+//! remove of cdeck's own items over a Unix socket in the 0700 sync folder, and
 //! exits after a minute with nothing to do. It never serves an item that is not
-//! zclaude's: the default login's `Claude Code-credentials` is Claude Code's.
+//! cdeck's: the default login's `Claude Code-credentials` is Claude Code's.
 //!
 //! Only macOS needs it: there, and only there, [`usable`] is true. On Linux and Windows a
 //! process reaches the machine's store (the Secret Service on the user's bus, the
@@ -23,7 +23,7 @@ use crate::sync::services::{self, Job};
 use crate::sync::state::sync_dir;
 
 /// Set in the agent's own process: it uses the Keychain itself, never itself.
-pub const AGENT_FLAG: &str = "ZCLAUDE_KEYS_AGENT";
+pub const AGENT_FLAG: &str = "CDECK_KEYS_AGENT";
 
 /// Whether this process should ask the agent when the Keychain refuses it: on macOS, only
 /// from an SSH session (where the refusal means "no desktop session here"), never in the agent.
@@ -167,13 +167,13 @@ mod socket {
     }
 }
 
-/// Serve until idle (`zclaude sync keys`, the job's command).
+/// Serve until idle (`cdeck sync keys`, the job's command).
 #[cfg(unix)]
 pub fn run_keys_agent(home: &Home, env: &Env) -> std::io::Result<()> {
     socket::serve(home, env, socket::IDLE)
 }
 
-/// Serve until idle (`zclaude sync keys`, the job's command).
+/// Serve until idle (`cdeck sync keys`, the job's command).
 #[cfg(not(unix))]
 pub fn run_keys_agent(_home: &Home, _env: &Env) -> std::io::Result<()> {
     Err(std::io::Error::other(

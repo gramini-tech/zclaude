@@ -4,7 +4,7 @@
     "glm": {
       "name": "glm",
       "provider": "zai",
-      "dir": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n2/.zclaude/profiles/glm/home",
+      "dir": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-sync-goldens-Jmm49F/n2/.cdeck/profiles/glm/home",
       "share": {
         "config": true,
         "history": true
@@ -35,7 +35,7 @@
     "work": {
       "name": "work",
       "provider": "anthropic",
-      "dir": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/zclaude-sync-goldens-Jmm49F/n2/.zclaude/profiles/work/home",
+      "dir": "/private/var/folders/_f/rv8p6bs51tdg3pt8b5h4_nkr0000gn/T/cdeck-sync-goldens-Jmm49F/n2/.cdeck/profiles/work/home",
       "share": {
         "config": true,
         "history": false

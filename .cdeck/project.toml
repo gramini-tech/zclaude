@@ -1,0 +1,12 @@
+# This project's settings for the tools that hold its rules.
+production = false
+open_list = "tmp/open.md"
+heavy_work = "local"
+
+[git]
+work_branch = "rust"
+release_branch = "main"
+# A batch is pushed once its test pass is green.
+push = "after-gate"
+at_turn_end = "commit"
+commit_trailer = ""

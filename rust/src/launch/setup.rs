@@ -1,8 +1,8 @@
-//! `zclaude setup shims [--remove]` and the shims' API (command-groups.js
+//! `cdeck setup shims [--remove]` and the shims' API (command-groups.js
 //! `installShimsCommand`, `removeShimsCommand`). Installing and removing run
 //! in the CLI process, so they work while the daemon is down; the same work is
 //! served on `setup/shims` for the console and the editor extension, with the
-//! reply bodies Node's `zclaude api shims` printed.
+//! reply bodies Node's `cdeck api shims` printed.
 
 use crate::model::api::{ApiError, Call, Ctx, Reply};
 use crate::model::cli::{self, CliError, Outcome, Parsed};
@@ -77,7 +77,7 @@ fn status_json(home: &Home, vars: &Vars) -> Value {
 
 fn program() -> Result<std::path::PathBuf, ApiError> {
     std::env::current_exe()
-        .map_err(|e| ApiError::internal(format!("cannot tell which zclaude to hand over to: {e}")))
+        .map_err(|e| ApiError::internal(format!("cannot tell which cdeck to hand over to: {e}")))
 }
 
 /// Shims are on by default and every install puts them back; removing them by
@@ -143,12 +143,12 @@ fn report_editors(editors: &[EditorResult]) {
     }
 }
 
-/// `zclaude setup shims [--remove] [--json]`.
+/// `cdeck setup shims [--remove] [--json]`.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
     let vars = vars_of(env);
     if parsed.arg(1).is_some() {
-        return Err(CliError::usage("`zclaude setup` takes one part at a time."));
+        return Err(CliError::usage("`cdeck setup` takes one part at a time."));
     }
     if parsed.flag("remove") {
         let done = remove(&home, &vars).map_err(CliError::from)?;
@@ -157,7 +157,7 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
             return Ok(cli::exit::OK);
         }
         cli::success("Shims removed; plain `claude` is Claude Code's own again in new terminals.");
-        cli::info("  Updates leave them out from now on; `zclaude setup shims` puts them back.");
+        cli::info("  Updates leave them out from now on; `cdeck setup shims` puts them back.");
         for path in &done.rc {
             cli::info(&format!("  Took the PATH line out of {}.", path.display()));
         }
@@ -188,7 +188,7 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     }
     for copy in &done.copies {
         cli::warn(&format!(
-            "  {} is a copy, not a link: {} is on another volume than zclaude.exe.",
+            "  {} is a copy, not a link: {} is on another volume than cdeck.exe.",
             copy.display(),
             done.dir.display()
         ));
@@ -205,7 +205,7 @@ mod tests {
     #[cfg(unix)]
     fn the_reply_bodies_have_nodes_keys() {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join(".zclaude"));
+        let home = Home::at(dir.path().join(".cdeck"));
         let vars: Vars = [("HOME".to_owned(), dir.path().to_string_lossy().into_owned())]
             .into_iter()
             .collect();
@@ -218,7 +218,7 @@ mod tests {
             keys(&status_json(&home, &vars)),
             ["installed", "dir", "wrapper", "onPath"]
         );
-        let done = shims::install_shims(&home, &vars, std::path::Path::new("/z/zclaude")).unwrap();
+        let done = shims::install_shims(&home, &vars, std::path::Path::new("/z/cdeck")).unwrap();
         assert_eq!(
             keys(&installed_json(&done)),
             ["dir", "wrapper", "rc", "userPath", "copies", "editors"]

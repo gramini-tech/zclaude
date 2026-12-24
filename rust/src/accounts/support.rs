@@ -20,7 +20,7 @@ pub fn registry(home: &Home) -> Registry {
     Registry::read(&home.registry(), &cwd()).0
 }
 
-/// The machine's secure store for zclaude's own secrets (`model::keychain`). Claude Code's
+/// The machine's secure store for cdeck's own secrets (`model::keychain`). Claude Code's
 /// logins are read through `model::credentials::SystemSecurity` where they are Keychain items.
 #[must_use]
 pub fn keychain() -> SystemKeychain {

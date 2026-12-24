@@ -1,4 +1,4 @@
-//! `zclaude account show <name>`: one profile in detail. Where an Anthropic
+//! `cdeck account show <name>`: one profile in detail. Where an Anthropic
 //! profile's login lives and whose it is, what Claude Code itself says about it,
 //! and for a local server where it is and what tiers it answers.
 
@@ -200,7 +200,7 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
             "{}{}",
             label(""),
             grey(&format!(
-                "signed in to the wrong account, so it is not used; `zclaude account login {name}`"
+                "signed in to the wrong account, so it is not used; `cdeck account login {name}`"
             ))
         ));
     }
@@ -227,7 +227,7 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
             "{}{} {}",
             label("detached"),
             detached.join(", "),
-            grey("(no longer shared; run `zclaude account check --fix`)")
+            grey("(no longer shared; run `cdeck account check --fix`)")
         ));
     }
     if let Some(auth) = payload.get("authStatus").filter(|a| a.is_object()) {

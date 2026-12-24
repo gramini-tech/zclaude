@@ -253,7 +253,7 @@ impl Bar {
         };
         let mut segments = vec![Segment::said(rank::ACCOUNT, account)];
         if live.off {
-            segments.push(said(rank::OFF, safe("zclaude off")));
+            segments.push(said(rank::OFF, safe("cdeck off")));
         }
         // The last action's result shows for a moment, ahead of the numbers.
         if let Some(notice) = notice {
@@ -298,7 +298,7 @@ impl Bar {
         let brand = if colour.on() {
             banner::wordmark(colour)
         } else {
-            "zclaude".to_owned()
+            "cdeck".to_owned()
         };
         Self {
             segments,
@@ -463,15 +463,15 @@ mod tests {
     const GOLDEN: [(&str, &str); 5] = [
         (
             "200",
-            " ● side · Pro  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  router on · balanced  │  next: work  │  ⌥Z or Ctrl-] menu                                                          zclaude",
+            " ● side · Pro  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  router on · balanced  │  next: work  │  ⌥Z or Ctrl-] menu                                                          cdeck",
         ),
         (
             "120",
-            " ● side · Pro  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  router on · balanced               zclaude",
+            " ● side · Pro  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  router on · balanced               cdeck",
         ),
         (
             "80",
-            " ● side · Pro  │  5h =---------   7%  │  week =---------   3%            zclaude",
+            " ● side · Pro  │  5h =---------   7%  │  week =---------   3%            cdeck",
         ),
         (
             "60",
@@ -485,21 +485,21 @@ mod tests {
     const RICH: [(&str, &str); 6] = [
         (
             "200",
-            " ● side · Pro  │  zclaude off  │  routing on, balanced  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  Fable ======----  55%  │  locked (in use on the web)                      zclaude",
+            " ● side · Pro  │  cdeck off  │  routing on, balanced  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  Fable ======----  55%  │  locked (in use on the web)                      cdeck",
         ),
         (
             "120",
-            " ● side · Pro  │  zclaude off  │  routing on, balanced  │  5h =---------   7%  6h  │  week =---------   3%       zclaude",
+            " ● side · Pro  │  cdeck off  │  routing on, balanced  │  5h =---------   7%  6h  │  week =---------   3%       cdeck",
         ),
         (
             "80",
-            " ● side · Pro  │  zclaude off  │  routing on, balanced  │  5h =---------   7%   ",
+            " ● side · Pro  │  cdeck off  │  routing on, balanced  │  5h =---------   7%   ",
         ),
         (
             "60",
-            " ● side · Pro  │  zclaude off  │  routing on, balanced      ",
+            " ● side · Pro  │  cdeck off  │  routing on, balanced      ",
         ),
-        ("40", " ● side · Pro  │  zclaude off           "),
+        ("40", " ● side · Pro  │  cdeck off           "),
         ("20", " ● side · Pro       "),
     ];
 
@@ -613,10 +613,10 @@ mod tests {
         assert!(
             !at(120).contains("locked")
                 && !at(120).contains("Fable")
-                && at(120).contains("zclaude off")
+                && at(120).contains("cdeck off")
         );
         assert!(
-            at(80).contains("routing on, balanced") && !at(80).contains("zclaude off │"),
+            at(80).contains("routing on, balanced") && !at(80).contains("cdeck off │"),
             "{:?}",
             at(80)
         );
@@ -625,7 +625,7 @@ mod tests {
             "{:?}",
             at(60)
         );
-        assert!(!at(40).contains("routing on") && at(40).contains("zclaude off"));
+        assert!(!at(40).contains("routing on") && at(40).contains("cdeck off"));
         assert_eq!(at(20), " ● side · Pro       ");
     }
 
@@ -677,7 +677,7 @@ mod tests {
             Bar::for_session(&machine, "side", None, Colour::None, NOW).line(80, Colour::None);
         assert!(row.starts_with(" \x1b[1m● side · Pro"), "{row:?}");
         assert!(
-            row.contains("\x1b[0;7m") && row.ends_with("zclaude\x1b[0;7m"),
+            row.contains("\x1b[0;7m") && row.ends_with("cdeck\x1b[0;7m"),
             "{row:?}"
         );
         assert!(
@@ -697,9 +697,9 @@ mod tests {
                 &Bar::for_session(&machine, "side", None, Colour::Truecolor, NOW)
                     .line(width, Colour::Truecolor),
             );
-            assert!(row.ends_with("zclaude"), "{width}: {row:?}");
+            assert!(row.ends_with("cdeck"), "{width}: {row:?}");
             assert!(
-                row.contains("  zclaude"),
+                row.contains("  cdeck"),
                 "a cell of space before it: {row:?}"
             );
         }
@@ -708,7 +708,7 @@ mod tests {
                 &Bar::for_session(&machine, "side", None, Colour::Truecolor, NOW)
                     .line(width, Colour::Truecolor),
             );
-            assert!(!row.contains("zclaude"), "{width}: {row:?}");
+            assert!(!row.contains("cdeck"), "{width}: {row:?}");
         }
     }
 

@@ -1,4 +1,4 @@
-//! Where zclaude keeps things, spelled exactly as the Node version spells them
+//! Where cdeck keeps things, spelled exactly as the Node version spells them
 //! (src/config.js:80-85, src/profiles/paths.js), because both read and write
 //! the same files and Keychain items while machines move from one to the other.
 
@@ -30,14 +30,14 @@ pub enum PathError {
     Taken(String),
     #[error("\"{0}\" is not a usable profile name: names may not contain path separators")]
     Separator(String),
-    #[error("no home directory: set HOME or ZCLAUDE_HOME")]
+    #[error("no home directory: set HOME or CDECK_HOME")]
     NoHome,
 }
 
-/// zclaude's home: `ZCLAUDE_HOME` as given, else `<home>/.zclaude`, the home being
+/// cdeck's home: `CDECK_HOME` as given, else `<home>/.cdeck`, the home being
 /// `HOME`, then `USERPROFILE`, then the operating system's idea of it.
-pub fn zclaude_home(env: &Env) -> Result<PathBuf, PathError> {
-    if let Some(configured) = env.pick("ZCLAUDE_HOME") {
+pub fn cdeck_home(env: &Env) -> Result<PathBuf, PathError> {
+    if let Some(configured) = env.pick("CDECK_HOME") {
         return Ok(PathBuf::from(configured));
     }
     let home = env
@@ -46,7 +46,7 @@ pub fn zclaude_home(env: &Env) -> Result<PathBuf, PathError> {
         .map(PathBuf::from)
         .or_else(real_home)
         .ok_or(PathError::NoHome)?;
-    Ok(home.join(".zclaude"))
+    Ok(home.join(".cdeck"))
 }
 
 /// Whether the machine's filesystem folds case, where "Work" and "work" are one directory.
@@ -57,7 +57,7 @@ pub const fn folds_case() -> bool {
 
 pub const MAX_NAME_LENGTH: usize = 64;
 
-/// Claude Code's own subcommands: `zclaude <word>` must not shadow them.
+/// Claude Code's own subcommands: `cdeck <word>` must not shadow them.
 pub const CLAUDE_COMMANDS: &[&str] = &[
     "agents",
     "attach",
@@ -89,7 +89,7 @@ pub const CLAUDE_COMMANDS: &[&str] = &[
     "worktree",
 ];
 
-/// zclaude's own commands, which take the word in front of everything else.
+/// cdeck's own commands, which take the word in front of everything else.
 pub const OWN_COMMANDS: &[&str] = &[
     "use", "pin", "account", "usage", "sessions", "router", "sync", "setup", "self", "help",
     "exec", "api", "off", "on", "mode", "open",
@@ -152,10 +152,10 @@ pub fn validate_profile_name<'a>(
 
 /// Absolute, lexically normalised, Unicode NFC, no trailing separator (paths.js:126-132).
 /// The account's home directory from the system, when the environment names none. The one
-/// fallback for every path under the user's home (zclaude's own, an editor's settings, the
+/// fallback for every path under the user's home (cdeck's own, an editor's settings, the
 /// shell rc). In a test build it panics: a test that reaches it would read or write the real
 /// home (21 Dec 2026: the shell rc and both editors' wrapper settings on the owner's machine were
-/// rewritten at 10:20:53 by a run with a scratch zclaude home).
+/// rewritten at 10:20:53 by a run with a scratch cdeck home).
 ///
 /// # Panics
 ///
@@ -246,7 +246,7 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// The files only zclaude writes at the top of its home (and `router/token` one
+/// The files only cdeck writes at the top of its home (and `router/token` one
 /// level down): one of them marks a directory as its.
 const OWN_FILES: [&str; 8] = [
     "profiles.json",
@@ -259,7 +259,7 @@ const OWN_FILES: [&str; 8] = [
     "credentials.lock",
 ];
 
-/// The paths under zclaude's home that the core reads and writes.
+/// The paths under cdeck's home that the core reads and writes.
 #[derive(Debug, Clone)]
 pub struct Home {
     root: PathBuf,
@@ -268,7 +268,7 @@ pub struct Home {
 impl Home {
     pub fn from_env(env: &Env) -> Result<Self, PathError> {
         Ok(Self {
-            root: zclaude_home(env)?,
+            root: cdeck_home(env)?,
         })
     }
 
@@ -317,7 +317,7 @@ impl Home {
         self.root.join("credentials.lock")
     }
 
-    /// Whether this directory is one zclaude made: it holds a file only zclaude writes.
+    /// Whether this directory is one cdeck made: it holds a file only cdeck writes.
     #[must_use]
     pub fn is_ours(&self) -> bool {
         OWN_FILES
@@ -359,12 +359,12 @@ mod tests {
     fn derives_the_same_keychain_service_as_claude_code_and_node() {
         // Vectors from test/profile-paths.test.js:29-34 (read out of claude 2.1.273).
         assert_eq!(
-            claude_credential_service(Some("/Users/vipinr/.zclaude/accounts/work")),
-            "Claude Code-credentials-da21aeee"
+            claude_credential_service(Some("/Users/vipinr/.cdeck/accounts/work")),
+            "Claude Code-credentials-893c3f83"
         );
         assert_eq!(
-            claude_credential_service(Some("/Users/vipinr/.zclaude/accounts/personal")),
-            "Claude Code-credentials-cd7fe461"
+            claude_credential_service(Some("/Users/vipinr/.cdeck/accounts/personal")),
+            "Claude Code-credentials-60cf3ef2"
         );
         assert_eq!(claude_credential_service(None), "Claude Code-credentials");
         assert_eq!(
@@ -451,12 +451,12 @@ mod tests {
 
     #[test]
     fn finds_home_as_node_does() {
-        let env = Env::from_pairs([("ZCLAUDE_HOME", "  /z  "), ("HOME", "/h")]);
-        assert_eq!(zclaude_home(&env).unwrap(), PathBuf::from("/z"));
-        let env = Env::from_pairs([("ZCLAUDE_HOME", " "), ("HOME", "/h")]);
-        assert_eq!(zclaude_home(&env).unwrap(), PathBuf::from("/h/.zclaude"));
+        let env = Env::from_pairs([("CDECK_HOME", "  /z  "), ("HOME", "/h")]);
+        assert_eq!(cdeck_home(&env).unwrap(), PathBuf::from("/z"));
+        let env = Env::from_pairs([("CDECK_HOME", " "), ("HOME", "/h")]);
+        assert_eq!(cdeck_home(&env).unwrap(), PathBuf::from("/h/.cdeck"));
         let env = Env::from_pairs([("USERPROFILE", "/u")]);
-        assert_eq!(zclaude_home(&env).unwrap(), PathBuf::from("/u/.zclaude"));
+        assert_eq!(cdeck_home(&env).unwrap(), PathBuf::from("/u/.cdeck"));
         let home = Home::at("/z");
         assert_eq!(
             home.profile_config_dir("work").unwrap(),
@@ -467,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_is_zclaudes_when_it_holds_a_file_only_zclaude_writes() {
+    fn a_directory_is_cdecks_when_it_holds_a_file_only_cdeck_writes() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path());
         assert!(!home.is_ours());

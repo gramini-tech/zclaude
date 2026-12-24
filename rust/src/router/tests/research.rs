@@ -3,7 +3,7 @@
 //! HTTP server), or, when neither can, by the Anthropic account holding the role.
 //!
 //! The process's `HOME` must be a scratch one for these (the Google driver keeps its signature
-//! store under the zclaude home it finds there).
+//! store under the cdeck home it finds there).
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -281,8 +281,8 @@ async fn send(url: &str, body: &Value, agent: Option<&str>) -> reqwest::Response
     let mut request = reqwest::Client::new()
         .post(format!("{url}/v1/messages"))
         .header("authorization", "Bearer client")
-        .header("x-zclaude-token", TOKEN)
-        .header("x-zclaude-profile", "main")
+        .header("x-cdeck-token", TOKEN)
+        .header("x-cdeck-profile", "main")
         .header("x-claude-code-session-id", "sess-1");
     if let Some(agent) = agent {
         request = request.header("x-claude-code-agent-id", agent);
@@ -382,7 +382,7 @@ async fn a_research_subagent_runs_as_one_agy_task_and_its_text_streams_back_as_s
     let reply = send(&rig.url, &turn(&work, true, &[]), Some("agent-1")).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(reply.headers()["content-type"], "text/event-stream");
-    assert_eq!(reply.headers()["x-zclaude-target"], "agy.g1/g1");
+    assert_eq!(reply.headers()["x-cdeck-target"], "agy.g1/g1");
     let body = reply.text().await.unwrap();
     let sse = events(&body);
     let kinds = names(&sse);
@@ -494,7 +494,7 @@ async fn a_login_that_needs_a_sign_in_or_cannot_start_hands_the_task_to_the_next
     let reply = send(&rig.url, &turn(&work, true, &[]), Some("agent-2")).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(
-        reply.headers()["x-zclaude-target"],
+        reply.headers()["x-cdeck-target"],
         "any/scout",
         "no output had started: the researcher account answers"
     );
@@ -505,7 +505,7 @@ async fn a_login_that_needs_a_sign_in_or_cannot_start_hands_the_task_to_the_next
     // The login sits out: a second subagent does not start `agy` again.
     expect_subagent(&rig.router);
     let again = send(&rig.url, &turn(&work, true, &[]), Some("agent-3")).await;
-    assert_eq!(again.headers()["x-zclaude-target"], "any/scout");
+    assert_eq!(again.headers()["x-cdeck-target"], "any/scout");
     let _ = again.text().await.unwrap();
     assert_eq!(agents.spawned.load(Ordering::SeqCst), 1, "sitting out");
     let out = rig
@@ -536,7 +536,7 @@ async fn an_agent_that_never_starts_falls_through_and_one_that_dies_after_output
     })
     .await;
     let reply = send(&rig_a.url, &turn(&work, true, &[]), None).await;
-    assert_eq!(reply.headers()["x-zclaude-target"], "any/scout");
+    assert_eq!(reply.headers()["x-cdeck-target"], "any/scout");
     let _ = reply.text().await.unwrap();
     assert_eq!(claude_seen.lock().unwrap().len(), 1);
 
@@ -549,7 +549,7 @@ async fn an_agent_that_never_starts_falls_through_and_one_that_dies_after_output
     .await;
     let reply = send(&rig_b.url, &turn(&work, true, &[]), Some("agent-9")).await;
     assert_eq!(reply.status(), 200);
-    assert_eq!(reply.headers()["x-zclaude-target"], "agy.g1/g1");
+    assert_eq!(reply.headers()["x-cdeck-target"], "agy.g1/g1");
     let body = reply.text().await.unwrap();
     let sse = events(&body);
     assert_eq!(text_of(&sse), "partial", "{body}");
@@ -584,7 +584,7 @@ async fn a_login_without_room_is_not_offered_and_a_closed_client_cancels_the_tas
     .await;
     let agents = agents.lock().unwrap().take().unwrap();
     let reply = send(&rig_a.url, &turn(&work, true, &[]), Some("agent-4")).await;
-    assert_eq!(reply.headers()["x-zclaude-target"], "any/scout");
+    assert_eq!(reply.headers()["x-cdeck-target"], "any/scout");
     let _ = reply.text().await.unwrap();
     assert_eq!(agents.spawned.load(Ordering::SeqCst), 0);
     assert_eq!(claude_seen.lock().unwrap().len(), 1);
@@ -601,7 +601,7 @@ async fn a_login_without_room_is_not_offered_and_a_closed_client_cancels_the_tas
     .await;
     let agents = agents.lock().unwrap().take().unwrap();
     let mut reply = send(&rig_b.url, &turn(&work, true, &[]), Some("agent-5")).await;
-    assert_eq!(reply.headers()["x-zclaude-target"], "agy.g1/g1");
+    assert_eq!(reply.headers()["x-cdeck-target"], "agy.g1/g1");
     let mut text = String::new();
     while !text.contains("event: ping") {
         let chunk = tokio::time::timeout(Duration::from_secs(10), reply.chunk())
@@ -683,7 +683,7 @@ async fn a_research_subagent_is_translated_to_gemini_whole_and_back() {
     let reply = send(&rig.url, &turn(cwd.path(), false, &[]), None).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(
-        reply.headers()["x-zclaude-target"],
+        reply.headers()["x-cdeck-target"],
         "google.research/research"
     );
     let message: Value = reply.json().await.unwrap();
@@ -823,7 +823,7 @@ async fn a_daily_quota_refusal_moves_on_and_the_profile_sits_out() {
     let reply = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(
-        reply.headers()["x-zclaude-target"],
+        reply.headers()["x-cdeck-target"],
         "any/scout",
         "the next target answers"
     );
@@ -890,7 +890,7 @@ async fn a_free_key_takes_research_without_repository_content_and_is_refused_it_
     // A web or documentation question: the free key takes it.
     let plain = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(
-        plain.headers()["x-zclaude-target"],
+        plain.headers()["x-cdeck-target"],
         "google.research/research"
     );
     let _ = plain.text().await.unwrap();
@@ -900,7 +900,7 @@ async fn a_free_key_takes_research_without_repository_content_and_is_refused_it_
     let read = tool_round("t1", "Read", "fn main() {}");
     let repo = send(&rig.url, &turn(cwd.path(), true, &read), None).await;
     assert_eq!(
-        repo.headers()["x-zclaude-target"],
+        repo.headers()["x-cdeck-target"],
         "any/scout",
         "repository content goes to the account that may see it"
     );
@@ -931,7 +931,7 @@ async fn nothing_but_a_research_subagent_ever_reaches_google_or_a_harness() {
     main["model"] = json!("claude-sonnet-5");
     main["messages"] = json!([{ "role": "user", "content": "survey the ranking" }]);
     let reply = send(&rig.url, &main, None).await;
-    assert_eq!(reply.headers()["x-zclaude-target"], "session/own login");
+    assert_eq!(reply.headers()["x-cdeck-target"], "session/own login");
     let _ = reply.text().await.unwrap();
     assert!(log.lock().unwrap().is_empty());
     assert_eq!(agents.spawned.load(Ordering::SeqCst), 0);
@@ -1035,7 +1035,7 @@ async fn a_google_profile_is_served_through_the_machine_and_its_counted_windows_
     let reply = send(&url, &turn(scratch.dir.path(), true, &[]), None).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(
-        reply.headers()["x-zclaude-target"],
+        reply.headers()["x-cdeck-target"],
         "google.research/research"
     );
     let _ = reply.text().await.unwrap();

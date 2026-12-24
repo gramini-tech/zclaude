@@ -1,10 +1,10 @@
-//! `zclaude setup mcp [--remove] [--default]`: put the `zclaude` MCP server and the
-//! `antigravity-research` subagent into Claude Code's config of every zclaude profile
+//! `cdeck setup mcp [--remove] [--default]`: put the `cdeck` MCP server and the
+//! `antigravity-research` subagent into Claude Code's config of every cdeck profile
 //! (`<dir>/.claude.json` and `<dir>/agents/`), and into the default login's (`~/.claude.json`,
 //! `~/.claude/agents/`) only when the owner passes `--default`, since those files are the
 //! owner's own. Installing twice changes nothing; `--remove` takes off exactly what was put on:
-//! the server entry named `zclaude` that runs `<binary> mcp`, and the agent file that carries
-//! zclaude's marker.
+//! the server entry named `cdeck` that runs `<binary> mcp`, and the agent file that carries
+//! cdeck's marker.
 
 use std::path::{Path, PathBuf};
 
@@ -22,9 +22,9 @@ use crate::model::store;
 pub const SERVER_KEY: &str = SERVER_NAME;
 /// The subagent's file name under `agents/`.
 pub const AGENT_FILE: &str = "antigravity-research.md";
-/// Proves an agent file is zclaude's to replace or remove.
+/// Proves an agent file is cdeck's to replace or remove.
 const MARKER: &str =
-    "<!-- zclaude: written by `zclaude setup mcp`; `zclaude setup mcp --remove` takes it off -->";
+    "<!-- cdeck: written by `cdeck setup mcp`; `cdeck setup mcp --remove` takes it off -->";
 
 /// What happened to one entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub enum Change {
     Written,
     Unchanged,
     Removed,
-    /// The name is taken by something that is not zclaude's: left alone.
+    /// The name is taken by something that is not cdeck's: left alone.
     Foreign,
 }
 
@@ -98,7 +98,7 @@ fn server_entry(program: &Path) -> Value {
 }
 
 /// Whether an `mcpServers` value is the entry this setup writes (whatever binary path it names).
-fn is_our_entry(value: &Value) -> bool {
+pub(crate) fn is_our_entry(value: &Value) -> bool {
     value.get("args") == Some(&json!(["mcp"])) && value.get("command").is_some_and(Value::is_string)
 }
 
@@ -109,7 +109,7 @@ fn user_home(env: &Env) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The config locations to act on: each zclaude profile's own directory, and the default
+/// The config locations to act on: each cdeck profile's own directory, and the default
 /// login's when `with_default`.
 #[must_use]
 pub fn targets(home: &Home, env: &Env, with_default: bool) -> Vec<Target> {
@@ -256,6 +256,17 @@ pub fn remove(target: &Target) -> Result<Report, String> {
     })
 }
 
+/// [`install`] into every profile of `home`.
+///
+/// # Errors
+///
+/// A profile's file could not be written.
+pub fn install_everywhere(home: &Home, env: &Env, program: &Path) -> Result<(), String> {
+    targets(home, env, false)
+        .iter()
+        .try_for_each(|target| install(target, program).map(|_| ()))
+}
+
 fn say(report: &Report) {
     let word = |c: Option<Change>| match c {
         None => "directory not found, skipped",
@@ -272,17 +283,17 @@ fn say(report: &Report) {
     ));
 }
 
-/// `zclaude setup mcp [--remove] [--default]`.
+/// `cdeck setup mcp [--remove] [--default]`.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     if parsed.arg(1).is_some() {
         return Err(CliError::usage(
-            "`zclaude setup mcp` takes only --remove and --default.",
+            "`cdeck setup mcp` takes only --remove and --default.",
         ));
     }
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
     let removing = parsed.flag("remove");
     let program = std::env::current_exe()
-        .map_err(|e| CliError::internal(format!("cannot tell which zclaude to register: {e}")))?;
+        .map_err(|e| CliError::internal(format!("cannot tell which cdeck to register: {e}")))?;
     let found = targets(&home, env, parsed.flag("default"));
     for target in &found {
         let done = if removing {
@@ -296,7 +307,7 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
         cli::info("  The default login's files are yours: add --default to include them.");
     }
     if removing {
-        cli::success("The zclaude MCP server and the antigravity-research subagent are off.");
+        cli::success("The cdeck MCP server and the antigravity-research subagent are off.");
     } else {
         cli::success(&format!(
             "Claude Code gets the tool mcp__{SERVER_NAME}__{TOOL} and the antigravity-research subagent in new sessions."
@@ -311,7 +322,7 @@ mod tests {
 
     const THEIRS: &str = "{\n  // the owner's own file\n  \"numStartups\": 3,\n  \"mcpServers\": {\n    \"other\": { \"command\": \"x\" }\n  },\n  \"projects\": {}\n}\n";
 
-    /// A scratch machine: a zclaude home with two profiles (one whose directory exists, one
+    /// A scratch machine: a cdeck home with two profiles (one whose directory exists, one
     /// not yet logged in) and a default login's files.
     struct Bed {
         dir: tempfile::TempDir,
@@ -323,7 +334,7 @@ mod tests {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
-            let home = Home::at(root.join(".zclaude"));
+            let home = Home::at(root.join(".cdeck"));
             let made = root.join("work-home");
             std::fs::create_dir_all(&made).unwrap();
             std::fs::write(made.join(".claude.json"), THEIRS).unwrap();
@@ -359,7 +370,7 @@ mod tests {
     }
 
     fn program() -> PathBuf {
-        PathBuf::from("/opt/zclaude/zclaude")
+        PathBuf::from("/opt/cdeck/cdeck")
     }
 
     #[test]
@@ -389,13 +400,13 @@ mod tests {
         assert_eq!(value["numStartups"], 3);
         assert_eq!(value["mcpServers"]["other"]["command"], "x");
         assert_eq!(
-            value["mcpServers"]["zclaude"],
-            json!({"type":"stdio","command":"/opt/zclaude/zclaude","args":["mcp"],"env":{}})
+            value["mcpServers"]["cdeck"],
+            json!({"type":"stdio","command":"/opt/cdeck/cdeck","args":["mcp"],"env":{}})
         );
         let agent =
             std::fs::read_to_string(bed.work().join("agents/antigravity-research.md")).unwrap();
         assert!(agent.starts_with("---\nname: antigravity-research\n"));
-        assert!(agent.contains("\ntools: mcp__zclaude__antigravity_task\nmodel: haiku\n---\n"));
+        assert!(agent.contains("\ntools: mcp__cdeck__antigravity_task\nmodel: haiku\n---\n"));
         // A login that has no directory yet is not conjured.
         assert!(!bed.dir.path().join("fresh-home").exists());
         // The default login's files are untouched.
@@ -421,12 +432,12 @@ mod tests {
             (Some(Change::Unchanged), Some(Change::Unchanged))
         );
         assert_eq!(std::fs::read_to_string(&target.claude_json).unwrap(), once);
-        let moved = install(target, Path::new("/new/zclaude")).unwrap();
+        let moved = install(target, Path::new("/new/cdeck")).unwrap();
         assert_eq!(moved.server, Some(Change::Written));
         assert!(
             std::fs::read_to_string(&target.claude_json)
                 .unwrap()
-                .contains("/new/zclaude")
+                .contains("/new/cdeck")
         );
     }
 
@@ -453,10 +464,10 @@ mod tests {
     }
 
     #[test]
-    fn what_is_not_zclaudes_is_left_alone() {
+    fn what_is_not_cdecks_is_left_alone() {
         let bed = Bed::new();
         let target = &bed.work_target();
-        let theirs = "{\"mcpServers\":{\"zclaude\":{\"command\":\"mine\",\"args\":[\"serve\"]}}}";
+        let theirs = "{\"mcpServers\":{\"cdeck\":{\"command\":\"mine\",\"args\":[\"serve\"]}}}";
         std::fs::write(&target.claude_json, theirs).unwrap();
         std::fs::create_dir_all(&target.agents_dir).unwrap();
         let agent = target.agents_dir.join(AGENT_FILE);
@@ -497,7 +508,7 @@ mod tests {
         let default = all.last().unwrap();
         install(default, &program()).unwrap();
         let text = std::fs::read_to_string(&default.claude_json).unwrap();
-        assert!(text.contains("\"theirs\": true") && text.contains("\"zclaude\""));
+        assert!(text.contains("\"theirs\": true") && text.contains("\"cdeck\""));
         remove(default).unwrap();
         let back: Value =
             serde_json::from_str(&std::fs::read_to_string(&default.claude_json).unwrap()).unwrap();

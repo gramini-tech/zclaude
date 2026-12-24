@@ -140,15 +140,15 @@ async fn relays_a_session_request_and_its_stream_byte_for_byte() {
             "oauth-2025-04-20, dangerous-tool-use-2026-09-03",
         )
         .header("anthropic-version", "1999-01-01")
-        .header("x-zclaude-token", "zcr_test-token-0123456789abcdef")
-        .header("x-zclaude-profile", "gramini")
+        .header("x-cdeck-token", "zcr_test-token-0123456789abcdef")
+        .header("x-cdeck-profile", "gramini")
         .header("x-claude-code-session-id", "s-1")
         .body(body)
         .send()
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    assert_eq!(response.headers()["x-zclaude-target"], "session/own login");
+    assert_eq!(response.headers()["x-cdeck-target"], "session/own login");
     assert_eq!(
         response.headers()["anthropic-ratelimit-unified-5h-utilization"],
         "0.42"
@@ -185,14 +185,14 @@ async fn relays_a_session_request_and_its_stream_byte_for_byte() {
     assert_eq!(header("accept-encoding"), Some("identity"));
     assert_eq!(header("x-claude-code-session-id"), Some("s-1"));
     assert_eq!(
-        header("x-zclaude-token"),
+        header("x-cdeck-token"),
         None,
         "the admission token never leaves the machine"
     );
-    assert_eq!(header("x-zclaude-profile"), None);
+    assert_eq!(header("x-cdeck-profile"), None);
 
     let health = client
-        .get(format!("{router}/__zclaude/healthz"))
+        .get(format!("{router}/__cdeck/healthz"))
         .send()
         .await
         .unwrap()
@@ -247,13 +247,13 @@ async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
     let turn = r#"{"model":"claude-opus-5[1m]","stream":true,"messages":[{"role":"user","content":"ping"}]}"#;
     let streamed = client
         .post(format!("{router}/v1/messages"))
-        .header("x-zclaude-profile", " gramini ")
+        .header("x-cdeck-profile", " gramini ")
         .body(turn)
         .send()
         .await
         .unwrap();
-    assert_eq!(streamed.headers()["x-zclaude-tier"], "T2");
-    assert_eq!(streamed.headers()["x-zclaude-model"], "claude-opus-5");
+    assert_eq!(streamed.headers()["x-cdeck-tier"], "T2");
+    assert_eq!(streamed.headers()["x-cdeck-model"], "claude-opus-5");
     streamed.bytes().await.unwrap();
     let refused = client
         .post(format!("{router}/v1/slow"))

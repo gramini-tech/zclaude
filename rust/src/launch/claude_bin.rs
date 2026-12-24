@@ -1,6 +1,6 @@
 //! Finding the real `claude` (Node's claude.js `findClaude`): on PATH at every
 //! launch, never a hardwired version, and never the shim directory, since a
-//! shim found here would start zclaude again instead of Claude Code.
+//! shim found here would start cdeck again instead of Claude Code.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,7 @@ use crate::model::cli::{CliError, exit};
 use crate::model::env::Env;
 use crate::model::paths::{Home, canonical_config_dir};
 
-const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set ZCLAUDE_CLAUDE_BIN=/path/to/claude.";
+const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set CDECK_CLAUDE_BIN=/path/to/claude.";
 
 fn canonical(path: &Path) -> PathBuf {
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -61,11 +61,11 @@ const CLAUDE_NAMES: &[&str] = if cfg!(windows) {
     &["claude"]
 };
 
-/// The real claude: `ZCLAUDE_CLAUDE_BIN` when set, else the first executable
+/// The real claude: `CDECK_CLAUDE_BIN` when set, else the first executable
 /// `claude` on PATH (shims excluded), else the places installers use.
 #[must_use]
 pub fn find_claude(env: &Env, home: &Home) -> Option<PathBuf> {
-    let override_bin = env.pick("ZCLAUDE_CLAUDE_BIN");
+    let override_bin = env.pick("CDECK_CLAUDE_BIN");
     if let Some(bin) = override_bin {
         let path = canonical(Path::new(bin));
         return is_executable_file(&path).then_some(path);
@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn the_shim_directory_is_never_searched_and_the_first_real_claude_wins() {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join(".zclaude"));
+        let home = Home::at(dir.path().join(".cdeck"));
         let shim = script(&home.root().join("bin"), "claude", 0o755);
         let real = script(&dir.path().join("real"), "claude", 0o755);
         script(&dir.path().join("later"), "claude", 0o755);
@@ -147,28 +147,28 @@ mod tests {
     #[test]
     fn a_non_executable_file_and_a_missing_claude_are_skipped_with_the_install_hint() {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join(".zclaude"));
+        let home = Home::at(dir.path().join(".cdeck"));
         script(&dir.path().join("a"), "claude", 0o644);
         let only = vars(&dir.path().join("a").to_string_lossy(), dir.path());
         if find_claude(&env_of(&only), &home).is_none() {
             let error = require_claude(&env_of(&only), &home).unwrap_err();
             assert_eq!(error.code, exit::NO_CLAUDE);
-            assert!(error.hint.unwrap().contains("ZCLAUDE_CLAUDE_BIN"));
+            assert!(error.hint.unwrap().contains("CDECK_CLAUDE_BIN"));
         }
     }
 
     #[test]
     fn the_override_names_the_binary_and_refuses_a_bad_path() {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join(".zclaude"));
+        let home = Home::at(dir.path().join(".cdeck"));
         let fake = script(dir.path(), "myclaude", 0o755);
         let mut env = vars("/nonexistent", dir.path());
         env.insert(
-            "ZCLAUDE_CLAUDE_BIN".into(),
+            "CDECK_CLAUDE_BIN".into(),
             fake.to_string_lossy().into_owned(),
         );
         assert_eq!(find_claude(&env_of(&env), &home), Some(fake));
-        env.insert("ZCLAUDE_CLAUDE_BIN".into(), "/no/such/claude".into());
+        env.insert("CDECK_CLAUDE_BIN".into(), "/no/such/claude".into());
         assert_eq!(
             find_claude(&env_of(&env), &home),
             None,

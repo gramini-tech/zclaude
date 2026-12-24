@@ -142,7 +142,7 @@ export function daemon() {
     },
   };
   world.fetchFn = async (url, init = {}) => {
-    const path = url.split("/__zclaude/api/", 2)[1];
+    const path = url.split("/__cdeck/api/", 2)[1];
     const body = init.body ? JSON.parse(init.body) : undefined;
     world.calls.push({ method: init.method, path, headers: init.headers, body });
     if (world.ended) return { ok: false, status: 401, text: async () => '{"error":"open this page"}' };

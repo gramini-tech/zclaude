@@ -1,4 +1,4 @@
-//! `zclaude sync on`: sign in with Google, join the vault, and turn sync on. The first machine
+//! `cdeck sync on`: sign in with Google, join the vault, and turn sync on. The first machine
 //! creates the vault and sets a recovery passphrase once; every other one is approved by a
 //! machine already syncing. With `--editor` each step is one JSON line on stdout and the
 //! passphrase comes back on stdin (see `ask`); the extension's legacy `api sync-on` is this.
@@ -26,7 +26,7 @@ use crate::sync::state;
 use crate::sync::terminal::Input;
 use crate::sync::vault::{Ask, How, Joining, Why, obtain_vault_key};
 
-const PRIVACY: &str = "Gramini runs no server for sync. Your profiles are encrypted here and kept in a private zclaude folder in your own Google Drive: https://gramini.com/privacy/zclaude";
+const PRIVACY: &str = "Gramini runs no server for sync. Your profiles are encrypted here and kept in a private cdeck folder in your own Google Drive: https://gramini.com/privacy/zclaude";
 
 /// Open an address in the person's browser; where there is no browser, they read it from the terminal.
 pub fn open_url(url: &str) {
@@ -81,7 +81,7 @@ fn nap(ms: u64, stop: &AtomicBool) -> bool {
 pub fn command(home: &Home, env: &Env, port: Option<&str>, remote: bool, editor: bool) -> Outcome {
     if !interactive() && !editor {
         return Err(CliError::usage(
-            "`zclaude sync on` signs in through your browser and may ask for the recovery passphrase, so it needs a terminal.",
+            "`cdeck sync on` signs in through your browser and may ask for the recovery passphrase, so it needs a terminal.",
         ));
     }
     info(PRIVACY);
@@ -119,18 +119,18 @@ pub fn command(home: &Home, env: &Env, port: Option<&str>, remote: bool, editor:
         Err(Why::Aborted) => return Err(CliError::new(exit::INTERRUPTED, "Cancelled.")),
         Err(Why::Expired) => {
             return Err(CliError::usage(format!(
-                "Nobody approved this machine in {} minutes. Run `zclaude sync on` to ask again.",
+                "Nobody approved this machine in {} minutes. Run `cdeck sync on` to ask again.",
                 REQUEST_TTL_MS / 60_000
             )));
         }
         Err(Why::Refused) => {
             return Err(CliError::usage(
-                "The request to join was refused or withdrawn; run `zclaude sync on` to ask again.",
+                "The request to join was refused or withdrawn; run `cdeck sync on` to ask again.",
             ));
         }
     };
     success(match how {
-        How::Created => "Vault created in your Drive's zclaude folder.",
+        How::Created => "Vault created in your Drive's cdeck folder.",
         How::Approved => "Approved: this machine has the vault key.",
         How::Recovered => "The recovery passphrase opened the vault.",
         How::Kept => "This machine already held this vault's key.",
@@ -242,7 +242,7 @@ fn finish(home: &Home, env: &Env, email: Option<&str>, how: How, me: &Me, editor
     };
     if reply.get("service").and_then(Value::as_bool) == Some(true) {
         info(
-            "A background service keeps this machine in step from now on, checking every 30 seconds; `zclaude sync now` runs a round at once.",
+            "A background service keeps this machine in step from now on, checking every 30 seconds; `cdeck sync now` runs a round at once.",
         );
     } else {
         let detail = reply
@@ -250,7 +250,7 @@ fn finish(home: &Home, env: &Env, email: Option<&str>, how: How, me: &Me, editor
             .and_then(Value::as_str)
             .unwrap_or("unknown");
         warn(&format!(
-            "Sync could not install its background service ({detail}); run `zclaude sync now` to sync by hand."
+            "Sync could not install its background service ({detail}); run `cdeck sync now` to sync by hand."
         ));
     }
     if let Some(error) = reply.pointer("/round/error").and_then(Value::as_str) {

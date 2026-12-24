@@ -1,6 +1,6 @@
 {
-  "name": "zclaude",
-  "displayName": "zclaude",
+  "name": "cdeck",
+  "displayName": "cdeck",
   "description": "Shows each Claude Code account's remaining usage and picks which account this workspace's Claude Code uses.",
   "author": {
     "name": "Gramini Labs",
@@ -33,107 +33,107 @@
   "contributes": {
     "commands": [
       {
-        "command": "zclaude.pick",
-        "title": "zclaude: Choose the account Claude Code sessions start on"
+        "command": "cdeck.pick",
+        "title": "cdeck: Choose the account Claude Code sessions start on"
       },
       {
-        "command": "zclaude.use",
-        "title": "zclaude: Start new Claude Code sessions on an account (whole machine)"
+        "command": "cdeck.use",
+        "title": "cdeck: Start new Claude Code sessions on an account (whole machine)"
       },
       {
-        "command": "zclaude.pinHere",
-        "title": "zclaude: Pin this folder to an account"
+        "command": "cdeck.pinHere",
+        "title": "cdeck: Pin this folder to an account"
       },
       {
-        "command": "zclaude.unpin",
-        "title": "zclaude: Unpin this folder"
+        "command": "cdeck.unpin",
+        "title": "cdeck: Unpin this folder"
       },
       {
-        "command": "zclaude.install",
-        "title": "zclaude: Make Claude Code in this editor follow zclaude"
+        "command": "cdeck.install",
+        "title": "cdeck: Make Claude Code in this editor follow cdeck"
       },
       {
-        "command": "zclaude.refresh",
-        "title": "zclaude: Refresh usage"
+        "command": "cdeck.refresh",
+        "title": "cdeck: Refresh usage"
       },
       {
-        "command": "zclaude.signIn",
-        "title": "zclaude: Sign a profile in again"
+        "command": "cdeck.signIn",
+        "title": "cdeck: Sign a profile in again"
       },
       {
-        "command": "zclaude.add",
-        "title": "zclaude: Add a profile"
+        "command": "cdeck.add",
+        "title": "cdeck: Add a profile"
       },
       {
-        "command": "zclaude.remove",
-        "title": "zclaude: Remove a profile"
+        "command": "cdeck.remove",
+        "title": "cdeck: Remove a profile"
       },
       {
-        "command": "zclaude.routerOn",
-        "title": "zclaude: Turn the multi-provider router on"
+        "command": "cdeck.routerOn",
+        "title": "cdeck: Turn the multi-provider router on"
       },
       {
-        "command": "zclaude.routerOff",
-        "title": "zclaude: Turn the multi-provider router off"
+        "command": "cdeck.routerOff",
+        "title": "cdeck: Turn the multi-provider router off"
       },
       {
-        "command": "zclaude.off",
-        "title": "zclaude: Turn zclaude off (every session on your default login)"
+        "command": "cdeck.off",
+        "title": "cdeck: Turn cdeck off (every session on your default login)"
       },
       {
-        "command": "zclaude.on",
-        "title": "zclaude: Turn zclaude back on"
+        "command": "cdeck.on",
+        "title": "cdeck: Turn cdeck back on"
       },
       {
-        "command": "zclaude.syncLogin",
-        "title": "zclaude: Sign in another machine's Claude accounts from this browser"
+        "command": "cdeck.syncLogin",
+        "title": "cdeck: Sign in another machine's Claude accounts from this browser"
       },
       {
-        "command": "zclaude.syncOn",
-        "title": "zclaude: Sync profiles with your other machines (sign in with Google)"
+        "command": "cdeck.syncOn",
+        "title": "cdeck: Sync profiles with your other machines (sign in with Google)"
       },
       {
-        "command": "zclaude.syncNow",
-        "title": "zclaude: Sync now"
+        "command": "cdeck.syncNow",
+        "title": "cdeck: Sync now"
       },
       {
-        "command": "zclaude.syncOff",
-        "title": "zclaude: Stop syncing on this machine"
+        "command": "cdeck.syncOff",
+        "title": "cdeck: Stop syncing on this machine"
       },
       {
-        "command": "zclaude.cycleMode",
-        "title": "zclaude: Switch the permission mode new sessions start in"
+        "command": "cdeck.cycleMode",
+        "title": "cdeck: Switch the permission mode new sessions start in"
       },
       {
-        "command": "zclaude.lock",
-        "title": "zclaude: Lock an account (take it out of contention)"
+        "command": "cdeck.lock",
+        "title": "cdeck: Lock an account (take it out of contention)"
       },
       {
-        "command": "zclaude.unlock",
-        "title": "zclaude: Unlock an account"
+        "command": "cdeck.unlock",
+        "title": "cdeck: Unlock an account"
       },
       {
-        "command": "zclaude.openConsole",
-        "title": "zclaude: Open the console"
+        "command": "cdeck.openConsole",
+        "title": "cdeck: Open the console"
       },
       {
-        "command": "zclaude.setRoles",
-        "title": "zclaude: Set a profile's roles"
+        "command": "cdeck.setRoles",
+        "title": "cdeck: Set a profile's roles"
       },
       {
-        "command": "zclaude.rolesMode",
-        "title": "zclaude: Choose the routing mode (failover or balance)"
+        "command": "cdeck.rolesMode",
+        "title": "cdeck: Choose the routing mode (failover or balance)"
       }
     ],
     "configuration": {
-      "title": "zclaude",
+      "title": "cdeck",
       "properties": {
-        "zclaude.path": {
+        "cdeck.path": {
           "type": "string",
           "default": "",
-          "description": "Path to the zclaude command. Leave empty to find it on PATH and in the usual install locations."
+          "description": "Path to the cdeck command. Leave empty to find it on PATH and in the usual install locations."
         },
-        "zclaude.showUsage": {
+        "cdeck.showUsage": {
           "type": "boolean",
           "default": true,
           "description": "Show each account's 5-hour, weekly and per-model usage, and when each resets, in the hover."

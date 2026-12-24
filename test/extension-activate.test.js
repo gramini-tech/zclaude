@@ -1,11 +1,11 @@
 // The real extension, activated in a hand-written `vscode`, against a scratch Rust daemon.
 //
-// Nothing is faked below the extension: every read and write is an HTTP call to rust/target/debug/zclaude
-// (skipped, with a reason, until it is built), which runs with HOME and ZCLAUDE_HOME under a fresh
+// Nothing is faked below the extension: every read and write is an HTTP call to rust/target/debug/cdeck
+// (skipped, with a reason, until it is built), which runs with HOME and CDECK_HOME under a fresh
 // directory in the repo's tmp/, and every refresh after the first comes from api/events. The scratch
 // home is seeded through the daemon's own API (a profile added, a sign-in begun and finished), bar the
 // two files Claude Code writes at a sign-in and the usage cache, which Anthropic's answer writes; those
-// are written here, as the test world. Nothing reaches the real ~/.zclaude, ~/.claude, the Keychain,
+// are written here, as the test world. Nothing reaches the real ~/.cdeck, ~/.claude, the Keychain,
 // the daemon on 127.0.0.1:34317 or the editor.
 //
 //   node --test test/extension-activate.test.js
@@ -21,7 +21,7 @@ import { after, before, describe, it } from "node:test";
 
 const require = createRequire(import.meta.url);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const binary = join(root, "rust", "target", "debug", "zclaude");
+const binary = join(root, "rust", "target", "debug", "cdeck");
 const scratchDir = join(root, "tmp");
 const REAL_DAEMON_PORT = 34_317;
 /** No refresh should take longer than this from the event that caused it. */
@@ -74,9 +74,9 @@ function usageCache(now) {
   };
 }
 
-describe("where the extension finds zclaude", () => {
+describe("where the extension finds cdeck", () => {
   const { findBinary } = require("../extension/src/cli.js");
-  const env = { HOME: "/Users/u", ZCLAUDE_HOME: "/Users/u/.zclaude", PATH: "/usr/bin:/bin" };
+  const env = { HOME: "/Users/u", CDECK_HOME: "/Users/u/.cdeck", PATH: "/usr/bin:/bin" };
   /** A binary check that records every path asked about and finds the one named. */
   const looking = (found) => {
     const tried = [];
@@ -89,37 +89,34 @@ describe("where the extension finds zclaude", () => {
   };
 
   it("asks the setting, then PATH, then the managed install, a link in the user's bin, Homebrew; nowhere Node did", () => {
-    const { tried, access } = looking("/opt/homebrew/bin/zclaude");
-    assert.equal(findBinary({ env, platform: "darwin", setting: "", access }), "/opt/homebrew/bin/zclaude");
+    const { tried, access } = looking("/opt/homebrew/bin/cdeck");
+    assert.equal(findBinary({ env, platform: "darwin", setting: "", access }), "/opt/homebrew/bin/cdeck");
     assert.deepEqual(tried, [
-      "/usr/bin/zclaude",
-      "/bin/zclaude",
-      "/Users/u/.zclaude/bin/zclaude",
-      "/Users/u/.local/bin/zclaude",
-      "/Users/u/bin/zclaude",
-      "/opt/homebrew/bin/zclaude",
+      "/usr/bin/cdeck",
+      "/bin/cdeck",
+      "/Users/u/.cdeck/bin/cdeck",
+      "/Users/u/.local/bin/cdeck",
+      "/Users/u/bin/cdeck",
+      "/opt/homebrew/bin/cdeck",
     ]);
     // The search stops at the first one that runs, so `/usr/local/bin` is never asked.
     assert.equal(
-      findBinary({ env, platform: "darwin", access: looking("/usr/local/bin/zclaude").access }),
-      "/usr/local/bin/zclaude",
+      findBinary({ env, platform: "darwin", access: looking("/usr/local/bin/cdeck").access }),
+      "/usr/local/bin/cdeck",
     );
   });
 
-  it("takes the setting over everything, and finds the managed install wherever ZCLAUDE_HOME is", () => {
-    const first = looking("/set/zclaude");
-    assert.equal(
-      findBinary({ env, platform: "darwin", setting: " /set/zclaude ", access: first.access }),
-      "/set/zclaude",
-    );
-    assert.deepEqual(first.tried, ["/set/zclaude"]);
-    const elsewhere = looking("/elsewhere/zclaude/bin/zclaude");
+  it("takes the setting over everything, and finds the managed install wherever CDECK_HOME is", () => {
+    const first = looking("/set/cdeck");
+    assert.equal(findBinary({ env, platform: "darwin", setting: " /set/cdeck ", access: first.access }), "/set/cdeck");
+    assert.deepEqual(first.tried, ["/set/cdeck"]);
+    const elsewhere = looking("/elsewhere/cdeck/bin/cdeck");
     const found = findBinary({
-      env: { ...env, ZCLAUDE_HOME: "/elsewhere/zclaude" },
+      env: { ...env, CDECK_HOME: "/elsewhere/cdeck" },
       platform: "darwin",
       access: elsewhere.access,
     });
-    assert.equal(found, "/elsewhere/zclaude/bin/zclaude");
+    assert.equal(found, "/elsewhere/cdeck/bin/cdeck");
     assert.ok(
       elsewhere.tried.every((path) => !path.includes("app") && !path.includes("node") && !path.includes("npm")),
     );
@@ -140,8 +137,8 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     world.env = {
       PATH: "/usr/bin:/bin",
       HOME: world.scratch,
-      ZCLAUDE_HOME: join(world.scratch, "zclaude"),
-      ZCLAUDE_NO_KEYCHAIN: "1",
+      CDECK_HOME: join(world.scratch, "cdeck"),
+      CDECK_NO_KEYCHAIN: "1",
     };
     world.saved = Object.fromEntries(Object.keys(world.env).map((key) => [key, process.env[key]]));
     world.daemon = startDaemon(world);
@@ -286,7 +283,7 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
       if (event.kind === "files") heard.at ??= at;
     };
     const since = new Date().toISOString();
-    writeFileSync(join(world.env.ZCLAUDE_HOME, "accounts.json"), JSON.stringify({ active: "spare", since, pins: {} }));
+    writeFileSync(join(world.env.CDECK_HOME, "accounts.json"), JSON.stringify({ active: "spare", since, pins: {} }));
     assert.ok(await until(() => heard.at !== null), "the daemon announced the file");
     const took = await until(() => account.text === "zc spare $(warning)");
     world.log.push(
@@ -299,7 +296,7 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
   it("sets a profile's roles and the routing mode from the editor, and the hover follows on the daemon's event", async () => {
     const { recorded, hover } = world;
     recorded.answer = (choices) => choices.filter((one) => ["researcher", "coding"].includes(one.label));
-    await recorded.commands.get("zclaude.setRoles")("pro");
+    await recorded.commands.get("cdeck.setRoles")("pro");
     const roles = await call(world, "GET", "roles");
     assert.equal(roles.status, 200, JSON.stringify(roles.value));
     const pro = roles.value.profiles.find((one) => one.name === "pro");
@@ -312,14 +309,14 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     assert.ok(took < WITHIN_MS, `the re-render took ${took} ms`);
 
     recorded.answer = (choices) => choices.find((one) => one.mode === "failover");
-    await recorded.commands.get("zclaude.rolesMode")();
+    await recorded.commands.get("cdeck.rolesMode")();
     assert.equal((await call(world, "GET", "roles")).value.mode, "failover");
     assert.notEqual(await until(() => hover().includes("Roles are in use, failover")), null);
 
     // A refusal is the daemon's own words, said by the editor, and nothing changed.
     recorded.answer = () => [{ label: "master" }];
     const before = recorded.errors.length;
-    await recorded.commands.get("zclaude.setRoles")("ghost");
+    await recorded.commands.get("cdeck.setRoles")("ghost");
     assert.equal(recorded.errors.length, before + 1);
     assert.match(recorded.errors.at(-1), /Could not set the roles of ghost: There is no profile named "ghost"/u);
     recorded.answer = null;
@@ -328,11 +325,11 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
 
   it("opens the console in an editor tab on a link the daemon minted for a frame, which opens a framed session once", async () => {
     const { recorded } = world;
-    await recorded.commands.get("zclaude.openConsole")();
+    await recorded.commands.get("cdeck.openConsole")();
     const [panel] = recorded.panels;
     assert.equal(panel.options.enableScripts, false);
     const link = /<iframe src="([^"]+)"/u.exec(panel.webview.html)[1];
-    assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/__zclaude\/app\?ticket=/u);
+    assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/__cdeck\/app\?ticket=/u);
     assert.notEqual(new URL(link).port, String(REAL_DAEMON_PORT));
     assert.ok(
       panel.webview.html.includes(`frame-src ${new URL(link).origin};`),
@@ -348,10 +345,10 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
       "a frame is cross-site, so the cookies are partitioned ones",
     );
     const sent = cookies.map((cookie) => cookie.split(";", 1)[0]).join("; ");
-    const page = await fetch(new URL("/__zclaude/app", link), { headers: { cookie: sent } });
+    const page = await fetch(new URL("/__cdeck/app", link), { headers: { cookie: sent } });
     assert.equal(page.status, 200);
     assert.match(page.headers.get("content-security-policy"), /frame-ancestors vscode-webview:/u);
-    const script = await fetch(new URL("/__zclaude/app/pages/add.js", link), { headers: { cookie: sent } });
+    const script = await fetch(new URL("/__cdeck/app/pages/add.js", link), { headers: { cookie: sent } });
     assert.equal(script.status, 200, "the stepper's module is served");
     assert.match(script.headers.get("content-security-policy"), /frame-ancestors 'none'/u);
     const again = await fetch(link, { redirect: "manual" });
@@ -372,12 +369,12 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
 
 function skipReason() {
   if (existsSync(binary)) return false;
-  return "rust/target/debug/zclaude is not built; run `cargo build --manifest-path rust/Cargo.toml`";
+  return "rust/target/debug/cdeck is not built; run `cargo build --manifest-path rust/Cargo.toml`";
 }
 
 /** The scratch daemon's record (port and token), from its own router.json. */
 function record(world) {
-  const path = join(world.env.ZCLAUDE_HOME, "router", "router.json");
+  const path = join(world.env.CDECK_HOME, "router", "router.json");
   try {
     return JSON.parse(readFileSync(path, "utf8"));
   } catch {
@@ -385,7 +382,7 @@ function record(world) {
   }
 }
 
-/** `start()` runs `zclaude router serve --port 0` and resolves with its record; `stop()` ends it. */
+/** `start()` runs `cdeck router serve --port 0` and resolves with its record; `stop()` ends it. */
 function startDaemon(world) {
   let child = null;
   let heard = "";
@@ -420,7 +417,7 @@ function startDaemon(world) {
       running.kill("SIGTERM");
       await gone;
       child = null;
-      const path = join(world.env.ZCLAUDE_HOME, "router", "router.json");
+      const path = join(world.env.CDECK_HOME, "router", "router.json");
       for (let waited = 0; waited < 50 && existsSync(path); waited += 1) await sleep(100);
       world.log.push(`scratch daemon ${running.pid} stopped`);
     },
@@ -430,7 +427,7 @@ function startDaemon(world) {
 /** One call of the daemon's API from outside the editor, as the command line or the console makes it. */
 async function call(world, method, path, body) {
   const { port, token } = record(world);
-  const response = await fetch(`http://127.0.0.1:${port}/__zclaude/api/${path}`, {
+  const response = await fetch(`http://127.0.0.1:${port}/__cdeck/api/${path}`, {
     method,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -478,7 +475,7 @@ async function seed(world) {
 }
 
 function writeUsage(world, cache) {
-  const path = join(world.env.ZCLAUDE_HOME, "usage.json");
+  const path = join(world.env.CDECK_HOME, "usage.json");
   writeFileSync(`${path}.new`, JSON.stringify(cache, null, 2));
   renameSync(`${path}.new`, path);
 }
@@ -507,7 +504,7 @@ function eventsIn(block) {
 async function followFeed(world) {
   const { port, token } = record(world);
   const controller = new AbortController();
-  const response = await fetch(`http://127.0.0.1:${port}/__zclaude/api/events`, {
+  const response = await fetch(`http://127.0.0.1:${port}/__cdeck/api/events`, {
     headers: { Authorization: `Bearer ${token}` },
     signal: controller.signal,
   });
@@ -614,7 +611,7 @@ function stubVscode(world) {
       onDidChangeConfiguration: () => disposable(),
       getConfiguration: (section) => ({
         // The scratch binary, so a terminal flow could find it; none runs here.
-        get: (key, fallback) => (section === "zclaude" && key === "path" ? binary : fallback),
+        get: (key, fallback) => (section === "cdeck" && key === "path" ? binary : fallback),
         inspect: () => ({}),
         update: async () => {},
       }),

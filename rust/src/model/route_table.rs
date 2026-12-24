@@ -21,24 +21,24 @@ pub const MAX_HOLD_MS: f64 = 240_000.0;
 
 /// Node's default `_readme`, which every write puts back (the loaded config never carries the file's own).
 const README: &[&str] = &[
-    "zclaude router \u{2014} which account or provider answers each tier of work.",
+    "cdeck router \u{2014} which account or provider answers each tier of work.",
     "",
     "Tiers: T1 is fable, T2 opus, T3 sonnet, T4 haiku; T5 is below haiku. The default: the main agent (T1, T2)",
     "goes to Anthropic with your session's own login, passed through untouched. T3 and T4 work, which is what",
-    "subagents and helpers ask for, goes to the alternates first: your own model servers (`zclaude account add",
+    "subagents and helpers ask for, goes to the alternates first: your own model servers (`cdeck account add",
     "<name> --provider local`), then each Z.ai profile's GLM model (latest for T3, latest:fast for T4 and",
     "below); and back to your own login when none of them can take the request (too large, needs tools they",
     "lack, or unreachable).",
     "",
     "targets: somewhere a request can go, named once and referenced by the routes below. Kinds: session",
-    "(your session's own login), anthropic (a profile's login, read by zclaude; `profile: auto` is the",
+    "(your session's own login), anthropic (a profile's login, read by cdeck; `profile: auto` is the",
     "account whose room runs out first), zai (a Z.ai profile, with a model selector) and alternates (every local",
     "model server that serves the tier, then every Z.ai profile).",
     "",
     "routes: one ordered list of targets per tier; the first that can take a request wins.",
     "",
     "anthropic: sticky (default) or balanced. Sticky keeps each session on its own account. Balanced spreads",
-    "the session targets across all your Anthropic accounts by the room each has left, which means zclaude",
+    "the session targets across all your Anthropic accounts by the room each has left, which means cdeck",
     "reads and injects their logins.",
     "",
     "hold: what to do when nothing in the chain can take the request. The ceiling is capped in code at",
@@ -55,7 +55,7 @@ pub enum Target {
         zai_profile: Option<String>,
         model: String,
     },
-    /// A profile's login read by zclaude; `profile` is a name or `auto`.
+    /// A profile's login read by cdeck; `profile` is a name or `auto`.
     /// `model_key` says whether the record carries a `model` key at all:
     /// the built-in `any` does not, one read from the file does (`null` when unset).
     Anthropic {
@@ -278,7 +278,7 @@ impl RouteTable {
                 true,
                 false,
                 Some(format!(
-                    "{shown} is version {found}, not {CONFIG_VERSION}, so the built-in defaults are in use. `zclaude router config --init` writes a current one."
+                    "{shown} is version {found}, not {CONFIG_VERSION}, so the built-in defaults are in use. `cdeck router config --init` writes a current one."
                 )),
             );
         }
@@ -514,7 +514,7 @@ fn read_routes(raw: Option<&Value>, table: &mut RouteTable, warnings: &mut Vec<S
     {
         if !key.starts_with('_') && Tier::parse(key).is_none_or(|t| t.as_str() != key) {
             warnings.push(format!(
-                "\"{key}\" is not a tier zclaude routes (T1 to T5), so it was ignored."
+                "\"{key}\" is not a tier cdeck routes (T1 to T5), so it was ignored."
             ));
         }
     }

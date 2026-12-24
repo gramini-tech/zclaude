@@ -1,7 +1,7 @@
-//! A key profile's API key (Z.ai's, Google's; one per profile), and zclaude's small state files
+//! A key profile's API key (Z.ai's, Google's; one per profile), and cdeck's small state files
 //! (`state.json`, `renew.json`), written as Node's store.js and renew/state.js do.
 //!
-//! The key is an item of the machine's secure store (service `zclaude`; the macOS Keychain,
+//! The key is an item of the machine's secure store (service `cdeck`; the macOS Keychain,
 //! Linux's Secret Service, the Windows Credential Manager: `model::keychain`); where there is
 //! none, a 0600 JSON file in the profile's own directory. A read looks in the store, then in the
 //! file a run without a store wrote.
@@ -87,7 +87,7 @@ pub fn key_at(
 ) -> Result<Option<(String, &'static str)>, String> {
     if keychain::available(env) {
         let account = key_account(root);
-        let found = keychain::OwnItem::new("zclaude")
+        let found = keychain::OwnItem::new("cdeck")
             .and_then(|item| keychain::read(kc, &item, &account))
             .map_err(|e| e.to_string())?;
         if let Some(api_key) = found.map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()) {
@@ -170,7 +170,7 @@ fn put_key(
     let file = credentials_file(root);
     if keychain::available(env) {
         let account = key_account(root);
-        keychain::OwnItem::new("zclaude")
+        keychain::OwnItem::new("cdeck")
             .and_then(|item| keychain::write(kc, &item, &account, api_key))
             .map_err(|e| e.to_string())?;
         let _ = fs::remove_file(&file);
@@ -248,7 +248,7 @@ pub fn delete_key(
     let (root, profile_file) = key_home(home, registry, name);
     let mut removed = Vec::new();
     if keychain::available(env)
-        && keychain::OwnItem::new("zclaude")
+        && keychain::OwnItem::new("cdeck")
             .and_then(|item| keychain::remove(kc, &item, &key_account(&root)))
             .map_err(|e| e.to_string())
             .unwrap_or(false)

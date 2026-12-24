@@ -1,8 +1,8 @@
 [Unit]
-Description=zclaude router: one router for every Claude Code session on this machine
+Description=cdeck router: one router for every Claude Code session on this machine
 
 [Service]
-ExecStart=/Users/u/.zclaude/bin/zclaude router serve
+ExecStart=/Users/u/.cdeck/bin/cdeck router serve
 Restart=on-failure
 RestartSec=5
 

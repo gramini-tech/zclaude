@@ -1,4 +1,4 @@
-//! `zclaude sync login <machine> [account...] [--replace]` in the terminal, and in the editor
+//! `cdeck sync login <machine> [account...] [--replace]` in the terminal, and in the editor
 //! (`--editor`, the extension's `api sync-login <machine>`) as JSON lines.
 
 use std::time::Duration;
@@ -158,7 +158,7 @@ fn print_report(report: &LoginReport) {
     }
     for (name, why) in &report.failed {
         out(&format!(
-            "  failed   {name}: {why}  -> zclaude sync login {} {name}",
+            "  failed   {name}: {why}  -> cdeck sync login {} {name}",
             report.machine
         ));
     }

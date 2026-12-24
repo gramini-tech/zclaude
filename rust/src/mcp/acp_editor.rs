@@ -1,4 +1,4 @@
-//! `zclaude setup editor --acp [--remove] [--force]`: point the editors that speak the Agent
+//! `cdeck setup editor --acp [--remove] [--force]`: point the editors that speak the Agent
 //! Client Protocol at the unmodified `agy acp`. Zed reads `agent_servers` in its
 //! `settings.json`; `JetBrains` AI Assistant reads `agent_servers` in `~/.jetbrains/acp.json`
 //! (its documented custom-agent file, which asks for an absolute command path because the IDE
@@ -183,7 +183,7 @@ pub fn run(env: &Env, remove: bool, force: bool) -> Result<Vec<(Editor, PathBuf,
         .collect()
 }
 
-/// `zclaude setup editor --acp [--remove] [--force]`.
+/// `cdeck setup editor --acp [--remove] [--force]`.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     let remove = parsed.flag("remove");
     let done = run(env, remove, parsed.flag("force")).map_err(CliError::internal)?;

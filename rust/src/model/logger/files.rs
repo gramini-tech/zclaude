@@ -9,30 +9,30 @@ use chrono::{DateTime, Datelike as _, Local, Timelike as _};
 use serde_json::Value;
 
 use crate::model::env::Env;
-use crate::model::paths::zclaude_home;
+use crate::model::paths::cdeck_home;
 
 /// Run logs written to within this are kept whatever the count: an incident is
 /// read from the hour it happened, and a burst of runs once pushed the minutes
 /// before an outage out of a count of thirty (19 Dec 2026).
 const RECENT_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// Bounds the directory when something runs zclaude in a loop.
+/// Bounds the directory when something runs cdeck in a loop.
 const MAX_RUN_LOGS: usize = 1000;
-/// How many run logs are kept when `ZCLAUDE_LOG_KEEP` does not say.
+/// How many run logs are kept when `CDECK_LOG_KEEP` does not say.
 pub const DEFAULT_KEEP: usize = 30;
 
-/// `ZCLAUDE_LOG_DIR`, else `<home>/logs`; `None` when no home can be found.
+/// `CDECK_LOG_DIR`, else `<home>/logs`; `None` when no home can be found.
 #[must_use]
 pub fn logs_dir(env: &Env) -> Option<PathBuf> {
-    match env.pick("ZCLAUDE_LOG_DIR") {
+    match env.pick("CDECK_LOG_DIR") {
         Some(dir) => Some(PathBuf::from(dir)),
-        None => zclaude_home(env).ok().map(|home| home.join("logs")),
+        None => cdeck_home(env).ok().map(|home| home.join("logs")),
     }
 }
 
-/// How many run logs to keep: `ZCLAUDE_LOG_KEEP` when it is a positive number.
+/// How many run logs to keep: `CDECK_LOG_KEEP` when it is a positive number.
 #[must_use]
 pub fn keep_count(env: &Env) -> usize {
-    env.get("ZCLAUDE_LOG_KEEP")
+    env.get("CDECK_LOG_KEEP")
         .and_then(|v| v.trim().parse::<f64>().ok())
         .filter(|n| *n >= 1.0)
         .map_or(DEFAULT_KEEP, |n| {
@@ -42,11 +42,11 @@ pub fn keep_count(env: &Env) -> usize {
         })
 }
 
-/// `zclaude-YYYYMMDD-HHMMSS-mmm-<pid>.log` in local time.
+/// `cdeck-YYYYMMDD-HHMMSS-mmm-<pid>.log` in local time.
 #[must_use]
 pub fn run_log_name(at: &DateTime<Local>, pid: u32) -> String {
     format!(
-        "zclaude-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}-{pid}.log",
+        "cdeck-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}-{pid}.log",
         at.year(),
         at.month(),
         at.day(),
@@ -59,7 +59,7 @@ pub fn run_log_name(at: &DateTime<Local>, pid: u32) -> String {
 
 fn is_run_log_name(name: &str) -> bool {
     let Some(inner) = name
-        .strip_prefix("zclaude-")
+        .strip_prefix("cdeck-")
         .and_then(|n| n.strip_suffix(".log"))
     else {
         return false;
@@ -176,12 +176,12 @@ mod tests {
         let when = at(2026, 12, 20, 9, 5, 3) + chrono::Duration::milliseconds(42);
         assert_eq!(
             run_log_name(&when, 777),
-            "zclaude-20261220-090503-042-777.log"
+            "cdeck-20261220-090503-042-777.log"
         );
-        assert!(is_run_log_name("zclaude-20261220-090503-042-777.log"));
-        assert!(is_run_log_name("zclaude-20261220-090503-042.log"));
-        assert!(!is_run_log_name("zclaude-20261220.log"));
-        assert!(!is_run_log_name("zclaude-2026-12-ab-1.log"));
+        assert!(is_run_log_name("cdeck-20261220-090503-042-777.log"));
+        assert!(is_run_log_name("cdeck-20261220-090503-042.log"));
+        assert!(!is_run_log_name("cdeck-20261220.log"));
+        assert!(!is_run_log_name("cdeck-2026-12-ab-1.log"));
         assert!(!is_run_log_name("other.log"));
     }
 
@@ -251,16 +251,13 @@ mod tests {
     #[test]
     fn keep_comes_from_the_environment() {
         assert_eq!(keep_count(&Env::from_pairs([])), DEFAULT_KEEP);
+        assert_eq!(keep_count(&Env::from_pairs([("CDECK_LOG_KEEP", "7.9")])), 7);
         assert_eq!(
-            keep_count(&Env::from_pairs([("ZCLAUDE_LOG_KEEP", "7.9")])),
-            7
-        );
-        assert_eq!(
-            keep_count(&Env::from_pairs([("ZCLAUDE_LOG_KEEP", "0")])),
+            keep_count(&Env::from_pairs([("CDECK_LOG_KEEP", "0")])),
             DEFAULT_KEEP
         );
         assert_eq!(
-            keep_count(&Env::from_pairs([("ZCLAUDE_LOG_KEEP", "x")])),
+            keep_count(&Env::from_pairs([("CDECK_LOG_KEEP", "x")])),
             DEFAULT_KEEP
         );
     }

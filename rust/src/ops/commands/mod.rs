@@ -22,12 +22,12 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "sessions" => sessions::sessions(parsed, env),
         "usage" => usage::usage(parsed, env),
         other => Err(CliError::internal(format!(
-            "`zclaude {other}` is not an ops command"
+            "`cdeck {other}` is not an ops command"
         ))),
     }
 }
 
-/// The running daemon of this machine's zclaude home.
+/// The running daemon of this machine's cdeck home.
 fn connect(env: &Env) -> Result<Client, CliError> {
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
     Ok(Client::connect(&home)?)

@@ -1,4 +1,4 @@
-//! Linux: zclaude's own items in the Secret Service, the freedesktop.org API every Linux desktop
+//! Linux: cdeck's own items in the Secret Service, the freedesktop.org API every Linux desktop
 //! keyring speaks (`org.freedesktop.secrets` on the session bus: GNOME Keyring, KWallet). An
 //! item is found by two attributes, `service` and `account`, the two words an item is named by
 //! here, and is listed in the desktop's keyring manager as `<service> (<account>)`.
@@ -16,7 +16,7 @@
 //! `$XDG_RUNTIME_DIR/bus`) and none on a headless server, where each area's file fallback takes
 //! over ([`super::Store::now`]). A daemon that is only installed, not running, is never started:
 //! that would raise a keyring nobody unlocked ([`owned`]). A collection that is locked is a
-//! refusal ([`KeychainError::ShutOut`]), never "no item", and zclaude never opens a prompt: a
+//! refusal ([`KeychainError::ShutOut`]), never "no item", and cdeck never opens a prompt: a
 //! command with no desktop to prompt on would wait for a dialog nobody can see.
 //!
 //! What the tools answer (gnome-keyring 50, libsecret 0.21.7, measured 21 Dec 2026):
@@ -419,15 +419,15 @@ mod tests {
     #[test]
     fn an_item_round_trips_and_replaces_through_secret_tool_with_the_secret_on_stdin() {
         let tool = scratch(true);
-        assert_eq!(read_with(&tool, "zclaude", "zai:work").unwrap(), None);
-        write_with(&tool, "zclaude", "zai:work", "first").unwrap();
-        write_with(&tool, "zclaude", "zai:work", "second").unwrap();
+        assert_eq!(read_with(&tool, "cdeck", "zai:work").unwrap(), None);
+        write_with(&tool, "cdeck", "zai:work", "first").unwrap();
+        write_with(&tool, "cdeck", "zai:work", "second").unwrap();
         assert_eq!(
-            read_with(&tool, "zclaude", "zai:work").unwrap().as_deref(),
+            read_with(&tool, "cdeck", "zai:work").unwrap().as_deref(),
             Some("second")
         );
-        assert!(remove_with(&tool, "zclaude", "zai:work").unwrap());
-        assert!(!remove_with(&tool, "zclaude", "zai:work").unwrap());
+        assert!(remove_with(&tool, "cdeck", "zai:work").unwrap());
+        assert!(!remove_with(&tool, "cdeck", "zai:work").unwrap());
         assert_eq!(
             tool.calls
                 .lock()
@@ -436,14 +436,14 @@ mod tests {
                 .filter(|c| c.starts_with("secret-tool"))
                 .collect::<Vec<_>>(),
             [
-                "secret-tool lookup service zclaude account zai:work",
-                "secret-tool store --label=zclaude (zai:work) service zclaude account zai:work <<first",
-                "secret-tool lookup service zclaude account zai:work",
-                "secret-tool store --label=zclaude (zai:work) service zclaude account zai:work <<second",
-                "secret-tool lookup service zclaude account zai:work",
-                "secret-tool lookup service zclaude account zai:work",
-                "secret-tool clear service zclaude account zai:work",
-                "secret-tool clear service zclaude account zai:work",
+                "secret-tool lookup service cdeck account zai:work",
+                "secret-tool store --label=cdeck (zai:work) service cdeck account zai:work <<first",
+                "secret-tool lookup service cdeck account zai:work",
+                "secret-tool store --label=cdeck (zai:work) service cdeck account zai:work <<second",
+                "secret-tool lookup service cdeck account zai:work",
+                "secret-tool lookup service cdeck account zai:work",
+                "secret-tool clear service cdeck account zai:work",
+                "secret-tool clear service cdeck account zai:work",
             ]
         );
     }
@@ -455,15 +455,15 @@ mod tests {
             ..scratch(true)
         };
         assert!(matches!(
-            read_with(&tool, "zclaude", "a"),
+            read_with(&tool, "cdeck", "a"),
             Err(KeychainError::ShutOut(_))
         ));
         assert!(matches!(
-            write_with(&tool, "zclaude", "a", "s"),
+            write_with(&tool, "cdeck", "a", "s"),
             Err(KeychainError::ShutOut(_))
         ));
         assert!(matches!(
-            remove_with(&tool, "zclaude", "a"),
+            remove_with(&tool, "cdeck", "a"),
             Err(KeychainError::ShutOut(_))
         ));
         assert!(
@@ -483,12 +483,12 @@ mod tests {
             ..scratch(true)
         };
         assert!(matches!(
-            write_with(&tool, "zclaude", "a", "s"),
+            write_with(&tool, "cdeck", "a", "s"),
             Err(KeychainError::Failed(_))
         ));
         let tool = scratch(true);
         assert!(matches!(
-            write_with(&tool, "zclaude", "a", "two\nlines"),
+            write_with(&tool, "cdeck", "a", "two\nlines"),
             Err(KeychainError::Failed(_))
         ));
     }
@@ -537,7 +537,7 @@ mod tests {
             return;
         };
         let store = Store;
-        let service = "zclaude-test-platforms-lane";
+        let service = "cdeck-test-platforms-lane";
         let account = "scratch";
         assert_eq!(store.read(service, account).unwrap(), None);
         store.write(service, account, "first").unwrap();

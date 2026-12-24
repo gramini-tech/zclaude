@@ -15,7 +15,7 @@ const DAY = 24 * HOUR;
 
 /**
  * How long until a window resets: "2h 8m", "45m", "6d 4h".
- * @param {number | null} at epoch milliseconds, as zclaude's JSON carries it
+ * @param {number | null} at epoch milliseconds, as cdeck's JSON carries it
  */
 function countdown(at, now = Date.now()) {
   if (typeof at !== "number" || !Number.isFinite(at)) return "";
@@ -48,7 +48,7 @@ function localTime(at, now = Date.now()) {
 }
 
 /**
- * A moment as a clock time, the way `zclaude router status` prints a spend-by time:
+ * A moment as a clock time, the way `cdeck router status` prints a spend-by time:
  * "14:20" within a day, "Sat 14:20" beyond it. In this machine's zone and locale.
  * @param {number | null} at epoch milliseconds
  */

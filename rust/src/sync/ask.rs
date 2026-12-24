@@ -101,7 +101,7 @@ impl Ask for TerminalAsk {
             me.label
         ));
         info(&format!(
-            "Approve it on a machine already syncing: VS Code's zclaude item asks, or run `zclaude sync approve` there. Its screen will show the code {}; approve only if it matches.",
+            "Approve it on a machine already syncing: VS Code's cdeck item asks, or run `cdeck sync approve` there. Its screen will show the code {}; approve only if it matches.",
             cyan(&show_code(&request.code))
         ));
         if can_type {

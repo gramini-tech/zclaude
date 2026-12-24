@@ -1,5 +1,5 @@
 [Unit]
-Description=Keep zclaude profile logins alive
+Description=Keep cdeck profile logins alive
 
 [Timer]
 OnBootSec=10min

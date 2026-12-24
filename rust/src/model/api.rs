@@ -1,5 +1,5 @@
 //! The one API every client speaks: the daemon serves it under
-//! `/__zclaude/api/`, and the CLI, the console and the editor extension call it.
+//! `/__cdeck/api/`, and the CLI, the console and the editor extension call it.
 //! An area (profiles, sync, services, ...) answers the calls whose path it owns
 //! and returns `None` for the rest, so the daemon asks each area in turn.
 //!
@@ -21,7 +21,7 @@ use crate::model::router_state::RouterState;
 pub struct Call {
     /// `GET`, `POST`, `PUT`, `PATCH` or `DELETE`.
     pub method: String,
-    /// The path after `/__zclaude/api/`, e.g. `profiles/work`.
+    /// The path after `/__cdeck/api/`, e.g. `profiles/work`.
     pub path: String,
     /// The query string's pairs, decoded.
     pub query: Vec<(String, String)>,
@@ -290,9 +290,10 @@ impl Client {
     /// The daemon this home's `router.json` names, if its process is alive.
     pub fn connect(home: &Home) -> Result<Self, ApiError> {
         let state = RouterState::read(home).ok_or_else(|| {
-                ApiError::new(ErrorKind::Upstream, "the zclaude daemon is not running")
-                    .with_hint("Start it with `zclaude setup services`, or run `zclaude router serve` in a terminal.")
-            })?;
+            ApiError::new(ErrorKind::Upstream, "the cdeck daemon is not running").with_hint(
+                "Start it with `cdeck setup services`, or run `cdeck router serve` in a terminal.",
+            )
+        })?;
         Ok(Self {
             address: SocketAddr::from(([127, 0, 0, 1], state.port)),
             token: state.token,
@@ -390,12 +391,12 @@ impl Client {
         self.call("DELETE", path, None)
     }
 
-    /// One call to `/__zclaude/api/<path>` (`path` may carry a query string).
+    /// One call to `/__cdeck/api/<path>` (`path` may carry a query string).
     pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Reply {
         let mut stream = self.open()?;
         let payload = body.map(Value::to_string).unwrap_or_default();
         let head = format!(
-            "{method} /__zclaude/api/{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "{method} /__cdeck/api/{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             path.trim_start_matches('/'),
             self.address.port(),
             self.token,
@@ -437,7 +438,7 @@ impl Client {
             .set_read_timeout(None)
             .map_err(|e| unreachable_daemon(&e))?;
         let head = format!(
-            "GET /__zclaude/api/{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n",
+            "GET /__cdeck/api/{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n",
             path.trim_start_matches('/'),
             self.address.port(),
             self.token
@@ -486,9 +487,9 @@ impl Client {
 fn unreachable_daemon(error: &std::io::Error) -> ApiError {
     ApiError::new(
         ErrorKind::Upstream,
-        format!("could not reach the zclaude daemon: {error}"),
+        format!("could not reach the cdeck daemon: {error}"),
     )
-    .with_hint("`zclaude router status` shows whether it runs.")
+    .with_hint("`cdeck router status` shows whether it runs.")
 }
 
 /// The status line and the content length (none for a chunked or closed-by-end body).
@@ -571,29 +572,26 @@ mod tests {
         assert_eq!(
             call(0),
             (
-                "POST /__zclaude/api/router/on".into(),
+                "POST /__cdeck/api/router/on".into(),
                 r#"{"balanced":true}"#.into()
             )
         );
-        assert_eq!(call(1).0, "POST /__zclaude/api/router/off");
-        assert_eq!(call(2).0, "POST /__zclaude/api/off");
-        assert_eq!(call(3).0, "POST /__zclaude/api/on");
+        assert_eq!(call(1).0, "POST /__cdeck/api/router/off");
+        assert_eq!(call(2).0, "POST /__cdeck/api/off");
+        assert_eq!(call(3).0, "POST /__cdeck/api/on");
         assert_eq!(
             call(4),
-            (
-                "POST /__zclaude/api/use".into(),
-                r#"{"name":"work"}"#.into()
-            )
+            ("POST /__cdeck/api/use".into(), r#"{"name":"work"}"#.into())
         );
         assert_eq!(
             call(5),
             (
-                "POST /__zclaude/api/profiles/side/lock".into(),
+                "POST /__cdeck/api/profiles/side/lock".into(),
                 r#"{"forMs":3600000,"why":"busy"}"#.into()
             )
         );
         assert_eq!(call(6).1, r#"{"forMs":null,"why":null}"#);
-        assert_eq!(call(7).0, "DELETE /__zclaude/api/profiles/side/lock");
+        assert_eq!(call(7).0, "DELETE /__cdeck/api/profiles/side/lock");
     }
 
     #[test]

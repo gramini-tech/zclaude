@@ -1,4 +1,4 @@
-//! What zclaude has put on the machine, as data: the services and the renewal
+//! What cdeck has put on the machine, as data: the services and the renewal
 //! schedule (Node's `setup` status, renew-commands.js `scheduleProblems`).
 
 use crate::model::paths::Home;
@@ -24,7 +24,7 @@ fn service_value(status: &Status) -> Value {
 }
 
 /// What is wrong with a schedule that is in place: a command this installation
-/// would not write (an older zclaude's, or one that leans on `PATH`), or a job
+/// would not write (an older cdeck's, or one that leans on `PATH`), or a job
 /// that has not run for two of its intervals. Each is a sentence for a warning.
 #[must_use]
 pub fn schedule_problems(
@@ -39,7 +39,7 @@ pub fn schedule_problems(
     let mut problems = Vec::new();
     if !schedule.current {
         problems.push(
-            "The schedule runs a command that is not this installation's. `zclaude setup renewal` rewrites it."
+            "The schedule runs a command that is not this installation's. `cdeck setup renewal` rewrites it."
                 .to_owned(),
         );
     }

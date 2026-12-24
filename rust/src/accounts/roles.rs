@@ -1,5 +1,5 @@
 //! Profiles' roles and the routing mode, on the one API (`GET roles`, `PUT roles`, and
-//! `PATCH profiles/{name}` with `roles`) and the command line (`zclaude account roles`).
+//! `PATCH profiles/{name}` with `roles`) and the command line (`cdeck account roles`).
 //! The daemon's ranker re-reads both files on their change, so a new role or mode applies
 //! from the next request.
 
@@ -272,13 +272,13 @@ pub fn print_string(payload: &Value) -> String {
     }
     if payload.get("inUse") != Some(&Value::Bool(true)) {
         lines.push(grey(
-            "No profile has a role yet, so routing is as before roles: `zclaude account roles <name> <role>` gives one.",
+            "No profile has a role yet, so routing is as before roles: `cdeck account roles <name> <role>` gives one.",
         ));
     }
     lines.join("\n")
 }
 
-/// `zclaude account roles ...`:
+/// `cdeck account roles ...`:
 /// - no argument: the mode, each profile's roles, the subagent map;
 /// - `<name> <role>[,<role>...]` (or `none`): that profile's roles;
 /// - `mode failover|balance`, `agent <type> <role>|none`, `chain <name>...`.
@@ -287,9 +287,9 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     let words: Vec<&str> = parsed.args.iter().skip(1).map(String::as_str).collect();
     let usage = || {
         CliError::usage(
-            "`zclaude account roles` takes a profile and its roles, or mode, agent or chain.",
+            "`cdeck account roles` takes a profile and its roles, or mode, agent or chain.",
         )
-        .with_hint("Example: zclaude account roles work researcher,coding")
+        .with_hint("Example: cdeck account roles work researcher,coding")
     };
     let payload = match words.as_slice() {
         [] => client.get("roles")?,

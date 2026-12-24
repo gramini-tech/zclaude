@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The static rules before every commit: lint (eslint, prettier, knip, tsc and the
 # shell lint). No test runs here: tests run once, on the finished batch (`npm run test:coverage`), before a
-# push. Skip with ZCLAUDE_SKIP_HOOKS=1.
+# push. Skip with CDECK_SKIP_HOOKS=1.
 set -euo pipefail
-[ -n "${ZCLAUDE_SKIP_HOOKS:-}" ] && exit 0
+[ -n "${CDECK_SKIP_HOOKS:-}" ] && exit 0
 cd "$(git rev-parse --show-toplevel)"
 # The static rules on the staged paths only (owner's rule): eslint on staged scripts, prettier on every staged
 # file it knows, and the tree-wide JS rules (knip, tsc) or the shell lint only when files of their kind are
@@ -24,6 +24,8 @@ fi
 if printf '%s\n' "$staged" | grep -qE '\.sh$|^\.githooks/|^install$'; then
   sh scripts/lint-shell.sh
 fi
+# No leftover of the name the program had until 0.7.0.
+sh scripts/old-name.sh
 # Rust (rust/, one crate since the fold): rustfmt on the staged .rs files, clippy (warnings as errors) on the
 # crate, and the one-test-binary guard (owner, 20 Dec 2026: "there can be only 1 binary for testing the whole app").
 staged_rust=$(git diff --cached --name-only --diff-filter=ACMR | grep '^rust/' || true)

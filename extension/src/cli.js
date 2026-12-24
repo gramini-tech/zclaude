@@ -1,4 +1,4 @@
-// Finding zclaude and running the two commands that need a channel of their own.
+// Finding cdeck and running the two commands that need a channel of their own.
 //
 // The extension knows nothing about credentials, Keychains or config files.
 // Its reads and writes go to the daemon's API over HTTP (api.js); the binary
@@ -15,7 +15,7 @@ const { accessSync, constants } = require("node:fs");
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 
-const { zclaudeHome } = require("./api.js");
+const { cdeckHome } = require("./api.js");
 
 function isExecutable(path, access = accessSync) {
   try {
@@ -27,25 +27,25 @@ function isExecutable(path, access = accessSync) {
 }
 
 /**
- * Where zclaude might be, in the order the Rust installer leaves it findable
+ * Where cdeck might be, in the order the Rust installer leaves it findable
  * (rust/src/admin/install.rs and layout.rs): the setting; PATH; the managed
- * install at `<ZCLAUDE_HOME>/bin/zclaude`; a link in `~/.local/bin` or `~/bin`,
+ * install at `<CDECK_HOME>/bin/cdeck`; a link in `~/.local/bin` or `~/bin`,
  * which `install_self` makes when one of them is on PATH; Homebrew. VS Code's
  * PATH on macOS is whatever launched it, which for a dock launch is not the
  * shell's, so the fallbacks matter.
  */
 function candidatePaths({ env = process.env, platform = process.platform, setting = "" } = {}) {
   const home = env.HOME || env.USERPROFILE || homedir();
-  const exe = platform === "win32" ? "zclaude.exe" : "zclaude";
+  const exe = platform === "win32" ? "cdeck.exe" : "cdeck";
   const fromPath = String(env.PATH || "")
     .split(platform === "win32" ? ";" : ":")
     .filter(Boolean)
     .map((dir) => join(dir, exe));
-  const homebrew = platform === "win32" ? [] : ["/opt/homebrew/bin/zclaude", "/usr/local/bin/zclaude"];
+  const homebrew = platform === "win32" ? [] : ["/opt/homebrew/bin/cdeck", "/usr/local/bin/cdeck"];
   return [
     setting.trim(),
     ...fromPath,
-    join(zclaudeHome(env), "bin", exe),
+    join(cdeckHome(env), "bin", exe),
     join(home, ".local", "bin", exe),
     join(home, "bin", exe),
     ...homebrew,
@@ -62,7 +62,7 @@ function findBinary(options = {}) {
 }
 
 /**
- * Start a zclaude command that talks back as it goes (`sync on --editor`,
+ * Start a cdeck command that talks back as it goes (`sync on --editor`,
  * `sync login <machine> --editor`): each line it writes on stdout is one JSON
  * event, handed to `onEvent`; `send` writes a line to its stdin (the recovery
  * passphrase). Resolves with the exit code and stderr when it ends.

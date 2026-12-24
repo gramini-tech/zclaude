@@ -1,4 +1,4 @@
-//! `zclaude router log [--summary] [--json] [-n N]`: the ledger's recent rows, or where the requests went added up.
+//! `cdeck router log [--summary] [--json] [-n N]`: the ledger's recent rows, or where the requests went added up.
 
 use crate::model::cli::{self, Outcome, Parsed, Stream, Style, paint};
 use crate::model::env::Env;

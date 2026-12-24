@@ -1,6 +1,6 @@
 //! `use` and `pin`: which account every claude on the machine starts on, and
 //! the folders that keep one of their own (Node's account-commands.js,
-//! `zclaude api state|use|pin|unpin`).
+//! `cdeck api state|use|pin|unpin`).
 
 use std::path::PathBuf;
 
@@ -19,7 +19,7 @@ pub(crate) fn base_dir() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"))
 }
 
-/// `accounts.json` with the shims' state, as `zclaude api state` prints it.
+/// `accounts.json` with the shims' state, as `cdeck api state` prints it.
 fn overview(ctx: &Ctx<'_>) -> Value {
     let accounts = Accounts::read(ctx.home, &base_dir());
     let mut body = accounts.to_value();

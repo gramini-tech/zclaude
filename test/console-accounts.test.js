@@ -19,7 +19,7 @@ const HOUR = 3_600_000;
 // The address a person types for a server on the LAN: plain HTTP, which is what the stepper must send.
 // eslint-disable-next-line unicorn/prefer-https
 const SERVER = "http://ml.lan:8003";
-const HEADERS = { "content-type": "application/json", "x-zclaude-csrf": "csrf-value" };
+const HEADERS = { "content-type": "application/json", "x-cdeck-csrf": "csrf-value" };
 const card = (main, name) => main.byTag("article").find((one) => read(one).startsWith(name));
 const accountsOf = (world, accounts) => {
   world.answers.overview.accounts = accounts;
@@ -96,7 +96,7 @@ test("an account is locked from its card with a duration and a note, and unlocke
     read(card(main, "side")),
     /locked .*Locked: login expired\. It comes back when it is signed in again\./u,
   );
-  assert.equal(buttonNamed(card(main, "side"), "Lock"), null, "a lock zclaude set is not the person's to toggle");
+  assert.equal(buttonNamed(card(main, "side"), "Lock"), null, "a lock cdeck set is not the person's to toggle");
   assert.equal(buttonNamed(card(main, "side"), "Unlock"), null);
 
   buttonNamed(card(main, "work"), "Lock").click();

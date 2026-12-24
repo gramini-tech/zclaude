@@ -1,4 +1,4 @@
-//! macOS: zclaude's own items in the login Keychain through the pinned `/usr/bin/security`, in
+//! macOS: cdeck's own items in the login Keychain through the pinned `/usr/bin/security`, in
 //! the shape Claude Code uses itself (Node's credentials/keychain.js):
 //!
 //!   write   add-generic-password -U -a <user> -s <service> -X <hex>   (over `security -i`)
@@ -222,13 +222,13 @@ mod tests {
     #[test]
     fn a_write_goes_over_security_dash_i_and_is_read_back() {
         let kc = Fake::default();
-        write_with(&kc, "zclaude", "zai:work", "{\"key\":\"x\"}").unwrap();
+        write_with(&kc, "cdeck", "zai:work", "{\"key\":\"x\"}").unwrap();
         assert_eq!(
-            read_with(&kc, "zclaude", "zai:work").unwrap().as_deref(),
+            read_with(&kc, "cdeck", "zai:work").unwrap().as_deref(),
             Some("{\"key\":\"x\"}")
         );
-        assert!(remove_with(&kc, "zclaude", "zai:work").unwrap());
-        assert!(!remove_with(&kc, "zclaude", "zai:work").unwrap());
+        assert!(remove_with(&kc, "cdeck", "zai:work").unwrap());
+        assert!(!remove_with(&kc, "cdeck", "zai:work").unwrap());
     }
 
     #[test]
@@ -238,7 +238,7 @@ mod tests {
             ..Fake::default()
         };
         assert!(matches!(
-            write_with(&kc, "zclaude", "a", "s"),
+            write_with(&kc, "cdeck", "a", "s"),
             Err(KeychainError::Failed(_))
         ));
     }
@@ -262,7 +262,7 @@ mod tests {
     #[test]
     #[ignore = "writes and removes one item in the real login Keychain"]
     fn a_secret_round_trips_through_the_login_keychain() {
-        let (service, account) = ("zclaude-test-platforms-lane", "scratch");
+        let (service, account) = ("cdeck-test-platforms-lane", "scratch");
         assert_eq!(read(service, account).unwrap(), None);
         write(service, account, "first").unwrap();
         write(service, account, "replaced").unwrap();

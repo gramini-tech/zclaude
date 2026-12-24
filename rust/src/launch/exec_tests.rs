@@ -7,7 +7,7 @@ use crate::launch::test_support::{World, login, registry, seen, world};
 
 fn run_in(w: &World, vars: &Vars, cwd: &Path, args: &[&str]) -> (Outcome, bool) {
     let mut base = vars.clone();
-    base.insert("ZCLAUDE_EXEC_DEPTH".into(), "1".into());
+    base.insert("CDECK_EXEC_DEPTH".into(), "1".into());
     let env = env_of(vars);
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
     let exec = Exec {
@@ -55,10 +55,7 @@ fn a_config_dir_the_environment_already_names_is_left_exactly_as_it_is() {
         Some("hijack"),
         "not even the hijack keys are touched"
     );
-    assert_eq!(
-        s.env.get("ZCLAUDE_EXEC_DEPTH").map(String::as_str),
-        Some("1")
-    );
+    assert_eq!(s.env.get("CDECK_EXEC_DEPTH").map(String::as_str), Some("1"));
     assert_eq!(crate::model::sessions::read_sessions(&w.home), vec![]);
 }
 
@@ -129,7 +126,7 @@ fn a_launch_that_fails_before_claude_starts_reports_that_nothing_was_spawned() {
     registry(&w, &[login(&w, "glm", "zai")]);
     accounts(&w, r#"{"active":"glm"}"#);
     let mut vars = w.vars.clone();
-    vars.insert("ZCLAUDE_NO_KEYCHAIN".into(), "1".into());
+    vars.insert("CDECK_NO_KEYCHAIN".into(), "1".into());
     let (outcome, spawned) = run(&w, &vars, &[]);
     assert!(outcome.is_err(), "a Z.ai profile with no key cannot start");
     assert!(

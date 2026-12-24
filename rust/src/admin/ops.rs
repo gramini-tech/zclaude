@@ -12,12 +12,12 @@ use crate::admin::layout::{self, Kind};
 use crate::admin::release::{Source, compare_versions, this_asset};
 use crate::admin::update::{self, Report, UpdateError};
 
-/// This crate's version, which is the zclaude version.
+/// This crate's version, which is the cdeck version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn current_exe() -> Result<PathBuf, ApiError> {
     layout::current_exe()
-        .map_err(|e| ApiError::internal(format!("cannot tell where zclaude runs from: {e}")))
+        .map_err(|e| ApiError::internal(format!("cannot tell where cdeck runs from: {e}")))
 }
 
 /// `{version, latest, updateAvailable, install: {kind, path}, asset, platform, home}`.

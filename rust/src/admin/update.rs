@@ -19,7 +19,7 @@ use crate::admin::release::{ReleaseError, Source, compare_versions, fetch_verifi
 pub enum UpdateError {
     #[error(transparent)]
     Release(#[from] ReleaseError),
-    #[error("this zclaude was built from a source checkout")]
+    #[error("this cdeck was built from a source checkout")]
     Checkout,
     #[error("the downloaded binary does not run: {0}")]
     NotRunnable(String),
@@ -43,7 +43,7 @@ impl From<UpdateError> for ApiError {
                 .with_hint("Update a source build with `git pull` and `cargo build --release`."),
             UpdateError::NotWritable { .. } => {
                 Self::new(crate::model::api::ErrorKind::Conflict, message).with_hint(
-                    "Its folder must be writable by this account. `zclaude self install` keeps zclaude in ~/.zclaude/bin; a copy elsewhere is replaced as the account that owns it.",
+                    "Its folder must be writable by this account. `cdeck self install` keeps cdeck in ~/.cdeck/bin; a copy elsewhere is replaced as the account that owns it.",
                 )
             }
             UpdateError::Release(ReleaseError::Io(_)) | UpdateError::Io(_) => {
@@ -105,7 +105,7 @@ pub(crate) fn make_executable(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `<binary> --version`, which must answer `zclaude <version>` within ten seconds.
+/// `<binary> --version`, which must answer `cdeck <version>` within ten seconds.
 fn smoke_test(binary: &Path) -> Result<String, String> {
     let ran = crate::model::proc::run(
         Command::new(binary).arg("--version"),
@@ -120,7 +120,7 @@ fn smoke_test(binary: &Path) -> Result<String, String> {
         .stdout
         .lines()
         .next()
-        .and_then(|l| l.strip_prefix("zclaude "))
+        .and_then(|l| l.strip_prefix("cdeck "))
     {
         Some(version) if ran.ok => Ok(version.trim().to_owned()),
         _ => Err(format!("`--version` answered {:?}", ran.text())),
@@ -160,7 +160,7 @@ pub fn update_binary(
         }
         other => other,
     };
-    let staged = dir.join(format!(".zclaude-update-{}.tmp", std::process::id()));
+    let staged = dir.join(format!(".cdeck-update-{}.tmp", std::process::id()));
     let done: Result<Report, UpdateError> = std::fs::create_dir_all(dir)
         .map_err(UpdateError::from)
         .and_then(|()| {
@@ -181,7 +181,7 @@ pub fn update_binary(
 }
 
 /// Take out what an update that was killed left in `dir`: its staged download
-/// (`.zclaude-update-<pid>.tmp`, the sums beside it) or a `gh` download's directory
+/// (`.cdeck-update-<pid>.tmp`, the sums beside it) or a `gh` download's directory
 /// (`.gh-<pid>-<asset>/`), for a pid that no longer runs. A live pid's files are another
 /// update in flight and stay.
 fn remove_stale_staging(dir: &Path) {
@@ -190,7 +190,7 @@ fn remove_stale_staging(dir: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let pid = [".zclaude-update-", ".gh-"]
+        let pid = [".cdeck-update-", ".gh-"]
             .into_iter()
             .find_map(|prefix| name.strip_prefix(prefix))
             .map(|rest| {
@@ -273,7 +273,7 @@ pub fn latest_version(home: &Home, env: &Env, refresh: bool) -> Option<String> {
         last.at_ms <= now && now - last.at_ms < every
     });
     let known = cached.and_then(|last| last.latest);
-    if (fresh || env.flag("ZCLAUDE_NO_UPDATE_CHECK")) && !refresh {
+    if (fresh || env.flag("CDECK_NO_UPDATE_CHECK")) && !refresh {
         return known;
     }
     let found = match Source::pick(env).latest() {

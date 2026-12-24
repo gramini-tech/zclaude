@@ -474,8 +474,8 @@ impl Client {
             "protocolVersion": PROTOCOL_VERSION,
             "clientCapabilities": client_capabilities(self.config.policy),
             "clientInfo": {
-                "name": "zclaude",
-                "title": "zclaude",
+                "name": "cdeck",
+                "title": "cdeck",
                 "version": env!("CARGO_PKG_VERSION"),
             },
         });

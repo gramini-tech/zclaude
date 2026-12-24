@@ -175,7 +175,7 @@ pub(crate) fn run_locked_at(
 /// A config-only round at once (the watcher calls it, debounced by the caller).
 pub fn config_changed(home: &Home, env: &Env) -> Result<Outcome> {
     let connection = crate::sync::ops::connect(home, env)?.ok_or_else(|| {
-        SyncError::local("this machine is not signed in to Google; run `zclaude sync on`")
+        SyncError::local("this machine is not signed in to Google; run `cdeck sync on`")
     })?;
     let stored = Secrets { home, env }
         .read(Secret::Vault)?

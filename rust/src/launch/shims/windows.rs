@@ -1,6 +1,6 @@
-//! Windows: the shims are the zclaude binary under two other names, hard-linked into the shim
+//! Windows: the shims are the cdeck binary under two other names, hard-linked into the shim
 //! directory. Started under one of them the binary does one thing ([`forward`]): run
-//! `zclaude.exe exec [--wrapper] -- <arguments>` from the binary beside it and answer with its
+//! `cdeck.exe exec [--wrapper] -- <arguments>` from the binary beside it and answer with its
 //! exit code. With the kill switch's marker present it starts claude as the environment has it
 //! instead, as the scripts do.
 //!
@@ -54,7 +54,7 @@ pub fn forward(shim: Shim, exe: &Path, args: &[OsString]) -> ExitCode {
         Ok(status) => ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1)),
         Err(error) => {
             eprintln!(
-                "zclaude: cannot start the zclaude beside this shim ({}): {error}",
+                "cdeck: cannot start the cdeck beside this shim ({}): {error}",
                 binary.display()
             );
             ExitCode::FAILURE
@@ -93,7 +93,7 @@ pub(super) fn install(home: &Home, vars: &Vars) -> io::Result<Installed> {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!(
-                "{} is not there; the shims forward to it (`zclaude self install` puts it there)",
+                "{} is not there; the shims forward to it (`cdeck self install` puts it there)",
                 binary.display()
             ),
         ));
@@ -159,8 +159,8 @@ pub(super) fn out_of_date(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
         if !at.is_file() {
             continue;
         }
-        // One name for the file: a copy, not a link (zclaude_win::link_count; std's is unstable).
-        if zclaude_win::link_count(&at).is_some_and(|links| links < 2) {
+        // One name for the file: a copy, not a link (cdeck_win::link_count; std's is unstable).
+        if cdeck_win::link_count(&at).is_some_and(|links| links < 2) {
             copies.push(at.clone());
         }
         let current = binary.is_file() && same_bytes(&at, &binary).unwrap_or(false);
@@ -244,7 +244,7 @@ fn edit_user_path(dir: &Path, add: bool) -> io::Result<bool> {
             },
         )?;
     }
-    zclaude_win::environment_changed();
+    cdeck_win::environment_changed();
     Ok(true)
 }
 
@@ -261,7 +261,7 @@ fn encode(text: &str) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// A shim directory with `zclaude.exe` holding `bytes`.
+    /// A shim directory with `cdeck.exe` holding `bytes`.
     fn installed(bytes: &[u8]) -> (tempfile::TempDir, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("bin");
@@ -288,7 +288,7 @@ mod tests {
         for at in shims(&bin) {
             assert_eq!(fs::read(&at).unwrap(), b"version one");
             assert!(
-                zclaude_win::link_count(&at).unwrap() >= 2,
+                cdeck_win::link_count(&at).unwrap() >= 2,
                 "{} is a hard link",
                 at.display()
             );
@@ -301,7 +301,7 @@ mod tests {
         );
         // What an update does (update::replace_binary): the old file is renamed aside and the
         // new one takes its name, so the links keep the old bytes.
-        fs::rename(&binary, bin.join("zclaude.old")).unwrap();
+        fs::rename(&binary, bin.join("cdeck.old")).unwrap();
         fs::write(&binary, b"version two").unwrap();
         assert_eq!(
             out_of_date(&bin),

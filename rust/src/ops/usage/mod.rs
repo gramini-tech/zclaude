@@ -1,6 +1,6 @@
 //! `GET usage`: how much of every account's quota is left, from the shared
 //! cache or one lookup per account the machine's budget allows (Node's
-//! `usageForAll`). The reply maps each name to its reading; `zclaude usage`
+//! `usageForAll`). The reply maps each name to its reading; `cdeck usage`
 //! joins it with the account list.
 
 mod fetch;
@@ -104,7 +104,7 @@ fn with_tiers(mut readings: Value) -> Value {
 }
 
 /// The daemon's own poll, every few minutes, so ranking never runs on stale numbers when no
-/// client asks: before 21 Dec only `GET usage` (the extension, the console, `zclaude usage`)
+/// client asks: before 21 Dec only `GET usage` (the extension, the console, `cdeck usage`)
 /// polled, and mini, with none open, ranked Z.ai on a reading 326 minutes old (91% where the
 /// account stood at 100%). Not forced: a reading younger than the poll interval is kept (the
 /// accounts in use stay fresh from their replies' headers), the per-account backoff holds, and a

@@ -87,7 +87,7 @@ pub(super) fn machine(dir: &std::path::Path, roles: bool) -> Machine {
     std::fs::write(home.usage(), usage.to_string()).unwrap();
     Machine::new(
         home,
-        Env::from_pairs([("ZCLAUDE_NO_KEYCHAIN", "1")]),
+        Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]),
         std::path::PathBuf::from("/"),
     )
 }

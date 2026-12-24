@@ -28,7 +28,7 @@ pub fn report_preparation(prepared: &serde_json::Value, name: &str) {
     };
     if prepared.get("recreated") == Some(&Value::Bool(true)) {
         cli::warn(&format!(
-            "{name}: its directory was missing and has been recreated. Claude Code keys credentials by that path, so an earlier login for it may still apply; run `zclaude account login {name}` if it is signed out."
+            "{name}: its directory was missing and has been recreated. Claude Code keys credentials by that path, so an earlier login for it may still apply; run `cdeck account login {name}` if it is signed out."
         ));
     }
     let occupied = list("occupied");
@@ -53,7 +53,7 @@ pub fn report_preparation(prepared: &serde_json::Value, name: &str) {
     let detached = list("detached");
     if !detached.is_empty() {
         cli::warn(&format!(
-            "{name}: {} stopped being shared. Run `zclaude account check`.",
+            "{name}: {} stopped being shared. Run `cdeck account check`.",
             detached.join(", ")
         ));
     }
@@ -74,14 +74,14 @@ fn prepare(client: &crate::model::api::Client, name: &str) -> Result<serde_json:
     Ok(client.post(&format!("profiles/{name}/prepare"), &json!({}))?)
 }
 
-/// `zclaude account shell <name>`: start `$SHELL` pinned to the profile.
+/// `cdeck account shell <name>`: start `$SHELL` pinned to the profile.
 pub fn shell(parsed: &Parsed, env: &Env) -> Outcome {
     let name = parsed.arg(1).unwrap_or_default();
     let client = client::connect(env)?;
     client::profile(&client, name, Some("run a session"))?;
     if !cli::interactive() {
         return Err(CliError::usage(
-            "`zclaude account shell` needs an interactive terminal.",
+            "`cdeck account shell` needs an interactive terminal.",
         ));
     }
     let prepared = prepare(&client, name)?;
@@ -103,17 +103,17 @@ pub fn shell(parsed: &Parsed, env: &Env) -> Outcome {
     let mut command = crate::accounts::claude_bin::profile_command(
         std::path::Path::new(&shell),
         &client::text(&prepared, "configDir"),
-        &[("ZCLAUDE_PROFILE", name)],
+        &[("CDECK_PROFILE", name)],
     );
     let code = crate::accounts::claude_bin::run(&mut command)?;
     cli::info(&format!("Left the \"{name}\" shell."));
     Ok(code)
 }
 
-/// `zclaude account env <name>`: the lines a shell would evaluate. PowerShell is
+/// `cdeck account env <name>`: the lines a shell would evaluate. PowerShell is
 /// the one that matters: `export` is a syntax error there.
 pub fn env_lines(config_dir: &str, name: &str, powershell: bool) -> Vec<String> {
-    [("CLAUDE_CONFIG_DIR", config_dir), ("ZCLAUDE_PROFILE", name)]
+    [("CLAUDE_CONFIG_DIR", config_dir), ("CDECK_PROFILE", name)]
         .into_iter()
         .map(|(key, value)| {
             if powershell {
@@ -130,7 +130,7 @@ fn quote_json(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// `zclaude account env <name>`.
+/// `cdeck account env <name>`.
 pub fn env_command(parsed: &Parsed, env: &Env) -> Outcome {
     let name = parsed.arg(1).unwrap_or_default();
     let client = client::connect(env)?;
@@ -144,7 +144,7 @@ pub fn env_command(parsed: &Parsed, env: &Env) -> Outcome {
     // Node writes this warning to stderr without a prefix.
     let _ = writeln!(
         std::io::stderr(),
-        "{}\n# Prefer: zclaude account shell {name}",
+        "{}\n# Prefer: cdeck account shell {name}",
         commented.join("\n")
     );
     let shell_name = env.get("SHELL").unwrap_or_default();

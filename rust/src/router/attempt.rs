@@ -82,7 +82,7 @@ pub trait Logins: Send + Sync {
 
 /// How long a renewal under way is waited for: its request's own timeout, and the store's write.
 const RENEWAL_WAIT: Duration = Duration::from_secs(15);
-/// How long a new token is waited for when nothing of zclaude's is renewing: Claude Code
+/// How long a new token is waited for when nothing of cdeck's is renewing: Claude Code
 /// refreshes a profile it runs on itself, and stores the token a moment after the server's answer.
 const STORE_WAIT: Duration = Duration::from_secs(1);
 const LOGIN_POLL: Duration = Duration::from_millis(250);

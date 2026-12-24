@@ -18,7 +18,7 @@ use crate::providers::{Billing, ProviderId};
 pub enum Resolved {
     /// The session's own login, as the client sent it.
     Session { name: String },
-    /// An account of a provider: an Anthropic profile (read by zclaude), a Z.ai profile with a
+    /// An account of a provider: an Anthropic profile (read by cdeck), a Z.ai profile with a
     /// model selector (`latest`, `latest:fast`), or a local server.
     Account {
         /// The table entry's name, or the server's.
