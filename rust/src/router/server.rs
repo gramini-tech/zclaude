@@ -619,6 +619,42 @@ impl Choosing<'_> {
     }
 }
 
+impl Choosing<'_> {
+    /// See [`Picker::plan_for_native`]; `is_left`: whoever else there is has refused.
+    fn plan_for_native(&self, ask: &Ask<'_>, is_left: bool) -> Option<String> {
+        let mut routing = self
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Routing {
+            table,
+            snapshot,
+            penalties,
+            ..
+        } = &mut *routing;
+        let mut picker = Picker {
+            table,
+            snapshot,
+            penalties,
+            now_ms: crate::model::time::now_ms().unsigned_abs(),
+        };
+        ask.native
+            .then(|| picker.plan_for_native(ask, is_left))
+            .flatten()
+    }
+}
+
+/// The answer to our own harness when a plan has to serve it that only its maker's program may
+/// use: whose it is. The harness asks that program.
+fn ask_the_program(plan: &str) -> Response<Body> {
+    let message = format!("{plan} is used through its maker's own program");
+    let mut response = fail(StatusCode::MISDIRECTED_REQUEST, "api_error", &message);
+    if let Ok(plan) = http::HeaderValue::from_str(plan) {
+        response.headers_mut().insert("x-cdeck-program", plan);
+    }
+    response
+}
+
 impl Selector for Choosing<'_> {
     fn choose(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
         let mut routing = self
@@ -851,6 +887,31 @@ fn limits_of(router: &Router, target: &Resolved, asked: &str) -> Limits {
     router.logins.limits(*provider, account, &model)
 }
 
+/// Whoever takes the request, or nobody; or the plan whose program our own harness has to ask.
+async fn answered(
+    attempts: &Attempts<'_>,
+    selector: &mut Choosing<'_>,
+    ask: &Ask<'_>,
+    hold: &Hold,
+) -> Result<Answer, String> {
+    if let Some(plan) = selector.plan_for_native(ask, false) {
+        return Err(plan);
+    }
+    loop {
+        let answer = attempts.run(selector, ask).await;
+        if matches!(answer, Answer::Commit { .. }) {
+            return Ok(answer);
+        }
+        // A plan with room now is better than a wait for somebody else.
+        if let Some(plan) = selector.plan_for_native(ask, true) {
+            return Err(plan);
+        }
+        if !hold.until_a_target(selector, ask).await {
+            return Ok(answer);
+        }
+    }
+}
+
 /// Relay a model request. `native`: it comes from our own harness, which has no login of its own.
 async fn relay(
     router: &Router,
@@ -916,13 +977,9 @@ async fn relay(
         harness: router.harness.as_deref(),
     };
     let hold = Hold::of(router, started_at);
-    let answer = loop {
-        let answer = attempts.run(&mut selector, &ask).await;
-        if matches!(answer, Answer::Commit { .. })
-            || !hold.until_a_target(&mut selector, &ask).await
-        {
-            break answer;
-        }
+    let answer = match answered(&attempts, &mut selector, &ask, &hold).await {
+        Ok(answer) => answer,
+        Err(plan) => return ask_the_program(&plan),
     };
     let (upstream, target, attempt) = match answer {
         Answer::Commit {
@@ -932,7 +989,7 @@ async fn relay(
         } => (*upstream, target, attempt),
         Answer::Exhausted { refusals } => {
             let (why, message) = nothing_to_give(router, request.tier, &refusals);
-            let row = Row {
+            router.record(&Row {
                 at: started_at,
                 tier: request.tier.as_str().into(),
                 status: 503,
@@ -941,8 +998,7 @@ async fn relay(
                 attempts: 1,
                 request: request.id.clone(),
                 ..subagent_row(subagent.as_ref())
-            };
-            router.record(&row);
+            });
             return fail(StatusCode::SERVICE_UNAVAILABLE, "api_error", &message);
         }
     };

@@ -276,12 +276,13 @@ fn pile_file(cx: &Cx, path: &str) -> Option<PathBuf> {
 pub(crate) mod testkit {
     use super::*;
 
-    /// Stands in for this program where a fence is put up by it: runs the command, unfenced.
+    /// Stands in for this program where a fence is put up by it: runs the command, unfenced. A
+    /// program that it would start on an account is `plan` beside it.
     #[cfg(unix)]
     pub fn program(folder: &Path) -> std::path::PathBuf {
         use std::os::unix::fs::PermissionsExt as _;
         let path = folder.join("program");
-        let text = "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
+        let text = "#!/bin/sh\n[ \"$1\" = --quiet ] && exec \"${0%/*}/plan\" \"$@\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
         std::fs::write(&path, text).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path

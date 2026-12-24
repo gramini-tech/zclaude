@@ -6,6 +6,7 @@ use super::*;
 use crate::harness::Models;
 use crate::model::testkit::{Answer as Reply, http_server};
 use crate::native::boot::testkit::{Scratch, scratch};
+use crate::native::model::Model;
 use crate::native::tools::{self, testkit};
 use crate::session::ask::{allow, deny};
 use crate::session::event::Author;
@@ -22,7 +23,7 @@ struct Rig {
 impl Rig {
     /// A session with these settings of the person's; the scratch folder, being a temporary one,
     /// is closed but for the project.
-    fn new(settings: &Value, mode: Mode, model: Option<Model>) -> Self {
+    fn new(settings: &Value, mode: Mode, asker: Option<Asker>) -> Self {
         let at = scratch("");
         at.config("settings.json", &settings.to_string());
         let (dir, mut cx) = testkit::cx();
@@ -41,7 +42,7 @@ impl Rig {
                 contained: false,
                 session: "s".into(),
                 shell_env,
-                model,
+                asker,
                 events: &[],
             },
             &boot,
@@ -245,14 +246,14 @@ async fn auto_mode_asks_a_model_and_the_person_when_none_answers() {
             base,
             ..Models::default()
         });
-        (model, seen)
+        (Asker::new(model, None), seen)
     };
     let outside = json!({ "run": "touch a", "outside": "it has to" });
-    let (model, _seen) = judge(true);
-    let rig = Rig::new(&json!({}), Mode::Auto, Some(model));
+    let (asker, _seen) = judge(true);
+    let rig = Rig::new(&json!({}), Mode::Auto, Some(asker));
     assert!(why(&rig.call("shell", outside.clone()).await).contains("it deletes"));
-    let (model, _seen) = judge(false);
-    let rig = Rig::new(&json!({}), Mode::Auto, Some(model));
+    let (asker, _seen) = judge(false);
+    let rig = Rig::new(&json!({}), Mode::Auto, Some(asker));
     assert_eq!(rig.call("shell", outside.clone()).await.how, RunEnd::Ok);
     assert!(rig.has("a"));
     let rig = Rig::new(&json!({}), Mode::Auto, None);

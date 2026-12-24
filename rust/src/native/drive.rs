@@ -1,0 +1,263 @@
+//! Where a reply comes from: a model, through the daemon's router; or, where that names a plan
+//! which only its maker's own program may use, that program. The loop asks and does not see which.
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use super::cancel::Cancel;
+use super::model::{Model, NoReply, Reply};
+use super::window::{Message, Role, Window, fact};
+use crate::harness::plan::{Place, PlanProgram, Wanted};
+use crate::harness::{Delta, DeltaOf, Live};
+use crate::session::event::{Fault, Kept};
+use crate::session::ids::{CallId, ItemId, RequestId};
+
+/// One question of the loop's.
+#[derive(Debug)]
+pub struct Request<'a> {
+    pub tier: &'a str,
+    /// What the reply may have, in tokens.
+    pub limit: u64,
+    /// Said at its end, and not kept in the window.
+    pub say: Option<&'a str>,
+    pub item: ItemId,
+    pub id: RequestId,
+}
+
+/// Whoever may ask a model something.
+#[derive(Debug, Clone)]
+pub struct Asker {
+    model: Model,
+    /// Where a plan's program would run. A container has none, and no login for it.
+    place: Option<Place>,
+}
+
+impl Asker {
+    #[must_use]
+    pub const fn new(model: Model, place: Option<Place>) -> Self {
+        Self { model, place }
+    }
+
+    /// One question that is no part of a conversation: a request as the router takes it.
+    pub async fn once(&self, body: &Value, cancel: &Cancel) -> Result<Reply, NoReply> {
+        let (item, id, nobody) = (ItemId::fresh(), RequestId::fresh(), Live::default());
+        let model = &self.model;
+        let asked = model.ask(body.to_string(), &item, &id, &nobody, cancel);
+        let plan = match asked.await {
+            Err(NoReply::Program(plan)) => plan,
+            told => return told,
+        };
+        let part = |name: &str| body.get(name).map(Value::to_string).unwrap_or_default();
+        let tier = body.get("model").and_then(Value::as_str);
+        let mut program = self
+            .start(Wanted {
+                plan,
+                tier: tier.unwrap_or_default().to_owned(),
+                system: part("system"),
+                tools: part("tools"),
+                from: None,
+            })
+            .await?;
+        let said = body.pointer("/messages/0/content").cloned();
+        program.say(match said {
+            Some(Value::Array(blocks)) => blocks,
+            Some(Value::String(text)) => vec![json!({ "type": "text", "text": text })],
+            _ => vec![],
+        });
+        program.reply(&item, &nobody, cancel).await
+    }
+
+    async fn start(&self, wanted: Wanted) -> Result<PlanProgram, NoReply> {
+        let Some(place) = self.place.clone() else {
+            let why = format!(
+                "{} can only be used through its maker's own program, which a container does not have.",
+                wanted.plan
+            );
+            let fault = Fault::new(why).with_next("Start the session on another account.");
+            return Err(NoReply::Failed(fault));
+        };
+        tokio::task::spawn_blocking(move || PlanProgram::start(&place, wanted))
+            .await
+            .unwrap_or_else(|error| Err(Fault::new(error.to_string())))
+            .map_err(NoReply::Failed)
+    }
+}
+
+/// The loop's way to a reply, with the program it got the last one from.
+pub struct Drive {
+    asker: Asker,
+    program: Option<PlanProgram>,
+}
+
+impl Drive {
+    #[must_use]
+    pub const fn new(asker: Asker) -> Self {
+        Self {
+            asker,
+            program: None,
+        }
+    }
+
+    pub async fn ask(
+        &mut self,
+        window: &mut Window,
+        request: &Request<'_>,
+        live: &Live,
+        cancel: &Cancel,
+    ) -> Result<Reply, NoReply> {
+        if let Some(program) = self.program.take() {
+            let (kept, new) = window.since_kept();
+            let goes_on = kept.is_some_and(|kept| program.stands_at(kept));
+            if goes_on && new.iter().all(|m| m.role == Role::User) {
+                let content = content(new, request.say);
+                match self.hear(program, content, request, live, cancel).await {
+                    // Its plan may be used up: whoever has room now is for the router to say.
+                    Err((NoReply::Failed(fault), _)) => again(live, request, &fault),
+                    told => return told.map_err(|(why, _)| why),
+                }
+            }
+        }
+        let mut refused: Vec<(String, Fault)> = Vec::new();
+        loop {
+            let body = window.request_with(request.tier, request.limit, request.say);
+            let asked = (self.asker.model).ask(body, &request.item, &request.id, live, cancel);
+            let plan = match asked.await {
+                Err(NoReply::Program(plan)) => plan,
+                told => return told,
+            };
+            if let Some(at) = refused.iter().position(|(name, _)| *name == plan) {
+                return Err(NoReply::Failed(refused.swap_remove(at).1));
+            }
+            match self.begin(&plan, window, request, live, cancel).await {
+                Err(NoReply::Failed(fault)) => {
+                    again(live, request, &fault);
+                    refused.push((plan, fault));
+                }
+                told => return told,
+            }
+        }
+    }
+
+    /// Start the plan's program, where it left off if it was there before.
+    async fn begin(
+        &mut self,
+        plan: &str,
+        window: &mut Window,
+        request: &Request<'_>,
+        live: &Live,
+        cancel: &Cancel,
+    ) -> Result<Reply, NoReply> {
+        let mut from: Option<Kept> = window.since_kept().0.filter(|k| k.by == plan).cloned();
+        loop {
+            let (system, tools) = window.prefix();
+            let wanted = Wanted {
+                plan: plan.to_owned(),
+                tier: request.tier.to_owned(),
+                system: system.to_owned(),
+                tools: tools.to_owned(),
+                from: from.clone(),
+            };
+            let program = self.asker.start(wanted).await?;
+            let content = match &from {
+                Some(_) => content(window.since_kept().1, request.say),
+                None => content(window.messages(), request.say),
+            };
+            match self.hear(program, content, request, live, cancel).await {
+                // It does not have that reply: it is told the whole conversation.
+                Err((_, true)) if from.is_some() => from = None,
+                told => return told.map_err(|(why, _)| why),
+            }
+        }
+    }
+
+    /// Its reply; or why there is none, and whether it did not know what it was to go on from.
+    async fn hear(
+        &mut self,
+        mut program: PlanProgram,
+        content: Vec<Value>,
+        request: &Request<'_>,
+        live: &Live,
+        cancel: &Cancel,
+    ) -> Result<Reply, (NoReply, bool)> {
+        program.say(content);
+        match program.reply(&request.item, live, cancel).await {
+            Ok(mut reply) => {
+                if let Some(place) = &self.asker.place {
+                    let limits = crate::service::models::limits(&place.home, &reply.served.model);
+                    (reply.served.window, reply.served.output) = (limits.window, limits.output);
+                }
+                self.program = Some(program);
+                Ok(reply)
+            }
+            Err(why) => {
+                let has_forgotten = program.has_forgotten(&why);
+                Err((why, has_forgotten))
+            }
+        }
+    }
+}
+
+/// What was shown of a reply is void: somebody else is asked.
+fn again(live: &Live, request: &Request<'_>, fault: &Fault) {
+    tracing::warn!(%fault, "a plan's program gave no reply");
+    live.send(Delta {
+        item: request.item.clone(),
+        of: DeltaOf::Again(fault.what.clone()),
+    });
+}
+
+/// Messages as the one that a program is given next. It takes no replies but its own, so those of
+/// others, and what came of their calls, are told as text.
+fn content(messages: &[Message], say: Option<&str>) -> Vec<Value> {
+    let text = |text: String| json!({ "type": "text", "text": text });
+    let read = |block: &String| serde_json::from_str::<Value>(block).ok();
+    let harness = |says: &str| read(&fact(says));
+    let mut out: Vec<Value> = Vec::new();
+    let mut names: HashMap<CallId, String> = HashMap::new();
+    let mut is_told = false;
+    for message in messages {
+        let blocks = message.blocks.iter().filter_map(read);
+        if message.role == Role::User && !is_told {
+            out.extend(blocks);
+            continue;
+        }
+        if !is_told {
+            is_told = true;
+            out.extend(harness(
+                "This conversation began elsewhere. What follows is how it went from here on, your own replies and calls among it.",
+            ));
+        }
+        for mut block in blocks {
+            let field = |name: &str| block.get(name).and_then(Value::as_str).unwrap_or_default();
+            match field("type") {
+                "text" if message.role == Role::Assistant => {
+                    out.push(text(format!("You replied:\n{}", field("text"))));
+                }
+                "tool_use" => {
+                    names.insert(field("id").into(), field("name").to_owned());
+                    let input = block.get("input").map(Value::to_string).unwrap_or_default();
+                    out.push(text(format!("You called {}: {input}", field("name"))));
+                }
+                "tool_result" => {
+                    let name = names.get(&CallId::from(field("tool_use_id")));
+                    let name = name.map_or("the call", String::as_str);
+                    out.push(text(format!("What {name} gave:")));
+                    match block.get_mut("content").map(Value::take) {
+                        Some(Value::Array(parts)) => out.extend(parts),
+                        Some(Value::String(said)) => out.push(text(said)),
+                        _ => {}
+                    }
+                }
+                // Reasoning is of use to the model that had it.
+                _ if message.role == Role::Assistant => {}
+                _ => out.push(block),
+            }
+        }
+    }
+    if messages.last().is_none_or(|m| m.role == Role::Assistant) && say.is_none() {
+        out.extend(harness("Go on."));
+    }
+    out.extend(say.and_then(harness));
+    out
+}

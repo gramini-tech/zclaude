@@ -1,0 +1,318 @@
+//! A session on a plan that only its maker's program may use, with a stand-in for that program.
+
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+
+use super::*;
+use crate::session::event::Kept;
+
+/// Writes down what it is started with and told, and says what the test has laid ready: a reply
+/// for each prompt, and for each set of calls whose results are all there.
+const FAKE: &str = r#"#!/bin/bash
+cd "${0%/*}"
+echo "$*" >>args
+waits=0
+while IFS= read -r line; do
+  printf '%s\n' "$line" >>told
+  case $line in
+    *'"type":"user"'*) [ $waits = 0 ] || continue;;
+    *'"isError"'*) waits=$((waits - 1)); [ $waits = 0 ] || continue;;
+    *'"subtype":"interrupt"'*) exit 1;;
+    *) continue;;
+  esac
+  if [ -f forgets ] && [[ $* == *--resume* ]]; then
+    rm forgets
+    echo '{"type":"result","is_error":true,"errors":["No message found with message.uuid of: a1"]}'
+    exit 1
+  fi
+  n=$(cat n 2>/dev/null || echo 1)
+  echo $((n + 1)) >n
+  [ -f reply-$n ] || continue
+  cat reply-$n
+  waits=$(grep -c '"tools/call"' reply-$n)
+done
+"#;
+
+/// What the program puts out for one reply, its `n`th.
+fn put_out(n: usize, says: &Says) -> String {
+    let event = |event: Value| json!({ "type": "stream_event", "parent_tool_use_id": null, "event": event });
+    let assistant =
+        json!({ "type": "assistant", "uuid": format!("a{n}"), "parent_tool_use_id": null });
+    let mut out = vec![event(
+        json!({"type":"message_start","message":{"id":"m","model":"claude-x","usage":{"input_tokens":40}}}),
+    )];
+    let (block, delta, last) = match says {
+        Says::Words(text) => (
+            json!({"type":"text","text":""}),
+            json!({"type":"text_delta","text":text}),
+            json!({ "type": "result", "is_error": false, "result": text }),
+        ),
+        Says::Call(name, input) => {
+            let id = format!("toolu_{n}");
+            let params = json!({ "name": name, "arguments": input, "_meta": { "claudecode/toolUseId": id } });
+            (
+                json!({"type":"tool_use","id":id,"name":format!("mcp__cdeck__{name}"),"input":{}}),
+                json!({"type":"input_json_delta","partial_json":input.to_string()}),
+                json!({ "type": "control_request", "request_id": format!("r{n}"), "request": {
+                    "subtype": "mcp_message", "server_name": "cdeck",
+                    "message": { "jsonrpc": "2.0", "id": n, "method": "tools/call", "params": params },
+                } }),
+            )
+        }
+        // The plan has nothing left.
+        _ => {
+            return format!(
+                "{}\n",
+                json!({ "type": "result", "is_error": true, "result": "You've hit your limit" })
+            );
+        }
+    };
+    out.extend([
+        event(json!({"type":"content_block_start","index":0,"content_block":block})),
+        event(json!({"type":"content_block_delta","index":0,"delta":delta})),
+        assistant,
+        event(json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}})),
+        event(json!({"type":"message_stop"})),
+        last,
+    ]);
+    out.iter()
+        .fold(String::new(), |all, line| all + &line.to_string() + "\n")
+}
+
+/// A session whose router answers `router`, and whose plan's program says `program`.
+fn rig(router: Vec<Says>, program: &[Says]) -> Rig {
+    let rig = Rig::new(router);
+    let dir = rig.dir.path();
+    for (at, says) in program.iter().enumerate() {
+        std::fs::write(dir.join(format!("reply-{}", at + 1)), put_out(at + 1, says)).unwrap();
+    }
+    let path = dir.join("plan");
+    std::fs::write(&path, FAKE).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    rig
+}
+
+fn lines(rig: &Rig, name: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(rig.dir.path().join(name)).unwrap_or_default();
+    text.lines().map(str::to_owned).collect()
+}
+
+/// The words of what the program was told as the user, one string for each message.
+fn told(rig: &Rig) -> Vec<String> {
+    let lines = lines(rig, "told");
+    let read = lines
+        .iter()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap());
+    read.filter(|l| l["type"] == "user")
+        .map(|l| l["message"]["content"].to_string())
+        .collect()
+}
+
+fn kept(rig: &Rig) -> Vec<Option<Kept>> {
+    let kept = |body| match body {
+        Body::Replied { kept, .. } => Some(kept),
+        _ => None,
+    };
+    rig.bodies().into_iter().filter_map(kept).collect()
+}
+
+async fn say(rig: &mut Rig, text: &str) {
+    let content = vec![Block::text(text)];
+    rig.order(What::Say { content }).unwrap();
+    rig.quiet(0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plans_program_passes_our_requests_on_and_goes_on_where_it_was() {
+    let list = json!({ "ops": [{ "list": { "path": "." } }] });
+    let mut rig = rig(
+        vec![Says::Program("max"), Says::Program("max")],
+        &[
+            Says::Call("look", list),
+            Says::Words("empty"),
+            Says::Words("yes"),
+            Says::Words("still"),
+        ],
+    );
+    std::fs::write(rig.work.join("one-file.txt"), "x").unwrap();
+    say(&mut rig, "what is here?").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    say(&mut rig, "is that all?").await;
+    // One program, asked for as the account's, with our text and nothing of its own.
+    let args = lines(&rig, "args");
+    assert_eq!(args.len(), 1, "{args:#?}");
+    for part in [
+        "--account max",
+        "--tools ",
+        "--setting-sources ",
+        "--session-id ",
+        "--model opus",
+    ] {
+        assert!(args[0].contains(part), "{part}: {}", args[0]);
+    }
+    let file = args[0].split("--system-prompt-file ").nth(1).unwrap();
+    let system = std::fs::read_to_string(Path::new(file.split(' ').next().unwrap())).unwrap();
+    assert!(system.contains("You are cdeck"));
+    // It ran nothing: what came of the call is ours, and the router was asked once.
+    let results = lines(&rig, "told");
+    let result = results.iter().find(|l| l.contains("isError")).unwrap();
+    assert!(
+        result.contains("one-file.txt") && result.contains("\"r1\""),
+        "{result}"
+    );
+    assert_eq!(rig.requests().len(), 1);
+    let session = kept(&rig)[0].clone().unwrap().session;
+    let at = |n: usize| {
+        Some(Kept {
+            by: "max".into(),
+            session: session.clone(),
+            at: format!("a{n}"),
+        })
+    };
+    assert_eq!(kept(&rig), [at(1), at(2), at(3)]);
+    // Another worker goes on from the last reply, and tells it only what is new.
+    rig.restart();
+    say(&mut rig, "and now?").await;
+    let args = lines(&rig, "args");
+    assert!(
+        args[1].contains(&format!("--resume {session} --resume-session-at a3")),
+        "{}",
+        args[1]
+    );
+    let told = told(&rig);
+    let newest = told.last().unwrap();
+    assert!(
+        newest.contains("and now?") && !newest.contains("is that all?"),
+        "{newest}"
+    );
+    assert_eq!(rig.end(), TurnEnd::Done);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_has_forgotten_a_reply_is_told_the_conversation() {
+    let mut rig = rig(
+        vec![Says::Program("max"), Says::Program("max")],
+        &[Says::Words("a lamp"), Says::Words("blue")],
+    );
+    say(&mut rig, "what is it?").await;
+    rig.restart();
+    std::fs::write(rig.dir.path().join("forgets"), "").unwrap();
+    say(&mut rig, "which colour?").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    let args = lines(&rig, "args");
+    assert_eq!(args.len(), 3);
+    assert!(args[1].contains("--resume ") && !args[2].contains("--resume "));
+    let told = told(&rig);
+    let newest = told.last().unwrap();
+    for part in ["what is it?", "You replied:\\na lamp", "which colour?"] {
+        assert!(newest.contains(part), "{part}: {newest}");
+    }
+    assert_ne!(
+        kept(&rig)[0].clone().unwrap().session,
+        kept(&rig)[1].clone().unwrap().session
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_that_is_used_up_gives_way_and_is_told_what_happened_meanwhile() {
+    let mut rig = rig(
+        vec![
+            Says::Program("max"),
+            Says::Words("I am another"),
+            Says::Program("max"),
+        ],
+        &[Says::Words("first"), Says::TooLong, Says::Words("back")],
+    );
+    say(&mut rig, "one").await;
+    say(&mut rig, "two").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    assert!(
+        rig.last_words().contains("first"),
+        "the other one knows what was said"
+    );
+    let is_kept: Vec<bool> = kept(&rig).iter().map(Option::is_some).collect();
+    assert_eq!(is_kept, [true, false]);
+    say(&mut rig, "three").await;
+    let args = lines(&rig, "args");
+    assert!(args[1].contains("--resume-session-at a1"), "{}", args[1]);
+    let told = told(&rig);
+    let newest = told.last().unwrap();
+    assert!(
+        newest.contains("You replied:\\nI am another") && newest.contains("three"),
+        "{newest}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_reply_stops_the_program_and_a_failing_one_ends_the_turn() {
+    let mut rig = rig(
+        vec![
+            Says::Program("max"),
+            Says::Program("max"),
+            Says::Program("max"),
+        ],
+        &[Says::Words("x")],
+    );
+    std::fs::remove_file(rig.dir.path().join("reply-1")).unwrap();
+    let content = vec![Block::text("go")];
+    rig.order(What::Say { content }).unwrap();
+    while told(&rig).is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    rig.order(What::Stop).unwrap();
+    rig.quiet(0).await;
+    assert_eq!(rig.end(), TurnEnd::Stopped);
+    let gone = put_out(2, &Says::TooLong);
+    std::fs::write(rig.dir.path().join("reply-2"), gone).unwrap();
+    say(&mut rig, "again").await;
+    let TurnEnd::Failed(fault) = rig.end() else {
+        panic!("{:?}", rig.end())
+    };
+    assert!(fault.what.contains("hit your limit"), "{fault}");
+    assert_eq!(lines(&rig, "args").len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_of_the_harness_itself_goes_the_same_way() {
+    let verdicts = json!({ "verdicts": [] });
+    let rig = rig(
+        vec![Says::Program("max")],
+        &[Says::Call("record_verdicts", verdicts.clone())],
+    );
+    let model = model::Model::new(Models {
+        base: rig.base.clone(),
+        ..Models::default()
+    });
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    let place = crate::harness::plan::Place {
+        cdeck: tools::testkit::program(rig.dir.path()),
+        env: Arc::new(env.into()),
+        cwd: rig.work.clone(),
+        folder: rig.dir.path().to_owned(),
+        home: rig.home.clone(),
+    };
+    let body = crate::router::safeguard::check_request("T4", &[], "nothing", None);
+    let asker = drive::Asker::new(model, Some(place));
+    let reply = asker.once(&body, &Cancel::default()).await.unwrap();
+    let called: Vec<_> = crate::session::event::calls(&reply.parts).collect();
+    assert_eq!(called[0].name, "record_verdicts");
+    assert_eq!(called[0].input, verdicts);
+    assert!(lines(&rig, "args")[0].contains("--model haiku"));
+    assert!(told(&rig)[0].contains("Tool calls to judge"));
+    let alone = without_a_place();
+    let Err(model::NoReply::Failed(fault)) = alone.once(&body, &Cancel::default()).await else {
+        panic!("a container has no such program")
+    };
+    assert_ne!(fault.next, "");
+}
+
+fn without_a_place() -> drive::Asker {
+    let (base, _) = http_server(|_| stream(&Says::Program("max")));
+    drive::Asker::new(
+        model::Model::new(Models {
+            base,
+            ..Models::default()
+        }),
+        None,
+    )
+}

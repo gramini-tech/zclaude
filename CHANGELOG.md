@@ -41,6 +41,12 @@ The program, its folder, its variables, its services and its extension are calle
 - Windows has no such fence, because bash and Node cannot run in the only one that needs no administrator. Native asks
   there before each command that does more than read. It uses the bash that comes with Git for Windows.
 - On Windows, Sync says when it cannot make a link; it used to delete the file and report "linked".
+- Native works on a Claude plan. The plan is spent by the Claude Code that you installed, which gets Native's own text and
+  tools, passes the requests on and runs nothing itself. A session that you start on a Claude account asks it first; any
+  other session asks it when no other account can take the request. A plan that is used up gives way to the next account
+  in the middle of a session, and the conversation goes with it.
+- A routed session no longer sends its requests for this machine's daemon through your proxy: with `HTTPS_PROXY` or its
+  like set, in the environment or in Claude Code's settings, the daemon's address is excepted.
 
 ## 0.7.0: zclaude in Rust
 

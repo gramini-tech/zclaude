@@ -51,61 +51,79 @@ pub fn routing_on(home: &Home) -> bool {
     RouteTable::load(&home.route_table()).table.enabled
 }
 
-/// The custom headers the person already sends, from the environment and their
-/// own user settings, kept and passed on beside the router's.
+/// What the person sends and sets already, in the environment or their own user settings, that
+/// routing has to keep.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Own {
+    /// Their custom headers.
+    pub headers: Vec<String>,
+    /// With a proxy set, Claude Code sends all it has through it, also what goes to this machine:
+    /// the hosts to except, theirs and then the router's.
+    pub no_proxy: Option<String>,
+}
+
 #[must_use]
-pub fn own_custom_headers(vars: &Vars, cwd: &Path) -> Vec<String> {
+pub fn own(vars: &Vars, cwd: &Path) -> Own {
     let mut plain = vars.clone();
     plain.insert("CLAUDE_CONFIG_DIR".to_owned(), String::new());
-    let from_settings = conflicts::settings_tiers(&plain, cwd)
+    let settings = conflicts::settings_tiers(&plain, cwd)
         .into_iter()
         .find(|t| t.tier == conflicts::Tier::User)
-        .and_then(|t| {
-            t.env
-                .get("ANTHROPIC_CUSTOM_HEADERS")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
-    let mut lines: Vec<String> = Vec::new();
-    for value in [vars.get("ANTHROPIC_CUSTOM_HEADERS").cloned(), from_settings]
-        .into_iter()
-        .flatten()
-    {
-        if value.trim().is_empty() {
-            continue;
-        }
+        .map(|t| t.env)
+        .unwrap_or_default();
+    let both = |name: &str| {
+        let set = settings.get(name).and_then(Value::as_str);
+        let all = [vars.get(name).cloned(), set.map(str::to_owned)];
+        let said = |value: &String| !value.trim().is_empty();
+        all.into_iter().flatten().filter(said).collect::<Vec<_>>()
+    };
+    let mut headers: Vec<String> = Vec::new();
+    for value in both("ANTHROPIC_CUSTOM_HEADERS") {
         for line in value.split('\n').map(str::trim).filter(|l| !l.is_empty()) {
-            if !lines.iter().any(|seen| seen == line) {
-                lines.push(line.to_owned());
+            if !headers.iter().any(|seen| seen == line) {
+                headers.push(line.to_owned());
             }
         }
     }
-    lines
+    let proxies = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"];
+    let no_proxy = proxies.iter().any(|name| !both(name).is_empty()).then(|| {
+        let mut hosts = [both("no_proxy"), both("NO_PROXY")].concat();
+        hosts.push(HOST.to_owned());
+        hosts.join(",")
+    });
+    Own { headers, no_proxy }
 }
 
-/// The variables a session routed through `url` is started with. `own` are the
-/// person's header lines; any `x-cdeck-` line among them is replaced by ours.
+/// The variables a session routed through `url` is started with. Any `x-cdeck-` line among the
+/// person's own headers is replaced by ours.
 #[must_use]
-pub fn routing_inject(url: &str, token: &str, profile: &str, own: &[String]) -> Pairs {
+pub fn routing_inject(url: &str, token: &str, profile: &str, own: &Own) -> Pairs {
     let ours = [
         format!("{TOKEN_HEADER}: {token}"),
         format!("x-cdeck-profile: {profile}"),
     ];
     let headers: Vec<String> = own
+        .headers
         .iter()
         .filter(|line| !line.to_lowercase().starts_with("x-cdeck-"))
         .cloned()
         .chain(ours)
         .collect();
     let port = url.rsplit(':').next().unwrap_or_default();
-    [
+    let mut pairs: Pairs = [
         ("ANTHROPIC_BASE_URL", url),
         ("ANTHROPIC_CUSTOM_HEADERS", headers.join("\n").as_str()),
         ("CDECK_ROUTER", port),
         ("ENABLE_TOOL_SEARCH", "true"),
     ]
     .into_iter()
-    .collect()
+    .collect();
+    if let Some(hosts) = &own.no_proxy {
+        // The first is the one that is read when both are there.
+        pairs.set("no_proxy", hosts);
+        pairs.set("NO_PROXY", hosts);
+    }
+    pairs
 }
 
 #[must_use]
@@ -193,7 +211,7 @@ pub fn maybe_route(
         return None;
     };
     let token = admission_token(home, state_token);
-    let inject = routing_inject(&url, &token, profile, &own_custom_headers(vars, cwd));
+    let inject = routing_inject(&url, &token, profile, &own(vars, cwd));
     tracing::info!(%url, "session routed");
     if interactive {
         cli::info(&format!("Routing through {url}."));
@@ -209,11 +227,14 @@ mod tests {
 
     #[test]
     fn the_inject_set_has_the_router_headers_after_the_persons_own() {
-        let own = vec![
-            "X-Mine: 1".to_owned(),
-            "x-cdeck-token: stale".to_owned(),
-            "x-cdeck-profile: old".to_owned(),
-        ];
+        let own = Own {
+            headers: vec![
+                "X-Mine: 1".to_owned(),
+                "x-cdeck-token: stale".to_owned(),
+                "x-cdeck-profile: old".to_owned(),
+            ],
+            no_proxy: None,
+        };
         let inject = routing_inject("http://127.0.0.1:34317", "zcr_t", "work", &own);
         assert_eq!(
             inject.get("ANTHROPIC_BASE_URL"),
@@ -254,10 +275,32 @@ mod tests {
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
-        assert_eq!(
-            own_custom_headers(&vars, dir.path()),
-            ["B: 2", "C: 3", "A: 1"]
-        );
+        let own = super::own(&vars, dir.path());
+        assert_eq!(own.headers, ["B: 2", "C: 3", "A: 1"]);
+        assert_eq!(own.no_proxy, None);
+    }
+
+    #[test]
+    fn a_proxy_is_not_asked_for_the_router() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+        std::fs::write(
+            dir.path().join(".claude/settings.json"),
+            r#"{"env":{"HTTPS_PROXY":"http://proxy:8080"}}"#,
+        )
+        .unwrap();
+        let vars: Vars = [
+            ("HOME", dir.path().to_str().unwrap_or_default()),
+            ("NO_PROXY", "intranet"),
+        ]
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+        let own = super::own(&vars, dir.path());
+        let inject = routing_inject("http://127.0.0.1:1", "t", "work", &own);
+        for name in ["no_proxy", "NO_PROXY"] {
+            assert_eq!(inject.get(name), Some("intranet,127.0.0.1"));
+        }
     }
 
     fn fake_router(body: &'static str) -> u16 {

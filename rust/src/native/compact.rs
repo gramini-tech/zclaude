@@ -57,6 +57,7 @@ pub fn carried(events: &[&Event], messages: &[Message], summary: Option<&str>) -
         role: Role::User,
         blocks,
         upto: 0,
+        kept: None,
     }];
     all.extend(tail.iter().cloned());
     carried_out(&all)
@@ -172,6 +173,7 @@ mod tests {
             role,
             blocks: vec![words(text)],
             upto,
+            kept: None,
         }
     }
 
@@ -192,6 +194,7 @@ mod tests {
                     parts: vec![skill],
                     stop: Stop::Calls,
                     request: None,
+                    kept: None,
                 },
             ),
             event(

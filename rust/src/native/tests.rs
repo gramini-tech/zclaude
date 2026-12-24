@@ -19,12 +19,16 @@ use crate::session::ids::{ItemId, OrderId, RequestId};
 use crate::session::journal::Taken;
 use crate::session::log::{self, Writer};
 
+mod plan;
+
 /// What the model says next.
 #[derive(Clone)]
 enum Says {
     Words(&'static str),
     Call(&'static str, Value),
     TooLong,
+    /// Not me: ask this plan's program.
+    Program(&'static str),
 }
 
 fn stream(says: &Says) -> Answer {
@@ -40,6 +44,9 @@ fn stream(says: &Says) -> Answer {
         Says::TooLong => {
             let error = json!({"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 9 tokens > 8 maximum"}});
             return Answer::status(400, &error.to_string());
+        }
+        Says::Program(plan) => {
+            return Answer::status(421, "{}").with_header("x-cdeck-program", plan);
         }
     };
     let events = [
@@ -122,6 +129,7 @@ impl Rig {
                 base: self.base.clone(),
                 ticket: "t".into(),
                 socket: None,
+                profile: None,
             },
             env,
             program: tools::testkit::program(self.dir.path()),

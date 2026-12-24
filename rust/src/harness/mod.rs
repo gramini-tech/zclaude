@@ -19,6 +19,8 @@ use crate::session::order::{Order, Refused};
 mod claude_code;
 pub mod seen;
 
+/// Accounts that only their maker's own program may use, spent by a session of our own.
+pub use claude_code::plan;
 #[cfg(test)]
 pub use claude_code::testkit;
 pub use claude_code::transcript::slug_of;
@@ -143,6 +145,8 @@ pub struct Models {
     pub ticket: String,
     /// The daemon's socket, where there is no network to reach it by.
     pub socket: Option<PathBuf>,
+    /// The account the session was started on.
+    pub profile: Option<String>,
 }
 
 impl Models {

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::Notify;
 
+use crate::harness::plan;
 use crate::harness::{Asks, Can, GateBy, Harness, Place, Ready, Rewind, Running, Start, Steer};
 use crate::model::env::Env;
 use crate::session::ask::Field;
@@ -21,6 +22,7 @@ pub mod boot;
 pub mod cancel;
 pub mod command;
 pub mod compact;
+pub mod drive;
 pub mod facts;
 pub mod fence;
 pub mod files;
@@ -38,6 +40,7 @@ pub mod z;
 
 use boot::Boot;
 use cancel::Cancel;
+use drive::{Asker, Drive};
 use gate::mode::{self, Mode};
 use gate::{Gate, hooks};
 use serde_json::{Value, json};
@@ -95,7 +98,7 @@ fn fault(error: LogError) -> Fault {
 }
 
 /// Read what a session starts from, and make what its tools need.
-fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, model::Model, tools::Cx), Fault> {
+fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, tools::Cx), Fault> {
     let opened = start.journal.opened();
     if !opened.cwd.is_dir() {
         return Err(Fault::new(format!(
@@ -106,17 +109,26 @@ fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, model::Model, tools::
     let places = boot::Places::of(&opened.cwd, start.journal.home(), &start.env);
     let boot = Boot::read(places, &start.env)?;
     let env = shell_env::find(&start.env, boot.settings.env());
-    let model = model::Model::new(start.models.clone());
+    let folder = start.journal.home().sessions().join(&opened.id.0);
+    let is_contained = opened.image.is_some();
+    let place = (!is_contained).then(|| plan::Place {
+        cdeck: start.program.clone(),
+        env: Arc::clone(&env),
+        cwd: opened.cwd.clone(),
+        folder,
+        home: start.journal.home().clone(),
+    });
+    let asker = Asker::new(model::Model::new(start.models.clone()), place);
     let gate = Arc::new(Gate::new(
         gate::Parts {
             home: start.journal.home().clone(),
             env: start.env.clone(),
             program: start.program.clone(),
             headless: start.place == Place::Headless,
-            contained: opened.image.is_some(),
+            contained: is_contained,
             session: opened.id.0.clone(),
             shell_env: Arc::clone(&env),
-            model: Some(model.clone()),
+            asker: Some(asker.clone()),
             events: &start.journal.events().map_err(fault)?,
         },
         &boot,
@@ -151,13 +163,13 @@ fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, model::Model, tools::
         let told = facts::tell("boot", serde_json::Value::Null, note.clone(), None);
         start.journal.append(told).map_err(fault)?;
     }
-    Ok((boot, model, cx))
+    Ok((boot, asker, cx))
 }
 
 /// Start a session's loop; `keeper` is the parent of what it runs.
 fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     let gave_up = recover(&start.journal).map_err(fault)?;
-    let (boot, model, cx) = prepare(&start, keeper)?;
+    let (boot, asker, cx) = prepare(&start, keeper)?;
     let opened = start.journal.opened();
     let wake = Arc::new(Notify::new());
     cx.jobs.on_end({
@@ -180,7 +192,7 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     let mut inner = turn::Loop::new(turn::Parts {
         journal: Arc::clone(&start.journal),
         live: start.live,
-        model,
+        drive: Drive::new(asker),
         tier: opened.tier.clone().unwrap_or_else(|| TIER.to_owned()),
         cx: cx.clone(),
         boot,

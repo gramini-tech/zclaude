@@ -59,6 +59,8 @@ pub enum Body {
         stop: Stop,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<RequestId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept: Option<Kept>,
     },
     Ran {
         call: CallId,
@@ -145,6 +147,17 @@ pub enum Body {
     Closed,
     #[serde(untagged)]
     Other(Unknown),
+}
+
+/// Where a plan's own program keeps the conversation up to a reply that it gave, so that it can go
+/// on from there and the provider's cache holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    /// The plan.
+    pub by: String,
+    /// The conversation there, and the reply in it.
+    pub session: String,
+    pub at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,6 +441,7 @@ mod tests {
                 ],
                 stop: Stop::Calls,
                 request: Some("q".into()),
+                kept: None,
             },
             Body::Ran {
                 call: "c".into(),

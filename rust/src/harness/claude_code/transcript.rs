@@ -150,6 +150,7 @@ pub fn meaning(line: &Value) -> Option<Body> {
                 parts,
                 stop,
                 request: text(line, "requestId").map(Into::into),
+                kept: None,
             })
         }
         "user" => match content {

@@ -16,7 +16,7 @@ if [ -e '/h/.cdeck/off' ]; then
   done
   IFS=$zc_ifs; set +f; slow "$@"
 fi
-if [ -n "$CDECK_EXEC_DEPTH" ] || [ -n "$ANTHROPIC_CUSTOM_HEADERS" ] || [ ! -r "$table" ] || [ -e .cdeck/env ]; then slow "$@"; fi
+if [ -n "$CDECK_EXEC_DEPTH$ANTHROPIC_CUSTOM_HEADERS$HTTPS_PROXY$https_proxy$HTTP_PROXY$http_proxy" ] || [ ! -r "$table" ] || [ -e .cdeck/env ]; then slow "$@"; fi
 . "$table"
 [ "$ZC_V" = 1 ] || slow "$@"
 if [ -n "$CLAUDE_CONFIG_DIR" ]; then exec "$ZC_CLAUDE" "$@"; fi

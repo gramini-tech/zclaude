@@ -119,7 +119,7 @@ pub fn terminal_script(spec: &ShimSpec<'_>) -> String {
         "  done".to_owned(),
         "  IFS=$zc_ifs; set +f; slow \"$@\"".to_owned(),
         "fi".to_owned(),
-        "if [ -n \"$CDECK_EXEC_DEPTH\" ] || [ -n \"$ANTHROPIC_CUSTOM_HEADERS\" ] || [ ! -r \"$table\" ] || [ -e .cdeck/env ]; then slow \"$@\"; fi".to_owned(),
+        "if [ -n \"$CDECK_EXEC_DEPTH$ANTHROPIC_CUSTOM_HEADERS$HTTPS_PROXY$https_proxy$HTTP_PROXY$http_proxy\" ] || [ ! -r \"$table\" ] || [ -e .cdeck/env ]; then slow \"$@\"; fi".to_owned(),
         // A settings file cdeck wrote for another session: `exec` takes it off.
         format!("case \"$*\" in *{INJECT_PREFIX}*) slow \"$@\" ;; esac"),
         ". \"$table\"".to_owned(),

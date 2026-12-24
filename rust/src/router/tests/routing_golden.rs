@@ -268,3 +268,40 @@ fn only_the_intended_rows_differ_from_the_class_keyed_base() {
         "the rows that changed are the ones listed above"
     );
 }
+
+/// Which plan's program our own harness has to ask, by the session's account and the tier.
+fn plan_of(session: Option<&'static str>, tier: Tier, is_left: bool) -> Option<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let machine = machine(dir.path(), false);
+    let mut picker = Picker {
+        table: &RouteTable::default(),
+        snapshot: &machine.snapshot(),
+        penalties: &mut Penalties::default(),
+        now_ms: crate::model::time::now_ms().unsigned_abs(),
+    };
+    let ask = Ask {
+        native: true,
+        ..ask_of(tier, session, None)
+    };
+    let direct = picker.choose(&ask, &[], None);
+    assert!(
+        direct.iter().all(|t| !t.kind().contains("anthropic")),
+        "a plan's login is never sent for our own harness: {direct:?}"
+    );
+    picker.plan_for_native(&ask, is_left)
+}
+
+#[test]
+fn our_own_harness_asks_a_plans_program_for_its_session_or_when_nobody_else_is_left() {
+    // The account it was started on, wherever it stands in the ranking.
+    assert_eq!(plan_of(Some("a1"), Tier::T3, false).as_deref(), Some("a1"));
+    assert_eq!(plan_of(Some("a4"), Tier::T3, false).as_deref(), Some("a4"));
+    // Another provider's account serves by itself.
+    assert_eq!(plan_of(Some("glm"), Tier::T2, false), None);
+    assert_eq!(plan_of(None, Tier::T2, false), None);
+    // One that is locked is not used.
+    assert_ne!(plan_of(Some("a5"), Tier::T3, true).as_deref(), Some("a5"));
+    assert_eq!(plan_of(Some("a5"), Tier::T3, false), None);
+    // Whoever else there is has refused.
+    assert!(plan_of(None, Tier::T2, true).is_some());
+}

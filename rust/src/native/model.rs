@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::cancel::Cancel;
 use crate::harness::{Delta, DeltaOf, Live, Models};
-use crate::session::event::{Call, Fault, Part, Stop};
+use crate::session::event::{Call, Fault, Kept, Part, Stop};
 use crate::session::ids::{ItemId, RequestId};
 
 /// Without a byte of content for this long, the stream is dead. Keep-alive lines do not count.
@@ -30,6 +30,8 @@ pub struct Reply {
     pub parts: Vec<Part>,
     pub stop: Stop,
     pub served: Served,
+    /// Where the program that gave it keeps the conversation, when one did.
+    pub kept: Option<Kept>,
 }
 
 /// Who answered, and how full its window is.
@@ -51,11 +53,13 @@ pub enum NoReply {
     Cancelled(Vec<Part>),
     /// The conversation does not fit the model.
     TooLong,
+    /// The daemon names a plan that only its maker's own program may use.
+    Program(String),
     Failed(Fault),
 }
 
 /// How one try ended short of a reply.
-enum Broken {
+pub enum Broken {
     /// Worth asking again.
     Cut(String),
     For(NoReply),
@@ -117,6 +121,15 @@ impl Model {
         }
     }
 
+    /// The account the session was started on, as the daemon reads it.
+    fn on(&self) -> reqwest::header::HeaderMap {
+        let named = self.at.profile.as_ref();
+        named
+            .and_then(|name| Some(("x-cdeck-profile".parse().ok()?, name.parse().ok()?)))
+            .into_iter()
+            .collect()
+    }
+
     async fn one(
         &self,
         body: bytes::Bytes,
@@ -132,11 +145,16 @@ impl Model {
             .header("anthropic-version", "2023-06-01")
             .header("x-cdeck-token", &self.at.ticket)
             .header("x-cdeck-request", request.as_str())
+            .headers(self.on())
             .body(body)
             .send()
             .await
             .map_err(|error| Broken::Cut(format!("the daemon did not answer: {error}")))?;
         let status = response.status();
+        let plan = response.headers().get("x-cdeck-program");
+        if let Some(plan) = plan.and_then(|name| name.to_str().ok()) {
+            return Err(Broken::For(NoReply::Program(plan.to_owned())));
+        }
         if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
             return Err(refusal(status.as_u16(), &text));
@@ -224,7 +242,7 @@ impl Lines {
     }
 }
 
-enum Step {
+pub enum Step {
     /// A sign of life without content.
     Nothing,
     Content(Option<DeltaOf>),
@@ -233,7 +251,7 @@ enum Step {
 
 /// Puts a reply together from its events.
 #[derive(Debug, Default)]
-struct Reader {
+pub struct Reader {
     parts: Vec<Building>,
     stop: Option<String>,
     served: Served,
@@ -276,7 +294,13 @@ struct Building {
 }
 
 impl Reader {
-    fn take(&mut self, event: &Value) -> Result<Step, Broken> {
+    /// Whether anything of a reply is there.
+    #[must_use]
+    pub const fn has_begun(&self) -> bool {
+        !self.parts.is_empty()
+    }
+
+    pub fn take(&mut self, event: &Value) -> Result<Step, Broken> {
         let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
         match event.get("type").and_then(Value::as_str) {
             Some("message_start") => {
@@ -349,12 +373,9 @@ impl Reader {
     }
 
     /// What had come when the person stopped it: text only.
-    fn so_far(self) -> Vec<Part> {
-        self.parts
-            .into_iter()
-            .map(|b| b.part)
-            .filter(|p| matches!(p, Part::Text { text } if !text.trim().is_empty()))
-            .collect()
+    #[must_use]
+    pub fn so_far(self) -> Vec<Part> {
+        words_only(self.parts.into_iter().map(|b| b.part).collect())
     }
 
     fn end(&mut self) -> Result<Reply, Broken> {
@@ -409,8 +430,16 @@ impl Reader {
             parts,
             stop,
             served,
+            kept: None,
         })
     }
+}
+
+/// The parts that are words.
+#[must_use]
+pub fn words_only(mut parts: Vec<Part>) -> Vec<Part> {
+    parts.retain(|p| matches!(p, Part::Text { text } if !text.trim().is_empty()));
+    parts
 }
 
 /// The key a call's input has when its arguments were no JSON: the tool answers with the text.
@@ -509,6 +538,7 @@ mod tests {
                 used: Some(102),
                 ..Served::default()
             },
+            kept: None,
         };
         for cut in 0..bytes.len() {
             assert_eq!(read(&bytes, cut), want, "cut at {cut}");
@@ -539,6 +569,7 @@ mod tests {
             base,
             ticket: "t".into(),
             socket: None,
+            profile: None,
         })
         .ask("{}".into(), &"r".into(), &"q".into(), live, cancel)
         .await

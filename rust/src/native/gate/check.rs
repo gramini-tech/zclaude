@@ -7,13 +7,12 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::act::Act;
-use crate::harness::Live;
 use crate::native::cancel::Cancel;
-use crate::native::model::{Model, NoReply};
+use crate::native::drive::Asker;
+use crate::native::model::NoReply;
 use crate::router::safeguard::{self, ToolCall};
 use crate::session::block::say_all;
 use crate::session::event::{Author, Body, Event};
-use crate::session::ids::{ItemId, RequestId};
 use crate::session::reading::live;
 
 /// The tiers asked, cheapest first.
@@ -25,7 +24,7 @@ pub type Flag = Option<String>;
 
 /// Judge `acts` by their number; an error when no model could.
 pub async fn judge(
-    model: &Model,
+    asker: &Asker,
     acts: &[&Act],
     events: &[Event],
     context: &Value,
@@ -43,12 +42,11 @@ pub async fn judge(
     let said = safeguard::transcript(&messages(events));
     let mut why = String::new();
     for tier in TIERS {
-        let body = safeguard::check_request(tier, &calls, &said, Some(context)).to_string();
-        let (item, request, nobody) = (ItemId::fresh(), RequestId::fresh(), Live::default());
-        let asked = model.ask(body, &item, &request, &nobody, cancel);
-        let reply = match tokio::time::timeout(LIMIT, asked).await {
+        let body = safeguard::check_request(tier, &calls, &said, Some(context));
+        let reply = match tokio::time::timeout(LIMIT, asker.once(&body, cancel)).await {
             Ok(Ok(reply)) => json!({ "content": reply.parts }),
             Ok(Err(NoReply::Cancelled(_))) => return Err("it was stopped".to_owned()),
+            Ok(Err(NoReply::Program(_))) => continue,
             Ok(Err(NoReply::TooLong)) => {
                 "it is too long for the check".clone_into(&mut why);
                 continue;

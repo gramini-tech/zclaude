@@ -52,6 +52,7 @@ impl Dial {
             base: self.daemon.clone(),
             ticket: self.ticket.clone(),
             socket: self.socket.clone(),
+            profile: None,
         }
     }
 }
@@ -162,7 +163,10 @@ pub async fn work(
         journal: Arc::clone(&journal),
         live,
         place: dial.place,
-        models: dial.models(),
+        models: Models {
+            profile: journal.opened().profile.clone(),
+            ..dial.models()
+        },
         env,
         program,
     };

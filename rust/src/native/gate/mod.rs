@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 
 use super::boot::{Boot, Places};
 use super::command::only_reads;
+use super::drive::Asker;
 use super::facts;
 use super::fence::Fence;
-use super::model::Model;
 use super::tools::shell::ShellEnv;
 use super::tools::{Answer, Cleared, Cx, Done, Tool};
 use crate::model::env::Env;
@@ -64,7 +64,7 @@ pub struct Parts<'a> {
     pub contained: bool,
     pub session: String,
     pub shell_env: Arc<ShellEnv>,
-    pub model: Option<Model>,
+    pub asker: Option<Asker>,
     /// The session's log so far.
     pub events: &'a [Event],
 }
@@ -86,7 +86,7 @@ pub struct Gate {
     halted: Mutex<Option<String>>,
     /// The person agreed to what the project brings along: the settings are to be read again.
     is_stale: AtomicBool,
-    model: Option<Model>,
+    asker: Option<Asker>,
     home: Home,
     env: Env,
     program: PathBuf,
@@ -141,7 +141,7 @@ impl Gate {
             grants,
             halted: Mutex::default(),
             is_stale: AtomicBool::new(false),
-            model: parts.model,
+            asker: parts.asker,
             home: parts.home,
             env: parts.env,
             program: parts.program,
@@ -173,7 +173,7 @@ impl Gate {
             grants: Grants::default(),
             halted: Mutex::default(),
             is_stale: AtomicBool::new(false),
-            model: None,
+            asker: None,
             home: Home::at(cwd),
             env: Env::from_pairs([]),
             program: PathBuf::new(),
@@ -435,7 +435,7 @@ impl Gate {
     fn check(&self, judged: &mut [Judged], laws: &Laws, cx: &Cx) {
         let is_open = |j: &&mut Judged| matches!(j.word, Word::Leave { .. });
         let mut open: Vec<&mut Judged> = judged.iter_mut().filter(is_open).collect();
-        let Some(model) = self.model.as_ref().filter(|_| !open.is_empty()) else {
+        let Some(asker) = self.asker.as_ref().filter(|_| !open.is_empty()) else {
             return;
         };
         let context = json!({
@@ -448,7 +448,7 @@ impl Gate {
         let outcome = cx.journal.events().map_err(|e| e.to_string());
         let outcome = outcome.and_then(|events| {
             tokio::runtime::Handle::current()
-                .block_on(check::judge(model, &acts, &events, &context, &cx.cancel))
+                .block_on(check::judge(asker, &acts, &events, &context, &cx.cancel))
         });
         for one in &mut open {
             let word = match &outcome {

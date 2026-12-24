@@ -22,7 +22,7 @@ use crate::launch::claude_bin::find_claude;
 use crate::launch::envs::Vars;
 use crate::launch::layered;
 use crate::launch::prepare::{LoginRecord, prepare_launch};
-use crate::launch::route::{own_custom_headers, router_url, routing_inject, routing_on};
+use crate::launch::route::{self, router_url, routing_inject, routing_on};
 use crate::launch::table::{NO_ROUTER, RouterFacts, Table, TableProfile, table_stale, write_table};
 
 /// The router's answers for the table, or `None` with routing off.
@@ -105,7 +105,7 @@ fn rebuild(home: &Home, vars: &Vars, cwd: &Path, now_ms: u64) -> std::io::Result
     let own = router
         .as_ref()
         .filter(|r| !r.url.is_empty())
-        .map_or_else(Vec::new, |_| own_custom_headers(vars, cwd));
+        .map_or_else(route::Own::default, |_| route::own(vars, cwd));
     let mut profiles = Vec::new();
     for record in anthropic_logins(home, cwd) {
         let inject = router

@@ -106,40 +106,26 @@ fn reap(mut child: Child) {
     }
 }
 
+/// It speaks in lines, both ways.
+pub const STREAMS: [&str; 7] = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+];
+
 /// `cdeck keep` ends whatever Claude Code starts, and `cdeck` starts it on the session's account:
 /// the one launch path, whoever launches.
-pub fn arguments(
-    cdeck: &Path,
-    profile: Option<&str>,
-    model: Option<&str>,
-    uuid: &str,
-    resumes: bool,
-) -> Vec<OsString> {
+pub fn through(cdeck: &Path, profile: Option<&str>) -> Vec<OsString> {
     let mut all: Vec<OsString> = vec!["keep".into(), "--talk".into(), "--".into(), cdeck.into()];
     match profile {
         Some(profile) => {
             all.extend(["--quiet", "--no-banner", "--account", profile, "--"].map(Into::into));
         }
         None => all.extend(["exec", "--"].map(Into::into)),
-    }
-    all.extend(
-        [
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            "--permission-prompt-tool",
-            "stdio",
-            if resumes { "--resume" } else { "--session-id" },
-            uuid,
-        ]
-        .map(Into::into),
-    );
-    if let Some(model) = model {
-        all.extend(["--model", model].map(Into::into));
     }
     all
 }

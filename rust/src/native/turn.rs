@@ -11,16 +11,17 @@ use serde_json::{Value, json};
 use super::boot::Boot;
 use super::cancel::Cancel;
 use super::compact::{self, TOKEN};
+use super::drive::{Drive, Request};
 use super::facts::{self, Here, Sources};
 use super::gate::hooks::{self, Heard};
-use super::model::{Model, NoReply, Reply, Served, UNREADABLE};
+use super::model::{NoReply, Reply, Served, UNREADABLE};
 use super::prompt;
 use super::tools::{self, Cx, Done, Touch};
 use super::window::Window;
 use crate::harness::Live;
 use crate::model::env::Env;
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Author, Body, Call, Event, Fault, Part, Stop, TurnEnd, calls};
+use crate::session::event::{Author, Body, Call, Event, Fault, Kept, Part, Stop, TurnEnd, calls};
 use crate::session::ids::{ItemId, RequestId};
 use crate::session::journal::Journal;
 use crate::session::log::{LogError, Tail};
@@ -58,7 +59,7 @@ const PROMISES: [&str; 9] = [
 pub struct Parts {
     pub journal: Arc<Journal>,
     pub live: Live,
-    pub model: Model,
+    pub drive: Drive,
     pub tier: String,
     pub cx: Cx,
     pub boot: Boot,
@@ -70,7 +71,7 @@ pub struct Parts {
 pub struct Loop {
     journal: Arc<Journal>,
     live: Live,
-    model: Model,
+    drive: Drive,
     /// The tier that is asked for.
     tier: String,
     window: Window,
@@ -114,7 +115,7 @@ impl Loop {
             window: Window::new(parts.journal.piles().clone()),
             journal: parts.journal,
             live: parts.live,
-            model: parts.model,
+            drive: parts.drive,
             tier: parts.tier,
             cx: parts.cx,
             boot: Arc::new(parts.boot),
@@ -299,13 +300,19 @@ impl Loop {
             .await;
         let mut summary = None;
         for _ in 0..2 {
-            let body = self
-                .window
-                .request_with(&self.tier, SUMMARY, Some(compact::ASK));
-            let (item, request) = (ItemId::fresh(), RequestId::fresh());
+            let request = Request {
+                tier: &self.tier,
+                limit: SUMMARY,
+                say: Some(compact::ASK),
+                item: ItemId::fresh(),
+                id: RequestId::fresh(),
+            };
             // Its words are not shown: they are no reply to anybody.
             let nobody = Live::default();
-            match self.model.ask(body, &item, &request, &nobody, cancel).await {
+            match (self.drive)
+                .ask(&mut self.window, &request, &nobody, cancel)
+                .await
+            {
                 Ok(reply) => {
                     summary = text_of(&reply.parts);
                     if summary.is_some() {
@@ -313,7 +320,7 @@ impl Loop {
                     }
                 }
                 Err(NoReply::Cancelled(_)) => return Ok(false),
-                Err(NoReply::TooLong) => break,
+                Err(NoReply::TooLong | NoReply::Program(_)) => break,
                 Err(NoReply::Failed(fault)) => {
                     tracing::warn!(%fault, "no summary of the conversation");
                 }
@@ -448,35 +455,47 @@ impl Loop {
                 .max(1000),
         };
         let upto = self.window.seq();
-        let body = self.window.request(&self.tier, limit);
-        let (item, request) = (ItemId::fresh(), RequestId::fresh());
+        let request = Request {
+            tier: &self.tier,
+            limit,
+            say: None,
+            item: ItemId::fresh(),
+            id: RequestId::fresh(),
+        };
         let began = Instant::now();
-        let asked = self
-            .model
-            .ask(body, &item, &request, &self.live, cancel)
+        let asked = (self.drive)
+            .ask(&mut self.window, &request, &self.live, cancel)
             .await;
         let ms = millis(began);
-        let replied = |parts: Vec<Part>, stop: Stop| Body::Replied {
-            id: item.clone(),
+        let (item, id) = (request.item, request.id);
+        let replied = |parts: Vec<Part>, stop: Stop, kept: Option<Kept>| Body::Replied {
+            id: item,
             upto,
             parts,
             stop,
-            request: Some(request.clone()),
+            // A program asks by itself, once or more often, and names no request.
+            request: kept.is_none().then_some(id),
+            kept,
         };
         let Reply {
             parts,
             stop,
             served,
+            kept,
         } = match asked {
             Ok(reply) => reply,
             Err(NoReply::Cancelled(parts)) => {
                 if !parts.is_empty() {
                     self.journal
-                        .append_timed(replied(parts, Stop::Cut), Some(ms))?;
+                        .append_timed(replied(parts, Stop::Cut, None), Some(ms))?;
                 }
                 return Ok(Some(TurnEnd::Stopped));
             }
             Err(NoReply::TooLong) => return self.too_long(cancel, mind).await,
+            Err(NoReply::Program(plan)) => {
+                let fault = Fault::new(format!("{plan} could not be used."));
+                return Ok(Some(TurnEnd::Failed(fault)));
+            }
             Err(NoReply::Failed(fault)) => return Ok(Some(TurnEnd::Failed(fault))),
         };
         self.served = Some(served);
@@ -497,7 +516,7 @@ impl Loop {
         }
         (mind.was_empty, mind.has_rolled) = (false, false);
         self.journal
-            .append_timed(replied(parts.clone(), stop.clone()), Some(ms))?;
+            .append_timed(replied(parts.clone(), stop.clone(), kept), Some(ms))?;
         self.after(&parts, &stop, mind).await
     }
 

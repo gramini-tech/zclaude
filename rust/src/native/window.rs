@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::tools::look::media_type;
 use crate::session::block::Block;
-use crate::session::event::{Author, Body, Event, Part, RunEnd, Stop, calls};
+use crate::session::event::{Author, Body, Event, Kept, Part, RunEnd, Stop, calls};
 use crate::session::ids::{CallId, PileId};
 use crate::session::pile::Piles;
 
@@ -36,6 +36,8 @@ pub struct Message {
     pub blocks: Vec<String>,
     /// For a reply, the last event that its request held.
     pub upto: u64,
+    /// For a reply, where the program that gave it goes on from.
+    pub kept: Option<Kept>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,8 +182,12 @@ impl Window {
                 self.results.insert(call.clone(), result);
             }
             Body::Replied {
-                upto, parts, stop, ..
-            } => self.replied(*upto, parts, stop)?,
+                upto,
+                parts,
+                stop,
+                kept,
+                ..
+            } => self.replied(*upto, parts, stop, kept.as_ref())?,
             _ => {}
         }
         Ok(())
@@ -199,7 +205,13 @@ impl Window {
         self.messages.iter().flat_map(|m| &m.blocks)
     }
 
-    fn replied(&mut self, upto: u64, parts: &[Part], stop: &Stop) -> io::Result<()> {
+    fn replied(
+        &mut self,
+        upto: u64,
+        parts: &[Part],
+        stop: &Stop,
+        kept: Option<&Kept>,
+    ) -> io::Result<()> {
         self.speak(upto);
         // A reply that was cut has no calls anybody ran; without them its reasoning has no use.
         let whole = *stop != Stop::Cut;
@@ -216,6 +228,7 @@ impl Window {
                 role: Role::Assistant,
                 blocks,
                 upto,
+                kept: kept.cloned(),
             });
         }
         if whole {
@@ -251,6 +264,7 @@ impl Window {
                 role: Role::User,
                 blocks,
                 upto,
+                kept: None,
             }),
         }
         if self.images > IMAGES_MAX {
@@ -275,6 +289,21 @@ impl Window {
     pub fn messages(&mut self) -> &[Message] {
         self.speak(self.seq);
         &self.messages
+    }
+
+    /// The prefix that was frozen: the system text and the tools, as they are sent.
+    #[must_use]
+    pub fn prefix(&self) -> (&str, &str) {
+        (&self.system, &self.tools)
+    }
+
+    /// The last reply that a plan's program can go on from, and what has come after it.
+    pub fn since_kept(&mut self) -> (Option<&Kept>, &[Message]) {
+        self.speak(self.seq);
+        let at = self.messages.iter().rposition(|m| m.kept.is_some());
+        let kept = at.and_then(|at| self.messages.get(at)?.kept.as_ref());
+        let after = self.messages.get(at.map_or(0, |at| at + 1)..);
+        (kept, after.unwrap_or_default())
     }
 
     /// The request that holds everything so far.
@@ -432,6 +461,7 @@ fn carried_in(text: &str) -> io::Result<Vec<Message>> {
             role,
             blocks: blocks(all),
             upto: 0,
+            kept: None,
         })
         .collect())
 }
@@ -557,6 +587,7 @@ mod tests {
                 parts,
                 stop,
                 request: None,
+                kept: None,
             });
         }
 

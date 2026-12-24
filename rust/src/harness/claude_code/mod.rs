@@ -30,6 +30,7 @@ use crate::session::log::{self, LogError};
 use crate::session::order::{Order, Refused, What};
 
 mod asks;
+pub mod plan;
 mod program;
 pub mod transcript;
 
@@ -140,6 +141,15 @@ fn uuid_of(name: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// The name of a tier's family, which Claude Code takes for the newest model of it.
+fn word_of(home: &Home, tier: &str) -> Option<String> {
+    let tier = Tier::parse(tier)?;
+    let tiers = Tiers::load(home);
+    let mut rows = tiers.rows().iter();
+    let row = rows.find(|row| row.anchor && row.tier == tier)?;
+    Some(row.word.clone())
 }
 
 struct AtWork {
@@ -420,27 +430,18 @@ impl Team {
         let vars = tokio::task::spawn_blocking(move || crate::native::shell_env::whole(&env))
             .await
             .map_err(|error| Fault::new(error.to_string()))?;
-        let model = opened
-            .tier
-            .as_deref()
-            .and_then(Tier::parse)
-            .and_then(|tier| {
-                // Claude Code takes a family's name for its newest model.
-                Tiers::load(self.journal.home())
-                    .rows()
-                    .iter()
-                    .find(|row| row.anchor && row.tier == tier)
-                    .map(|row| row.word.clone())
-            });
+        let tier = opened.tier.as_deref();
+        let model = tier.and_then(|tier| word_of(self.journal.home(), tier));
         let mut command = Command::new(&self.cdeck);
         command
-            .args(program::arguments(
-                &self.cdeck,
-                opened.profile.as_deref(),
-                model.as_deref(),
+            .args(program::through(&self.cdeck, opened.profile.as_deref()))
+            .args(program::STREAMS)
+            .args(["--permission-prompt-tool", "stdio"])
+            .args([
+                if resumes { "--resume" } else { "--session-id" },
                 &self.uuid,
-                resumes,
-            ))
+            ])
+            .args(model.map_or(vec![], |word| vec!["--model".to_owned(), word]))
             .current_dir(&opened.cwd)
             .env_clear()
             .envs(vars);

@@ -681,6 +681,19 @@ impl Picker<'_> {
         out
     }
 
+    /// The plan that serves a request of our own harness through its maker's program: the one
+    /// the session was started on, or, where nobody else can take the request, the best one.
+    pub fn plan_for_native(&mut self, ask: &Ask<'_>, is_left: bool) -> Option<String> {
+        let plans = self.ranked(ask, &[], None);
+        let mut names = plans.iter().filter_map(Resolved::owner);
+        let chosen = names
+            .clone()
+            .find(|name| ask.session_profile == Some(*name));
+        let is_left = is_left || self.for_native(ask, &[], None).is_empty();
+        let name = chosen.or_else(|| names.next().filter(|_| is_left));
+        name.map(str::to_owned)
+    }
+
     /// Harness logins with room that may take a research subagent's whole task, in file order.
     fn harness_targets(&mut self, excluded: &[String]) -> Vec<Resolved> {
         let mut out = Vec::new();
