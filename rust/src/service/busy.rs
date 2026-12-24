@@ -5,9 +5,12 @@
 //! go ahead underneath a session is a session list that could not be read, so
 //! that case is `None`, which callers treat as every profile busy.
 //!
-//! A routed session is left out, and only a routed one: it talks to the local
-//! router with a cdeck token and never reads the profile's OAuth login, so
-//! it cannot be the refresher this protects against.
+//! A routed session is left out, and only a routed one. It holds the profile's
+//! login too, but asks for models with the router's, so its own can stay unused
+//! for days; if it counted, its account would lapse while it sits there. Renewing
+//! runs hours before the login ends, and Claude Code refreshes only one that has
+//! ended, after reading the store again. Measured from 22 to 24 Dec 2026 with five
+//! routed sessions open: 48 renewals, and no session refreshed a login itself.
 
 use std::collections::BTreeSet;
 use std::process::Command;

@@ -7,15 +7,16 @@ use serde_json::{Value, json};
 
 use super::API_BASE;
 use crate::providers::body::{Body, Edits, Field};
-use crate::providers::wire;
 use crate::providers::{Credential, HeaderPolicy, Outbound, Upstream};
+use crate::providers::{origin, wire};
 
 pub const OAUTH_BETA: &str = "oauth-2025-04-20";
 pub const CONTEXT_1M_BETA: &str = "context-1m-2025-08-07";
 pub const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 
 /// The edits an account or session's body needs (Node's `rewriteBody`): the model as wanted,
-/// and for an account, thinking from another organization dropped rather than refused. Empty:
+/// for an account, thinking from another organization dropped rather than refused, and what
+/// another provider wrote taken out, which would be refused on every request after it. Empty:
 /// send the bytes the client sent. Nothing is copied to decide it.
 #[must_use]
 pub fn rewrite_body(body: &Body, wanted: &str, account: bool) -> Edits {
@@ -38,6 +39,12 @@ pub fn rewrite_body(body: &Body, wanted: &str, account: bool) -> Edits {
             json!({ "prefix_mismatch_behavior": "drop_block" }),
         );
         edits.set(Field::Thinking, Value::Object(thinking));
+    }
+    if body.shape.foreign
+        && let Some(mut messages) = body.messages()
+    {
+        origin::drop_foreign(&mut messages);
+        edits.set(Field::Messages, messages);
     }
     edits
 }
@@ -132,6 +139,52 @@ mod tests {
         );
         let off = Body::from(&json!({"model":"claude-opus-5","thinking":{"type":"disabled"}}));
         assert!(rewrite_body(&off, "claude-opus-5", true).is_empty());
+    }
+
+    #[test]
+    fn what_another_provider_wrote_is_taken_out_and_the_rest_keeps_its_bytes() {
+        let long = "a".repeat(64);
+        let ask = |blocks: Value| {
+            json!({"model":"m","messages":[
+                {"role":"user","content":"hi"},
+                {"role":"assistant","content":blocks},
+                {"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":"ok"}]}
+            ],"stream":true})
+        };
+        let mine = ask(json!([
+            {"type":"thinking","thinking":"t","signature":long},
+            {"type":"redacted_thinking","data":"x"},
+            {"type":"mcp_tool_use","id":"mcptoolu_1","name":"n","input":{}},
+            {"type":"tool_use","id":"call_1","name":"n","input":{"type":"thinking"}}
+        ]));
+        for account in [true, false] {
+            let body = Body::from(&mine);
+            assert!(
+                rewrite_body(&body, "m", account).is_empty(),
+                "all of it can be Anthropic's"
+            );
+        }
+        for foreign in [
+            json!({"type":"thinking","thinking":"t","signature":"a".repeat(63)}),
+            json!({"type":"thinking","thinking":"t","signature":""}),
+            json!({"signature":format!("openai:{long}"),"thinking":"t","type":"thinking"}),
+            json!({"type":"thinking","thinking":"t"}),
+            json!({"type":"mcp_tool_use","id":"call_9","name":"n","input":{}}),
+            json!({"type":"mcp_tool_result","tool_use_id":"call_9","content":[]}),
+        ] {
+            let call = json!({"type":"tool_use","id":"call_1","name":"n","input":{}});
+            let body = Body::from(&ask(json!([foreign, call])));
+            for account in [true, false] {
+                let sent = applied(&body, &rewrite_body(&body, "m", account));
+                assert_eq!(sent, ask(json!([call])), "{foreign}");
+            }
+            let alone = Body::from(&ask(json!([foreign])));
+            let sent = applied(&alone, &rewrite_body(&alone, "m", true));
+            assert_eq!(
+                sent["messages"][1]["content"][0]["type"], "text",
+                "never empty"
+            );
+        }
     }
 
     #[test]

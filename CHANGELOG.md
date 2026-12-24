@@ -20,6 +20,8 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck run --in <image>` works in a podman container, which gets the project's folder and the session's own, and no
   login, token or other file of yours. On Linux it has no network either and reaches models through the daemon; on macOS
   the network stays open. `containers/Containerfile` makes an image to start from.
+- A conversation that moves from GLM or Gemini to Claude goes on: thinking and MCP calls that Anthropic did not write are
+  taken out of the request, where it used to answer every later turn with "Invalid `signature` in `thinking` block".
 
 ## 0.7.0: zclaude in Rust
 

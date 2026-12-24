@@ -20,6 +20,8 @@ use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess,
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+use super::origin::{self, Origin};
+
 /// A JSON body, read once. See the module.
 #[derive(Debug)]
 pub struct Body {
@@ -47,10 +49,10 @@ pub struct Shape {
     pub safeguards: bool,
     /// A block at any depth of `system`, `tools` or `messages` asks for a one-hour cache.
     pub hour_cache: bool,
-    /// Whether the body is an object, how many fields it has, and where the values lie that a
-    /// driver may change.
-    object: bool,
-    fields: usize,
+    /// A message holds a block that Anthropic would refuse, not having written it.
+    pub foreign: bool,
+    /// How many fields it has; `None` when it is no object.
+    fields: Option<usize>,
     model_at: Option<Range<usize>>,
     thinking_at: Option<Range<usize>>,
 }
@@ -101,9 +103,27 @@ impl Body {
         serde_json::from_slice(self.raw.get(at)?).ok()
     }
 
+    /// Where `messages` is. Read again for it: only a rare edit asks.
+    fn messages_at(&self) -> Option<Range<usize>> {
+        #[derive(Deserialize)]
+        struct Messages<'a> {
+            #[serde(borrow)]
+            messages: &'a RawValue,
+        }
+        let found: Messages<'_> = serde_json::from_slice(&self.raw).ok()?;
+        let text = found.messages.get();
+        let start = text.as_ptr() as usize - self.raw.as_ptr() as usize;
+        Some(start..start + text.len())
+    }
+
+    #[must_use]
+    pub fn messages(&self) -> Option<Value> {
+        serde_json::from_slice(self.raw.get(self.messages_at()?)?).ok()
+    }
+
     #[must_use]
     pub fn is_object(&self) -> bool {
-        self.shape.object
+        self.shape.fields.is_some()
     }
 }
 
@@ -119,6 +139,7 @@ impl From<&Value> for Body {
 pub enum Field {
     Model,
     Thinking,
+    Messages,
 }
 
 impl Field {
@@ -126,6 +147,7 @@ impl Field {
         match self {
             Self::Model => "model",
             Self::Thinking => "thinking",
+            Self::Messages => "messages",
         }
     }
 }
@@ -168,16 +190,17 @@ impl Edits {
         if self.is_empty() || !body.is_object() {
             return raw.clone();
         }
-        let mut fields = body.shape.fields;
+        let mut fields = body.shape.fields.unwrap_or(0);
         let mut cuts: Vec<(Range<usize>, String)> = self
             .set
             .iter()
             .map(|(field, value)| {
                 let at = match field {
-                    Field::Model => &body.shape.model_at,
-                    Field::Thinking => &body.shape.thinking_at,
+                    Field::Model => body.shape.model_at.clone(),
+                    Field::Thinking => body.shape.thinking_at.clone(),
+                    Field::Messages => body.messages_at(),
                 };
-                at.clone().map_or_else(
+                at.map_or_else(
                     || {
                         let comma = if fields == 0 { "" } else { "," };
                         fields += 1;
@@ -295,6 +318,25 @@ impl<'de> Deserialize<'de> for Count {
     }
 }
 
+/// Whether a string is as `.0` says, without a copy of it; anything else is not.
+struct Holds(fn(&str) -> bool);
+
+impl<'de> DeserializeSeed<'de> for Holds {
+    type Value = bool;
+    fn deserialize<D: Deserializer<'de>>(self, reader: D) -> Result<bool, D::Error> {
+        reader.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Holds {
+    type Value = bool;
+    expecting_json!();
+    fn visit_str<E>(self, text: &str) -> Result<bool, E> {
+        Ok((self.0)(text))
+    }
+    otherwise!(false; scalars number seq map);
+}
+
 /// The string field `.0` of an object, or `None`.
 struct Member(&'static str);
 
@@ -334,6 +376,8 @@ struct Block {
     /// `content` as blocks, kept when texts are.
     blocks: Option<Vec<Block>>,
     hour: bool,
+    /// One that Anthropic did not write is in it, or is it.
+    foreign: bool,
 }
 
 impl Block {
@@ -370,6 +414,7 @@ impl<'de> Visitor<'de> for ReadsBlock {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Block, A::Error> {
         let mut block = Block::default();
         let (mut own, mut nested) = (false, false);
+        let mut origin = Origin::default();
         while let Some(Key(key)) = map.next_key()? {
             match &*key {
                 "cache_control" => {
@@ -381,11 +426,20 @@ impl<'de> Visitor<'de> for ReadsBlock {
                         until_user: false,
                     })?;
                     nested = content.hour;
+                    block.foreign = content.foreign;
                     block.said = content.text;
                     block.blocks = content.blocks;
                 }
                 "role" if self.keep => block.role = map.next_value::<Text>()?.0,
-                "type" if self.keep => block.kind = map.next_value::<Text>()?.0,
+                "type" => {
+                    let kind = map.next_value::<Text>()?.0;
+                    origin.set_kind(kind.as_deref().unwrap_or_default());
+                    block.kind = kind.filter(|_| self.keep);
+                }
+                "signature" => origin.signed = map.next_value_seed(Holds(origin::is_signature))?,
+                "id" | "tool_use_id" => {
+                    origin.mcp = map.next_value_seed(Holds(origin::is_mcp_call))?;
+                }
                 "text" if self.keep => block.text = map.next_value::<Text>()?.0,
                 "name" if self.keep => block.name = map.next_value::<Text>()?.0,
                 _ => {
@@ -394,6 +448,7 @@ impl<'de> Visitor<'de> for ReadsBlock {
             }
         }
         block.hour = own || nested;
+        block.foreign |= origin.is_foreign();
         Ok(block)
     }
     otherwise!(Block::default(); scalars number string seq);
@@ -405,6 +460,7 @@ struct List {
     text: Option<String>,
     blocks: Option<Vec<Block>>,
     hour: bool,
+    foreign: bool,
 }
 
 /// Reads a [`List`]: every block when `keep`, or with `until_user` only the first user turn, the
@@ -439,6 +495,7 @@ impl<'de> Visitor<'de> for ReadsList {
         let mut keep = self.keep;
         while let Some(block) = seq.next_element_seed(ReadsBlock { keep })? {
             list.hour |= block.hour;
+            list.foreign |= block.foreign;
             if !keep {
                 continue;
             }
@@ -483,9 +540,9 @@ impl<'de> Visitor<'de> for Top<'_> {
             until_user: false,
         };
         let (mut system, mut tools, mut messages) = (false, false, false);
-        self.shape.object = true;
+        let mut fields = 0;
         while let Some(Key(key)) = map.next_key()? {
-            self.shape.fields += 1;
+            fields += 1;
             match &*key {
                 "model" => {
                     let raw: &RawValue = map.next_value()?;
@@ -529,6 +586,7 @@ impl<'de> Visitor<'de> for Top<'_> {
                         until_user: true,
                     })?;
                     messages = list.hour;
+                    self.shape.foreign = list.foreign;
                     self.shape.first_user = list
                         .blocks
                         .and_then(|turns| turns.into_iter().next())
@@ -544,6 +602,7 @@ impl<'de> Visitor<'de> for Top<'_> {
                 }
             }
         }
+        self.shape.fields = Some(fields);
         self.shape.hour_cache = system || tools || messages;
         Ok(())
     }

@@ -58,6 +58,9 @@ fn from_tree(body: &Value) -> Shape {
         hour_cache: ["system", "tools", "messages"]
             .iter()
             .any(|field| hour(body.get(field))),
+        foreign: body
+            .get("messages")
+            .is_some_and(crate::providers::origin::has_foreign),
         ..Shape::default()
     }
 }
@@ -65,8 +68,7 @@ fn from_tree(body: &Value) -> Shape {
 /// `shape` without what only the bytes can say.
 fn plain(shape: &Shape) -> Shape {
     Shape {
-        object: false,
-        fields: 0,
+        fields: None,
         model_at: None,
         thinking_at: None,
         ..shape.clone()

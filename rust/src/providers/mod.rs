@@ -28,6 +28,7 @@ pub mod harness;
 pub mod local;
 mod messages;
 pub mod openai;
+mod origin;
 pub mod poll;
 pub mod translate;
 pub mod wire;
