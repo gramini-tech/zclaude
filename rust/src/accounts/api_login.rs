@@ -13,11 +13,12 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::model::api::{ApiError, Call, Ctx, Reply};
-use crate::model::registry::Binding;
-use crate::providers::{AuthKind, SignIn};
+use crate::model::registry::{Binding, Profile, Registry};
+use crate::providers::{Access, AuthKind, Credential};
 use getrandom::fill;
 use serde_json::{Value, json};
 
+use crate::accounts::access::Keeper;
 use crate::accounts::api::{io_error, require};
 use crate::accounts::binding::{
     Snapshot, bound_elsewhere, describe_binding, restore_login, snapshot_login,
@@ -67,7 +68,7 @@ pub(crate) fn take(handle: &str) -> Option<Snapshot> {
 
 /// `GET profiles/{name}/login`: how the profile's login stands now.
 /// `POST` with `{step: "begin"}` takes the snapshot, `{step: "finish", handle}`
-/// judges the sign-in, `{zaiKey: {...}}` stores a Z.ai key. `DELETE` forgets the
+/// judges the sign-in, `{key: {...}}` stores a key. `DELETE` forgets the
 /// shadow (the command line has run `claude auth logout`).
 pub fn login(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let kc = support::keychain();
@@ -82,6 +83,10 @@ pub fn login(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
                 "signedIn": probed.signed_in,
                 "identity": probed.identity,
                 "credential": probed.credential.as_str(),
+                // What it holds and where that comes from: what a sign-in form is made of.
+                "holds": profile.scheme().map(|scheme| scheme.kind.holds()),
+                "provider": crate::providers::driver(profile.provider).label(),
+                "keysPage": crate::providers::driver(profile.provider).keys_page(),
                 "service": probed.service,
                 "key": probed.key.as_ref().map(|k| json!({ "source": k.source, "email": k.email })),
                 "binding": crate::accounts::list::binding_summary(&profile, probed.identity.as_ref()),
@@ -110,17 +115,16 @@ fn post(
     let registry = support::registry(ctx.home);
     let profile = require(&registry, name, Some("be signed in to; it has no login"))?;
     let now = Now::real();
-    // `zaiKey` is Z.ai's (the sign-in mints it); `key` is any other key provider's (Google).
-    if let Some(key) = ["zaiKey", "key"]
-        .iter()
-        .find_map(|field| call.body.get(*field).filter(|k| k.is_object()))
-    {
-        if call.flag("check") && profile.provider == crate::providers::ProviderId::Zai {
+    if let Some(key) = call.body.get("key").filter(|key| key.is_object()) {
+        let checked = call.flag("check");
+        if checked && profile.provider == crate::providers::ProviderId::Zai {
             reject_bad_key(ctx, &text(key, "apiKey"))?;
+        } else if checked {
+            refused_by_its_provider(ctx, &registry, &profile, &text(key, "apiKey"))?;
         }
         let mut email = text(key, "email");
-        if email.is_empty() && profile.provider == crate::providers::ProviderId::Google {
-            // Replacing a key keeps the Google account it was stated under.
+        if email.is_empty() && profile.is_model_account() {
+            // Replacing a key keeps the account it was stated under.
             email = crate::accounts::google::email_of(ctx.home, &registry, &profile.name)
                 .unwrap_or_default();
         }
@@ -150,16 +154,13 @@ fn post(
     }
     // The driver's scheme says which steps this profile has: Claude Code's own browser sign-in
     // where it is declared, a stored key to forget where the credential is a key.
-    let scheme = crate::providers::driver(profile.provider)
-        .auth()
-        .first()
-        .copied();
-    let claude_signs_in = scheme.is_some_and(|s| s.sign_in.contains(&SignIn::ClaudeCodeBrowser));
-    let holds_key =
-        scheme.is_some_and(|s| matches!(s.kind, AuthKind::MintedKey | AuthKind::ApiKey));
+    let kind = profile.scheme().map(|scheme| scheme.kind);
+    let claude_signs_in = kind == Some(AuthKind::OAuthLineage);
+    let we_sign_in = kind == Some(AuthKind::SubscriptionOAuth);
     let security = crate::model::credentials::SystemSecurity;
     match call.field("step") {
         Some("start") if claude_signs_in => crate::accounts::login_flow::start(ctx, call, &profile),
+        Some("start") if we_sign_in => crate::accounts::oauth_flow::start(ctx, call, &profile),
         Some("code") => crate::accounts::login_flow::paste(&profile.name, call),
         Some("cancel") => Ok(crate::accounts::login_flow::cancel(&profile.name)),
         Some("logout") if claude_signs_in => crate::accounts::login_flow::logout(ctx, &profile),
@@ -184,15 +185,70 @@ fn post(
             let _ = take(call.field("handle").unwrap_or_default());
             Ok(json!({ "ok": false, "abandoned": true }))
         }
-        // A Z.ai profile's key, forgotten (`cdeck account logout`).
-        Some("forget") if holds_key => {
-            let removed =
-                crate::accounts::store::delete_key(ctx.home, &registry, &profile.name, ctx.env, kc);
+        // A key or a sign-in of ours, taken off this machine (`cdeck account logout`).
+        Some("logout") => {
+            crate::accounts::login_flow::cancel(&profile.name);
+            let keeper = Keeper {
+                home: ctx.home,
+                env: ctx.env,
+            };
+            let removed = keeper.sign_out(&registry, &profile);
             (ctx.emit)(json!({ "kind": "profiles", "name": profile.name }));
             Ok(json!({ "removed": removed }))
         }
         _ => Err(ApiError::invalid("a login call needs a step or a key")),
     }
+}
+
+/// Whether an account's provider lets it in: its model list is asked for with what the account
+/// holds. Only a refusal of the credential is one; a provider that does not answer, or that has
+/// no list, says nothing about it.
+pub(crate) fn accepted(
+    ctx: &Ctx<'_>,
+    registry: &Registry,
+    profile: &Profile,
+) -> Result<(), ApiError> {
+    let keeper = Keeper {
+        home: ctx.home,
+        env: ctx.env,
+    };
+    let Ok(access) = keeper.access(registry, profile) else {
+        return Ok(());
+    };
+    asked(profile, &access)
+}
+
+fn asked(profile: &Profile, access: &Access) -> Result<(), ApiError> {
+    let driver = crate::providers::driver(profile.provider);
+    match driver.catalog(access) {
+        Err(why) if why.starts_with("HTTP 401") || why.starts_with("HTTP 403") => Err(
+            ApiError::invalid(format!("{} refused that key ({why}).", driver.label())),
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// The same for a key that is to replace the one held, which stays until this one is let in.
+fn refused_by_its_provider(
+    ctx: &Ctx<'_>,
+    registry: &Registry,
+    profile: &Profile,
+    key: &str,
+) -> Result<(), ApiError> {
+    let exchanged = crate::providers::keyed::row(profile.provider.as_str())
+        .is_some_and(|row| row.token().is_some());
+    if exchanged {
+        return Ok(());
+    }
+    let keeper = Keeper {
+        home: ctx.home,
+        env: ctx.env,
+    };
+    let mut access = keeper
+        .access(registry, profile)
+        .unwrap_or_else(|_| Access::new(profile.endpoint.as_deref(), Credential::None));
+    access.credential = Credential::Secret(key.trim().to_owned());
+    asked(profile, &access)
 }
 
 /// A key Z.ai refuses is not stored (the command line checks the same way before it stores).

@@ -19,7 +19,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
 use crate::model::store::{self, Read};
-use crate::providers::driver;
+use crate::providers::{ProviderId, Way, scheme};
 use serde_json::{Map, Value};
 
 use crate::model::collate::locale_compare;
@@ -120,7 +120,7 @@ impl<'a> Local<'a> {
     /// `{kind: "key", provider, apiKey, email?}`. The key is found by the profile's name through
     /// the store, never through a config directory a key-only profile does not have.
     fn secret_of(&self, profile: &Profile) -> Option<Value> {
-        if !syncs_key(profile.provider) {
+        if !syncs_key(profile.provider, profile.auth) {
             return None;
         }
         let key = match crate::accounts::store::load_key(
@@ -152,7 +152,7 @@ impl<'a> Local<'a> {
         registry
             .profiles
             .iter()
-            .filter(|p| syncs_key(p.provider))
+            .filter(|p| syncs_key(p.provider, p.auth))
             .map(|p| crate::accounts::store::key_home(self.home, &registry, &p.name).1)
             .collect()
     }
@@ -163,24 +163,11 @@ pub(crate) const SECRET_KIND_KEY: &str = "key";
 
 /// The one rule for what syncs: a provider's secret travels when its enabled auth scheme says
 /// `syncs` and is a key (a pasted API key or one an OAuth sign-in minted). An OAuth lineage
-/// never does: each machine signs in for its own.
+/// never does: each machine signs in for its own. `way` is the one the account uses.
 #[must_use]
-pub(crate) fn syncs_key(provider: crate::providers::ProviderId) -> bool {
-    use crate::providers::AuthKind;
-    driver(provider)
-        .auth()
-        .iter()
-        .find(|scheme| scheme.enabled)
-        .is_some_and(|scheme| {
-            scheme.syncs && matches!(scheme.kind, AuthKind::ApiKey | AuthKind::MintedKey)
-        })
-}
-
-/// Whether the provider's accounts hold nothing but a key (Google): no config directory, so
-/// the profile record is written to the registry directly and the key stored by name.
-#[must_use]
-pub(crate) fn is_key_only(provider: crate::providers::ProviderId) -> bool {
-    syncs_key(provider) && driver(provider).launch_env(&Value::Null).is_none()
+pub(crate) fn syncs_key(provider: ProviderId, way: Option<Way>) -> bool {
+    scheme(provider, way)
+        .is_some_and(|scheme| scheme.enabled && scheme.syncs && scheme.kind.way() == Some(Way::Key))
 }
 
 /// The record as it syncs: the provider and the facts another machine needs, never this
@@ -190,14 +177,15 @@ pub(crate) fn portable(profile: &Profile) -> Value {
     let record = profile.to_value();
     let mut out = Map::new();
     for field in [
-        "provider", "label", "server", "endpoint", "limits", "identity", "headers", "lock",
+        "provider", "label", "server", "auth", "asked", "endpoint", "limits", "identity",
+        "headers", "lock",
     ] {
         if let Some(value) = record.get(field) {
             out.insert(field.into(), value.clone());
         }
     }
-    // A key-only profile has no login to say what it is for; its roles are part of what it is.
-    if is_key_only(profile.provider)
+    // An account with no login does not say what it is for; its roles are part of what it is.
+    if profile.is_model_account()
         && let Some(roles) = record.get("roles")
     {
         out.insert("roles".into(), roles.clone());

@@ -28,22 +28,6 @@ use crate::sync::vault::{Ask, How, Joining, Why, obtain_vault_key};
 
 const PRIVACY: &str = "Gramini runs no server for sync. Your profiles are encrypted here and kept in a private cdeck folder in your own Google Drive: https://gramini.com/privacy/zclaude";
 
-/// Open an address in the person's browser; where there is no browser, they read it from the terminal.
-pub fn open_url(url: &str) {
-    let spawned = if cfg!(target_os = "macos") {
-        std::process::Command::new("open").arg(url).spawn()
-    } else if cfg!(windows) {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn()
-    } else {
-        std::process::Command::new("xdg-open").arg(url).spawn()
-    };
-    if let Ok(mut child) = spawned {
-        std::thread::spawn(move || child.wait());
-    }
-}
-
 fn cyan(text: &str) -> String {
     paint(text, Style::Cyan, Stream::Stderr)
 }
@@ -163,7 +147,7 @@ fn sign_in_step(
             say(&json!({ "event": "open", "url": url }));
         } else {
             if !remote {
-                open_url(url);
+                crate::ui::browser::show(url, None);
             }
             info(&where_to_open(url, remote));
         }

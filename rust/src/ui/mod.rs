@@ -7,6 +7,7 @@
 
 pub mod ansi;
 pub mod banner;
+pub mod browser;
 pub mod input;
 pub mod keys;
 pub mod menu;

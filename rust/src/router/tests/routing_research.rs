@@ -42,7 +42,7 @@ fn research_machine(dir: &std::path::Path, agy_room: bool) -> Machine {
     )
     .unwrap();
     for name in ["gfree", "gpaid"] {
-        machine.set_google_models(
+        machine.set_account_models(
             name,
             ["gemini-4-neon", "gemini-4-hydrogen"]
                 .iter()
@@ -98,6 +98,7 @@ fn lines(name: &str, mode: AnthropicMode, agy_room: bool) -> Vec<String> {
             tier,
             session_profile: Some("a1"),
             native: false,
+            wanted: None,
             needs_tools: true,
             prompt_tokens: 1000,
             max_tokens: 4096,

@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::model::env::Env;
 use crate::model::paths::{Home, claude_credential_service};
 use crate::model::registry::Profile;
-use crate::providers::{AuthKind, driver};
+use crate::providers::AuthKind;
 
 use crate::accounts::identity::{Identity, describe_identity, read_identity_block};
 use crate::accounts::store::StoredKey;
@@ -157,10 +157,7 @@ pub fn probe(
     security: &impl Security,
     keychain: &impl keychain::Keychain,
 ) -> Probe {
-    let kind = driver(profile.provider)
-        .auth()
-        .first()
-        .map(|scheme| scheme.kind);
+    let kind = profile.scheme().map(|scheme| scheme.kind);
     if matches!(kind, None | Some(AuthKind::NoAuth)) {
         return Probe::no_login();
     }
@@ -183,6 +180,10 @@ pub fn probe(
             key,
         };
     }
+    if kind == Some(AuthKind::SubscriptionOAuth) {
+        return signed_in_here(profile, home, env, keychain);
+    }
+    // The vendor's own command holds its login, and cdeck does not read it.
     let Some(dir) = profile.dir() else {
         return Probe::no_login();
     };
@@ -200,6 +201,41 @@ pub fn probe(
         credential: login.where_,
         service: Some(claude_credential_service(Some(dir))),
         secret: login.secret,
+        key: None,
+    }
+}
+
+/// A sign-in to a subscription that cdeck runs itself (`accounts::oauth`), as it is kept. No token
+/// leaves this read.
+fn signed_in_here(
+    profile: &Profile,
+    home: &Home,
+    env: &Env,
+    keychain: &impl keychain::Keychain,
+) -> Probe {
+    let root = home.profile_root(&profile.name).unwrap_or_default();
+    let (signed_in, credential, account) =
+        match crate::accounts::oauth::store::load(&root, env, keychain) {
+            Err(_) => (SignedIn::Unknown("unknown"), Where::Unknown, None),
+            Ok(None) => (SignedIn::Yes(false), Where::None, None),
+            Ok(Some(login)) => {
+                let kept = if crate::accounts::oauth::store::file(&root).exists() {
+                    Where::File
+                } else {
+                    Where::Keychain
+                };
+                (SignedIn::Yes(true), kept, login.account)
+            }
+        };
+    Probe {
+        signed_in: Some(signed_in),
+        identity: account.map(|email| Identity {
+            email: Some(email),
+            ..Identity::default()
+        }),
+        credential,
+        service: None,
+        secret: None,
         key: None,
     }
 }

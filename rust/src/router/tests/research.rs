@@ -27,11 +27,11 @@ use crate::model::paths::Home;
 use crate::model::roles::{Role, Settings};
 use crate::model::tiers::Tier;
 use crate::providers::google::prices;
-use crate::providers::{Billing, Credential, ProviderId};
+use crate::providers::{Access, Billing, Credential, ProviderId};
 use crate::router::attempt::Logins;
 use crate::router::attribution::AgentCall;
 use crate::router::harness::Host;
-use crate::router::select::{Account, GoogleProfile, RoleView, Snapshot};
+use crate::router::select::{Account, ModelAccount, RoleView, Snapshot};
 use crate::router::server::{self, Router};
 use crate::router::sessions::testkit::on_threads;
 use crate::router::tests::attempts::{OK_STREAM, fake};
@@ -119,7 +119,10 @@ fn per_day() -> String {
 // ---------------------------------------------------------------------------------------
 // The router.
 
-struct Keys;
+struct Keys {
+    /// Where Gemini is.
+    google: String,
+}
 
 impl Logins for Keys {
     fn token(&self, profile: &str) -> Result<String, String> {
@@ -132,39 +135,34 @@ impl Logins for Keys {
         false
     }
 
-    fn credential(
-        &self,
-        provider: ProviderId,
-        profile: Option<&str>,
-    ) -> Result<Credential, String> {
+    fn access(&self, provider: ProviderId, profile: Option<&str>) -> Result<Access, String> {
+        let name = profile.unwrap_or_default();
         match provider {
-            ProviderId::Google => Ok(Credential::Secret(format!(
-                "gkey-{}",
-                profile.unwrap_or_default()
-            ))),
-            _ => self
-                .token(profile.unwrap_or_default())
-                .map(Credential::Secret),
+            ProviderId::Google => Ok(Access::new(
+                Some(&self.google),
+                Credential::Secret(format!("gkey-{name}")),
+            )),
+            _ => self.token(name).map(Access::secret),
         }
     }
 }
 
-fn google_profile(name: &str, billing: Billing, endpoint: Option<&str>) -> GoogleProfile {
-    GoogleProfile {
+fn google_profile(name: &str, billing: Billing) -> ModelAccount {
+    ModelAccount {
         name: name.into(),
+        provider: ProviderId::Google,
         identity: format!("google:{name}-proj"),
         billing,
-        endpoint: endpoint.map(str::to_owned),
         models: vec![
-            ("gemini-4-neon".into(), Tier::T2),
-            ("gemini-4-hydrogen".into(), Tier::T3),
+            ("gemini-4-neon".into(), Some(Tier::T2)),
+            ("gemini-4-hydrogen".into(), Some(Tier::T3)),
         ],
     }
 }
 
 /// `scout` holds researcher on Anthropic; `main` is the master; the extras are placed by the
 /// test.
-fn snapshot(google: Vec<GoogleProfile>, harness: &[&str]) -> Snapshot {
+fn snapshot(google: Vec<ModelAccount>, harness: &[&str]) -> Snapshot {
     let tiers = [Tier::T2, Tier::T3, Tier::T4];
     let mut accounts = vec![
         Account {
@@ -195,7 +193,7 @@ fn snapshot(google: Vec<GoogleProfile>, harness: &[&str]) -> Snapshot {
     Snapshot {
         accounts,
         ranked: tiers.iter().map(|t| (*t, order.clone())).collect(),
-        google,
+        models: google,
         harness: harness.iter().map(|h| (*h).to_owned()).collect(),
         roles: RoleView {
             of: roles,
@@ -227,13 +225,25 @@ impl Rig {
 /// With a heartbeat it also has the sessions that a login's agent works in, and a login of the
 /// fake `agy`.
 async fn rig(anthropic: &str, snapshot: Snapshot, heartbeat: Option<Duration>) -> Rig {
+    rig_at(anthropic, "", snapshot, heartbeat).await
+}
+
+/// The same, with Gemini at `google`.
+async fn rig_at(
+    anthropic: &str,
+    google: &str,
+    snapshot: Snapshot,
+    heartbeat: Option<Duration>,
+) -> Rig {
     let home = tempfile::tempdir().unwrap();
     let agy = Agy::install(home.path());
     let listener = server::bind(0, server::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let mut router = Router::new(TOKEN.into(), anthropic);
     router.home = Some(home.path().to_owned());
-    router.logins = Arc::new(Keys);
+    router.logins = Arc::new(Keys {
+        google: google.to_owned(),
+    });
     router.routing.lock().unwrap().snapshot = snapshot;
     if let Some(heartbeat) = heartbeat {
         login(home.path(), "g1");
@@ -590,11 +600,8 @@ async fn a_client_that_goes_away_stops_the_task_without_waiting_for_the_next_eve
 // ---------------------------------------------------------------------------------------
 // A Google profile.
 
-fn google_rig_snapshot(billing: Billing, endpoint: &str) -> Snapshot {
-    snapshot(
-        vec![google_profile("research", billing, Some(endpoint))],
-        &[],
-    )
+fn google_rig_snapshot(billing: Billing) -> Snapshot {
+    snapshot(vec![google_profile("research", billing)], &[])
 }
 
 const METERED: Billing = Billing::Metered {
@@ -606,7 +613,7 @@ async fn a_research_subagent_is_translated_to_gemini_whole_and_back() {
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let (google, log) = gemini(Arc::new(|_, _| (200, JSON, PLAIN.to_owned()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(METERED, &google), None).await;
+    let rig = rig_at(&claude, &google, google_rig_snapshot(METERED), None).await;
     let reply = send(&rig.url, &turn(cwd.path(), false, &[]), None).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(
@@ -665,7 +672,7 @@ async fn a_streamed_gemini_reply_reaches_claude_code_as_anthropic_sse_with_its_u
     let (claude, _) = fake(anthropic_ok()).await;
     let (google, log) = gemini(Arc::new(|_, _| (200, SSE, STREAM_TEXT.to_owned()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(METERED, &google), None).await;
+    let rig = rig_at(&claude, &google, google_rig_snapshot(METERED), None).await;
     let reply = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(reply.status(), 200);
     let body = reply.text().await.unwrap();
@@ -711,7 +718,7 @@ async fn a_tool_call_comes_back_whole_and_its_signature_goes_with_the_next_turn(
     }))
     .await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(METERED, &google), None).await;
+    let rig = rig_at(&claude, &google, google_rig_snapshot(METERED), None).await;
     let reply = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     let body = reply.text().await.unwrap();
     let sse = events(&body);
@@ -746,7 +753,7 @@ async fn a_daily_quota_refusal_moves_on_and_the_profile_sits_out() {
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let (google, log) = gemini(Arc::new(|_, _| (429, JSON, per_day()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(METERED, &google), None).await;
+    let rig = rig_at(&claude, &google, google_rig_snapshot(METERED), None).await;
     let reply = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(
@@ -783,7 +790,7 @@ async fn a_surfaced_gemini_error_reaches_the_client_in_anthropics_shape() {
         "message": "The input token count exceeds the maximum number of tokens allowed."}});
     let (google, _) = gemini(Arc::new(move |_, _| (400, JSON, invalid.to_string()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(METERED, &google), None).await;
+    let rig = rig_at(&claude, &google, google_rig_snapshot(METERED), None).await;
     let reply = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(
         reply.status(),
@@ -810,7 +817,7 @@ async fn a_free_key_takes_research_without_repository_content_and_is_refused_it_
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let (google, log) = gemini(Arc::new(|_, _| (200, SSE, STREAM_TEXT.to_owned()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(Billing::Free, &google), None).await;
+    let rig = rig_at(&claude, &google, google_rig_snapshot(Billing::Free), None).await;
     // A web or documentation question: the free key takes it.
     let plain = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(
@@ -838,9 +845,9 @@ async fn nothing_but_a_research_subagent_ever_reaches_google_or_a_harness() {
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let (google, log) = gemini(Arc::new(|_, _| (200, JSON, PLAIN.to_owned()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let mut snap = google_rig_snapshot(METERED, &google);
+    let mut snap = google_rig_snapshot(METERED);
     snap.harness = vec!["g1".into()];
-    let rig = rig(&claude, snap, Some(BEAT)).await;
+    let rig = rig_at(&claude, &google, snap, Some(BEAT)).await;
     // The main agent: same words, no subagent attribution (a different system prompt).
     let mut main = turn(cwd.path(), true, &[]);
     main["system"] = json!("You are Claude Code.");
@@ -906,9 +913,9 @@ async fn a_google_profile_is_served_through_the_machine_and_its_counted_windows_
         scratch.env.clone(),
         PathBuf::from("/"),
     ));
-    machine.refresh_google_models();
+    machine.refresh_account_models(false);
     let snapshot = machine.snapshot();
-    let profile = &snapshot.google[0];
+    let profile = &snapshot.models[0];
     assert_eq!(profile.identity, "google:research-aaa-111");
     assert_eq!(profile.billing, METERED);
     let mut ids: Vec<&str> = profile.models.iter().map(|(id, _)| id.as_str()).collect();

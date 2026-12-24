@@ -4,7 +4,7 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
-use crate::providers::{Credential, ProviderId};
+use crate::providers::{Access, Credential, ProviderId};
 use crate::router::attempt::Logins;
 use crate::router::select::{LocalServer, Snapshot};
 use crate::router::server::{self, Router};
@@ -108,10 +108,13 @@ impl Logins for Keys {
     fn renewing(&self) -> bool {
         false
     }
-    fn credential(&self, provider: ProviderId, _: Option<&str>) -> Result<Credential, String> {
+    fn access(&self, provider: ProviderId, _: Option<&str>) -> Result<Access, String> {
         match provider {
-            ProviderId::Zai => Ok(Credential::Secret("zai-key".into())),
-            ProviderId::Local => Ok(Credential::None),
+            ProviderId::Zai => Ok(Access::new(
+                Some(&self.glm),
+                Credential::Secret("zai-key".into()),
+            )),
+            ProviderId::Local => Ok(Access::new(None, Credential::None)),
             other => Err(format!("no {other} login")),
         }
     }
@@ -122,9 +125,6 @@ impl Logins for Keys {
             other => other,
         }
         .into())
-    }
-    fn endpoint(&self, provider: ProviderId) -> Option<String> {
-        (provider == ProviderId::Zai).then(|| self.glm.clone())
     }
 }
 

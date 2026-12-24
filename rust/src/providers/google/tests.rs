@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::model::tiers::Tier;
-use crate::providers::{Burst, COOLDOWN_CAP_MS, Penalty, PenaltyScope};
+use crate::providers::counted::{Counted, counted_windows};
+use crate::providers::{Burst, COOLDOWN_CAP_MS, Credential, Penalty, PenaltyScope};
 
 /// 21 Dec 2026, 20:00 UTC: 12:00 PST, eight hours after Pacific midnight.
 const NOW: f64 = 1_797_883_200_000.0;
@@ -168,7 +169,7 @@ struct Call {
     headers: HeaderMap,
     body: crate::providers::body::Body,
     raw: Bytes,
-    credential: Credential,
+    access: Access,
     method: Method,
 }
 
@@ -179,12 +180,17 @@ impl Call {
             headers: claude_code_headers(session),
             raw: Bytes::from(body.to_string()),
             body: crate::providers::body::Body::from(&body),
-            credential: Credential::Secret(KEY.to_owned()),
+            access: Access::secret(KEY),
             method: Method::POST,
         }
     }
 
-    fn outbound<'a>(&'a self, endpoint: Option<&'a str>, model: &'a str) -> Outbound<'a> {
+    fn at(mut self, base: &str) -> Self {
+        self.access.endpoint = Some(base.to_owned());
+        self
+    }
+
+    fn outbound<'a>(&'a self, model: &'a str) -> Outbound<'a> {
         Outbound {
             method: &self.method,
             path_and_query: "/v1/messages?beta=true",
@@ -192,11 +198,9 @@ impl Call {
             body: Some(&self.body),
             raw_body: &self.raw,
             account: "research",
-            endpoint,
+            access: &self.access,
             model,
             one_million: false,
-            credential: &self.credential,
-            extra_headers: &[],
         }
     }
 }
@@ -250,10 +254,12 @@ fn the_driver_declares_an_api_key_account_that_syncs_and_cannot_launch_claude_co
 fn the_registry_lists_google_as_an_addable_provider() {
     let listing = crate::providers::listing();
     let entry = listing.iter().find(|e| e.id == ProviderId::Google).unwrap();
-    assert!(entry.enabled && entry.syncs && !entry.launches_claude_code);
-    let kinds: Vec<&str> = entry.sign_in.iter().map(|m| m.kind).collect();
+    let way = &entry.ways[0];
+    assert!(entry.enabled && way.syncs && entry.models_only);
+    assert_eq!(entry.asks[0].name, "project");
+    let kinds: Vec<&str> = way.sign_in.iter().map(|m| m.kind).collect();
     assert_eq!(kinds, ["pasteKey", "envKey"]);
-    assert_eq!(entry.sign_in[1].environment, Some("GEMINI_API_KEY"));
+    assert_eq!(way.sign_in[1].environment, Some("GEMINI_API_KEY"));
     assert_eq!(
         crate::providers::driver(ProviderId::Google).label(),
         "Google Gemini"
@@ -306,10 +312,8 @@ fn project_ids_are_checked_and_spelled_once() {
 fn a_streamed_request_goes_to_stream_generate_content_with_the_key_in_a_header() {
     let (google, _home) = driver();
     let fake = Fake::answering(vec![(200, "{}".into())]);
-    let call = Call::new(true, Some("sess-9"));
-    let up = google
-        .prepare(&call.outbound(Some(&fake.base), "gemini-4-neon"))
-        .unwrap();
+    let call = Call::new(true, Some("sess-9")).at(&fake.base);
+    let up = google.prepare(&call.outbound("gemini-4-neon")).unwrap();
     assert!(up.translated);
     assert_eq!(up.method, Method::POST);
     assert_eq!(
@@ -338,9 +342,9 @@ fn a_streamed_request_goes_to_stream_generate_content_with_the_key_in_a_header()
 fn a_request_that_did_not_ask_to_stream_goes_to_generate_content() {
     let (google, _home) = driver();
     let fake = Fake::answering(vec![(200, "{}".into())]);
-    let call = Call::new(false, None);
+    let call = Call::new(false, None).at(&fake.base);
     let up = google
-        .prepare(&call.outbound(Some(&fake.base), "models/gemini-4-hydrogen"))
+        .prepare(&call.outbound("models/gemini-4-hydrogen"))
         .unwrap();
     assert_eq!(send(&up), 200);
     let seen = &fake.seen()[0];
@@ -355,10 +359,8 @@ fn a_request_that_did_not_ask_to_stream_goes_to_generate_content() {
 fn claude_code_s_identity_headers_never_reach_google_and_the_key_is_never_in_the_url() {
     let (google, _home) = driver();
     let fake = Fake::answering(vec![(200, "{}".into())]);
-    let call = Call::new(true, Some("sess-9"));
-    let up = google
-        .prepare(&call.outbound(Some(&fake.base), "gemini-4-neon"))
-        .unwrap();
+    let call = Call::new(true, Some("sess-9")).at(&fake.base);
+    let up = google.prepare(&call.outbound("gemini-4-neon")).unwrap();
     send(&up);
     let seen = &fake.seen()[0];
     for gone in [
@@ -400,17 +402,15 @@ fn claude_code_s_identity_headers_never_reach_google_and_the_key_is_never_in_the
 #[test]
 fn the_profile_s_extra_headers_are_added_but_never_replace_the_driver_s() {
     let (google, _home) = driver();
-    let call = Call::new(false, None);
-    let extra = vec![
+    let mut call = Call::new(false, None);
+    call.access.headers = vec![
         (
             "x-goog-user-project".to_owned(),
             "my-research-1234".to_owned(),
         ),
         ("user-agent".to_owned(), "spoofed".to_owned()),
     ];
-    let mut out = call.outbound(None, "gemini-4-neon");
-    out.extra_headers = &extra;
-    let up = google.prepare(&out).unwrap();
+    let up = google.prepare(&call.outbound("gemini-4-neon")).unwrap();
     assert_eq!(
         up.headers.get("x-goog-user-project").unwrap(),
         "my-research-1234"
@@ -433,26 +433,20 @@ fn the_profile_s_extra_headers_are_added_but_never_replace_the_driver_s() {
 fn a_request_google_cannot_take_is_refused_before_anything_is_sent() {
     let (google, _home) = driver();
     let mut call = Call::new(false, None);
-    call.credential = Credential::Session;
+    call.access.credential = Credential::Session;
     assert!(
-        google
-            .prepare(&call.outbound(None, "gemini-4-neon"))
-            .is_err(),
+        google.prepare(&call.outbound("gemini-4-neon")).is_err(),
         "no key"
     );
-    call.credential = Credential::Secret(KEY.to_owned());
+    call.access.credential = Credential::Secret(KEY.to_owned());
     for bad in ["", "gemini/../../x", "gemini 4", "gemini-4?key=x"] {
-        assert!(google.prepare(&call.outbound(None, bad)).is_err(), "{bad}");
+        assert!(google.prepare(&call.outbound(bad)).is_err(), "{bad}");
     }
-    let mut out = call.outbound(None, "gemini-4-neon");
+    let mut out = call.outbound("gemini-4-neon");
     out.body = None;
     assert!(google.prepare(&out).is_err(), "not JSON");
-    call.credential = Credential::Secret("bad\nkey".to_owned());
-    assert!(
-        google
-            .prepare(&call.outbound(None, "gemini-4-neon"))
-            .is_err()
-    );
+    call.access.credential = Credential::Secret("bad\nkey".to_owned());
+    assert!(google.prepare(&call.outbound("gemini-4-neon")).is_err());
 }
 
 #[test]
@@ -483,7 +477,7 @@ fn the_session_header_keys_the_signature_store_and_the_account_is_the_fallback()
         let mut call = Call::new(false, session);
         call.body = crate::providers::body::Body::from(&replay);
         google
-            .prepare(&call.outbound(None, "gemini-4-neon"))
+            .prepare(&call.outbound("gemini-4-neon"))
             .map(|up| String::from_utf8(up.body.to_vec()).unwrap())
             .unwrap()
     };
@@ -502,7 +496,7 @@ fn the_session_header_keys_the_signature_store_and_the_account_is_the_fallback()
     call.body = crate::providers::body::Body::from(&replay);
     let body = String::from_utf8(
         restarted
-            .prepare(&call.outbound(None, "gemini-4-neon"))
+            .prepare(&call.outbound("gemini-4-neon"))
             .unwrap()
             .body
             .to_vec(),
@@ -523,7 +517,10 @@ fn the_catalog_reads_every_page_with_the_key_in_a_header_and_tiers_each_model() 
     let fake = Fake::answering(vec![(200, page1), (200, page2)]);
     let (google, _home) = driver();
     let models = google
-        .catalog(Some(&fake.base), &Credential::Secret(KEY.to_owned()))
+        .catalog(&Access::new(
+            Some(&fake.base),
+            Credential::Secret(KEY.to_owned()),
+        ))
         .unwrap();
     let seen = fake.seen();
     assert_eq!(seen.len(), 2);
@@ -564,17 +561,15 @@ fn the_catalog_reads_every_page_with_the_key_in_a_header_and_tiers_each_model() 
 #[test]
 fn the_catalog_needs_a_key_and_a_usable_answer() {
     let (google, _home) = driver();
-    assert!(google.catalog(None, &Credential::None).is_err());
-    let fake = Fake::answering(vec![(200, r#"{"models": []}"#.into()), (403, "{}".into())]);
-    let key = Credential::Secret(KEY.to_owned());
     assert!(
-        google.catalog(Some(&fake.base), &key).is_err(),
-        "nothing usable"
+        google
+            .catalog(&Access::new(None, Credential::None))
+            .is_err()
     );
-    assert_eq!(
-        google.catalog(Some(&fake.base), &key).unwrap_err(),
-        "HTTP 403"
-    );
+    let fake = Fake::answering(vec![(200, r#"{"models": []}"#.into()), (403, "{}".into())]);
+    let key = Access::new(Some(&fake.base), Credential::Secret(KEY.to_owned()));
+    assert!(google.catalog(&key).is_err(), "nothing usable");
+    assert_eq!(google.catalog(&key).unwrap_err(), "HTTP 403");
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1093,7 +1088,12 @@ fn the_router_s_two_entry_points_are_the_drivers_own() {
         ),
     )
     .unwrap();
-    let windows = counted_windows(&ledger, "g1", &json!({"requestsPerMinute": 4}), NOW);
+    let of = Counted {
+        provider: ProviderId::Google,
+        account: "g1",
+    };
+    let limits = Limits::from_declared(&json!({"requestsPerMinute": 4}), Plan::Free);
+    let windows = counted_windows(&ledger, of, limits, &prices::cost_usd, NOW);
     assert_eq!(windows.len(), 1);
     assert!((windows[0].pct - 25.0).abs() < 1e-9);
     assert!(takes(

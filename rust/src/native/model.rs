@@ -192,23 +192,26 @@ impl Model {
     }
 }
 
+/// Whether an error's words say that the conversation does not fit the model.
+fn says_too_long(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    [
+        "too long",
+        "context length",
+        "context window",
+        "maximum context",
+    ]
+    .iter()
+    .any(|says| lower.contains(says))
+}
+
 /// What an answer that is no stream means.
 fn refusal(status: u16, text: &str) -> Broken {
     let message = serde_json::from_str::<Value>(text)
         .ok()
         .and_then(|v| v.pointer("/error/message")?.as_str().map(str::to_owned))
         .unwrap_or_else(|| text.trim().chars().take(300).collect());
-    let lower = message.to_lowercase();
-    if (status == 400 || status == 413)
-        && [
-            "too long",
-            "context length",
-            "context window",
-            "maximum context",
-        ]
-        .iter()
-        .any(|says| lower.contains(says))
-    {
+    if matches!(status, 400 | 413) && says_too_long(&message) {
         return Broken::For(NoReply::TooLong);
     }
     let what = if message.is_empty() {
@@ -338,7 +341,11 @@ impl Reader {
                     .pointer("/error/message")
                     .and_then(Value::as_str)
                     .unwrap_or("the model's server reported an error");
-                Err(Broken::Cut(why.to_owned()))
+                Err(if says_too_long(why) {
+                    Broken::For(NoReply::TooLong)
+                } else {
+                    Broken::Cut(why.to_owned())
+                })
             }
             _ => Ok(Step::Nothing),
         }
@@ -634,5 +641,16 @@ mod tests {
         });
         let error = ask_of(base, &Cancel::default(), &live).await.unwrap_err();
         assert_eq!(error, NoReply::TooLong);
+        // Some providers say it after the stream has begun.
+        let late = json!({"type":"error","error":{"message":"prompt is too long: openai [context_length_exceeded]"}});
+        let (base, seen) =
+            http_server(move |_| Answer::status(200, &stream(std::slice::from_ref(&late))));
+        let error = ask_of(base, &Cancel::default(), &live).await.unwrap_err();
+        assert_eq!(error, NoReply::TooLong);
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            1,
+            "asking again changes nothing"
+        );
     }
 }

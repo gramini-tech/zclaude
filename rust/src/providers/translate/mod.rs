@@ -15,6 +15,7 @@
 
 pub mod gemini;
 pub mod openai_chat;
+pub mod openai_responses;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

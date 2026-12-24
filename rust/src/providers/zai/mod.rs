@@ -15,15 +15,17 @@ use serde_json::Value;
 
 use super::messages;
 use super::{
-    AuthKind, AuthScheme, Billing, Caps, Credential, Driver, HeaderPolicy, Isolation, ModelEntry,
-    Outbound, PollFailure, ProviderId, Reading, Refresher, Reply, SignIn, Thinking, Unsupported,
-    Upstream, Verdict,
+    Access, AuthKind, AuthScheme, Billing, Caps, Credential, Driver, HeaderPolicy, Isolation,
+    ModelEntry, Outbound, PollFailure, ProviderId, Reading, Refresher, Reply, SignIn, Thinking,
+    Unsupported, Upstream, Verdict,
 };
 use crate::model::env::Env;
 
 /// Where Z.ai's Anthropic-compatible API is, absent an override.
 pub const API_BASE: &str = "https://api.z.ai/api/anthropic";
 /// Where Z.ai publishes each model's context window (a markdown table).
+/// Where a plan's keys are listed.
+pub const KEYS_PAGE: &str = "https://z.ai/manage-apikey/apikey-list";
 pub const DOCS_URL: &str = "https://docs.z.ai/guides/overview/overview.md";
 
 /// Z.ai's Anthropic-compatible endpoint (`CDECK_ANTHROPIC_BASE_URL`, else under `CDECK_BASE_URL`).
@@ -78,6 +80,10 @@ impl Driver for Zai {
         )
     }
 
+    fn keys_page(&self) -> Option<&'static str> {
+        Some(KEYS_PAGE)
+    }
+
     /// An allowlist: Claude Code's identity headers mean nothing to Z.ai and only fingerprint
     /// the client.
     fn header_policy(&self) -> HeaderPolicy {
@@ -110,15 +116,11 @@ impl Driver for Zai {
         }
     }
 
-    fn catalog(
-        &self,
-        endpoint: Option<&str>,
-        credential: &Credential,
-    ) -> Result<Vec<ModelEntry>, String> {
-        let Some(url) = endpoint else {
+    fn catalog(&self, at: &Access) -> Result<Vec<ModelEntry>, String> {
+        let Some(url) = &at.endpoint else {
             return Err("no Z.ai models URL".into());
         };
-        catalog::list(url, credential)
+        catalog::list(url, &at.credential)
     }
 
     fn poll(
@@ -140,6 +142,7 @@ impl Driver for Zai {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::wire;
 
     #[test]
     fn the_zai_endpoint_follows_the_base_override() {
@@ -184,7 +187,7 @@ mod tests {
         );
         let value = |k: &str| got.seen.header(k).unwrap().to_owned();
         assert_eq!(value("authorization"), "Bearer sk-test-key");
-        assert_eq!(value("user-agent"), "cdeck-router");
+        assert_eq!(value("user-agent"), wire::USER_AGENT);
         assert_eq!(value("anthropic-version"), "2023-06-01");
         assert_eq!(got.body["model"], "glm-5.4");
         assert!(

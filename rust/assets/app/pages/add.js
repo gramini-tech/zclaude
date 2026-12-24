@@ -1,5 +1,5 @@
-// Adding a profile as a stepper: which provider (the cards are the drivers as
-// `GET providers` lists them, disabled ones included), its name and options,
+// Adding a profile as a stepper: which provider (a card for each `GET providers` features,
+// disabled ones included, and a search over the rest), its name and what that provider asks for,
 // signing it in, confirming the account it is bound to, done. The profile exists from the end of step 2; the
 // hash names it (`#add/<name>`), so a reload lands on the step it was on, which
 // is read from the profile and its login, not remembered.
@@ -24,11 +24,52 @@ const TIERS = [
   ["T1", "T1 (fable)"],
 ];
 
+const PLANS = [
+  ["metered", "Per token, under a daily budget", "The most it may spend a day, in US dollars"],
+  ["credits", "A monthly credit", "The credit it has each month, in US dollars"],
+  ["subscription", "A flat plan: the same price, used or not", ""],
+  ["free", "Free: a free tier or a trial", ""],
+];
+
+/** How many matches of a search are shown. */
+const MATCHES = 8;
+
 // A server of your own is usually plain HTTP on the LAN, so an address typed without a scheme gets http.
 const withScheme = (address) => (/^https?:\/\//iu.test(address) ? address : `http://${address}`);
 
-/** The request for a new profile, from the form's draft. */
-export function addBody(provider, draft) {
+/** The way in a draft uses: the one chosen, else the provider's first. */
+export const wayOf = (entry, draft) => entry.ways.find((one) => one.way === draft.way) ?? entry.ways[0];
+
+/** The declared limits of a draft; null where nothing was said. */
+function limitsOf(way, draft) {
+  if (way.way === "subscription") return null;
+  const plan = draft.plan || (way.asksPlan ? PLANS[0][0] : "");
+  if (!plan) return null;
+  const amount = Number(draft.amount.replace("$", "").trim());
+  if (plan === "metered") return { plan, dailyBudgetUsd: amount };
+  if (plan === "credits") return { plan, monthlyUsd: amount };
+  return { plan };
+}
+
+function modelAccountBody(entry, draft) {
+  const way = wayOf(entry, draft);
+  const said = Object.entries(draft.asked).filter(([, value]) => value.trim());
+  return {
+    name: draft.name.trim(),
+    provider: entry.id,
+    way: way.way,
+    asked: Object.fromEntries(said.map(([name, value]) => [name, value.trim()])),
+    limits: limitsOf(way, draft),
+    apiKey: way.way === "key" ? draft.key.trim() : "",
+    email: draft.email.trim(),
+    check: way.way === "key",
+  };
+}
+
+/** The request for a new profile, from the form's draft; `entry` is the provider as the daemon lists it. */
+export function addBody(entry, draft) {
+  if (entry.modelsOnly) return modelAccountBody(entry, draft);
+  const provider = entry.id;
   const name = draft.name.trim();
   if (provider === "local") {
     const model = draft.model.trim();
@@ -51,7 +92,10 @@ export function stepOf({ profile, login, view }) {
   if (profile.provider === "local" || view.finished) return 5;
   const running = flowOf(login, view)?.state;
   if (running === "waiting" || running === "judging") return 3;
-  return login?.signedIn ? 4 : 3;
+  if (login?.holds === "command") return 5;
+  if (!login?.signedIn) return 3;
+  // A key names no account to confirm where the profile only serves models.
+  return login.holds === "key" && !profile.dir ? 5 : 4;
 }
 
 function stepper(active) {
@@ -68,36 +112,123 @@ export function createAddPage(actions) {
   function freshView(name) {
     return {
       name,
-      provider: "",
+      provider: null,
+      search: "",
       busy: false,
       error: "",
       finished: false,
       added: null,
-      draft: { name: "", share: "all", url: "", model: "", tier: "T3" },
+      draft: {
+        name: "",
+        share: "all",
+        url: "",
+        model: "",
+        tier: "T3",
+        way: null,
+        asked: {},
+        key: "",
+        email: "",
+        plan: "",
+        amount: "",
+      },
       ...newLoginView(),
     };
   }
 
-  /** The provider cards: every driver the daemon lists, the ones it cannot add yet shown disabled. */
+  function providerCard(entry) {
+    const choose = () => {
+      view.provider = entry;
+      actions.changed();
+    };
+    const chooseButton = entry.enabled
+      ? button("Choose", choose, "primary")
+      : button("Not yet available", null, "primary");
+    chooseButton.disabled = !entry.enabled;
+    return el(
+      "article",
+      { class: `card kind${entry.enabled ? "" : " disabled"}` },
+      el("h3", { text: entry.what }),
+      el("p", { class: "muted", text: entry.description }),
+      buttonRow(chooseButton),
+    );
+  }
+
+  /** The provider cards: the ones the daemon features, then a search over the rest. */
   function kindStep(providers) {
-    const cards = providers.map((entry) => {
-      const choose = () => {
-        view.provider = entry.id;
-        actions.changed();
-      };
-      const chooseButton = entry.enabled
-        ? button("Choose", choose, "primary")
-        : button("Not yet available", null, "primary");
-      chooseButton.disabled = !entry.enabled;
-      return el(
-        "article",
-        { class: `card kind${entry.enabled ? "" : " disabled"}` },
-        el("h3", { text: entry.what }),
-        el("p", { class: "muted", text: entry.description }),
-        buttonRow(chooseButton),
-      );
+    const rest = providers.filter((entry) => !entry.featured && entry.enabled);
+    const cards = providers.filter((entry) => !rest.includes(entry)).map(providerCard);
+    const found = el("div", { class: "cards" });
+    const search = input(view.search, { placeholder: "its name", autocomplete: "off", type: "search" });
+    const show = () => {
+      const typed = view.search.trim().toLowerCase();
+      const hits = typed
+        ? rest.filter((entry) => entry.id.includes(typed) || entry.label.toLowerCase().includes(typed))
+        : [];
+      const more = hits.length > MATCHES ? notice(`${hits.length - MATCHES} more match: type more of its name.`) : null;
+      const none = typed && hits.length === 0 ? notice("No provider matches that.") : null;
+      found.replaceChildren(...hits.slice(0, MATCHES).map(providerCard), ...[more, none].filter(Boolean));
+    };
+    search.addEventListener("input", () => {
+      view.search = search.value;
+      show();
     });
-    return el("div", { class: "cards" }, ...cards);
+    show();
+    const others =
+      rest.length > 0 ? el("div", {}, labelled(`Another provider (${rest.length} more)`, search), found) : null;
+    return el("div", {}, el("div", { class: "cards" }, ...cards), others);
+  }
+
+  /** What an account that only serves models is asked for: the way in, what its provider needs, its key and its plan. */
+  function modelAccountFields(entry, draft, bind) {
+    const way = wayOf(entry, draft);
+    const fields = [];
+    const pick = (options, value, key) => {
+      const node = select(options, value);
+      node.addEventListener("change", () => {
+        draft[key] = node.value;
+        actions.changed();
+      });
+      return node;
+    };
+    if (entry.ways.length > 1) {
+      const ways = entry.ways.map((one) => [one.way, one.label]);
+      fields.push(labelled("Let in by", pick(ways, way.way, "way")));
+    }
+    for (const question of entry.asks) {
+      const field = input(draft.asked[question.name] ?? "", {
+        placeholder: question.default ?? "",
+        required: !question.default,
+        autocomplete: "off",
+      });
+      field.addEventListener("input", () => {
+        draft.asked[question.name] = field.value;
+      });
+      const label = question.name.replaceAll("_", " ");
+      fields.push(labelled(label.charAt(0).toUpperCase() + label.slice(1), field));
+    }
+    // The subscription says who it is and what it costs.
+    if (way.way === "subscription") return fields;
+    if (way.way === "key") {
+      const key = input(draft.key, { type: "password", required: true, autocomplete: "off" });
+      fields.push(labelled("API key", bind(key, "key")));
+      const email = input(draft.email, { placeholder: "whose account it is (optional)", autocomplete: "off" });
+      fields.push(labelled("Email", bind(email, "email")));
+    }
+    const unstated = way.asksPlan ? [] : [["", "Not stated: taken as free"]];
+    const options = [...unstated, ...PLANS.map(([value, label]) => [value, label])];
+    const plan = draft.plan || options[0][0];
+    fields.push(labelled("Paid for", pick(options, plan, "plan")));
+    const asks = PLANS.find(([value]) => value === plan)?.[2];
+    if (asks) {
+      const amount = input(draft.amount, {
+        placeholder: "5",
+        required: true,
+        inputmode: "decimal",
+        autocomplete: "off",
+      });
+      fields.push(labelled(asks, bind(amount, "amount")));
+    }
+    return fields;
   }
 
   function detailsStep() {
@@ -111,7 +242,9 @@ export function createAddPage(actions) {
     const fields = [
       labelled("Name", bind(input(draft.name, { placeholder: "work", required: true, autocomplete: "off" }), "name")),
     ];
-    if (view.provider === "local") {
+    if (view.provider.modelsOnly) {
+      fields.push(...modelAccountFields(view.provider, draft, bind));
+    } else if (view.provider.id === "local") {
       const address = bind(input(draft.url, { placeholder: "ml.lan:8003", required: true }), "url");
       const model = bind(input(draft.model, { placeholder: "the one it serves (optional)" }), "model");
       fields.push(labelled("Server address", address), labelled("Model", model));
@@ -138,6 +271,7 @@ export function createAddPage(actions) {
       view.error = made.error ?? "";
       if (made.ok) {
         view.added = made.reply;
+        draft.key = "";
         view.name = made.reply.profile.name;
         await actions.open("add", view.name);
       }
@@ -147,12 +281,12 @@ export function createAddPage(actions) {
     submit.type = "submit";
     submit.disabled = view.busy;
     const back = button("Back", () => {
-      view.provider = "";
+      view.provider = null;
       view.error = "";
       actions.changed();
     });
     const slow =
-      view.provider === "local"
+      view.provider.id === "local"
         ? notice("The server is asked what it serves and whether the model answers tool calls; that can take a minute.")
         : null;
     return el(
@@ -176,10 +310,13 @@ export function createAddPage(actions) {
   }
 
   function signInStep(profile, login) {
+    const intros = {
+      key: "Paste the key for this profile.",
+      subscription: `Sign in to the ${login?.provider} account this profile is for. The profile is bound to the account that signs in.`,
+    };
     const intro =
-      profile.provider === "zai"
-        ? "Paste the key for this profile."
-        : "Sign in to the Claude account this profile is for. Claude Code opens your browser; the profile is bound to the account that signs in.";
+      intros[login?.holds] ??
+      "Sign in to the Claude account this profile is for. Claude Code opens your browser; the profile is bound to the account that signs in.";
     return el(
       "div",
       {},
@@ -224,6 +361,7 @@ export function createAddPage(actions) {
             ["Stands in for", server?.standIn],
           ]
         : [["Profile", profile.name]];
+    const warnings = (view.added?.warnings ?? []).map((warning) => notice(warning));
     const tools =
       view.added?.toolsDetail && server?.model?.tools === false
         ? notice(`It gets only requests without tools: ${view.added.toolsDetail}`)
@@ -238,6 +376,7 @@ export function createAddPage(actions) {
       notice(`Added "${profile.name}".`, "ok"),
       facts(rows),
       tools,
+      ...warnings,
       buttonRow(
         button("Open the profile", () => actions.open("profile", profile.name), "primary"),
         button("Add another", again),

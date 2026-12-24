@@ -8,22 +8,26 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::accounts::access::Keeper;
+use crate::accounts::list::usage_key_of;
 use crate::model::credentials::{self, Login, SystemSecurity};
 use crate::model::env::Env;
-use crate::model::keychain::SystemKeychain;
 use crate::model::lock;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
 use crate::model::tiers::{Tier, Tiers};
 use crate::model::usage::{Observed, ObservedWindow, UsageCache};
+use crate::providers::counted::{Counted, counted_windows};
+use crate::providers::keyed;
+use crate::providers::limits::{Limits as Declared, Plan};
 use crate::providers::{
-    self, Billing, Credential, Limits, ModelEntry, ProviderId, Window, WindowStatus, driver,
+    self, Access, Billing, Credential, Limits, ModelEntry, ProviderId, Window, WindowStatus, driver,
 };
 use crate::router::locks::Hold;
 use serde_json::Value;
 
 use crate::router::attempt::Logins;
-use crate::router::select::{Account, GoogleProfile, LocalServer, Snapshot};
+use crate::router::select::{Account, LocalServer, ModelAccount, Snapshot};
 
 const SIGNED_OUT: [&str; 2] = ["unauthorized", "dead"];
 
@@ -265,12 +269,26 @@ pub fn resolve_zai(models: &[ModelEntry], selector: &str) -> Option<String> {
     }
 }
 
-/// What a Google profile's calls are filed under in the ledger: its project's identity.
-fn google_identity(profile: &Profile) -> String {
-    profile
-        .identity
-        .clone()
-        .unwrap_or_else(|| providers::google::identity(&profile.name))
+/// What a call of one of the account's models costs in US dollars, by its provider's prices.
+fn priced(home: &Home, provider: ProviderId, model: &str, tokens: (u64, u64, u64)) -> f64 {
+    match keyed::row(provider.as_str()) {
+        Some(row) => keyed::models::cost_usd(home, row.catalogue_id(), model, tokens),
+        None => providers::google::prices::cost_usd(model, tokens.0, tokens.1, tokens.2),
+    }
+}
+
+/// What a profile's owner declared of how it is paid and what it may take. A sign-in to a
+/// subscription is one, whatever was declared.
+fn declared(profile: &Profile) -> Declared {
+    let limits = profile.limits.clone().map_or(Value::Null, Value::Object);
+    let unstated = if profile.auth == Some(providers::Way::Subscription) {
+        Plan::Subscription
+    } else if profile.provider == ProviderId::Google {
+        Plan::Free
+    } else {
+        keyed::UNSTATED
+    };
+    Declared::from_declared(&limits, unstated)
 }
 
 /// The machine's logins and Z.ai catalogue, read only.
@@ -281,8 +299,8 @@ pub struct Machine {
     /// The tier table (built in, with `~/.cdeck/tiers.json` over it), read once.
     pub tiers: Tiers,
     zai_models: Mutex<Vec<ModelEntry>>,
-    /// Each Google profile's models as its key lists them (`refresh_google_models`).
-    google_models: Mutex<HashMap<String, Vec<ModelEntry>>>,
+    /// Each model account's models, the one to take first in front (`refresh_account_models`).
+    account_models: Mutex<HashMap<String, Vec<ModelEntry>>>,
     /// Whether each harness login has room in its usage windows (`refresh_harness_usage`); a
     /// login nothing is known of has room.
     harness_room: Mutex<HashMap<String, bool>>,
@@ -325,7 +343,7 @@ impl Machine {
             cwd,
             tiers: Tiers::load(&home),
             zai_models: Mutex::new(Vec::new()),
-            google_models: Mutex::new(HashMap::new()),
+            account_models: Mutex::new(HashMap::new()),
             harness_room: Mutex::new(HashMap::new()),
             observed: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
@@ -377,10 +395,7 @@ impl Machine {
                     .profiles
                     .into_iter()
                     .find(|p| p.name == name)?;
-                profile
-                    .login
-                    .is_some()
-                    .then(|| crate::accounts::list::usage_key_of(&profile))
+                profile.server.is_none().then(|| usage_key_of(&profile))
             }
         }
     }
@@ -389,106 +404,129 @@ impl Machine {
         Registry::read(&self.home.registry(), &self.cwd).0
     }
 
-    /// Node's `loadCredential` for Z.ai: the secure store's `cdeck` item for the profile's
-    /// directory, else its file (`accounts::store::key_at`).
+    /// What this machine's accounts are let in with, other than Anthropic's logins.
+    const fn keeper(&self) -> Keeper<'_> {
+        Keeper {
+            home: &self.home,
+            env: &self.env,
+        }
+    }
+
+    /// The profile a target names; a Z.ai target may name none.
+    fn profile_of(
+        registry: &Registry,
+        provider: ProviderId,
+        name: Option<&str>,
+    ) -> Result<Profile, String> {
+        if provider == ProviderId::Zai {
+            return Self::zai_profile(registry, name)
+                .ok_or_else(|| "no Z.ai profile is registered".to_owned());
+        }
+        let name = name.ok_or_else(|| format!("a {provider} target names its profile"))?;
+        registry
+            .get(name)
+            .filter(|profile| profile.provider == provider)
+            .cloned()
+            .ok_or_else(|| format!("{name} is not a {provider} account here"))
+    }
+
+    /// The Z.ai key of a profile, or of the first that is not locked.
     pub fn zai_key(&self, profile: Option<&str>) -> Result<String, String> {
-        let record = self
-            .zai_profile(profile)
-            .ok_or_else(|| "no Z.ai profile is registered".to_owned())?;
-        let dir = record.dir().ok_or("not a Z.ai profile")?;
-        let root = Path::new(dir)
-            .parent()
-            .ok_or("a Z.ai profile without a directory")?;
-        crate::accounts::store::key_at(root, &self.env, &SystemKeychain)?
-            .map(|(key, _)| key)
-            .ok_or_else(|| format!("{} has no Z.ai key", record.name))
+        let access = Logins::access(self, ProviderId::Zai, profile)?;
+        access
+            .credential
+            .token()
+            .map(str::to_owned)
+            .ok_or_else(|| "no Z.ai key".to_owned())
     }
 
-    /// A Google profile's API key, from the store Z.ai's keys are read from
-    /// ([`crate::accounts::store::load_key`]: the secure store, then the profile's own file).
-    pub fn google_key(&self, profile: Option<&str>) -> Result<String, String> {
-        let name = profile.ok_or("a Google target names its profile")?;
-        crate::accounts::store::load_key(&self.home, name, &self.env, &SystemKeychain)?
-            .map(|key| key.api_key)
-            .ok_or_else(|| format!("{name} has no Google key"))
-    }
-
-    /// The tiers of a Google profile's models, for the ones the table knows.
-    fn google_tiers(&self, name: &str) -> Vec<(String, Tier)> {
-        self.google_models
+    /// An account's models with the tier the table gives each, the one to take first in front.
+    fn models_of(&self, name: &str) -> Vec<(String, Option<Tier>)> {
+        self.account_models
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(name)
             .into_iter()
             .flatten()
-            .filter_map(|m| Some((m.id.clone(), m.tier?)))
+            .map(|m| (m.id.clone(), m.tier))
             .collect()
     }
 
     /// The Z.ai profile a target names, or the first one that is not locked.
-    fn zai_profile(&self, name: Option<&str>) -> Option<Profile> {
+    fn zai_profile(registry: &Registry, name: Option<&str>) -> Option<Profile> {
         let now = crate::model::time::now_js();
-        self.registry().profiles.into_iter().find(|p| {
+        let found = registry.profiles.iter().find(|p| {
             p.provider == ProviderId::Zai
                 && match name {
                     Some(n) => p.name == n,
                     None => Hold::of(p, now).is_none(),
                 }
-        })
+        });
+        found.cloned()
     }
 
-    /// A Z.ai, local or key account: its billing from its driver, its windows from what usage.json
-    /// holds for it (a Google account's counted from the ledger against its declared limits), a
+    /// A Z.ai, local or model account: its billing from its driver or its declaration, its windows
+    /// from what usage.json holds for it and what the ledger counts against its declared limits, a
     /// model server held to the tier it stands in for.
     fn other_account(
         &self,
+        registry: &Registry,
         profile: &Profile,
         state: Option<&str>,
         entry: Option<&Value>,
         sessions: u64,
         now: f64,
     ) -> AccountState {
-        let (billing, windows, serves) = if profile.provider == ProviderId::Google {
-            let limits = profile.limits.clone().map_or(Value::Null, Value::Object);
-            let account = google_identity(profile);
+        let mut windows = windows_of(entry);
+        let (billing, serves) = if profile.is_model_account() {
+            let limits = declared(profile);
             let ledger = crate::router::ledger::ledger_path(self.home.root());
-            // Its strongest model's tier: the account takes that tier and weaker.
-            let best = self
-                .google_tiers(&profile.name)
-                .into_iter()
-                .map(|(_, t)| t)
-                .min();
-            (
-                driver(ProviderId::Google).billing(&limits),
-                providers::google::counted_windows(&ledger, &account, &limits, now),
-                // No model known yet: it takes nothing until the catalogue is read.
-                Some(best.unwrap_or(Tier::T5)),
-            )
+            let account = usage_key_of(profile);
+            let of = Counted {
+                provider: profile.provider,
+                account: &account,
+            };
+            let price = |model: &str, input, cached, output| {
+                priced(&self.home, profile.provider, model, (input, cached, output))
+            };
+            windows.extend(counted_windows(&ledger, of, limits, &price, now));
+            // Its strongest model's tier: the account takes that tier and weaker. No model known
+            // yet: it takes nothing until the catalogue is read.
+            let models = self.models_of(&profile.name);
+            let best = models.into_iter().filter_map(|(_, tier)| tier).min();
+            (limits.billing(), best.unwrap_or(Tier::T5))
         } else {
             let serves = match &profile.server {
-                Some(server) => Some(self.tiers.serving(&server.model.id, server.stand_in)),
-                // A key account serves its strongest model's tier and weaker, never every tier:
-                // `None` would read as "serves all", which put Z.ai's GLM-5.4 (T3) on mini's T2
-                // ranking (21 Dec 23:05). No model known yet: it takes nothing above T5.
-                None => Some(self.key_account_tier(profile.provider)),
+                Some(server) => self.tiers.serving(&server.model.id, server.stand_in),
+                // Z.ai serves its strongest model's tier and weaker, never every tier: `None`
+                // would read as "serves all", which put GLM-5.4 (T3) on mini's T2 ranking (21
+                // Dec 23:05). No model known yet: it takes nothing above T5.
+                None => self.zai_tier(),
             };
-            (
-                driver(profile.provider).billing(&Value::Null),
-                windows_of(entry),
-                serves,
-            )
+            (driver(profile.provider).billing(&Value::Null), serves)
         };
+        let signed_out = state.is_some_and(|s| SIGNED_OUT.contains(&s))
+            || blocking(|| self.keeper().signed_out(registry, profile));
         AccountState {
             name: profile.name.clone(),
             provider: profile.provider,
             billing,
-            serves,
-            signed_out: state.is_some_and(|s| SIGNED_OUT.contains(&s)),
+            serves: Some(serves),
+            signed_out,
             locked: Hold::of(profile, now),
             windows,
             sessions,
             ..AccountState::default()
         }
+    }
+
+    /// The login kept for a config directory.
+    fn login_in(&self, dir: &str) -> Option<credentials::OAuth> {
+        let login = Login::Profile {
+            canonical_dir: dir.to_owned(),
+        };
+        let text = credentials::read_login(&SystemSecurity, &login, &self.env);
+        credentials::parse_login(&text.ok().flatten()?)
     }
 
     /// The machine's accounts, whatever their provider, for ranking: an Anthropic login read
@@ -502,8 +540,9 @@ impl Machine {
         let settings = crate::model::roles::Settings::read(&crate::model::roles::file(&self.home));
         let mut out = Vec::new();
         let mut tokens = HashMap::new();
-        for profile in self.registry().profiles {
-            let key = crate::accounts::list::usage_key_of(&profile);
+        let registry = self.registry();
+        for profile in registry.profiles.clone() {
+            let key = usage_key_of(&profile);
             let entry = usage.accounts.get(&key);
             let state = usage.state(&key);
             let live_sessions = sessions
@@ -511,23 +550,14 @@ impl Machine {
                 .filter(|s| s.account_key.as_deref() == Some(key.as_str()))
                 .count() as u64;
             if profile.provider != ProviderId::Anthropic {
-                out.push(self.other_account(&profile, state, entry, live_sessions, now));
+                out.push(self.other_account(&registry, &profile, state, entry, live_sessions, now));
                 continue;
             }
             let Some(dir) = profile.dir().map(str::to_owned) else {
                 continue;
             };
             let account = profile.account().cloned();
-            let login = credentials::read_login(
-                &SystemSecurity,
-                &Login::Profile {
-                    canonical_dir: dir.clone(),
-                },
-                &self.env,
-            )
-            .ok()
-            .flatten()
-            .and_then(|text| credentials::parse_login(&text));
+            let login = self.login_in(&dir);
             if let Some(login) = &login {
                 tokens.insert(
                     profile.name.clone(),
@@ -635,17 +665,16 @@ impl Machine {
             .filter(|p| p.provider == ProviderId::Zai && !is_held(p))
             .map(|p| p.name.clone())
             .collect();
-        let google = registry
+        let models = registry
             .profiles
             .iter()
-            .filter(|p| p.provider == ProviderId::Google && !is_held(p))
-            .map(|p| GoogleProfile {
+            .filter(|p| p.is_model_account() && !is_held(p))
+            .map(|p| ModelAccount {
                 name: p.name.clone(),
-                identity: google_identity(p),
-                billing: driver(ProviderId::Google)
-                    .billing(&p.limits.clone().map_or(Value::Null, Value::Object)),
-                endpoint: p.endpoint.clone(),
-                models: self.google_tiers(&p.name),
+                provider: p.provider,
+                identity: usage_key_of(p),
+                billing: declared(p).billing(),
+                models: self.models_of(&p.name),
             })
             .collect();
         let harness = self.harness_with_room();
@@ -683,7 +712,7 @@ impl Machine {
             accounts,
             ranked,
             zai,
-            google,
+            models,
             harness,
             local,
             next_event_ms: next_event.map(|at| crate::model::time::whole_ms(at.max(0.0))),
@@ -732,28 +761,24 @@ impl Machine {
             .save(&crate::router::pace::file(&self.home));
     }
 
-    /// Fetch Z.ai's model list (at most every refresh; the router calls it every 6 h).
-    /// The strongest tier a key account's provider serves now: Z.ai's `latest` model by the tier
-    /// table, T5 while its catalogue is unread or the model is not in the table.
-    fn key_account_tier(&self, provider: ProviderId) -> Tier {
-        let model = match provider {
-            ProviderId::Zai => resolve_zai(
-                &self
-                    .zai_models
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-                "latest",
-            ),
-            _ => None,
-        };
-        model.and_then(|m| self.tiers.of(&m)).unwrap_or(Tier::T5)
+    /// The strongest tier Z.ai serves now: its `latest` model by the tier table, T5 while its
+    /// catalogue is unread or the model is not in the table.
+    fn zai_tier(&self) -> Tier {
+        let models = self
+            .zai_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        resolve_zai(&models, "latest")
+            .and_then(|m| self.tiers.of(&m))
+            .unwrap_or(Tier::T5)
     }
 
+    /// Fetch Z.ai's model list (blocking; the router calls it every 6 h).
     pub fn refresh_zai_models(&self) {
         let Ok(key) = self.zai_key(None) else { return };
         let url = crate::providers::zai::models_url(&self.env);
-        let listed =
-            blocking(|| driver(ProviderId::Zai).catalog(Some(&url), &Credential::Secret(key)));
+        let at = Access::new(Some(&url), Credential::Secret(key));
+        let listed = blocking(|| driver(ProviderId::Zai).catalog(&at));
         let Ok(models) = listed else { return };
         *self
             .zai_models
@@ -763,38 +788,93 @@ impl Machine {
 }
 
 impl Machine {
-    /// Each Google profile's models from its key (blocking; the router calls it every 6 h and at
-    /// start). A profile whose key does not answer keeps the list it had.
-    pub fn refresh_google_models(&self) {
-        let profiles: Vec<Profile> = self
+    /// The model accounts, `unread` only those whose models are not known yet.
+    fn model_accounts(&self, unread: bool) -> Vec<Profile> {
+        let known = self
+            .account_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let profiles = self.registry().profiles.into_iter();
+        profiles
+            .filter(|p| p.is_model_account() && !(unread && known.contains_key(&p.name)))
+            .collect()
+    }
+
+    /// Read the prices and limits of models.dev again when an account of the provider table is
+    /// here and the kept file is a day old (blocking).
+    pub fn refresh_model_facts(&self) {
+        let now = crate::model::time::now_js();
+        let wanted = self
             .registry()
             .profiles
-            .into_iter()
-            .filter(|p| p.provider == ProviderId::Google)
-            .collect();
-        for profile in profiles {
-            let Ok(key) = self.google_key(Some(&profile.name)) else {
-                continue;
-            };
-            let listed = blocking(|| {
-                driver(ProviderId::Google)
-                    .catalog(profile.endpoint.as_deref(), &Credential::Secret(key))
-            });
-            match listed {
-                Ok(mut models) => {
-                    for model in &mut models {
-                        model.tier = model.tier.or_else(|| self.tiers.of(&model.id));
-                    }
-                    self.google_models
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(profile.name.clone(), models);
-                }
-                Err(error) => {
-                    tracing::warn!(profile = %profile.name, %error, "the Google model list was not read");
-                }
-            }
+            .iter()
+            .any(|p| keyed::row(p.provider.as_str()).is_some());
+        if !wanted || !keyed::models::due(&self.home, now) {
+            return;
         }
+        let url = self.env.pick("CDECK_MODELS_URL");
+        let url = url.unwrap_or(keyed::models::SOURCE);
+        if let Err(why) = blocking(|| keyed::models::refresh(&self.home, url, now)) {
+            tracing::warn!(%why, "the models' prices and limits were not read");
+        }
+    }
+
+    /// Each model account's models, from its provider or, where that lists none, from the kept
+    /// models.dev file (blocking; the router calls it at start, every 6 h, and every few minutes for
+    /// accounts whose models are not known yet: `unread`). An account that does not answer keeps
+    /// the list it had. Whether a list came in.
+    pub fn refresh_account_models(&self, unread: bool) -> bool {
+        let mut came = false;
+        for profile in self.model_accounts(unread) {
+            let row = keyed::row(profile.provider.as_str());
+            let listed = if row.is_some_and(|row| !row.lists_models()) {
+                Ok(Vec::new())
+            } else {
+                Logins::access(self, profile.provider, Some(&profile.name))
+                    .and_then(|at| blocking(|| driver(profile.provider).catalog(&at)))
+            };
+            let mut models = match listed {
+                Ok(models) => models,
+                Err(error) => {
+                    tracing::warn!(profile = %profile.name, %error, "the account's model list was not read");
+                    continue;
+                }
+            };
+            if let Some(row) = row {
+                if models.is_empty() {
+                    models = keyed::models::listing(&self.home, row.catalogue_id());
+                }
+                keyed::models::fill_in(&self.home, row.catalogue_id(), &mut models);
+            }
+            if models.is_empty() {
+                continue;
+            }
+            for model in &mut models {
+                model.tier = model.tier.or_else(|| self.tiers.of(&model.id));
+            }
+            self.keep_models(&profile, models);
+            came = true;
+        }
+        came
+    }
+
+    /// Keep an account's models, the one to take first in front: the cheapest, then the weakest,
+    /// then the newest.
+    fn keep_models(&self, profile: &Profile, mut models: Vec<ModelEntry>) {
+        const MILLION: u64 = 1_000_000;
+        let cost =
+            |m: &ModelEntry| priced(&self.home, profile.provider, &m.id, (MILLION, 0, MILLION));
+        models.sort_by(|a, b| {
+            cost(a)
+                .total_cmp(&cost(b))
+                .then_with(|| b.tier.cmp(&a.tier))
+                .then_with(|| b.released_at.cmp(&a.released_at))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        self.account_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(profile.name.clone(), models);
     }
 
     /// The harness logins on this machine, and whether each has room (blocking: a usage command per
@@ -814,13 +894,12 @@ impl Machine {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = room;
     }
 
-    /// A Google profile's models, as a test sets them in place of a catalogue read.
+    /// An account's models, as a test sets them in place of a catalogue read.
     #[cfg(test)]
-    pub(crate) fn set_google_models(&self, name: &str, models: Vec<ModelEntry>) {
-        self.google_models
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(name.to_owned(), models);
+    pub(crate) fn set_account_models(&self, name: &str, models: Vec<ModelEntry>) {
+        if let Some(profile) = self.registry().get(name) {
+            self.keep_models(profile, models);
+        }
     }
 
     /// Whether a harness login has room, as a test sets it in place of a usage read.
@@ -912,22 +991,24 @@ impl Logins for Machine {
         lock::held(&self.home.credentials_lock(), lock::Policy::CREDENTIALS)
     }
 
-    /// A Z.ai profile's key is read from its store; every other provider's credential is as
-    /// the trait's default has it.
-    fn credential(
-        &self,
-        provider: ProviderId,
-        profile: Option<&str>,
-    ) -> Result<Credential, String> {
+    /// An Anthropic profile's token is Claude Code's own login; what every other account is let
+    /// in with is the keeper's.
+    fn access(&self, provider: ProviderId, profile: Option<&str>) -> Result<Access, String> {
         match provider {
-            ProviderId::Zai => self.zai_key(profile).map(Credential::Secret),
-            ProviderId::Google => self.google_key(profile).map(Credential::Secret),
-            ProviderId::Anthropic => self
-                .token(profile.unwrap_or_default())
-                .map(Credential::Secret),
-            ProviderId::Local => Ok(Credential::None),
-            other => Err(format!("no {other} login is configured on this machine")),
+            ProviderId::Anthropic => self.token(profile.unwrap_or_default()).map(Access::secret),
+            ProviderId::Local => Ok(Access::new(None, Credential::None)),
+            _ => {
+                let registry = self.registry();
+                let profile = Self::profile_of(&registry, provider, profile)?;
+                blocking(|| self.keeper().access(&registry, &profile))
+            }
         }
+    }
+
+    fn again(&self, provider: ProviderId, profile: Option<&str>, refused: &str) -> bool {
+        let registry = self.registry();
+        Self::profile_of(&registry, provider, profile)
+            .is_ok_and(|profile| blocking(|| self.keeper().again(&registry, &profile, refused)))
     }
 
     /// Z.ai's selectors (`latest`, `latest:fast`) resolve through its catalogue.
@@ -963,8 +1044,8 @@ impl Logins for Machine {
                     output: None,
                 }
             }
-            ProviderId::Google => self
-                .google_models
+            ProviderId::Google | ProviderId::Keyed(_) => self
+                .account_models
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(name)
@@ -972,10 +1053,6 @@ impl Logins for Machine {
                 .unwrap_or_default(),
             _ => crate::service::models::limits(&self.home, model),
         }
-    }
-
-    fn endpoint(&self, provider: ProviderId) -> Option<String> {
-        (provider == ProviderId::Zai).then(|| crate::providers::zai::anthropic_base(&self.env))
     }
 
     /// Node's throttled `observeUsage`: filed under the account the slot is

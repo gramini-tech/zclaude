@@ -51,19 +51,109 @@ pub fn profile_name<'a>(
     .validated(check)
 }
 
-/// What provider the profile is for: the drivers `account add` takes, as they describe
-/// themselves, so a new provider adds no code here.
+/// The row of [`provider`] that opens the search.
+pub const ANOTHER: &str = "another";
+
+/// What provider the profile is for: the providers with a driver of their own and those a
+/// subscription is signed in to, as they describe themselves; the rest of the table behind one row
+/// that searches it. A new provider adds no code here.
 #[must_use]
 pub fn provider() -> Select {
+    let listing = crate::providers::listing();
+    let mut items: Vec<Item> = listing
+        .iter()
+        .filter(|entry| entry.enabled && entry.featured)
+        .map(|entry| Item::named(entry.what, entry.id.as_str(), Some(entry.description)))
+        .collect();
+    items.push(Item::named(
+        "Another provider",
+        ANOTHER,
+        Some(&format!(
+            "one of {}, found by its name, a key of yours or its address",
+            listing.len()
+        )),
+    ));
+    select("What is this profile?", items, None)
+}
+
+/// What finds a provider in the table. Shown as asterisks: it may be a key.
+#[must_use]
+pub fn provider_search() -> Password<'static> {
+    Password::new("Its name, a key of yours or its address:").masked('*')
+}
+
+/// Which of several matches (`id`, name) is meant; the answer is the id.
+#[must_use]
+pub fn which_provider(rows: &[(&str, &str)]) -> Select {
+    let items = rows
+        .iter()
+        .map(|(id, name)| Item::named(name, id, Some(id)));
+    select("Which one?", items.collect(), None)
+}
+
+/// How an account of a provider with several ways in is let in: (label, way).
+#[must_use]
+pub fn way_in(provider: &str, ways: &[(String, &str)]) -> Select {
+    let items = ways
+        .iter()
+        .map(|(label, way)| Item::named(label, way, None));
     select(
-        "What is this profile?",
-        crate::providers::listing()
-            .into_iter()
-            .filter(|entry| entry.enabled)
-            .map(|entry| Item::named(entry.what, entry.id.as_str(), Some(entry.description)))
-            .collect(),
+        &format!("How is this {provider} account let in?"),
+        items.collect(),
         None,
     )
+}
+
+/// Something the provider asks for, by its name in the table (`region`, `account_id`).
+#[must_use]
+pub fn setting(name: &str) -> Input<'static> {
+    Input::new(format!("Its {}:", name.replace('_', " ")), "").validated(&|text: &str| {
+        if text.trim().is_empty() {
+            Err("It is needed.".to_owned())
+        } else {
+            Ok(())
+        }
+    })
+}
+
+/// How an account let in by a key is paid for.
+#[must_use]
+pub fn plan() -> Select {
+    select(
+        "How is this account paid for?",
+        vec![
+            Item::named(
+                "Per token",
+                "metered",
+                Some("under a daily budget; used after every subscription"),
+            ),
+            Item::named(
+                "A monthly credit",
+                "credits",
+                Some("spent before it lapses"),
+            ),
+            Item::named(
+                "A flat plan",
+                "subscription",
+                Some("the same price, used or not"),
+            ),
+            Item::named("Free", "free", Some("a free tier or a trial")),
+        ],
+        None,
+    )
+}
+
+/// An amount in US dollars.
+pub fn amount<'a>(message: &str, check: &'a dyn Fn(&str) -> Result<(), String>) -> Input<'a> {
+    Input::new(message, "").validated(check)
+}
+
+/// Whether a typed amount is one.
+pub fn check_amount(text: &str) -> Result<(), String> {
+    match text.trim().trim_start_matches('$').parse::<f64>() {
+        Ok(usd) if usd.is_finite() && usd > 0.0 => Ok(()),
+        _ => Err("An amount above zero, such as 5".to_owned()),
+    }
 }
 
 /// What a profile shares with the main Claude Code setup: `all`, `config`, `history` or `none`.
@@ -258,16 +348,16 @@ pub fn api_key() -> Password<'static> {
         })
 }
 
-/// A Gemini API key, shown as asterisks while it is typed.
+/// A provider's API key, shown as asterisks while it is typed.
 #[must_use]
-pub fn gemini_key() -> Password<'static> {
-    Password::new("Paste your Gemini API key:")
+pub fn provider_key(provider: &str) -> Password<'static> {
+    Password::new(format!("Paste your {provider} API key:"))
         .masked('*')
         .validated(&|text: &str| {
-            if text.trim().chars().count() >= 20 {
+            if text.trim().chars().count() >= 8 {
                 Ok(())
             } else {
-                Err("That does not look like a Gemini API key.".to_owned())
+                Err("That does not look like a key.".to_owned())
             }
         })
 }

@@ -15,6 +15,8 @@ const PAGE_READS = {
   profile: ["profile", "profiles", "login"],
   add: ["profiles", "login", "providers"],
   sessions: ["use", "sessions", "profiles"],
+  // A session page reads its own log; this is what says whether its worker and its members are there.
+  session: ["sessions"],
   router: ["router", "overview", "mode", "state", "log"],
   roles: ["roles"],
   sync: ["sync"],
@@ -23,7 +25,7 @@ const PAGE_READS = {
 };
 
 /** Reads too slow to hold a page's first drawing (the model list asks the providers, the editor check runs the editor's own command): drawn when they answer. */
-const SLOW_READS = { router: ["models"], settings: ["editor"], updates: ["doctor"] };
+const SLOW_READS = { sessions: ["overview"], router: ["models"], settings: ["editor"], updates: ["doctor"] };
 
 /** The pages that show traffic as it happens; the others ignore the once-a-second announcement of a routed request. */
 const LIVE_PAGES = new Set(["overview", "router", "sessions"]);
@@ -72,6 +74,8 @@ export function createStore(api) {
     profile: null,
     use: null,
     sessions: null,
+    /** When `sessions` was last read: what is shown of the teams is that old. */
+    sessionsAt: 0,
     router: null,
     mode: null,
     /** The whole `api/state`: tiers, targets, routes and the summary. */
@@ -126,6 +130,7 @@ export function createStore(api) {
     },
     sessions: async () => {
       data.sessions = await api.get("/sessions");
+      data.sessionsAt = Date.now();
     },
     router: async () => {
       data.router = await api.get("/router");
@@ -192,7 +197,7 @@ export function createStore(api) {
       }
     },
   };
-  let status = { ended: false, failure: "", message: null, loading: true };
+  let status = { ended: false, failure: "", message: null, loading: true, lost: null };
 
   function notify() {
     for (const listener of listeners) listener();
@@ -252,7 +257,7 @@ export function createStore(api) {
     /** Show another page (`profile` names the profile) and read what it shows. */
     open(page, name = "") {
       route.page = page;
-      route.name = page === "profile" || page === "add" ? name : "";
+      route.name = ["profile", "add", "session"].includes(page) ? name : "";
       if (page !== "profile") data.profile = null;
       data.login = null;
       const shown = store.reload(store.pageKeys());
@@ -277,6 +282,12 @@ export function createStore(api) {
     /** A line about the last write (or why it was refused), shown until the next read. */
     report(text, tone = "ok") {
       status = { ...status, message: { text, tone } };
+      notify();
+    },
+
+    /** The change feed dropped and comes back in `wait` ms, or is back (0): until then nothing shown is current. */
+    lost(wait) {
+      status = { ...status, lost: wait ? { until: Date.now() + wait } : null };
       notify();
     },
 

@@ -3,3 +3,5 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
+# Names of companies and products, written as they write them.
+doc-valid-idents = ["ChatGPT", "DPoP", "OpenAI", "OpenCode", "SigV4", "SuperGrok", ".."]

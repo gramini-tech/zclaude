@@ -32,28 +32,12 @@ pub struct Received {
 
 /// Open a URL in the user's browser. A failure only means the user opens the printed URL by hand.
 pub fn open_url(url: &str, env: &Env) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let (program, args): (&str, Vec<&str>) = match env.pick("BROWSER") {
-        Some(custom) => (custom, Vec::new()),
-        None => ("/usr/bin/open", Vec::new()),
-    };
-    #[cfg(not(target_os = "macos"))]
-    let (program, args): (&str, Vec<&str>) = match env.pick("BROWSER") {
-        Some(custom) => (custom, Vec::new()),
-        None if cfg!(windows) => ("cmd", vec!["/c", "start", ""]),
-        None => ("xdg-open", Vec::new()),
-    };
-    let mut command = std::process::Command::new(program);
-    command
-        .args(&args)
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    match command.status() {
+    let mut child =
+        crate::ui::browser::open(url, env.pick("BROWSER")).map_err(|e| e.to_string())?;
+    match child.wait() {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => Err(format!(
-            "{program} exited with status {}",
+            "the browser's opener exited with status {}",
             status.code().unwrap_or(1)
         )),
         Err(error) => Err(error.to_string()),

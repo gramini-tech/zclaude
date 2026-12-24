@@ -183,7 +183,7 @@ test("a profile is added as a stepper: provider, details, the daemon's sign-in, 
     /^Add a profile All profiles 1\. Provider 2\. Details 3\. Sign in 4\. Confirm 5\. Done An Anthropic account/u,
   );
   const cards = main.byTag("article");
-  assert.equal(cards.length, 6, "three to add, three the drivers do not serve yet");
+  assert.equal(cards.length, 5, "the ones the daemon features; the rest are searched for");
   buttonNamed(cards[0], "Choose").click();
   assert.equal(main.byClass("active")[0].textContent, "2. Details");
   const form = main.byTag("form")[0];
@@ -296,9 +296,16 @@ test("a sign-in the daemon refused says why and offers another try; a cancel and
 
 test("a Z.ai profile takes a key the daemon checks; a refused key is shown beside the form and nothing is kept", async () => {
   const world = daemon();
-  const zk = { name: "zk", provider: "zai", account: "signed out", signedIn: false };
+  const zk = { name: "zk", provider: "zai", account: "signed out", signedIn: false, dir: "/p/zk" };
   world.answers.profiles = [WORK, zk];
-  world.answers["profiles/zk/login"] = { name: "zk", signedIn: false, key: null, binding: null, flow: null };
+  world.answers["profiles/zk/login"] = {
+    name: "zk",
+    signedIn: false,
+    holds: "key",
+    key: null,
+    binding: null,
+    flow: null,
+  };
   world.refuse["POST profiles/zk/login"] = [
     400,
     { error: "Z.ai rejected that key (HTTP 401).", hint: "Copy a coding-plan key from the key page." },
@@ -313,7 +320,7 @@ test("a Z.ai profile takes a key the daemon checks; a refused key is shown besid
   form.dispatch("submit");
   await settled();
   const sent = world.writes()[0];
-  assert.deepEqual(sent.body, { zaiKey: { apiKey: "id.secret-secret-secret", source: "console" }, check: true });
+  assert.deepEqual(sent.body, { key: { apiKey: "id.secret-secret-secret", source: "console" }, check: true });
   assert.deepEqual(sent.headers, HEADERS);
   assert.match(read(main), /Z\.ai rejected that key \(HTTP 401\)\. Copy a coding-plan key from the key page\./u);
   assert.equal(main.byClass("active")[0].textContent, "3. Sign in");
@@ -322,6 +329,7 @@ test("a Z.ai profile takes a key the daemon checks; a refused key is shown besid
   world.answers["profiles/zk/login"] = {
     name: "zk",
     signedIn: true,
+    holds: "key",
     key: { source: "console", email: null },
     flow: null,
   };
@@ -352,16 +360,10 @@ test("a server of your own is added with its address and class from the drivers'
   const { app, main } = boot(world, { hash: "#add" });
   await app.start();
   const cards = main.byTag("article");
-  assert.equal(cards.length, 6, "every driver the daemon lists is a card");
   assert.deepEqual(
     cards.slice(0, 3).map((card) => card.byTag("h3")[0].textContent),
     ["An Anthropic account", "A Z.ai GLM Coding Plan", "A model server of your own (vLLM)"],
     "the cards are what the drivers say of themselves",
-  );
-  assert.equal(
-    buttonNamed(cards[3], "Not yet available").disabled,
-    true,
-    "a driver with no account yet is shown, not offered",
   );
   buttonNamed(cards[2], "Choose").click();
   const form = main.byTag("form")[0];
@@ -398,15 +400,18 @@ test("a server of your own is added with its address and class from the drivers'
 
 test("the request and the step come from what is typed and what the daemon says of the profile", () => {
   const draft = { name: " acme ", share: "config", url: "", model: "", tier: "T2" };
-  assert.deepEqual(addBody("zai", draft), {
+  assert.deepEqual(addBody({ id: "zai" }, draft), {
     name: "acme",
     provider: "zai",
     share: { config: true, history: false },
     mcp: false,
     trust: true,
   });
-  assert.equal(addBody("zai", { ...draft, share: "none" }).trust, false);
-  assert.equal(addBody("local", { ...draft, url: "https://m.example:9", model: " q " }).url, "https://m.example:9");
+  assert.equal(addBody({ id: "zai" }, { ...draft, share: "none" }).trust, false);
+  assert.equal(
+    addBody({ id: "local" }, { ...draft, url: "https://m.example:9", model: " q " }).url,
+    "https://m.example:9",
+  );
   const view = { finished: false, flowStarted: 5 };
   const profile = { provider: "anthropic" };
   assert.equal(stepOf({ profile: null, login: null, view }), 2);
@@ -416,15 +421,19 @@ test("the request and the step come from what is typed and what the daemon says 
   assert.equal(stepOf({ profile, login: running, view }), 3);
   assert.equal(stepOf({ profile, login: { signedIn: true }, view: { ...view, finished: true } }), 5);
   assert.equal(stepOf({ profile: { provider: "local" }, login: null, view }), 5);
+  const models = { provider: "openai", dir: null };
+  assert.equal(stepOf({ profile: models, login: { holds: "key", signedIn: true }, view }), 5);
+  assert.equal(stepOf({ profile: models, login: { holds: "subscription", signedIn: false }, view }), 3);
+  assert.equal(stepOf({ profile: models, login: { holds: "command", signedIn: null }, view }), 5);
 });
 
-test("a profile is signed out after a question naming it, in the way its provider needs; a folder is pinned to it", async () => {
+test("a profile is signed out after a question naming it, a folder is pinned to it", async () => {
   const world = daemon();
   const zk = { name: "zk", provider: "zai", signedIn: true, account: "Z.ai key" };
   world.answers.profiles = [WORK, zk];
-  world.answers["profiles/zk"] = { name: "zk", provider: "zai", zaiKey: { source: "console" } };
+  world.answers["profiles/zk"] = { name: "zk", provider: "zai", key: { source: "console" } };
   world.answers["profiles/zk/login"] = { name: "zk", signedIn: true, flow: null };
-  world.answers["profiles/work"] = { ...WORK, binding: { state: "bound" } };
+  world.answers["profiles/work"] = { ...WORK, dir: "/p/work", binding: { state: "bound" } };
   world.answers["profiles/work/login"] = { name: "work", signedIn: true, flow: null };
   const questions = [];
   const { app, main } = boot(world, {
@@ -454,6 +463,86 @@ test("a profile is signed out after a question naming it, in the way its provide
   await app.followHash("#profile/zk");
   buttonNamed(main, "Sign out").click();
   await settled();
-  assert.deepEqual(world.writes().at(-1).body, { step: "forget" });
+  assert.deepEqual(world.writes().at(-1).body, { step: "logout" });
   assert.match(read(main), /zk is signed out\./u);
+});
+
+test("an account that only serves models is found by name and asked for what its provider asks, its key and its plan", async () => {
+  const world = daemon();
+  const lake = { name: "lake", provider: "databricks", account: "Databricks API key", signedIn: true, dir: null };
+  world.answers.profiles = [WORK, lake];
+  world.answers["POST profiles"] = {
+    profile: { name: "lake", provider: "databricks" },
+    location: "file",
+    warnings: [],
+  };
+  world.answers["profiles/lake/login"] = { name: "lake", signedIn: true, holds: "key", flow: null };
+  const { app, main } = boot(world, { hash: "#add" });
+  await app.start();
+  const search = main.byTag("input").find((one) => one.getAttribute("type") === "search");
+  search.value = "datab";
+  search.dispatch("input");
+  const found = main.byTag("article").at(-1);
+  assert.match(read(found), /^Databricks, by an API key/u);
+  buttonNamed(found, "Choose").click();
+  const type = (at, value) => {
+    const field = main.byTag("form")[0].byTag("input")[at];
+    field.value = value;
+    field.dispatch("input");
+  };
+  type(0, "lake");
+  type(1, "dbc.cloud.example");
+  type(2, " key-not-real ");
+  type(4, "$3");
+  assert.equal(main.byTag("form")[0].byTag("input")[2].getAttribute("type"), "password");
+  main.byTag("form")[0].dispatch("submit");
+  await settled();
+  assert.deepEqual(world.writes()[0].body, {
+    name: "lake",
+    provider: "databricks",
+    way: "key",
+    asked: { host: "dbc.cloud.example" },
+    limits: { plan: "metered", dailyBudgetUsd: 3 },
+    apiKey: "key-not-real",
+    email: "",
+    check: true,
+  });
+  assert.equal(main.byClass("active")[0].textContent, "5. Done");
+});
+
+test("a subscription is signed in to by the daemon: the page shows the address, and the code where there is one", async () => {
+  const world = daemon();
+  const plan = { name: "plan", provider: "openai", account: "signed out", signedIn: false, dir: null };
+  world.answers.profiles = [WORK, plan];
+  world.answers["POST profiles"] = { profile: { name: "plan", provider: "openai" }, location: null, warnings: [] };
+  world.answers["POST profiles/plan/login"] = { state: "waiting", startedAtMs: 9 };
+  const login = { name: "plan", signedIn: false, holds: "subscription", provider: "OpenAI", flow: null };
+  world.answers["profiles/plan/login"] = login;
+  const { app, main } = boot(world, { hash: "#add" });
+  await app.start();
+  buttonNamed(
+    main.byTag("article").find((one) => read(one).startsWith("ChatGPT")),
+    "Choose",
+  ).click();
+  const way = main.byTag("form")[0].byTag("select")[0];
+  way.value = "subscription";
+  way.dispatch("change");
+  const [name] = main.byTag("form")[0].byTag("input");
+  assert.equal(main.byTag("form")[0].byTag("input").length, 1, "no key and no plan: the subscription says both");
+  name.value = "plan";
+  name.dispatch("input");
+  main.byTag("form")[0].dispatch("submit");
+  await settled();
+  assert.equal(world.writes()[0].body.way, "subscription");
+  assert.equal(world.writes()[0].body.limits, null);
+  assert.equal(main.byClass("active")[0].textContent, "3. Sign in");
+  main.byTag("form")[0].dispatch("submit");
+  await settled();
+  assert.deepEqual(world.writes().at(-1).body, { step: "start" });
+  const flow = { state: "waiting", url: "https://auth.example/device", userCode: "ABCD-1234", startedAtMs: 9 };
+  world.answers["profiles/plan/login"] = { ...login, flow };
+  await app.store.handle({ kind: "profiles", login: "waiting" });
+  assert.match(read(main), /ABCD-1234 Open the page on any device/u);
+  assert.equal(main.byTag("form").length, 0, "nothing is pasted back");
+  assert.ok(buttonNamed(main, "Cancel the sign-in"));
 });

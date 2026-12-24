@@ -13,44 +13,7 @@ use crate::providers::{HeaderPolicy, Outbound, Upstream, wire};
 /// router announces itself as its own agent.
 pub const ALLOWED_HEADERS: &[&str] = &["anthropic-version", "content-type", "accept"];
 
-/// Claude Code's first system block. Anthropic strips it only when unchanged; Z.ai would
-/// read it as prompt text.
-use crate::providers::wire::BILLING_PREFIX;
-
-/// The first system entry, removed when it is the attribution block. A system prompt of
-/// one string loses its first line the same way.
-fn strip_billing_block(body: &mut Value) {
-    let Some(system) = body.get_mut("system") else {
-        return;
-    };
-    match system {
-        Value::Array(blocks) => {
-            let first_is_billing = blocks
-                .first()
-                .and_then(|b| b.get("text"))
-                .and_then(Value::as_str)
-                .is_some_and(|t| t.trim_start().starts_with(BILLING_PREFIX));
-            if first_is_billing {
-                blocks.remove(0);
-            }
-            if blocks.is_empty() {
-                body.as_object_mut().map(|o| o.remove("system"));
-            }
-        }
-        Value::String(text) if text.trim_start().starts_with(BILLING_PREFIX) => {
-            let rest = text
-                .split_once('\n')
-                .map_or("", |(_, rest)| rest)
-                .to_owned();
-            if rest.trim().is_empty() {
-                body.as_object_mut().map(|o| o.remove("system"));
-            } else {
-                *text = rest;
-            }
-        }
-        _ => {}
-    }
-}
+use crate::providers::messages::strip_billing_block;
 
 /// GLM-5.3 and later always think: `thinking: {type: "disabled"}` is a 400 (code 1210), so
 /// the field is dropped and the model does what it always does.

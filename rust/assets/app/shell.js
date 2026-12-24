@@ -11,6 +11,7 @@ import { createProfileDetailPage } from "./pages/profile-detail.js";
 import { createProfilesPage } from "./pages/profiles.js";
 import { createRolesPage } from "./pages/roles.js";
 import { createRouterPage } from "./pages/router.js";
+import { createSessionPage } from "./pages/session.js";
 import { createSessionsPage } from "./pages/sessions.js";
 import { createSettingsPage } from "./pages/settings.js";
 import { createSyncPage } from "./pages/sync.js";
@@ -28,15 +29,17 @@ export const NAV = [
   ["updates", "Updates"],
 ];
 
-/** Pages the hash can name that the nav does not list: one profile, and the add stepper (with the profile it is adding once it exists). */
-const NAMED = new Set(["profile", "add"]);
+/** Pages the hash can name that the nav does not list: one profile, one session, and the add stepper (with the profile it is adding once it exists). */
+const NAMED = new Set(["profile", "session", "add"]);
 
 /** The page and profile a hash names; anything else is the overview. */
 export function parseHash(hash) {
   const [page, ...rest] = String(hash ?? "")
     .replace(/^#\/?/u, "")
     .split("/");
-  if (page === "profile" && rest.length > 0) return { page, name: decodeURIComponent(rest.join("/")) };
+  if ((page === "profile" || page === "session") && rest.length > 0) {
+    return { page, name: decodeURIComponent(rest.join("/")) };
+  }
   if (page === "add") return { page, name: rest.length > 0 ? decodeURIComponent(rest.join("/")) : "" };
   return { page: NAV.some(([id]) => id === page) ? page : "overview", name: "" };
 }
@@ -103,6 +106,7 @@ function createActions(api, store, confirm, open) {
   }
 
   return {
+    api,
     confirm,
     changed: store.touch,
     /** Show another page (`profile` names the one); a write that moved a profile follows it. */
@@ -145,16 +149,16 @@ function createActions(api, store, confirm, open) {
         ["login"],
         () => "The sign-in was cancelled.",
       ),
-    /** A Z.ai key, checked with Z.ai by the daemon before it is stored. */
-    saveZaiKey: (name, apiKey) =>
+    /** A key, checked with its provider by the daemon before it is stored. */
+    saveKey: (name, apiKey) =>
       form(
-        () => api.post(`/profiles/${enc(name)}/login`, { zaiKey: { apiKey, source: "console" }, check: true }),
+        () => api.post(`/profiles/${enc(name)}/login`, { key: { apiKey, source: "console" }, check: true }),
         ["login", "profiles", "profile"],
         () => `The key was stored for ${name}.`,
       ),
-    logout: (name, provider) =>
+    logout: (name) =>
       write(
-        () => api.post(`/profiles/${enc(name)}/login`, { step: provider === "zai" ? "forget" : "logout" }),
+        () => api.post(`/profiles/${enc(name)}/login`, { step: "logout" }),
         ["login", "profiles", "profile"],
         () => `${name} is signed out.`,
       ),
@@ -356,6 +360,7 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
     profiles: createProfilesPage(actions),
     profile: createProfileDetailPage(actions),
     sessions: createSessionsPage(actions),
+    session: createSessionPage(actions),
     router: createRouterPage(actions),
     roles: createRolesPage(actions),
     add: createAddPage(actions),
@@ -365,23 +370,53 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
   };
   let view = null;
 
+  /**
+   * A page that is `kept` hands back the same node each time and updates it
+   * itself, so only the lines above it are redrawn: a log keeps its scroll and
+   * a box keeps what is typed in it.
+   */
+  const above = el("div", {});
+  let kept = null;
+
   function drawMain(data) {
     const { message } = data;
     const ended = "This page's session has ended: open it again with `cdeck open`.";
-    const parts = [
+    const lines = [
       data.ended ? notice(ended, "error") : null,
       data.failure ? notice(data.failure, "error") : null,
       message ? notice(message.text, message.tone) : null,
-      pages[route.page].render(data, { now: now() }),
-    ];
-    view.main.replaceChildren(...parts.filter(Boolean));
+    ].filter(Boolean);
+    const page = pages[route.page];
+    const node = page.render(data, { now: now() });
+    if (!page.kept) {
+      kept = null;
+      view.main.replaceChildren(...lines, node);
+      return;
+    }
+    above.replaceChildren(...lines);
+    if (kept !== node) view.main.replaceChildren(above, node);
+    kept = node;
   }
 
+  let drawn = "";
+
   function drawNav() {
+    // A session belongs to Sessions.
+    const current = route.page === "session" ? "sessions" : route.page;
+    if (current === drawn) return;
+    drawn = current;
     const links = NAV.map(([id, label]) =>
-      el("a", { href: `#${id}`, class: id === route.page ? "active" : "", text: label }),
+      el("a", { href: `#${id}`, class: id === current ? "active" : "", text: label }),
     );
-    view.nav.replaceChildren(...links);
+    // On a narrow screen the links give way to one dropdown (app.css).
+    const picker = el(
+      "select",
+      { class: "nav-select", "aria-label": "Page" },
+      ...NAV.map(([id, label]) => el("option", { value: id, text: label })),
+    );
+    picker.value = current;
+    picker.addEventListener("change", () => navigate(picker.value));
+    view.nav.replaceChildren(...links, picker);
   }
 
   function render() {
@@ -392,6 +427,7 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
 
   /** Show a page; the hash follows it, so a refresh or the history returns to it. */
   async function navigate(page, name = "") {
+    if (route.page && (route.page !== page || route.name !== name)) pages[route.page].leave?.();
     await store.open(page, name);
     route.page = page;
     route.name = name;

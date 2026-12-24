@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -40,16 +40,28 @@ struct View {
     /// `waiting` (for the browser or a pasted code), `judging`, or `done`.
     state: &'static str,
     url: Option<String>,
+    /// The short code the person types at that address, where a sign-in works by one.
+    user_code: Option<String>,
     started_at_ms: i64,
     /// What `finish` said, or why the sign-in ended without one.
     result: Option<Value>,
 }
 
+/// What a sign-in is made of while it runs.
+pub(crate) enum Running {
+    /// Claude Code's own `auth login`, and where a pasted code goes.
+    Claude {
+        stdin: Option<ChildStdin>,
+        child: Arc<Mutex<Child>>,
+    },
+    /// One of cdeck's own (`accounts::oauth_flow`), which stops when this says so.
+    Ours(Arc<AtomicBool>),
+}
+
 struct Flow {
     id: u64,
     view: View,
-    stdin: Option<ChildStdin>,
-    child: Arc<Mutex<Child>>,
+    running: Running,
 }
 
 static FLOWS: Mutex<Option<HashMap<String, Flow>>> = Mutex::new(None);
@@ -82,6 +94,7 @@ pub fn view(name: &str) -> Option<Value> {
             json!({
                 "state": flow.view.state,
                 "url": flow.view.url,
+                "userCode": flow.view.user_code,
                 "startedAtMs": flow.view.started_at_ms,
                 "result": flow.view.result,
             })
@@ -100,6 +113,58 @@ fn update(name: &str, id: u64, change: impl FnOnce(&mut Flow)) -> bool {
                 true
             })
     })
+}
+
+/// A sign-in of `name` begins, in place of any before it. Answers its id and when it began.
+pub(crate) fn open(name: &str, running: Running) -> (u64, i64) {
+    cancel(name);
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let started_at_ms = Now::real().ms;
+    let view = View {
+        state: "waiting",
+        url: None,
+        user_code: None,
+        started_at_ms,
+        result: None,
+    };
+    with_flows(|flows| flows.insert(name.to_owned(), Flow { id, view, running }));
+    changed(name, "waiting");
+    (id, started_at_ms)
+}
+
+/// What the person has to open, and the code to type there where there is one.
+pub(crate) fn shown(name: &str, id: u64, url: &str, user_code: Option<&str>) {
+    let known = update(name, id, |flow| {
+        flow.view.url = Some(url.to_owned());
+        flow.view.user_code = user_code.map(str::to_owned);
+    });
+    if known {
+        changed(name, "waiting");
+    }
+}
+
+/// The person is through; what they signed in to is looked at. False when this sign-in was
+/// cancelled or replaced meanwhile: there is nothing to judge.
+pub(crate) fn judging(name: &str, id: u64) -> bool {
+    let known = update(name, id, |flow| {
+        flow.view.state = "judging";
+        if let Running::Claude { stdin, .. } = &mut flow.running {
+            *stdin = None;
+        }
+    });
+    if known {
+        changed(name, "judging");
+    }
+    known
+}
+
+/// The end of a sign-in, with what came of it.
+pub(crate) fn done(name: &str, id: u64, result: Value) {
+    update(name, id, |flow| {
+        flow.view.state = "done";
+        flow.view.result = Some(result);
+    });
+    changed(name, "done");
 }
 
 /// `POST profiles/{name}/login {step: "start", sso?, console?, email?}`.
@@ -140,24 +205,11 @@ pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Result<Value, Api
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let child = Arc::new(Mutex::new(child));
-    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
-    let started = View {
-        state: "waiting",
-        url: None,
-        started_at_ms: now.ms,
-        result: None,
+    let running = Running::Claude {
+        stdin,
+        child: Arc::clone(&child),
     };
-    with_flows(|flows| {
-        flows.insert(
-            profile.name.clone(),
-            Flow {
-                id,
-                view: started.clone(),
-                stdin,
-                child: Arc::clone(&child),
-            },
-        );
-    });
+    let (id, started_at_ms) = open(&profile.name, running);
     let name = profile.name.clone();
     if let Some(stdout) = stdout {
         let name = name.clone();
@@ -166,18 +218,15 @@ pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Result<Value, Api
     let (home, env) = (ctx.home.clone(), ctx.env.clone());
     let judged = profile.clone();
     std::thread::spawn(move || wait(&home, &env, &judged, id, &child, &handle));
-    changed(&name, "waiting");
-    Ok(json!({ "state": started.state, "startedAtMs": started.started_at_ms }))
+    Ok(json!({ "state": "waiting", "startedAtMs": started_at_ms }))
 }
 
 /// The address Claude Code prints for the browser is the first line that is a link.
 fn read_address(name: &str, id: u64, stdout: std::process::ChildStdout) {
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         let line = line.trim();
-        if line.starts_with("https://")
-            && update(name, id, |flow| flow.view.url = Some(line.to_owned()))
-        {
-            changed(name, "waiting");
+        if line.starts_with("https://") {
+            shown(name, id, line, None);
         }
     }
 }
@@ -208,14 +257,10 @@ fn wait(
     };
     let name = profile.name.as_str();
     // Cancelled or replaced while it waited: nothing to judge.
-    if !update(name, id, |flow| {
-        flow.view.state = "judging";
-        flow.stdin = None;
-    }) {
+    if !judging(name, id) {
         let _ = take(handle);
         return;
     }
-    changed(name, "judging");
     let result = match code {
         Some(0) => judge(home, env, profile, handle),
         Some(code) => {
@@ -227,14 +272,11 @@ fn wait(
             ended("The sign-in was not finished in 10 minutes.")
         }
     };
-    update(name, id, |flow| {
-        flow.view.state = "done";
-        flow.view.result = Some(result);
-    });
-    changed(name, "done");
+    done(name, id, result);
 }
 
-fn ended(why: &str) -> Value {
+/// A sign-in that ended without a login: why, and that nothing was changed.
+pub(crate) fn ended(why: &str) -> Value {
     json!({ "ok": false, "why": why, "fix": "Start the sign-in again.", "restored": true })
 }
 
@@ -280,7 +322,10 @@ pub fn paste(name: &str, call: &Call) -> Result<Value, ApiError> {
         let flow = flows
             .get_mut(name)
             .filter(|flow| flow.view.state == "waiting")?;
-        let stdin = flow.stdin.as_mut()?;
+        let Running::Claude { stdin, .. } = &mut flow.running else {
+            return None;
+        };
+        let stdin = stdin.as_mut()?;
         Some(writeln!(stdin, "{code}").and_then(|()| stdin.flush()))
     });
     match wrote {
@@ -298,7 +343,10 @@ pub fn cancel(name: &str) -> Value {
     let removed = with_flows(|flows| flows.remove(name));
     let had = removed.is_some();
     if let Some(flow) = removed {
-        kill(&flow.child);
+        match &flow.running {
+            Running::Claude { child, .. } => kill(child),
+            Running::Ours(stop) => stop.store(true, Ordering::Relaxed),
+        }
         changed(name, "cancelled");
     }
     json!({ "cancelled": had })

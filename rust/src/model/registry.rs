@@ -24,7 +24,9 @@
 //!
 //! Which facts a provider holds comes from its driver: one Claude Code runs on directly (its
 //! `launch_env`) holds a [`Login`] with its config directory, a `NoAuth` one holds a [`Server`],
-//! a key provider holds neither and carries `endpoint`, `limits` and `headers` alone. `server.standIn` is the
+//! a key provider holds neither and carries `endpoint`, `limits` and `headers` alone, with
+//! `auth` (`key`, `subscription`, `command`) for the way in it uses and `asked` for what its provider
+//! needed to know (a region, a project). `server.standIn` is the
 //! tier the model stands in for (`T1` to `T5`; `T4` is haiku work); a model serves that tier and every
 //! weaker one, and never more than one above its own table tier (`Tiers::serving`).
 //!
@@ -44,7 +46,7 @@ use crate::model::paths::canonical_config_dir;
 use crate::model::roles::{self, Role};
 use crate::model::store::{self, Read};
 use crate::model::tiers::Tier;
-use crate::providers::{AuthKind, ProviderId};
+use crate::providers::{AuthKind, AuthScheme, ProviderId, Way};
 
 pub const REGISTRY_VERSION: u64 = 2;
 
@@ -246,7 +248,7 @@ where
     Ok(roles::from_value(Some(&value)))
 }
 
-fn deserialize_headers<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+fn deserialize_texts<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -254,7 +256,7 @@ where
     if value.is_null() {
         return Ok(BTreeMap::new());
     }
-    let bad = || serde::de::Error::custom("headers are a name to a string");
+    let bad = || serde::de::Error::custom("headers and asked are a name to a string");
     let object = value.as_object().ok_or_else(bad)?;
     let mut out = BTreeMap::new();
     for (name, text) in object {
@@ -275,6 +277,12 @@ pub struct Profile {
     #[serde(default, deserialize_with = "deserialize_login")]
     pub login: Option<Login>,
     pub server: Option<Server>,
+    /// The way in it uses, where its provider has more than one.
+    #[serde(default)]
+    pub auth: Option<Way>,
+    /// What the provider needed to know of the account (a region, a project), by name.
+    #[serde(default, deserialize_with = "deserialize_texts")]
+    pub asked: BTreeMap<String, String>,
     /// Another upstream than the provider's own.
     pub endpoint: Option<String>,
     /// Quotas the owner declared, for a provider with no usage source (an object, kept verbatim).
@@ -284,13 +292,23 @@ pub struct Profile {
     /// their limits and are one account).
     pub identity: Option<String>,
     /// Extra upstream headers, under the drivers' deny-list ([`crate::providers::refused_header`]).
-    #[serde(default, deserialize_with = "deserialize_headers")]
+    #[serde(default, deserialize_with = "deserialize_texts")]
     pub headers: BTreeMap<String, String>,
     /// What the router may give it (empty: unassigned, as before roles).
     #[serde(default, deserialize_with = "deserialize_roles")]
     pub roles: Vec<Role>,
     #[serde(default, deserialize_with = "deserialize_lock")]
     pub lock: Option<Lock>,
+}
+
+/// Names to texts as the record writes them.
+fn texts_value(texts: &BTreeMap<String, String>) -> Value {
+    Value::Object(
+        texts
+            .iter()
+            .map(|(name, text)| (name.clone(), text.clone().into()))
+            .collect(),
+    )
 }
 
 /// What a provider's facts are, from its driver: whether Claude Code runs on one of its
@@ -318,6 +336,8 @@ impl Default for Profile {
             created_at: None,
             login: None,
             server: None,
+            auth: None,
+            asked: BTreeMap::new(),
             endpoint: None,
             limits: None,
             identity: None,
@@ -380,6 +400,12 @@ impl Profile {
                 }),
             );
         }
+        if let Some(way) = self.auth {
+            out.insert("auth".into(), way.as_str().into());
+        }
+        if !self.asked.is_empty() {
+            out.insert("asked".into(), texts_value(&self.asked));
+        }
         if let Some(endpoint) = &self.endpoint {
             out.insert("endpoint".into(), endpoint.clone().into());
         }
@@ -390,12 +416,7 @@ impl Profile {
             out.insert("identity".into(), identity.clone().into());
         }
         if !self.headers.is_empty() {
-            let headers: Map<String, Value> = self
-                .headers
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone().into()))
-                .collect();
-            out.insert("headers".into(), Value::Object(headers));
+            out.insert("headers".into(), texts_value(&self.headers));
         }
         if !self.roles.is_empty() {
             out.insert("roles".into(), roles::to_value(&self.roles));
@@ -476,6 +497,19 @@ impl Profile {
     #[must_use]
     pub fn may_run_session(&self) -> bool {
         self.roles.is_empty() || self.roles.iter().any(|r| r.runs_sessions())
+    }
+
+    /// How the account is signed in and kept: its provider's scheme for the way it uses.
+    #[must_use]
+    pub fn scheme(&self) -> Option<&'static AuthScheme> {
+        crate::providers::scheme(self.provider, self.auth)
+    }
+
+    /// Whether it is an account that serves models and nothing more: Claude Code does not run on
+    /// it (no login), and it is no server of the owner's own.
+    #[must_use]
+    pub const fn is_model_account(&self) -> bool {
+        self.login.is_none() && self.server.is_none()
     }
 
     /// The canonical config directory of a login.
@@ -609,7 +643,8 @@ impl Registry {
     /// profile's, else `default_dir`, else an error), `share` (`{config, history}`; a flag
     /// left out is on), `account` (a binding; absent or null keeps the existing one's). A
     /// server: `url`, `network`, `model` (`{id, contextWindow, tools}`), `standIn`. Any:
-    /// `label`, `endpoint`, `limits` (an object), `headers` (an object, under the deny-list),
+    /// `label`, `auth` (the way in), `asked` (what the provider needed to know), `endpoint`,
+    /// `limits` (an object), `headers` (an object, under the deny-list),
     /// `roles`, `lock`. `now` is the clock's ISO time for a new profile's `createdAt`;
     /// `cwd` resolves a relative `dir`. Which account, roles and a lock outlive a re-register
     /// that does not name them.
@@ -635,7 +670,9 @@ impl Registry {
             None
         };
         let limits = put_limits(entry, &name)?;
-        let headers = put_headers(entry, &name)?;
+        let headers = put_texts(entry, "headers", &name)?;
+        let auth = put_way(entry, provider, &name)?;
+        let asked = put_texts(entry, "asked", &name)?;
         let profile = Profile {
             name,
             provider,
@@ -647,6 +684,8 @@ impl Registry {
             ),
             login,
             server,
+            auth,
+            asked,
             endpoint: text(entry, "endpoint"),
             limits,
             identity: text(entry, "identity").or_else(|| existing.and_then(|p| p.identity.clone())),
@@ -666,7 +705,7 @@ impl Registry {
     }
 
     /// Known fields replaced in place: `label`, `share` (merged flag by flag), `account`,
-    /// `endpoint`, `limits`, `headers`, `roles`, `lock`; anything else is ignored. `Ok(None)`
+    /// `auth`, `asked`, `endpoint`, `limits`, `headers`, `roles`, `lock`; anything else is ignored. `Ok(None)`
     /// when there is no such profile.
     pub fn patch(&mut self, name: &str, patch: &Value) -> Result<Option<Profile>, PutError> {
         let Some(current) = self.get(name) else {
@@ -686,8 +725,8 @@ impl Registry {
                             }
                         }
                     }
-                    "label" | "server" | "endpoint" | "limits" | "identity" | "headers"
-                    | "roles" | "lock" => {
+                    "label" | "server" | "auth" | "asked" | "endpoint" | "limits" | "identity"
+                    | "headers" | "roles" | "lock" => {
                         out.insert(key.clone(), value.clone());
                     }
                     _ => {}
@@ -753,12 +792,8 @@ fn put_provider(entry: &Value, name: &str) -> Result<ProviderId, PutError> {
         None | Some("") => Ok(ProviderId::Anthropic),
         Some(word) => ProviderId::parse(word).ok_or_else(|| {
             PutError::Invalid(format!(
-                "\"{name}\": \"{word}\" is not a provider. Use {}.",
-                ProviderId::ALL
-                    .iter()
-                    .map(|id| id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                "\"{name}\": \"{word}\" is not a provider. Use {}, or one `cdeck account providers` lists.",
+                ProviderId::BUILT_IN.map(ProviderId::as_str).join(", ")
             ))
         }),
     }
@@ -858,13 +893,33 @@ fn put_limits(entry: &Value, name: &str) -> Result<Option<Map<String, Value>>, P
     }
 }
 
-/// The extra upstream headers, each a string, under the drivers' deny-list.
-fn put_headers(entry: &Value, name: &str) -> Result<BTreeMap<String, String>, PutError> {
-    match entry.get("headers") {
+/// Names to texts: the extra upstream headers, or what the provider asked.
+fn put_texts(entry: &Value, field: &str, name: &str) -> Result<BTreeMap<String, String>, PutError> {
+    match entry.get(field) {
         None | Some(Value::Null) => Ok(BTreeMap::new()),
         Some(given) => serde_json::from_value(given.clone())
-            .map_err(|_| PutError::Invalid(format!("\"{name}\": headers are a name to a string."))),
+            .map_err(|_| PutError::Invalid(format!("\"{name}\": {field} is a name to a string."))),
     }
+}
+
+/// The way in a client names, one the provider has.
+fn put_way(entry: &Value, provider: ProviderId, name: &str) -> Result<Option<Way>, PutError> {
+    let Some(word) = text(entry, "auth") else {
+        return Ok(None);
+    };
+    let schemes = crate::providers::driver(provider).auth();
+    Way::parse(&word)
+        .filter(|way| {
+            schemes
+                .iter()
+                .any(|s| s.enabled && s.kind.way() == Some(*way))
+        })
+        .map(Some)
+        .ok_or_else(|| {
+            PutError::Invalid(format!(
+                "\"{name}\": {provider} is not signed in to by \"{word}\"."
+            ))
+        })
 }
 
 /// Replace `share` (flag by flag) and `account` in a record's `login`.

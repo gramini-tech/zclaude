@@ -47,7 +47,7 @@ impl Driver for Local {
 
     /// The server's URL is the account's endpoint; without one there is nowhere to send it.
     fn prepare(&self, out: &Outbound<'_>) -> Result<Upstream, Unsupported> {
-        let Some(base) = out.endpoint else {
+        let Some(base) = out.access.endpoint.as_deref() else {
             return Err(Unsupported(format!("{} has no URL", out.account)));
         };
         Ok(messages::prepare(

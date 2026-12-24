@@ -27,7 +27,11 @@ function apply(node, key, value) {
  * undefined or false is left out, so a view can pass what it chose not to show.
  */
 export function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
+  return fill(document.createElement(tag), props, children);
+}
+
+/** The same, on a node made elsewhere: one of the SVG namespace, or one a page keeps across redraws. */
+export function fill(node, props = {}, children = []) {
   for (const [key, value] of Object.entries(props)) {
     if (![undefined, null, false].includes(value)) apply(node, key, value);
   }

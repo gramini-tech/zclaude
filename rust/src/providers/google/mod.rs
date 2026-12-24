@@ -7,7 +7,7 @@
 //!   account (`google:<project>`); a key alone does not name its project, so the owner states
 //!   it at `account add`.
 //! - **Windows are counted** from the router's ledger against limits the owner declares
-//!   (`windows`), since Google exposes no usage source, and priced from a small table
+//!   (`providers::counted`), since Google exposes no usage source, and priced from a small table
 //!   (`prices`) for credits and metered budgets.
 //! - **The data rule** (`rule`): a free key takes no repository content.
 //! - **At most one retry** per account (`verdict`).
@@ -16,14 +16,11 @@
 //! anything here but `catalog`, which the cataloguer's thread calls.
 
 mod catalog;
-pub mod limits;
-mod pacific;
 pub mod prices;
 mod request;
 pub mod rule;
 pub mod signatures;
 mod verdict;
-pub mod windows;
 
 #[cfg(test)]
 mod tests;
@@ -33,15 +30,14 @@ use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
-pub use limits::{Limits, Plan};
 pub use rule::takes;
-pub use windows::counted_windows;
 
+use super::limits::{Limits, Plan};
 use super::translate::gemini::{Gemini, MemorySignatures};
 use super::{
-    AuthKind, AuthScheme, Billing, Caps, Credential, Driver, HeaderPolicy, Isolation, ModelEntry,
-    Outbound, ProviderId, Refresher, Reply, SignIn, Thinking, Translator, Unsupported, Upstream,
-    Verdict,
+    Access, AuthKind, AuthScheme, Billing, Caps, Driver, HeaderPolicy, Isolation, ModelEntry,
+    Outbound, ProviderId, Question, Refresher, Reply, SignIn, Thinking, Translator, Unsupported,
+    Upstream, Verdict,
 };
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -52,6 +48,9 @@ pub const API_BASE: &str = "https://generativelanguage.googleapis.com";
 pub const KEY_HEADER: &str = "x-goog-api-key";
 /// The environment variable the key is read from at sign-in.
 pub const KEY_ENV: &str = "GEMINI_API_KEY";
+
+/// What is asked for beside the key: the project it belongs to.
+pub const PROJECT: &str = "project";
 
 static AUTH: [AuthScheme; 1] = [AuthScheme {
     kind: AuthKind::ApiKey,
@@ -140,6 +139,18 @@ impl Driver for Google {
         &AUTH
     }
 
+    fn asks(&self) -> Vec<Question> {
+        vec![Question {
+            name: PROJECT.to_owned(),
+            default: None,
+            environment: Vec::new(),
+        }]
+    }
+
+    fn keys_page(&self) -> Option<&'static str> {
+        Some("https://aistudio.google.com/apikey")
+    }
+
     fn label(&self) -> &'static str {
         "Google Gemini"
     }
@@ -170,7 +181,7 @@ impl Driver for Google {
 
     /// From the profile's declared `limits`; a declaration that is absent or incomplete is Free.
     fn billing(&self, declared: &Value) -> Billing {
-        Limits::from_declared(declared).billing()
+        Limits::from_declared(declared, Plan::Free).billing()
     }
 
     fn caps(&self, model: &ModelEntry) -> Caps {
@@ -187,12 +198,8 @@ impl Driver for Google {
         }
     }
 
-    fn catalog(
-        &self,
-        endpoint: Option<&str>,
-        credential: &Credential,
-    ) -> Result<Vec<ModelEntry>, String> {
-        catalog::list(endpoint.unwrap_or(API_BASE), credential)
+    fn catalog(&self, at: &Access) -> Result<Vec<ModelEntry>, String> {
+        catalog::list(at.endpoint.as_deref().unwrap_or(API_BASE), &at.credential)
     }
 
     fn plan(&self, billing: &Billing) -> Option<&'static str> {

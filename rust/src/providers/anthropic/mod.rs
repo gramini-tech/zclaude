@@ -23,9 +23,9 @@ use http::HeaderMap;
 use serde_json::Value;
 
 use super::{
-    AuthKind, AuthScheme, Billing, Caps, Credential, Driver, HeaderPolicy, Isolation, ModelEntry,
-    Outbound, PollFailure, ProviderId, Reading, Refresher, Reply, SignIn, Thinking, Unsupported,
-    Upstream, Verdict, Window,
+    Access, AuthKind, AuthScheme, Billing, Caps, Credential, Driver, HeaderPolicy, Isolation,
+    ModelEntry, Outbound, PollFailure, ProviderId, Reading, Refresher, Reply, SignIn, Thinking,
+    Unsupported, Upstream, Verdict, Window,
 };
 
 /// Where the Messages API is.
@@ -107,12 +107,8 @@ impl Driver for Anthropic {
         }
     }
 
-    fn catalog(
-        &self,
-        endpoint: Option<&str>,
-        credential: &Credential,
-    ) -> Result<Vec<ModelEntry>, String> {
-        catalog::list(endpoint.unwrap_or(MODELS_URL), credential)
+    fn catalog(&self, at: &Access) -> Result<Vec<ModelEntry>, String> {
+        catalog::list(at.endpoint.as_deref().unwrap_or(MODELS_URL), &at.credential)
     }
 
     fn poll(

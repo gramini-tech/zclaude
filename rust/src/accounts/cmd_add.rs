@@ -9,18 +9,9 @@ use crate::model::paths::{Home, PathError, folds_case, validate_profile_name};
 use serde_json::{Value, json};
 
 use crate::accounts::client;
-use crate::providers::{ProviderId, driver, listing};
+use crate::accounts::cmd_model::{self, provider_named};
+use crate::providers::{ProviderId, driver, models_only};
 use crate::ui::wizard;
-
-/// The providers `account add` takes, as the drivers declare them.
-#[must_use]
-pub(crate) fn addable() -> Vec<&'static str> {
-    listing()
-        .into_iter()
-        .filter(|entry| entry.enabled)
-        .map(|entry| entry.id.as_str())
-        .collect()
-}
 
 /// A refused name as Node words it.
 pub(crate) fn name_error(error: &PathError) -> CliError {
@@ -77,22 +68,6 @@ pub(crate) fn name_hint(error: &PathError) -> String {
         _ => String::new(),
     }
 }
-/// `--provider` as one the drivers take (`OpenAI` and `xAI` are listed as disabled until
-/// theirs land), or a usage error.
-pub(crate) fn parse_provider(value: Option<&str>) -> Result<Option<ProviderId>, CliError> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let known = addable();
-    ProviderId::parse(value)
-        .filter(|id| known.contains(&id.as_str()))
-        .map(Some)
-        .ok_or_else(|| {
-            CliError::usage(format!("--provider does not accept \"{value}\"."))
-                .with_hint(format!("Use {}.", known.join(", ")))
-        })
-}
-
 /// What the main setup would lend a new profile.
 struct Seed {
     source: Value,
@@ -144,7 +119,7 @@ pub(crate) fn parse_share(value: Option<&str>) -> Result<Option<(bool, bool)>, C
 pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
     let interactive = cli::interactive();
     let given = parsed.arg(1);
-    let provider_flag = parse_provider(parsed.value("provider"))?;
+    let provider_flag = parsed.value("provider").map(provider_named).transpose()?;
     if !interactive && (given.is_none() || provider_flag.is_none()) {
         return Err(CliError::usage(
             "Adding a profile without a terminal needs both a name and a provider.",
@@ -165,8 +140,8 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
     if provider == ProviderId::Local {
         return add_local(parsed, env, &client, &name, interactive);
     }
-    if provider == ProviderId::Google {
-        return add_google(parsed, env, &client, &name, interactive);
+    if models_only(provider) {
+        return cmd_model::add(parsed, env, &client, provider, &name, interactive);
     }
     let share = ask_share(parsed.value("share"), interactive)?;
     // Trusted folders come along whenever settings are shared; MCP servers are
@@ -221,9 +196,26 @@ fn ask_provider(flag: Option<ProviderId>, interactive: bool) -> Result<ProviderI
         .with_hint("Example: cdeck account add work --provider anthropic --no-login"));
     }
     let choice = wizard::ask(&mut wizard::provider())?;
-    ProviderId::parse(&choice).ok_or_else(|| {
-        CliError::internal(format!("{choice} is not a provider this cdeck can add."))
-    })
+    if choice != wizard::ANOTHER {
+        return provider_named(&choice);
+    }
+    // A name, a pasted key or an address: whatever finds the provider. Typed without echo,
+    // since it may be a key.
+    loop {
+        let typed = wizard::ask(&mut wizard::provider_search())?;
+        let found = crate::providers::keyed::search(&typed);
+        match found.rows.as_slice() {
+            [] => cli::warn("No provider matches that."),
+            [only] => return Ok(ProviderId::Keyed(&only.id)),
+            several => {
+                let rows: Vec<(&str, &str)> = several
+                    .iter()
+                    .map(|row| (row.id.as_str(), row.name.as_str()))
+                    .collect();
+                return provider_named(&wizard::ask(&mut wizard::which_provider(&rows))?);
+            }
+        }
+    }
 }
 
 /// What the new profile shares, from `--share` or a question.
@@ -239,7 +231,7 @@ fn ask_share(flag: Option<&str>, interactive: bool) -> Result<(bool, bool), CliE
 }
 
 /// Sign a new profile in, or take it away again when that does not finish.
-fn first_sign_in(
+pub(crate) fn first_sign_in(
     record: &Value,
     record_name: &str,
     parsed: &Parsed,
@@ -367,87 +359,6 @@ fn add_local(
         ));
     }
     cli::info("  It takes work when the router is on (`cdeck router on`).");
-    Ok(exit::OK)
-}
-
-/// The Gemini key: `GEMINI_API_KEY` where there is no terminal (or `--api-key` was not given),
-/// else typed without echo.
-pub(crate) fn gemini_key(
-    parsed: &Parsed,
-    env: &Env,
-    interactive: bool,
-) -> Result<String, CliError> {
-    if let Some(key) = env.pick(crate::providers::google::KEY_ENV)
-        && (!interactive || !parsed.flag("apiKey"))
-    {
-        return Ok(key.to_owned());
-    }
-    if !interactive {
-        return Err(CliError::usage(
-            "A Google profile needs its Gemini key: set GEMINI_API_KEY, or run this in a terminal.",
-        ));
-    }
-    Ok(
-        wizard::ask_secret(&mut wizard::gemini_key(), "The Gemini key")?
-            .trim()
-            .to_owned(),
-    )
-}
-
-/// `account add <name> --provider google --project <id> [--limits <json>] [--email <address>]`:
-/// the key (`GEMINI_API_KEY` or typed), the project it belongs to and the limits declared for it.
-fn add_google(
-    parsed: &Parsed,
-    env: &Env,
-    client: &Client,
-    name: &str,
-    interactive: bool,
-) -> Outcome {
-    let Some(project) = parsed.value("project") else {
-        return Err(CliError::usage(
-            "A Google profile needs the GCP project its key belongs to: --project <id>.",
-        )
-        .with_hint(
-            r#"Example: cdeck account add research --provider google --project my-research-1234 --limits '{"plan":"free"}'"#,
-        ));
-    };
-    let limits: Value = match parsed.value("limits") {
-        None => Value::Null,
-        Some(text) => serde_json::from_str(text).map_err(|e| {
-            CliError::usage(format!("--limits is not JSON ({e})")).with_hint(
-                r#"Examples: '{"plan":"free"}', '{"plan":"metered","dailyBudgetUsd":5}', '{"plan":"credits","monthlyUsd":10,"rolloverMonths":12}'"#,
-            )
-        })?,
-    };
-    let key = gemini_key(parsed, env, interactive)?;
-    let body = json!({
-        "name": name,
-        "provider": "google",
-        "project": project,
-        "limits": limits,
-        "apiKey": key,
-        "email": parsed.value("email").unwrap_or_default(),
-    });
-    let made = client.post("profiles", &body)?;
-    let record = made.get("profile").cloned().unwrap_or(Value::Null);
-    cli::success(&format!(
-        "Added \"{}\" ({}, {}), key {} stored in {}.",
-        client::text(&record, "name"),
-        driver(ProviderId::Google).label(),
-        client::text(&record, "identity"),
-        cli::mask(&key),
-        client::text(&made, "location")
-    ));
-    for warning in made
-        .get("warnings")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        cli::warn(&format!("  {warning}"));
-    }
-    cli::info("  It takes research work when the router is on (`cdeck router on`).");
     Ok(exit::OK)
 }
 

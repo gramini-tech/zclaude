@@ -18,6 +18,9 @@ const ANTHROPIC_ONLY_BLOCKS: [&str; 3] = ["tool_addition", "thinking", "redacted
 /// How much of the Anthropic dialect a provider takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
+    /// Anthropic's own models behind another door (a Claude API key, a cloud, a gateway): the
+    /// cache marks stay, and thinking that Anthropic did not sign goes, which it refuses.
+    Claude,
     /// Anthropic's, whole (Z.ai): `cache_control` and `metadata` stripped, nothing else.
     Anthropic,
     /// The plain Messages subset a local server takes.
@@ -136,7 +139,13 @@ pub fn body_for(parsed: &Value, dialect: Dialect, model: &str) -> Option<Value> 
     if !model.is_empty() {
         body.insert("model".into(), model.into());
     }
-    strip_cache_control(&mut body);
+    if dialect == Dialect::Claude {
+        if let Some(messages) = body.get_mut("messages") {
+            super::origin::drop_foreign(messages);
+        }
+    } else {
+        strip_cache_control(&mut body);
+    }
     body.remove("metadata");
     body.remove("safeguards");
     if dialect == Dialect::Plain {
@@ -178,17 +187,54 @@ pub fn prepare_with(
                 Bytes::from(b.to_string())
             },
         );
-    let mut headers = wire::upstream_headers(policy, out.headers, out.credential, &[], body.len());
+    let mut headers =
+        wire::upstream_headers(policy, out.headers, &out.access.credential, &[], body.len());
     if let Some(agent) = user_agent {
         headers.insert(http::header::USER_AGENT, HeaderValue::from_static(agent));
     }
-    let base = out.endpoint.unwrap_or(default_base);
+    let base = out.access.endpoint.as_deref().unwrap_or(default_base);
     Upstream {
         method: out.method.clone(),
         url: format!("{}{}", base.trim_end_matches('/'), out.path_and_query),
         headers,
         body,
         translated: false,
+    }
+}
+
+/// Claude Code's first system block names the program that asks. Anthropic strips it only when
+/// unchanged; any other server would read it as prompt text, so it is taken out for them. A system prompt of
+/// one string loses its first line the same way.
+pub(super) fn strip_billing_block(body: &mut Value) {
+    let Some(system) = body.get_mut("system") else {
+        return;
+    };
+    match system {
+        Value::Array(blocks) => {
+            let first_is_billing = blocks
+                .first()
+                .and_then(|b| b.get("text"))
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.trim_start().starts_with(wire::BILLING_PREFIX));
+            if first_is_billing {
+                blocks.remove(0);
+            }
+            if blocks.is_empty() {
+                body.as_object_mut().map(|o| o.remove("system"));
+            }
+        }
+        Value::String(text) if text.trim_start().starts_with(wire::BILLING_PREFIX) => {
+            let rest = text
+                .split_once('\n')
+                .map_or("", |(_, rest)| rest)
+                .to_owned();
+            if rest.trim().is_empty() {
+                body.as_object_mut().map(|o| o.remove("system"));
+            } else {
+                *text = rest;
+            }
+        }
+        _ => {}
     }
 }
 

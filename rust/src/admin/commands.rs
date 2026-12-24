@@ -34,7 +34,7 @@ const SELF_SUBCOMMANDS: [&str; 7] = [
     "install",
     "restore-home",
 ];
-const CONSOLE_KEYS_URL: &str = "https://z.ai/manage-apikey/apikey-list";
+use crate::providers::zai::KEYS_PAGE as CONSOLE_KEYS_URL;
 
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.command.as_str() {

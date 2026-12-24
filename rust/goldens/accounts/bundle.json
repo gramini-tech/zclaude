@@ -1,5 +1,5 @@
 {
-  "root": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root",
+  "root": "<root>",
   "fixedNow": 1797757200000,
   "steps": [
     {
@@ -66,31 +66,31 @@
         "mcp": true,
         "trust": true
       },
-      "dir": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/home",
+      "dir": "<root>/cdeck/profiles/work/home",
       "tree": {
         "files": {
           "cdeck/profiles/work/home/.claude.json": "{\n  \"hasCompletedOnboarding\": true,\n  \"lastOnboardingVersion\": \"2.1.0\",\n  \"theme\": \"dark\",\n  \"mcpServers\": {\n    \"ctx\": {\n      \"command\": \"npx\",\n      \"env\": {\n        \"CTX_TOKEN\": \"a-secret\"\n      }\n    },\n    \"plain\": {\n      \"command\": \"uvx\"\n    }\n  },\n  \"projects\": {\n    \"/Users/u/proj\": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}\n",
-          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"work\": {\n      \"name\": \"work\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    }\n  }\n}\n"
+          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"work\": {\n      \"name\": \"work\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"<root>/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    }\n  }\n}\n"
         },
         "removed": [],
         "links": {
-          "cdeck/profiles/work/home/CLAUDE.md": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/CLAUDE.md",
-          "cdeck/profiles/work/home/agents": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/agents",
-          "cdeck/profiles/work/home/commands": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/commands",
-          "cdeck/profiles/work/home/file-history": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/file-history",
-          "cdeck/profiles/work/home/ide": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/ide",
-          "cdeck/profiles/work/home/output-styles": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/output-styles",
-          "cdeck/profiles/work/home/paste-cache": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/paste-cache",
-          "cdeck/profiles/work/home/plans": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/plans",
-          "cdeck/profiles/work/home/plugins": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/plugins",
-          "cdeck/profiles/work/home/projects": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/projects",
-          "cdeck/profiles/work/home/rules": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/rules",
-          "cdeck/profiles/work/home/session-env": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/session-env",
-          "cdeck/profiles/work/home/skills": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/skills",
-          "cdeck/profiles/work/home/tasks": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/tasks",
-          "cdeck/profiles/work/home/themes": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/themes",
-          "cdeck/profiles/work/home/todos": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/todos",
-          "cdeck/profiles/work/home/workflows": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/workflows"
+          "cdeck/profiles/work/home/CLAUDE.md": "<root>/home/.claude/CLAUDE.md",
+          "cdeck/profiles/work/home/agents": "<root>/home/.claude/agents",
+          "cdeck/profiles/work/home/commands": "<root>/home/.claude/commands",
+          "cdeck/profiles/work/home/file-history": "<root>/home/.claude/file-history",
+          "cdeck/profiles/work/home/ide": "<root>/home/.claude/ide",
+          "cdeck/profiles/work/home/output-styles": "<root>/home/.claude/output-styles",
+          "cdeck/profiles/work/home/paste-cache": "<root>/home/.claude/paste-cache",
+          "cdeck/profiles/work/home/plans": "<root>/home/.claude/plans",
+          "cdeck/profiles/work/home/plugins": "<root>/home/.claude/plugins",
+          "cdeck/profiles/work/home/projects": "<root>/home/.claude/projects",
+          "cdeck/profiles/work/home/rules": "<root>/home/.claude/rules",
+          "cdeck/profiles/work/home/session-env": "<root>/home/.claude/session-env",
+          "cdeck/profiles/work/home/skills": "<root>/home/.claude/skills",
+          "cdeck/profiles/work/home/tasks": "<root>/home/.claude/tasks",
+          "cdeck/profiles/work/home/themes": "<root>/home/.claude/themes",
+          "cdeck/profiles/work/home/todos": "<root>/home/.claude/todos",
+          "cdeck/profiles/work/home/workflows": "<root>/home/.claude/workflows"
         },
         "linksRemoved": []
       }
@@ -105,24 +105,24 @@
           "history": false
         }
       },
-      "dir": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/zai/home",
+      "dir": "<root>/cdeck/profiles/zai/home",
       "tree": {
         "files": {
           "cdeck/profiles/zai/home/.claude.json": "{\n  \"hasCompletedOnboarding\": true,\n  \"lastOnboardingVersion\": \"2.1.0\",\n  \"theme\": \"dark\"\n}\n",
-          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"work\": {\n      \"name\": \"work\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    }\n  }\n}\n"
+          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"work\": {\n      \"name\": \"work\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"<root>/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"<root>/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    }\n  }\n}\n"
         },
         "removed": [],
         "links": {
-          "cdeck/profiles/zai/home/CLAUDE.md": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/CLAUDE.md",
-          "cdeck/profiles/zai/home/agents": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/agents",
-          "cdeck/profiles/zai/home/commands": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/commands",
-          "cdeck/profiles/zai/home/ide": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/ide",
-          "cdeck/profiles/zai/home/output-styles": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/output-styles",
-          "cdeck/profiles/zai/home/plugins": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/plugins",
-          "cdeck/profiles/zai/home/rules": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/rules",
-          "cdeck/profiles/zai/home/skills": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/skills",
-          "cdeck/profiles/zai/home/themes": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/themes",
-          "cdeck/profiles/zai/home/workflows": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/workflows"
+          "cdeck/profiles/zai/home/CLAUDE.md": "<root>/home/.claude/CLAUDE.md",
+          "cdeck/profiles/zai/home/agents": "<root>/home/.claude/agents",
+          "cdeck/profiles/zai/home/commands": "<root>/home/.claude/commands",
+          "cdeck/profiles/zai/home/ide": "<root>/home/.claude/ide",
+          "cdeck/profiles/zai/home/output-styles": "<root>/home/.claude/output-styles",
+          "cdeck/profiles/zai/home/plugins": "<root>/home/.claude/plugins",
+          "cdeck/profiles/zai/home/rules": "<root>/home/.claude/rules",
+          "cdeck/profiles/zai/home/skills": "<root>/home/.claude/skills",
+          "cdeck/profiles/zai/home/themes": "<root>/home/.claude/themes",
+          "cdeck/profiles/zai/home/workflows": "<root>/home/.claude/workflows"
         },
         "linksRemoved": []
       }
@@ -144,7 +144,7 @@
       "dir": null,
       "tree": {
         "files": {
-          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"work\": {\n      \"name\": \"work\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"ml\": {\n      \"name\": \"ml\",\n      \"provider\": \"vllm\",\n      \"dir\": null,\n      \"share\": {\n        \"config\": false,\n        \"history\": false\n      },\n      \"url\": \"http://ml.example.lan:8003\",\n      \"network\": \"lan\",\n      \"model\": {\n        \"id\": \"qwen-local\",\n        \"contextWindow\": 131072,\n        \"tools\": true\n      },\n      \"equivalent\": \"haiku\",\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    }\n  }\n}\n"
+          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"work\": {\n      \"name\": \"work\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"<root>/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"<root>/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"ml\": {\n      \"name\": \"ml\",\n      \"provider\": \"vllm\",\n      \"dir\": null,\n      \"share\": {\n        \"config\": false,\n        \"history\": false\n      },\n      \"url\": \"http://ml.example.lan:8003\",\n      \"network\": \"lan\",\n      \"model\": {\n        \"id\": \"qwen-local\",\n        \"contextWindow\": 131072,\n        \"tools\": true\n      },\n      \"equivalent\": \"haiku\",\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    }\n  }\n}\n"
         },
         "removed": [],
         "links": {},
@@ -184,10 +184,10 @@
           "boundAt": "2026-12-01T00:00:00.000Z"
         }
       },
-      "dir": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/home",
+      "dir": "<root>/cdeck/profiles/work/home",
       "tree": {
         "files": {
-          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"work\": {\n      \"name\": \"work\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": {\n        \"accountUuid\": \"a1\",\n        \"organizationUuid\": \"o1\",\n        \"email\": \"me@example.com\",\n        \"organization\": \"Example Inc\",\n        \"boundAt\": \"2026-12-01T00:00:00.000Z\"\n      }\n    },\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"ml\": {\n      \"name\": \"ml\",\n      \"provider\": \"vllm\",\n      \"dir\": null,\n      \"share\": {\n        \"config\": false,\n        \"history\": false\n      },\n      \"url\": \"http://ml.example.lan:8003\",\n      \"network\": \"lan\",\n      \"model\": {\n        \"id\": \"qwen-local\",\n        \"contextWindow\": 131072,\n        \"tools\": true\n      },\n      \"equivalent\": \"haiku\",\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    }\n  }\n}\n"
+          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"work\": {\n      \"name\": \"work\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"<root>/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": {\n        \"accountUuid\": \"a1\",\n        \"organizationUuid\": \"o1\",\n        \"email\": \"me@example.com\",\n        \"organization\": \"Example Inc\",\n        \"boundAt\": \"2026-12-01T00:00:00.000Z\"\n      }\n    },\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"<root>/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"ml\": {\n      \"name\": \"ml\",\n      \"provider\": \"vllm\",\n      \"dir\": null,\n      \"share\": {\n        \"config\": false,\n        \"history\": false\n      },\n      \"url\": \"http://ml.example.lan:8003\",\n      \"network\": \"lan\",\n      \"model\": {\n        \"id\": \"qwen-local\",\n        \"contextWindow\": 131072,\n        \"tools\": true\n      },\n      \"equivalent\": \"haiku\",\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    }\n  }\n}\n"
         },
         "removed": [],
         "links": {},
@@ -209,7 +209,7 @@
     },
     {
       "op": "writeIdentityBlock",
-      "dir": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/home",
+      "dir": "<root>/cdeck/profiles/work/home",
       "account": {
         "emailAddress": "me@example.com",
         "accountUuid": "a1",
@@ -232,7 +232,7 @@
       "outcome": "saved",
       "tree": {
         "files": {
-          "cdeck/shadow/03e8539d.json": "{\"credential\":null,\"fileText\":\"{\\n  \\\"claudeAiOauth\\\": {\\n    \\\"accessToken\\\": \\\"at-1\\\",\\n    \\\"refreshToken\\\": \\\"rt-1\\\",\\n    \\\"expiresAt\\\": 1797760800000,\\n    \\\"refreshTokenExpiresAt\\\": 1797843600000,\\n    \\\"subscriptionType\\\": \\\"max\\\",\\n    \\\"rateLimitTier\\\": \\\"default_claude_max_5x\\\",\\n    \\\"scopes\\\": [\\n      \\\"user:inference\\\"\\n    ]\\n  }\\n}\\n\",\"identity\":{\"emailAddress\":\"me@example.com\",\"accountUuid\":\"a1\",\"organizationUuid\":\"o1\",\"organizationName\":\"Example Inc\"}}"
+          "cdeck/shadow/<tag of work>.json": "{\"credential\":null,\"fileText\":\"{\\n  \\\"claudeAiOauth\\\": {\\n    \\\"accessToken\\\": \\\"at-1\\\",\\n    \\\"refreshToken\\\": \\\"rt-1\\\",\\n    \\\"expiresAt\\\": 1797760800000,\\n    \\\"refreshTokenExpiresAt\\\": 1797843600000,\\n    \\\"subscriptionType\\\": \\\"max\\\",\\n    \\\"rateLimitTier\\\": \\\"default_claude_max_5x\\\",\\n    \\\"scopes\\\": [\\n      \\\"user:inference\\\"\\n    ]\\n  }\\n}\\n\",\"identity\":{\"emailAddress\":\"me@example.com\",\"accountUuid\":\"a1\",\"organizationUuid\":\"o1\",\"organizationName\":\"Example Inc\"}}"
         },
         "removed": [],
         "links": {},
@@ -310,7 +310,7 @@
         "ANTHROPIC_BASE_URL": "http://127.0.0.1:34317",
         "ANTHROPIC_AUTH_TOKEN": "zcr_test"
       },
-      "path": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/session-settings-01f0e6728d4a.json",
+      "path": "<root>/cdeck/profiles/work/session-settings-01f0e6728d4a.json",
       "tree": {
         "files": {
           "cdeck/profiles/work/session-settings-01f0e6728d4a.json": "{\n  \"env\": {\n    \"ANTHROPIC_BASE_URL\": \"http://127.0.0.1:34317\",\n    \"ANTHROPIC_AUTH_TOKEN\": \"zcr_test\"\n  }\n}\n"
@@ -324,10 +324,10 @@
       "op": "renameRegistered",
       "from": "work",
       "to": "acme",
-      "dir": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/home",
+      "dir": "<root>/cdeck/profiles/work/home",
       "tree": {
         "files": {
-          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"ml\": {\n      \"name\": \"ml\",\n      \"provider\": \"vllm\",\n      \"dir\": null,\n      \"share\": {\n        \"config\": false,\n        \"history\": false\n      },\n      \"url\": \"http://ml.example.lan:8003\",\n      \"network\": \"lan\",\n      \"model\": {\n        \"id\": \"qwen-local\",\n        \"contextWindow\": 131072,\n        \"tools\": true\n      },\n      \"equivalent\": \"haiku\",\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"acme\": {\n      \"name\": \"acme\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": {\n        \"accountUuid\": \"a1\",\n        \"organizationUuid\": \"o1\",\n        \"email\": \"me@example.com\",\n        \"organization\": \"Example Inc\",\n        \"boundAt\": \"2026-12-01T00:00:00.000Z\"\n      }\n    }\n  }\n}\n"
+          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"<root>/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"ml\": {\n      \"name\": \"ml\",\n      \"provider\": \"vllm\",\n      \"dir\": null,\n      \"share\": {\n        \"config\": false,\n        \"history\": false\n      },\n      \"url\": \"http://ml.example.lan:8003\",\n      \"network\": \"lan\",\n      \"model\": {\n        \"id\": \"qwen-local\",\n        \"contextWindow\": 131072,\n        \"tools\": true\n      },\n      \"equivalent\": \"haiku\",\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"acme\": {\n      \"name\": \"acme\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"<root>/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": {\n        \"accountUuid\": \"a1\",\n        \"organizationUuid\": \"o1\",\n        \"email\": \"me@example.com\",\n        \"organization\": \"Example Inc\",\n        \"boundAt\": \"2026-12-01T00:00:00.000Z\"\n      }\n    }\n  }\n}\n"
         },
         "removed": [],
         "links": {},
@@ -415,7 +415,7 @@
       "removed": true,
       "tree": {
         "files": {
-          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"acme\": {\n      \"name\": \"acme\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": {\n        \"accountUuid\": \"a1\",\n        \"organizationUuid\": \"o1\",\n        \"email\": \"me@example.com\",\n        \"organization\": \"Example Inc\",\n        \"boundAt\": \"2026-12-01T00:00:00.000Z\"\n      }\n    }\n  }\n}\n"
+          "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"<root>/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"acme\": {\n      \"name\": \"acme\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"<root>/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": {\n        \"accountUuid\": \"a1\",\n        \"organizationUuid\": \"o1\",\n        \"email\": \"me@example.com\",\n        \"organization\": \"Example Inc\",\n        \"boundAt\": \"2026-12-01T00:00:00.000Z\"\n      }\n    }\n  }\n}\n"
         },
         "removed": [],
         "links": {},
@@ -428,7 +428,7 @@
       "tree": {
         "files": {},
         "removed": [
-          "cdeck/shadow/03e8539d.json"
+          "cdeck/shadow/<tag of work>.json"
         ],
         "links": {},
         "linksRemoved": []
@@ -454,7 +454,7 @@
       "op": "detach",
       "profile": "zai",
       "item": "skills",
-      "dir": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/zai/home",
+      "dir": "<root>/cdeck/profiles/zai/home",
       "tree": {
         "files": {},
         "removed": [],
@@ -509,7 +509,7 @@
           "cdeck/profiles/zai/home/skills/mine/SKILL.md"
         ],
         "links": {
-          "cdeck/profiles/zai/home/skills": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/skills"
+          "cdeck/profiles/zai/home/skills": "<root>/home/.claude/skills"
         },
         "linksRemoved": []
       }
@@ -518,7 +518,7 @@
       "op": "detach",
       "profile": "zai",
       "item": "skills",
-      "dir": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/zai/home",
+      "dir": "<root>/cdeck/profiles/zai/home",
       "tree": {
         "files": {},
         "removed": [],
@@ -576,7 +576,7 @@
       "adopted": [],
       "occupied": [],
       "kept": [
-        "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/cdeck/profiles/zai/home/skills.unmerged-1797757200000"
+        "<root>/cdeck/profiles/zai/home/skills.unmerged-1797757200000"
       ],
       "tree": {
         "files": {
@@ -588,7 +588,7 @@
           "cdeck/profiles/zai/home/skills/other/NOTE.md"
         ],
         "links": {
-          "cdeck/profiles/zai/home/skills": "/Users/vipinr/work/vipinr/cdeck/tmp/rust-spike/accounts-goldens/root/home/.claude/skills"
+          "cdeck/profiles/zai/home/skills": "<root>/home/.claude/skills"
         },
         "linksRemoved": []
       }

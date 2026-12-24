@@ -46,25 +46,25 @@ fn records(ctx: &Ctx<'_>) -> Vec<Record> {
     // What a profile's numbers are read from follows its driver's credential: an OAuth
     // lineage is read through Claude Code's login and identity file in its directory, a key
     // through the provider's usage endpoint; a server of the owner's own has none.
-    let profiles = sorted.into_iter().filter_map(|p| {
-        let kind = crate::providers::driver(p.provider).auth().first()?.kind;
-        match kind {
-            AuthKind::OAuthLineage => Some(Record {
-                name: p.name.clone(),
-                source: Source::Anthropic {
-                    login: Login::Profile {
-                        canonical_dir: p.dir()?.to_owned(),
-                    },
-                    identity_file: Path::new(p.dir()?).join(".claude.json"),
-                    bound: p.account().cloned(),
+    let profiles = sorted.into_iter().filter_map(|p| match p.scheme()?.kind {
+        AuthKind::OAuthLineage => Some(Record {
+            name: p.name.clone(),
+            source: Source::Anthropic {
+                login: Login::Profile {
+                    canonical_dir: p.dir()?.to_owned(),
                 },
-            }),
-            AuthKind::MintedKey | AuthKind::ApiKey => Some(Record {
-                name: p.name.clone(),
-                source: Source::Zai,
-            }),
-            AuthKind::NoAuth | AuthKind::SubscriptionOAuth => None,
-        }
+                identity_file: Path::new(p.dir()?).join(".claude.json"),
+                bound: p.account().cloned(),
+            },
+        }),
+        AuthKind::MintedKey => Some(Record {
+            name: p.name.clone(),
+            source: Source::Zai,
+        }),
+        AuthKind::ApiKey
+        | AuthKind::NoAuth
+        | AuthKind::SubscriptionOAuth
+        | AuthKind::VendorProgram => None,
     });
     std::iter::once(default).chain(profiles).collect()
 }

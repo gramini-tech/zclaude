@@ -10,6 +10,7 @@ use super::golden::{
 };
 use super::{Burst, Credential, Outbound, PenaltyScope, ProviderId, Reply, Verdict, driver};
 use crate::model::tiers::Tier;
+use crate::router::attempt::{REFUSED_LOGIN_MS, after_refused_login};
 use crate::router::classify::Request;
 
 fn golden(name: &str) -> Vec<Value> {
@@ -59,6 +60,7 @@ fn upstream_of(case: &WireCase) -> Value {
             case.resolved.to_owned(),
         ),
     };
+    let access = crate::providers::Access::new(Some(endpoint), credential);
     let out = Outbound {
         method: &case.method,
         path_and_query: case.path,
@@ -66,11 +68,9 @@ fn upstream_of(case: &WireCase) -> Value {
         body: parsed.as_ref(),
         raw_body: &raw,
         account: "roomy",
-        endpoint: Some(endpoint),
+        access: &access,
         model: &model,
         one_million: request.one_million,
-        credential: &credential,
-        extra_headers: &[],
     };
     let up = driver(id).prepare(&out).unwrap();
     render(&up.url, &up.headers, &up.body)
@@ -156,7 +156,7 @@ fn every_failure_is_decided_as_the_router_decided_it_before() {
                 assert_eq!(verdict, Verdict::Reauth, "{} ({name})", case.name);
                 for (flag, replaced) in [("renewed", true), ("no newer login", false)] {
                     assert_eq!(
-                        verdict_json(&crate::router::attempt::after_refused_login(replaced)),
+                        verdict_json(&after_refused_login(replaced, REFUSED_LOGIN_MS)),
                         recorded_json(&want["reauth"][flag]),
                         "{} ({name}, {flag})",
                         case.name

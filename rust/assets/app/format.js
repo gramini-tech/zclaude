@@ -65,6 +65,29 @@ export function inText(ms, now = Date.now()) {
   return `in ${Math.round(hours / 24)}d`;
 }
 
+/** A stretch of time, as the terminal says it: "250 ms", "72 s", "1 m 12 s", "2 h 3 m". */
+export function lengthText(ms) {
+  const seconds = Math.round(Number(ms) / 1000);
+  if (Number.isNaN(seconds) || seconds <= 0) return `${Math.round(Number(ms) || 0)} ms`;
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} m ${seconds % 60} s`;
+  const hours = Math.floor(seconds / 3600);
+  if (hours < 48) return `${hours} h ${Math.floor((seconds % 3600) / 60)} m`;
+  return `${Math.floor(hours / 24)} d ${hours % 24} h`;
+}
+
+/** How long ago a moment was, in one unit: "now", "40 s ago", "12 m ago", "3 h ago", "2 d ago"; "" without a moment. */
+export function agoText(ms, now = Date.now()) {
+  if (!ms) return "";
+  const gone = Math.max(0, now - ms);
+  if (gone < 5000) return "now";
+  const unit = (size, word) => `${Math.round(gone / size)} ${word} ago`;
+  if (gone < MINUTE) return unit(1000, "s");
+  if (gone < 60 * MINUTE) return unit(MINUTE, "m");
+  if (gone < 48 * 60 * MINUTE) return unit(60 * MINUTE, "h");
+  return unit(24 * 60 * MINUTE, "d");
+}
+
 /** "resets in 12m" for a usage window; "resetting" once its reset time passed. */
 export function resetsText(ms, now = Date.now()) {
   if (!ms) return "";

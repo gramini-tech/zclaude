@@ -8,14 +8,14 @@ use crate::model::js;
 
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 
-/// The agent a driver that drops the client's identity headers announces itself as: the
-/// router, never Claude Code (no version, so a release does not re-record the goldens).
 /// The first system block of Claude Code's request (its attribution, `cc_version=...`):
 /// Anthropic strips it when it arrives unchanged in first place; every other upstream would read
 /// it as prompt text, so their drivers and translators remove it.
 pub const BILLING_PREFIX: &str = "x-anthropic-billing-header:";
 
-pub const USER_AGENT: &str = "cdeck-router";
+/// What this program calls itself to every company but the one whose own program is asking: never
+/// Claude Code.
+pub const USER_AGENT: &str = concat!("cdeck/", env!("CARGO_PKG_VERSION"));
 
 /// Headers the router sets itself, so a client's never goes through.
 const REWRITTEN: [&str; 7] = [
@@ -73,7 +73,7 @@ pub fn upstream_headers(
                 }
             }
         }
-        Credential::Secret(token) => {
+        Credential::Secret(token) | Credential::Login(token) => {
             if let Ok(value) = HeaderValue::from_str(&format!("Bearer {token}")) {
                 out.insert(http::header::AUTHORIZATION, value);
             }

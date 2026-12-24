@@ -1,5 +1,5 @@
-// Writes the goldens the cdeck-ops crate is tested against, through the Node
-// version's own writers (never assembled by hand), into rust/crates/cdeck-ops/goldens/.
+// Writes the goldens the zclaude-ops crate is tested against, through the Node
+// version's own writers (never assembled by hand), into rust/crates/zclaude-ops/goldens/.
 // Everything runs in a scratch home with a scratch HOME, so nothing real is touched.
 // Run from the repository root: node rust/goldens/ops-writers.mjs
 import { execFile } from "node:child_process";
@@ -22,11 +22,11 @@ globalThis.Date = class extends RealDate {
 
 const out = new URL("ops/", import.meta.url).pathname;
 await mkdir(out, { recursive: true });
-const scratch = await mkdtemp(path.join(tmpdir(), "cdeck-ops-goldens-"));
+const scratch = await mkdtemp(path.join(tmpdir(), "zclaude-ops-goldens-"));
 const freshHome = async (name) => {
   const root = path.join(scratch, name);
   await mkdir(path.join(root, "home"), { recursive: true });
-  return { root, env: { ...process.env, HOME: root, CDECK_HOME: path.join(root, "home"), CDECK_NO_KEYCHAIN: "1" } };
+  return { root, env: { ...process.env, HOME: root, ZCLAUDE_HOME: path.join(root, "home"), ZCLAUDE_NO_KEYCHAIN: "1" } };
 };
 const copy = (from, to) => copyFile(from, path.join(out, to));
 
@@ -37,20 +37,20 @@ try {
   await setActive("gramini", accounts.env);
   await setPin("/work/alpha", "gramini", accounts.env);
   await setPin("/work/beta", "claude", accounts.env);
-  await copy(path.join(accounts.env.CDECK_HOME, "accounts.json"), "accounts.json");
+  await copy(path.join(accounts.env.ZCLAUDE_HOME, "accounts.json"), "accounts.json");
   // eslint-disable-next-line unicorn/no-null -- the CLI clears a pin with null (src/account-commands.js); the golden is the file that call leaves
   await setPin("/work/alpha", null, accounts.env);
-  await copy(path.join(accounts.env.CDECK_HOME, "accounts.json"), "accounts.cleared.json");
+  await copy(path.join(accounts.env.ZCLAUDE_HOME, "accounts.json"), "accounts.cleared.json");
 
   // settings: the mode line on an empty home, and on a file that has other lines (kept) and an old mode line (replaced in place).
   const { setPermissionMode } = await import("../../legacy/node/src/settings.js");
   const empty = await freshHome("settings-empty");
   await setPermissionMode("edits", empty.env);
-  await copy(path.join(empty.env.CDECK_HOME, "settings"), "settings");
+  await copy(path.join(empty.env.ZCLAUDE_HOME, "settings"), "settings");
   const filled = await freshHome("settings-filled");
-  const settings = path.join(filled.env.CDECK_HOME, "settings");
+  const settings = path.join(filled.env.ZCLAUDE_HOME, "settings");
   const before =
-    '# mine\nCDECK_MODEL=glm-5.4\nexport CDECK_PERMISSION_MODE=bypass # old\nCDECK_PERMISSION_MODE=auto\nOTHER="a b"\n';
+    '# mine\nZCLAUDE_MODEL=glm-5.4\nexport ZCLAUDE_PERMISSION_MODE=bypass # old\nZCLAUDE_PERMISSION_MODE=auto\nOTHER="a b"\n';
   await writeFile(settings, before);
   await writeFile(path.join(out, "settings.filled.before"), before);
   await setPermissionMode("auto", filled.env);
@@ -64,13 +64,13 @@ try {
   const off = await freshHome("off");
   const loaded = await loadRouterConfig({ env: off.env });
   await writeRouterConfig({ ...loaded.config, enabled: true, anthropic: "balanced" }, { env: off.env });
-  await copy(path.join(off.env.CDECK_HOME, "router.json"), "router.before-off.json");
+  await copy(path.join(off.env.ZCLAUDE_HOME, "router.json"), "router.before-off.json");
   const quiet = process.stdout.write.bind(process.stdout);
   process.stdout.write = () => true;
   await cmdOff({ env: off.env, options: { json: true }, platform: "linux" });
   process.stdout.write = quiet;
-  await copy(path.join(off.env.CDECK_HOME, "off"), "off");
-  await copy(path.join(off.env.CDECK_HOME, "router.json"), "router.after-off.json");
+  await copy(path.join(off.env.ZCLAUDE_HOME, "off"), "off");
+  await copy(path.join(off.env.ZCLAUDE_HOME, "router.json"), "router.after-off.json");
 
   // usage.json: one Anthropic account looked up (answered 200), and one throttled (429, Retry-After 90).
   const { usageForAll } = await import("../../legacy/node/src/usage/index.js");
@@ -104,7 +104,7 @@ try {
       probe: { identity, credential: "keychain", secret },
     };
     await usageForAll([record], { env: home.env, now: FIXED_NOW, fetchImpl: async () => respond() });
-    await copy(path.join(home.env.CDECK_HOME, "usage.json"), `usage.${name}.json`);
+    await copy(path.join(home.env.ZCLAUDE_HOME, "usage.json"), `usage.${name}.json`);
   };
   // eslint-disable-next-line n/no-unsupported-features/node-builtins -- a developer script on whatever Node runs it (never shipped); the core ignores Response the same way
   await lookup("ok", () => Response.json(payload, { status: 200 }));
@@ -163,7 +163,7 @@ try {
     fetchImpl: async () => Response.json(busy, { status: 200 }),
   });
   const cli = (...arguments_) =>
-    promisify(execFile)("node", ["legacy/node/bin/cdeck.js", ...arguments_], {
+    promisify(execFile)("node", ["legacy/node/bin/zclaude.js", ...arguments_], {
       env: { ...table.env, NO_COLOR: "1" },
     });
   await cli("use", "work");

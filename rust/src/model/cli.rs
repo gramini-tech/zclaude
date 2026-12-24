@@ -28,7 +28,7 @@ const COMMAND_GROUPS: [&str; 12] = [
     "move",
 ];
 
-const VALUE_FLAGS: [(&str, &str); 21] = [
+const VALUE_FLAGS: [(&str, &str); 24] = [
     ("--on", "on"),
     ("--as", "as"),
     ("--callback-port", "callbackPort"),
@@ -38,6 +38,9 @@ const VALUE_FLAGS: [(&str, &str); 21] = [
     ("--email", "email"),
     ("--project", "project"),
     ("--limits", "limits"),
+    ("--way", "way"),
+    ("--set", "set"),
+    ("--client-id", "client-id"),
     ("--log-level", "logLevel"),
     ("--stand-in", "stand-in"),
     ("--tier", "tier"),

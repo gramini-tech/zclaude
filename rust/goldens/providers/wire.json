@@ -495,7 +495,7 @@
         ],
         [
           "user-agent",
-          "cdeck-router"
+          "cdeck/<version>"
         ]
       ],
       "body": "{\"model\":\"glm-5.4\",\"max_tokens\":64,\"thinking\":{\"type\":\"adaptive\"},\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}],\"tools\":[{\"name\":\"Bash\",\"input_schema\":{\"type\":\"object\"}}],\"system\":[{\"type\":\"text\",\"text\":\"sys\"}]}"
@@ -533,7 +533,7 @@
         ],
         [
           "user-agent",
-          "cdeck-router"
+          "cdeck/<version>"
         ]
       ],
       "body": "{\"model\":\"glm-5.3-flash\",\"max_tokens\":64,\"thinking\":{\"type\":\"adaptive\"},\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}],\"tools\":[{\"name\":\"Bash\",\"input_schema\":{\"type\":\"object\"}}],\"system\":[{\"type\":\"text\",\"text\":\"sys\"}]}"
@@ -571,7 +571,7 @@
         ],
         [
           "user-agent",
-          "cdeck-router"
+          "cdeck/<version>"
         ]
       ],
       "body": "not json"
@@ -609,7 +609,7 @@
         ],
         [
           "user-agent",
-          "cdeck-router"
+          "cdeck/<version>"
         ]
       ],
       "body": "{\"model\":\"glm-5.4\",\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"system\":[{\"type\":\"text\",\"text\":\"You are Claude Code\"}]}"
@@ -647,7 +647,7 @@
         ],
         [
           "user-agent",
-          "cdeck-router"
+          "cdeck/<version>"
         ]
       ],
       "body": "{\"model\":\"glm-5.2\",\"max_tokens\":64,\"thinking\":{\"type\":\"disabled\"},\"system\":[{\"type\":\"text\",\"text\":\"You are Claude Code\"}],\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"

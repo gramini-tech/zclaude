@@ -77,7 +77,7 @@ const PROFILE = {
   credential: "none",
   binding: { state: "unbound", boundTo: null, signedInAs: null },
   detachedShares: [],
-  zaiKey: null,
+  key: null,
   authStatus: null,
   accountKey: "slot:work",
 };

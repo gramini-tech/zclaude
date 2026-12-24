@@ -1,12 +1,10 @@
-// Signing a profile in, as the add stepper and the profile page both show it.
-// A Claude account is signed in by the daemon: it starts Claude Code's own
-// login, the browser does the consent, and the page follows the state the
-// daemon announces. A Z.ai profile takes a pasted coding-plan key.
+// Signing a profile in, as the add stepper and the profile page both show it. What the form is
+// follows from what the profile holds (`holds`, as the daemon reads it off the provider): a
+// Claude login, which Claude Code's own sign-in makes; a subscription, which the daemon signs in
+// to; a key, which is pasted; or the vendor's own command, which has a login of its own.
 
 import { button, el, input, labelled } from "../dom.js";
 import { buttonRow, notice } from "../ui.js";
-
-export const ZAI_KEYS_URL = "https://z.ai/manage-apikey/apikey-list";
 
 /** The sign-in this page started, or one in flight; a finished one from earlier is not this page's to show. */
 export function flowOf(login, view) {
@@ -27,16 +25,17 @@ export function refusal(result) {
   return [`Refused: ${why}.`, result.fix, restored].filter(Boolean).join(" ");
 }
 
-function waiting(name, flow, actions, view) {
+function outside(url, label) {
+  return el("a", { class: "link", href: url, target: "_blank", rel: "noopener noreferrer", text: label });
+}
+
+function waiting({ profile, login, actions, view }, flow) {
+  const { name } = profile;
+  const cancel = buttonRow(button("Cancel the sign-in", () => actions.cancelLogin(name)));
   const link = flow.url
-    ? el("a", {
-        class: "link",
-        href: flow.url,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        text: "Open the sign-in page",
-      })
-    : el("span", { class: "muted", text: "Waiting for Claude Code to print the sign-in address..." });
+    ? outside(flow.url, "Open the sign-in page")
+    : el("span", { class: "muted", text: "Waiting for the sign-in address..." });
+  if (login?.holds === "subscription") return ownWaiting(flow, link, cancel);
   const field = input(view.code, { placeholder: "code from the browser", autocomplete: "off" });
   field.addEventListener("input", () => {
     view.code = field.value;
@@ -61,11 +60,28 @@ function waiting(name, flow, actions, view) {
     el("p", { class: "muted", text: note }),
     el("form", { class: "form", on: { submit: send } }, labelled("Code", field), buttonRow(submit)),
     view.codeError ? notice(view.codeError, "error") : null,
-    buttonRow(button("Cancel the sign-in", () => actions.cancelLogin(name))),
+    cancel,
   );
 }
 
-function startForm(profile, actions, view, label) {
+/** A sign-in the daemon runs itself: an address to open, and a short code to type there where there is one. */
+function ownWaiting(flow, link, cancel) {
+  const note = flow.userCode
+    ? "Open the page on any device and enter this code there."
+    : "Open the page in a browser on the machine the daemon runs on: it sends you back to that machine.";
+  return el(
+    "div",
+    {},
+    notice("Waiting for the browser sign-in."),
+    el("p", {}, link),
+    flow.userCode ? el("p", {}, el("strong", { text: flow.userCode })) : null,
+    el("p", { class: "muted", text: note }),
+    cancel,
+  );
+}
+
+function startForm({ profile, login, actions, view, label }) {
+  const claude = login?.holds !== "subscription";
   const email = input(view.email, { placeholder: "email (optional)", autocomplete: "off" });
   email.addEventListener("input", () => {
     view.email = email.value;
@@ -77,7 +93,8 @@ function startForm(profile, actions, view, label) {
   });
   const go = async (event) => {
     event.preventDefault();
-    const reply = await actions.startLogin(profile.name, { email: view.email.trim(), sso: view.sso });
+    const options = claude ? { email: view.email.trim(), sso: view.sso } : {};
+    const reply = await actions.startLogin(profile.name, options);
     if (reply) view.flowStarted = reply.startedAtMs;
     actions.changed();
   };
@@ -86,38 +103,37 @@ function startForm(profile, actions, view, label) {
   return el(
     "form",
     { class: "form", on: { submit: go } },
-    labelled("Email", email),
-    el("label", { class: "field check" }, sso, " Sign in with SSO"),
+    claude ? labelled("Email", email) : null,
+    claude ? el("label", { class: "field check" }, sso, " Sign in with SSO") : null,
     buttonRow(submit),
   );
 }
 
-function keyForm(profile, actions, view, label) {
-  const field = input(view.key, { type: "password", placeholder: "id.secret", autocomplete: "off" });
+function keyForm({ profile, login, actions, view, label }) {
+  const field = input(view.key, { type: "password", autocomplete: "off" });
   field.addEventListener("input", () => {
     view.key = field.value;
   });
   const go = async (event) => {
     event.preventDefault();
     if (!view.key.trim()) return;
-    const saved = await actions.saveZaiKey(profile.name, view.key.trim());
+    const saved = await actions.saveKey(profile.name, view.key.trim());
     view.keyError = saved.error;
     if (saved.ok) view.key = "";
     actions.changed();
   };
   const submit = button(label, null, "primary");
   submit.type = "submit";
-  const keys = el("a", {
-    class: "link",
-    href: ZAI_KEYS_URL,
-    target: "_blank",
-    rel: "noopener noreferrer",
-    text: "Z.ai's key page",
-  });
+  const from = login?.keysPage ? [" Keys are made on ", outside(login.keysPage, "its key page"), "."] : [];
   return el(
     "div",
     {},
-    el("p", { class: "muted" }, "Copy a coding-plan key from ", keys, ". It is checked with Z.ai before it is stored."),
+    el(
+      "p",
+      { class: "muted" },
+      `The key is checked with ${login?.provider ?? "its provider"} before it is stored.`,
+      ...from,
+    ),
     el("form", { class: "form", on: { submit: go } }, labelled("API key", field), buttonRow(submit)),
     view.keyError ? notice(view.keyError, "error") : null,
   );
@@ -128,15 +144,21 @@ function keyForm(profile, actions, view, label) {
  * flow is this page's (`code`, `email`, `sso`, `key`, `flowStarted`, and the
  * last refusals) across redraws. `label` names the start button.
  */
-export function loginPanel({ profile, login, actions, view, label = "Sign in" }) {
-  if (profile.provider === "zai") return keyForm(profile, actions, view, label);
+export function loginPanel({ label = "Sign in", ...rest }) {
+  const signing = { ...rest, label };
+  const { login, view } = signing;
+  if (login?.holds === "key") return keyForm(signing);
+  if (login?.holds === "command") {
+    return notice("It uses the token its provider's own command prints: sign that command in on this machine.");
+  }
   const flow = flowOf(login, view);
-  if (flow?.state === "waiting") return waiting(profile.name, flow, actions, view);
+  if (flow?.state === "waiting") return waiting(signing, flow);
   if (flow?.state === "judging") return notice("Checking which account signed in...");
   if (flow?.state === "done" && flow.result?.ok === false) {
-    return el("div", {}, notice(refusal(flow.result), "error"), startForm(profile, actions, view, "Try again"));
+    const again = startForm({ ...signing, label: "Try again" });
+    return el("div", {}, notice(refusal(flow.result), "error"), again);
   }
-  return startForm(profile, actions, view, label);
+  return startForm(signing);
 }
 
 /** A fresh `view` for [`loginPanel`]. */

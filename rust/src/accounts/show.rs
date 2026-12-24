@@ -56,7 +56,7 @@ pub fn payload(
         })
     });
     let created_at = profile.created_at.clone();
-    json!({
+    let mut out = json!({
         "name": profile.name,
         "provider": profile.provider,
         "dir": profile.dir(),
@@ -67,7 +67,7 @@ pub fn payload(
         "identity": probed.identity,
         "binding": binding_summary(profile, probed.identity.as_ref()),
         "detachedShares": detached_shares(dir, profile.share().unwrap_or((true, true))),
-        "zaiKey": zai,
+        "key": zai,
         "authStatus": auth.cloned().unwrap_or(serde_json::Value::Null),
         "accountKey": usage_key(profile, probed.identity.as_ref()),
         "roles": crate::model::roles::to_value(&profile.roles),
@@ -78,7 +78,20 @@ pub fn payload(
             home,
         ),
         "account": crate::accounts::list::signed_in_text(&probed, profile, home),
-    })
+    });
+    // What only an account that serves models says of itself.
+    if profile.is_model_account()
+        && let Some(out) = out.as_object_mut()
+    {
+        out.insert("detachedShares".to_owned(), json!([]));
+        out.insert("asked".to_owned(), json!(profile.asked));
+        out.insert("limits".to_owned(), json!(profile.limits));
+        out.insert("endpoint".to_owned(), json!(profile.endpoint));
+        if let Some(way) = profile.auth {
+            out.insert("auth".to_owned(), way.as_str().into());
+        }
+    }
+    out
 }
 
 /// The text form: one labelled line per fact.
@@ -152,24 +165,32 @@ fn local_lines(payload: &serde_json::Value) -> Vec<String> {
 fn login_lines(payload: &serde_json::Value) -> Vec<String> {
     use serde_json::Value;
     let name = text(payload, "name");
-    let provider = match text(payload, "provider").as_str() {
+    let id = text(payload, "provider");
+    let driver = crate::providers::ProviderId::parse(&id).map(crate::providers::driver);
+    let provider = match id.as_str() {
         "zai" => "Z.ai GLM Coding Plan",
-        _ => "Anthropic account",
+        "anthropic" => "Anthropic account",
+        _ => driver.map_or(id.as_str(), |driver| driver.label()),
     };
+    let on_its_own = !text(payload, "dir").is_empty();
     let share = payload.get("share");
     let mut lines = vec![
         format!("{}{name}", label("profile")),
         format!("{}{provider}", label("provider")),
-        format!("{}{}", label("config dir"), text(payload, "dir")),
-        format!(
+    ];
+    if on_its_own {
+        lines.push(format!("{}{}", label("config dir"), text(payload, "dir")));
+        lines.push(format!(
             "{}{}",
             label("shares"),
             describe_share((
                 share.and_then(|s| s.get("config")) != Some(&Value::Bool(false)),
                 share.and_then(|s| s.get("history")) != Some(&Value::Bool(false)),
             ))
-        ),
-    ];
+        ));
+    } else {
+        lines.extend(model_account_lines(payload));
+    }
     if let Some(lock) = payload.get("locked").filter(|l| l.is_object()) {
         lines.push(format!(
             "{}{}",
@@ -179,7 +200,7 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
     }
     let identity = payload.get("identity");
     lines.push(roles_line(payload, &text(payload, "provider")));
-    if text(payload, "provider") != "zai" {
+    if id == "anthropic" {
         lines.extend(anthropic_login_lines(payload, identity));
     }
     if let Some(organization) = identity
@@ -204,7 +225,7 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
             ))
         ));
     }
-    if let Some(key) = payload.get("zaiKey").filter(|k| k.is_object()) {
+    if let Some(key) = payload.get("key").filter(|k| k.is_object()) {
         let source = key
             .get("source")
             .and_then(Value::as_str)
@@ -215,7 +236,10 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
             .and_then(Value::as_str)
             .map(|e| format!(" · {e}"))
             .unwrap_or_default();
-        lines.push(format!("{}{source} {masked}{who}", label("z.ai key")));
+        lines.push(format!(
+            "{}{source} {masked}{who}",
+            label(if id == "zai" { "z.ai key" } else { "key" })
+        ));
     }
     let detached: Vec<&str> = payload
         .get("detachedShares")
@@ -236,6 +260,27 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
             label("claude auth"),
             claude_auth_line(auth)
         ));
+    }
+    lines
+}
+
+/// An account that only serves models: what lets it in, where, and how it is paid for.
+fn model_account_lines(payload: &serde_json::Value) -> Vec<String> {
+    use serde_json::Value;
+    let mut lines = vec![format!("{}{}", label("account"), text(payload, "account"))];
+    let endpoint = text(payload, "endpoint");
+    if !endpoint.is_empty() {
+        lines.push(format!("{}{endpoint}", label("address")));
+    }
+    if let Some(limits) = payload.get("limits").and_then(Value::as_object) {
+        let said: Vec<String> = limits
+            .iter()
+            .map(|(name, value)| match value.as_str() {
+                Some(text) => format!("{name} {text}"),
+                None => format!("{name} {value}"),
+            })
+            .collect();
+        lines.push(format!("{}{}", label("limits"), said.join(", ")));
     }
     lines
 }

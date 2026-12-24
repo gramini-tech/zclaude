@@ -295,15 +295,15 @@ fn snapshot() -> Result<()> {
         ));
     }
     cli::out(&format!("zai      {}", snap.zai.join(", ")));
-    for profile in &snap.google {
+    for profile in &snap.models {
         cli::out(&format!(
-            "google   {} ({}), models: {}",
+            "models   {} ({}), models: {}",
             profile.name,
             profile.identity,
             profile
                 .models
                 .iter()
-                .map(|(id, tier)| format!("{id} {tier}"))
+                .map(|(id, tier)| tier.map_or_else(|| id.clone(), |t| format!("{id} {t}")))
                 .collect::<Vec<_>>()
                 .join(", ")
         ));

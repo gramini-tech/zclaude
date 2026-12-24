@@ -89,7 +89,7 @@ fn window_name(minutes: Option<f64>, fallback: &str) -> String {
 }
 
 /// Codex's two windows (`primary`, `secondary`).
-pub fn codex_windows(headers: &HeaderMap, now_ms: f64) -> Vec<Window> {
+pub fn plan_windows(headers: &HeaderMap, now_ms: f64) -> Vec<Window> {
     ["primary", "secondary"]
         .into_iter()
         .filter_map(|which| {
@@ -180,7 +180,7 @@ mod tests {
             ("x-codex-secondary-window-minutes", "10080"),
             ("x-codex-secondary-reset-after-seconds", "3600"),
         ]);
-        let windows = codex_windows(&headers, 1_797_811_200_000.0);
+        let windows = plan_windows(&headers, 1_797_811_200_000.0);
         assert_eq!(windows[0].name, "fiveHour");
         assert!((windows[0].pct - 42.5).abs() < 1e-9);
         assert_eq!(windows[0].resets_at_ms, Some(1_797_825_600_000.0));
@@ -188,6 +188,6 @@ mod tests {
         assert_eq!(windows[1].resets_at_ms, Some(1_797_814_800_000.0));
         assert_eq!(windows[1].status, Some(WindowStatus::Rejected));
         let no_percent = map(&[("x-codex-primary-window-minutes", "300")]);
-        assert_eq!(codex_windows(&no_percent, 0.0).len(), 0);
+        assert_eq!(plan_windows(&no_percent, 0.0).len(), 0);
     }
 }

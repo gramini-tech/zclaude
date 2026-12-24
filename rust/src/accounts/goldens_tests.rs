@@ -23,21 +23,13 @@ const BUNDLE: &str = include_str!(concat!(
     "/goldens/accounts/bundle.json"
 ));
 
-fn root_of(bundle: &Value) -> PathBuf {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR"))
+/// The tree of this checkout: absolute paths land inside the files the writers name.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from("/nonexistent"));
-    let recorded = PathBuf::from(bundle.get("root").unwrap().as_str().unwrap());
-    assert_eq!(
-        recorded
-            .strip_prefix(&here)
-            .ok()
-            .map(|p| p.to_string_lossy().into_owned()),
-        Some("tmp/rust-spike/accounts-goldens/root".to_owned()),
-        "the bundle was written on another machine: run node rust/goldens/accounts-writers.mjs"
-    );
-    recorded
+        .unwrap()
+        .join("tmp/rust-spike/accounts-goldens/root")
 }
 
 fn env_for(root: &Path) -> Env {
@@ -357,8 +349,13 @@ fn list(value: Option<&Value>) -> Vec<&str> {
 
 #[test]
 fn every_file_the_accounts_writers_write_is_what_node_wrote() {
-    let bundle: Value = serde_json::from_str(BUNDLE).unwrap();
-    let root = root_of(&bundle);
+    let root = root();
+    let work = root.join("cdeck/profiles/work/home");
+    let bundle = BUNDLE.replace("<root>", &root.to_string_lossy()).replace(
+        "<tag of work>",
+        &crate::accounts::shadow::tag(&work.to_string_lossy()),
+    );
+    let bundle: Value = serde_json::from_str(&bundle).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let env = env_for(&root);

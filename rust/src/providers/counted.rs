@@ -1,9 +1,10 @@
-//! A Google account's windows, counted from the router's ledger against the limits the owner
-//! declared (`limits`), because Google reports neither usage nor remaining quota.
+//! The windows of an account whose provider reports neither usage nor what is left, counted from
+//! the router's ledger against the limits the owner declared ([`super::limits`]) and priced by
+//! its provider's prices. Days and months are Google's, which end at Pacific midnight, for all.
 //!
-//! What counts: the ledger's rows (`<home>/router/ledger.jsonl` and its rotated `.1`) of kind
-//! `google` filed under this account and answered with a 2xx. A request Google refused is not
-//! counted (the ledger keeps one row per answered request, and a refusal is a verdict the
+//! What counts: the ledger's rows (`<home>/router/ledger.jsonl` and its rotated `.1`) of the
+//! provider's kind filed under this account and answered with a 2xx. A request that was refused is
+//! not counted (the ledger keeps one row per answered request, and a refusal is a verdict the
 //! classifier already turned into a penalty). Windows produced, each only when its limit is
 //! declared:
 //!
@@ -23,8 +24,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::limits::{Limits, Plan};
-use super::{pacific, prices};
-use crate::providers::{Window, WindowSource, WindowStatus};
+use super::pacific;
+use crate::providers::{ProviderId, Window, WindowSource, WindowStatus};
 
 const MINUTE_MS: i64 = 60_000;
 /// A window this full is flagged a warning.
@@ -40,15 +41,19 @@ struct Call {
     output: u64,
 }
 
-impl Call {
-    fn cost(&self) -> f64 {
-        prices::cost_usd(&self.model, self.input, self.cached, self.output)
-    }
+/// What one call of a model costs in US dollars, by its input, cached input and output tokens.
+pub type Price<'a> = &'a dyn Fn(&str, u64, u64, u64) -> f64;
+
+/// An account as its ledger rows name it.
+#[derive(Debug, Clone, Copy)]
+pub struct Counted<'a> {
+    pub provider: ProviderId,
+    pub account: &'a str,
 }
 
-/// The rows of this account that Google answered, oldest first (the rotated file, then the
+/// The rows of this account that were answered, oldest first (the rotated file, then the
 /// current one; torn lines skipped).
-fn calls(ledger: &Path, account: &str) -> Vec<Call> {
+fn calls(ledger: &Path, of: Counted<'_>) -> Vec<Call> {
     let mut rotated = ledger.as_os_str().to_owned();
     rotated.push(".1");
     let text: String = [PathBuf::from(rotated), ledger.to_path_buf()]
@@ -59,8 +64,8 @@ fn calls(ledger: &Path, account: &str) -> Vec<Call> {
     text.lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(|row| {
-            row.get("kind").and_then(Value::as_str) == Some("google")
-                && row.get("account").and_then(Value::as_str) == Some(account)
+            row.get("kind").and_then(Value::as_str) == Some(of.provider.as_str())
+                && row.get("account").and_then(Value::as_str) == Some(of.account)
                 && row
                     .get("status")
                     .and_then(Value::as_u64)
@@ -89,7 +94,12 @@ fn calls(ledger: &Path, account: &str) -> Vec<Call> {
 
 #[allow(clippy::cast_precision_loss)] // counts and milliseconds are far below 2^53
 fn window(name: &str, used: f64, limit: f64, resets_at: Option<i64>) -> Window {
-    let pct = (used / limit * 100.0).clamp(0.0, 100.0);
+    // A limit of nothing (a metered account that states no budget) is always full.
+    let pct = if limit > 0.0 {
+        (used / limit * 100.0).clamp(0.0, 100.0)
+    } else {
+        100.0
+    };
     Window {
         name: name.to_owned(),
         pct,
@@ -110,10 +120,16 @@ fn window(name: &str, used: f64, limit: f64, resets_at: Option<i64>) -> Window {
 /// The account's windows as of `now_ms`, from the ledger at `ledger`.
 #[must_use]
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-pub fn counted_windows(ledger: &Path, account: &str, limits: &Value, now_ms: f64) -> Vec<Window> {
-    let limits = Limits::from_declared(limits);
+pub fn counted_windows(
+    ledger: &Path,
+    of: Counted<'_>,
+    limits: Limits,
+    price: Price<'_>,
+    now_ms: f64,
+) -> Vec<Window> {
     let now = now_ms as i64;
-    let rows = calls(ledger, account);
+    let rows = calls(ledger, of);
+    let cost = |c: &Call| price(&c.model, c.input, c.cached, c.output);
     let mut out = Vec::new();
 
     let minute: Vec<&Call> = rows
@@ -147,9 +163,9 @@ pub fn counted_windows(ledger: &Path, account: &str, limits: &Value, now_ms: f64
     }
 
     match limits.plan {
-        Plan::Free => {}
+        Plan::Free | Plan::Subscription => {}
         Plan::Metered { daily_budget_usd } => {
-            let spent: f64 = today.iter().map(|c| c.cost()).sum();
+            let spent: f64 = today.iter().map(|c| cost(c)).sum();
             out.push(window("dailySpend", spent, daily_budget_usd, midnight));
         }
         Plan::Credits { monthly_usd, .. } => {
@@ -157,7 +173,7 @@ pub fn counted_windows(ledger: &Path, account: &str, limits: &Value, now_ms: f64
                 .map(|start| {
                     rows.iter()
                         .filter(|c| c.at >= start && c.at <= now)
-                        .map(Call::cost)
+                        .map(cost)
                         .sum()
                 })
                 .unwrap_or_default();
@@ -202,6 +218,17 @@ mod tests {
         let path = dir.path().join("ledger.jsonl");
         std::fs::write(&path, rows.join("\n") + "\n{torn").unwrap();
         (dir, path)
+    }
+
+    /// The windows of the Google account `g1`, at Google's prices.
+    fn windows_of(ledger: &Path, limits: &Value) -> Vec<Window> {
+        let of = Counted {
+            provider: ProviderId::Google,
+            account: "g1",
+        };
+        let limits = Limits::from_declared(limits, Plan::Free);
+        let price = crate::providers::google::prices::cost_usd;
+        counted_windows(ledger, of, limits, &price, NOW as f64)
     }
 
     fn by_name(windows: &[Window], name: &str) -> Window {
@@ -277,7 +304,7 @@ mod tests {
         ];
         let (_dir, path) = ledger(&rows);
         let limits = json!({"plan": "free", "requestsPerMinute": 10, "requestsPerDay": 20, "tokensPerMinute": 4000});
-        let windows = counted_windows(&path, "g1", &limits, NOW as f64);
+        let windows = windows_of(&path, &limits);
         let names: Vec<&str> = windows.iter().map(|w| w.name.as_str()).collect();
         assert_eq!(
             names,
@@ -320,12 +347,7 @@ mod tests {
             })
             .collect();
         let (_dir, path) = ledger(&rows);
-        let windows = counted_windows(
-            &path,
-            "g1",
-            &json!({"plan": "free", "requestsPerMinute": 10}),
-            NOW as f64,
-        );
+        let windows = windows_of(&path, &json!({"plan": "free", "requestsPerMinute": 10}));
         let minute = by_name(&windows, "requestsPerMinute");
         assert!(minute.critical && minute.status == Some(WindowStatus::Rejected));
         assert!((minute.pct - 100.0).abs() < f64::EPSILON);
@@ -356,7 +378,7 @@ mod tests {
         ];
         let (_dir, path) = ledger(&rows);
         let limits = json!({"plan": "credits", "monthlyUsd": 10, "rolloverMonths": 12});
-        let windows = counted_windows(&path, "g1", &limits, NOW as f64);
+        let windows = windows_of(&path, &limits);
         assert_eq!(windows.len(), 1, "no rate limit was declared: {windows:?}");
         let credits = &windows[0];
         assert_eq!(credits.name, "monthlyCredits");
@@ -390,12 +412,7 @@ mod tests {
             ),
         ];
         let (_dir, path) = ledger(&rows);
-        let windows = counted_windows(
-            &path,
-            "g1",
-            &json!({"plan": "metered", "dailyBudgetUsd": 2.0}),
-            NOW as f64,
-        );
+        let windows = windows_of(&path, &json!({"plan": "metered", "dailyBudgetUsd": 2.0}));
         let spend = by_name(&windows, "dailySpend");
         assert!((spend.pct - 70.0).abs() < 1e-9, "{spend:?}");
         assert_eq!(spend.status, Some(WindowStatus::Allowed));
@@ -403,11 +420,9 @@ mod tests {
 
     #[test]
     fn a_missing_ledger_is_empty_windows_not_a_failure() {
-        let windows = counted_windows(
+        let windows = windows_of(
             Path::new("/nonexistent/ledger.jsonl"),
-            "g1",
             &json!({"plan": "free", "requestsPerDay": 5}),
-            NOW as f64,
         );
         assert_eq!(windows.len(), 1);
         assert!(windows[0].pct.abs() < f64::EPSILON);

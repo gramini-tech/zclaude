@@ -1,6 +1,7 @@
 //! A translated provider's reply, made an Anthropic one: a streamed reply goes through the
 //! driver's [`StreamTranslator`] chunk by chunk and closes with its `finish`; a whole reply goes
-//! through [`Translator::response`]; an error body becomes the translator's Anthropic-shaped
+//! through [`Translator::response`] (or [`Translator::gathered`], where a provider streams to a
+//! client that did not ask for it); an error body becomes the translator's Anthropic-shaped
 //! error, the upstream's reason kept in its message.
 //!
 //! The attempt loop has already judged the reply (the driver's `classify` read the provider's
@@ -42,11 +43,21 @@ pub fn into_anthropic(
             headers,
             body,
         } if status.is_success() => {
-            let reply: Value =
-                serde_json::from_slice(&body).map_err(|e| format!("the reply is not JSON: {e}"))?;
-            let message = translator
-                .response(&reply, session)
-                .map_err(|Unsupported(why)| why)?;
+            let events = is_event_stream(&headers);
+            let gathered = events.then(|| translator.gathered(&body)).flatten();
+            let message = if let Some(message) = gathered {
+                message
+            } else {
+                let reply: Value = serde_json::from_slice(&body)
+                    .map_err(|e| format!("the reply is not JSON: {e}"))?;
+                translator.response(&reply, session)
+            }
+            .map_err(|Unsupported(why)| why)?;
+            let mut headers = headers;
+            headers.insert(
+                http::header::CONTENT_TYPE,
+                http::HeaderValue::from_static("application/json"),
+            );
             Ok(Upstream::Whole {
                 status,
                 headers,
@@ -64,6 +75,14 @@ pub fn into_anthropic(
         }),
         events @ Upstream::Events { .. } => Ok(events),
     }
+}
+
+/// Whether a reply says it is an event stream.
+pub(crate) fn is_event_stream(headers: &http::HeaderMap) -> bool {
+    headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("event-stream"))
 }
 
 struct State<S> {

@@ -30,7 +30,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use super::pacific;
+use crate::providers::pacific;
 use crate::providers::{COOLDOWN_CAP_MS, Penalty, PenaltyScope, Reply, Verdict};
 
 /// A transient failure is retried only when its wait is shorter than this.

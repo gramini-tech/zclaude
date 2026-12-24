@@ -137,13 +137,13 @@ fn add_refuses_a_reserved_or_taken_name_and_a_bad_provider() {
         &scratch,
         "POST",
         "profiles",
-        json!({ "name": "x", "provider": "openai" }),
+        json!({ "name": "x", "provider": "nobody" }),
     );
     assert!(
         reply
             .unwrap_err()
             .message
-            .contains("--provider does not accept")
+            .contains("No provider is called \"nobody\"")
     );
     let (reply, _) = call(
         &scratch,
@@ -677,4 +677,29 @@ mod lock {
             .unwrap();
         assert_eq!(registry(&scratch).get("work").unwrap().lock, None);
     }
+}
+
+#[test]
+fn a_key_account_says_how_it_is_paid_for_before_anything_is_kept() {
+    let scratch = Scratch::new();
+    let add = |limits: Value| {
+        let body = json!({ "name": "lake", "provider": "databricks", "apiKey": "dapi-not-a-real-key", "asked": { "host": "dbc.example" }, "limits": limits });
+        call(&scratch, "POST", "profiles", body).0
+    };
+    for unsaid in [Value::Null, json!({}), json!({ "plan": "metered" })] {
+        let error = add(unsaid.clone()).unwrap_err();
+        assert!(
+            error.message.contains("plan") || error.message.contains("dailyBudgetUsd"),
+            "{unsaid}: {}",
+            error.message
+        );
+    }
+    let (listed, _) = call(&scratch, "GET", "profiles", Value::Null);
+    assert!(!listed.unwrap().to_string().contains("lake"));
+    let made = add(json!({ "plan": "metered", "dailyBudgetUsd": 5 })).unwrap();
+    assert_eq!(made["profile"]["name"], "lake");
+    assert!(
+        !made.to_string().contains("not-a-real"),
+        "the key is never said back: {made}"
+    );
 }

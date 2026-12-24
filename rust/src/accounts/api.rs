@@ -10,9 +10,10 @@ use crate::model::api::{ApiError, Call, Ctx, ErrorKind, Reply};
 use crate::model::paths::{Home, validate_profile_name};
 use crate::model::registry::{Profile, Registry};
 use crate::model::tiers::Tier;
-use crate::providers::ProviderId;
+use crate::providers::{ProviderId, Way};
 use serde_json::{Value, json};
 
+use crate::accounts::access::Keeper;
 use crate::accounts::best;
 use crate::accounts::binding::describe_binding;
 use crate::accounts::clock::Now;
@@ -183,8 +184,8 @@ fn add(ctx: &Ctx<'_>, call: &Call) -> Reply {
     if provider == ProviderId::Local {
         return add_local(ctx, call, name);
     }
-    if provider == ProviderId::Google {
-        return add_google(ctx, call, name);
+    if crate::providers::models_only(provider) {
+        return add_model_account(ctx, call, name, provider);
     }
     let share = share_of(call.body.get("share"))?;
     let asked = crate::accounts::create::NewProfile {
@@ -208,31 +209,56 @@ fn add(ctx: &Ctx<'_>, call: &Call) -> Reply {
     )
 }
 
-/// `POST profiles` for Google: `project`, `apiKey`, `limits` (an object) and `email`. The key is
-/// stored and the profile registered in one call; neither is kept without the other.
-fn add_google(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
-    use crate::accounts::google::{AddError, NewGoogle};
-    let asked = NewGoogle {
+/// `POST profiles` for an account that only serves models: `way` (`key`, `subscription`,
+/// `command`), `apiKey`, `asked` (what the provider asks for, by name; `project` may stand
+/// beside it), `limits` (an object) and `email`; with `check`, a key its provider refuses is not
+/// stored. The key is stored and the profile registered in one call; neither is kept without the
+/// other. A subscription is signed in to next, by `profiles/{name}/login`.
+fn add_model_account(ctx: &Ctx<'_>, call: &Call, name: &str, provider: ProviderId) -> Reply {
+    use crate::accounts::model_account::{AddError, New, add};
+    let way = match call.field("way").filter(|word| !word.is_empty()) {
+        Some(word) => Some(Way::parse(word).ok_or_else(|| {
+            ApiError::invalid(format!("\"{word}\" is not a way in."))
+                .with_hint("Use key, subscription or command.")
+        })?),
+        None => None,
+    };
+    let mut asked: std::collections::BTreeMap<String, String> = match call.body.get("asked") {
+        None | Some(Value::Null) => std::collections::BTreeMap::new(),
+        Some(given) => serde_json::from_value(given.clone())
+            .map_err(|_| ApiError::invalid("asked is a name to a string."))?,
+    };
+    if let Some(project) = call.field("project") {
+        asked.insert("project".to_owned(), project.to_owned());
+    }
+    let new = New {
         name: name.to_owned(),
-        project: call.field("project").unwrap_or_default().to_owned(),
+        provider,
+        way,
+        asked,
         limits: call.body.get("limits").cloned().unwrap_or(Value::Null),
         api_key: call.field("apiKey").unwrap_or_default().to_owned(),
         email: call.field("email").unwrap_or_default().to_owned(),
     };
     let mut registry = support::registry(ctx.home);
-    let added = crate::accounts::google::add(
-        ctx.home,
-        ctx.env,
-        &support::keychain(),
-        &mut registry,
-        &asked,
-        Now::real(),
-    )
-    .map_err(|e| match e {
-        AddError::Name(p) => path_error(&p),
-        AddError::Store(message) => ApiError::internal(message),
-        other => ApiError::invalid(other.to_string()),
-    })?;
+    let kc = support::keychain();
+    let added =
+        add(ctx.home, ctx.env, &kc, &mut registry, &new, Now::real()).map_err(|e| match e {
+            AddError::Name(p) => path_error(&p),
+            AddError::Store(message) => ApiError::internal(message),
+            AddError::Refused(message) => ApiError::invalid(message),
+        })?;
+    if call.flag("check")
+        && let Err(refused) = crate::accounts::api_login::accepted(ctx, &registry, &added.profile)
+    {
+        let keeper = Keeper {
+            home: ctx.home,
+            env: ctx.env,
+        };
+        keeper.sign_out(&registry, &added.profile);
+        delete_profile(ctx.home, &mut registry, &added.profile).map_err(|e| io_error(&e))?;
+        return Err(refused);
+    }
     (ctx.emit)(json!({ "kind": "profiles", "name": added.profile.name }));
     Ok(json!({
         "profile": added.profile.to_value(),
@@ -241,21 +267,9 @@ fn add_google(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     }))
 }
 
-/// A provider `POST profiles` takes: one the drivers name, with an enabled auth scheme.
-/// The others (`OpenAI`, `xAI`) are listed by `GET providers` as disabled until their
-/// drivers land.
+/// A provider `POST profiles` takes: one that has a way in, by its name or by words that find one.
 fn addable_provider(word: &str) -> Result<ProviderId, ApiError> {
-    let known: Vec<&str> = crate::providers::listing()
-        .iter()
-        .filter(|entry| entry.enabled)
-        .map(|entry| entry.id.as_str())
-        .collect();
-    ProviderId::parse(word)
-        .filter(|id| known.contains(&id.as_str()))
-        .ok_or_else(|| {
-            ApiError::invalid(format!("--provider does not accept \"{word}\"."))
-                .with_hint(format!("Use {}.", known.join(", ")))
-        })
+    crate::accounts::cmd_model::provider_named(word).map_err(api_error)
 }
 
 /// `GET providers`: the drivers, for `account add` and the console's add page.
@@ -337,6 +351,46 @@ fn ask_the_server(
         .unwrap_or(crate::accounts::local::DEFAULT_STAND_IN);
     let model = inspect_model(url, chosen, &timeouts()).map_err(api_error)?;
     Ok((network, model, stand_in))
+}
+
+/// Give a profile its new name: in the registry, in what is kept under its name, and as the last
+/// one a launch used.
+fn move_to_name(
+    ctx: &Ctx<'_>,
+    registry: &mut Registry,
+    record: &Profile,
+    name: &str,
+) -> Result<Profile, ApiError> {
+    let keeper = Keeper {
+        home: ctx.home,
+        env: ctx.env,
+    };
+    crate::accounts::login_flow::cancel(&record.name);
+    keeper
+        .moved(registry, record, name)
+        .map_err(ApiError::internal)?;
+    let Some(renamed) = registry.rename(&record.name, name) else {
+        return Err(ApiError::not_found(format!(
+            "There is no profile named \"{}\".",
+            record.name
+        )));
+    };
+    save_registry(ctx.home, registry).map_err(|e| {
+        // The registry on disk still has the old name, so what it holds goes back under it.
+        if let Err(kept) = keeper.moved(registry, &renamed, &record.name) {
+            tracing::warn!(target: "profile", "{kept}");
+        }
+        io_error(&e)
+    })?;
+    // The last profile a launch used keeps following it under its new name.
+    let state = crate::accounts::store::read_state(ctx.home);
+    if state.get("lastProfile").and_then(Value::as_str) == Some(record.name.as_str())
+        && let Err(error) =
+            crate::accounts::store::patch_state(ctx.home, &json!({ "lastProfile": name }))
+    {
+        tracing::debug!(target: "profile", "state not saved: {error}");
+    }
+    Ok(renamed)
 }
 
 /// `PATCH profiles/{name}`: `{to}` renames, `{share}` changes what it shares, `{roles}` sets
@@ -421,20 +475,7 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
             json!({ "renamed": false, "local": record.provider == ProviderId::Local, "routes": routes }),
         );
     }
-    let Some(renamed) = registry.rename(&record.name, &name) else {
-        return Err(ApiError::not_found(format!(
-            "There is no profile named \"{from}\"."
-        )));
-    };
-    save_registry(ctx.home, &registry).map_err(|e| io_error(&e))?;
-    // The last profile a launch used keeps following it under its new name.
-    let state = crate::accounts::store::read_state(ctx.home);
-    if state.get("lastProfile").and_then(Value::as_str) == Some(record.name.as_str())
-        && let Err(error) =
-            crate::accounts::store::patch_state(ctx.home, &json!({ "lastProfile": name }))
-    {
-        tracing::debug!(target: "profile", "state not saved: {error}");
-    }
+    let renamed = move_to_name(ctx, &mut registry, &record, &name)?;
     (ctx.emit)(json!({ "kind": "profiles", "name": name }));
     Ok(
         json!({ "renamed": true, "from": record.name, "to": renamed.name, "local": renamed.provider == ProviderId::Local, "routes": routes, "share": share_change }),
@@ -572,20 +613,16 @@ fn remove(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
         )));
     }
     let kc = support::keychain();
-    let mut removed_key_from = Vec::new();
+    // Whatever its scheme keeps for it goes (a key, a sign-in of ours); a login under its own
+    // directory holds Claude Code's credential there.
+    crate::accounts::login_flow::cancel(&record.name);
+    let keeper = Keeper {
+        home: ctx.home,
+        env: ctx.env,
+    };
+    let removed_key_from = keeper.sign_out(&registry, &record);
     let mut removed_login = false;
     let mut service = None;
-    // What the driver declares decides what there is to take away: a scheme whose secret
-    // syncs keeps a key in cdeck's store; a login under its own directory holds Claude
-    // Code's credential there.
-    let scheme = crate::providers::driver(record.provider)
-        .auth()
-        .first()
-        .copied();
-    if scheme.is_some_and(|s| s.syncs) {
-        removed_key_from =
-            crate::accounts::store::delete_key(ctx.home, &registry, &record.name, ctx.env, &kc);
-    }
     if let Some(dir) = record.dir() {
         crate::accounts::shadow::forget(ctx.home, dir, ctx.env, &kc);
         removed_login = crate::accounts::probe::forget_credential(dir, ctx.env, &kc);

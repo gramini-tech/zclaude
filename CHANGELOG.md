@@ -55,6 +55,12 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck move <session> --on <harness> --as <account>` lets the work go on elsewhere when an account is full, a provider
   is down or a model will not do it. The new session starts with every word you said, the open list and how it went last;
   no model is asked for that. `cdeck sessions` lists the daemon's sessions too, and the start of an id names one.
+- An account can be of nearly any provider: ChatGPT, GitHub Copilot, SuperGrok and GitLab Duo by their subscriptions,
+  and OpenAI, the Claude API, Bedrock, Vertex, Azure, Databricks and others by a key or their own command. They serve
+  models through the router; a key says what may be spent on it. `cdeck account providers` lists them, and the wizard and
+  the console find one by its name, its address or a key of yours.
+- Renaming a Gemini profile keeps its key, which it used to lose; signing a Z.ai profile out in the console removes its
+  key, which it used to leave.
 - Any agent that speaks the Agent Client Protocol is a harness of its own: a row in `rust/assets/agents.json`.
   Antigravity is offered; nine others have their row and are offered once they have been run here. What the agent asks
   leave for goes through Native's gate, with your rules, hooks and modes, and is granted for that one call only.

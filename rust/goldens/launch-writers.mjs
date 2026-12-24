@@ -9,9 +9,9 @@ import { shellTable } from "../../legacy/node/src/launch-table.js";
 const out = new URL("launch/", import.meta.url).pathname;
 await mkdir(out, { recursive: true });
 
-const base = { node: "/opt/node/bin/node", entry: "/opt/cdeck/bin/cdeck.js", runner: "/opt/cdeck/cdeck" };
-const table = "/h/.cdeck/launch.env";
-const off = "/h/.cdeck/off";
+const base = { node: "/opt/node/bin/node", entry: "/opt/zclaude/bin/zclaude.js", runner: "/opt/zclaude/zclaude" };
+const table = "/h/.zclaude/launch.env";
+const off = "/h/.zclaude/off";
 await writeFile(`${out}shim-claude.sh`, shimScript({ ...base, wrapper: false, table, off }));
 await writeFile(`${out}shim-wrapper.sh`, shimScript({ ...base, wrapper: true }));
 await writeFile(`${out}shim-wrapper-off.sh`, shimScript({ ...base, wrapper: true, off }));
@@ -27,14 +27,14 @@ const input = {
   profiles: [
     {
       name: "work",
-      dir: "/Users/u/.cdeck/profiles/work/home",
-      settings: "/Users/u/.cdeck/profiles/work/session-settings-abc.json",
+      dir: "/Users/u/.zclaude/profiles/work/home",
+      settings: "/Users/u/.zclaude/profiles/work/session-settings-abc.json",
     },
     // eslint-disable-next-line unicorn/no-null -- shellTable's contract is `settings: string | null` (src/launch-table.js): no session settings is null
-    { name: "gramini", dir: "/Users/u/.cdeck/profiles/gramini/home", settings: null },
+    { name: "gramini", dir: "/Users/u/.zclaude/profiles/gramini/home", settings: null },
   ],
   router: { url: "http://127.0.0.1:34317", port: "34317", token: "zcr_exampletokenexampletoken", pid: 4242 },
-  extra: { CDECK_NO_BANNER: "1", "BAD-NAME": "x", QUOTED: "it's here" },
+  extra: { ZCLAUDE_NO_BANNER: "1", "BAD-NAME": "x", QUOTED: "it's here" },
 };
 await writeFile(`${out}table-routed.env`, shellTable(input));
 // eslint-disable-next-line unicorn/no-null -- routing off and no `auto` pick standing are null in shellTable's contract (src/launch-table.js), not absent fields

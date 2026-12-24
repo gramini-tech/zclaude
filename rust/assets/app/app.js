@@ -25,7 +25,14 @@ await app.start();
 
 // Every write the daemon makes is announced here; the open page re-reads its
 // own data on each one, and again whenever the feed reconnects.
-const feed = followEvents({ onEvent: () => app.store.handle(), onOpen: () => app.store.reload() });
+const feed = followEvents({
+  onEvent: (event) => app.store.handle(event),
+  onOpen: () => {
+    app.store.lost(0);
+    app.store.reload();
+  },
+  onRetry: (wait) => app.store.lost(wait),
+});
 app.store.subscribe(() => {
   if (app.store.current.ended) feed.stop();
 });

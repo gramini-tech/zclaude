@@ -12,7 +12,6 @@ use crate::sync::ask::say;
 use crate::sync::login::{
     AccountView, IDLE_TIMEOUT, LoginReport, LoginUx, PICKUP_WAIT, sign_in_machine,
 };
-use crate::sync::on::open_url;
 
 fn in_ssh(env: &Env) -> bool {
     ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
@@ -38,7 +37,7 @@ pub fn command(home: &Home, env: &Env, names: &[String], replace: bool, editor: 
                 announce(page, links, lan, views);
             }
             if open_here {
-                open_url(page);
+                crate::ui::browser::show(page, None);
             }
         };
     let on_sent = |name: &str, index: usize, total: usize, target: &str| {

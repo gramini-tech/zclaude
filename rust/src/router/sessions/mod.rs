@@ -193,8 +193,7 @@ impl Sessions {
     /// The session whose worker holds `ticket`.
     #[must_use]
     pub fn holder(&self, ticket: &str) -> Option<SessionId> {
-        let (id, _) = ticket.strip_prefix("cdw_")?.split_once('.')?;
-        let id = SessionId::from(id);
+        let id = SessionId::from(worker::session_in(ticket)?);
         (id.is_safe() && super::control::same(&self.ticket(&id), ticket)).then_some(id)
     }
 

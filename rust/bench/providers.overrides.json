@@ -1,0 +1,231 @@
+{
+  "about": "Providers the models.dev adapter cannot describe. A field set here replaces what the source gives, false removes it, and a key may name several ids separated by |. Each note says where the row was checked on 24 Dec 2026. Read by rust/bench/providers.py; its output is rust/assets/providers.json.",
+  "rows": {
+    "openai": {
+      "name": "OpenAI",
+      "base": "https://api.openai.com/v1",
+      "dialect": "responses",
+      "how": ["key", "env", "browser"],
+      "env": ["OPENAI_API_KEY"],
+      "browser": "openai",
+      "note": "The Responses API with a key, or with Sign in with ChatGPT (a client issued to the person at sign-in). Both are sent to api.openai.com; the driver knows a plan's sign-in by its credential and sends it the smaller request the plans take. developers.openai.com, siwc/token-sharing-open-source, checked 24 Dec 2026."
+    },
+    "claude-api": {
+      "name": "Claude API",
+      "base": "https://api.anthropic.com/v1",
+      "dialect": "messages",
+      "how": ["key", "env"],
+      "env": ["ANTHROPIC_API_KEY"],
+      "key_header": "x-api-key",
+      "claude": true,
+      "catalogue": "anthropic",
+      "models": "https://api.anthropic.com/v1/models?limit=1000",
+      "headers": { "anthropic-version": "2023-06-01" },
+      "note": "A key of the Claude Console, or the monthly API credit of a Max, Ultra or Team plan (limits.plan credits; support.claude.com article 17154008, read 24 Dec 2026). It has an id of its own because `anthropic` is the plans Claude Code signs in to."
+    },
+    "amazon-bedrock": {
+      "name": "Amazon Bedrock",
+      "base": "https://bedrock-mantle.{region}.api.aws/anthropic/v1",
+      "claude": true,
+      "dialect": "messages",
+      "how": ["key", "env", "command", "sigv4"],
+      "env": ["AWS_BEARER_TOKEN_BEDROCK"],
+      "command": "aws configure export-credentials",
+      "fill": { "AWS_REGION": "region", "AWS_DEFAULT_REGION": "region" },
+      "defaults": { "region": "us-east-1" },
+      "aws": { "service": "bedrock-mantle" },
+      "models": "none",
+      "note": "Claude on Bedrock Mantle, Anthropic Messages. OpenCode packages/ai/src/providers/amazon-bedrock.ts and packages/core/src/plugin/provider/amazon-bedrock.ts: the Messages API is at bedrock-mantle.<region>.api.aws/anthropic/v1, a Bedrock API key goes as a bearer (AWS_BEARER_TOKEN_BEDROCK), SigV4 signs for service bedrock-mantle with the default chain (here: what `aws configure export-credentials` prints), and the region defaults to us-east-1. Converse on bedrock-runtime is not built."
+    },
+    "google-vertex": {
+      "name": "Google Vertex AI",
+      "base": "https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}",
+      "claude": true,
+      "dialect": "messages",
+      "how": ["key", "command"],
+      "command": "gcloud auth print-access-token",
+      "fill": {
+        "GOOGLE_VERTEX_PROJECT": "project",
+        "GOOGLE_CLOUD_PROJECT": "project",
+        "GCP_PROJECT": "project",
+        "GOOGLE_VERTEX_LOCATION": "location",
+        "GOOGLE_CLOUD_LOCATION": "location",
+        "VERTEX_LOCATION": "location"
+      },
+      "path": "/publishers/anthropic/models/{model}:rawPredict",
+      "stream_path": "/publishers/anthropic/models/{model}:streamRawPredict",
+      "drop": ["model"],
+      "set": { "anthropic_version": "2023-06-01" },
+      "models": "none",
+      "note": "Claude on Vertex AI through the Messages API. OpenCode packages/ai/src/providers/google-vertex.ts: the body loses `model` and carries `anthropic_version`, a streamed call ends in :streamRawPredict, and the token is Application Default Credentials (here: what `gcloud auth print-access-token` prints, or one pasted). The project and the location are both in the base, so an account's endpoint carries them. A location of `global`, `eu` or `us` has another host (aiplatform.googleapis.com, aiplatform.eu.rep.googleapis.com): give the endpoint at sign-in. GOOGLE_VERTEX_API_KEY serves the Gemini API only, so it is no way in here. Gemini on Vertex is not built."
+    },
+    "azure": {
+      "name": "Azure OpenAI",
+      "base": "https://{resource}.openai.azure.com/openai/v1",
+      "dialect": "chat",
+      "how": ["key", "env", "command"],
+      "env": ["AZURE_OPENAI_API_KEY"],
+      "key_header": "api-key",
+      "bearer_when": "eyJ",
+      "command": "az account get-access-token --resource https://ai.azure.com",
+      "note": "The v1 API. learn.microsoft.com, switching-endpoints (updated 5 Jun 2026): base https://<resource>.openai.azure.com/openai/v1, key in AZURE_OPENAI_API_KEY, or a Microsoft Entra token for scope https://ai.azure.com/.default. OpenCode packages/ai/src/providers/azure.ts sends the key as `api-key` and a token as the bearer, which is what bearer_when says (a token is a JWT and starts eyJ). The model is the deployment name. Claude on Azure Foundry (services.ai.azure.com, x-api-key) is not built."
+    },
+    "sap-ai-core": {
+      "name": "SAP AI Core",
+      "base": "https://api.ai.{region}.hana.ondemand.com/v2",
+      "dialect": "chat",
+      "how": ["key", "env", "exchange"],
+      "env": ["AICORE_SERVICE_KEY"],
+      "token": {
+        "url": "{token_url}/oauth/token",
+        "style": "basic-json",
+        "grant": "client_credentials",
+        "field": "access_token",
+        "expires": "expires_in"
+      },
+      "fill": { "AICORE_RESOURCE_GROUP": "resource_group" },
+      "path": "/inference/deployments/{model}/chat/completions",
+      "query": "api-version=2024-10-21",
+      "headers": { "AI-Resource-Group": "{resource_group}" },
+      "models": "none",
+      "note": "OpenCode packages/core/src/plugin/provider/sap-ai-core.ts reads the service key from AICORE_SERVICE_KEY with AICORE_DEPLOYMENT_ID and AICORE_RESOURCE_GROUP. The key pasted is the service key JSON: its clientid and clientsecret are sent as Basic authentication for grant_type=client_credentials at the token URL of the service key's landscape, which is asked for. The URL form, the api-version query and the AI-Resource-Group header are from SAP's published tutorials and were not checked against the API reference on 24 Dec 2026 (help.sap.com answered an empty page). The model is the deployment id."
+    },
+    "watsonx-ai|watsonx": {
+      "name": "IBM watsonx.ai",
+      "base": "https://{region}.ml.cloud.ibm.com/ml/v1",
+      "dialect": "chat",
+      "how": ["key", "env", "exchange"],
+      "env": ["WATSONX_API_KEY"],
+      "fill": { "WATSONX_REGION": "region", "WATSONX_PROJECT_ID": "project" },
+      "defaults": { "region": "us-south" },
+      "set": { "project_id": "{project}" },
+      "limit_field": "max_tokens",
+      "models": "none",
+      "token": {
+        "url": "https://iam.cloud.ibm.com/identity/token",
+        "style": "body",
+        "grant": "urn:ibm:params:oauth:grant-type:apikey",
+        "param": "apikey",
+        "field": "access_token",
+        "expires": "expires_in"
+      },
+      "note": "cloud.ibm.com/apidocs/watsonx-ai: POST /ml/v1/chat/completions on <region>.ml.cloud.ibm.com (Dallas is us-south), a body in the shape of Chat Completions that also carries project_id or space_id, `Authorization: Bearer <IAM token>` (checked 24 Dec 2026; the page lists no version parameter for this endpoint and its example body sends max_tokens). The token: cloud.ibm.com/apidocs/iam-identity-token-api, POST iam.cloud.ibm.com/identity/token with grant_type=urn:ibm:params:oauth:grant-type:apikey and apikey, read from access_token, good for expires_in seconds. WATSONX_API_KEY, WATSONX_REGION and WATSONX_PROJECT_ID are the names OpenAI-compatible clients use for it; models.dev's names replace them when the source has this provider. No OpenAI-shaped model list is documented."
+    },
+    "cloudflare-workers-ai": {
+      "name": "Cloudflare Workers AI",
+      "base": "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+      "dialect": "chat",
+      "how": ["key", "env"],
+      "env": ["CLOUDFLARE_API_KEY", "CLOUDFLARE_WORKERS_AI_TOKEN", "CLOUDFLARE_API_TOKEN"],
+      "note": "OpenCode packages/ai/src/providers/cloudflare-shared.ts and cloudflare-workers-ai.ts: the OpenAI-compatible /ai/v1 of the account, the key as a bearer, and the three variables in that order. Workers AI refuses an assistant `content` of null: the Chat translator already writes a string."
+    },
+    "cloudflare-ai-gateway": {
+      "name": "Cloudflare AI Gateway",
+      "base": "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+      "claude": true,
+      "dialect": "listed",
+      "how": ["key", "env"],
+      "env": ["CLOUDFLARE_API_TOKEN", "CF_AIG_TOKEN"],
+      "headers": { "cf-aig-gateway-id": "{gateway_id}" },
+      "defaults": { "gateway_id": "default" },
+      "listed": [
+        {
+          "api": "messages",
+          "models": ["anthropic/"],
+          "base": "https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/anthropic/v1",
+          "model": "dash",
+          "key_header": "cf-aig-authorization"
+        },
+        {
+          "api": "responses",
+          "models": ["openai/"],
+          "base": "https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/openai",
+          "model": "strip",
+          "key_header": "cf-aig-authorization"
+        },
+        { "api": "chat", "models": ["workers-ai/"], "model": "strip" }
+      ],
+      "note": "OpenCode packages/ai/src/providers/cloudflare-ai-gateway.ts: a model id names its upstream. anthropic/ goes to the gateway's provider-native Anthropic endpoint with its id stripped and its dots as dashes; openai/ to the native OpenAI endpoint through Responses; everything else through the REST API's Chat Completions with cf-aig-gateway-id. The native endpoints take cf-aig-authorization, the REST API a bearer. OpenCode also sends cf-aig-* cache and log headers from settings; cdeck sends none."
+    },
+    "databricks": {
+      "name": "Databricks",
+      "base": "https://{host}/serving-endpoints",
+      "dialect": "chat",
+      "how": ["key", "env"],
+      "env": ["DATABRICKS_TOKEN"],
+      "fill": { "DATABRICKS_HOST": "host" },
+      "path": "/{model}/invocations",
+      "limit_field": "max_tokens",
+      "models": "none",
+      "note": "OpenCode packages/core/src/plugin/provider/databricks.ts: DATABRICKS_TOKEN is the key and DATABRICKS_HOST (which its tooling documents with a scheme) fills the base URL. Each model is a serving endpoint called at /serving-endpoints/<name>/invocations, which takes `max_tokens` as a required field. No model list of its own."
+    },
+    "snowflake-cortex|snowflake": {
+      "name": "Snowflake Cortex",
+      "base": "https://{account}.snowflakecomputing.com/api/v2/cortex/v1",
+      "dialect": "chat",
+      "how": ["key", "env"],
+      "env": ["SNOWFLAKE_CORTEX_TOKEN", "SNOWFLAKE_CORTEX_PAT"],
+      "fill": { "SNOWFLAKE_ACCOUNT": "account" },
+      "limit_field": "max_completion_tokens",
+      "note": "docs.snowflake.com, Cortex REST API: POST /api/v2/cortex/v1/chat/completions on <account>.snowflakecomputing.com with `Authorization: Bearer` of a JWT, an OAuth token or a programmatic access token. OpenCode packages/core/src/plugin/provider/snowflake-cortex.ts: SNOWFLAKE_CORTEX_TOKEN or SNOWFLAKE_CORTEX_PAT is the token, SNOWFLAKE_ACCOUNT names the host (a scheme and the .snowflakecomputing.com suffix are dropped), and the limit field is max_completion_tokens. Its other quirk, a 400 that says `conversation complete` ending a stream, is not built."
+    },
+    "cohere": {
+      "name": "Cohere",
+      "base": "https://api.cohere.ai/compatibility/v1",
+      "dialect": "chat",
+      "how": ["key", "env"],
+      "limit_field": "max_tokens",
+      "note": "OpenCode packages/ai/src/providers/cohere.ts: the compatibility API at api.cohere.ai/compatibility/v1 through Chat Completions, the limit field `max_tokens` and `COHERE_API_KEY`. The native Cohere Chat API (/v2/chat) is not built."
+    },
+    "gitlab|gitlab-duo": {
+      "name": "GitLab Duo",
+      "base": "{gateway}/ai/v1/proxy/anthropic",
+      "claude": true,
+      "dialect": "messages",
+      "how": ["key", "env", "browser", "exchange"],
+      "env": ["GITLAB_TOKEN"],
+      "browser": "gitlab",
+      "token": {
+        "url": "{instance}/api/v4/ai/third_party_agents/direct_access",
+        "style": "bearer",
+        "method": "post",
+        "field": "token"
+      },
+      "headers": { "anthropic-beta": "context-1m-2025-08-07" },
+      "defaults": { "gateway": "https://cloud.gitlab.com", "instance": "https://gitlab.com" },
+      "fill": { "GITLAB_INSTANCE_URL": "instance", "GITLAB_AI_GATEWAY_URL": "gateway" },
+      "models": "none",
+      "note": "OpenCode packages/core/src/plugin/provider/gitlab.ts and GitLab's gitlab-ai-provider (gitlab-direct-access.ts, gitlab-anthropic-language-model.ts): the AI gateway's Anthropic proxy at <gateway>/ai/v1/proxy/anthropic, called with the bearer token that POST <instance>/api/v4/ai/third_party_agents/direct_access returns for a GitLab token of scope `api` (GITLAB_TOKEN, a browser sign-in, or on a self-managed instance GITLAB_INSTANCE_URL). The reply has no expiry that the SDK reads, so the token is held twenty minutes. Its `headers` (gateway metadata) are not forwarded. OpenCode's SDK also announces itself in User-Agent as gitlab-ai-provider/<version>; cdeck sends its own name."
+    },
+    "github-copilot": {
+      "name": "GitHub Copilot",
+      "base": "https://api.githubcopilot.com",
+      "claude": true,
+      "dialect": "listed",
+      "how": ["env", "device"],
+      "env": ["COPILOT_GITHUB_TOKEN"],
+      "device": "github-copilot",
+      "headers": {
+        "X-GitHub-Api-Version": "2026-08-01",
+        "Openai-Intent": "conversation-edits",
+        "X-Interaction-Type": "conversation-agent",
+        "x-initiator": "{initiator}"
+      },
+      "listed": [
+        { "api": "messages", "models": ["claude"] },
+        { "api": "responses", "models": ["gpt-5", "o3", "o4", "codex"] }
+      ],
+      "note": "OpenCode packages/core/src/plugin/provider/github-copilot.ts: the token is COPILOT_GITHUB_TOKEN or a device sign-in (never GITHUB_TOKEN, which git usually sets without Copilot access), and that token itself is the bearer on api.githubcopilot.com (copilotToken, lines 220 and 400; no exchange for a Copilot token). A request carries X-GitHub-Api-Version 2026-08-01, Openai-Intent conversation-edits, x-initiator agent. Each model names its API: Claude speaks Messages, the GPT-5 and o-series Responses, the rest Chat Completions (OpenCode reads the live list's supported_api; this row goes by the model id, as OpenCode does without the live list). GitHub Enterprise's hosts (api.<domain>, copilot-api.<domain>) are given as the endpoint."
+    },
+    "xai": {
+      "name": "xAI",
+      "base": "https://api.x.ai/v1",
+      "dialect": "chat",
+      "how": ["key", "env", "device"],
+      "env": ["XAI_API_KEY"],
+      "device": "xai",
+      "headers": { "x-grok-conv-id": "{session}" },
+      "note": "OpenCode packages/ai/src/providers/xai.ts and packages/core/src/plugin/provider/xai.ts: the API at api.x.ai/v1 with XAI_API_KEY as a bearer, and a device sign-in at auth.x.ai beside the key. The base is written here because models.dev gives xAI none. x-grok-conv-id keeps a conversation on the server that holds its cache (docs.x.ai, prompt caching)."
+    }
+  }
+}

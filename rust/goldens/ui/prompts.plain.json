@@ -118,27 +118,27 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n  GitHub Copilot, by its subscription or an API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n  GitHub Copilot, by its subscription or an API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n❯ A model server of your own (vLLM)\n  A Google Gemini API key\n\non your LAN or VPN; takes sonnet- and haiku-class work through the router, never\n the main agent\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n❯ A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n  GitHub Copilot, by its subscription or an API key\n\non your LAN or VPN; takes sonnet- and haiku-class work through the router, never\n the main agent\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n❯ A Google Gemini API key\n\nGemini through the Gemini API for research work, under limits you declare; a fre\ne key takes no repository content\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n❯ A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n  GitHub Copilot, by its subscription or an API key\n\nGemini through the Gemini API for research work, under limits you declare; a fre\ne key takes no repository content\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[A",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n❯ A model server of your own (vLLM)\n  A Google Gemini API key\n\non your LAN or VPN; takes sonnet- and haiku-class work through the router, never\n the main agent\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  Another provider\n  An Anthropic account\n  A Z.ai GLM Coding Plan\n❯ A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n\non your LAN or VPN; takes sonnet- and haiku-class work through the router, never\n the main agent\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A model server of your own (vLLM)\u001b[58G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A model server of your own (vLLM)\u001b[58G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "local"
@@ -152,15 +152,15 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n  GitHub Copilot, by its subscription or an API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "2",
-          "out": "\u001b[24G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[24G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n  GitHub Copilot, by its subscription or an API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[22G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM Coding Plan\u001b[47G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[22G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM Coding Plan\u001b[47G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "zai"
@@ -174,15 +174,15 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n  GitHub Copilot, by its subscription or an API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "a z",
-          "out": "\u001b[24G\u001b[25G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G\u001b[24G"
+          "out": "\u001b[24G\u001b[25G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n  GitHub Copilot, by its subscription or an API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G\u001b[24G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[21G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM Coding Plan\u001b[47G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[21G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM Coding Plan\u001b[47G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "zai"
@@ -196,15 +196,15 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nClaude subscription or Console billi\nng, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or\n an API key\n\nClaude subscription or Console billi\nng, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nGLM models through api.z.ai, signed\nin through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or\n an API key\n\nGLM models through api.z.ai, signed\nin through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM C\noding Plan\u001b[11G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✔ What is this profile? A Z.ai GLM C\noding Plan\u001b[11G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "zai"
@@ -500,11 +500,11 @@
       ],
       "steps": [
         {
-          "out": "? Name for this profile (you will run it as `cdeck <name>`): (work)\u001b[71G"
+          "out": "? Name for this profile (you will run it as `cdeck <name>`): (work)\u001b[69G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): (work)\u001b[71G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): work\u001b[68G\u001b[2K\u001b[G✔ Name for this profile (you will run it as `cdeck <name>`): work\u001b[68G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): (work)\u001b[69G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): work\u001b[66G\u001b[2K\u001b[G✔ Name for this profile (you will run it as `cdeck <name>`): work\u001b[66G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "work"
@@ -520,23 +520,23 @@
       ],
       "steps": [
         {
-          "out": "? Name for this profile (you will run it as `cdeck <name>`):\u001b[64G"
+          "out": "? Name for this profile (you will run it as `cdeck <name>`):\u001b[62G"
         },
         {
           "keys": "ab",
-          "out": "\u001b[65G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): a\u001b[65G\u001b[66G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): ab\u001b[66G"
+          "out": "\u001b[63G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): a\u001b[63G\u001b[64G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): ab\u001b[64G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[64G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): ab\u001b[66G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): ab\n> Names need at least three characters.\u001b[1A\u001b[66G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): ab\n> Names need at least three characters.\u001b[1A\u001b[66G"
+          "out": "\u001b[62G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): ab\u001b[64G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): ab\n> Names need at least three characters.\u001b[1A\u001b[64G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): ab\n> Names need at least three characters.\u001b[1A\u001b[64G"
         },
         {
           "keys": "c",
-          "out": "\u001b[67G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): abc\u001b[67G"
+          "out": "\u001b[65G\u001b[1B\u001b[2K\u001b[1A\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): abc\u001b[65G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[64G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): abc\u001b[67G\u001b[2K\u001b[G✔ Name for this profile (you will run it as `cdeck <name>`): abc\u001b[67G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[62G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): abc\u001b[65G\u001b[2K\u001b[G✔ Name for this profile (you will run it as `cdeck <name>`): abc\u001b[65G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "abc"
@@ -551,19 +551,19 @@
       ],
       "steps": [
         {
-          "out": "? Name for this profile (you will run it as `cdeck <name>`): (side)\u001b[71G"
+          "out": "? Name for this profile (you will run it as `cdeck <name>`): (side)\u001b[69G"
         },
         {
           "keys": "\t",
-          "out": "\u001b[73G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): side\u001b[68G"
+          "out": "\u001b[73G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): side\u001b[66G"
         },
         {
           "keys": "x",
-          "out": "\u001b[69G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): sidex\u001b[69G"
+          "out": "\u001b[67G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): sidex\u001b[67G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[64G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): sidex\u001b[69G\u001b[2K\u001b[G✔ Name for this profile (you will run it as `cdeck <name>`): sidex\u001b[69G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[62G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): sidex\u001b[67G\u001b[2K\u001b[G✔ Name for this profile (you will run it as `cdeck <name>`): sidex\u001b[67G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "sidex"
@@ -581,31 +581,31 @@
       ],
       "steps": [
         {
-          "out": "? Name for this profile (you will run it as `cdeck <name>`):\u001b[64G"
+          "out": "? Name for this profile (you will run it as `cdeck <name>`):\u001b[62G"
         },
         {
           "keys": "abcd",
-          "out": "\u001b[65G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): a\u001b[65G\u001b[66G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): ab\u001b[66G\u001b[67G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): abc\u001b[67G\u001b[68G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): abcd\u001b[68G"
+          "out": "\u001b[63G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): a\u001b[63G\u001b[64G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): ab\u001b[64G\u001b[65G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): abc\u001b[65G\u001b[66G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): abcd\u001b[66G"
         },
         {
           "keys": "\u001b[D",
-          "out": "\u001b[67G"
+          "out": "\u001b[65G"
         },
         {
           "keys": "\u001b[D",
-          "out": "\u001b[66G"
+          "out": "\u001b[64G"
         },
         {
           "keys": "",
-          "out": "\u001b[65G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): acd\u001b[65G"
+          "out": "\u001b[63G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): acd\u001b[63G"
         },
         {
           "keys": "X",
-          "out": "\u001b[66G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): aXcd\u001b[66G"
+          "out": "\u001b[64G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): aXcd\u001b[64G"
         },
         {
           "keys": "\r",
-          "out": "\u001b[64G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): aXcd\u001b[68G\u001b[2K\u001b[G✔ Name for this profile (you will run it as `cdeck <name>`): aXcd\u001b[68G\n\u001b[G\u001b[?25h"
+          "out": "\u001b[62G\u001b[2K\u001b[G? Name for this profile (you will run it as `cdeck <name>`): aXcd\u001b[66G\u001b[2K\u001b[G✔ Name for this profile (you will run it as `cdeck <name>`): aXcd\u001b[66G\n\u001b[G\u001b[?25h"
         }
       ],
       "answer": "axcd"
@@ -720,11 +720,11 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n  GitHub Copilot, by its subscription or an API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What is this profile?\n  An Anthropic account\n❯ A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  ChatGPT, or OpenAI by an API key\n  GitLab Duo, by its subscription or an API key\n  GitHub Copilot, by its subscription or an API key\n\nGLM models through api.z.ai, signed in through your browser\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u0003",

@@ -55,7 +55,7 @@ pub fn parse(listing: &Value) -> Vec<ModelEntry> {
 ///
 /// No key, the call failed, or the list held nothing usable.
 pub fn list(base: &str, credential: &Credential) -> Result<Vec<ModelEntry>, String> {
-    let Credential::Secret(key) = credential else {
+    let Some(key) = credential.token() else {
         return Err("no Google key is stored".to_owned());
     };
     let base = base.trim_end_matches('/');
@@ -69,7 +69,7 @@ pub fn list(base: &str, credential: &Credential) -> Result<Vec<ModelEntry>, Stri
                 &url::form_urlencoded::byte_serialize(token.as_bytes()).collect::<String>(),
             );
         }
-        let listing = get_json(&url, &[(KEY_HEADER, key.clone())])?;
+        let listing = get_json(&url, &[(KEY_HEADER, key.to_owned())])?;
         models.extend(parse(&listing));
         page = listing
             .get("nextPageToken")

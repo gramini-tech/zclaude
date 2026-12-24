@@ -33,7 +33,6 @@ fn node_verify(dir: &std::path::Path) -> std::process::Output {
         .arg("--verify")
         .arg(dir)
         .env("HOME", scratch.path())
-        .env("CDECK_HOME", scratch.path().join(".cdeck"))
         .output()
         .expect("node is needed to check the interop (it is a build and test tool, never run by cdeck itself)");
     out

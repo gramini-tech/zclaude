@@ -141,13 +141,13 @@ impl Events {
     }
 }
 
-/// One embedded page file: its served path, its content type and its bytes.
-macro_rules! page {
-    ($path:literal, $file:literal, $kind:expr) => {
+/// One module of the console: its served path, its content type and its bytes.
+macro_rules! module {
+    ($name:literal) => {
         (
-            $path,
-            $kind,
-            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), $file)),
+            concat!("/app/", $name),
+            JS,
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/app/", $name)),
         )
     };
 }
@@ -162,58 +162,46 @@ const HTML: &str = "text/html; charset=utf-8";
 /// page). The favicon is drawn once by Node's logo code
 /// (rust/goldens/node-writers.mjs).
 const PAGE: &[(&str, &str, &[u8])] = &[
-    page!("/app", "/assets/app/index.html", HTML),
-    page!("/app/app.js", "/assets/app/app.js", JS),
-    page!("/app/app.css", "/assets/app/app.css", CSS),
-    page!("/app/api.js", "/assets/app/api.js", JS),
-    page!("/app/dom.js", "/assets/app/dom.js", JS),
-    page!("/app/format.js", "/assets/app/format.js", JS),
-    page!("/app/shell.js", "/assets/app/shell.js", JS),
-    page!("/app/state.js", "/assets/app/state.js", JS),
-    page!("/app/ui.js", "/assets/app/ui.js", JS),
-    page!(
-        "/app/pages/overview.js",
-        "/assets/app/pages/overview.js",
-        JS
+    ("/app", HTML, include_bytes!("../../assets/app/index.html")),
+    (
+        "/app/app.css",
+        CSS,
+        include_bytes!("../../assets/app/app.css"),
     ),
-    page!(
-        "/app/pages/profile-detail.js",
-        "/assets/app/pages/profile-detail.js",
-        JS
+    (
+        "/app/favicon.svg",
+        "image/svg+xml",
+        include_bytes!("../../assets/favicon.svg"),
     ),
-    page!(
-        "/app/pages/profiles.js",
-        "/assets/app/pages/profiles.js",
-        JS
-    ),
-    page!("/app/pages/router.js", "/assets/app/pages/router.js", JS),
-    page!(
-        "/app/pages/router-tables.js",
-        "/assets/app/pages/router-tables.js",
-        JS
-    ),
-    page!(
-        "/app/pages/sessions.js",
-        "/assets/app/pages/sessions.js",
-        JS
-    ),
-    page!("/app/pages/add.js", "/assets/app/pages/add.js", JS),
-    page!("/app/pages/lock.js", "/assets/app/pages/lock.js", JS),
-    page!("/app/pages/sign-in.js", "/assets/app/pages/sign-in.js", JS),
-    page!(
-        "/app/pages/login-panel.js",
-        "/assets/app/pages/login-panel.js",
-        JS
-    ),
-    page!("/app/pages/roles.js", "/assets/app/pages/roles.js", JS),
-    page!(
-        "/app/pages/settings.js",
-        "/assets/app/pages/settings.js",
-        JS
-    ),
-    page!("/app/pages/sync.js", "/assets/app/pages/sync.js", JS),
-    page!("/app/pages/updates.js", "/assets/app/pages/updates.js", JS),
-    page!("/app/favicon.svg", "/assets/favicon.svg", "image/svg+xml"),
+    module!("api.js"),
+    module!("app.js"),
+    module!("asks.js"),
+    module!("blocks.js"),
+    module!("dom.js"),
+    module!("format.js"),
+    module!("markdown.js"),
+    module!("reading.js"),
+    module!("shell.js"),
+    module!("state.js"),
+    module!("ui.js"),
+    module!("pages/add.js"),
+    module!("pages/composer.js"),
+    module!("pages/deck.js"),
+    module!("pages/lock.js"),
+    module!("pages/login-panel.js"),
+    module!("pages/overview.js"),
+    module!("pages/profile-detail.js"),
+    module!("pages/profiles.js"),
+    module!("pages/roles.js"),
+    module!("pages/router-tables.js"),
+    module!("pages/router.js"),
+    module!("pages/session.js"),
+    module!("pages/sessions.js"),
+    module!("pages/settings.js"),
+    module!("pages/sign-in.js"),
+    module!("pages/sync.js"),
+    module!("pages/team-log.js"),
+    module!("pages/updates.js"),
 ];
 
 fn random_id() -> String {
@@ -797,6 +785,26 @@ mod tests {
         );
         assert_eq!(favicon.status(), 200);
         assert_eq!(favicon.headers()["content-type"], "image/svg+xml");
+    }
+
+    #[test]
+    fn every_module_the_console_imports_is_served() {
+        let served: Vec<&str> = PAGE.iter().map(|(path, ..)| *path).collect();
+        let mut imports = 0;
+        for (path, kind, bytes) in PAGE.iter().filter(|(_, kind, _)| *kind == JS) {
+            let base = url::Url::parse(&format!("http://console{path}")).unwrap();
+            let text = std::str::from_utf8(bytes).unwrap();
+            for line in text
+                .lines()
+                .filter(|l| l.contains(" from \".") && l.ends_with(".js\";"))
+            {
+                let from = line.split(" from \"").nth(1).unwrap();
+                let wanted = base.join(from.split('"').next().unwrap()).unwrap();
+                assert!(served.contains(&wanted.path()), "{path} ({kind}): {line}");
+                imports += 1;
+            }
+        }
+        assert!(imports > served.len(), "the imports were read: {imports}");
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
 use crate::model::renew_state::RenewState;
-use crate::providers::ProviderId;
+use crate::providers::{AuthKind, ProviderId};
 use crate::router::locks::{self, Facts, Hold, sign_in_here};
 use serde_json::{Value, json};
 
@@ -146,13 +146,12 @@ pub fn usage_key(profile: &Profile, identity: Option<&Identity>) -> String {
         ProviderId::Anthropic => {
             crate::accounts::identity::filed_under(identity, profile.account(), &profile.name)
         }
-        // Google's limits belong to the project, so every key of one project is one pool.
-        ProviderId::Google => profile
+        // The account it is (a project, a subscription's account), else the name it was added
+        // under: a rename does not start its numbers again.
+        ProviderId::Google | ProviderId::Keyed(_) => profile
             .identity
             .clone()
-            .unwrap_or_else(|| format!("google:{}", profile.name)),
-        // A key provider the drivers do not serve yet: its own pool, named by profile.
-        _ => format!("{}:{}", profile.provider, profile.name),
+            .unwrap_or_else(|| format!("{}:{}", profile.provider, profile.name)),
     }
 }
 
@@ -188,13 +187,10 @@ pub fn signed_in_text(probe: &Probe, profile: &Profile, home: &Home) -> String {
             "z.ai coding plan, no key stored".to_owned()
         };
     }
-    if profile.provider == ProviderId::Google {
-        let project = profile.identity.as_deref().unwrap_or("google");
-        return if probe.signed_in == Some(SignedIn::Yes(true)) {
-            format!("gemini api key, {project}")
-        } else {
-            format!("gemini api key, {project}, no key stored")
-        };
+    match profile.scheme().map(|scheme| (scheme, scheme.kind)) {
+        Some((_, AuthKind::ApiKey)) => return key_text(probe, profile),
+        Some((scheme, AuthKind::VendorProgram)) => return scheme.label(),
+        _ => {}
     }
     match probe.signed_in {
         Some(SignedIn::Unknown(_)) => "unknown (keychain locked?)".to_owned(),
@@ -202,6 +198,23 @@ pub fn signed_in_text(probe: &Probe, profile: &Profile, home: &Home) -> String {
         Some(SignedIn::Yes(true)) => account_label(probe.identity.as_ref())
             .unwrap_or_else(|| format!("signed in ({})", probe.credential.as_str())),
     }
+}
+
+/// An account let in by a key: whose key it is, and whether it is there.
+fn key_text(probe: &Probe, profile: &Profile) -> String {
+    let label = crate::providers::driver(profile.provider).label();
+    // A project is said; the name an account was first added under says nothing more.
+    let project = profile
+        .identity
+        .as_deref()
+        .filter(|_| profile.provider == ProviderId::Google)
+        .map(|project| format!(", {project}"))
+        .unwrap_or_default();
+    let missing = match probe.signed_in {
+        Some(SignedIn::Yes(true)) => "",
+        _ => ", no key stored",
+    };
+    format!("{label} API key{project}{missing}")
 }
 
 /// Which account this profile is for, and whether it is holding it. On every
@@ -275,10 +288,16 @@ pub fn lock_view(profile: &Profile, probe: &Probe, renew: &RenewState, home: &Ho
 
 /// The row's `signIn` field (`locks::Facts::sign_in`): whether the login needs the person.
 fn sign_in_view(profile: &Profile, probe: &Probe, renew: &RenewState, home: &Home) -> Value {
-    if profile.provider != ProviderId::Anthropic {
-        return Value::Null;
-    }
-    let account = profile.account().map(|bound| describe_binding(Some(bound)));
+    let account = match profile.scheme().map(|scheme| scheme.kind) {
+        Some(AuthKind::OAuthLineage) => {
+            profile.account().map(|bound| describe_binding(Some(bound)))
+        }
+        Some(AuthKind::SubscriptionOAuth) => profile
+            .identity
+            .as_deref()
+            .map(|identity| crate::accounts::oauth_flow::account_of(identity).to_owned()),
+        _ => return Value::Null,
+    };
     facts_of(profile, probe, renew, home, crate::model::time::now_js()).sign_in(account.as_deref())
 }
 
@@ -303,6 +322,10 @@ pub fn summary(row: &Row, shared: &Shared, renew: &RenewState) -> Value {
         "locked": lock_view(profile, probe, renew, &row.home),
         "signIn": sign_in_view(profile, probe, renew, &row.home),
     });
+    // The way in, where its provider has more than one.
+    if let (Some(way), Some(out)) = (profile.auth, out.as_object_mut()) {
+        out.insert("auth".to_owned(), way.as_str().into());
+    }
     if let Some(fields) = server_fields(profile)
         && let (Some(out), Some(fields)) = (out.as_object_mut(), fields.as_object())
     {
@@ -430,6 +453,9 @@ fn row_base(row: &Value) -> String {
                 row.get("standIn").and_then(Value::as_str).unwrap_or("T3")
             )
         );
+    }
+    if row.get("dir").is_none_or(Value::is_null) {
+        return "serves models through the router".to_owned();
     }
     let share = row.get("share");
     format!(

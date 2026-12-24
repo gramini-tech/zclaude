@@ -227,13 +227,18 @@ pub fn header_map(pairs: &[(&str, &str)]) -> HeaderMap {
     out
 }
 
+/// Our own name without its version, so that a release changes no golden.
+fn agent(value: &str) -> String {
+    value.replace(crate::providers::wire::USER_AGENT, "cdeck/<version>")
+}
+
 /// What goes upstream, in the form the goldens hold: the URL, the headers sorted by name then
 /// value (repeated values are one joined value by then), the body text.
 #[must_use]
 pub fn render(url: &str, headers: &HeaderMap, body: &[u8]) -> Value {
     let mut list: Vec<(String, String)> = headers
         .iter()
-        .map(|(k, v)| (k.as_str().to_owned(), v.to_str().unwrap().to_owned()))
+        .map(|(k, v)| (k.as_str().to_owned(), agent(v.to_str().unwrap())))
         .collect();
     list.sort();
     json!({

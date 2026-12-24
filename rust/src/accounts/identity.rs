@@ -26,7 +26,7 @@ pub enum IdentityError {
 }
 
 /// How a signed-in account reads in a list (Node's `describeIdentity`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Identity {
     pub email: Option<String>,

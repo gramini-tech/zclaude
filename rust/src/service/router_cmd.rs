@@ -703,12 +703,7 @@ fn open(home: &Home, parsed: &Parsed) -> Outcome {
         grey(&format!("(single use, {seconds}s)"))
     ));
     if !parsed.flag("print") {
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        let _ = std::process::Command::new(opener).arg(url).status();
+        crate::ui::browser::show(url, None);
     }
     Ok(cli::exit::OK)
 }

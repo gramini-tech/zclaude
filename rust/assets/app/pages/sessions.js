@@ -1,9 +1,11 @@
-// Sessions: which account new ones start on, the folders that keep one of
-// their own, and everything running with the profile each runs on.
+// Sessions: the deck (what asks for you and every team), then which account new
+// sessions start on, the folders that keep one of their own, and everything
+// running with the profile each runs on.
 
 import { button, el, input, labelled, select, table } from "../dom.js";
 import { dateTime } from "../format.js";
 import { buttonRow, head, notice, section } from "../ui.js";
+import { createDeck } from "./deck.js";
 
 const BUILTIN_ACCOUNTS = ["auto", "claude"];
 
@@ -99,23 +101,36 @@ function runningBlock(data) {
 
 export function createSessionsPage(actions) {
   const draft = {};
+  let parts = null;
+  function build() {
+    const deck = createDeck(actions);
+    const top = el("div", {});
+    const rest = el("div", {});
+    return { deck, top, rest, node: el("section", {}, top, deck.node, rest) };
+  }
   return {
-    render(data) {
+    // The deck holds what is being typed into its forms, so the page's node stays.
+    kept: true,
+    render(data, { now } = {}) {
+      parts ??= build();
       const count = data.sessions?.sessions?.length ?? 0;
-      const title = head("Sessions", el("span", { class: "muted", text: `${count} running` }));
+      parts.top.replaceChildren(head("Sessions", el("span", { class: "muted", text: `${count} running` })));
       const pins = data.use?.pins ?? {};
       const pinned =
         Object.keys(pins).length === 0
           ? el("p", { class: "empty", text: "No folder is pinned." })
           : table(["Folder", "Account", ""], pinRows(pins, actions));
-      return el(
-        "section",
-        {},
-        title,
+      parts.rest.replaceChildren(
         startOn(data, actions, draft),
         section("Pinned folders", pinned, pinForm(data, actions, draft)),
         runningBlock(data),
       );
+      parts.deck.update(data, now);
+      return parts.node;
+    },
+    leave() {
+      parts?.deck.stop();
+      parts = null;
     },
   };
 }

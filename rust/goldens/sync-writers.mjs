@@ -2,10 +2,10 @@
 // rust/goldens/sync/, and the reader that opens what the Rust crate wrote.
 //
 //   node rust/goldens/sync-writers.mjs                 write the goldens
-//   node rust/goldens/sync-writers.mjs --verify <dir>  open a vault the Rust crate wrote (see cdeck-sync's tests)
+//   node rust/goldens/sync-writers.mjs --verify <dir>  open a vault the Rust crate wrote (see zclaude-sync's tests)
 //
 // Everything here runs on scratch homes under the OS temp directory with a throwaway vault and
-// made-up tokens; it never touches ~/.cdeck, the Keychain or the network.
+// made-up tokens; it never touches ~/.zclaude, the Keychain or the network.
 
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- a developer script on whatever Node runs it (never shipped); `cp` is Node 22.3
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -25,14 +25,14 @@ globalThis.Date = class extends RealDate {
   }
 };
 
-const made = await mkdtemp(path.join(tmpdir(), "cdeck-sync-goldens-"));
+const made = await mkdtemp(path.join(tmpdir(), "zclaude-sync-goldens-"));
 // The real path: a pinned folder is stored through its symlinks, and `~/` only matches when the home is one too.
 const base = await realpath(made);
 // Nothing resolves from the real home, even before a scratch machine is chosen.
 process.env.HOME = base;
-process.env.CDECK_HOME = path.join(base, ".cdeck");
-process.env.CDECK_LOG_DIR = path.join(base, "logs");
-process.env.CDECK_NO_KEYCHAIN = "1";
+process.env.ZCLAUDE_HOME = path.join(base, ".zclaude");
+process.env.ZCLAUDE_LOG_DIR = path.join(base, "logs");
+process.env.ZCLAUDE_NO_KEYCHAIN = "1";
 
 const sync = {
   crypto: await import("../../legacy/node/src/sync/crypto.js"),
@@ -76,13 +76,13 @@ function homes(name) {
   const environment = {
     ...process.env,
     HOME: root,
-    CDECK_HOME: path.join(root, ".cdeck"),
-    CDECK_NO_KEYCHAIN: "1",
+    ZCLAUDE_HOME: path.join(root, ".zclaude"),
+    ZCLAUDE_NO_KEYCHAIN: "1",
   };
   return {
     root,
     env: environment,
-    use: () => Object.assign(process.env, { HOME: root, CDECK_HOME: environment.CDECK_HOME }),
+    use: () => Object.assign(process.env, { HOME: root, ZCLAUDE_HOME: environment.ZCLAUDE_HOME }),
   };
 }
 
@@ -165,7 +165,7 @@ async function verifyRound({ meta, drive, vaultKey, names, check }) {
   const node = homes("verify");
   node.use();
   await mkdir(path.join(node.root, "proj"), { recursive: true });
-  // What the newer cdeck keeps beside the journals (the configuration sync's manifests and
+  // What the newer zclaude keeps beside the journals (the configuration sync's manifests and
   // contents), as it stands before Node's round: it must stand the same after it.
   const later = () =>
     Object.fromEntries(Object.entries(drive.dump()).filter(([name]) => /^(config|blob)-/u.test(name)));
@@ -199,7 +199,7 @@ async function verifyRound({ meta, drive, vaultKey, names, check }) {
 
 async function verifyState({ meta, directory, check }) {
   const node = homes("state");
-  const stateFile = path.join(node.env.CDECK_HOME, "sync", "state.json");
+  const stateFile = path.join(node.env.ZCLAUDE_HOME, "sync", "state.json");
   await mkdir(path.dirname(stateFile), { recursive: true });
   await writeFile(stateFile, await readFile(path.join(directory, "state.json")));
   const state = await sync.engine.readSyncState(node.env);
@@ -355,7 +355,7 @@ const copyHome = async (node, name, files) => {
     const target = path.join(out, name, file);
     await mkdir(path.dirname(target), { recursive: true });
     try {
-      await cp(path.join(node.env.CDECK_HOME, file), target);
+      await cp(path.join(node.env.ZCLAUDE_HOME, file), target);
     } catch {
       // A home that never got that file has nothing to copy.
     }
@@ -461,8 +461,8 @@ const meta = {
   fixedNow: FIXED_NOW,
   passphrase,
   vaultKey: sync.crypto.encodeKey(vaultKey),
-  n1: { home: n1.env.CDECK_HOME, userHome: n1.root, machine: state1.machine, label: state1.label, round: first },
-  n2: { home: n2.env.CDECK_HOME, userHome: n2.root, machine: state2.machine, label: state2.label, round: second },
+  n1: { home: n1.env.ZCLAUDE_HOME, userHome: n1.root, machine: state1.machine, label: state1.label, round: first },
+  n2: { home: n2.env.ZCLAUDE_HOME, userHome: n2.root, machine: state2.machine, label: state2.label, round: second },
   joiner: {
     machine: joiner.machine,
     label: joiner.label,

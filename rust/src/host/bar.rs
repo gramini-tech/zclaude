@@ -333,7 +333,7 @@ impl Bar {
         let mut brand = self.brand.is_some();
         loop {
             let used = Self::used(&self.segments, &level);
-            let brand_cells = usize::from(brand) * self.brand.as_ref().map_or(0, |b| 1 + b.cells);
+            let brand_cells = usize::from(brand) * self.brand.as_ref().map_or(0, |b| 2 + b.cells);
             if used + brand_cells <= width {
                 break;
             }
@@ -463,15 +463,15 @@ mod tests {
     const GOLDEN: [(&str, &str); 5] = [
         (
             "200",
-            " ● side · Pro  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  router on · balanced  │  next: work  │  ⌥Z or Ctrl-] menu                                                          cdeck",
+            " ● side · Pro  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  router on · balanced  │  next: work  │  ⌥Z or Ctrl-] menu                                                            cdeck",
         ),
         (
             "120",
-            " ● side · Pro  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  router on · balanced               cdeck",
+            " ● side · Pro  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  router on · balanced  │  next: work  cdeck",
         ),
         (
             "80",
-            " ● side · Pro  │  5h =---------   7%  │  week =---------   3%            cdeck",
+            " ● side · Pro  │  5h =---------   7%  │  week =---------   3%              cdeck",
         ),
         (
             "60",
@@ -485,21 +485,21 @@ mod tests {
     const RICH: [(&str, &str); 6] = [
         (
             "200",
-            " ● side · Pro  │  cdeck off  │  routing on, balanced  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  Fable ======----  55%  │  locked (in use on the web)                      cdeck",
+            " ● side · Pro  │  cdeck off  │  routing on, balanced  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h  │  Fable ======----  55%  │  locked (in use on the web)  │  ⌥Z or Ctrl-] menu    cdeck",
         ),
         (
             "120",
-            " ● side · Pro  │  cdeck off  │  routing on, balanced  │  5h =---------   7%  6h  │  week =---------   3%       cdeck",
+            " ● side · Pro  │  cdeck off  │  routing on, balanced  │  5h =---------   7%  6h  │  week =---------   3%  2d 22h   cdeck",
         ),
         (
             "80",
-            " ● side · Pro  │  cdeck off  │  routing on, balanced  │  5h =---------   7%   ",
+            " ● side · Pro  │  cdeck off  │  routing on, balanced  │  5h =---------   7%     ",
         ),
         (
             "60",
-            " ● side · Pro  │  cdeck off  │  routing on, balanced      ",
+            " ● side · Pro  │  cdeck off  │  routing on, balanced        ",
         ),
-        ("40", " ● side · Pro  │  cdeck off           "),
+        ("40", " ● side · Pro  │  cdeck off             "),
         ("20", " ● side · Pro       "),
     ];
 
@@ -601,14 +601,14 @@ mod tests {
         for (width, text) in RICH {
             assert_eq!(at(width.parse().unwrap()), text, "at {width}");
         }
-        // The order of it: the menu key goes first (gone at 200 with a lock to show), then
+        // The order of it: the menu key goes first (gone at 190 with a lock to show), then
         // the lock and Fable's gauge (gone at 120), then the wordmark (gone at 60, while the
         // result stays), then the result (gone at 40, where the kill switch stays); the
         // account is always there, and the kill switch outlives the windows.
         assert!(
-            at(200).contains("locked (in use")
-                && at(200).contains("Fable")
-                && !at(200).contains("⌥Z")
+            at(190).contains("locked (in use")
+                && at(190).contains("Fable")
+                && !at(190).contains("⌥Z")
         );
         assert!(
             !at(120).contains("locked")
@@ -638,7 +638,7 @@ mod tests {
         let bar = Bar::for_session(&machine, "side", None, Colour::Truecolor, NOW);
         assert_eq!(
             bar.line(80, Colour::Truecolor),
-            " \x1b[36m● side · Pro\x1b[39m\x1b[38;2;107;107;120m  │  5h \x1b[32m█░░░░░░░░░\x1b[22;38;2;200;200;208m   7%\x1b[38;2;107;107;120m  │  week \x1b[32m█░░░░░░░░░\x1b[22;38;2;200;200;208m   3%\x1b[0;48;2;22;21;28;38;2;200;200;208m            \x1b[38;2;94;196;255mz\x1b[0m\x1b[38;2;236;102;84mclaude\x1b[0m\x1b[0;48;2;22;21;28;38;2;200;200;208m",
+            " \x1b[36m● side · Pro\x1b[39m\x1b[38;2;107;107;120m  │  5h \x1b[32m█░░░░░░░░░\x1b[22;38;2;200;200;208m   7%\x1b[38;2;107;107;120m  │  week \x1b[32m█░░░░░░░░░\x1b[22;38;2;200;200;208m   3%\x1b[0;48;2;22;21;28;38;2;200;200;208m              \x1b[38;2;94;196;255mc\x1b[0m\x1b[38;2;236;102;84mdeck\x1b[0m\x1b[0;48;2;22;21;28;38;2;200;200;208m",
             "the gauge is the usage table's cell, closed back to the row's text; the wordmark is the banner's"
         );
         let palette = Bar::for_session(&machine, "side", None, Colour::Palette256, NOW)
@@ -665,7 +665,7 @@ mod tests {
         )
         .line(120, Colour::Truecolor);
         assert!(hot.contains("\x1b[31m██████████\x1b[22;"), "{hot:?}");
-        assert!(hot.contains("\x1b[38;2;94;196;255mz\x1b[0m\x1b[38;2;236;102;84mclaude\x1b[0m"));
+        assert!(hot.contains("\x1b[38;2;94;196;255mc\x1b[0m\x1b[38;2;236;102;84mdeck\x1b[0m"));
     }
 
     /// Without colour: reverse video marks the row, the gauges are ASCII (filled by how full the
@@ -687,7 +687,7 @@ mod tests {
         assert!(shown(&row).contains("5h =---------   7%"));
     }
 
-    /// The wordmark sits at the right edge with a cell of space before it: it stays at 80 and
+    /// The wordmark sits at the right edge with two cells of space before it: it stays at 80 and
     /// gives way at 40, after the account and the two windows and before the rest.
     #[test]
     fn the_wordmark_is_right_aligned_and_gives_way_after_the_windows() {
@@ -698,10 +698,7 @@ mod tests {
                     .line(width, Colour::Truecolor),
             );
             assert!(row.ends_with("cdeck"), "{width}: {row:?}");
-            assert!(
-                row.contains("  cdeck"),
-                "a cell of space before it: {row:?}"
-            );
+            assert!(row.contains("  cdeck"), "space before it: {row:?}");
         }
         for width in [40u16, 20, 12] {
             let row = shown(

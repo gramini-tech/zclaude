@@ -126,17 +126,25 @@ const SWITCH: &str = r"Switch accounts for every session
   Every claude follows it through the shims, which the installer puts in (`cdeck setup shims` does it by hand).
 ";
 
-const ACCOUNT: &str = r"Manage accounts
+const ACCOUNT: &str = r#"Manage accounts
 
   cdeck account add [name]      a new profile and its sign-in, in your browser (a wizard when
-                                  no name is given). --provider anthropic|zai, --share
+                                  no name is given). --provider <name> (anthropic when you do
+                                  not say; `cdeck account providers` lists them), --share
                                   all|config|history|none, --no-login to sign in later,
                                   --sso, --console, --email <address> for Claude's sign-in,
                                   --api-key, --no-browser, --paste for a Z.ai key.
                                   --provider local --url <base> [--model id] [--stand-in T]: a model
                                   server of your own (vLLM, a DGX Spark) that answers tier T
                                   (T4 haiku, T3 sonnet, T2 opus, T1 fable) and below through the router;
-                                  never a session's account, and no usage limits
+                                  never a session's account, and no usage limits.
+                                  Any other provider serves models through the router: --way
+                                  key|subscription|command where it has several, --set
+                                  region=eu-west-1,... for what it asks, --limits <json> for how it
+                                  is paid ({"plan":"metered","dailyBudgetUsd":5}, credits,
+                                  subscription or free), --client-id <id> to sign in as your own app
+  cdeck account providers [text]
+                                  every provider an account can have, and how it is let in
   cdeck account list [--usage]  your default login, then every profile, with the account each
                                   holds; --usage adds what each has left
   cdeck account best [--tier T] which account `auto` would start a session on now, and why
@@ -177,7 +185,7 @@ const ACCOUNT: &str = r"Manage accounts
                                   decides before it
 
   Most commands take --json for scripts.
-";
+"#;
 
 const USAGE: &str = r"See usage and what is running
 

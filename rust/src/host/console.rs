@@ -36,7 +36,7 @@ pub fn open_app(print_only: bool, lan: bool) -> Result<()> {
     cli::out(&url);
     cli::out("(one use, valid for 60 seconds)");
     if !print_only {
-        open_browser(&url);
+        crate::ui::browser::show(&url, None);
     }
     Ok(())
 }
@@ -45,7 +45,7 @@ pub fn open_app(print_only: bool, lan: bool) -> Result<()> {
 pub fn open_quietly() -> Result<()> {
     let client = daemon()?;
     let url = link(&runtime()?, &client)?;
-    open_browser(&url);
+    crate::ui::browser::show(&url, None);
     Ok(())
 }
 
@@ -91,27 +91,6 @@ pub async fn mint(host: &str, token: &str) -> Result<String> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| anyhow::anyhow!("the daemon's reply had no link"))
-}
-
-/// The default browser, with nothing said when there is none and nothing shared with this
-/// terminal: no stdin, stdout or stderr (a failing opener must not print into the screen of
-/// the program under the host, and a text browser must not take the keyboard), and no wait
-/// for the opener to finish.
-fn open_browser(url: &str) {
-    let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
-        ("open", &[])
-    } else if cfg!(windows) {
-        ("cmd", &["/C", "start", ""])
-    } else {
-        ("xdg-open", &[])
-    };
-    let _ = std::process::Command::new(program)
-        .args(args)
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
 }
 
 /// This machine's IPv4 addresses other than loopback (LAN, VPN), for `open --lan`.

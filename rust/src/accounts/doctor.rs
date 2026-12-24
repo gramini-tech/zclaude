@@ -59,7 +59,7 @@ pub fn check_profile(profile: &Profile, probed: &crate::accounts::probe::Probe) 
     }
     let name = &profile.name;
     let Some(dir) = profile.dir() else {
-        return Vec::new();
+        return check_model_account(profile, probed);
     };
     let mut problems = Vec::new();
     if !exists(std::path::Path::new(dir)) {
@@ -97,9 +97,8 @@ pub fn check_profile(profile: &Profile, probed: &crate::accounts::probe::Probe) 
         ))),
         _ => {}
     }
-    let holds_key = crate::providers::driver(profile.provider)
-        .auth()
-        .first()
+    let holds_key = profile
+        .scheme()
         .is_some_and(|s| s.kind == crate::providers::AuthKind::MintedKey);
     if holds_key && probed.key.is_none() {
         problems.push(
@@ -108,6 +107,27 @@ pub fn check_profile(profile: &Profile, probed: &crate::accounts::probe::Probe) 
         );
     }
     problems
+}
+
+/// `account check` for an account that only serves models: what lets it in is there and can be read.
+fn check_model_account(profile: &Profile, probed: &crate::accounts::probe::Probe) -> Vec<Problem> {
+    use crate::accounts::probe::SignedIn;
+    let name = &profile.name;
+    let label = crate::providers::driver(profile.provider).label();
+    let what = match profile.scheme().map(|scheme| scheme.kind) {
+        Some(crate::providers::AuthKind::SubscriptionOAuth) => format!("not signed in to {label}"),
+        _ => format!("no {label} key stored"),
+    };
+    match probed.signed_in {
+        Some(SignedIn::Yes(false)) => vec![
+            Problem::new(format!("{name}: {what}"))
+                .with(format!("Run `cdeck account login {name}`.")),
+        ],
+        Some(SignedIn::Unknown(_)) => vec![Problem::new(format!(
+            "{name}: the Keychain could not be read (locked, or running over SSH)"
+        ))],
+        Some(SignedIn::Yes(true)) | None => Vec::new(),
+    }
 }
 
 /// `account check` for a local server: it still answers, and still serves what it maps.
@@ -233,8 +253,8 @@ pub fn check_all(
 pub fn fix(registry: &Registry, home: &Home, env: &Env, now: Now) -> Vec<(String, Vec<String>)> {
     let mut left = Vec::new();
     for profile in &registry.profiles {
-        // A model server has no config directory to relink.
-        if profile.provider == ProviderId::Local {
+        // Only a login has a config directory to relink.
+        if profile.dir().is_none() {
             continue;
         }
         match prepare_launch(home, env, profile, None, now) {

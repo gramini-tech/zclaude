@@ -75,7 +75,7 @@ pub fn published_contexts(docs_url: &str) -> Result<BTreeMap<String, u64>, Strin
 ///
 /// The call failed, or the list held nothing usable.
 pub fn list(url: &str, credential: &Credential) -> Result<Vec<ModelEntry>, String> {
-    let Credential::Secret(key) = credential else {
+    let Some(key) = credential.token() else {
         return Err("no Z.ai key is stored".into());
     };
     let listing = get_json(url, &[("Authorization", format!("Bearer {key}"))])?;

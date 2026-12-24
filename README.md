@@ -255,12 +255,12 @@ extension, stay on the account they were on.
 
 A profile is a name plus four things:
 
-| Field          | What it means                                                                                                                                                                |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **provider**   | `anthropic` (a Claude subscription or Console billing) or `zai` (a GLM Coding Plan); a model server of your own is a [local profile](#your-own-model-servers-local-profiles) |
-| **directory**  | its own Claude Code config directory, under `~/.cdeck/profiles/<name>/home`                                                                                                  |
-| **sharing**    | what it borrows from your main setup: settings, history, both (the default) or none                                                                                          |
-| **credential** | its own login. Anthropic logins live in Claude Code's own store, Z.ai keys in yours                                                                                          |
+| Field          | What it means                                                                                                                                                                                                                            |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **provider**   | `anthropic` (a Claude subscription or Console billing) or `zai` (a GLM Coding Plan); a [local profile](#your-own-model-servers-local-profiles) is a model server of your own, and [every other provider](#other-providers) serves models |
+| **directory**  | its own Claude Code config directory, under `~/.cdeck/profiles/<name>/home`                                                                                                                                                              |
+| **sharing**    | what it borrows from your main setup: settings, history, both (the default) or none                                                                                                                                                      |
+| **credential** | its own login. Anthropic logins live in Claude Code's own store, Z.ai keys in yours                                                                                                                                                      |
 
 Claude Code keys its credential store by the config directory: `Claude Code-credentials` for the
 default login and `Claude Code-credentials-<8 hex>` for a profile; `cdeck account show <name>`
@@ -602,7 +602,7 @@ permission checks never go to an alternate: they go to Anthropic whatever the ta
 ### Your own model servers (local profiles)
 
 ```sh
-cdeck account add ml --provider vllm --url http://ml.gramini.lan:8003
+cdeck account add ml --provider vllm --url http://ml.lan:8003
 cdeck account add spark --provider vllm --url http://spark.lan:8000 --model qwen3.6-235b --stand-in T2
 ```
 
@@ -620,6 +620,31 @@ route table keeps opus- and fable-class requests on Claude, so an opus- or fable
 is used only where you route that class to the alternates yourself
 (`cdeck router route opus alternates session`). `cdeck account check` asks each local server
 whether it still answers and still serves its model.
+
+### Other providers
+
+```sh
+cdeck account providers                        # every provider, and how an account of it is let in
+cdeck account providers cloud                  # the ones with "cloud" in their name
+cdeck account add gpt --provider openai --way subscription      # your ChatGPT plan, in the browser
+cdeck account add grok --provider xai --way subscription        # SuperGrok: a code to enter on any device
+cdeck account add bedrock --provider amazon-bedrock --set region=eu-west-1 \
+  --limits '{"plan":"metered","dailyBudgetUsd":10}'             # asks for the key
+```
+
+These accounts serve models through the router, to Native and to work that a Claude Code session hands on. No Claude
+Code session starts on one. The providers are rows of [a table](rust/assets/providers.json); a new one is a row, never
+code. There are three ways in, and a provider has one or more of them:
+
+- **A key**, kept in the same store as your other keys. Say how it is paid for with `--limits`, since a key does not tell:
+  `metered` with a daily budget that the router never passes, `credits` with a monthly sum, `subscription` or `free`.
+- **A subscription**, signed in to in your browser: ChatGPT, GitHub Copilot, SuperGrok and GitLab Duo. cdeck signs in
+  under its own name. Copilot and GitLab need an app registered with them first: put its id in `CDECK_GITHUB_CLIENT_ID` or
+  `CDECK_GITLAB_CLIENT_ID` (or `--client-id`). Until then a token of yours works as the key.
+- **A command of the vendor** (`aws`, `gcloud`, `az`) that prints a short-lived token. cdeck runs it when it needs one and
+  keeps the token in memory only.
+
+Whether a provider lets you use its plan in a program like this one is between you and that provider.
 
 ### Before you turn it on: the risk to your accounts
 
@@ -776,7 +801,7 @@ copied to a second machine signs both out; logins themselves never sync. Instead
 accounts in from this one: `cdeck sync login mini` (or **Sign in another machine…** in the VS Code
 menu) opens one page listing every Claude profile with its address, organisation and its own link,
 with a Copy button. The page is served on your network too, its VPN name first
-(`http://mbp.gramini.lan:<port>/…`), so a phone or another computer can open it; the terminal
+(`http://<computer>.local:<port>/…`), so a phone or another computer can open it; the terminal
 prints every address. Claude keeps one account per browser profile and signs in whoever is signed in
 to claude.ai there, so open each link in the browser profile where that account lives and allow it.
 Opened on another device, Claude shows a code instead, which you paste into that account's row.
@@ -959,7 +984,7 @@ cannot disagree.
 
 ## Z.ai GLM Coding Plan
 
-One of the two providers a profile can have, and the reason for the `z`. From the outside it behaves
+One of the two providers that a Claude Code session can run on. From the outside it behaves
 like any other profile. Underneath it differs in one way: a GLM plan is an endpoint plus a key,
 reaching Claude Code through the environment rather than through its credential store.
 
@@ -1386,9 +1411,10 @@ and [gramini.com/contact](https://gramini.com/contact) reaches us.
 [Terms](https://gramini.com/terms) ·
 [Cookies](https://gramini.com/cookies)
 
-cdeck is an independent project. It is not affiliated with or endorsed by Anthropic or Z.ai.
+cdeck is an independent project. It is not affiliated with or endorsed by Anthropic, Z.ai or any other provider.
 Claude Code is a product of Anthropic; GLM and the GLM Coding Plan are products of Z.ai.
 
 ## License
 
-MIT, © 2026 Gramini Labs. See [LICENSE](LICENSE).
+MIT, © 2026 Gramini Labs. See [LICENSE](LICENSE). What cdeck took from others is in
+[THIRD_PARTY.md](THIRD_PARTY.md).

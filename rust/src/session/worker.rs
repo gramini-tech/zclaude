@@ -73,6 +73,15 @@ pub fn ticket(key: &str, id: &SessionId) -> String {
     format!("cdw_{id}.{}", crate::model::paths::hex(&mac))
 }
 
+/// The session a worker's ticket is for, as it says itself; the daemon checks the rest of it.
+#[must_use]
+pub fn session_in(ticket: &str) -> Option<&str> {
+    ticket
+        .strip_prefix("cdw_")?
+        .split_once('.')
+        .map(|(id, _)| id)
+}
+
 /// What a worker says when it asks for orders: what became of the ones it got.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Work {

@@ -15,14 +15,7 @@ use http::{HeaderName, HeaderValue};
 
 use super::{API_BASE, KEY_HEADER};
 use crate::providers::body::Body;
-use crate::providers::{
-    Credential, HeaderPolicy, Outbound, Translator, Unsupported, Upstream, filtered,
-};
-
-/// The agent the driver announces. Its own, never Claude Code's.
-fn user_agent() -> String {
-    format!("cdeck/{} (gemini-driver)", env!("CARGO_PKG_VERSION"))
-}
+use crate::providers::{HeaderPolicy, Outbound, Translator, Unsupported, Upstream, filtered, wire};
 
 /// A model id as one path segment: `models/` removed, nothing but the characters Gemini ids use.
 fn model_segment(model: &str) -> Result<&str, Unsupported> {
@@ -43,7 +36,7 @@ pub fn prepare(
     translator: &dyn Translator,
     out: &Outbound<'_>,
 ) -> Result<Upstream, Unsupported> {
-    let Credential::Secret(key) = out.credential else {
+    let Some(key) = out.access.credential.token() else {
         return Err(Unsupported(format!("{} has no Google key", out.account)));
     };
     let Some(body) = out.body.and_then(Body::tree) else {
@@ -57,7 +50,12 @@ pub fn prepare(
     let translated = translator.request(body, model, session)?;
     let payload = Bytes::from(translated.to_string());
 
-    let base = out.endpoint.unwrap_or(API_BASE).trim_end_matches('/');
+    let base = out
+        .access
+        .endpoint
+        .as_deref()
+        .unwrap_or(API_BASE)
+        .trim_end_matches('/');
     let url = if stream {
         format!("{base}/v1beta/models/{model}:streamGenerateContent?alt=sse")
     } else {
@@ -76,9 +74,7 @@ pub fn prepare(
     );
     headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
     headers.insert(CONTENT_LENGTH, HeaderValue::from(payload.len()));
-    if let Ok(agent) = HeaderValue::from_str(&user_agent()) {
-        headers.insert(USER_AGENT, agent);
-    }
+    headers.insert(USER_AGENT, HeaderValue::from_static(wire::USER_AGENT));
     let mut secret = HeaderValue::from_str(key).map_err(|_| {
         Unsupported(format!(
             "{}'s Google key is not a valid header value",
@@ -88,7 +84,7 @@ pub fn prepare(
     secret.set_sensitive(true);
     headers.insert(HeaderName::from_static(KEY_HEADER), secret);
     // The profile's own extra headers, already past the deny-list; none may replace one set above.
-    for (name, value) in out.extra_headers {
+    for (name, value) in &out.access.headers {
         if let (Ok(name), Ok(value)) = (
             HeaderName::from_bytes(name.as_bytes()),
             HeaderValue::from_str(value),

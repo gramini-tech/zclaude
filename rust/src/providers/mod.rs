@@ -1,7 +1,7 @@
 //! Providers: what cdeck needs from each upstream, as one contract.
 //!
-//! A [`Driver`] serves one model call for one provider (Anthropic, Z.ai, a local server,
-//! Google's Gemini API, and reference drivers for `OpenAI` and `xAI`).
+//! A [`Driver`] serves one model call for one provider: Anthropic, Z.ai, a local server and
+//! Google's Gemini API have a driver each, every other provider is a row of one table ([`keyed`]).
 //! Everything provider-specific lives behind this trait; the router, the ranking,
 //! the usage poller, profile creation, sign-in, renewal and the surfaces read the
 //! declarations and never `match` on a provider.
@@ -22,15 +22,17 @@ pub mod anthropic;
 pub mod body;
 pub mod catalog;
 mod chat;
+pub mod counted;
 pub mod google;
+pub mod keyed;
+pub mod limits;
 pub mod local;
 mod messages;
-pub mod openai;
 mod origin;
+mod pacific;
 pub mod poll;
 pub mod translate;
 pub mod wire;
-pub mod xai;
 pub mod zai;
 
 #[cfg(test)]
@@ -38,6 +40,7 @@ mod golden;
 #[cfg(test)]
 mod golden_tests;
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use bytes::Bytes;
@@ -58,19 +61,20 @@ pub enum ProviderId {
     Zai,
     Local,
     Google,
-    OpenAi,
-    Xai,
+    /// A row of the provider table, by its id ([`keyed`]).
+    Keyed(&'static str),
 }
 
 impl ProviderId {
-    pub const ALL: [Self; 6] = [
-        Self::Anthropic,
-        Self::Zai,
-        Self::Local,
-        Self::Google,
-        Self::OpenAi,
-        Self::Xai,
-    ];
+    /// The providers with a driver of their own; every other one is a row of the table.
+    pub const BUILT_IN: [Self; 4] = [Self::Anthropic, Self::Zai, Self::Local, Self::Google];
+
+    /// Every provider: those with a driver of their own, then the table's.
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::BUILT_IN
+            .into_iter()
+            .chain(keyed::rows().iter().map(|row| Self::Keyed(&row.id)))
+    }
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -79,8 +83,7 @@ impl ProviderId {
             Self::Zai => "zai",
             Self::Local => "local",
             Self::Google => "google",
-            Self::OpenAi => "openai",
-            Self::Xai => "xai",
+            Self::Keyed(id) => id,
         }
     }
 
@@ -88,9 +91,8 @@ impl ProviderId {
     /// converter, never here.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|p| p.as_str() == text.trim().to_ascii_lowercase())
+        let text = text.trim().to_ascii_lowercase();
+        Self::all().find(|p| p.as_str() == text)
     }
 }
 
@@ -112,12 +114,8 @@ impl<'de> serde::Deserialize<'de> for ProviderId {
         let text = String::deserialize(deserializer)?;
         Self::parse(&text).ok_or_else(|| {
             serde::de::Error::custom(format!(
-                "\"{text}\" is not a provider ({})",
-                Self::ALL
-                    .iter()
-                    .map(|id| id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                "\"{text}\" is not a provider this cdeck knows ({}, or one of the table)",
+                Self::BUILT_IN.map(Self::as_str).join(", ")
             ))
         })
     }
@@ -150,9 +148,70 @@ pub enum AuthKind {
     ApiKey,
     /// No credential: a local server.
     NoAuth,
-    /// A subscription's own app login with rotating single-use refresh (Codex's Sign in with
-    /// `ChatGPT`). Modelled for its windows; off until its terms are checked.
+    /// A sign-in to a subscription in the browser, with a refresh token only cdeck uses on this
+    /// machine (`ChatGPT`, Copilot, `SuperGrok`, GitLab).
     SubscriptionOAuth,
+    /// A short-lived token the vendor's own program prints (`az`, `gcloud`, `aws`).
+    VendorProgram,
+}
+
+/// Which way in an account uses, where its provider has more than one: a profile's `auth`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Way {
+    /// A key, pasted or minted.
+    Key,
+    /// A sign-in to a subscription.
+    Subscription,
+    /// The vendor's own command.
+    Command,
+}
+
+impl Way {
+    pub const ALL: [Self; 3] = [Self::Key, Self::Subscription, Self::Command];
+
+    /// As a record and a client write it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Key => "key",
+            Self::Subscription => "subscription",
+            Self::Command => "command",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|way| way.as_str() == text)
+    }
+}
+
+impl AuthKind {
+    /// The way in this kind of credential is; `None` where a provider has only the one (Claude
+    /// Code's own login, a server without a credential).
+    #[must_use]
+    pub const fn way(self) -> Option<Way> {
+        match self {
+            Self::MintedKey | Self::ApiKey => Some(Way::Key),
+            Self::SubscriptionOAuth => Some(Way::Subscription),
+            Self::VendorProgram => Some(Way::Command),
+            Self::OAuthLineage | Self::NoAuth => None,
+        }
+    }
+}
+
+impl AuthKind {
+    /// What an account of this kind holds, in the word a page reads it by.
+    #[must_use]
+    pub const fn holds(self) -> &'static str {
+        match self {
+            Self::OAuthLineage => "login",
+            Self::MintedKey | Self::ApiKey => "key",
+            Self::SubscriptionOAuth => "subscription",
+            Self::VendorProgram => "command",
+            Self::NoAuth => "nothing",
+        }
+    }
 }
 
 /// How the owner signs an account in. The CLI and the console render their forms from
@@ -171,6 +230,8 @@ pub enum SignIn {
     /// goes to the console, the code the owner pastes back goes into its terminal. cdeck
     /// never reads the credential that results (`agy`).
     HostedTerminal,
+    /// The vendor's own command, signed in to on its own, prints a token when asked.
+    Program(&'static str),
     /// Nothing to sign in.
     Nothing,
 }
@@ -185,6 +246,7 @@ impl SignIn {
             Self::PasteKey => "pasteKey",
             Self::EnvKey(_) => "envKey",
             Self::HostedTerminal => "hostedTerminal",
+            Self::Program(_) => "program",
             Self::Nothing => "none",
         }
     }
@@ -198,6 +260,7 @@ impl SignIn {
             Self::PasteKey => "Paste an API key".to_owned(),
             Self::EnvKey(name) => format!("Read the key from {name}"),
             Self::HostedTerminal => "Sign in through the program's own terminal".to_owned(),
+            Self::Program(command) => format!("The token `{command}` prints"),
             Self::Nothing => "Nothing to sign in".to_owned(),
         }
     }
@@ -241,6 +304,34 @@ pub struct AuthScheme {
     pub enabled: bool,
 }
 
+impl AuthScheme {
+    /// How it reads where a person chooses between ways in.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self.kind {
+            AuthKind::ApiKey => "an API key".to_owned(),
+            AuthKind::SubscriptionOAuth => "your subscription, in your browser".to_owned(),
+            AuthKind::OAuthLineage | AuthKind::MintedKey => "your browser".to_owned(),
+            AuthKind::VendorProgram => match self.sign_in.first() {
+                Some(SignIn::Program(command)) => format!("the token `{command}` prints"),
+                _ => "the vendor's own command".to_owned(),
+            },
+            AuthKind::NoAuth => "nothing to sign in to".to_owned(),
+        }
+    }
+}
+
+/// Something a provider asks for at `account add` beside the credential (a region, a project, a
+/// host).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Question {
+    pub name: String,
+    /// What it is when nobody says.
+    pub default: Option<String>,
+    /// The environment variables it is known by, in order.
+    pub environment: Vec<String>,
+}
+
 /// A credential as a request is sent with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Credential {
@@ -248,7 +339,52 @@ pub enum Credential {
     Session,
     /// A bearer token or key, placed by the driver's header policy.
     Secret(String),
+    /// The access token of a sign-in to a subscription ([`AuthKind::SubscriptionOAuth`]), which a
+    /// provider may serve another way than its keys.
+    Login(String),
     None,
+}
+
+impl Credential {
+    /// The key or token itself, where cdeck holds one.
+    #[must_use]
+    pub fn token(&self) -> Option<&str> {
+        match self {
+            Self::Secret(token) | Self::Login(token) => Some(token),
+            Self::Session | Self::None => None,
+        }
+    }
+}
+
+/// How an account is reached: where its calls go, what lets it in, and what it adds to a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Access {
+    /// Where the provider's API is for this account; `None` is the driver's own default.
+    pub endpoint: Option<String>,
+    pub credential: Credential,
+    /// Headers of its own: the ones the profile declares (already checked against the
+    /// deny-list), and the one a sign-in names its account with.
+    pub headers: Vec<(String, String)>,
+    /// What the provider asked for at `account add` (a region, a project), by name.
+    pub asked: BTreeMap<String, String>,
+}
+
+impl Access {
+    #[must_use]
+    pub fn new(endpoint: Option<&str>, credential: Credential) -> Self {
+        Self {
+            endpoint: endpoint.map(str::to_owned),
+            credential,
+            headers: Vec::new(),
+            asked: BTreeMap::new(),
+        }
+    }
+
+    /// A key or a token at the driver's own address.
+    #[must_use]
+    pub fn secret(token: impl Into<String>) -> Self {
+        Self::new(None, Credential::Secret(token.into()))
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -425,17 +561,14 @@ pub struct Outbound<'a> {
     /// The body as read; `None` when it was not JSON (sent as is).
     pub body: Option<&'a body::Body>,
     pub raw_body: &'a Bytes,
-    /// The account's name (its profile), and its endpoint when the profile sets one.
+    /// The account's name (its profile), and how it is reached.
     pub account: &'a str,
-    pub endpoint: Option<&'a str>,
+    pub access: &'a Access,
     /// The model to send: the account's pinned model, the selector the catalogue resolved,
     /// or the request's own model as normalised.
     pub model: &'a str,
     /// The request's own model ends in `[1m]` (Claude Code's one-million-context path).
     pub one_million: bool,
-    pub credential: &'a Credential,
-    /// Extra headers the profile declares (already checked against the deny-list).
-    pub extra_headers: &'a [(String, String)],
 }
 
 /// What goes upstream.
@@ -585,6 +718,12 @@ pub trait Translator: Send + Sync {
     /// A fresh state machine for one streamed reply.
     fn stream(&self, session: &str) -> Box<dyn StreamTranslator>;
 
+    /// A whole event stream as one Anthropic message, for a client that asked for no stream on a
+    /// route that only streams; `None` where the provider answers whole.
+    fn gathered(&self, _stream: &[u8]) -> Option<Result<Value, Unsupported>> {
+        None
+    }
+
     /// The provider's error as an Anthropic error body, the reason kept in the message.
     fn error(&self, status: u16, body: &[u8]) -> Value;
 }
@@ -624,6 +763,16 @@ pub trait Driver: Send + Sync {
     /// The ways its accounts are signed in; the first enabled one is the default.
     fn auth(&self) -> &'static [AuthScheme];
 
+    /// What it asks for at `account add` beside the credential.
+    fn asks(&self) -> Vec<Question> {
+        Vec::new()
+    }
+
+    /// The page a person makes and revokes its keys on.
+    fn keys_page(&self) -> Option<&'static str> {
+        None
+    }
+
     fn header_policy(&self) -> HeaderPolicy;
 
     /// The upstream request for one call.
@@ -658,11 +807,7 @@ pub trait Driver: Send + Sync {
     /// # Errors
     ///
     /// The provider could not be asked.
-    fn catalog(
-        &self,
-        _endpoint: Option<&str>,
-        _credential: &Credential,
-    ) -> Result<Vec<ModelEntry>, String> {
+    fn catalog(&self, _at: &Access) -> Result<Vec<ModelEntry>, String> {
         Err(format!("{} has no model listing", self.id()))
     }
 
@@ -705,16 +850,44 @@ pub fn driver(id: ProviderId) -> &'static dyn Driver {
     static ZAI: zai::Zai = zai::Zai;
     static LOCAL: local::Local = local::Local;
     static GOOGLE: google::Google = google::Google::new();
-    static OPENAI: openai::OpenAi = openai::OpenAi;
-    static XAI: xai::Xai = xai::Xai;
     match id {
         ProviderId::Anthropic => &ANTHROPIC,
         ProviderId::Zai => &ZAI,
         ProviderId::Local => &LOCAL,
         ProviderId::Google => &GOOGLE,
-        ProviderId::OpenAi => &OPENAI,
-        ProviderId::Xai => &XAI,
+        ProviderId::Keyed(id) => keyed::driver_of(id),
     }
+}
+
+/// How a provider's account is signed in and kept: the scheme of the way it uses, else the
+/// provider's first enabled one, else its first.
+#[must_use]
+pub fn scheme(provider: ProviderId, way: Option<Way>) -> Option<&'static AuthScheme> {
+    let schemes = driver(provider).auth();
+    way.and_then(|way| schemes.iter().find(|s| s.kind.way() == Some(way)))
+        .or_else(|| schemes.iter().find(|s| s.enabled))
+        .or_else(|| schemes.first())
+}
+
+/// Whether the provider's accounts serve models and nothing more: Claude Code does not run on
+/// one directly, and it is no server of the owner's own. Such a profile is its record and its
+/// credential, with no config directory.
+#[must_use]
+pub fn models_only(provider: ProviderId) -> bool {
+    let driver = driver(provider);
+    driver.launch_env(&Value::Null).is_none()
+        && !driver.auth().iter().any(|s| s.kind == AuthKind::NoAuth)
+}
+
+/// Whether an account let in this way has to say how it is paid for: its provider cannot assume
+/// it, and an account whose pay is not stated spends nothing.
+#[must_use]
+pub fn asks_plan(driver: &dyn Driver, way: Option<Way>) -> bool {
+    matches!(way, Some(Way::Key | Way::Command))
+        && matches!(
+            driver.billing(&Value::Null),
+            Billing::Metered { daily_budget_usd } if daily_budget_usd <= 0.0
+        )
 }
 
 /// A provider as `account add` and the console's add page list it: everything a form needs
@@ -729,12 +902,56 @@ pub struct Listing {
     pub description: &'static str,
     /// Whether `account add` takes it: at least one auth scheme is enabled.
     pub enabled: bool,
-    /// Whether Claude Code runs on such an account directly (the driver's `launch_env`).
-    pub launches_claude_code: bool,
-    /// Whether its secret syncs to the owner's other machines (the enabled scheme's `syncs`).
+    /// Whether a form offers it by itself; the others are found by a search. The providers with a
+    /// driver of their own, and those a subscription is signed in to.
+    pub featured: bool,
+    /// Whether its accounts serve models and nothing more ([`models_only`]).
+    pub models_only: bool,
+    /// What it asks for beside the credential.
+    pub asks: Vec<Question>,
+    pub keys_page: Option<&'static str>,
+    /// The ways its accounts are let in; the first is the default.
+    pub ways: Vec<WayListing>,
+}
+
+/// One way in as a form lists it: an enabled scheme.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WayListing {
+    /// `None` where the provider has only the one.
+    pub way: Option<Way>,
+    pub label: String,
+    /// Whether its secret syncs to the owner's other machines.
     pub syncs: bool,
-    /// The enabled scheme's sign-in methods; the first is the default.
+    /// Whether the account has to say how it is paid for ([`asks_plan`]).
+    pub asks_plan: bool,
+    /// Its sign-in methods; the first is the default.
     pub sign_in: Vec<SignInListing>,
+}
+
+impl WayListing {
+    fn of(driver: &dyn Driver, scheme: &AuthScheme) -> Self {
+        let way = scheme.kind.way();
+        Self {
+            way,
+            label: scheme.label(),
+            syncs: scheme.syncs,
+            asks_plan: asks_plan(driver, way),
+            sign_in: scheme
+                .sign_in
+                .iter()
+                .filter(|method| !matches!(method, SignIn::Nothing))
+                .map(|method| SignInListing {
+                    kind: method.kind(),
+                    label: method.label(),
+                    environment: match method {
+                        SignIn::EnvKey(name) => Some(name),
+                        _ => None,
+                    },
+                })
+                .collect(),
+        }
+    }
 }
 
 /// A sign-in method as a form lists it.
@@ -747,18 +964,17 @@ pub struct SignInListing {
     pub environment: Option<&'static str>,
 }
 
-/// Every provider, in [`ProviderId::ALL`] order.
+/// Every provider, in [`ProviderId::all`] order.
 #[must_use]
 pub fn listing() -> Vec<Listing> {
-    ProviderId::ALL
-        .into_iter()
+    ProviderId::all()
         .map(|id| {
             let driver = driver(id);
-            let enabled: Vec<AuthScheme> = driver
+            let ways: Vec<WayListing> = driver
                 .auth()
                 .iter()
-                .copied()
                 .filter(|scheme| scheme.enabled)
+                .map(|scheme| WayListing::of(driver, scheme))
                 .collect();
             let (what, description) = driver.describe();
             Listing {
@@ -766,28 +982,13 @@ pub fn listing() -> Vec<Listing> {
                 label: driver.label(),
                 what,
                 description,
-                enabled: !enabled.is_empty(),
-                launches_claude_code: driver.launch_env(&Value::Null).is_some(),
-                syncs: enabled.first().is_some_and(|scheme| scheme.syncs),
-                sign_in: enabled
-                    .first()
-                    .map(|scheme| {
-                        scheme
-                            .sign_in
-                            .iter()
-                            .copied()
-                            .filter(|method| !matches!(method, SignIn::Nothing))
-                            .map(|method| SignInListing {
-                                kind: method.kind(),
-                                label: method.label(),
-                                environment: match method {
-                                    SignIn::EnvKey(name) => Some(name),
-                                    _ => None,
-                                },
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                enabled: !ways.is_empty(),
+                featured: ProviderId::BUILT_IN.contains(&id)
+                    || ways.iter().any(|way| way.way == Some(Way::Subscription)),
+                models_only: models_only(id),
+                asks: driver.asks(),
+                keys_page: driver.keys_page(),
+                ways,
             }
         })
         .collect()
@@ -798,14 +999,16 @@ pub fn listing() -> Vec<Listing> {
 pub const SESSION_HEADER: &str = "x-claude-code-session-id";
 
 /// The key a translated exchange keeps its per-session state under: Claude Code's session id
-/// when the request carries one, else the account. The one place it is decided, so a request
-/// and its reply are translated under the same key.
+/// when the request carries one, the session of the worker that asks, else the account. The one
+/// place it is decided, so a request and its reply are translated under the same key.
 #[must_use]
 pub fn session_key<'a>(headers: &'a HeaderMap, account: &'a str) -> &'a str {
-    headers
-        .get(SESSION_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .filter(|s| !s.trim().is_empty())
+    let said = |name| {
+        let value = headers.get(name)?.to_str().ok()?.trim();
+        (!value.is_empty()).then_some(value)
+    };
+    said(SESSION_HEADER)
+        .or_else(|| crate::session::worker::session_in(said("x-cdeck-token")?))
         .unwrap_or(account)
 }
 
@@ -835,7 +1038,7 @@ mod tests {
 
     #[test]
     fn a_provider_has_one_spelling() {
-        for id in ProviderId::ALL {
+        for id in ProviderId::all() {
             assert_eq!(ProviderId::parse(id.as_str()), Some(id));
         }
         assert_eq!(
@@ -850,22 +1053,23 @@ mod tests {
         let listing = listing();
         let ids: Vec<&str> = listing.iter().map(|entry| entry.id.as_str()).collect();
         assert_eq!(
-            ids,
-            ["anthropic", "zai", "local", "google", "openai", "xai"],
-            "every provider, in ProviderId order"
+            ids.get(..4),
+            Some(&["anthropic", "zai", "local", "google"][..]),
+            "the ones with a driver of their own first"
         );
+        assert_eq!(ids.len(), 4 + keyed::rows().len(), "then every row");
         let kinds = |id: &str| {
-            listing
-                .iter()
-                .find(|entry| entry.id.as_str() == id)
-                .map(|entry| {
-                    entry
-                        .sign_in
-                        .iter()
-                        .map(|method| method.kind)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
+            let entry = listing.iter().find(|entry| entry.id.as_str() == id);
+            let ways = entry.map(|entry| entry.ways.as_slice()).unwrap_or_default();
+            ways.iter()
+                .flat_map(|way| way.sign_in.iter().map(|method| method.kind))
+                .collect::<Vec<_>>()
+        };
+        let syncs = |id: &str| -> Vec<bool> {
+            let entry = listing.iter().find(|entry| entry.id.as_str() == id);
+            entry.map_or(Vec::new(), |entry| {
+                entry.ways.iter().map(|way| way.syncs).collect()
+            })
         };
         let flag = |id: &str, what: fn(&Listing) -> bool| {
             listing
@@ -876,24 +1080,50 @@ mod tests {
         assert_eq!(kinds("anthropic"), ["claudeCodeBrowser"]);
         assert_eq!(kinds("zai"), ["browserPkce", "pasteKey"]);
         assert!(kinds("local").is_empty(), "nothing to sign in");
-        assert!(flag("anthropic", |e| e.enabled && e.launches_claude_code));
-        assert!(
-            !flag("anthropic", |e| e.syncs),
-            "an OAuth lineage never syncs"
+        assert!(flag("anthropic", |e| e.enabled && !e.models_only));
+        assert_eq!(syncs("anthropic"), [false], "an OAuth lineage never syncs");
+        assert_eq!(syncs("zai"), [true]);
+        assert!(!flag("local", |e| e.models_only));
+        assert!(flag("google", |e| e.enabled && e.models_only));
+        assert!(listing.iter().all(|entry| entry.enabled));
+        assert_eq!(kinds("openai"), ["pasteKey", "envKey", "browserPkce"]);
+        assert_eq!(
+            syncs("openai"),
+            [true, false],
+            "a key does, its ChatGPT sign-in never"
         );
-        assert!(flag("zai", |e| e.syncs));
-        assert!(!flag("local", |e| e.launches_claude_code));
-        assert!(flag("google", |e| e.enabled
-            && e.syncs
-            && !e.launches_claude_code));
-        for off in ["openai", "xai"] {
-            assert!(!flag(off, |e| e.enabled), "{off}: not offered yet");
-        }
+        let plans = |id: &str| -> Vec<bool> {
+            let entry = listing.iter().find(|entry| entry.id.as_str() == id);
+            entry.map_or(Vec::new(), |entry| {
+                entry.ways.iter().map(|way| way.asks_plan).collect()
+            })
+        };
+        assert_eq!(
+            plans("openai"),
+            [true, false],
+            "a subscription says it by itself"
+        );
+        assert_eq!((plans("google"), plans("zai")), (vec![false], vec![false]));
+        assert_eq!(kinds("google-vertex"), ["pasteKey", "program"]);
         let wire = serde_json::to_value(&listing).unwrap();
         assert_eq!(
             wire[0]["label"], "Anthropic",
             "one label per provider, read by every surface"
         );
+    }
+
+    #[test]
+    fn state_is_kept_by_the_session_that_asks_and_a_worker_is_known_by_its_ticket() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(session_key(&headers, "work"), "work");
+        let ticket = crate::session::worker::ticket("key", &"s1".into());
+        headers.insert("x-cdeck-token", ticket.parse().unwrap());
+        assert_eq!(session_key(&headers, "work"), "s1");
+        headers.insert(SESSION_HEADER, "claude".parse().unwrap());
+        assert_eq!(session_key(&headers, "work"), "claude");
+        headers.insert(SESSION_HEADER, " ".parse().unwrap());
+        headers.insert("x-cdeck-token", "the-router's".parse().unwrap());
+        assert_eq!(session_key(&headers, "work"), "work");
     }
 
     #[test]

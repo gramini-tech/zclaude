@@ -4,6 +4,7 @@
 //! router ranks first. The daemon answers the API calls; the command line parses, asks
 //! its questions and prints.
 
+pub mod access;
 pub mod api;
 mod api_lock;
 mod api_login;
@@ -16,6 +17,7 @@ mod cmd_add;
 mod cmd_lock;
 mod cmd_login;
 mod cmd_manage;
+mod cmd_model;
 mod cmd_read;
 mod cmd_shell;
 pub mod create;
@@ -28,6 +30,9 @@ pub mod identity;
 pub mod list;
 pub mod local;
 mod login_flow;
+pub mod model_account;
+pub mod oauth;
+mod oauth_flow;
 pub mod paths;
 pub mod probe;
 pub mod roles;
@@ -51,9 +56,23 @@ pub fn api(
     api::api(ctx, call)
 }
 
-const SUBCOMMANDS: [&str; 15] = [
-    "add", "list", "show", "login", "logout", "rename", "remove", "check", "shell", "env", "best",
-    "share", "roles", "lock", "unlock",
+const SUBCOMMANDS: [&str; 16] = [
+    "add",
+    "list",
+    "show",
+    "login",
+    "logout",
+    "rename",
+    "remove",
+    "check",
+    "shell",
+    "env",
+    "best",
+    "share",
+    "roles",
+    "lock",
+    "unlock",
+    "providers",
 ];
 
 /// The `cdeck account` commands this area owns.
@@ -73,6 +92,7 @@ pub fn command(
         Some("remove") => cmd_manage::remove(parsed, env),
         Some("rename") => cmd_manage::rename(parsed, env),
         Some("share") => cmd_manage::share(parsed, env),
+        Some("providers") => cmd_model::providers(parsed),
         Some("roles") => roles::command(parsed, env),
         Some("lock") => cmd_lock::lock(parsed, env),
         Some("unlock") => cmd_lock::unlock(parsed, env),

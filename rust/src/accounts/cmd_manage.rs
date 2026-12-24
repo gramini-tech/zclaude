@@ -47,29 +47,18 @@ pub fn remove(parsed: &Parsed, env: &Env) -> Outcome {
     confirm_removal(parsed, &record, &name)?;
     let body = json!({ "force": parsed.flag("force") });
     let done = client::delete_with(&client, &format!("profiles/{name}"), &body)?;
-    match record.get("provider").and_then(Value::as_str) {
-        Some("zai") => {
-            let from: Vec<&str> = done
-                .get("removedKeyFrom")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
-            if !from.is_empty() {
-                cli::info(&format!("Removed the Z.ai key from: {}.", from.join(", ")));
-            }
-            cli::info(&format!(
-                "The key still exists on your Z.ai account; revoke it at {} if you no longer need it.",
-                crate::accounts::zai::CONSOLE_KEYS_URL
-            ));
-        }
-        _ => {
-            if done.get("removedLogin") == Some(&Value::Bool(true)) {
-                cli::info(&format!(
-                    "Removed the Claude Code login ({}).",
-                    client::text(&done, "service")
-                ));
-            }
-        }
+    let removed = done.get("removedKeyFrom");
+    if removed
+        .and_then(Value::as_array)
+        .is_some_and(|from| !from.is_empty())
+    {
+        crate::accounts::cmd_model::said_removed(&name, &record, removed);
+    }
+    if done.get("removedLogin") == Some(&Value::Bool(true)) {
+        cli::info(&format!(
+            "Removed the Claude Code login ({}).",
+            client::text(&done, "service")
+        ));
     }
     let root = client::text(&done, "root");
     if root.is_empty() {
@@ -95,6 +84,9 @@ fn confirm_removal(parsed: &Parsed, record: &Value, name: &str) -> Result<(), Cl
         Some("local") => format!(
             "Remove \"{name}\"? The router stops sending work to {}; the server itself is not touched.",
             client::text(record, "url")
+        ),
+        _ if client::text(record, "dir").is_empty() => format!(
+            "Remove \"{name}\"? This deletes what lets it in from this machine; the account itself stays as it is."
         ),
         Some("zai") => format!(
             "Remove \"{name}\"? This deletes its stored Z.ai key, settings and transcripts ({}). Anything it shares with ~/.claude stays.",
@@ -242,15 +234,16 @@ pub fn rename(parsed: &Parsed, env: &Env) -> Outcome {
         );
     }
     let client = client::connect(env)?;
-    client::profile(&client, from, None)?;
+    let record = client::profile(&client, from, None)?;
     let done = client.patch(&format!("profiles/{from}"), &json!({ "to": to }))?;
-    let local = done.get("local") == Some(&Value::Bool(true));
+    let plain =
+        done.get("local") == Some(&Value::Bool(true)) || client::text(&record, "dir").is_empty();
     if done.get("renamed") != Some(&Value::Bool(true)) {
         cli::info(&format!("\"{from}\" already has that name."));
         return Ok(exit::OK);
     }
     let new = client::text(&done, "to");
-    cli::success(&if local {
+    cli::success(&if plain {
         format!("\"{from}\" is now \"{new}\".")
     } else {
         format!("\"{from}\" is now \"{new}\". Its login and directory are unchanged.")

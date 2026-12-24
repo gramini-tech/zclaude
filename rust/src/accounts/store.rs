@@ -204,6 +204,7 @@ pub fn save_key(
         "createdAt": now.iso(),
     });
     let location = put_key(&root, &given.api_key, env, kc, &credentials)?;
+    crate::accounts::access::forget(&root);
     store::write_json_atomic(
         &profile_file,
         &serde_json::json!({
@@ -246,6 +247,7 @@ pub fn delete_key(
     kc: &impl Keychain,
 ) -> Vec<String> {
     let (root, profile_file) = key_home(home, registry, name);
+    crate::accounts::access::forget(&root);
     let mut removed = Vec::new();
     if keychain::available(env)
         && keychain::OwnItem::new("cdeck")

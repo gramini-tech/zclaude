@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::providers::{SignIn, driver};
+use crate::providers::SignIn;
 
 use crate::model::time::now_ms;
 use crate::sync::devices::Device;
@@ -148,9 +148,7 @@ fn accounts_to_sign(local: &Local<'_>, names: &[String]) -> Result<Vec<MintAccou
         .profiles
         .iter()
         .filter(|p| {
-            driver(p.provider)
-                .auth()
-                .first()
+            p.scheme()
                 .is_some_and(|scheme| scheme.sign_in.contains(&SignIn::ClaudeCodeBrowser))
         })
         .collect();

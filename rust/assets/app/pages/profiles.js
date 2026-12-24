@@ -15,7 +15,7 @@ export function shareText(share) {
 export function providerText(row) {
   if (row.provider === "zai") return "Z.ai";
   if (row.provider === "local") return `local, ${row.model?.id ?? row.model ?? "model"}`;
-  return "Anthropic";
+  return row.provider === "anthropic" || !row.provider ? "Anthropic" : row.provider;
 }
 
 /** One problem as the page lists it: what is wrong, and how to fix it when the daemon said. */

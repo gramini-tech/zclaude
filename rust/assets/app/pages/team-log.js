@@ -1,0 +1,308 @@
+// A session's log as a page shows it. It is only ever appended to: a line that
+// later events finish (a call, a question) is filled in where it stands, so
+// that scrolling and a selection survive every event.
+
+import { button, el, text } from "../dom.js";
+import { clock, lengthText } from "../format.js";
+import { markdown } from "../markdown.js";
+import { blocksNodes, fold, unknownText } from "../blocks.js";
+import { answerText, authorText } from "../asks.js";
+
+/** How near the end counts as being there, in pixels. */
+const AT_END = 40;
+const SUBJECT = ["run", "command", "file_path", "path", "url", "pattern", "query", "question", "job", "description"];
+
+const firstLine = (words, most = 90) => {
+  const line = String(words).split("\n", 1)[0];
+  return line.length > most ? `${line.slice(0, most - 1)}…` : line;
+};
+
+/** What a call is about, from whatever its input names: the tool's name is not asked. */
+export function callSubject(input) {
+  const many = input?.changes ?? input?.ops;
+  if (Array.isArray(many)) {
+    const names = many.map(
+      (one) => one.path ?? one.pattern ?? Object.values(one)[0]?.path ?? Object.values(one)[0]?.pattern,
+    );
+    return [...new Set(names.filter(Boolean))].join(", ");
+  }
+  const found = SUBJECT.map((key) => input?.[key]).find((value) => typeof value === "string" && value);
+  return found ? firstLine(found) : "";
+}
+
+/** How a call ended, in words; "" when it went well. */
+export function endText(how) {
+  if (how === "ok") return "";
+  if (how === "stopped") return "stopped";
+  if (how === "timed_out") return "timed out";
+  if (how === "unknown") return "nobody knows what it did";
+  if (how?.denied !== undefined) return `refused: ${firstLine(how.denied)}`;
+  const exit = how?.failed?.exit;
+  if (exit !== null && exit !== undefined) return `exit ${exit}`;
+  return "failed";
+}
+
+/** `+12 -3` of the changes a result shows. */
+function counted(shown) {
+  const diffs = (shown ?? []).filter((block) => block.kind === "diff");
+  if (diffs.length === 0) return "";
+  const sum = (key) => diffs.reduce((total, diff) => total + (diff[key] ?? 0), 0);
+  return `+${sum("added")} -${sum("removed")}`;
+}
+
+const line = (cls, symbol, ...body) =>
+  el(
+    "div",
+    { class: `line ${cls}` },
+    el("span", { class: "sym", "aria-hidden": "true", text: symbol }),
+    el("div", {}, ...body),
+  );
+
+const words = (value) => el("span", { text: value });
+
+function createCall(part, ctx) {
+  const mark = el("span", { class: "sym", "aria-hidden": "true", text: "…" });
+  const tail = el("span", { class: "muted" });
+  const subject = callSubject(part.input);
+  const summary = el("summary", {}, mark, el("b", { text: part.name }), text(subject ? ` ${subject}` : ""), tail);
+  const body = el("div", { class: "fold-body" });
+  const node = el("details", { class: "fold call" }, summary, body);
+  let result = null;
+  let filled = false;
+  const fill = () => {
+    if (filled || !node.open) return;
+    filled = true;
+    const asked = el("pre", { class: "code", tabindex: "0", text: JSON.stringify(part.input, null, 2) });
+    body.replaceChildren(...(result ? blocksNodes(result.shown, ctx) : [asked]));
+  };
+  node.addEventListener("toggle", fill);
+  return {
+    node,
+    done(event) {
+      result = event;
+      const wrong = endText(event.how);
+      mark.textContent = wrong ? "✘" : "✔";
+      node.classList.toggle("wrong", Boolean(wrong));
+      const long = event.ms >= 1000 ? lengthText(event.ms) : "";
+      const after = [counted(event.shown), long, wrong].filter(Boolean).join(", ");
+      tail.textContent = after ? ` · ${after}` : "";
+      filled = false;
+      fill();
+    },
+  };
+}
+
+/** The words for a list change. */
+function listedLine({ item, change }, texts) {
+  if (change.do === "add") {
+    texts.set(item, change.text);
+    return line("note", "☐", words(`${change.question ? "open question" : "to do"}: ${change.text}`));
+  }
+  const what = texts.get(item) ?? item;
+  if (change.do === "close") return line("note", "✔", words(`done: ${what} (${change.level})`));
+  if (change.do === "drop") return line("note", "–", words(`dropped: ${what}`));
+  return line("note", "·", words(`${change.do}: ${what}`));
+}
+
+function faultLine(fault, retry) {
+  const next = fault.next ? el("p", { text: fault.next }) : null;
+  const again = fault.again_ms
+    ? el("p", { class: "muted", text: `It may work again at ${clock(fault.again_ms)}.` })
+    : null;
+  return line("fault", "!", el("p", { text: fault.what }), next, again, button("Retry", retry));
+}
+
+/**
+ * The log of one session. `events` go in through `append`, a reply's words on
+ * the way through `live`. `hooks`: `retry()`, `putBack(seq)`, `promptAt(seq)`.
+ */
+export function createLog({ ctx, reading, hooks }) {
+  const items = el("div", {});
+  const streaming = el("div", {});
+  const node = el(
+    "div",
+    { class: "log", role: "log", tabindex: "0", "aria-label": "History", "aria-live": "off" },
+    items,
+    streaming,
+  );
+  const calls = new Map();
+  const asks = new Map();
+  const texts = new Map();
+  const bySeq = new Map();
+  const live = new Map();
+  const putBacks = new Map();
+  let fault = null;
+
+  const atEnd = () => node.scrollHeight - node.scrollTop - node.clientHeight < AT_END;
+  const toEnd = () => {
+    node.scrollTop = node.scrollHeight;
+  };
+  // Whether the reader was at the end, as of their last scroll: a question that opens below
+  // makes the log shorter, and whoever was at the end stays there.
+  let stuck = true;
+  let lastTop = 0;
+  node.addEventListener("scroll", () => {
+    // Only a move upwards leaves the end: lines that are laid out late move it without the reader.
+    if (atEnd()) stuck = true;
+    else if (node.scrollTop < lastTop) stuck = false;
+    lastTop = node.scrollTop;
+  });
+  if (globalThis.ResizeObserver) {
+    new ResizeObserver(() => {
+      if (stuck) toEnd();
+    }).observe(node);
+  }
+
+  const DRAW = {
+    opened: (e) => line("note", "▸", words(`Opened in ${e.cwd} on ${e.machine}, ${e.harness}`)),
+    said: (e) => {
+      fault?.remove();
+      const own = e.by?.is === "owner";
+      const who = own ? null : el("p", { class: "muted small", text: authorText(e.by) });
+      return line(own ? "said" : "note", own ? "❯" : "↳", who, ...blocksNodes(e.content, ctx));
+    },
+    replied: (e) => {
+      drop(e.id);
+      const parts = (e.parts ?? []).map((part) => {
+        if (part.type === "text") return el("div", { class: "md" }, ...markdown(part.text));
+        if (part.type === "thinking") {
+          return fold("thinking", () => el("div", { class: "md muted" }, ...markdown(part.thinking)));
+        }
+        if (part.type === "redacted_thinking") return el("p", { class: "muted small", text: "thinking (hidden)" });
+        if (part.type !== "tool_use") return el("p", { class: "muted", text: unknownText(part) });
+        const call = createCall(part, ctx);
+        calls.set(part.id, call);
+        return call.node;
+      });
+      return el("div", { class: "reply" }, ...parts);
+    },
+    ran: (e) => {
+      let call = calls.get(e.call);
+      const made = !call;
+      if (made) {
+        call = createCall({ name: "call", input: {} }, ctx);
+        calls.set(e.call, call);
+      }
+      call.done(e);
+      return made ? call.node : null;
+    },
+    asked: (e) => {
+      const said = el("span", { text: e.title });
+      asks.set(e.id, { said, ask: e });
+      return line("asked", "?", said);
+    },
+    answered: (e) => {
+      const held = asks.get(e.ask);
+      if (!held) return null;
+      const answer = answerText(held.ask, e.value);
+      const how = e.assumed ? `assumed: ${answer}` : `${answer} (${authorText(e.by)})`;
+      held.said.textContent = `${held.ask.title} → ${how}`;
+      return e.assumed ? line("note", "▲", words(`assumed: ${answer}`)) : null;
+    },
+    listed: (e) => listedLine(e, texts),
+    noted: (e) => line("note", "✎", words(`noted: ${e.text}`)),
+    later: (e) => line("note", "⏲", words(`wakes at ${clock(e.due_ms)}: ${e.prompt}`)),
+    woke: (e) => line("note", "⏲", words(`woke: ${String(e.result).replaceAll("_", " ")}`)),
+    told: (e) => {
+      if (!e.text && !e.quoted) return null;
+      const body = () =>
+        [
+          el("div", { class: "md" }, ...markdown(e.text)),
+          e.quoted ? el("pre", { class: "code", tabindex: "0", text: e.quoted }) : null,
+        ].filter(Boolean);
+      return line("note", "ℹ", fold(`told: ${e.key}`, body));
+    },
+    set: (e) => {
+      const set = Object.entries(e.values ?? {}).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
+      return line("note", "⚙", words(set.join(", ")));
+    },
+    ended: (e) => {
+      for (const item of live.keys()) drop(item);
+      if (e.how === "stopped") return line("note", "■", words("stopped"));
+      if (e.how === "refused") return line("fault", "!", words("The model refused."));
+      if (!e.how?.failed) return null;
+      fault = faultLine(e.how.failed, hooks.retry);
+      return fault;
+    },
+    rewound: (e) => {
+      const left = (e.left ?? []).map((why) => el("p", { class: "muted small", text: `not put back: ${why}` }));
+      const back = button("Put back", () => hooks.putBack(e.seq), "link");
+      putBacks.set(e.seq, back);
+      const to = hooks.promptAt(e.to);
+      const changed = e.touched?.length ?? 0;
+      const files = changed > 0 ? `, ${changed} ${changed === 1 ? "file" : "files"} put back` : "";
+      return line(
+        "note",
+        "⤺",
+        words(`went back to before ${to ? `“${to}”` : `event ${e.to}`}${files} `),
+        back,
+        ...left,
+      );
+    },
+    seen: () => line("note", "·", words("Something happened here; its record is not on this machine any more.")),
+    closed: () => line("note", "×", words("The session ended.")),
+    window: () => null,
+  };
+
+  function drop(item) {
+    live.get(item)?.node.remove();
+    live.delete(item);
+  }
+
+  function draw(event) {
+    const make = Object.hasOwn(DRAW, event.event) ? DRAW[event.event] : null;
+    try {
+      return make ? make(event) : line("note", "·", words(unknownText(event)));
+    } catch {
+      return line("note", "·", words(`(an ${event.event} line that cannot be read)`));
+    }
+  }
+
+  return {
+    node,
+    atEnd: () => stuck,
+    toEnd,
+    /** New events, already taken into the reading. */
+    append(events) {
+      const stick = stuck;
+      const fresh = [];
+      for (const event of events) {
+        const made = draw(event);
+        if (!made) continue;
+        made.dataset.seq = event.seq;
+        bySeq.set(event.seq, made);
+        fresh.push(made);
+      }
+      items.append(...fresh);
+      if (events.some((event) => event.event === "rewound")) {
+        const dead = reading.dead();
+        for (const [seq, made] of bySeq) made.classList.toggle("rewound", dead.has(seq));
+        for (const [seq, back] of putBacks) back.hidden = dead.has(seq) || !hooks.canRewind();
+      }
+      if (stick) toEnd();
+      return fresh.length;
+    },
+    /** Words of a reply that is on the way; the event that holds it takes their place. */
+    live({ item, text: more, thinking, again }) {
+      const stick = stuck;
+      let held = live.get(item);
+      if (!held) {
+        const said = document.createTextNode("");
+        const state = el("p", { class: "muted small" });
+        held = { said, state, node: el("div", { class: "reply live" }, state, el("div", { class: "pre" }, said)) };
+        live.set(item, held);
+        streaming.append(held.node);
+      }
+      if (again !== undefined) {
+        held.said.data = "";
+        held.state.textContent = `asking again: ${again}`;
+      }
+      if (more !== undefined) {
+        held.said.appendData(more);
+        held.state.textContent = "";
+      }
+      if (thinking !== undefined && held.said.length === 0) held.state.textContent = "thinking…";
+      if (stick) toEnd();
+    },
+  };
+}

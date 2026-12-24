@@ -2,42 +2,40 @@
 //! through Claude Code's own login with `CLAUDE_CONFIG_DIR` pointed at the
 //! profile, which is what keeps the credential out of the default Keychain item;
 //! the daemon judges the result and undoes a sign-in that landed on the wrong
-//! account. A Z.ai profile takes the key flow (zai/).
+//! account. A Z.ai profile takes the key flow (zai/), an account that only serves models what its
+//! provider declares (`cmd_model`).
 
 use crate::model::api::Client;
 use crate::model::cli::{self, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use serde_json::{Value, json};
 
-use crate::accounts::client;
-
-/// A Google profile's sign-in is its key: replaced with the one in `GEMINI_API_KEY` or typed.
-fn sign_in_google(name: &str, parsed: &Parsed, env: &Env, client: &Client) -> Outcome {
-    let key = crate::accounts::cmd_add::gemini_key(parsed, env, cli::interactive())?;
-    let stored = client.post(
-        &format!("profiles/{name}/login"),
-        &json!({ "key": {
-            "apiKey": key,
-            "email": parsed.value("email").unwrap_or_default(),
-            "source": "manual",
-        }}),
-    )?;
-    cli::success(&format!(
-        "Key {} stored in {} for \"{name}\".",
-        cli::mask(&key),
-        client::text(&stored, "location")
-    ));
-    Ok(exit::OK)
-}
+use crate::accounts::{client, cmd_model};
+use crate::providers::AuthKind;
 
 /// Sign a profile in, given its record as the daemon keeps it.
 pub fn sign_in(record: &Value, parsed: &Parsed, env: &Env, client: &Client) -> Outcome {
     let name = client::text(record, "name");
-    if client::text(record, "provider") == "zai" {
-        return crate::accounts::zai::sign_in(&name, parsed, env, client);
-    }
-    if client::text(record, "provider") == "google" {
-        return sign_in_google(&name, parsed, env, client);
+    if let Some((provider, scheme)) = cmd_model::scheme_of(record) {
+        match scheme.kind {
+            AuthKind::MintedKey => {
+                return crate::accounts::zai::sign_in(&name, parsed, env, client);
+            }
+            AuthKind::ApiKey => {
+                return cmd_model::sign_in_key(&name, provider, scheme, parsed, env, client);
+            }
+            AuthKind::SubscriptionOAuth => {
+                return cmd_model::sign_in_subscription(&name, parsed, client);
+            }
+            AuthKind::VendorProgram => {
+                cli::info(&format!(
+                    "\"{name}\" uses {}: sign that command in.",
+                    scheme.label()
+                ));
+                return Ok(exit::OK);
+            }
+            AuthKind::OAuthLineage | AuthKind::NoAuth => {}
+        }
     }
     let bin = crate::accounts::claude_bin::require(env)?;
     let dir = client::text(record, "dir");
@@ -90,16 +88,21 @@ pub fn sign_in(record: &Value, parsed: &Parsed, env: &Env, client: &Client) -> O
         &format!("profiles/{name}/login"),
         &json!({ "step": "finish", "handle": handle }),
     )?;
+    Ok(ended(&name, &finished))
+}
+
+/// What the daemon made of a sign-in, said; a refused one is the exit code of a failed login.
+pub(crate) fn ended(name: &str, finished: &Value) -> i32 {
     if finished.get("ok") == Some(&Value::Bool(true)) {
         cli::success(&format!(
             "\"{name}\" is signed in as {}.",
-            client::text(&finished, "as")
+            client::text(finished, "as")
         ));
-        return Ok(exit::OK);
+        return exit::OK;
     }
     // Undo a sign-in that landed on the wrong account, and say so. Exit code
     // rather than a thrown error: the browser flow succeeded and the message is the story.
-    cli::warn(&format!("Refused: {}.", client::text(&finished, "why")));
+    cli::warn(&format!("Refused: {}.", client::text(finished, "why")));
     if let Some(fix) = finished.get("fix").and_then(Value::as_str) {
         cli::info(&format!("  {fix}"));
     }
@@ -115,7 +118,7 @@ pub fn sign_in(record: &Value, parsed: &Parsed, env: &Env, client: &Client) -> O
             "  The previous login could not be put back, so \"{name}\" is signed out rather than left on the wrong account. Run `cdeck account login {name}` to sign it in again."
         ));
     }
-    Ok(exit::AUTH)
+    exit::AUTH
 }
 
 /// `cdeck account login <name>`.
@@ -134,52 +137,10 @@ pub fn logout(parsed: &Parsed, env: &Env) -> Outcome {
     let client = client::connect(env)?;
     let name = parsed.arg(1).unwrap_or_default();
     let record = client::profile(&client, name, Some("be signed out; it has no login"))?;
-    if client::text(&record, "provider") == "google" {
-        let done = client.post(
-            &format!("profiles/{name}/login"),
-            &json!({ "step": "forget" }),
-        )?;
-        let from: Vec<&str> = done
-            .get("removed")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        if from.is_empty() {
-            cli::info(&format!("\"{name}\" had no stored Gemini key."));
-        } else {
-            cli::success(&format!(
-                "Removed the Gemini key for \"{name}\" from: {}.",
-                from.join(", ")
-            ));
-        }
-        cli::info(
-            "The key still exists in your Google project. Delete it at https://aistudio.google.com/apikey if you no longer need it.",
-        );
-        return Ok(exit::OK);
-    }
-    if client::text(&record, "provider") == "zai" {
-        let done = client.post(
-            &format!("profiles/{name}/login"),
-            &json!({ "forget": true }),
-        )?;
-        let from: Vec<&str> = done
-            .get("removed")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        if from.is_empty() {
-            cli::info(&format!("\"{name}\" had no stored Z.ai key."));
-        } else {
-            cli::success(&format!(
-                "Removed the Z.ai key for \"{name}\" from: {}.",
-                from.join(", ")
-            ));
-        }
-        cli::info(&format!(
-            "The key still exists on your Z.ai account. Revoke it at {} if you no longer need it.",
-            crate::accounts::zai::CONSOLE_KEYS_URL
-        ));
-        return Ok(exit::OK);
+    let claude = cmd_model::scheme_of(&record)
+        .is_some_and(|(_, scheme)| scheme.kind == AuthKind::OAuthLineage);
+    if !claude {
+        return cmd_model::sign_out(name, &record, &client);
     }
     let bin = crate::accounts::claude_bin::require(env)?;
     let mut command =

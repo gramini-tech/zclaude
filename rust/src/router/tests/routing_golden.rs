@@ -113,6 +113,7 @@ fn ask_of(
         tier: klass,
         session_profile: session,
         native: false,
+        wanted: None,
         needs_tools: true,
         prompt_tokens: 1000,
         max_tokens: 4096,
@@ -281,6 +282,7 @@ fn plan_of(session: Option<&'static str>, tier: Tier, is_left: bool) -> Option<S
     };
     let ask = Ask {
         native: true,
+        wanted: None,
         ..ask_of(tier, session, None)
     };
     let direct = picker.choose(&ask, &[], None);

@@ -195,17 +195,19 @@ fn a_lock_travels_with_its_profile_and_an_unlocked_one_sends_none() {
 
 /// A Google profile as `account add` writes it, its key in the scratch machine's file store.
 fn add_google(m: &crate::sync::testkit::Machine, name: &str, key: &str) {
-    use crate::accounts::{clock::Now, google, store};
+    use crate::accounts::{clock::Now, model_account, store};
     use crate::model::keychain::SystemKeychain;
     let mut registry = Registry::read(&m.home.registry(), Path::new("/")).0;
-    google::add(
+    model_account::add(
         &m.home,
         &m.env,
         &SystemKeychain,
         &mut registry,
-        &google::NewGoogle {
+        &model_account::New {
             name: name.to_owned(),
-            project: "my-project-1".to_owned(),
+            provider: crate::providers::ProviderId::Google,
+            way: None,
+            asked: [("project".to_owned(), "my-project-1".to_owned())].into(),
             limits: json!({ "plan": "metered", "dailyBudgetUsd": 5 }),
             api_key: key.to_owned(),
             email: "Me@Example.com".to_owned(),
@@ -284,11 +286,14 @@ fn an_anthropic_credential_never_appears_in_anything_that_syncs() {
 
 #[test]
 fn only_an_enabled_key_scheme_that_syncs_syncs() {
-    use crate::providers::ProviderId::{Anthropic, Google, Local as Srv, OpenAi, Xai, Zai};
-    assert!(syncs_key(Zai) && syncs_key(Google));
-    assert!(!syncs_key(Anthropic), "an OAuth lineage never syncs");
-    assert!(!syncs_key(Srv), "a local server has no credential");
-    // OpenAI and xAI follow their schemes' `enabled`: off today.
-    assert!(!syncs_key(OpenAi) && !syncs_key(Xai));
-    assert!(is_key_only(Google) && !is_key_only(Zai));
+    use crate::providers::ProviderId::{Anthropic, Google, Keyed, Local as Srv, Zai};
+    use crate::providers::Way;
+    assert!(syncs_key(Zai, None) && syncs_key(Google, None));
+    assert!(!syncs_key(Anthropic, None), "an OAuth lineage never syncs");
+    assert!(!syncs_key(Srv, None), "a local server has no credential");
+    assert!(syncs_key(Keyed("openai"), None), "a key does");
+    assert!(
+        !syncs_key(Keyed("openai"), Some(Way::Subscription)),
+        "a ChatGPT sign-in never"
+    );
 }

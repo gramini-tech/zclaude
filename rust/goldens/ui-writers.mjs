@@ -210,8 +210,8 @@ async function recordPrompts(colourMode) {
     "save-location",
     () =>
       wizard.chooseSaveLocation({
-        projectPath: "/work/app/.cdeck/env",
-        userPath: "/h/.cdeck/settings",
+        projectPath: "/work/app/.zclaude/env",
+        userPath: "/h/.zclaude/settings",
         userExists: true,
       }),
     ["\r"],

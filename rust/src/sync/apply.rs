@@ -15,7 +15,7 @@ use crate::model::keychain::SystemKeychain;
 use crate::model::time::{iso, now_ms};
 use crate::providers::ProviderId;
 use crate::sync::error::{Result, SyncError};
-use crate::sync::local::{DEFAULT_ACCOUNT, Local, SECRET_KIND_KEY, is_key_only, syncs_key};
+use crate::sync::local::{DEFAULT_ACCOUNT, Local, SECRET_KIND_KEY, syncs_key};
 
 impl Local<'_> {
     fn daemon(&mut self) -> Result<&Client> {
@@ -68,7 +68,7 @@ impl Local<'_> {
             self.daemon()?.delete(&path)?;
             // The daemon takes a profile's key with it; a key left over (a tombstone for the
             // secret finds no profile to hang on) would be an orphan nothing reads.
-            if let Some(profile) = registry.get(name).filter(|p| syncs_key(p.provider)) {
+            if let Some(profile) = registry.get(name).filter(|p| syncs_key(p.provider, p.auth)) {
                 crate::accounts::store::delete_key(
                     self.home,
                     &registry,
@@ -84,7 +84,7 @@ impl Local<'_> {
         let value =
             &crate::model::registry::v1::convert_synced(value).unwrap_or_else(|| value.clone());
         let fields = value.as_object().cloned().unwrap_or_default();
-        if !exists && is_key_only(provider_of(&fields)) {
+        if !exists && crate::providers::models_only(provider_of(&fields)) {
             self.create_key_profile(name, &fields)?;
             return Ok(format!("{name} added"));
         }
@@ -175,7 +175,7 @@ impl Local<'_> {
                 "{name}: its profile is not here yet; the key waits for it"
             ));
         };
-        let syncs = syncs_key(profile.provider);
+        let syncs = syncs_key(profile.provider, profile.auth);
         if value.is_null() {
             if syncs {
                 crate::accounts::store::delete_key(

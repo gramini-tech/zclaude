@@ -700,16 +700,18 @@ fn a_round_that_cannot_apply_stops_before_pushing_anything() {
 
 /// A Google profile and its key on `m`, as `account add` makes them.
 fn add_google(m: &Machine, name: &str, key: &str) {
-    use crate::accounts::{clock::Now, google};
+    use crate::accounts::{clock::Now, model_account};
     let mut registry = Registry::read(&m.home.registry(), std::path::Path::new("/")).0;
-    google::add(
+    model_account::add(
         &m.home,
         &m.env,
         &crate::model::keychain::SystemKeychain,
         &mut registry,
-        &google::NewGoogle {
+        &model_account::New {
             name: name.to_owned(),
-            project: "my-project-1".to_owned(),
+            provider: crate::providers::ProviderId::Google,
+            way: None,
+            asked: [("project".to_owned(), "my-project-1".to_owned())].into(),
             limits: json!({ "plan": "metered", "dailyBudgetUsd": 5 }),
             api_key: key.to_owned(),
             email: "me@example.com".to_owned(),

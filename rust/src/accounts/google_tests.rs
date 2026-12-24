@@ -120,7 +120,7 @@ fn what_would_quietly_become_free_is_refused_where_it_is_typed_and_leaves_nothin
         (json!({"limits": {"plan": "credits"}}), "monthly credit"),
         (
             json!({"limits": {"plan": "gold"}}),
-            "not free, metered or credits",
+            "is not subscription, credits, metered or free",
         ),
         (
             json!({"limits": {"plan": "free", "dailyBudget": 3}}),
@@ -222,9 +222,8 @@ fn replacing_a_key_keeps_the_stated_email_and_removing_the_profile_takes_the_key
 
 #[test]
 fn account_add_offers_google() {
-    assert!(crate::accounts::cmd_add::addable().contains(&"google"));
     assert_eq!(
-        crate::accounts::cmd_add::parse_provider(Some("google")).unwrap(),
-        Some(ProviderId::Google)
+        crate::accounts::cmd_model::provider_named("google").unwrap(),
+        ProviderId::Google
     );
 }

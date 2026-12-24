@@ -43,7 +43,7 @@ fn model(row: &Value) -> Option<ModelEntry> {
 ///
 /// The call failed, or the list held nothing usable.
 pub fn list(url: &str, credential: &Credential) -> Result<Vec<ModelEntry>, String> {
-    let Credential::Secret(token) = credential else {
+    let Some(token) = credential.token() else {
         return Err("no signed-in account has an unexpired token".into());
     };
     let headers = [

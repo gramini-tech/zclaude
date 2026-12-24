@@ -15,7 +15,7 @@ use http::{HeaderMap, Method};
 use crate::model::tiers::Tier;
 use crate::providers::body::Body;
 use crate::providers::{
-    self, Burst, Credential, Limits, Outbound, Penalty, PenaltyScope, ProviderId, Reply,
+    self, Access, Burst, Credential, Limits, Outbound, Penalty, PenaltyScope, ProviderId, Reply,
     Unsupported, Verdict, driver,
 };
 use crate::router::classify::Request;
@@ -29,24 +29,25 @@ pub trait Logins: Send + Sync {
     /// A profile's access token, or why there is none.
     fn token(&self, profile: &str) -> Result<String, String>;
 
-    /// The credential an account of `provider` is sent with: an Anthropic profile's access
-    /// token, a Z.ai profile's key (the first Z.ai profile when none is named), nothing for
-    /// a local server.
-    fn credential(
-        &self,
-        provider: ProviderId,
-        profile: Option<&str>,
-    ) -> Result<Credential, String> {
+    /// How an account of `provider` is reached: an Anthropic profile by its access token,
+    /// any other by what `accounts::access` holds for it (the first Z.ai profile when none is
+    /// named); a local server needs nothing.
+    fn access(&self, provider: ProviderId, profile: Option<&str>) -> Result<Access, String> {
         match provider {
-            ProviderId::Anthropic => self
-                .token(profile.unwrap_or_default())
-                .map(Credential::Secret),
-            ProviderId::Local => Ok(Credential::None),
+            ProviderId::Anthropic => self.token(profile.unwrap_or_default()).map(Access::secret),
+            ProviderId::Local => Ok(Access::new(None, Credential::None)),
             other => Err(format!(
                 "no {other} key for {}",
                 profile.unwrap_or("any profile")
             )),
         }
+    }
+
+    /// `provider` refused this key or token: whether the account has another one now, its own
+    /// sign-in refreshed if that is what it takes. Anthropic's logins are asked for by
+    /// [`renewed`] instead, since cdeck's renewal or Claude Code refreshes those.
+    fn again(&self, _provider: ProviderId, _profile: Option<&str>, _refused: &str) -> bool {
+        false
     }
 
     /// The model id a selector names now (`latest` and `latest:fast` from the provider's
@@ -58,11 +59,6 @@ pub trait Logins: Send + Sync {
     /// How much a model takes and gives at once, as far as it is known; `name` is its account's.
     fn limits(&self, _provider: ProviderId, _name: &str, _model: &str) -> Limits {
         Limits::default()
-    }
-
-    /// Where a provider's API is, when its driver's own default is not it.
-    fn endpoint(&self, _provider: ProviderId) -> Option<String> {
-        None
     }
 
     /// Anthropic refused this token (a 401): it is never answered from memory again, so
@@ -182,7 +178,7 @@ impl Upstream {
 struct Sent<'a> {
     target: &'a Resolved,
     provider: ProviderId,
-    credential: &'a Credential,
+    access: &'a Access,
     translated: bool,
     /// Tries already made on this target for this request.
     attempts: u64,
@@ -284,28 +280,15 @@ impl Attempts<'_> {
         Answer::Exhausted { refusals }
     }
 
-    /// Where an account's calls go: Anthropic's base (a field, so a test can point it at a
-    /// local server), a local server's own URL, or the base the logins know for the provider.
-    fn endpoint_of(&self, provider: ProviderId, own: Option<&String>) -> Option<String> {
-        if provider == ProviderId::Anthropic {
-            return Some(self.anthropic_base.to_owned());
-        }
-        own.cloned().or_else(|| self.logins.endpoint(provider))
-    }
-
-    /// What a target is sent with: its provider, credential, model and endpoint; or why it is
+    /// What a target is sent with: its provider, how it is reached and its model; or why it is
     /// skipped. No penalty for a missing login or model: a signed-out account drops out of the
     /// ranking at the next snapshot.
-    fn resolve(
-        &self,
-        target: &Resolved,
-    ) -> Result<(ProviderId, Credential, String, Option<String>), Step> {
+    fn resolve(&self, target: &Resolved) -> Result<(ProviderId, Access, String), Step> {
         match target {
             Resolved::Session { .. } => Ok((
                 ProviderId::Anthropic,
-                Credential::Session,
+                Access::new(Some(self.anthropic_base), Credential::Session),
                 self.request.normalized.clone(),
-                Some(self.anthropic_base.to_owned()),
             )),
             Resolved::Harness { .. } => Err(Step::next(
                 "a harness login runs a task, it is sent no model call".to_owned(),
@@ -317,18 +300,19 @@ impl Attempts<'_> {
                 endpoint,
                 ..
             } => {
-                let credential = self
+                let mut access = self
                     .logins
-                    .credential(*provider, profile.as_deref())
+                    .access(*provider, profile.as_deref())
                     .map_err(Step::next)?;
+                if *provider == ProviderId::Anthropic {
+                    // A field, so a test can point it at a server of its own.
+                    access.endpoint = Some(self.anthropic_base.to_owned());
+                } else if endpoint.is_some() {
+                    access.endpoint.clone_from(endpoint);
+                }
                 let wanted = model.as_deref().unwrap_or(&self.request.normalized);
                 let model = self.logins.model(*provider, wanted).map_err(Step::next)?;
-                Ok((
-                    *provider,
-                    credential,
-                    model,
-                    self.endpoint_of(*provider, endpoint.as_ref()),
-                ))
+                Ok((*provider, access, model))
             }
         }
     }
@@ -338,7 +322,7 @@ impl Attempts<'_> {
         if let Resolved::Harness { login, .. } = target {
             return self.task_once(login).await;
         }
-        let (provider, credential, model, endpoint) = match self.resolve(target) {
+        let (provider, access, model) = match self.resolve(target) {
             Ok(resolved) => resolved,
             Err(step) => return (None, step),
         };
@@ -350,11 +334,9 @@ impl Attempts<'_> {
             body: self.parsed,
             raw_body: self.body,
             account: target.key(),
-            endpoint: endpoint.as_deref(),
+            access: &access,
             model: &model,
             one_million: self.request.one_million,
-            credential: &credential,
-            extra_headers: &[],
         };
         let prepared = match driver.prepare(&outbound) {
             Ok(prepared) => prepared,
@@ -396,7 +378,7 @@ impl Attempts<'_> {
             Sent {
                 target,
                 provider,
-                credential: &credential,
+                access: &access,
                 translated,
                 attempts: same_target_attempts,
             },
@@ -411,7 +393,7 @@ impl Attempts<'_> {
         let Sent {
             target,
             provider,
-            credential,
+            access,
             translated,
             attempts,
         } = sent;
@@ -431,7 +413,7 @@ impl Attempts<'_> {
         }
         let status = upstream.status();
         let upstream = if translated {
-            read_translated(upstream).await
+            read_translated(upstream, self.streams()).await
         } else {
             read_if_json(upstream).await
         };
@@ -461,14 +443,24 @@ impl Attempts<'_> {
         // A 401 is about the token, not the account: go again on the token that replaced it, and
         // sit the account out only when there is none.
         if step.verdict == Verdict::Reauth
-            && let (Resolved::Account { profile, .. }, Credential::Secret(refused)) =
-                (target, credential)
+            && let (Resolved::Account { profile, .. }, Some(refused)) =
+                (target, access.credential.token())
         {
+            let anthropic = provider == ProviderId::Anthropic;
             let replaced = attempts < MAX_RENEWED
-                && renewed(self.logins, profile.as_deref().unwrap_or_default(), refused)
-                    .await
-                    .is_some();
-            step = Step::of(after_refused_login(replaced));
+                && if anthropic {
+                    renewed(self.logins, profile.as_deref().unwrap_or_default(), refused)
+                        .await
+                        .is_some()
+                } else {
+                    self.logins.again(provider, profile.as_deref(), refused)
+                };
+            let sits_out = if anthropic {
+                REFUSED_LOGIN_MS
+            } else {
+                REFUSED_KEY_MS
+            };
+            step = Step::of(after_refused_login(replaced, sits_out));
         }
         if translated && matches!(step.verdict, Verdict::Serve | Verdict::Surface) {
             let session = providers::session_key(self.incoming, target.key());
@@ -478,6 +470,15 @@ impl Attempts<'_> {
             };
         }
         (Some(upstream), step)
+    }
+
+    /// Whether the client asked for its reply as a stream.
+    fn streams(&self) -> bool {
+        self.parsed
+            .and_then(Body::tree)
+            .and_then(|body| body.get("stream"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
     }
 
     /// A research subagent's whole task on a harness login. A refusal before any output is a
@@ -530,15 +531,13 @@ async fn read_if_json(upstream: reqwest::Response) -> Upstream {
     }
 }
 
-/// A translated provider's reply: a successful event stream stays streaming; everything else
-/// is read whole (an error body is read to be classified and re-shaped, whatever its type).
-async fn read_translated(upstream: reqwest::Response) -> Upstream {
-    let streaming = upstream.status().is_success()
-        && upstream
-            .headers()
-            .get(http::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.contains("event-stream"));
+/// A translated provider's reply: a successful event stream stays streaming where the client
+/// asked for one (`streams`; some providers answer in no other way); everything else is read
+/// whole (an error body is read to be classified and re-shaped, whatever its type).
+async fn read_translated(upstream: reqwest::Response, streams: bool) -> Upstream {
+    let streaming = streams
+        && upstream.status().is_success()
+        && crate::router::translated::is_event_stream(upstream.headers());
     if streaming {
         return Upstream::Stream(upstream);
     }
@@ -579,10 +578,14 @@ fn session_step(driver: &dyn providers::Driver, reply: &Reply<'_>, own: Option<&
 
 /// How long an account whose login was refused sits out. Only a newer token brings it back, and
 /// looking for one costs a local read and at most one refused request, so it is looked for often.
-const REFUSED_LOGIN_MS: u64 = 30_000;
+pub(crate) const REFUSED_LOGIN_MS: u64 = 30_000;
+
+/// The same for a key or a sign-in of another provider: only a person changes it, and signing in
+/// again lifts it.
+const REFUSED_KEY_MS: u64 = 10 * 60_000;
 
 /// What a 401 on an account's login comes to.
-pub(crate) fn after_refused_login(replaced: bool) -> Verdict {
+pub(crate) fn after_refused_login(replaced: bool, sits_out_ms: u64) -> Verdict {
     if replaced {
         return Verdict::RetrySame { after_ms: 0 };
     }
@@ -590,7 +593,7 @@ pub(crate) fn after_refused_login(replaced: bool) -> Verdict {
     Verdict::Next {
         penalty: Some(Penalty {
             scope: PenaltyScope::Account,
-            for_ms: Some(REFUSED_LOGIN_MS),
+            for_ms: Some(sits_out_ms),
             why: why.clone(),
         }),
         why,

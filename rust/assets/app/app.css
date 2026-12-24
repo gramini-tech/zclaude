@@ -8,6 +8,8 @@
   --ok: #3fb37f;
   --warn: #e0a43a;
   --hot: #e5534b;
+  /* Text on the accent: white on the dark theme's light blue is 2.4:1. */
+  --on-accent: #0b1220;
   --radius: 10px;
   color-scheme: dark;
 }
@@ -18,8 +20,13 @@
     --panel: #ffffff;
     --line: #e2e5eb;
     --text: #1c2130;
-    --muted: #667085;
-    --accent: #2f6fde;
+    --muted: #5b6478;
+    --accent: #2260c9;
+    /* Each at least 4.5:1 on the page, on a panel and on its own tint. */
+    --ok: #14663f;
+    --warn: #7c5200;
+    --hot: #b3261e;
+    --on-accent: #fff;
     color-scheme: light;
   }
 }
@@ -318,7 +325,7 @@ h2 {
 .btn.primary {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .btn.danger {
@@ -664,4 +671,624 @@ h2 {
 
 .lock-form {
   margin-top: 8px;
+}
+
+/* Sessions: the deck and one team's page. */
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.small {
+  font-size: 12px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+textarea,
+.new-session select,
+.answer input,
+.answer textarea,
+.grant input,
+.composer textarea {
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+code,
+pre {
+  font:
+    12.5px/1.45 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+}
+
+pre.code {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  max-height: 28em;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.md {
+  overflow-wrap: anywhere;
+}
+
+.md p,
+.md ul,
+.md ol,
+.md blockquote {
+  margin: 4px 0 8px;
+}
+
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  margin: 10px 0 4px;
+  font-size: 14px;
+}
+
+.md blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+
+.wide {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.wide .table td:last-child {
+  text-align: left;
+}
+
+.wide .table td.num:last-child {
+  text-align: right;
+}
+
+.path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.added {
+  color: var(--ok);
+}
+
+.removed {
+  color: var(--hot);
+}
+
+.diff .add {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+}
+
+.diff .del {
+  color: var(--hot);
+  background: color-mix(in srgb, var(--hot) 8%, transparent);
+}
+
+.fold > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.fold-body {
+  padding-left: 14px;
+}
+
+.call.wrong > summary {
+  color: var(--hot);
+}
+
+.shot {
+  max-width: 100%;
+}
+
+.chart {
+  margin: 6px 0;
+}
+
+.series {
+  width: 100%;
+  max-width: 360px;
+  height: 56px;
+}
+
+.series polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.measure {
+  max-width: 360px;
+}
+
+.measure .bar {
+  position: relative;
+}
+
+.bar > div.plain {
+  background: var(--accent);
+}
+
+.bar .mark {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 100%;
+  background: var(--text);
+}
+
+.steplist {
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step.done .sym {
+  color: var(--ok);
+}
+
+.step.failed .sym {
+  color: var(--hot);
+}
+
+.step.running .sym {
+  color: var(--accent);
+}
+
+.step .sym {
+  display: inline-block;
+  width: 1.4em;
+}
+
+/* One team */
+
+main:has(.team-page) {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding-bottom: 12px;
+}
+
+.team-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.team-page .head {
+  justify-content: flex-start;
+}
+
+.team-page h1 {
+  font-size: 17px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.members a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.state.waiting,
+.state.stopped,
+.state.unknown {
+  color: var(--warn);
+}
+
+.state.failed {
+  color: var(--hot);
+}
+
+.state.working {
+  color: var(--accent);
+}
+
+.state.idle {
+  color: var(--ok);
+}
+
+.log {
+  flex: 1;
+  min-height: 90px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 8px 12px;
+}
+
+/* Lines off screen are not laid out, which keeps thousands of them smooth. */
+.log .line,
+.log .reply {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
+  margin: 0 0 6px;
+}
+
+.line {
+  display: flex;
+  gap: 8px;
+}
+
+.line > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.line > .sym {
+  width: 1.2em;
+  flex: none;
+  color: var(--muted);
+}
+
+.line p {
+  margin: 0;
+}
+
+.line.said {
+  font-weight: 600;
+}
+
+.line.said .md p {
+  margin: 0;
+}
+
+.line.note,
+.line.asked {
+  color: var(--muted);
+}
+
+.line.asked > .sym,
+.sym.warn {
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.line.fault {
+  color: var(--hot);
+}
+
+.reply {
+  padding-left: 20px;
+}
+
+/* Taken back by a rewind: still readable, plainly not part of the conversation. */
+.log .rewound {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.log .rewound * {
+  color: var(--muted);
+}
+
+.team-page.stale .log {
+  border-style: dashed;
+  background: var(--bg);
+}
+
+.jump {
+  align-self: center;
+}
+
+.working {
+  margin: 0;
+  color: var(--muted);
+}
+
+.dock {
+  flex: 0 1 auto;
+  max-height: 45vh;
+  overflow: auto;
+}
+
+.dock:has(.asks:empty):has(.assumed:empty) {
+  display: none;
+}
+
+.ask {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--panel);
+  text-align: left;
+}
+
+.ask-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.ask h3 {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.ask-facts {
+  margin: 2px 0 6px;
+}
+
+.ask fieldset {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.ask .field input[type="text"],
+.ask .field input[type="password"],
+.ask .field input[type="number"],
+.ask .field input[type="date"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.field.check input {
+  min-width: 0;
+  width: auto;
+  flex: none;
+}
+
+.call .sym {
+  margin-right: 6px;
+}
+
+/* A line that was taken back offers nothing to press. */
+.log .rewound .btn {
+  display: none;
+}
+
+.answer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.answer > fieldset,
+.answer > .field,
+.answer > textarea {
+  align-self: stretch;
+}
+
+.grant {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.grant input {
+  flex: 1;
+  min-width: 120px;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+}
+
+.composer .actions {
+  margin-top: 6px;
+}
+
+.composer .actions p,
+.queued p {
+  margin: 0;
+}
+
+.queued {
+  color: var(--muted);
+}
+
+.rewind-panel {
+  max-height: 40vh;
+  overflow: auto;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.rewind-panel h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+/* The deck */
+
+.deck .asks {
+  max-width: 860px;
+}
+
+.fold.start {
+  margin-bottom: 10px;
+}
+
+.new-session {
+  flex-direction: column;
+  align-items: stretch;
+  max-width: 560px;
+}
+
+.card.team {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.card.team:hover {
+  border-color: var(--accent);
+}
+
+.card.team .card-head,
+.card.team .card-foot {
+  margin: 0;
+}
+
+.sym.working {
+  color: var(--accent);
+}
+
+.sym.waiting,
+.sym.stopped,
+.assumed-line {
+  color: var(--warn);
+}
+
+.sym.failed {
+  color: var(--hot);
+}
+
+.sym.idle {
+  color: var(--ok);
+}
+
+.deck.stale .teams {
+  border-left: 3px dashed var(--warn);
+  padding-left: 8px;
+}
+
+.nav .nav-select {
+  display: none;
+}
+
+@media (max-width: 520px) {
+  body {
+    flex-direction: column;
+  }
+
+  .nav {
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .nav nav a {
+    display: none;
+  }
+
+  .nav .nav-select {
+    display: block;
+    padding: 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+
+  main {
+    padding: 12px 10px 24px;
+  }
+
+  main:has(.team-page) {
+    flex: none;
+    height: calc(100vh - 52px);
+    padding-bottom: 8px;
+  }
+
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .field input,
+  .field select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .form .field {
+    width: 100%;
+  }
+
+  .table {
+    display: block;
+    overflow-x: auto;
+  }
+
+  .dock {
+    max-height: 38vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }

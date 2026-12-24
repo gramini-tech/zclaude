@@ -37,7 +37,7 @@ export function profileFacts(profile, row) {
     ["Account", row?.account ?? ""],
     ["Folder", profile.dir],
     ["Created", dateTime(profile.createdAt)],
-    ["Shares", profile.provider === "local" ? "" : shareText(profile.share)],
+    ["Shares", profile.dir ? shareText(profile.share) : ""],
     ["Credential", credential],
     ["Account key", profile.accountKey],
     ["Roles", rolesText(profile)],
@@ -49,7 +49,7 @@ export function profileFacts(profile, row) {
     ["Network", profile.network],
     ["Detached shares", shown(profile.detachedShares)],
     ["Claude Code's own view", shown(profile.authStatus)],
-    ["Z.ai key", shown(profile.zaiKey)],
+    ["Key", shown(profile.key)],
   ]);
 }
 
@@ -108,7 +108,7 @@ export function createProfileDetailPage(actions) {
     const out = button(
       "Sign out",
       () => {
-        if (actions.confirm(signOutQuestion(profile.name))) actions.logout(profile.name, profile.provider);
+        if (actions.confirm(signOutQuestion(profile.name))) actions.logout(profile.name);
       },
       "danger",
     );
@@ -183,7 +183,7 @@ export function createProfileDetailPage(actions) {
         buttonRow(...buttons),
         view.renaming ? renameForm(name) : null,
         managed ? loginBlock(profile, data) : null,
-        managed ? pinBlock(name) : null,
+        profile.dir ? pinBlock(name) : null,
       );
     },
   };

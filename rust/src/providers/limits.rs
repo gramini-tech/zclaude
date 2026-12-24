@@ -1,16 +1,18 @@
-//! What the owner declares about a Google account, because Google exposes no usage source: the
-//! profile's `limits` object.
+//! What the owner declares about an account that is reached with a key, because most providers
+//! have no usage source: the profile's `limits` object.
 //!
 //! ```json
 //! {"plan": "free", "requestsPerMinute": 10, "requestsPerDay": 250, "tokensPerMinute": 250000}
 //! {"plan": "metered", "dailyBudgetUsd": 5}
 //! {"plan": "credits", "monthlyUsd": 10, "rolloverMonths": 12}
+//! {"plan": "subscription"}
 //! ```
 //!
 //! The three rate limits are optional on every plan. A plan that is absent, unknown or missing
-//! the number it needs reads as Free: the safe reading, since Free takes no repository content
-//! (see `rule`). `check` is the strict reading `account add` applies, so a typo is refused where
-//! it is typed and never silently becomes Free.
+//! the number it needs reads as what its driver says of an unstated one, the safe reading: Free
+//! for Google (which takes no repository content, see `google::rule`), a budget of nothing for a
+//! key of any other provider. `check` is the strict reading `account add` applies, so a typo is
+//! refused where it is typed.
 
 use serde_json::Value;
 
@@ -29,6 +31,8 @@ pub enum Plan {
         monthly_usd: f64,
         rollover_months: u32,
     },
+    /// The key of a flat plan (Kimi Code, `MiniMax`): it costs the same used or not.
+    Subscription,
 }
 
 /// The declared limits of one account.
@@ -49,9 +53,10 @@ fn positive(declared: &Value, key: &str) -> Option<f64> {
 }
 
 impl Limits {
-    /// The lenient reading, which never fails: what the driver acts on.
+    /// The lenient reading, which never fails: what the driver acts on. `unstated` is the plan of
+    /// an account that declares none that can be read.
     #[must_use]
-    pub fn from_declared(declared: &Value) -> Self {
+    pub fn from_declared(declared: &Value, unstated: Plan) -> Self {
         let plan = match declared.get("plan").and_then(Value::as_str) {
             Some("metered") => positive(declared, "dailyBudgetUsd")
                 .map(|daily_budget_usd| Plan::Metered { daily_budget_usd }),
@@ -63,9 +68,11 @@ impl Limits {
                     .and_then(|n| u32::try_from(n).ok())
                     .unwrap_or(0),
             }),
+            Some("subscription") => Some(Plan::Subscription),
+            Some("free") => Some(Plan::Free),
             _ => None,
         }
-        .unwrap_or(Plan::Free);
+        .unwrap_or(unstated);
         Self {
             plan,
             requests_per_minute: positive(declared, "requestsPerMinute"),
@@ -74,14 +81,14 @@ impl Limits {
         }
     }
 
-    /// The strict reading: a declaration `account add` takes. An absent object is Free.
+    /// The strict reading: a declaration `account add` takes. An absent object is `unstated`.
     ///
     /// # Errors
     ///
     /// The plan is unknown, a plan lacks the number it needs, or a number is not a positive one.
-    pub fn check(declared: &Value) -> Result<Self, String> {
+    pub fn check(declared: &Value, unstated: Plan) -> Result<Self, String> {
         if declared.is_null() {
-            return Ok(Self::from_declared(declared));
+            return Ok(Self::from_declared(declared, unstated));
         }
         let Some(object) = declared.as_object() else {
             return Err("limits are an object, such as {\"plan\":\"free\"}".to_owned());
@@ -131,14 +138,14 @@ impl Limits {
                         .to_owned(),
                 );
             }
-            Some("free" | "metered" | "credits") | None => {}
+            Some("free" | "metered" | "credits" | "subscription") | None => {}
             Some(other) => {
                 return Err(format!(
-                    "limits.plan \"{other}\" is not free, metered or credits"
+                    "limits.plan \"{other}\" is not subscription, credits, metered or free"
                 ));
             }
         }
-        Ok(Self::from_declared(declared))
+        Ok(Self::from_declared(declared, unstated))
     }
 
     #[must_use]
@@ -153,6 +160,7 @@ impl Limits {
                 monthly_usd,
                 rollover_months,
             },
+            Plan::Subscription => Billing::Subscription { weight: 1.0 },
         }
     }
 }
@@ -164,7 +172,7 @@ mod tests {
 
     #[test]
     fn each_declared_shape_reads_as_its_billing() {
-        let billing = |v: Value| Limits::from_declared(&v).billing();
+        let billing = |v: Value| Limits::from_declared(&v, Plan::Free).billing();
         assert_eq!(
             billing(json!({"plan": "credits", "monthlyUsd": 10, "rolloverMonths": 12})),
             Billing::Credits {
@@ -190,12 +198,24 @@ mod tests {
             Billing::Free
         );
         assert_eq!(billing(json!({"plan": "platinum"})), Billing::Free);
+        assert_eq!(
+            billing(json!({"plan": "subscription"})),
+            Billing::Subscription { weight: 1.0 }
+        );
+        let nothing = Plan::Metered {
+            daily_budget_usd: 0.0,
+        };
+        assert_eq!(
+            Limits::from_declared(&json!({"plan": "metered"}), nothing).plan,
+            nothing,
+            "a key with no budget is never spent"
+        );
     }
 
     #[test]
     fn account_add_refuses_what_the_driver_would_quietly_read_as_free() {
-        assert!(Limits::check(&Value::Null).is_ok());
-        assert!(Limits::check(&json!({"plan": "free", "requestsPerDay": 250})).is_ok());
+        assert!(Limits::check(&Value::Null, Plan::Free).is_ok());
+        assert!(Limits::check(&json!({"plan": "free", "requestsPerDay": 250}), Plan::Free).is_ok());
         for bad in [
             json!({"plan": "metered"}),
             json!({"plan": "credits"}),
@@ -205,7 +225,7 @@ mod tests {
             json!({"plan": "free", "dailyBudget": 5}),
             json!("free"),
         ] {
-            assert!(Limits::check(&bad).is_err(), "{bad}");
+            assert!(Limits::check(&bad, Plan::Free).is_err(), "{bad}");
         }
     }
 }

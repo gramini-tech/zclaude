@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::API_BASE;
 use crate::providers::body::{Body, Edits, Field};
-use crate::providers::{Credential, HeaderPolicy, Outbound, Upstream};
+use crate::providers::{HeaderPolicy, Outbound, Upstream};
 use crate::providers::{origin, wire};
 
 pub const OAUTH_BETA: &str = "oauth-2025-04-20";
@@ -74,7 +74,7 @@ pub fn betas_for(
 }
 
 pub fn prepare(policy: HeaderPolicy, out: &Outbound<'_>) -> Upstream {
-    let account = matches!(out.credential, Credential::Secret(_));
+    let account = out.access.credential.token().is_some();
     let edits = out
         .body
         .map(|parsed| rewrite_body(parsed, out.model, account))
@@ -96,12 +96,22 @@ pub fn prepare(policy: HeaderPolicy, out: &Outbound<'_>) -> Upstream {
         out.one_million,
         thinking_bound,
     );
-    let headers = wire::upstream_headers(policy, out.headers, out.credential, &betas, body.len());
+    let headers = wire::upstream_headers(
+        policy,
+        out.headers,
+        &out.access.credential,
+        &betas,
+        body.len(),
+    );
     // A GET carries no body, whatever the client put in it; its length is still declared.
     let quiet = out.method == Method::GET || out.method == Method::HEAD;
     Upstream {
         method: out.method.clone(),
-        url: format!("{}{}", out.endpoint.unwrap_or(API_BASE), out.path_and_query),
+        url: format!(
+            "{}{}",
+            out.access.endpoint.as_deref().unwrap_or(API_BASE),
+            out.path_and_query
+        ),
         headers,
         body: if quiet { Bytes::new() } else { body },
         translated: false,
@@ -111,6 +121,7 @@ pub fn prepare(policy: HeaderPolicy, out: &Outbound<'_>) -> Upstream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::{Access, Credential};
 
     fn applied(body: &Body, edits: &Edits) -> Value {
         serde_json::from_slice(&edits.apply(body)).unwrap()
@@ -213,7 +224,7 @@ mod tests {
 
     fn sent(parsed: &Body, raw: &Bytes, model: &str) -> Upstream {
         let headers = http::HeaderMap::new();
-        let credential = Credential::Session;
+        let access = Access::new(None, Credential::Session);
         prepare(
             HeaderPolicy::Passthrough,
             &Outbound {
@@ -223,11 +234,9 @@ mod tests {
                 body: Some(parsed),
                 raw_body: raw,
                 account: "session",
-                endpoint: None,
+                access: &access,
                 model,
                 one_million: false,
-                credential: &credential,
-                extra_headers: &[],
             },
         )
     }

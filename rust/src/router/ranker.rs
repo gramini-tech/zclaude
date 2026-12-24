@@ -140,13 +140,23 @@ pub fn start(
 }
 
 /// What the router keeps outside the ranking: the conversations' cache affinity saved every
-/// 30 s, the Z.ai model list every 6 h.
+/// 30 s, the accounts' model lists every 6 h (a new account's within minutes).
 async fn keep(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
     let mut tick: u64 = 0;
     loop {
-        if tick.is_multiple_of(720) {
-            machine.refresh_zai_models();
-            machine.refresh_google_models();
+        let reader = Arc::clone(&machine);
+        let whole = tick.is_multiple_of(720);
+        if whole || tick.is_multiple_of(10) {
+            let wake = Arc::clone(&router.rerank);
+            tokio::task::spawn_blocking(move || {
+                if whole {
+                    reader.refresh_zai_models();
+                }
+                reader.refresh_model_facts();
+                if reader.refresh_account_models(!whole) {
+                    wake.notify_one();
+                }
+            });
         }
         if tick.is_multiple_of(10) {
             machine.refresh_harness_usage();

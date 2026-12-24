@@ -124,34 +124,53 @@ pub struct Account {
     pub eligible: Vec<Tier>,
 }
 
-/// A Google profile, as research placement needs it: what it is paid by, where its API is
-/// when it is not Google's own, and the models its key lists with their tiers.
+/// An account that serves models and nothing more (Google, or a row of the provider table), as
+/// selection needs it: what it is paid by, and the models it lists.
 #[derive(Debug, Clone, PartialEq)]
-pub struct GoogleProfile {
+pub struct ModelAccount {
     pub name: String,
-    /// `google:<project>`: what the ledger files its calls under, so keys of one project
-    /// share their counted windows.
+    pub provider: ProviderId,
+    /// What the ledger files its calls under and its counted windows read them by: accounts that
+    /// share their limits (keys of one Google project) share it.
     pub identity: String,
     pub billing: Billing,
-    pub endpoint: Option<String>,
-    /// Model id and tier, for the models the table knows.
-    pub models: Vec<(String, Tier)>,
+    /// Its models, the one to take first in front (cheapest first), each with its tier where the
+    /// table knows it.
+    pub models: Vec<(String, Option<Tier>)>,
 }
 
-impl GoogleProfile {
-    /// The model for a request of `tier`: among those whose tier serves it, the cheapest by the
-    /// price table (the id breaks a tie, so the choice is stable).
+impl ModelAccount {
+    /// The model for a request of `tier`: the first whose tier serves it.
     #[must_use]
     pub fn model_for(&self, tier: Tier) -> Option<&str> {
-        let cost = |id: &str| {
-            let price = crate::providers::google::prices::of(id);
-            price.input + price.output
-        };
         self.models
             .iter()
-            .filter(|(_, own)| own.serves(tier))
-            .min_by(|(a, _), (b, _)| cost(a).total_cmp(&cost(b)).then_with(|| a.cmp(b)))
+            .find(|(_, own)| own.is_some_and(|own| own.serves(tier)))
             .map(|(id, _)| id.as_str())
+    }
+
+    /// The model for a session that was started on this account: the one it names, else one
+    /// that serves the tier, else its strongest known one, else whatever it lists first.
+    fn chosen(&self, wanted: Option<&str>, tier: Tier) -> Option<&str> {
+        let ids = || self.models.iter().map(|(id, _)| id.as_str());
+        let strongest = || {
+            self.models
+                .iter()
+                .filter_map(|(id, own)| Some((id.as_str(), (*own)?)))
+                .min_by_key(|(_, own)| *own)
+                .map(|(id, _)| id)
+        };
+        ids()
+            .find(|id| wanted == Some(*id))
+            .or_else(|| self.model_for(tier))
+            .or_else(strongest)
+            .or_else(|| ids().next())
+    }
+
+    /// The name penalties, exclusions and affinity use.
+    #[must_use]
+    pub fn key(&self) -> String {
+        format!("{}.{}", self.provider, self.name)
     }
 }
 
@@ -165,8 +184,9 @@ pub struct Snapshot {
     pub ranked: HashMap<Tier, Vec<String>>,
     /// Z.ai profiles in registry order, those not locked.
     pub zai: Vec<String>,
-    /// Google profiles not locked, in registry order. They take research work only.
-    pub google: Vec<GoogleProfile>,
+    /// The accounts that serve models and nothing more, those not locked, in registry order. A
+    /// subscription among them is an alternate; Google takes a session's research only.
+    pub models: Vec<ModelAccount>,
     /// Harness logins (`harness/logins.json`) with room in their usage windows, in file order.
     /// They take research subagents' whole tasks only.
     pub harness: Vec<String>,
@@ -302,6 +322,8 @@ pub struct Ask<'a> {
     pub session_profile: Option<&'a str>,
     /// From our own harness: an Anthropic plan's login does not serve it.
     pub native: bool,
+    /// The model the request names.
+    pub wanted: Option<&'a str>,
     pub needs_tools: bool,
     /// Prompt tokens an endpoint would be sent (Node's estimate: adapted body bytes / 3.7).
     pub prompt_tokens: u64,
@@ -615,8 +637,19 @@ impl Picker<'_> {
         }
     }
 
-    /// Local servers that answer the tier (the weakest that does first), then GLM per Z.ai profile.
+    /// Who stands in for Claude in a session of Claude Code: the owner's servers, GLM, and the
+    /// other subscriptions. An account paid by the token is only used where it was chosen.
     fn alternates(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
+        let mut out = self.helpers(ask, excluded);
+        out.extend(self.model_targets(ask, excluded, |_, account| {
+            account.provider != ProviderId::Google
+                && matches!(account.billing, Billing::Subscription { .. })
+        }));
+        out
+    }
+
+    /// Local servers that answer the tier (the weakest that does first), then GLM per Z.ai profile.
+    fn helpers(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
         let mut servers: Vec<&LocalServer> = self
             .snapshot
             .local
@@ -673,7 +706,8 @@ impl Picker<'_> {
         excluded: &[String],
         prefer: Option<&str>,
     ) -> Vec<Resolved> {
-        let mut out = self.alternates(ask, excluded);
+        let mut out = self.helpers(ask, excluded);
+        out.extend(self.model_targets(ask, excluded, |_, _| true));
         out.sort_by_key(|target| {
             let chosen = ask.session_profile.is_some() && target.owner() == ask.session_profile;
             (!chosen, prefer != Some(target.key()))
@@ -682,14 +716,18 @@ impl Picker<'_> {
     }
 
     /// The plan that serves a request of our own harness through its maker's program: the one
-    /// the session was started on, or, where nobody else can take the request, the best one.
+    /// the session was started on, or, where nobody else can take the request without being paid
+    /// by the token for it, the best one.
     pub fn plan_for_native(&mut self, ask: &Ask<'_>, is_left: bool) -> Option<String> {
         let plans = self.ranked(ask, &[], None);
         let mut names = plans.iter().filter_map(Resolved::owner);
         let chosen = names
             .clone()
             .find(|name| ask.session_profile == Some(*name));
-        let is_left = is_left || self.for_native(ask, &[], None).is_empty();
+        let is_left = is_left
+            || !self.for_native(ask, &[], None).iter().any(|target| {
+                target.owner() == ask.session_profile || !self.paid_by_the_token(target)
+            });
         let name = chosen.or_else(|| names.next().filter(|_| is_left));
         name.map(str::to_owned)
     }
@@ -713,49 +751,90 @@ impl Picker<'_> {
         out
     }
 
-    /// Google profiles that may take this research request, in ranking order: holding the
-    /// researcher role, with room at the tier, a model whose tier serves it, and a billing the
-    /// data rule allows for the request (a free key takes no repository content).
-    fn google_targets(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
+    fn paid_by_the_token(&self, target: &Resolved) -> bool {
+        self.snapshot.models.iter().any(|account| {
+            target.owner() == Some(account.name.as_str())
+                && matches!(account.billing, Billing::Metered { .. })
+        })
+    }
+
+    /// The model accounts `allow` lets take this request, in ranking order: with room at the
+    /// tier, a model whose tier serves it, and, for Google, a billing the data rule allows (a
+    /// free key takes no repository content). The account a session of our own was started on
+    /// comes first and serves it with what it has.
+    fn model_targets(
+        &mut self,
+        ask: &Ask<'_>,
+        excluded: &[String],
+        allow: impl Fn(&RoleView, &ModelAccount) -> bool,
+    ) -> Vec<Resolved> {
+        let snapshot = self.snapshot;
+        let own = ask.session_profile.filter(|own| {
+            ask.native
+                && snapshot
+                    .accounts
+                    .iter()
+                    .any(|a| a.name == *own && !a.eligible.is_empty())
+        });
+        let mut names: Vec<String> = own.map(str::to_owned).into_iter().collect();
+        for name in snapshot.ranked_names(ask.tier) {
+            if Some(name.as_str()) != own {
+                names.push(name);
+            }
+        }
         let mut out = Vec::new();
-        for name in self.snapshot.ranked_names(ask.tier) {
-            let Some(profile) = self.snapshot.google.iter().find(|g| g.name == name) else {
+        for name in names {
+            let Some(account) = snapshot.models.iter().find(|a| a.name == name) else {
                 continue;
             };
-            let key = format!("google.{name}");
+            let key = account.key();
             if excluded.contains(&key)
-                || self.snapshot.locked.contains(&name)
-                || !self.snapshot.roles.holds(&name, Role::Researcher)
+                || snapshot.locked.contains(&name)
+                || !allow(&snapshot.roles, account)
                 || self.penalties.penalised(&key, self.now_ms, Some(ask.tier))
             {
                 continue;
             }
-            let Some(model) = profile.model_for(ask.tier) else {
+            let model = if own == Some(name.as_str()) {
+                account.chosen(ask.wanted, ask.tier)
+            } else {
+                account.model_for(ask.tier)
+            };
+            let Some(model) = model else {
                 continue;
             };
-            if !ask
-                .body
-                .and_then(Body::tree)
-                .is_some_and(|body| crate::providers::google::takes(body, &profile.billing))
-            {
-                let said = format!("{key}\0{}", ask.session_profile.unwrap_or_default());
-                if self.penalties.first_note(&said) {
-                    tracing::info!(
-                        profile = %name,
-                        "a free Google key takes no repository content: skipped for this session's research"
-                    );
-                }
+            if account.provider == ProviderId::Google && !self.google_takes(ask, account) {
                 continue;
             }
             out.push(Resolved::Account {
                 name: key,
-                provider: ProviderId::Google,
+                provider: account.provider,
                 profile: Some(name),
                 model: Some(model.to_owned()),
-                endpoint: profile.endpoint.clone(),
+                endpoint: None,
             });
         }
         out
+    }
+
+    /// Google's data rule, a skip logged once a session.
+    fn google_takes(&mut self, ask: &Ask<'_>, account: &ModelAccount) -> bool {
+        let takes = ask
+            .body
+            .and_then(Body::tree)
+            .is_some_and(|body| crate::providers::google::takes(body, &account.billing));
+        let said = format!(
+            "{}\0{}",
+            account.key(),
+            ask.session_profile.unwrap_or_default()
+        );
+        if !takes && self.penalties.first_note(&said) {
+            tracing::info!(
+                profile = %account.name,
+                "a free Google key takes no repository content: skipped for this session"
+            );
+        }
+        takes
     }
 
     /// Whether a target may take the main agent's work (and, in failover mode, everything a
@@ -861,24 +940,15 @@ impl Picker<'_> {
             .alternates(ask, excluded)
             .into_iter()
             .filter(|t| {
-                let profile = match t {
-                    Resolved::Account {
-                        provider: ProviderId::Local,
-                        name,
-                        ..
-                    } => Some(name.as_str()),
-                    Resolved::Account {
-                        provider: ProviderId::Zai,
-                        profile,
-                        ..
-                    } => profile.as_deref(),
-                    _ => None,
-                };
-                profile.is_some_and(|p| self.snapshot.roles.holds(p, role))
+                t.owner()
+                    .is_some_and(|name| self.snapshot.roles.holds(name, role))
             })
             .collect();
         if role == Role::Researcher {
-            helpers.extend(self.google_targets(ask, excluded));
+            helpers.extend(self.model_targets(ask, excluded, |roles, account| {
+                account.provider == ProviderId::Google
+                    && roles.holds(&account.name, Role::Researcher)
+            }));
         }
         // Urgency wins over "master last" where they meet: a master whose room is running (it
         // lapses at a deadline) is spent before a role holder with nothing running opens a new
@@ -1022,6 +1092,7 @@ mod tests {
             tier,
             session_profile: Some("gramini"),
             native: false,
+            wanted: None,
             needs_tools: false,
             prompt_tokens: 1_000,
             max_tokens: 1_000,
@@ -1265,6 +1336,7 @@ mod tests {
             tier: Tier::T3,
             session_profile: Some("m1"),
             native: false,
+            wanted: None,
             needs_tools: true,
             prompt_tokens: 1_000,
             max_tokens: 1_000,
@@ -1614,6 +1686,7 @@ mod lock_tests {
             tier: Tier::T4,
             session_profile: None,
             native: false,
+            wanted: None,
             needs_tools: false,
             prompt_tokens: 100,
             max_tokens: 100,
@@ -1759,6 +1832,7 @@ mod tier_tests {
             tier,
             session_profile: Some("own"),
             native: false,
+            wanted: None,
             needs_tools: false,
             prompt_tokens: 100,
             max_tokens: 100,
@@ -1912,6 +1986,7 @@ mod research_tests {
             tier,
             session_profile: Some("main"),
             native: false,
+            wanted: None,
             needs_tools: false,
             prompt_tokens: 1_000,
             max_tokens: 1_000,
@@ -1950,14 +2025,14 @@ mod research_tests {
                     )
                 })
                 .collect(),
-            google: vec![GoogleProfile {
+            models: vec![ModelAccount {
                 name: "gem".into(),
+                provider: ProviderId::Google,
                 identity: "google:gem-proj".into(),
                 billing,
-                endpoint: None,
                 models: vec![
-                    ("gemini-4-neon".into(), Tier::T2),
-                    ("gemini-4-hydrogen".into(), Tier::T3),
+                    ("gemini-4-hydrogen".into(), Some(Tier::T3)),
+                    ("gemini-4-neon".into(), Some(Tier::T2)),
                 ],
             }],
             harness: vec!["agy1".into()],
@@ -2047,7 +2122,7 @@ mod research_tests {
         let snapshot = research_snapshot(Billing::Metered {
             daily_budget_usd: 5.0,
         });
-        let profile = snapshot.google.first().unwrap();
+        let profile = snapshot.models.first().unwrap();
         assert_eq!(
             profile.model_for(Tier::T2),
             Some("gemini-4-neon"),

@@ -1172,6 +1172,7 @@ fn ask_of<'a>(
         tier: request.tier,
         session_profile: request.session_profile.as_deref(),
         native: request.native,
+        wanted: Some(&request.normalized),
         needs_tools: request.needs_tools,
         #[allow(
             clippy::cast_possible_truncation,
@@ -1250,23 +1251,17 @@ fn ledger_account(router: &Router, request: &Classified, target: &Resolved) -> O
             ..
         } => profile.clone(),
         Resolved::Account {
-            provider: ProviderId::Google,
             profile: Some(profile),
             ..
-        } => Some(
-            router
-                .routing
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .snapshot
-                .google
-                .iter()
-                .find(|g| g.name == *profile)
-                .map_or_else(
-                    || crate::providers::google::identity(profile),
-                    |g| g.identity.clone(),
-                ),
-        ),
+        } => router
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot
+            .models
+            .iter()
+            .find(|account| account.name == *profile)
+            .map(|account| account.identity.clone()),
         Resolved::Harness { login, .. } => Some(login.clone()),
         Resolved::Account { .. } => None,
     }

@@ -22,7 +22,7 @@ use crate::accounts::store::GivenKey;
 use crate::ui::wizard;
 
 /// Where Z.ai's console lists a plan's keys.
-pub const CONSOLE_KEYS_URL: &str = "https://z.ai/manage-apikey/apikey-list";
+pub use crate::providers::zai::KEYS_PAGE as CONSOLE_KEYS_URL;
 const MAX_LOGIN_ATTEMPTS: usize = 3;
 
 /// Every endpoint Z.ai's flow needs, each overridable through the environment so
@@ -102,7 +102,7 @@ fn warn_on_check(check: &api::KeyCheck, fresh: bool) {
 
 /// Hand the key to the daemon, which stores it under the profile.
 fn store(client: &Client, name: &str, given: &GivenKey) -> Result<&'static str, CliError> {
-    let body = json!({ "zaiKey": {
+    let body = json!({ "key": {
         "apiKey": given.api_key,
         "email": given.email,
         "userId": given.user_id,

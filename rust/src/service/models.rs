@@ -18,7 +18,7 @@
 use crate::model::paths::Home;
 use crate::model::store::{self, Read};
 use crate::providers::catalog::{context_key, is_fast};
-use crate::providers::{Credential, Limits, ModelEntry, ProviderId, driver};
+use crate::providers::{Access, Credential, Limits, ModelEntry, ProviderId, driver};
 use serde_json::{Map, Value, json};
 
 use crate::service::lineage::Machine;
@@ -297,9 +297,8 @@ impl Lister<'_> {
         let Some(token) = self.read_only_token() else {
             return Catalogue::fallback("anthropic", "no signed-in account has an unexpired token");
         };
-        match driver(ProviderId::Anthropic)
-            .catalog(Some(self.sources.anthropic_url), &Credential::Secret(token))
-        {
+        let at = Access::new(Some(self.sources.anthropic_url), Credential::Secret(token));
+        match driver(ProviderId::Anthropic).catalog(&at) {
             Err(why) => Catalogue::fallback("anthropic", why),
             Ok(listed) => self.live("anthropic", listed.iter().map(model_of).collect()),
         }
@@ -310,10 +309,8 @@ impl Lister<'_> {
         let Some(key) = &self.sources.zai_key else {
             return Catalogue::fallback("zai", "no Z.ai key is stored");
         };
-        match driver(ProviderId::Zai).catalog(
-            Some(&self.sources.zai_url),
-            &Credential::Secret(key.clone()),
-        ) {
+        let at = Access::new(Some(&self.sources.zai_url), Credential::Secret(key.clone()));
+        match driver(ProviderId::Zai).catalog(&at) {
             Err(why) => Catalogue::fallback("zai", why),
             Ok(listed) => {
                 let mut models: Vec<Model> = listed.iter().map(model_of).collect();

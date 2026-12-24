@@ -13,3 +13,6 @@ rust/goldens/**/*.json
 rust/src/host/state.recorded.json
 rust/src/providers/translate/fixtures/
 rust/src/providers/google/fixtures/
+
+# Written by rust/bench/providers.py, one row a line.
+rust/assets/providers.json
