@@ -231,11 +231,45 @@ fn question(input: &Value) -> (String, Vec<Block>, Want) {
     (title, vec![], Want::Form { fields })
 }
 
+/// The same ask as a `PermissionRequest` hook is given it.
+#[must_use]
+pub fn from_hook(event: &Value, from: &SessionId, root: &str) -> Option<Pending> {
+    let field = |key: &str| event.get(key).cloned().unwrap_or_default();
+    let request = json!({
+        "subtype": "can_use_tool",
+        "tool_name": field("tool_name"),
+        "input": field("tool_input"),
+        "permission_suggestions": field("permission_suggestions"),
+    });
+    pending("", &request, from, root)
+}
+
 impl Pending {
-    /// The answer as Claude Code's own.
+    /// What the call is given.
+    #[must_use]
+    pub const fn input(&self) -> &Value {
+        &self.input
+    }
+
+    /// The answer to a `can_use_tool`.
     #[must_use]
     pub fn response(&self, answer: &Value) -> Value {
-        let decided = match &self.ask.want {
+        json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": self.request_id, "response": self.decision(answer) },
+        })
+    }
+
+    /// The answer of a `PermissionRequest` hook.
+    #[must_use]
+    pub fn output(&self, answer: &Value) -> Value {
+        json!({
+            "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": self.decision(answer) },
+        })
+    }
+
+    fn decision(&self, answer: &Value) -> Value {
+        match &self.ask.want {
             Want::Form { .. } => self.answers(answer),
             _ => match self.ask.verdict(answer) {
                 Verdict::Allow(_) => {
@@ -252,11 +286,7 @@ impl Pending {
                 }
                 Verdict::Deny(why) => deny(&why),
             },
-        };
-        json!({
-            "type": "control_response",
-            "response": { "subtype": "success", "request_id": self.request_id, "response": decided },
-        })
+        }
     }
 
     fn answers(&self, answer: &Value) -> Value {

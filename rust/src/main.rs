@@ -41,6 +41,10 @@ fn main() -> std::process::ExitCode {
     if argv.first().map(String::as_str) == Some("host") {
         return cdeck::host::main(argv.get(1..).unwrap_or_default());
     }
+    // What Claude Code runs at each event of a session that is on the deck.
+    if argv.first().map(String::as_str) == Some("hook") {
+        return cdeck::harness::seat::hook();
+    }
     if argv.first().map(String::as_str) == Some("keep") {
         return cdeck::native::keep::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
     }

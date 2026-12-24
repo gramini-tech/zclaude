@@ -9,8 +9,11 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::task::JoinSet;
 
 use super::ask::Field;
 use super::container;
@@ -57,6 +60,17 @@ impl Dial {
             profile: None,
         }
     }
+}
+
+/// The ticket of a session's worker, made from the router's own token `key`, so that none is
+/// stored. See [`crate::router::sessions::Sessions::ticket`].
+#[must_use]
+pub fn ticket(key: &str, id: &SessionId) -> String {
+    let mut mac = [0u8; 32];
+    let made = Hkdf::<Sha256>::new(None, key.as_bytes())
+        .expand_multi_info(&[b"cdeck session ", id.as_str().as_bytes()], &mut mac);
+    debug_assert!(made.is_ok(), "32 bytes is a length HKDF can make");
+    format!("cdw_{id}.{}", crate::model::paths::hex(&mac))
 }
 
 /// What a worker says when it asks for orders: what became of the ones it got.
@@ -196,15 +210,46 @@ pub async fn work(
     serve(&link, &journal, running.as_mut(), &offered, idle).await;
     drop(running);
     // The last events reach whoever watches before the process is gone.
-    let now = journal.now();
-    link.feed(&Feed {
-        seq: now.seq,
-        state: Some(now.state.word().to_owned()),
-        live: vec![],
-    })
-    .await;
+    link.say_last(&journal).await;
     feeding.abort();
     Ok(())
+}
+
+/// A session on the deck whose process somebody else started and ends.
+#[derive(Debug)]
+pub struct Attended {
+    link: Link,
+    journal: Arc<Journal>,
+    /// Ended with this.
+    _tasks: JoinSet<()>,
+}
+
+impl Attended {
+    /// Take the orders of `journal`'s session for `running`, and tell the daemon what happens in
+    /// it, for as long as this is held.
+    #[must_use]
+    pub fn at(dial: &Dial, journal: &Arc<Journal>, mut running: Box<dyn Running>) -> Self {
+        let link = Link::new(&journal.opened().id, dial);
+        let mut tasks = JoinSet::new();
+        tasks.spawn(feed(link.clone(), Arc::clone(journal), Live::default()));
+        let (to, log) = (link.clone(), Arc::clone(journal));
+        tasks.spawn(async move { serve(&to, &log, running.as_mut(), &[], Duration::MAX).await });
+        Self {
+            link,
+            journal: Arc::clone(journal),
+            _tasks: tasks,
+        }
+    }
+
+    /// Tell the daemon how it is now.
+    pub async fn say_now(&self) {
+        self.link.say_last(&self.journal).await;
+    }
+
+    /// The last events reach whoever watches before the process is gone.
+    pub async fn leave(self) {
+        self.link.say_last(&self.journal).await;
+    }
 }
 
 /// Take orders until the session is over or has been idle.
@@ -228,13 +273,16 @@ async fn serve(
             let refused = carry_out(journal, running, offered, &order).err();
             work.done.push(Settled { n, refused });
         }
-        let at_rest = journal.is_closed() || journal.unanswered().is_empty();
-        if !work.done.is_empty() || !at_rest || running.is_busy() || journal.is_waiting_for_a_wake()
+        if journal.is_closed() && work.done.is_empty() {
+            return;
+        }
+        if !work.done.is_empty()
+            || !journal.unanswered().is_empty()
+            || running.is_busy()
+            || journal.is_waiting_for_a_wake()
         {
             quiet_since = Instant::now();
-        }
-        if work.done.is_empty() && at_rest && (journal.is_closed() || quiet_since.elapsed() >= idle)
-        {
+        } else if quiet_since.elapsed() >= idle || journal.is_wanted() {
             return;
         }
     }
@@ -250,6 +298,7 @@ fn carry_out(
     if let What::Set { values } = &order.what {
         options::check(offered, values).map_err(Refused::Invalid)?;
     }
+    running.can_take(order)?;
     match journal.take(order)? {
         Taken::New => running.order(order),
         Taken::Again => Ok(()),
@@ -356,6 +405,16 @@ impl Link {
             tokio::time::sleep(pause).await;
             pause = (pause * 2).min(Duration::from_secs(5));
         }
+    }
+
+    async fn say_last(&self, journal: &Journal) {
+        let now = journal.now();
+        self.feed(&Feed {
+            seq: now.seq,
+            state: Some(now.state.word().to_owned()),
+            live: vec![],
+        })
+        .await;
     }
 
     /// Not repeated: the next one says more, and what was missed is in the log.

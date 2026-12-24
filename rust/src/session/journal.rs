@@ -15,6 +15,7 @@ use super::log::{LogError, Writer};
 use super::order::{Order, Refused, What};
 use super::pile::{INLINE_MAX, Piles};
 use super::reading::{Glance, Now, Reading as _, live};
+use crate::harness::Place;
 use crate::model::paths::Home;
 
 #[derive(Debug)]
@@ -68,6 +69,10 @@ impl Inner {
 
     fn append(&mut self, body: Body, ms: Option<u64>) -> Result<Event, LogError> {
         let event = self.log.append_timed(body, ms)?;
+        self.took(event)
+    }
+
+    fn took(&mut self, event: Event) -> Result<Event, LogError> {
         self.note(&event);
         if matches!(event.body, Body::Rewound { .. }) {
             self.glance = Glance::of(live(&self.log.read()?));
@@ -133,9 +138,40 @@ impl Journal {
         Ok(event)
     }
 
+    /// Append what another program's record says happened at `at_ms`.
+    pub fn append_at(&self, at_ms: u64, body: Body) -> Result<Event, LogError> {
+        let mut inner = self.lock();
+        let event = inner.log.append_at(at_ms, body, None)?;
+        let event = inner.took(event)?;
+        drop(inner);
+        self.grew.send_replace(event.seq);
+        Ok(event)
+    }
+
+    /// See [`Writer::sits_in`].
+    pub fn sits_in(&self, place: Place) -> Result<(), LogError> {
+        self.lock().log.sits_in(place)
+    }
+
+    /// See [`Writer::is_wanted`].
+    #[must_use]
+    pub fn is_wanted(&self) -> bool {
+        self.lock().log.is_wanted()
+    }
+
     /// End the turn, unless something was said that it has not read (after event `upto`): then
     /// nothing is written, and the turn goes on. One step, so that no prompt falls in between.
     pub fn end(&self, upto: Option<u64>, how: TurnEnd) -> Result<bool, LogError> {
+        self.end_at(None, upto, how)
+    }
+
+    /// The same for a turn that was over at `at_ms`.
+    pub fn end_at(
+        &self,
+        at_ms: Option<u64>,
+        upto: Option<u64>,
+        how: TurnEnd,
+    ) -> Result<bool, LogError> {
         let mut inner = self.lock();
         let said = inner.glance.unanswered().to_vec();
         if let Some(upto) = upto
@@ -146,7 +182,11 @@ impl Journal {
         if said.is_empty() {
             return Ok(true);
         }
-        let event = inner.append(Body::Ended { said, how }, None)?;
+        let at_ms = at_ms.unwrap_or_else(|| crate::model::time::now_ms().unsigned_abs());
+        let event = inner
+            .log
+            .append_at(at_ms, Body::Ended { said, how }, None)?;
+        let event = inner.took(event)?;
         drop(inner);
         self.grew.send_replace(event.seq);
         Ok(true)

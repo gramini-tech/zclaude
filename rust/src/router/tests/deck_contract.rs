@@ -23,13 +23,13 @@ use crate::router::server::{self, Router};
 use crate::router::sessions::Sessions;
 use crate::router::sessions::testkit::on_threads;
 
-const TOKEN: &str = "zcr_test-token-0123456789abcdef";
+pub const TOKEN: &str = "zcr_test-token-0123456789abcdef";
 
 /// A machine with a daemon, a folder to work in, and a model that looks once and then is done.
-struct Machine {
-    dir: tempfile::TempDir,
-    url: String,
-    sessions: Arc<Sessions>,
+pub struct Machine {
+    pub dir: tempfile::TempDir,
+    pub url: String,
+    pub sessions: Arc<Sessions>,
     router: Arc<Router>,
     http: reqwest::Client,
 }
@@ -100,7 +100,7 @@ impl App for Areas {
 }
 
 impl Machine {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("work")).unwrap();
         std::fs::write(dir.path().join("work/a.txt"), "x").unwrap();
@@ -146,7 +146,7 @@ impl Machine {
         }
     }
 
-    fn work(&self) -> PathBuf {
+    pub fn work(&self) -> PathBuf {
         self.dir.path().join("work").canonicalize().unwrap()
     }
 
@@ -159,7 +159,7 @@ impl Machine {
             .bearer_auth(token)
     }
 
-    async fn call(&self, method: &str, path: &str, token: &str, body: &Value) -> (u16, Value) {
+    pub async fn call(&self, method: &str, path: &str, token: &str, body: &Value) -> (u16, Value) {
         let mut request = self.request(method, path, token);
         if method == "POST" {
             request = request.json(body);
@@ -175,14 +175,14 @@ impl Machine {
         assert_eq!(status, 200, "{shown}");
     }
 
-    async fn order(&self, session: &str, id: &str, mut what: Value) -> (u16, Value) {
+    pub async fn order(&self, session: &str, id: &str, mut what: Value) -> (u16, Value) {
         what["id"] = id.into();
         what["at"] = "deck".into();
         self.call("POST", &format!("sessions/{session}/orders"), TOKEN, &what)
             .await
     }
 
-    async fn say(&self, session: &str, id: &str, words: &str) -> u16 {
+    pub async fn say(&self, session: &str, id: &str, words: &str) -> u16 {
         self.order(
             session,
             id,
@@ -193,7 +193,12 @@ impl Machine {
     }
 
     /// The events after `after`, until one meets `last`; then the line is cut.
-    async fn read(&self, session: &str, after: u64, last: impl Fn(&Value) -> bool) -> Vec<Value> {
+    pub async fn read(
+        &self,
+        session: &str,
+        after: u64,
+        last: impl Fn(&Value) -> bool,
+    ) -> Vec<Value> {
         let reading = async {
             let path = format!("sessions/{session}/events?after={after}");
             let mut body = self
@@ -229,11 +234,11 @@ impl Machine {
     }
 }
 
-fn is(kind: &'static str) -> impl Fn(&Value) -> bool {
+pub fn is(kind: &'static str) -> impl Fn(&Value) -> bool {
     move |event| event["event"] == kind
 }
 
-fn kinds(events: &[Value]) -> Vec<&str> {
+pub fn kinds(events: &[Value]) -> Vec<&str> {
     events
         .iter()
         .map(|e| e["event"].as_str().unwrap())

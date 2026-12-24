@@ -48,6 +48,10 @@ The program, its folder, its variables, its services and its extension are calle
   tools, passes the requests on and runs nothing itself. A session that you start on a Claude account asks it first; any
   other session asks it when no other account can take the request. A plan that is used up gives way to the next account
   in the middle of a session, and the conversation goes with it.
+- Claude Code in your terminal or editor is a session on the deck like any other. What happens there is read as it
+  happens; what is said on the deck is typed into its empty input box; permissions, questions and plans can be answered in
+  either place and the first answer counts. Close the window and the session goes on from the deck, open it again and it
+  is back. Your settings files stay as they are.
 - `cdeck move <session> --on <harness> --as <account>` lets the work go on elsewhere when an account is full, a provider
   is down or a model will not do it. The new session starts with every word you said, the open list and how it went last;
   no model is asked for that. `cdeck sessions` lists the daemon's sessions too, and the start of an id names one.

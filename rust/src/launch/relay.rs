@@ -13,7 +13,8 @@
 //! stdin. claude ends cleanly and the panel's next message starts it again on
 //! the new account with the same transcript.
 //!
-//! Nothing here reads a message's content.
+//! Nothing here reads a message's content. What is said to the session from elsewhere goes in the
+//! same way, between two lines of the editor's ([`Line`]).
 
 use std::io::{Read as _, Write as _};
 use std::process::{Child, ChildStdin};
@@ -26,6 +27,9 @@ const QUIET: Duration = Duration::from_secs(3);
 const GRACE: Duration = Duration::from_secs(10);
 const STEP: Duration = Duration::from_millis(100);
 const HEAD: usize = 64;
+
+use crate::harness::Place;
+use crate::harness::seat::{Hands, Input};
 
 /// The question the relay asks every poll: should this session now be on another account?
 pub type Wanted = Box<dyn FnMut() -> bool + Send>;
@@ -93,6 +97,8 @@ impl LineTypes {
 struct State {
     busy: AtomicBool,
     handing: AtomicBool,
+    /// The editor has written half a line. Changed only by who holds claude's input.
+    in_line: AtomicBool,
     last_output: Mutex<Option<Instant>>,
 }
 
@@ -108,9 +114,59 @@ impl State {
 
 type SharedStdin = Arc<Mutex<Option<ChildStdin>>>;
 
+/// claude's input, for whoever speaks to it from elsewhere.
+struct Line {
+    state: Arc<State>,
+    stdin: SharedStdin,
+}
+
+/// How long the rest of a line of the editor's may take.
+const REST: Duration = Duration::from_secs(2);
+
+impl Hands for Line {
+    fn place(&self) -> Place {
+        Place::Editor
+    }
+
+    fn input(&self) -> Input {
+        let is_open = self
+            .stdin
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        if is_open && !self.state.handing.load(Ordering::Relaxed) {
+            Input::Free
+        } else {
+            Input::Away
+        }
+    }
+
+    fn tell(&self, words: &str) -> bool {
+        let by = Instant::now() + REST;
+        while Instant::now() < by {
+            let mut guard = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(pipe) = guard.as_mut() else {
+                return false;
+            };
+            if !self.state.in_line.load(Ordering::Relaxed) {
+                self.state.busy.store(true, Ordering::Relaxed);
+                return pipe
+                    .write_all(format!("{words}\n").as_bytes())
+                    .and_then(|()| pipe.flush())
+                    .is_ok();
+            }
+            drop(guard);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    fn press(&self, _: &'static [u8]) {}
+}
+
 /// Start relaying. `child` was spawned with stdin and stdout piped; the threads
-/// end with the process (`exited`).
-pub fn start(child: &mut Child, wanted: Wanted, exited: &Arc<AtomicBool>) {
+/// end with the process (`exited`). Answers the way to speak to it.
+pub fn start(child: &mut Child, wanted: Wanted, exited: &Arc<AtomicBool>) -> Arc<dyn Hands> {
     let state = Arc::new(State::default());
     let stdin: SharedStdin = Arc::new(Mutex::new(child.stdin.take()));
     if let Some(stdout) = child.stdout.take() {
@@ -121,8 +177,13 @@ pub fn start(child: &mut Child, wanted: Wanted, exited: &Arc<AtomicBool>) {
         let (state, stdin) = (Arc::clone(&state), Arc::clone(&stdin));
         std::thread::spawn(move || pump_input(&state, &stdin));
     }
+    let line = Arc::new(Line {
+        state: Arc::clone(&state),
+        stdin: Arc::clone(&stdin),
+    });
     let (exited, pid) = (Arc::clone(exited), child.id());
     std::thread::spawn(move || monitor(wanted, &state, &stdin, &exited, pid));
+    line
 }
 
 fn pump_input(state: &State, stdin: &SharedStdin) {
@@ -152,6 +213,9 @@ fn pump_input(state: &State, stdin: &SharedStdin) {
             tracing::warn!("input arrived as the hand-over began; the panel resends it");
             continue;
         };
+        state
+            .in_line
+            .store(!chunk.ends_with(b"\n"), Ordering::Relaxed);
         if pipe.write_all(chunk).and_then(|()| pipe.flush()).is_err() {
             tracing::debug!("claude's stdin closed");
             break;

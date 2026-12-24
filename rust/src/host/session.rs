@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+use crate::harness::Place;
+use crate::harness::seat::{Hands, Input};
 use crate::host::bar::Bar;
 use crate::host::filter::Filter;
 use crate::host::keys::{self, Key, Piece};
@@ -55,6 +57,44 @@ pub(crate) enum Event {
     /// SIGTERM, SIGINT or SIGHUP reached the host: the child gets it too.
     Signal(i32),
     Exit(u32),
+    /// Somebody elsewhere asks what the child's input box holds.
+    Look(SyncSender<Input>),
+    /// Words from elsewhere for the box, and whether they could be typed.
+    Type(String, SyncSender<bool>),
+    /// Keys from elsewhere.
+    Press(&'static [u8]),
+}
+
+/// The keyboard as somebody elsewhere has it: what they say is typed only into an empty box.
+pub(crate) struct Typist(Tx);
+
+/// How long the loop may take to answer.
+const ANSWERS: Duration = Duration::from_secs(2);
+
+impl Typist {
+    fn ask<T>(&self, event: impl FnOnce(SyncSender<T>) -> Event) -> Option<T> {
+        let (tell, told) = mpsc::sync_channel(1);
+        self.0.send(event(tell)).ok()?;
+        told.recv_timeout(ANSWERS).ok()
+    }
+}
+
+impl Hands for Typist {
+    fn place(&self) -> Place {
+        Place::Terminal
+    }
+
+    fn input(&self) -> Input {
+        self.ask(Event::Look).unwrap_or(Input::Away)
+    }
+
+    fn tell(&self, words: &str) -> bool {
+        self.ask(|tell| Event::Type(words.to_owned(), tell)) == Some(true)
+    }
+
+    fn press(&self, keys: &'static [u8]) {
+        let _ = self.0.send(Event::Press(keys));
+    }
 }
 
 /// The child starts on a screen of its own, as it believes: the lines above the
@@ -136,7 +176,11 @@ pub(crate) struct Launch<'a> {
     pub seed: Seed,
     /// The home whose daemon the bar reads.
     pub home: Home,
+    /// Reads the child's input box off its screen.
+    pub input: ReadInput,
 }
+
+pub(crate) type ReadInput = fn(&vt100::Screen) -> Input;
 
 /// How long the host waits for the terminal to say where the cursor is.
 const ANSWER: Duration = Duration::from_millis(500);
@@ -264,11 +308,11 @@ fn start(launch: &Launch<'_>, rx: &Receiver<Event>, asking: &AtomicBool) -> Resu
 }
 
 /// Run the command under the host for a session on `seed`'s profile; returns its
-/// exit code. `on_spawn` gets the child's pid once it runs (the session record).
+/// exit code. `on_spawn` gets the child's pid once it runs (the session record), and the keyboard.
 ///
 /// # Errors
 /// When the pseudo-terminal or the child cannot be started, or the terminal cannot be written.
-pub fn run(launch: Launch<'_>, on_spawn: impl FnOnce(u32)) -> Result<i32> {
+pub fn run(launch: Launch<'_>, on_spawn: impl FnOnce(u32, Typist)) -> Result<i32> {
     // Raw mode, and the keyboard's one reader, before anything asks the terminal a question
     // (its answer arrives on stdin) and before the child exists: a failure up to the spawn
     // leaves nothing running, nothing reading the keyboard, and the launcher starts the
@@ -299,7 +343,7 @@ pub fn run(launch: Launch<'_>, on_spawn: impl FnOnce(u32)) -> Result<i32> {
     let mut writer = master.take_writer()?;
     spawn_output(reader, &tx);
     let pid = child.process_id().unwrap_or(0);
-    on_spawn(pid);
+    on_spawn(pid, Typist(tx.clone()));
     trace(&format!(
         "start: size {cols}x{rows}, cursor {position:?}, pid {pid}"
     ));
@@ -319,6 +363,7 @@ pub fn run(launch: Launch<'_>, on_spawn: impl FnOnce(u32)) -> Result<i32> {
     host.asking = asking;
     host.deferred = deferred;
     host.late = late;
+    host.read_input = launch.input;
     out.write_all(&host.filter.region())?;
     host.dirty = true;
     host.flush_bar(&mut out)?;
@@ -378,11 +423,22 @@ fn loop_events(
                 Event::Stopped => {}
                 Event::Signal(number) => host.terminate(number),
                 Event::Exit(code) => exit = Some(code),
+                Event::Look(tell) => {
+                    let _ = tell.send(host.box_now());
+                }
+                Event::Type(words, tell) => {
+                    let _ = tell.send(host.type_in(&words, writer));
+                }
+                Event::Press(keys) => {
+                    host.for_child.extend_from_slice(keys);
+                    host.flush_child(writer);
+                }
             }
         }
         // After every event, whatever it was: a held key's moment may have passed even while
         // output keeps arriving, and a child that has not left when told is killed.
         host.release_held(out, writer)?;
+        host.send_typed(out, writer)?;
         if let Some(code) = host.overdue() {
             exit = Some(code);
             output_done = true;
@@ -482,7 +538,19 @@ struct Host {
     notice: Option<(String, Instant)>,
     /// When the child last wrote: the bar waits for a quiet moment.
     last_output: Instant,
+    read_input: ReadInput,
+    /// Words from elsewhere were typed then and are not sent yet.
+    typing: Option<Instant>,
+    /// What the person typed meanwhile.
+    behind: Vec<u8>,
 }
+
+/// How long words typed from elsewhere stand in the box before they are sent.
+const STANDS: Duration = Duration::from_millis(200);
+/// How long they may take to show there.
+const SHOWS: Duration = Duration::from_secs(2);
+/// How often that is looked at.
+const PEEK: Duration = Duration::from_millis(30);
 
 /// How long the child's output must pause before the bar is drawn in between.
 const QUIET: Duration = Duration::from_millis(25);
@@ -525,7 +593,54 @@ impl Host {
             terminating: None,
             notice: None,
             last_output: Instant::now(),
+            read_input: |_| Input::Away,
+            typing: None,
+            behind: Vec::new(),
         }
+    }
+
+    /// What the child's input box holds, for somebody elsewhere: nothing is theirs to use while
+    /// the person is in the menu or in the middle of a key.
+    fn box_now(&self) -> Input {
+        let is_ours = self.menu.is_none()
+            && self.stop == Stop::No
+            && !self.child_gone
+            && !self.in_paste
+            && self.held_input.is_empty()
+            && self.typing.is_none();
+        if is_ours {
+            (self.read_input)(self.shadow.screen())
+        } else {
+            Input::Away
+        }
+    }
+
+    /// Words from elsewhere as one paste. They are sent when they stand in the box.
+    fn type_in(&mut self, words: &str, writer: &mut impl Write) -> bool {
+        if self.box_now() != Input::Free {
+            return false;
+        }
+        self.for_child.extend_from_slice(b"\x1b[200~");
+        self.for_child.extend_from_slice(words.as_bytes());
+        self.for_child.extend_from_slice(b"\x1b[201~");
+        self.flush_child(writer);
+        self.typing = Some(Instant::now());
+        !self.child_gone
+    }
+
+    fn send_typed(&mut self, out: &mut impl Write, writer: &mut impl Write) -> Result<()> {
+        let Some(since) = self.typing else {
+            return Ok(());
+        };
+        let is_shown = matches!((self.read_input)(self.shadow.screen()), Input::Holds(_));
+        if since.elapsed() < STANDS || (!is_shown && since.elapsed() < SHOWS) {
+            return Ok(());
+        }
+        self.typing = None;
+        self.for_child.push(b'\r');
+        self.flush_child(writer);
+        let behind = std::mem::take(&mut self.behind);
+        self.input(&behind, out, writer)
     }
 
     fn child_rows(&self) -> u16 {
@@ -567,6 +682,7 @@ impl Host {
                 .map(|until| until.saturating_duration_since(Instant::now())),
             self.terminating
                 .map(|(_, at)| at.saturating_duration_since(Instant::now())),
+            self.typing.map(|_| PEEK),
         ]
         .into_iter()
         .flatten()
@@ -592,6 +708,10 @@ impl Host {
     /// goes to the child, or to the menu's lines when the menu is open. Nothing reaches the
     /// child from another path.
     fn input(&mut self, bytes: &[u8], out: &mut impl Write, writer: &mut impl Write) -> Result<()> {
+        if self.typing.is_some() {
+            self.behind.extend_from_slice(bytes);
+            return Ok(());
+        }
         let mut data = std::mem::take(&mut self.held_input);
         self.held_until = None;
         data.extend_from_slice(bytes);

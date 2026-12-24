@@ -4,44 +4,35 @@
 //! commands.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::io::Write as _;
+use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::cancel::Cancel;
 use super::tools::{self, Cx};
+use crate::model::door;
 use crate::session::block::say_all;
 use crate::session::event::RunEnd;
-use crate::session::ids::RequestId;
 
-/// Where to reach the worker, as `port:word`.
+/// Where to reach the worker (see [`door::Door`]).
 pub const VAR: &str = "CDECK_Z";
-/// A call is at most this long: whole files go through `edit`.
-const CALL_MAX: u64 = 32 * 1024 * 1024;
-/// How long a caller may take to say what it wants.
-const PATIENCE: Duration = Duration::from_secs(10);
 /// What a script does not need: it is a command already, and nobody can answer it.
 const NOT_HERE: [&str; 2] = ["shell", "ask"];
 
 #[derive(Serialize, Deserialize)]
 struct Ask {
-    word: String,
     tool: String,
     input: Value,
 }
 
 /// The worker's side, open as long as it is held.
 pub struct Door {
-    port: u16,
-    word: String,
-    is_closed: Arc<AtomicBool>,
+    door: door::Door,
     /// The folder with the program under its second name.
     names: PathBuf,
 }
@@ -57,48 +48,25 @@ impl Door {
     ) -> std::io::Result<Self> {
         let names = folder.join("bin");
         name_it(program, &names)?;
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let door = Self {
-            port: listener.local_addr()?.port(),
-            word: RequestId::fresh().0,
-            is_closed: Arc::default(),
-            names,
-        };
-        let (word, is_closed) = (door.word.clone(), Arc::clone(&door.is_closed));
         let runtime = tokio::runtime::Handle::current();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                if is_closed.load(Ordering::SeqCst) {
-                    return;
-                }
-                let (mut cx, word, runtime) = (cx.clone(), word.clone(), runtime.clone());
-                let now = cancel.lock().unwrap_or_else(PoisonError::into_inner);
-                cx.cancel = now.clone();
-                drop(now);
-                std::thread::spawn(move || {
-                    // Some tools reach out, which needs the runtime.
-                    let _inside = runtime.enter();
-                    if let Err(error) = serve(stream, &word, &cx) {
-                        tracing::debug!(%error, "a call from a script was not answered");
-                    }
-                });
+        let door = door::Door::open(move |what, stream| {
+            let mut cx = cx.clone();
+            let now = cancel.lock().unwrap_or_else(PoisonError::into_inner);
+            cx.cancel = now.clone();
+            drop(now);
+            // Some tools reach out, which needs the runtime.
+            let _inside = runtime.enter();
+            if let Err(error) = serve(what, stream, &cx) {
+                tracing::debug!(%error, "a call from a script was not answered");
             }
-        });
-        Ok(door)
+        })?;
+        Ok(Self { door, names })
     }
 
     /// What the commands of the session need: a folder for their PATH, and the value of [`VAR`].
     #[must_use]
     pub fn vars(&self) -> (PathBuf, String) {
-        (self.names.clone(), format!("{}:{}", self.port, self.word))
-    }
-}
-
-impl Drop for Door {
-    fn drop(&mut self) {
-        self.is_closed.store(true, Ordering::SeqCst);
-        // The listener waits for a caller: be one.
-        let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+        (self.names.clone(), self.door.address())
     }
 }
 
@@ -114,17 +82,8 @@ fn name_it(program: &Path, folder: &Path) -> std::io::Result<()> {
     return std::fs::hard_link(program, name);
 }
 
-fn serve(mut stream: TcpStream, word: &str, cx: &Cx) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(PATIENCE))?;
-    let mut line = String::new();
-    BufReader::new((&stream).take(CALL_MAX)).read_line(&mut line)?;
-    let Ok(ask) = serde_json::from_str::<Ask>(&line) else {
-        return Ok(());
-    };
-    if ask.word != word {
-        return Ok(());
-    }
-    let (is_ok, said) = answer(&ask, cx);
+fn serve(what: Value, mut stream: TcpStream, cx: &Cx) -> std::io::Result<()> {
+    let (is_ok, said) = answer(&serde_json::from_value(what)?, cx);
     stream.write_all(if is_ok { b"0" } else { b"1" })?;
     stream.write_all(said.as_bytes())?;
     stream.shutdown(Shutdown::Write)
@@ -201,23 +160,14 @@ fn call(args: &[OsString]) -> Result<(bool, Vec<u8>), String> {
 }
 
 fn send(at: &str, tool: &str, input: Value) -> std::io::Result<(bool, Vec<u8>)> {
-    let bad = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_owned());
-    let (port, word) = at.split_once(':').ok_or_else(|| bad("no address"))?;
-    let port: u16 = port.parse().map_err(|_| bad("no address"))?;
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
     let ask = Ask {
-        word: word.to_owned(),
         tool: tool.to_owned(),
         input,
     };
-    let mut line = serde_json::to_vec(&ask)?;
-    line.push(b'\n');
-    stream.write_all(&line)?;
-    let mut said = Vec::new();
-    stream.read_to_end(&mut said)?;
+    let said = door::call(at, serde_json::to_value(ask)?)?;
     match said.split_first() {
         Some((first, said)) => Ok((*first == b'0', said.to_vec())),
-        None => Err(bad("it said nothing")),
+        None => Err(std::io::Error::other("it said nothing")),
     }
 }
 
@@ -253,7 +203,7 @@ mod tests {
         let (port, _) = at.split_once(':').unwrap();
         assert!(send(&format!("{port}:guess"), "look", json!({})).is_err());
         drop(door);
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(send(&at, "look", json!({})).is_err());
     }
 }

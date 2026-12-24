@@ -10,15 +10,14 @@ pub mod testkit;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::stream::Stream;
-use hkdf::Hkdf;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::Sha256;
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 
 use crate::harness::seen::Seen;
@@ -35,8 +34,8 @@ use crate::session::log::{self, LogError, Tail, Writer};
 use crate::session::options;
 use crate::session::order::{Order, Refused, What};
 use crate::session::pile::{INLINE_MAX, Piles};
-use crate::session::reading::{Glance, Reading as _, State, live};
-use crate::session::worker::{Dial, Feed, HOLD, Orders, Queued, Settled, Work};
+use crate::session::reading::{Glance, Now, Reading as _, State, live};
+use crate::session::worker::{self, Dial, Feed, HOLD, Orders, Queued, Settled, Work};
 
 /// How long whoever gives an order waits to hear that it was taken.
 const TAKEN: Duration = Duration::from_secs(10);
@@ -188,11 +187,7 @@ impl Sessions {
     /// `feed`, nothing else.
     #[must_use]
     pub fn ticket(&self, id: &SessionId) -> String {
-        let mut mac = [0u8; 32];
-        let made = Hkdf::<Sha256>::new(None, self.key.as_bytes())
-            .expand_multi_info(&[b"cdeck session ", id.as_str().as_bytes()], &mut mac);
-        debug_assert!(made.is_ok(), "32 bytes is a length HKDF can make");
-        format!("cdw_{id}.{}", crate::model::paths::hex(&mac))
+        worker::ticket(&self.key, id)
     }
 
     /// The session whose worker holds `ticket`.
@@ -209,7 +204,9 @@ impl Sessions {
 
     /// Open a session: its log's first line is written, and that is all there is to it.
     pub fn open(&self, open: Open) -> Reply {
-        let harness = open.harness.unwrap_or_else(|| DEFAULT_HARNESS.to_owned());
+        let harness = open
+            .harness
+            .unwrap_or_else(|| crate::harness::DEFAULT.to_owned());
         let Some(known) = crate::harness::find(&harness) else {
             return Err(ApiError::invalid(format!(
                 "There is no harness {harness:?}."
@@ -311,8 +308,11 @@ impl Sessions {
             .opened()
             .cloned()
             .ok_or_else(|| ApiError::internal("the log does not open the session"))?;
-        let can = crate::harness::find(&opened.harness).map(|h| h.can(Place::Headless));
-        Ok(json!({ "opened": opened, "now": glance.out(), "can": can }))
+        let dir = log::dir_of(&self.home, id)?;
+        let place = log::place_of(&dir);
+        let can = crate::harness::find(&opened.harness).map(|h| h.can(place));
+        let now = now_of(&glance, &dir, log::is_live(&dir));
+        Ok(json!({ "opened": opened, "now": now, "can": can, "place": place }))
     }
 
     /// Give an order, and hear what became of it. `None`: nobody took it in time; it still waits.
@@ -411,8 +411,12 @@ impl Sessions {
         }
     }
 
-    /// Whether a turn is under way or a wake is to come, by the log.
+    /// Whether a turn is under way or a wake is to come, by the log. A session that broke off
+    /// where a person sat is theirs to go on with.
     fn has_work(&self, id: &SessionId) -> bool {
+        if log::dir_of(&self.home, id).is_ok_and(|dir| log::was_left(&dir)) {
+            return false;
+        }
         let Ok(events) = log::read(&self.home, id, 0) else {
             return false;
         };
@@ -587,17 +591,11 @@ pub fn list(home: &Home) -> Vec<Value> {
         .filter_map(|dir| {
             let (opened, tail) = log::ends(&dir.path(), LIST_TAIL).ok()?;
             let glance = Glance::of(live(&tail));
-            let mut now = glance.out();
             let live = log::is_live(&dir.path());
-            // A turn without a worker is one that was interrupted.
-            if !live && matches!(now.state, State::Working { .. }) {
-                now.state = State::Failed {
-                    fault: Fault::new("Interrupted.").with_next("Say anything to go on."),
-                };
-            }
+            let now = now_of(&glance, &dir.path(), live);
             Some((
                 now.at_ms,
-                json!({ "opened": opened, "now": now, "live": live }),
+                json!({ "opened": opened, "now": now, "live": live, "place": log::place_of(&dir.path()) }),
             ))
         })
         .collect();
@@ -605,8 +603,22 @@ pub fn list(home: &Home) -> Vec<Value> {
     all.into_iter().map(|(_, row)| row).collect()
 }
 
-/// The harness of a session that names none.
-const DEFAULT_HARNESS: &str = "native";
+/// What a session is doing. A turn that nobody works on was interrupted, and so was one that
+/// waited for an answer in a window that is gone.
+fn now_of(glance: &Glance, dir: &Path, is_live: bool) -> Now {
+    let mut now = glance.out();
+    let is_over = match now.state {
+        State::Working { .. } => !is_live,
+        State::Waiting => log::was_left(dir),
+        _ => false,
+    };
+    if is_over {
+        now.state = State::Failed {
+            fault: Fault::new("Interrupted.").with_next("Say anything to go on."),
+        };
+    }
+    now
+}
 
 /// One reader of a session.
 pub struct Following {

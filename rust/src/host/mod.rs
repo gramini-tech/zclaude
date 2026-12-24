@@ -79,8 +79,9 @@ pub fn main(args: &[String]) -> ExitCode {
             env: &vars,
             seed,
             home,
+            input: |_| crate::harness::seat::Input::Away,
         },
-        |_| {},
+        |_, _| {},
     ) {
         Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Err(error) => {

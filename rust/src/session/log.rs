@@ -9,12 +9,17 @@ use std::path::{Path, PathBuf};
 use super::event::{Body, Event, Opened};
 use super::ids::SessionId;
 use super::pile::Piles;
+use crate::harness::Place;
 use crate::model::paths::Home;
 
 pub const LOG: &str = "log.jsonl";
 const LOCK: &str = "writer.lock";
 /// The lock of the process that started the writer's container.
 const OUTSIDE: &str = "outside.lock";
+/// Where the writer shows the session, when that is not a worker of its own.
+const PLACE: &str = "place";
+/// Somebody waits for the session, to sit at it.
+const WANTED: &str = "wanted";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LogError {
@@ -50,6 +55,12 @@ pub struct Writer {
     _lock: File,
 }
 
+impl Drop for Writer {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.dir.join(PLACE));
+    }
+}
+
 impl Writer {
     /// Open the session named in `opened`, writing its first line if the log is new. Opening the
     /// same id again goes on with the log that is there.
@@ -82,6 +93,9 @@ impl Writer {
                 pid: pid.trim().to_owned(),
             });
         }
+        // What the writer before this one left; it is gone when nobody sat there.
+        let _ = fs::remove_file(dir.join(PLACE));
+        let _ = fs::remove_file(dir.join(WANTED));
         lock.set_len(0)?;
         lock.write_all(std::process::id().to_string().as_bytes())?;
         let mut file = private(&dir.join(LOG))?;
@@ -102,9 +116,19 @@ impl Writer {
     }
 
     pub fn append_timed(&mut self, body: Body, ms: Option<u64>) -> Result<Event, LogError> {
+        self.append_at(crate::model::time::now_ms().unsigned_abs(), body, ms)
+    }
+
+    /// Write what happened at `at_ms`, which may be long ago: what another program's record says.
+    pub fn append_at(
+        &mut self,
+        at_ms: u64,
+        body: Body,
+        ms: Option<u64>,
+    ) -> Result<Event, LogError> {
         let event = Event {
             seq: self.next,
-            at_ms: crate::model::time::now_ms().unsigned_abs(),
+            at_ms,
             ms,
             body,
         };
@@ -127,6 +151,18 @@ impl Writer {
         }
         self.next += 1;
         Ok(event)
+    }
+
+    /// Say that the session is at work in `place`, until this writer is gone.
+    pub fn sits_in(&self, place: Place) -> Result<(), LogError> {
+        let word = serde_json::to_vec(&place).map_err(io::Error::other)?;
+        Ok(private(&self.dir.join(PLACE))?.write_all(&word)?)
+    }
+
+    /// Whether to let go of the session as soon as nothing is going on in it.
+    #[must_use]
+    pub fn is_wanted(&self) -> bool {
+        self.dir.join(WANTED).is_file()
     }
 
     /// The number of the last event.
@@ -171,6 +207,26 @@ pub fn is_live(dir: &Path) -> bool {
         File::open(dir.join(name))
             .is_ok_and(|lock| matches!(lock.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
     })
+}
+
+/// Where the session is at work, or would be when something is said to it.
+#[must_use]
+pub fn place_of(dir: &Path) -> Place {
+    let place = || serde_json::from_slice(&fs::read(dir.join(PLACE)).ok()?).ok();
+    let place = if is_live(dir) { place() } else { None };
+    place.unwrap_or(Place::Headless)
+}
+
+/// Whether the last writer sat with a person and did not leave as one does.
+#[must_use]
+pub fn was_left(dir: &Path) -> bool {
+    dir.join(PLACE).is_file() && !is_live(dir)
+}
+
+/// Ask the writer of a session to let go of it when it has nothing to do.
+pub fn want(home: &Home, id: &SessionId) -> Result<(), LogError> {
+    private(&dir_of(home, id)?.join(WANTED))?;
+    Ok(())
 }
 
 /// Hold a session whose writer is in a container, for as long as the file is kept.
@@ -443,6 +499,27 @@ mod tests {
         assert_eq!(all.iter().map(|e| e.seq).collect::<Vec<_>>(), [1, 2, 3, 4]);
         assert_eq!(read(&home, &"s".into(), 3).unwrap(), all[3..]);
         assert_eq!(read(&home, &"s".into(), 4).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn a_session_says_where_it_sits_and_who_waits_for_it() {
+        let (_dir, home) = home();
+        let log = Writer::open(&home, opened("s")).unwrap();
+        let dir = log.dir().to_owned();
+        assert_eq!(place_of(&dir), Place::Headless);
+        log.sits_in(Place::Terminal).unwrap();
+        assert_eq!(place_of(&dir), Place::Terminal);
+        assert!(!log.is_wanted());
+        want(&home, &"s".into()).unwrap();
+        assert!(log.is_wanted());
+        drop(log);
+        assert!(!was_left(&dir), "it was left as one does");
+        // The next one sits elsewhere, and nobody waits for it any more.
+        let log = Writer::resume(&home, &"s".into()).unwrap();
+        assert!(!log.is_wanted());
+        log.sits_in(Place::Terminal).unwrap();
+        std::mem::forget(log);
+        assert!(!was_left(&dir), "it still holds it");
     }
 
     #[test]

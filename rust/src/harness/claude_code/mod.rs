@@ -36,10 +36,13 @@ use crate::session::reading::read;
 mod asks;
 pub mod plan;
 mod program;
+mod screen;
+pub mod seat;
 pub mod transcript;
 
 use asks::Pending;
 use program::Program;
+use transcript::Record;
 
 /// How long its record may be behind what it says. A reply is there once it is whole.
 const BEHIND: Duration = Duration::from_secs(2);
@@ -74,19 +77,33 @@ impl Harness for ClaudeCode {
         }
     }
 
-    fn can(&self, _: Place) -> Can {
+    fn can(&self, at: Place) -> Can {
+        let is_ours = at == Place::Headless;
         Can {
             steer: Steer::AtNextTool,
-            rewind: Rewind::No,
-            asks: Asks::All,
-            compact: false,
-            images: true,
+            rewind: if is_ours {
+                Rewind::No
+            } else {
+                Rewind::OnlyThere
+            },
+            asks: if is_ours {
+                Asks::All
+            } else {
+                Asks::Some("what it asks at its start, and for its sandbox's network")
+            },
+            compact: !is_ours,
+            // Only keys reach a terminal.
+            images: at != Place::Terminal,
             gate: GateBy::Them,
         }
     }
 
-    fn options(&self, _: Place) -> Vec<Field> {
-        options::fields()
+    /// Typed in a window, a model or an effort would become the person's own default.
+    fn options(&self, at: Place) -> Vec<Field> {
+        match at {
+            Place::Headless => options::fields(),
+            Place::Terminal | Place::Editor => vec![],
+        }
     }
 
     fn open(&self, start: Start) -> Result<Box<dyn Running>, Fault> {
@@ -127,7 +144,19 @@ impl Harness for ClaudeCode {
 
 /// The name Claude Code knows a session or a prompt of ours by: the same each time, so that a
 /// worker that starts again finds what the one before it began.
+/// One that is such a name already keeps it.
 fn uuid_of(name: &str) -> String {
+    let is_uuid = name.len() == 36
+        && name.char_indices().all(|(at, c)| {
+            if [8, 13, 18, 23].contains(&at) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        });
+    if is_uuid {
+        return name.to_ascii_lowercase();
+    }
     let digest = Sha256::digest(format!("cdeck {name}"));
     let mut bytes = [0u8; 16];
     bytes
@@ -232,17 +261,12 @@ struct Team {
     /// This program, for `keep` and for the launch of Claude Code on an account.
     cdeck: PathBuf,
     stays: Arc<AtomicBool>,
-    uuid: String,
     program: Option<Program>,
-    record: Option<transcript::Lines>,
+    record: Record,
     /// What it is told ahead of the first thing said, while it has no record.
     opening: Vec<Block>,
-    /// Where to go on in the record.
-    read_to: u64,
     /// What was said to the worker before this one and has no end yet.
     left: Vec<(u64, Said)>,
-    /// The prompts we sent, by their names there, with the log's last event at that time.
-    sent: HashMap<String, u64>,
     asks: HashMap<AskId, Pending>,
     /// Commands it left running in the background.
     background: HashSet<String>,
@@ -258,21 +282,14 @@ struct Team {
 impl Team {
     fn new(start: Start, stays: Arc<AtomicBool>) -> Result<Self, LogError> {
         let events = log::read(start.journal.home(), &start.journal.opened().id, 0)?;
-        let read_to = events
-            .iter()
-            .rev()
-            .find_map(|event| match event.body {
-                Body::Seen { from, len } => Some(from + u64::from(len) + 1),
-                _ => None,
-            })
-            .unwrap_or(0);
-        let sent = events
-            .iter()
-            .filter_map(|event| match &event.body {
-                Body::Said { id, .. } => Some((uuid_of(id.as_str()), event.seq)),
-                _ => None,
-            })
-            .collect();
+        let opened = start.journal.opened();
+        let record = Record::of(
+            uuid_of(opened.id.as_str()),
+            start.journal.home(),
+            &start.env,
+            &opened.cwd,
+            &events,
+        );
         let opening = handoff::facts(&events);
         let waits: HashSet<ItemId> = start.journal.unanswered().into_iter().collect();
         let left = events
@@ -287,16 +304,13 @@ impl Team {
         Ok(Self {
             left,
             opening,
-            uuid: uuid_of(start.journal.opened().id.as_str()),
             journal: start.journal,
             live: start.live,
             env: start.env,
             cdeck: start.program,
             stays,
             program: None,
-            record: None,
-            read_to,
-            sent,
+            record,
             asks: HashMap::new(),
             background: HashSet::new(),
             wakes: false,
@@ -310,7 +324,7 @@ impl Team {
         self.recover().await?;
         loop {
             // A reply can be in the record without a word of its end.
-            let looks = self.record.is_some() || self.program.is_some();
+            let looks = self.record.is_open() || self.program.is_some();
             let program = async {
                 match &mut self.program {
                     Some(program) => program.heard.recv().await,
@@ -354,7 +368,8 @@ impl Team {
         for (seq, said) in std::mem::take(&mut self.left) {
             let known = HashSet::from([uuid_of(said.id.as_str())]);
             if self
-                .find()
+                .record
+                .path()
                 .is_some_and(|path| transcript::holds(&path, &known).unwrap_or(false))
             {
                 was_read = true;
@@ -371,15 +386,6 @@ impl Team {
             self.say(again, seq).await?;
         }
         Ok(())
-    }
-
-    fn find(&self) -> Option<PathBuf> {
-        transcript::find(
-            self.journal.home(),
-            &self.env,
-            &self.journal.opened().cwd,
-            &self.uuid,
-        )
     }
 
     async fn carry_out(&mut self, order: Do) -> Result<(), LogError> {
@@ -463,11 +469,11 @@ impl Team {
         let line = json!({
             "type": "user",
             "uuid": uuid,
-            "session_id": self.uuid,
+            "session_id": self.record.uuid(),
             "message": { "role": "user", "content": content_of(&content, &self.journal) },
             "parent_tool_use_id": null,
         });
-        self.sent.insert(uuid, upto);
+        self.record.known.insert(uuid, upto);
         if let Some(program) = &self.program {
             program.say(&line);
         }
@@ -476,7 +482,7 @@ impl Team {
 
     async fn start(&mut self) -> Result<(), Fault> {
         let opened = self.journal.opened();
-        let resumes = self.find().is_some();
+        let resumes = self.record.path().is_some();
         if resumes {
             self.opening.clear();
         }
@@ -511,7 +517,7 @@ impl Team {
             .args(["--permission-prompt-tool", "stdio"])
             .args([
                 if resumes { "--resume" } else { "--session-id" },
-                &self.uuid,
+                self.record.uuid(),
             ])
             .args(
                 flags
@@ -667,7 +673,7 @@ impl Team {
             .and_then(Value::as_array)
             .map(|all| {
                 all.iter()
-                    .filter_map(|uuid| self.sent.get(uuid.as_str()?).copied())
+                    .filter_map(|uuid| self.record.known.get(uuid.as_str()?).copied())
                     .collect()
             });
         match read {
@@ -713,32 +719,21 @@ impl Team {
     async fn catch_up(&mut self, limit: Duration) -> Result<(), LogError> {
         let by = Instant::now() + limit;
         loop {
-            if self.record.is_none()
-                && let Some(path) = self.find()
-            {
-                self.record = Some(transcript::Lines::at(&path, self.read_to)?);
-            }
-            while let Some(line) = self
-                .record
-                .as_mut()
-                .map(transcript::Lines::next)
-                .transpose()?
-                .flatten()
-            {
+            while let Some(line) = self.record.next()? {
                 let uuid = text(&line.value, "uuid");
                 if self.said_last.as_deref() == Some(uuid) {
                     self.said_last = None;
                 }
-                self.read_to = line.from + u64::from(line.len) + 1;
-                // What we said is in the log already.
-                if self.sent.contains_key(uuid) {
-                    continue;
-                }
                 let Some(body) = transcript::meaning(&line.value) else {
                     continue;
                 };
-                if let Body::Replied { parts, .. } = &body {
-                    self.wakes = self.wakes || wakes(parts);
+                match &body {
+                    // What we said is in the log already.
+                    Body::Said { id, .. } if self.record.known.contains_key(id.as_str()) => {
+                        continue;
+                    }
+                    Body::Replied { parts, .. } => self.wakes = self.wakes || wakes(parts),
+                    _ => {}
                 }
                 self.journal.append(Body::Seen {
                     from: line.from,

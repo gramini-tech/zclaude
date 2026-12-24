@@ -26,6 +26,8 @@ if printf '%s\n' "$staged" | grep -qE '\.sh$|^\.githooks/|^install$'; then
 fi
 # No leftover of the name the program had until 0.7.0.
 sh scripts/old-name.sh
+# Which harness it is stays inside harness/.
+sh scripts/harness-names.sh
 # Rust (rust/, one crate since the fold): rustfmt on the staged .rs files, clippy (warnings as errors) on the
 # crate, and the one-test-binary guard (owner, 20 Dec 2026: "there can be only 1 binary for testing the whole app").
 staged_rust=$(git diff --cached --name-only --diff-filter=ACMR | grep '^rust/' || true)

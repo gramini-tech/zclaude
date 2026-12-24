@@ -22,6 +22,8 @@ pub mod seen;
 
 /// Accounts that only their maker's own program may use, spent by a session of our own.
 pub use claude_code::plan;
+/// Sessions that a person runs in a window of their own.
+pub use claude_code::seat;
 #[cfg(test)]
 pub use claude_code::testkit;
 pub use claude_code::transcript::slug_of;
@@ -64,6 +66,11 @@ pub trait Harness: Send + Sync {
 
 /// A harness at work on one session. Dropping it ends its processes.
 pub trait Running: Send {
+    /// Whether an order could be carried out now, asked before it is in the log.
+    fn can_take(&self, _: &Order) -> Result<(), Refused> {
+        Ok(())
+    }
+
     /// An order that the journal has taken ([`Journal::take`]): a prompt or an answer is in the
     /// log already, so what is left is to act on it.
     fn order(&mut self, order: &Order) -> Result<(), Refused>;
@@ -205,6 +212,9 @@ impl Live {
         self.0.subscribe()
     }
 }
+
+/// The harness of a session that names none.
+pub const DEFAULT: &str = "native";
 
 static OWN: [&dyn Harness; 2] = [&claude_code::ClaudeCode, &crate::native::Native];
 

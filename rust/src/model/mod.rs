@@ -6,6 +6,7 @@ pub mod api;
 pub mod cli;
 pub mod collate;
 pub mod credentials;
+pub mod door;
 pub mod env;
 pub mod js;
 pub mod jsonc;

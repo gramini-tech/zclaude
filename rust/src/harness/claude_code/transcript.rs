@@ -1,7 +1,7 @@
 //! Claude Code's own record of a session: one JSON line for each thing said, called or returned,
 //! only ever appended to. The session's log points into it and copies nothing.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -12,7 +12,8 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
 use crate::session::block::Block;
-use crate::session::event::{Author, Body, Part, RunEnd, Stop};
+use crate::session::event::{Author, Body, Event, Part, RunEnd, Stop};
+use crate::session::ids::CallId;
 
 /// Claude Code's directory name for a working directory: every character that is not a letter or
 /// a digit becomes a dash.
@@ -55,6 +56,14 @@ pub fn find(home: &Home, env: &Env, cwd: &Path, uuid: &str) -> Option<PathBuf> {
     })
 }
 
+/// What a line that may say something holds. The last is a prompt handed to a running turn.
+const SPEAKING: [&[u8]; 4] = [
+    b"\"type\":\"assistant\"",
+    b"\"type\":\"user\"",
+    b"\"type\":\"queued_command\"",
+    b"\"subtype\":\"local_command\"",
+];
+
 /// Reads whole lines as they are added.
 #[derive(Debug)]
 pub struct Lines {
@@ -94,7 +103,7 @@ impl Lines {
                 continue;
             };
             // Most lines are the program's own bookkeeping, some of them large.
-            if !says(&line, b"\"type\":\"assistant\"") && !says(&line, b"\"type\":\"user\"") {
+            if !SPEAKING.iter().any(|what| says(&line, what)) {
                 continue;
             }
             if let Ok(value) = serde_json::from_slice(&line) {
@@ -122,6 +131,9 @@ fn is(line: &Value, key: &str) -> bool {
 pub fn meaning(line: &Value) -> Option<Body> {
     if is(line, "isSidechain") || is(line, "isMeta") {
         return None;
+    }
+    if let Some(queued) = line.get("attachment") {
+        return handed_over(queued);
     }
     let content = line.pointer("/message/content")?;
     if is(line, "isCompactSummary") {
@@ -176,25 +188,253 @@ pub fn meaning(line: &Value) -> Option<Body> {
     }
 }
 
+/// What the program writes for its own commands and for `!`, none of which the model answers.
+const LOCAL: [&str; 5] = [
+    "<command-name>",
+    OUTPUT,
+    "<local-command-caveat>",
+    "<bash-input>",
+    "<bash-stdout>",
+];
+/// How the outcome of one of its own commands begins.
+const OUTPUT: &str = "<local-command-stdout>";
+/// How a command that is a prompt of its own begins, such as a skill.
+const COMMAND: &str = "<command-message>";
+const INTERRUPTED: &str = "[Request interrupted by user";
+
 fn said(line: &Value, words: Vec<&str>) -> Option<Body> {
-    let by = match line.pointer("/origin/kind").and_then(Value::as_str) {
-        None | Some("human") => Author::Owner {
-            at: "terminal".to_owned(),
-        },
-        Some(_) => Author::Harness,
-    };
     if words.is_empty()
-        || words
+        || words.iter().any(|w| w.starts_with(INTERRUPTED))
+        || LOCAL
             .iter()
-            .any(|w| w.starts_with("[Request interrupted by user"))
+            .any(|kind| words.iter().any(|w| w.starts_with(kind)))
     {
         return None;
     }
     Some(Body::Said {
         id: text(line, "uuid")?.into(),
-        by,
-        content: words.into_iter().map(Block::text).collect(),
+        by: author(line),
+        content: words
+            .into_iter()
+            .map(|w| Block::text(command(w).unwrap_or_else(|| w.to_owned())))
+            .collect(),
     })
+}
+
+fn author(line: &Value) -> Author {
+    match line.pointer("/origin/kind").and_then(Value::as_str) {
+        None | Some("human") => Author::Owner {
+            at: "terminal".to_owned(),
+        },
+        Some(_) => Author::Harness,
+    }
+}
+
+/// A command as it was typed.
+fn command(words: &str) -> Option<String> {
+    words.starts_with(COMMAND).then_some(())?;
+    let part = |tag: &str| {
+        let rest = words.split_once(&format!("<{tag}>"))?.1;
+        Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
+    };
+    let args = part("command-args").unwrap_or_default();
+    Some(
+        format!("{} {args}", part("command-name")?)
+            .trim_end()
+            .to_owned(),
+    )
+}
+
+/// A prompt that a turn already under way was given.
+fn handed_over(queued: &Value) -> Option<Body> {
+    if text(queued, "type") != Some("queued_command") || is(queued, "isMeta") {
+        return None;
+    }
+    let content: Vec<Block> = match queued.get("prompt")? {
+        Value::String(words) => vec![Block::text(words)],
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|b| text(b, "text"))
+            .map(Block::text)
+            .collect(),
+        _ => return None,
+    };
+    Some(Body::Said {
+        id: text(queued, "source_uuid")?.into(),
+        by: author(queued),
+        content,
+    })
+}
+
+/// The words of a line that has them.
+fn words(line: &Value) -> &str {
+    let content = line.pointer("/message/content");
+    match content {
+        Some(Value::Array(blocks)) => blocks.iter().find_map(|b| text(b, "text")),
+        Some(content) => content.as_str(),
+        None => None,
+    }
+    .unwrap_or_default()
+}
+
+/// Whether the person broke the turn off here.
+#[must_use]
+pub fn is_interrupted(line: &Value) -> bool {
+    text(line, "type") == Some("user") && words(line).starts_with(INTERRUPTED)
+}
+
+/// Whether one of the program's own commands is over here.
+#[must_use]
+pub fn is_local_end(line: &Value) -> bool {
+    let said = match text(line, "subtype") {
+        Some("local_command") => text(line, "content").unwrap_or_default(),
+        _ => words(line),
+    };
+    said.starts_with(OUTPUT)
+}
+
+/// When it was written, or now.
+#[must_use]
+pub fn at_ms(line: &Value) -> u64 {
+    text(line, "timestamp")
+        .and_then(crate::model::usage::iso_ms)
+        .map_or_else(
+            || crate::model::time::now_ms().unsigned_abs(),
+            crate::model::time::whole_ms,
+        )
+}
+
+/// The calls that have no result yet.
+#[derive(Debug, Default)]
+pub struct Calls(Vec<(CallId, String, Value)>);
+
+impl Calls {
+    /// Take a line in; answers the call that it is the result of.
+    pub fn take(&mut self, line: &Value) -> Vec<CallId> {
+        let blocks = line.pointer("/message/content").and_then(Value::as_array);
+        let mut over = Vec::new();
+        for block in blocks.into_iter().flatten() {
+            match text(block, "type") {
+                Some("tool_use") => self.0.push((
+                    text(block, "id").unwrap_or_default().into(),
+                    text(block, "name").unwrap_or_default().to_owned(),
+                    block.get("input").cloned().unwrap_or_default(),
+                )),
+                Some("tool_result") => {
+                    over.push(text(block, "tool_use_id").unwrap_or_default().into());
+                }
+                _ => {}
+            }
+        }
+        self.0.retain(|(id, ..)| !over.contains(id));
+        over
+    }
+
+    /// The newest open call of `tool` with `input` that is none of `others`.
+    #[must_use]
+    pub fn find(&self, tool: &str, input: &Value, others: &[&CallId]) -> Option<CallId> {
+        let mut open = self.0.iter().rev();
+        let found =
+            open.find(|(id, name, with)| name == tool && with == input && !others.contains(&id))?;
+        Some(found.0.clone())
+    }
+}
+
+/// The record of one of the session's agents.
+#[must_use]
+pub fn of_agent(record: &Path, agent: &str) -> PathBuf {
+    record
+        .with_extension("")
+        .join("subagents")
+        .join(format!("agent-{agent}.jsonl"))
+}
+
+/// The record of one session, read on from where its log points to last.
+#[derive(Debug)]
+pub struct Record {
+    uuid: String,
+    home: Home,
+    env: Env,
+    cwd: PathBuf,
+    /// Its file, where that is known.
+    file: Option<PathBuf>,
+    lines: Option<Lines>,
+    read_to: u64,
+    /// The prompts that are in the log, by their names here, each with an event's number.
+    pub known: HashMap<String, u64>,
+}
+
+impl Record {
+    #[must_use]
+    pub fn of(uuid: String, home: &Home, env: &Env, cwd: &Path, events: &[Event]) -> Self {
+        let read_to = events
+            .iter()
+            .rev()
+            .find_map(|event| match event.body {
+                Body::Seen { from, len } => Some(from + u64::from(len) + 1),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let known = events
+            .iter()
+            .filter_map(|event| match &event.body {
+                Body::Said { id, .. } => Some((super::uuid_of(id.as_str()), event.seq)),
+                _ => None,
+            })
+            .collect();
+        Self {
+            uuid,
+            home: home.clone(),
+            env: env.clone(),
+            cwd: cwd.to_owned(),
+            file: None,
+            lines: None,
+            read_to,
+            known,
+        }
+    }
+
+    #[must_use]
+    pub fn uuid(&self) -> &str {
+        &self.uuid
+    }
+
+    /// The same, in a file that may not be there yet.
+    #[must_use]
+    pub fn in_file(mut self, file: &Path) -> Self {
+        self.file = Some(file.to_owned());
+        self
+    }
+
+    #[must_use]
+    pub fn path(&self) -> Option<PathBuf> {
+        if let Some(file) = &self.file {
+            return file.is_file().then(|| file.clone());
+        }
+        find(&self.home, &self.env, &self.cwd, &self.uuid)
+    }
+
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.lines.is_some()
+    }
+
+    /// The next line that was added, once the file is there.
+    pub fn next(&mut self) -> io::Result<Option<Line>> {
+        if self.lines.is_none()
+            && let Some(path) = self.path()
+        {
+            self.lines = Some(Lines::at(&path, self.read_to)?);
+        }
+        let Some(lines) = &mut self.lines else {
+            return Ok(None);
+        };
+        let line = lines.next()?;
+        if let Some(line) = &line {
+            self.read_to = line.from + u64::from(line.len) + 1;
+        }
+        Ok(line)
+    }
 }
 
 /// What Claude Code writes as the result of a call that was refused, and of one that was stopped.
@@ -331,6 +571,66 @@ mod tests {
         ] {
             assert_eq!(meaning(&line(&more)), None, "{more}");
         }
+    }
+
+    #[test]
+    fn what_the_program_did_for_itself_is_no_prompt_and_a_command_reads_as_it_was_typed() {
+        let typed =
+            |words: &str| meaning(&line(&json!({"type":"user","message":{"content":words}})));
+        for own in [
+            "<command-name>/effort</command-name>",
+            "<local-command-stdout>Set</local-command-stdout>",
+            "<bash-input>ls</bash-input>",
+        ] {
+            assert_eq!(typed(own), None, "{own}");
+        }
+        let skill = "<command-message>plan</command-message>\n<command-name>/plan</command-name>\n<command-args>the deck</command-args>";
+        let Some(Body::Said { content, .. }) = typed(skill) else {
+            panic!("a prompt");
+        };
+        assert_eq!(content, [Block::text("/plan the deck")]);
+        let queued = |more: &Value| {
+            let mut queued =
+                json!({"type":"queued_command","prompt":"and blue","source_uuid":"s1"});
+            queued
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            meaning(&json!({"type":"attachment","uuid":"a1","attachment":queued}))
+        };
+        let Some(Body::Said { id, by, .. }) = queued(&json!({})) else {
+            panic!("a prompt");
+        };
+        assert_eq!(id.as_str(), "s1");
+        assert!(matches!(by, Author::Owner { .. }));
+        assert!(matches!(
+            queued(&json!({"origin":{"kind":"task-notification"}})),
+            Some(Body::Said {
+                by: Author::Harness,
+                ..
+            })
+        ));
+        assert_eq!(queued(&json!({"isMeta":true})), None);
+        assert!(is_interrupted(&line(
+            &json!({"type":"user","message":{"content":[
+            {"type":"text","text":"[Request interrupted by user for tool use]"}]}})
+        )));
+    }
+
+    #[test]
+    fn an_open_call_is_found_by_what_it_is_until_its_result() {
+        let mut calls = Calls::default();
+        let call = |id: &str| json!({"message":{"content":[{"type":"tool_use","id":id,"name":"Bash","input":{"command":"ls"}}]}});
+        calls.take(&call("c1"));
+        calls.take(&call("c2"));
+        let ls = json!({"command":"ls"});
+        assert_eq!(calls.find("Bash", &ls, &[]), Some("c2".into()));
+        assert_eq!(calls.find("Bash", &ls, &[&"c2".into()]), Some("c1".into()));
+        assert_eq!(calls.find("Bash", &json!({"command":"rm"}), &[]), None);
+        let over =
+            calls.take(&json!({"message":{"content":[{"type":"tool_result","tool_use_id":"c2"}]}}));
+        assert_eq!(over, ["c2".into()]);
+        assert_eq!(calls.find("Bash", &ls, &[]), Some("c1".into()));
     }
 
     #[test]

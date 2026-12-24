@@ -1,0 +1,418 @@
+//! A Claude Code that a person runs in a window of their own, as the deck has it: what happens
+//! there is read, what is said or answered from elsewhere arrives there, and a session is one
+//! whoever goes on with it.
+
+#![cfg(unix)]
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::deck_contract::{Machine, TOKEN, is, kinds};
+use crate::harness::Place;
+use crate::harness::seat::{Hands, Input, Seat, Taken};
+use crate::harness::slug_of;
+use crate::model::door;
+use crate::model::env::Env;
+use crate::model::paths::Home;
+use crate::model::router_state::{RouterState, hostname};
+use crate::session::block::Block;
+use crate::session::event::{Author, Body};
+use crate::session::log::{self, Writer};
+
+const UUID: &str = "11111111-2222-4333-8444-555555555555";
+
+/// The window: what its box holds, what was typed and which keys were pressed.
+struct Window {
+    place: Place,
+    holds: Mutex<Input>,
+    told: Mutex<Vec<String>>,
+    pressed: Mutex<Vec<u8>>,
+}
+
+impl Hands for Window {
+    fn place(&self) -> Place {
+        self.place
+    }
+
+    fn input(&self) -> Input {
+        self.holds.lock().unwrap().clone()
+    }
+
+    fn tell(&self, words: &str) -> bool {
+        self.told.lock().unwrap().push(words.to_owned());
+        true
+    }
+
+    fn press(&self, keys: &'static [u8]) {
+        self.pressed.lock().unwrap().extend_from_slice(keys);
+    }
+}
+
+struct World {
+    machine: Machine,
+    window: Arc<Window>,
+    at: String,
+    taken: Option<Taken>,
+}
+
+impl World {
+    async fn new(place: Place) -> Self {
+        let machine = Machine::new().await;
+        let home = Home::at(machine.dir.path().join("cdeck"));
+        let port = machine.url.rsplit_once(':').unwrap().1.parse().unwrap();
+        RouterState {
+            pid: std::process::id(),
+            port,
+            token: TOKEN.into(),
+            host: hostname(),
+            started_at_ms: 1,
+        }
+        .write(&home)
+        .unwrap();
+        let mut world = Self {
+            machine,
+            window: Arc::new(Window {
+                place,
+                holds: Mutex::new(Input::Free),
+                told: Mutex::default(),
+                pressed: Mutex::default(),
+            }),
+            at: String::new(),
+            taken: None,
+        };
+        world.launch(&home);
+        world
+    }
+
+    fn launch(&mut self, home: &Home) {
+        let person = self.machine.dir.path().to_str().unwrap();
+        let env = Env::from_pairs([("HOME", person)]);
+        let seat = Seat::new(home, &env, "/bin/cdeck".as_ref(), "claude").unwrap();
+        self.at = seat.var().1;
+        self.taken = Some(seat.take(Arc::<Window>::clone(&self.window)).unwrap());
+    }
+
+    async fn leave(&mut self) {
+        let taken = self.taken.take().unwrap();
+        tokio::task::spawn_blocking(move || taken.leave())
+            .await
+            .unwrap();
+    }
+
+    fn record(&self, uuid: &str) -> PathBuf {
+        let slug = slug_of(&self.machine.work().to_string_lossy());
+        let folder = self.machine.dir.path().join(".claude/projects").join(slug);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.join(format!("{uuid}.jsonl"))
+    }
+
+    fn put(&self, uuid: &str, line: &Value) {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.record(uuid))
+            .unwrap();
+        writeln!(file, "{line}").unwrap();
+    }
+
+    /// The person's prompt, as the record gets it.
+    fn prompt(&self, uuid: &str, id: &str, words: &str) {
+        self.put(
+            uuid,
+            &json!({"type":"user","uuid":id,"timestamp":"2026-01-02T03:04:05.000Z",
+                "origin":{"kind":"human"},"message":{"role":"user","content":words}}),
+        );
+    }
+
+    fn reply(&self, uuid: &str, block: &Value, stop: &str) {
+        self.put(
+            uuid,
+            &json!({"type":"assistant","uuid":"r","requestId":"q","timestamp":"2026-01-02T03:05:00.000Z",
+                "message":{"id":"m1","stop_reason":stop,"content":[block]}}),
+        );
+    }
+
+    /// What a hook prints.
+    async fn hook(&self, uuid: &str, event: &str, mut more: Value) -> String {
+        more["session_id"] = uuid.into();
+        more["hook_event_name"] = event.into();
+        more["cwd"] = json!(self.machine.work());
+        more["transcript_path"] = json!(self.record(uuid));
+        let at = self.at.clone();
+        let said = tokio::task::spawn_blocking(move || door::call(&at, more));
+        String::from_utf8(said.await.unwrap().unwrap()).unwrap()
+    }
+
+    /// The session, once it is there.
+    async fn shown(&self, uuid: &str, met: impl Fn(&Value) -> bool) -> Value {
+        let mut last = (0, Value::Null);
+        for _ in 0..400 {
+            let (status, shown) = self
+                .machine
+                .call("GET", &format!("sessions/{uuid}"), TOKEN, &Value::Null)
+                .await;
+            if status == 200 && met(&shown) {
+                return shown;
+            }
+            last = (status, shown);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("it does not come to that: {last:?}")
+    }
+}
+
+fn state(word: &'static str) -> impl Fn(&Value) -> bool {
+    move |shown| shown["now"]["state"] == word
+}
+
+fn text(words: &str) -> Value {
+    json!({"type":"text","text":words})
+}
+
+fn call(id: &str, command: &str) -> Value {
+    json!({"type":"tool_use","id":id,"name":"Bash","input":{"command":command}})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_happens_in_a_window_is_read_and_what_is_said_on_the_deck_is_typed_there() {
+    let mut world = World::new(Place::Terminal).await;
+    world.hook(UUID, "SessionStart", json!({})).await;
+    let shown = world
+        .shown(UUID, |shown| shown["place"] == "terminal")
+        .await;
+    assert_eq!(shown["can"]["rewind"], "only_there");
+
+    world.prompt(UUID, "u1", "hello");
+    world.shown(UUID, state("working")).await;
+    world.reply(UUID, &text("Hi."), "end_turn");
+    world
+        .hook(UUID, "Stop", json!({"last_assistant_message":"Hi."}))
+        .await;
+    world.shown(UUID, state("idle")).await;
+
+    assert_eq!(world.machine.say(UUID, "p1", "and\nmore\u{1b}").await, 200);
+    assert_eq!(*world.window.told.lock().unwrap(), ["and\nmore"]);
+    world.prompt(UUID, "u2", "and\n more");
+    world.reply(UUID, &text("More."), "end_turn");
+    world
+        .hook(UUID, "Stop", json!({"last_assistant_message":"More."}))
+        .await;
+    let last = |e: &Value| e["event"] == "ended" && e["said"][0] == "p1";
+    let events = world.machine.read(UUID, 0, last).await;
+    assert_eq!(
+        kinds(&events),
+        [
+            "opened", "said", "replied", "ended", "said", "replied", "ended"
+        ],
+        "typed words are not said twice"
+    );
+    assert_eq!(events[1]["at_ms"], 1_767_323_045_000_u64);
+
+    // A command of the program's own, and one for the shell, which is only words here.
+    assert_eq!(world.machine.say(UUID, "p2", "/context").await, 200);
+    for said in [
+        "<command-name>/context</command-name>",
+        "<local-command-stdout>27k",
+    ] {
+        world.put(
+            UUID,
+            &json!({"type":"system","subtype":"local_command","content":said}),
+        );
+    }
+    let last = |e: &Value| e["event"] == "ended" && e["said"][0] == "p2";
+    world.machine.read(UUID, 7, last).await;
+    assert_eq!(world.machine.say(UUID, "p3", "!ls").await, 200);
+    assert_eq!(world.window.told.lock().unwrap()[1..], ["/context", " !ls"]);
+    world.prompt(UUID, "u3", " !ls");
+    world.hook(UUID, "Stop", json!({})).await;
+
+    for (holds, why) in [
+        (Input::Holds("half".into()), "writing"),
+        (Input::Away, "asks something"),
+    ] {
+        *world.window.holds.lock().unwrap() = holds;
+        let what = json!({"do":"say","content":[{"kind":"text","text":"now"}]});
+        let (status, said) = world.machine.order(UUID, "p4", what).await;
+        assert_eq!(status, 400);
+        assert!(said.to_string().contains(why), "{said}");
+    }
+    let shown = world.shown(UUID, state("idle")).await;
+    assert_eq!(shown["now"]["seq"], 11, "what is refused leaves nothing");
+
+    // Closed there, it goes on from the deck.
+    world.leave().await;
+    let shown = world.shown(UUID, state("idle")).await;
+    assert_eq!(shown["place"], "headless");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_permission_is_given_on_the_deck_or_in_the_window_and_the_first_counts() {
+    let mut world = World::new(Place::Terminal).await;
+    world.hook(UUID, "SessionStart", json!({})).await;
+    world.prompt(UUID, "u1", "clean up");
+    let request = |command: &str| json!({"tool_name":"Bash","tool_input":{"command":command}});
+
+    world.reply(UUID, &call("c1", "rm a"), "tool_use");
+    let (said, ()) = tokio::join!(
+        world.hook(UUID, "PermissionRequest", request("rm a")),
+        async {
+            let shown = world.shown(UUID, state("waiting")).await;
+            let ask = shown["now"]["asks"][0]["id"].clone();
+            let what = json!({"do":"answer","ask":ask,"value":{"allow":0}});
+            assert_eq!(world.machine.order(UUID, "o1", what).await.0, 200);
+        }
+    );
+    let said: Value = serde_json::from_str(&said).unwrap();
+    let decision = &said["hookSpecificOutput"]["decision"];
+    assert_eq!(decision["behavior"], "allow");
+    assert_eq!(decision["updatedInput"]["command"], "rm a");
+
+    world.reply(UUID, &call("c2", "rm b"), "tool_use");
+    let (said, ()) = tokio::join!(
+        world.hook(UUID, "PermissionRequest", request("rm b")),
+        async {
+            world.shown(UUID, state("waiting")).await;
+            let result = json!({"type":"tool_result","tool_use_id":"c2","content":"done"});
+            world.put(
+                UUID,
+                &json!({"type":"user","uuid":"r2","message":{"content":[result]}}),
+            );
+            world.shown(UUID, state("working")).await;
+        }
+    );
+    assert_eq!(said, "", "answered there, the hook has nothing to say");
+    world.leave().await;
+    let events = world.machine.read(UUID, 0, is("ended")).await;
+    assert_eq!(events.last().unwrap()["how"], "stopped");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_reaches_the_window_and_a_prompt_taken_back_ends_its_turn() {
+    let mut world = World::new(Place::Terminal).await;
+    world.hook(UUID, "SessionStart", json!({})).await;
+    world.prompt(UUID, "u1", "tell a story");
+    world.shown(UUID, state("working")).await;
+    *world.window.holds.lock().unwrap() = Input::Holds("tell a\nstory".into());
+    let (status, _) = world.machine.order(UUID, "o1", json!({"do":"stop"})).await;
+    assert_eq!(status, 200);
+    world.shown(UUID, state("idle")).await;
+    let pressed = world.window.pressed.lock().unwrap().clone();
+    assert_eq!(
+        pressed, b"\x1b\x1b\x1b",
+        "one to stop, two to clear the box"
+    );
+
+    *world.window.holds.lock().unwrap() = Input::Free;
+    world.prompt(UUID, "u2", "again");
+    world.reply(UUID, &call("c1", "ls"), "tool_use");
+    world.shown(UUID, state("working")).await;
+    world.prompt(UUID, "u3", "[Request interrupted by user]");
+    world.shown(UUID, state("idle")).await;
+
+    // A hook of the person's sends it back to work after the turn.
+    world.reply(UUID, &call("c2", "git push"), "tool_use");
+    world.shown(UUID, state("working")).await;
+    world.hook(UUID, "Stop", json!({})).await;
+    world.shown(UUID, state("idle")).await;
+    world.leave().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_seat_goes_with_the_person_and_an_old_talk_is_there_whole() {
+    let old = "99999999-2222-4333-8444-555555555555";
+    let mut world = World::new(Place::Terminal).await;
+    world.hook(UUID, "SessionStart", json!({})).await;
+    world.shown(UUID, state("idle")).await;
+    world.prompt(old, "u1", "first");
+    world.reply(old, &text("One."), "end_turn");
+    world.prompt(old, "u2", "<command-name>/effort</command-name>");
+    world.prompt(old, "u3", "second");
+    world.reply(old, &text("Two."), "end_turn");
+    world
+        .hook(UUID, "SessionEnd", json!({"reason":"resume"}))
+        .await;
+    world.hook(old, "SessionStart", json!({})).await;
+    world.shown(old, state("idle")).await;
+    let (status, _) = world
+        .machine
+        .call("GET", &format!("sessions/{UUID}"), TOKEN, &Value::Null)
+        .await;
+    assert_eq!(status, 404, "nothing was said in it");
+    let events = world
+        .machine
+        .read(old, 0, |e| e["event"] == "ended" && e["said"][0] == "u3")
+        .await;
+    assert_eq!(
+        kinds(&events),
+        [
+            "opened", "said", "replied", "ended", "said", "replied", "ended"
+        ]
+    );
+    assert_eq!(events[3]["how"], "done");
+    world.leave().await;
+
+    // Opened again, it goes on where the log is.
+    let home = Home::at(world.machine.dir.path().join("cdeck"));
+    world.launch(&home);
+    world.hook(old, "SessionStart", json!({})).await;
+    world.shown(old, |shown| shown["place"] == "terminal").await;
+    world.prompt(old, "u4", "third");
+    let shown = world.shown(old, state("working")).await;
+    assert_eq!(shown["now"]["seq"], 8);
+    world.leave().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_editor_is_told_in_its_own_protocol() {
+    let mut world = World::new(Place::Editor).await;
+    world.hook(UUID, "SessionStart", json!({})).await;
+    world.shown(UUID, state("idle")).await;
+    assert_eq!(world.machine.say(UUID, "p1", "hello").await, 200);
+    let told = world.window.told.lock().unwrap().clone();
+    let line: Value = serde_json::from_str(&told[0]).unwrap();
+    assert_eq!(line["message"]["content"][0]["text"], "hello");
+    world.prompt(UUID, line["uuid"].as_str().unwrap(), "hello");
+    world.reply(UUID, &text("Hi."), "end_turn");
+    let (status, _) = world.machine.order(UUID, "o1", json!({"do":"stop"})).await;
+    assert_eq!(status, 200);
+    let told = world.window.told.lock().unwrap().clone();
+    assert!(told[1].contains("interrupt"), "{told:?}");
+    world.hook(UUID, "Stop", json!({})).await;
+    let events = world.machine.read(UUID, 0, is("ended")).await;
+    assert_eq!(kinds(&events), ["opened", "said", "replied", "ended"]);
+    world.prompt(UUID, "u2", "from the editor itself");
+    let theirs = |e: &Value| e["by"]["at"] == "editor";
+    world.machine.read(UUID, 4, theirs).await;
+    world.leave().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_that_broke_off_is_shown_as_that_and_nobody_goes_on_for_the_person() {
+    let machine = Machine::new().await;
+    let home = Home::at(machine.dir.path().join("cdeck"));
+    let mut opened = log::testkit::opened(UUID);
+    opened.cwd = machine.work();
+    let mut log = Writer::open(&home, opened).unwrap();
+    log.append(Body::Said {
+        id: "u1".into(),
+        by: Author::Harness,
+        content: vec![Block::text("go")],
+    })
+    .unwrap();
+    let place = log.dir().join("place");
+    drop(log);
+    std::fs::write(place, "\"terminal\"").unwrap();
+    machine.sessions.resume();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let path = format!("sessions/{UUID}");
+    let (_, shown) = machine.call("GET", &path, TOKEN, &Value::Null).await;
+    assert_eq!(shown["now"]["state"], "failed", "{shown}");
+    assert_eq!(shown["now"]["seq"], 2);
+    // Until somebody says something, wherever that is.
+    assert_eq!(machine.say(UUID, "p1", "go on").await, 200);
+    machine.read(UUID, 0, is("ended")).await;
+}

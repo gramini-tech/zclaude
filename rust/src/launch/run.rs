@@ -23,6 +23,7 @@ use crate::model::paths::Home;
 use crate::model::router_state::hostname;
 use crate::model::sessions::{SessionRecord, start_token};
 
+use crate::harness::seat::{self, Hands, Seat, Taken};
 use crate::launch::envs::{Vars, env_of};
 use crate::launch::relay::{self, Wanted};
 
@@ -158,19 +159,31 @@ pub fn run_claude(
     let exited = Arc::new(AtomicBool::new(false));
     let guard = SignalGuard::new(options.forward_signals, &exited);
     let mut on_spawn = Some(on_spawn);
-    if let Some(seed) = host_seed(&options, env, crate::host::terminals())
+    let hosted = host_seed(&options, env, crate::host::terminals());
+    let mut seat = options
+        .session
+        .as_ref()
+        .filter(|_| relayed || hosted.is_some())
+        .and_then(|session| seat_for(home, env, &session.profile));
+    let (at_deck, with) = seated(seat.as_ref(), args, env);
+    if let Some(seed) = hosted
         && let Some(session) = options.session.clone()
     {
         tracing::info!(profile = %seed.profile, "claude under the bar");
         let spawned = Arc::new(AtomicBool::new(false));
         let started = Arc::clone(&spawned);
-        let ran = run_hosted(home, &session, bin, args, env, |pid| {
+        let mut taken = None;
+        let ran = run_hosted(home, &session, bin, &at_deck, &with, |pid, typist| {
             started.store(true, Ordering::Relaxed);
             guard.spawned(pid);
+            taken = seat.take().and_then(|seat| take(seat, Arc::new(typist)));
             if let Some(on_spawn) = on_spawn.take() {
                 on_spawn();
             }
         });
+        if let Some(taken) = taken {
+            taken.leave();
+        }
         match ran {
             Ok(code) => return Ok(code),
             Err(error) if spawned.load(Ordering::Relaxed) => return Err(error),
@@ -183,14 +196,19 @@ pub fn run_claude(
             }
         }
     }
-    let mut child = spawn(bin, args, env, relayed)?;
+    let mut child = if relayed {
+        spawn(bin, &at_deck, &with, true)?
+    } else {
+        spawn(bin, args, env, false)?
+    };
     guard.spawned(child.id());
     if let Some(on_spawn) = on_spawn.take() {
         on_spawn();
     }
-    if let Some(wanted) = options.relay {
-        relay::start(&mut child, wanted, &exited);
-    }
+    let taken = options.relay.and_then(|wanted| {
+        let hands = relay::start(&mut child, wanted, &exited);
+        take(seat?, hands)
+    });
     let tracked = options
         .session
         .as_ref()
@@ -198,6 +216,9 @@ pub fn run_claude(
     let status = child.wait();
     exited.store(true, Ordering::Relaxed);
     drop(guard);
+    if let Some(taken) = taken {
+        taken.leave();
+    }
     if let Some(id) = tracked {
         let _ = SessionRecord::forget(home, &id);
     }
@@ -209,6 +230,28 @@ pub fn run_claude(
     })?;
     tracing::info!(code, "claude exited");
     Ok(code)
+}
+
+/// A place at the deck for this session. Without one it runs as it always did.
+fn seat_for(home: &Home, env: &Vars, profile: &str) -> Option<Seat> {
+    std::env::current_exe()
+        .and_then(|program| Seat::new(home, &env_of(env), &program, profile))
+        .inspect_err(|error| tracing::warn!(%error, "this session is not on the deck"))
+        .ok()
+}
+
+fn take(seat: Seat, hands: Arc<dyn Hands>) -> Option<Taken> {
+    seat.take(hands)
+        .inspect_err(|error| tracing::warn!(%error, "this session is not on the deck"))
+        .ok()
+}
+
+/// The arguments and the environment with what the seat needs.
+fn seated(seat: Option<&Seat>, args: &[String], env: &Vars) -> (Vec<String>, Vars) {
+    let mut env = env.clone();
+    env.extend(seat.map(Seat::var));
+    let ahead = seat.map(Seat::args).into_iter().flatten();
+    (ahead.chain(args.iter().cloned()).collect(), env)
 }
 
 /// The seed for a launch under the bar: none unless the launch is a person's
@@ -234,7 +277,7 @@ fn run_hosted(
     bin: &Path,
     args: &[String],
     env: &Vars,
-    mut on_spawn: impl FnMut(u32),
+    mut on_spawn: impl FnMut(u32, crate::host::session::Typist),
 ) -> Result<i32, CliError> {
     let mut child_env = env.clone();
     child_env.insert("CDECK_HOST".to_owned(), "1".to_owned());
@@ -254,12 +297,13 @@ fn run_hosted(
                 routed: session.routed,
             },
             home: home.clone(),
+            input: seat::input,
         },
-        move |pid| {
+        |pid, typist| {
             *into
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = track(&home, &session, pid);
-            on_spawn(pid);
+            on_spawn(pid, typist);
         },
     )
     .map_err(|error| CliError::internal(format!("the bar could not start: {error:#}")))?;

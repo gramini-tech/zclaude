@@ -13,9 +13,14 @@ A session is the folder `<home>/sessions/<id>/`, where `<home>` is `CDECK_HOME` 
 | `log.jsonl`    | one event a line, appended by the session's one worker |
 | `writer.lock`  | locked while a writer is alive; holds its process id   |
 | `outside.lock` | locked by the process outside a session's container    |
+| `place`        | `"terminal"` or `"editor"` while a person sits at it   |
+| `wanted`       | somebody waits to sit at it: its idle worker lets go   |
 | `piles/`       | large bytes by name; an event carries the name only    |
 
 An id (session or pile) is 1 to 80 letters, digits, `-` or `_`. Ids that cdeck makes are 32 hex characters.
+
+The writer is the session's worker, which the daemon starts, or the program that put Claude Code into a person's window.
+`place` that outlives its writer means that the window was cut off: the daemon does not go on by itself then.
 
 A line that does not end in a newline is unfinished: ignore it, because the next writer cuts it off and gives its
 number to another event. Line n is event n. What a person said or decided, a model's reply and the first line are
@@ -164,7 +169,7 @@ or 502.
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `GET harnesses`                    |                                                                                                                                         | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                                           |
 | `POST sessions`                    | `id`, `cwd` (absolute), `harness?` (`native`), `profile?`, `tier?`, `parent?`, `image?`, `set?` (options, as an order `set` takes them) | as `show`. The same id twice is one session, and its options are then left as they are                      |
-| `GET sessions/{id}`                |                                                                                                                                         | `opened`, `now`, `can`                                                                                      |
+| `GET sessions/{id}`                |                                                                                                                                         | `opened`, `now`, `can`, `place`                                                                             |
 | `POST sessions/{id}/orders`        | `id`, `at`, `do` and its fields                                                                                                         | `{"taken":true}`; `false` when nobody took it within 10 s and it still waits                                |
 | `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                              | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work |
 | `GET sessions/{id}/events?after=N` |                                                                                                                                         | a stream, below                                                                                             |
@@ -194,6 +199,23 @@ Server-sent events. First every event after number `N`, then each as it is writt
 gone). Words of a reply on the way come as `event: live` with `{"item","text"}`, `{"item","thinking"}` or
 `{"item","again"}` (what came so far is void); they have no number, and the `replied` with that `id` brings them whole.
 `: alive` comes every 15 s. After a cut, ask again with the last number you have (or send `Last-Event-ID`).
+
+## Claude Code in a window
+
+`cdeck <profile>` and the editor extensions start the installed Claude Code as before, and the session is on the deck
+beside every other. Its id is Claude Code's own. The process that started it reads the record Claude Code keeps
+(`seen` events point into it) and adds a plugin with five hooks by `--plugin-dir`, so no settings file changes.
+
+- `say` is typed into the input box and sent (terminal), or given as a line of the extension's protocol (editor).
+  It is refused while the box holds words or a question is open in the window. In a terminal, pictures are refused and a
+  `!` at the start is only a character: the deck runs no shell command there.
+- A permission, a question or a plan is an ask here and a dialog there at the same time. The first answer counts and the
+  other side closes.
+- `stop` is Esc or the protocol's interrupt. `compact` is `/compact`. Model, effort, rewind and `end` are the window's:
+  typed there, a model or an effort would become the person's own default.
+- A session in which nothing was said leaves nothing behind. When the window closes, the next order starts a worker that
+  goes on in the same Claude Code session; when the window opens again, that worker lets go within 25 seconds.
+- Not on the deck: the dialogs at Claude Code's start, those of its sandbox's network, and sessions of its agent teams.
 
 ## `cdeck run`
 

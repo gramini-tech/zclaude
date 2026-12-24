@@ -10,3 +10,4 @@ mod research;
 mod roles;
 mod routing_golden;
 mod routing_research;
+mod seat;
