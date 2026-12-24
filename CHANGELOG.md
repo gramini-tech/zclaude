@@ -39,12 +39,28 @@ setting or a login.
   signs a machine in with its own token, and sync never copies one.
 - Sync collects blobs no machine names after 30 days and merges `settings.json` below the top level (permission lists
   as sets), keeping a conflict copy only where both machines changed the same key.
+- Sync retries by itself when Google Drive cannot be reached, says so only from the third failure in a row, and connects
+  later when it was started offline. The state Claude Code hooks keep per session stays on its machine.
+- A sign-in is never replaced by an older saved copy of the login, and one dead login no longer stops the renewal of the
+  others.
 - Settings and history are shared by every profile unless a profile is made private; Claude Code's settings, rules,
   instructions, skills and auto-memory sync to every machine (transcripts never).
 - Z.ai context windows come from Z.ai's published model table and can be set per model in the console.
 - Measured on an Apple-silicon MacBook Pro: +0.038 ms to the first byte (median), 8.8 MB resident idle, 6.6 ms to
   start ([docs/performance.md](docs/performance.md)).
 - The installer downloads the release binary and checks it against `SHA256SUMS`; Node is no longer needed.
+
+## VS Code extension 0.19.0
+
+- A login that has expired, is signed out or belongs to another account turns the status bar item red and is named
+  there, in the hover, in the menu and in one notice, each with the account to sign in as. The console shows the same
+  in a banner, and `zclaude usage` prints the account and the command.
+
+## VS Code extension 0.18.0
+
+- The hover is one row per account and one equal column per window (five hours, week, T1), each with the percentage,
+  a bar and the time to its reset. Use, Lock, Turn off and Sync now are icons with tooltips.
+- Only what an announcement can have changed is read again, and focusing a window redraws from memory.
 
 ## VS Code extension 0.17.0
 
