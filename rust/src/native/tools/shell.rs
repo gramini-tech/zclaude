@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -15,6 +15,9 @@ use serde_json::{Value, json};
 
 use super::{Cx, Done, Tool, Touch, boundary};
 use crate::native::command::only_reads;
+use crate::native::fence;
+use crate::native::gate::act::Act;
+use crate::native::shell_env;
 use crate::session::block::Block;
 use crate::session::event::RunEnd;
 use crate::session::ids::PileId;
@@ -42,6 +45,7 @@ struct Input {
     wait: Option<Value>,
     #[serde(default)]
     stop: bool,
+    outside: Option<String>,
 }
 
 impl Tool for Shell {
@@ -50,7 +54,7 @@ impl Tool for Shell {
     }
 
     fn about(&self) -> &'static str {
-        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. All output is kept under a number, such as #12; you are shown its start and end. `from` gives a kept output to the command as its input. A command that is still running after `seconds` (120 unless given) goes on in the background, and so does one started with `background`: you are told when it ends, so do not poll. `job` with `wait` waits up to that many seconds for one, with `stop` ends it."
+        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. All output is kept under a number, such as #12; you are shown its start and end. `from` gives a kept output to the command as its input. A command that is still running after `seconds` (120 unless given) goes on in the background, and so does one started with `background`: you are told when it ends, so do not poll. `job` with `wait` waits up to that many seconds for one, with `stop` ends it. A command can write only in the project and the other folders you were told of; one that must write elsewhere says why in `outside`, and the user may be asked."
     }
 
     fn input(&self) -> Value {
@@ -63,7 +67,8 @@ impl Tool for Shell {
                 "background": { "type": "boolean" },
                 "job": { "type": "string", "description": "A command in the background, such as #12" },
                 "wait": { "type": "number", "description": "Seconds" },
-                "stop": { "type": "boolean" }
+                "stop": { "type": "boolean" },
+                "outside": { "type": "string", "description": "Why it has to write outside the folders it may write in" }
             }
         })
     }
@@ -74,6 +79,26 @@ impl Tool for Shell {
         } else {
             Touch::Run
         }
+    }
+
+    fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
+        let input_of: Input = serde_json::from_value(input.clone()).unwrap_or_default();
+        let Some(run) = input_of.run else {
+            return vec![];
+        };
+        let mut act = Act::run(&run, input_of.outside);
+        act = act.with(input, &[("background", "run_in_background")]);
+        if let Some(seconds) = input_of.seconds {
+            let limit = json!({ "ms": whole_seconds(seconds) * 1000 });
+            act = act.with(&limit, &[("ms", "timeout")]);
+        }
+        vec![act]
+    }
+
+    fn with_command(&self, input: &Value, command: &str) -> Option<Value> {
+        let mut input = input.clone();
+        *input.get_mut("run")? = json!(command);
+        Some(input)
     }
 
     fn run(&self, input: &Value, cx: &Cx) -> Done {
@@ -98,7 +123,7 @@ impl Tool for Shell {
         let before = (!input.background && !only_reads(run))
             .then(|| cx.undo.state(&cx.cwd, &cx.piles))
             .flatten();
-        let job = match cx.jobs.start(run, from, cx) {
+        let job = match cx.jobs.start(run, from, input.outside.is_none(), cx) {
             Ok(job) => job,
             Err(error) => return Done::failed(format!("The command did not start: {error}")),
         };
@@ -178,6 +203,9 @@ fn finished(job: &Job, cx: &Cx) -> Done {
     let len = cx.piles.len(&job.pile).unwrap_or(0);
     let mut shown = Vec::new();
     let text = excerpt(&cx.piles, &job.pile, len);
+    let was_hit = !matches!(end, None | Some(End::Exit(0)))
+        && job.is_fenced
+        && cx.gate.laws().fence.was_hit(&text);
     if !text.is_empty() {
         shown.push(Block::Code {
             text,
@@ -201,6 +229,11 @@ fn finished(job: &Job, cx: &Cx) -> Done {
             (RunEnd::Failed { exit: None }, None)
         }
     };
+    if was_hit {
+        shown.push(Block::text(
+            "A write outside the folders that commands may write in is refused by the system. If the task needs it, say why in `outside`.",
+        ));
+    }
     shown.push(Block::Output {
         pile: job.pile.clone(),
         from: 0,
@@ -320,6 +353,7 @@ pub struct Job {
     pub pile: PileId,
     pub command: String,
     pub began: Instant,
+    is_fenced: bool,
     /// Whether the model has been told how it ended.
     told: AtomicBool,
     /// Closing it ends the command and everything it started.
@@ -436,9 +470,22 @@ impl Jobs {
         locked(&self.all).values().any(|j| j.end().is_none())
     }
 
-    fn start(&self, run: &str, from: Option<PathBuf>, cx: &Cx) -> std::io::Result<Arc<Job>> {
+    fn start(
+        &self,
+        run: &str,
+        from: Option<PathBuf>,
+        is_fenced: bool,
+        cx: &Cx,
+    ) -> std::io::Result<Arc<Job>> {
         let (pile, output) = cx.piles.grow()?;
-        let mut command = self.command(run, from);
+        let mut whole = vec![shell_env::bash().to_owned()];
+        whole.extend(["-o", "pipefail", "-c", run].map(OsString::from));
+        let laws = cx.gate.laws();
+        let is_fenced = is_fenced && laws.fence.holds();
+        if is_fenced {
+            whole = laws.fence.around(whole);
+        }
+        let mut command = self.command(whole, from);
         command
             .current_dir(&cx.cwd)
             .stdin(Stdio::piped())
@@ -461,6 +508,9 @@ impl Jobs {
                 command.env("PATH", path).env(crate::native::z::VAR, at);
             }
         }
+        if is_fenced {
+            command.env(fence::MARK, "1");
+        }
         // What an editor or a pager would wait for, nobody can type.
         command
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -474,6 +524,7 @@ impl Jobs {
             pile: pile.clone(),
             command: run.to_owned(),
             began: Instant::now(),
+            is_fenced,
             told: AtomicBool::new(false),
             hold: Mutex::new(child.stdin.take()),
             end: Arc::clone(&end),
@@ -507,14 +558,13 @@ impl Jobs {
         Ok(job)
     }
 
-    fn command(&self, run: &str, from: Option<PathBuf>) -> Command {
-        let shell = ["bash", "-o", "pipefail", "-c", run].map(OsString::from);
+    fn command(&self, whole: Vec<OsString>, from: Option<PathBuf>) -> Command {
         let mut args: Vec<OsString> = match from {
             Some(path) => vec!["--from".into(), path.into()],
             None => vec![],
         };
         args.push("--".into());
-        args.extend(shell);
+        args.extend(whole);
         match &self.keeper {
             Keeper::Program(program) => {
                 let mut command = Command::new(program);

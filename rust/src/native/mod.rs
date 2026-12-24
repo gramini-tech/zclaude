@@ -22,7 +22,9 @@ pub mod cancel;
 pub mod command;
 pub mod compact;
 pub mod facts;
+pub mod fence;
 pub mod files;
+pub mod gate;
 pub mod keep;
 pub mod mcp;
 pub mod model;
@@ -36,6 +38,9 @@ pub mod z;
 
 use boot::Boot;
 use cancel::Cancel;
+use gate::mode::{self, Mode};
+use gate::{Gate, hooks};
+use serde_json::{Value, json};
 use tools::more::Shelf;
 use tools::shell::{Jobs, Keeper};
 use tools::web::Net;
@@ -84,10 +89,13 @@ impl Harness for Native {
     }
 }
 
-/// Start a session's loop; `keeper` is the parent of what it runs.
-fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
-    let fault = |error: LogError| Fault::new(error.to_string());
-    let gave_up = recover(&start.journal).map_err(fault)?;
+#[expect(clippy::needless_pass_by_value, reason = "for `map_err`")]
+fn fault(error: LogError) -> Fault {
+    Fault::new(error.to_string())
+}
+
+/// Read what a session starts from, and make what its tools need.
+fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, model::Model, tools::Cx), Fault> {
     let opened = start.journal.opened();
     if !opened.cwd.is_dir() {
         return Err(Fault::new(format!(
@@ -98,6 +106,21 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     let places = boot::Places::of(&opened.cwd, start.journal.home(), &start.env);
     let boot = Boot::read(places, &start.env)?;
     let env = shell_env::find(&start.env, boot.settings.env());
+    let model = model::Model::new(start.models.clone());
+    let gate = Arc::new(Gate::new(
+        gate::Parts {
+            home: start.journal.home().clone(),
+            env: start.env.clone(),
+            program: start.program.clone(),
+            headless: start.place == Place::Headless,
+            contained: opened.image.is_some(),
+            session: opened.id.0.clone(),
+            shell_env: Arc::clone(&env),
+            model: Some(model.clone()),
+            events: &start.journal.events().map_err(fault)?,
+        },
+        &boot,
+    ));
     let more = Shelf::new(
         boot.servers.clone(),
         boot.skills.clone(),
@@ -116,11 +139,26 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
         undo: Arc::default(),
         more: Arc::new(more),
         net: Arc::new(Net::new(start.models.clone())),
+        gate,
+        cleared: tools::Cleared::default(),
     };
-    for note in &boot.notes {
+    if let Some(ask) = gate::trust::question(&boot, &opened.id)
+        && !start.journal.knows(&ask.id)
+    {
+        start.journal.append(Body::Asked(ask)).map_err(fault)?;
+    }
+    for note in boot.notes.iter().chain(&cx.gate.laws().hooks.notes) {
         let told = facts::tell("boot", serde_json::Value::Null, note.clone(), None);
         start.journal.append(told).map_err(fault)?;
     }
+    Ok((boot, model, cx))
+}
+
+/// Start a session's loop; `keeper` is the parent of what it runs.
+fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
+    let gave_up = recover(&start.journal).map_err(fault)?;
+    let (boot, model, cx) = prepare(&start, keeper)?;
+    let opened = start.journal.opened();
     let wake = Arc::new(Notify::new());
     cx.jobs.on_end({
         let wake = Arc::clone(&wake);
@@ -128,7 +166,8 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     });
     let wished = Arc::new(AtomicBool::new(false));
     let folder = start.journal.home().sessions().join(&opened.id.0);
-    let door = match z::Door::open(cx.clone(), &start.program, &folder) {
+    let cancel = Arc::new(Mutex::new(Cancel::default()));
+    let door = match z::Door::open(cx.clone(), Arc::clone(&cancel), &start.program, &folder) {
         Ok(door) => {
             cx.jobs.give(door.vars());
             Some(door)
@@ -141,7 +180,7 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     let mut inner = turn::Loop::new(turn::Parts {
         journal: Arc::clone(&start.journal),
         live: start.live,
-        model: model::Model::new(start.models),
+        model,
         tier: opened.tier.clone().unwrap_or_else(|| TIER.to_owned()),
         cx: cx.clone(),
         boot,
@@ -149,7 +188,6 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
         wished: Arc::clone(&wished),
     })
     .map_err(fault)?;
-    let cancel = Arc::new(Mutex::new(Cancel::default()));
     if !gave_up {
         wake.notify_one();
     }
@@ -349,11 +387,27 @@ impl AtWork {
 impl Running for AtWork {
     fn order(&mut self, order: &Order) -> Result<(), Refused> {
         match &order.what {
-            // An answer that nobody waits for is read as something said.
-            What::Say { .. } | What::Answer { .. } => self.wake.notify_one(),
-            What::Stop | What::End => self.stop(),
-            // Read from the log by whoever asked.
-            What::Set { .. } => {}
+            What::Say { .. } => self.wake.notify_one(),
+            What::Answer { ask, value } => {
+                if gate::trust::answered(&self.cx.gate.laws().places, ask, value) {
+                    self.cx.gate.outdate();
+                }
+                // One that nobody waits for is read as something said.
+                self.wake.notify_one();
+            }
+            What::Stop => self.stop(),
+            What::End => {
+                self.stop();
+                let more = json!({ "reason": "other" });
+                let _ = self.cx.gate.moment(hooks::END, "other", &more);
+            }
+            What::Set { values } => {
+                if let Some(word) = values.get(mode::KEY).and_then(Value::as_str) {
+                    let mode = Mode::of(word)
+                        .ok_or_else(|| Refused::Invalid(format!("there is no mode {word:?}")))?;
+                    self.cx.gate.set_mode(mode);
+                }
+            }
             What::Compact => {
                 self.wished.store(true, Ordering::SeqCst);
                 self.wake.notify_one();

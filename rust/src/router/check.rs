@@ -17,6 +17,9 @@ use crate::router::safeguard::{self, StreamCalls, ToolCall, Unavailable};
 /// The tiers tried for the check, cheapest first: T4 (haiku) work, then T3 (sonnet).
 const CHECK_TIERS: [Tier; 2] = [Tier::T4, Tier::T3];
 
+/// The line every Claude Code system prompt opens with.
+const CLAUDE_CODE: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
+
 /// Why a check could not be made: the reason Claude Code is given, and the detail the log keeps
 /// (an HTTP status and Anthropic's error type and message, never a header or a token).
 #[derive(Debug)]
@@ -263,8 +266,13 @@ impl Checker {
             .cloned()
             .unwrap_or_default();
         let context = request.pointer("/safeguards/0/classifier_context");
-        let body =
+        let mut body =
             safeguard::check_request(&model, calls, &safeguard::transcript(&messages), context);
+        // The check is the session's Claude Code checking its own helper's calls: its system
+        // prompt opens as Claude Code's does, which a subscription login requires.
+        if let Some(system) = body.get_mut("system").and_then(Value::as_array_mut) {
+            system.insert(0, json!({ "type": "text", "text": CLAUDE_CODE }));
+        }
         let sent = self
             .client
             .post(format!("{}/v1/messages", self.base))

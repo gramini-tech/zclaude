@@ -13,6 +13,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::files::{self, Stamp};
+use super::gate::act::real;
 use super::tools::shown_path;
 use crate::model::proc;
 use crate::session::event::{Body, Event, Touched, Was};
@@ -275,7 +276,7 @@ pub fn back(events: &[Event], cwd: &Path, piles: &Piles) -> Back {
     }
     let mut back = Back::default();
     for (path, (first, last)) in spans {
-        let at = cwd.join(path);
+        let at = real(&cwd.join(path));
         let bytes = |was: &Was| match was {
             Was::Kept(pile) => std::fs::read(piles.path(pile)?).ok().map(Some),
             Was::Absent => Some(None),
@@ -297,7 +298,7 @@ pub fn back(events: &[Event], cwd: &Path, piles: &Piles) -> Back {
         }
         let put = match &first_bytes {
             Some(bytes) => files::write(&at, bytes),
-            None => std::fs::remove_file(&at),
+            None => files::remove(&at),
         };
         match put {
             Ok(()) => back.touched.push(Touched {

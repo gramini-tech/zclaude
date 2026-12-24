@@ -62,7 +62,7 @@ impl Settings {
     }
 
     /// The layers whose word counts for something that could do harm.
-    fn counted(&self) -> impl DoubleEndedIterator<Item = &Layer> {
+    pub fn counted(&self) -> impl DoubleEndedIterator<Item = &Layer> {
         self.layers
             .iter()
             .filter(|l| self.trusted || l.level == Level::Person)

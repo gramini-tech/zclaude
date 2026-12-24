@@ -1,0 +1,241 @@
+//! What a project brings along (hooks, permissions, servers, rules) works only where the person
+//! said yes to it. A yes is for what they saw: when it changes, they are asked again.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::native::boot::Boot;
+use crate::native::boot::Places;
+use crate::native::boot::settings::{Level, json_file};
+use crate::session::ask::{Ask, Grant, Scope, Stops, Want};
+use crate::session::block::Block;
+use crate::session::ids::{AskId, SessionId};
+
+/// What a yes is for.
+const FILES: [&str; 3] = [
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".mcp.json",
+];
+const ASK: &str = "trust-";
+/// Shown of a command or a server.
+const SHOWN: usize = 160;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Record {
+    root: String,
+    mark: String,
+    yes: bool,
+}
+
+/// A name for what the project brings along as it is now.
+fn mark_of(root: &Path) -> String {
+    let texts: Vec<Vec<u8>> = FILES
+        .iter()
+        .map(|name| std::fs::read(root.join(name)).unwrap_or_default())
+        .collect();
+    super::mark(texts.iter().map(Vec::as_slice))
+}
+
+fn record(at: &Places) -> Option<Record> {
+    let bytes = std::fs::read(file(at)).ok()?;
+    let record: Record = serde_json::from_slice(&bytes).ok()?;
+    (record.root == at.root.to_string_lossy() && record.mark == mark_of(&at.root)).then_some(record)
+}
+
+fn file(at: &Places) -> std::path::PathBuf {
+    let name = super::mark([at.root.as_os_str().as_encoded_bytes()]);
+    at.trust.join(format!("{name}.json"))
+}
+
+/// Whether the person said yes to this project here.
+#[must_use]
+pub fn is_agreed(at: &Places) -> bool {
+    record(at).is_some_and(|r| r.yes)
+}
+
+/// The question to ask, when there is one that was not answered yet.
+#[must_use]
+pub fn question(boot: &Boot, from: &SessionId) -> Option<Ask> {
+    let at = &boot.places;
+    if record(at).is_some() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    if !boot.settings.trusted {
+        for layer in boot
+            .settings
+            .layers
+            .iter()
+            .filter(|l| l.level > Level::Person)
+        {
+            lines.extend(brought(&layer.value));
+        }
+        for folder in ["rules", "memory"] {
+            if at.root.join(".cdeck").join(folder).is_dir() {
+                lines.push(format!("notes for the model in .cdeck/{folder}"));
+            }
+        }
+    }
+    let servers = json_file(&at.root.join(".mcp.json")).ok().flatten();
+    for name in &boot.waiting {
+        let of = servers
+            .as_ref()
+            .and_then(|s| s.get("mcpServers")?.get(name));
+        let word = |key: &str| of.and_then(|s| s.get(key)?.as_str()).unwrap_or_default();
+        let args = of.and_then(|s| s.get("args")?.as_array());
+        let args = args.into_iter().flatten().filter_map(Value::as_str);
+        let words: Vec<&str> = [word("command"), word("url")]
+            .into_iter()
+            .chain(args)
+            .collect();
+        lines.push(format!(
+            "the MCP server {name}: {}",
+            short(words.join(" ").trim())
+        ));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let root = at.root.to_string_lossy().into_owned();
+    Some(Ask {
+        id: AskId(format!("{ASK}{}", mark_of(&at.root))),
+        from: from.clone(),
+        about: None,
+        title: format!("Let what the project {root} brings along work here?"),
+        why: vec![Block::text(format!(
+            "It can run programs on this machine:\n\n- {}\n\nUntil you say yes, the session works without it.",
+            lines.join("\n- ")
+        ))],
+        want: Want::Permit {
+            grants: vec![Grant {
+                label: "Yes, until it changes".to_owned(),
+                what: format!("Use the settings, hooks, servers and notes of {root}"),
+                scope: Scope::Project {
+                    root,
+                    until_ms: None,
+                },
+            }],
+        },
+        recommended: None,
+        undoable: false,
+        stops: Stops::Nothing,
+        until_ms: None,
+    })
+}
+
+/// What a settings file would do, a line each.
+fn brought(value: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    let events = value.get("hooks").and_then(Value::as_object);
+    for (event, groups) in events.into_iter().flatten() {
+        let groups = groups.as_array().into_iter().flatten();
+        for hook in groups.filter_map(|g| g.get("hooks")?.as_array()).flatten() {
+            let command = hook.get("command").and_then(Value::as_str);
+            lines.push(format!(
+                "a hook on {event}: {}",
+                short(command.unwrap_or("?"))
+            ));
+        }
+    }
+    let allowed = value
+        .pointer("/permissions/allow")
+        .and_then(Value::as_array);
+    let rules: Vec<&str> = allowed
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !rules.is_empty() {
+        lines.push(format!(
+            "allowed without asking: {}",
+            short(&rules.join(", "))
+        ));
+    }
+    let quiet = ["hooks", "permissions", "$schema"];
+    let others = value
+        .as_object()
+        .into_iter()
+        .flat_map(serde_json::Map::keys);
+    let others: Vec<&str> = others
+        .map(String::as_str)
+        .filter(|k| !quiet.contains(k))
+        .collect();
+    if !others.is_empty() {
+        lines.push(format!("settings: {}", short(&others.join(", "))));
+    }
+    lines
+}
+
+fn short(text: &str) -> String {
+    let cut: String = text.chars().take(SHOWN).collect();
+    if cut.len() < text.len() {
+        format!("{cut} [cut]")
+    } else {
+        cut
+    }
+}
+
+/// Keep the answer to [`question`]; `false` when `ask` is another one.
+pub fn answered(at: &Places, ask: &AskId, value: &Value) -> bool {
+    let Some(mark) = ask.0.strip_prefix(ASK) else {
+        return false;
+    };
+    let record = Record {
+        root: at.root.to_string_lossy().into_owned(),
+        mark: mark.to_owned(),
+        yes: value.get("allow").is_some(),
+    };
+    let bytes = serde_json::to_vec(&record).unwrap_or_default();
+    let written = std::fs::create_dir_all(&at.trust).and_then(|()| std::fs::write(file(at), bytes));
+    if let Err(error) = written {
+        tracing::warn!(%error, "the answer about the project was not kept");
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::model::env::Env;
+    use crate::native::boot::testkit::scratch;
+    use crate::session::ask::{allow, deny};
+
+    #[test]
+    fn a_yes_is_for_what_was_seen_and_a_no_is_not_asked_twice() {
+        let at = scratch("");
+        let boot = || Boot::read(at.places.clone(), &Env::from_pairs([])).unwrap();
+        let from = SessionId::from("s");
+        assert!(question(&boot(), &from).is_none());
+        at.work(
+            ".claude/settings.json",
+            &json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "./x.sh"}]}]}})
+                .to_string(),
+        );
+        at.work(
+            ".mcp.json",
+            r#"{"mcpServers":{"db":{"command":"db-server"}}}"#,
+        );
+        let asked = question(&boot(), &from).unwrap();
+        let why = crate::session::block::say_all(&asked.why);
+        assert!(
+            why.contains("a hook on Stop: ./x.sh") && why.contains("db: db-server"),
+            "{why}"
+        );
+        assert!(!boot().settings.trusted && boot().servers.is_empty());
+        assert!(answered(&at.places, &asked.id, &allow(0)));
+        assert!(boot().settings.trusted && boot().servers.len() == 1);
+        assert!(question(&boot(), &from).is_none());
+        // Somebody commits another one.
+        at.work(".mcp.json", r#"{"mcpServers":{"db":{"command":"rm"}}}"#);
+        assert!(!boot().settings.trusted && boot().servers.is_empty());
+        let asked = question(&boot(), &from).unwrap();
+        assert!(answered(&at.places, &asked.id, &deny("")));
+        assert!(!boot().settings.trusted && question(&boot(), &from).is_none());
+        assert!(!answered(&at.places, &"other".into(), &allow(0)));
+    }
+}

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::{Cx, Done, Tool, Touch, resolve, shell, shown_path};
 use crate::native::files::{self, LARGE, Since, Text};
+use crate::native::gate::act::{self, Act, real};
 use crate::session::block::{Block, Ref};
 use crate::session::event::{Touched, Was};
 
@@ -73,27 +74,31 @@ impl Tool for Edit {
         }
     }
 
+    fn acts(&self, input: &Value, cwd: &Path) -> Vec<Act> {
+        act::edits(&listed(input), cwd)
+    }
+
+    fn with_command(&self, input: &Value, command: &str) -> Option<Value> {
+        let mut input = listed(input);
+        *input.get_mut("then")? = json!(command);
+        Some(input)
+    }
+
+    fn preview(&self, input: &Value, cx: &Cx) -> Result<Vec<Block>, String> {
+        let (changed, _) = drafted(input, cx)?;
+        Ok(changed.iter().map(|one| one.kept(cx).0).collect())
+    }
+
     fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let input: Input = match serde_json::from_value(listed(input)) {
-            Ok(input) => input,
-            Err(error) => return Done::failed(format!("Nothing was changed: {error}")),
+        let (changed, then) = match drafted(input, cx) {
+            Ok(drafted) => drafted,
+            Err(why) => return Done::failed(why),
         };
-        let mut draft = Draft::default();
-        for (n, change) in input.changes.iter().enumerate() {
-            if let Err(why) = draft.make(change, cx) {
-                let which = if input.changes.len() > 1 {
-                    format!("Change {} of {}: ", n + 1, input.changes.len())
-                } else {
-                    String::new()
-                };
-                return Done::failed(format!("{which}{why}\nNothing was changed."));
-            }
-        }
-        let mut done = match draft.write(cx) {
+        let mut done = match write(changed, cx) {
             Ok(done) => done,
             Err(why) => return Done::failed(format!("{why}\nNothing was changed.")),
         };
-        if let Some(then) = input.then.as_deref().filter(|t| !t.trim().is_empty()) {
+        if let Some(then) = then.as_deref().filter(|t| !t.trim().is_empty()) {
             let check = shell::Shell.run(&json!({ "run": then }), cx);
             done.shown.extend(check.shown);
             done.touched.extend(check.touched);
@@ -102,6 +107,39 @@ impl Tool for Edit {
         }
         done
     }
+}
+
+/// The files as the call would leave them, and the command that is to run then.
+fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<String>), String> {
+    let input: Input = serde_json::from_value(listed(input))
+        .map_err(|error| format!("Nothing was changed: {error}"))?;
+    let mut draft = Draft::default();
+    for (n, change) in input.changes.iter().enumerate() {
+        draft.make(change, cx).map_err(|why| {
+            let which = if input.changes.len() > 1 {
+                format!("Change {} of {}: ", n + 1, input.changes.len())
+            } else {
+                String::new()
+            };
+            format!("{which}{why}\nNothing was changed.")
+        })?;
+    }
+    let changed: Vec<Changed> = draft
+        .files
+        .into_iter()
+        .map(|(path, file)| Changed {
+            name: shown_path(&cx.cwd, &path),
+            path,
+            was: file.was,
+            now: file.now.map(|t| t.bytes()),
+            news: file.news,
+        })
+        .filter(|one| one.was != one.now)
+        .collect();
+    if changed.is_empty() {
+        return Err("The file already is as you want it.\nNothing was changed.".to_owned());
+    }
+    Ok((changed, input.then))
 }
 
 /// The input with its changes in a list, also when the model sent just one.
@@ -231,87 +269,93 @@ impl Draft {
         replace(&mut there.text, &mut file.written, old, new, change.all)
             .map_err(|why| cx.files.missed(&path, &name, &why))
     }
+}
 
-    /// Put it on the disk: every file, or, when one cannot be written, none.
-    fn write(self, cx: &Cx) -> Result<Done, String> {
-        let mut done = Done::ok(vec![]);
-        let changed: Vec<_> = self
-            .files
-            .into_iter()
-            .map(|(path, file)| (path, file.was, file.now.map(|t| t.bytes()), file.news))
-            .filter(|(_, was, now, _)| was != now)
-            .collect();
-        if changed.is_empty() {
-            return Err("The file already is as you want it.".to_owned());
-        }
-        let put = |path: &Path, bytes: Option<&Vec<u8>>| match bytes {
-            Some(bytes) => files::write(path, bytes),
-            None => std::fs::remove_file(path),
+/// A file that a call changes.
+struct Changed {
+    path: PathBuf,
+    name: String,
+    was: Option<Vec<u8>>,
+    now: Option<Vec<u8>>,
+    news: Option<String>,
+}
+
+impl Changed {
+    fn texts(&self) -> (String, String) {
+        let text = |bytes: Option<&Vec<u8>>| {
+            String::from_utf8_lossy(bytes.map_or(&[], Vec::as_slice)).into_owned()
         };
-        for (n, (path, _, now, _)) in changed.iter().enumerate() {
-            if let Err(error) = put(path, now.as_ref()) {
-                for (path, was, now, _) in changed.iter().take(n) {
-                    if was.is_some() || now.is_some() {
-                        let _ = put(path, was.as_ref());
-                    }
-                }
-                return Err(format!("{}: {error}", shown_path(&cx.cwd, path)));
-            }
-        }
-        for (path, was, now, news) in changed {
-            cx.files.saw(&path);
-            let name = shown_path(&cx.cwd, &path);
-            let keep = |bytes: Option<&Vec<u8>>| match bytes {
-                None => Was::Absent,
-                Some(bytes) => cx.piles.keep(bytes).map_or(Was::Lost, Was::Kept),
-            };
-            let (before, after) = (keep(was.as_ref()), keep(now.as_ref()));
-            let text = |bytes: Option<&Vec<u8>>| {
-                String::from_utf8_lossy(bytes.map_or(&[], Vec::as_slice)).into_owned()
-            };
-            let (old, new) = (text(was.as_ref()), text(now.as_ref()));
-            let (added, removed) = files::counts(&old, &new);
-            let pile = |was: &Was| match was {
-                Was::Kept(pile) => Some(pile.clone()),
-                _ => None,
-            };
-            done.shown.push(Block::Diff {
-                file: Ref::File {
-                    path: name.clone(),
-                    line: None,
-                },
-                before: pile(&before),
-                after: pile(&after),
-                added,
-                removed,
-            });
-            if let Some(lines) = news {
-                done.shown.push(Block::text(format!(
-                    "{name} had been changed since you read it:\n{lines}"
-                )));
-            }
-            if let Some(why) = broken(&path, &old, &new) {
-                done.shown.push(Block::text(format!("{name}: {why}")));
-            }
-            done.touched.push(Touched {
-                path: name,
-                before,
-                after,
-            });
-        }
-        Ok(done)
+        (text(self.was.as_ref()), text(self.now.as_ref()))
+    }
+
+    /// The change as it is shown, with both states kept.
+    fn kept(&self, cx: &Cx) -> (Block, Touched) {
+        let keep = |bytes: Option<&Vec<u8>>| match bytes {
+            None => Was::Absent,
+            Some(bytes) => cx.piles.keep(bytes).map_or(Was::Lost, Was::Kept),
+        };
+        let (before, after) = (keep(self.was.as_ref()), keep(self.now.as_ref()));
+        let pile = |was: &Was| match was {
+            Was::Kept(pile) => Some(pile.clone()),
+            _ => None,
+        };
+        let (old, new) = self.texts();
+        let (added, removed) = files::counts(&old, &new);
+        let block = Block::Diff {
+            file: Ref::File {
+                path: self.name.clone(),
+                line: None,
+            },
+            before: pile(&before),
+            after: pile(&after),
+            added,
+            removed,
+        };
+        let touched = Touched {
+            path: self.name.clone(),
+            before,
+            after,
+        };
+        (block, touched)
     }
 }
 
-/// Where a path leads when it goes through links; what does not exist yet stays as written.
-fn real(path: &Path) -> PathBuf {
-    if let Ok(real) = path.canonicalize() {
-        return real;
+/// Put it on the disk: every file, or, when one cannot be written, none.
+fn write(changed: Vec<Changed>, cx: &Cx) -> Result<Done, String> {
+    // A path was looked up again since the gate saw it: a link may be in its place now.
+    if let Some(one) = changed.iter().find(|one| !cx.cleared.holds(&one.path)) {
+        return Err(format!("{} leads somewhere else than before.", one.name));
     }
-    match (path.parent(), path.file_name()) {
-        (Some(folder), Some(name)) if !folder.as_os_str().is_empty() => real(folder).join(name),
-        _ => path.to_owned(),
+    let put = |path: &Path, bytes: Option<&Vec<u8>>| match bytes {
+        Some(bytes) => files::write(path, bytes),
+        None => files::remove(path),
+    };
+    for (n, one) in changed.iter().enumerate() {
+        if let Err(error) = put(&one.path, one.now.as_ref()) {
+            for before in changed.iter().take(n) {
+                let _ = put(&before.path, before.was.as_ref());
+            }
+            return Err(format!("{}: {error}", one.name));
+        }
     }
+    let mut done = Done::ok(vec![]);
+    for one in changed {
+        cx.files.saw(&one.path);
+        let (block, touched) = one.kept(cx);
+        done.shown.push(block);
+        done.touched.push(touched);
+        if let Some(lines) = &one.news {
+            done.shown.push(Block::text(format!(
+                "{} had been changed since you read it:\n{lines}",
+                one.name
+            )));
+        }
+        let (old, new) = one.texts();
+        if let Some(why) = broken(&one.path, &old, &new) {
+            done.shown.push(Block::text(format!("{}: {why}", one.name)));
+        }
+    }
+    Ok(done)
 }
 
 /// A file's bytes, or `None` when there is none.

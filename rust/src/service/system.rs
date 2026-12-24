@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use crate::model::api::Client;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::router_state::{RouterState, pid_alive};
 
 use crate::service::defs::{self, Def};
 use crate::service::manager::{Installed, Manager, Platform, Run, SystemRun};
@@ -249,6 +248,8 @@ pub fn remove_all(home: &Home, env: &Env, run: &dyn Run) -> Removal {
 pub fn stop_daemon(home: &Home) -> bool {
     use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
+
+    use crate::model::router_state::{RouterState, pid_alive};
     let Some(state) = RouterState::read(home) else {
         return false;
     };

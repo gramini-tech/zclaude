@@ -19,8 +19,6 @@ use crate::model::paths::Home;
 use serde_json::{Value, json};
 
 use crate::model::keychain::{self, OwnItem, SystemKeychain};
-use crate::sync::services::{self, Job};
-use crate::sync::state::sync_dir;
 
 /// Set in the agent's own process: it uses the Keychain itself, never itself.
 pub const AGENT_FLAG: &str = "CDECK_KEYS_AGENT";
@@ -70,7 +68,9 @@ mod socket {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    use super::{Env, Home, Job, Value, answer, services, sync_dir};
+    use super::{Env, Home, Value, answer};
+    use crate::sync::services::{self, Job};
+    use crate::sync::state::sync_dir;
 
     /// How long the agent waits for a next request before it exits.
     pub const IDLE: Duration = Duration::from_secs(60);

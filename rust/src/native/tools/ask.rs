@@ -2,13 +2,16 @@
 //! whether that can be undone. If it can, it goes on with its own choice, and the person may
 //! change it later; if not, only what the question is about stands still.
 
+use std::path::Path;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Cx, Done, Tool, Touch};
+use super::{Answer, Cx, Done, Tool, Touch};
+use crate::native::gate::act::Act;
 use crate::session::ask::{self, Choice, Field, FieldKind, Stops, Want};
 use crate::session::block::Block;
-use crate::session::event::{Author, Body, RunEnd};
+use crate::session::event::{Author, Body};
 use crate::session::ids::AskId;
 
 pub struct Ask;
@@ -72,6 +75,11 @@ impl Tool for Ask {
     fn touch(&self, _: &Value) -> Touch {
         // In its place among the calls: what comes after it may depend on the answer.
         Touch::Write
+    }
+
+    fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
+        let question = json!({ "questions": [input] });
+        vec![Act::harmless("AskUserQuestion", question)]
     }
 
     fn run(&self, input: &Value, cx: &Cx) -> Done {
@@ -168,32 +176,16 @@ fn made(input: Input, cx: &Cx) -> ask::Ask {
     }
 }
 
-/// Everything stands still until there is an answer, or the turn is stopped.
 fn wait(ask: ask::Ask, cx: &Cx) -> Done {
-    let id = ask.id.clone();
     let asked = ask.clone();
-    let answer = tokio::runtime::Handle::current().block_on(async {
-        tokio::select! {
-            answer = cx.journal.ask(ask) => Some(answer),
-            () = cx.cancel.cancelled() => None,
-        }
-    });
-    match answer {
-        Some(Ok(Some(answer))) => Done::ok(vec![Block::text(format!(
+    match cx.hear(ask) {
+        Ok(Answer::Given(answer)) => Done::ok(vec![Block::text(format!(
             "The user answered: {}",
             asked.say(&answer)
         ))]),
-        Some(Ok(None)) => Done::failed("Nobody answered."),
-        Some(Err(error)) => Done::failed(error.to_string()),
-        None => {
-            if let Err(error) = cx.journal.void(&id) {
-                tracing::warn!(%error, "an ask stays open");
-            }
-            Done {
-                how: RunEnd::Stopped,
-                ..Done::ok(vec![])
-            }
-        }
+        Ok(Answer::Nobody) => Done::failed("Nobody answered."),
+        Ok(Answer::Stopped) => Done::stopped(),
+        Err(error) => Done::failed(error.to_string()),
     }
 }
 
@@ -202,6 +194,7 @@ mod tests {
     use super::super::testkit::cx;
     use super::*;
     use crate::session::block::say_all;
+    use crate::session::event::RunEnd;
     use crate::session::order::{Order, What};
 
     fn answer(ask: &AskId, value: Value) -> Order {

@@ -251,15 +251,7 @@ fn ensure_source(item: &str, global_dir: &Path) -> io::Result<()> {
 /// wanted, not an error; anything else in its place still is one.
 fn symlink_item(item: &str, global_dir: &Path, profile_dir: &Path) -> io::Result<()> {
     let (source, target) = (global_dir.join(item), profile_dir.join(item));
-    #[cfg(unix)]
-    let made = std::os::unix::fs::symlink(&source, &target);
-    #[cfg(windows)]
-    let made = if is_directory_item(item) {
-        std::os::windows::fs::symlink_dir(&source, &target)
-    } else {
-        std::os::windows::fs::symlink_file(&source, &target)
-    };
-    match made {
+    match crate::accounts::fsx::link(&source, &target) {
         Err(e)
             if e.kind() == io::ErrorKind::AlreadyExists
                 && fs::read_link(&target).is_ok_and(|to| to == source) =>
@@ -518,10 +510,7 @@ fn start_empty(item: &str, to: &Path) -> io::Result<()> {
 fn copy_private(source: &Path, to: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(source)?;
     if meta.file_type().is_symlink() {
-        let link = fs::read_link(source)?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(link, to)?;
-        return Ok(());
+        return crate::accounts::fsx::link(&fs::read_link(source)?, to);
     }
     if meta.is_dir() {
         crate::accounts::fsx::mkdir_private(to)?;

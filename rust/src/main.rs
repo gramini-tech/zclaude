@@ -44,6 +44,9 @@ fn main() -> std::process::ExitCode {
     if argv.first().map(String::as_str) == Some("keep") {
         return cdeck::native::keep::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
     }
+    if argv.first().map(String::as_str) == Some("fence") {
+        return cdeck::native::fence::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
+    }
     let env = Env::process();
     if let [first, id, rest @ ..] = argv.as_slice()
         && first == "session"

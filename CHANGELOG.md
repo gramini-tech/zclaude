@@ -32,6 +32,15 @@ The program, its folder, its variables, its services and its extension are calle
   `autoCompactWindow` of your settings. What you said stays word for word.
 - A conversation that moves from GLM or Gemini to Claude goes on: thinking and MCP calls that Anthropic did not write are
   taken out of the request, where it used to answer every later turn with "Invalid `signature` in `thinking` block".
+- Native asks before what needs your word. The modes are those of Claude Code (plan, ask, edits, auto, bypass); your
+  `allow`, `ask` and `deny` rules and your hooks are read from the same settings and count the same way. What a project
+  brings along (hooks, MCP servers, rules that loosen) waits until you have said yes to it once.
+- On macOS and Linux a command can write only in the project, in folders you declared, in temporary folders and in the
+  caches of tools, and cannot read where logins are kept. The system enforces it, for every program the command starts;
+  the network stays open. The folders that `ai-rules/hooks/write_fence.py` leaves open are open here too.
+- Windows has no such fence, because bash and Node cannot run in the only one that needs no administrator. Native asks
+  there before each command that does more than read. It uses the bash that comes with Git for Windows.
+- On Windows, Sync says when it cannot make a link; it used to delete the file and report "linked".
 
 ## 0.7.0: zclaude in Rust
 

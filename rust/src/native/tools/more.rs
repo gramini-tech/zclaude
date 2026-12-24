@@ -4,7 +4,7 @@
 //! from the last time it ran.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
@@ -16,14 +16,14 @@ use serde_json::{Value, json};
 use super::shell::{Keeper, ShellEnv};
 use super::{Cx, Done, Tool, Touch, kept};
 use crate::native::boot::skills::{Skill, first_sentence};
+use crate::native::gate::act::{Act, real};
 use crate::native::mcp::{Card, Client, McpError, Offer, Server};
+use crate::native::{files, shell_env};
 use crate::session::block::Block;
 use crate::session::event::RunEnd;
 
 /// A server that nobody has asked for this long is stopped.
 const IDLE: Duration = Duration::from_secs(600);
-/// How long to wait for the variables of the person's shell, which say where programs are.
-const ENV_WAIT: Duration = Duration::from_secs(5);
 /// Tools that a search shows with how to call them.
 const FOUND: usize = 8;
 /// What is shown of a result; all of it is a pile.
@@ -33,7 +33,7 @@ const SCHEMA: usize = 4 * 1024;
 
 pub struct More;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct Input {
     find: Option<String>,
     #[serde(rename = "use")]
@@ -73,6 +73,24 @@ impl Tool for More {
         }
     }
 
+    fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
+        let input: Input = serde_json::from_value(input.clone()).unwrap_or_default();
+        match (input.tool, input.skill) {
+            (Some(tool), _) => {
+                // As hooks and rules know it.
+                let name = format!("mcp__{}", tool.replacen('.', "__", 1));
+                let given = if input.args.is_null() {
+                    json!({})
+                } else {
+                    input.args
+                };
+                vec![Act::other(&name, given)]
+            }
+            (None, Some(skill)) => vec![Act::harmless("Skill", json!({ "skill": skill }))],
+            _ => vec![],
+        }
+    }
+
     fn run(&self, input: &Value, cx: &Cx) -> Done {
         let input: Input = match serde_json::from_value(input.clone()) {
             Ok(input) => input,
@@ -102,7 +120,9 @@ pub struct Shelf {
     /// Servers used for the first time, whose own words are to be passed on.
     met: Mutex<Vec<String>>,
     skills: RwLock<Arc<Vec<Skill>>>,
-    servers: Vec<Arc<Slot>>,
+    servers: RwLock<Vec<Arc<Slot>>>,
+    /// How to start one; none for a shelf that stays empty.
+    way: Option<(Way, PathBuf)>,
 }
 
 /// One server: what it offers, and the program when it runs.
@@ -139,34 +159,37 @@ impl Shelf {
             cwd,
             runtime: tokio::runtime::Handle::current(),
         };
-        let servers = servers
-            .into_iter()
-            .map(|server| {
-                let remembered = cache.join(format!("{}.json", server.mark()));
-                let card: Option<Card> = std::fs::read(&remembered)
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-                let is_new = card.is_none();
-                let slot = Arc::new(Slot {
-                    server,
-                    way: way.clone(),
-                    remembered,
-                    card: Mutex::new(card),
-                    client: Mutex::default(),
-                    trouble: Mutex::default(),
-                });
-                if is_new {
-                    let slot = Arc::clone(&slot);
-                    std::thread::spawn(move || slot.client().map(|_| ()));
-                }
-                slot
-            })
-            .collect();
-        Self {
+        let shelf = Self {
             met: Mutex::default(),
             skills: RwLock::new(Arc::new(skills)),
-            servers,
-        }
+            servers: RwLock::default(),
+            way: Some((way, cache.to_owned())),
+        };
+        shelf.set_servers(servers);
+        shelf
+    }
+
+    /// Have these from now on. One that stays as it was goes on running.
+    pub fn set_servers(&self, servers: Vec<Server>) {
+        let Some((way, cache)) = &self.way else {
+            return;
+        };
+        let had = self.slots();
+        let slots = servers.into_iter().map(|server| {
+            let same =
+                |s: &&Arc<Slot>| s.server.name == server.name && s.server.mark() == server.mark();
+            if let Some(slot) = had.iter().find(same) {
+                return Arc::clone(slot);
+            }
+            Slot::new(server, way.clone(), cache)
+        });
+        let slots = slots.collect();
+        *self.servers.write().unwrap_or_else(PoisonError::into_inner) = slots;
+    }
+
+    fn slots(&self) -> Vec<Arc<Slot>> {
+        let servers = self.servers.read().unwrap_or_else(PoisonError::into_inner);
+        servers.clone()
     }
 
     pub fn skills(&self) -> Arc<Vec<Skill>> {
@@ -180,7 +203,7 @@ impl Shelf {
     /// How each server stands, in words that change only when something did.
     #[must_use]
     pub fn stands(&self) -> BTreeMap<String, String> {
-        self.servers
+        self.slots()
             .iter()
             .map(|slot| (slot.server.name.clone(), slot.stands()))
             .collect()
@@ -200,8 +223,8 @@ impl Shelf {
             .collect()
     }
 
-    fn slot(&self, name: &str) -> Option<&Arc<Slot>> {
-        self.servers.iter().find(|s| s.server.name == name)
+    fn slot(&self, name: &str) -> Option<Arc<Slot>> {
+        self.slots().into_iter().find(|s| s.server.name == name)
     }
 
     fn open(&self, name: &str) -> Done {
@@ -278,7 +301,7 @@ impl Shelf {
     }
 
     fn cards(&self) -> BTreeMap<String, Card> {
-        self.servers
+        self.slots()
             .iter()
             .filter_map(|s| Some((s.server.name.clone(), locked(&s.card).clone()?)))
             .collect()
@@ -313,7 +336,7 @@ impl Shelf {
         let Some((slot, tool)) = found else {
             return Done::failed(format!(
                 "There is no {name:?}: name it as server.tool. The servers are: {}.",
-                names(self.servers.iter().map(|s| &*s.server.name))
+                names(self.slots().iter().map(|s| &*s.server.name))
             ));
         };
         let input = if input.is_null() {
@@ -346,6 +369,27 @@ impl Shelf {
 }
 
 impl Slot {
+    fn new(server: Server, way: Way, cache: &Path) -> Arc<Self> {
+        let remembered = cache.join(format!("{}.json", server.mark()));
+        let card: Option<Card> = std::fs::read(&remembered)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let is_new = card.is_none();
+        let slot = Arc::new(Self {
+            server,
+            way,
+            remembered,
+            card: Mutex::new(card),
+            client: Mutex::default(),
+            trouble: Mutex::default(),
+        });
+        if is_new {
+            let slot = Arc::clone(&slot);
+            std::thread::spawn(move || slot.client().map(|_| ()));
+        }
+        slot
+    }
+
     fn stands(&self) -> String {
         if let Some(trouble) = &*locked(&self.trouble) {
             return trouble.to_string();
@@ -391,7 +435,7 @@ impl Slot {
             .map_err(std::io::Error::other)
             .and_then(|bytes| {
                 std::fs::create_dir_all(self.remembered.parent().unwrap_or(&self.remembered))?;
-                crate::native::files::write(&self.remembered, &bytes)
+                files::write(&real(&self.remembered), &bytes)
             });
         if let Err(error) = written {
             tracing::debug!(%error, "what a server offers is not remembered");
@@ -441,11 +485,7 @@ impl Way {
         if matches!(self.keeper, Keeper::Here) {
             return None;
         }
-        let until = std::time::Instant::now() + ENV_WAIT;
-        while self.env.get().is_none() && std::time::Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        self.env.get()
+        shell_env::wait(&self.env)
     }
 }
 
@@ -603,7 +643,7 @@ mod tests {
             // The next session knows what it offers without starting it.
             let next = shelf(dir.path());
             assert_eq!(next.stands().get("fake").unwrap(), "2 tools");
-            assert!(next.servers.iter().all(|s| locked(&s.client).is_none()));
+            assert!(next.slots().iter().all(|s| locked(&s.client).is_none()));
         })
         .await
         .unwrap();

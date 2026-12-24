@@ -1,0 +1,129 @@
+//! How much a session may do without asking.
+
+use serde_json::Value;
+
+use crate::model::paths::Home;
+use crate::native::boot::settings::{Level, Settings};
+use crate::session::event::{Body, Event};
+
+/// Strictest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Mode {
+    /// Reads, and writes nothing but its plan.
+    Plan,
+    /// Asks before it changes a file or leaves the fence.
+    Ask,
+    /// Asks before it leaves the fence.
+    Edits,
+    /// What leaves the fence is checked by a model; the person is asked where none can.
+    Auto,
+    Bypass,
+}
+
+/// The value of an order that sets it.
+pub const KEY: &str = "mode";
+
+impl Mode {
+    /// By our word or Claude Code's.
+    #[must_use]
+    pub fn of(word: &str) -> Option<Self> {
+        Some(match word {
+            "plan" => Self::Plan,
+            "ask" | "claude" | "default" | "dontAsk" => Self::Ask,
+            "edits" | "acceptEdits" => Self::Edits,
+            "auto" => Self::Auto,
+            "bypass" | "bypassPermissions" => Self::Bypass,
+            _ => return None,
+        })
+    }
+
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Ask => "ask",
+            Self::Edits => "edits",
+            Self::Auto => "auto",
+            Self::Bypass => "bypass",
+        }
+    }
+
+    /// Claude Code's word, for hooks.
+    #[must_use]
+    pub const fn theirs(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Ask => "default",
+            Self::Edits => "acceptEdits",
+            Self::Auto => "auto",
+            Self::Bypass => "bypassPermissions",
+        }
+    }
+
+    /// The one a session has: what was last set in it, else what the person chose for all. A
+    /// project may only make it stricter.
+    #[must_use]
+    pub fn at_start(home: &Home, settings: &Settings, headless: bool, events: &[Event]) -> Self {
+        if let Some(set) = events.iter().rev().find_map(set_by) {
+            return set;
+        }
+        let of_layer = |level: Level| {
+            let layer = settings.layers.iter().find(|l| l.level == level)?;
+            let mode = layer.value.pointer("/permissions/defaultMode")?;
+            Self::of(mode.as_str()?)
+        };
+        let own = Self::of(crate::model::settings::permission_mode(home));
+        let mut mode = own
+            .filter(|m| *m != Self::Ask)
+            .or_else(|| of_layer(Level::Person))
+            .unwrap_or(Self::Ask);
+        if headless {
+            // Nobody sits there to say yes to each edit, and each can be taken back.
+            mode = mode.max(Self::Edits);
+        }
+        for level in [Level::Project, Level::Local] {
+            mode = of_layer(level).map_or(mode, |theirs| mode.min(theirs));
+        }
+        mode
+    }
+}
+
+fn set_by(event: &Event) -> Option<Mode> {
+    match &event.body {
+        Body::Set { values } => Mode::of(values.get(KEY).and_then(Value::as_str)?),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::native::boot::testkit::scratch;
+
+    #[test]
+    fn a_project_makes_the_mode_stricter_and_never_looser() {
+        let at = scratch("");
+        let home = Home::at(at.places.root.join("deck"));
+        let set = |file: &str, mode: &str| {
+            let text = json!({"permissions": {"defaultMode": mode}}).to_string();
+            if file == "person" {
+                at.config("settings.json", &text);
+            } else {
+                at.work(".claude/settings.json", &text);
+            }
+        };
+        let mode = |headless| {
+            let settings = Settings::read(&at.places).unwrap();
+            Mode::at_start(&home, &settings, headless, &[])
+        };
+        assert_eq!((mode(false), mode(true)), (Mode::Ask, Mode::Edits));
+        set("person", "auto");
+        assert_eq!(mode(false), Mode::Auto);
+        set("project", "bypassPermissions");
+        assert_eq!(mode(false), Mode::Auto);
+        set("project", "plan");
+        assert_eq!(mode(true), Mode::Plan);
+    }
+}

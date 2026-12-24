@@ -328,11 +328,16 @@ fn write_file(
             .map_err(|e| SyncError::local(format!("could not make {}: {e}", parent.display())))?;
     }
     if given.link {
-        let _ = std::fs::remove_file(file);
         let target = String::from_utf8_lossy(content).into_owned();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(expand_path(&target, &home), file)
-            .map_err(|e| SyncError::local(format!("could not link {}: {e}", file.display())))?;
+        // Beside it first: where the system refuses a link, what was there stays.
+        let tmp = file.with_extension(format!("{}.link", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        crate::accounts::fsx::link(Path::new(&expand_path(&target, &home)), &tmp)
+            .and_then(|()| std::fs::rename(&tmp, file))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                SyncError::local(format!("could not link {}: {e}", file.display()))
+            })?;
         return Ok(format!("{entry} linked"));
     }
     let bytes = expand_bytes(content, &home);
@@ -359,7 +364,11 @@ fn remove(file: &Path, entry: &str) -> String {
     format!("{entry} removed")
 }
 
-fn write_bytes(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+fn write_bytes(
+    file: &Path,
+    bytes: &[u8],
+    #[cfg_attr(not(unix), allow(unused_variables))] mode: u32,
+) -> std::io::Result<()> {
     let tmp = file.with_extension(format!(
         "{}.{}.tmp",
         std::process::id(),

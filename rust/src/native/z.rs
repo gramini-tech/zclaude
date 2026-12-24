@@ -8,13 +8,14 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::cancel::Cancel;
 use super::tools::{self, Cx};
 use crate::session::block::say_all;
 use crate::session::event::RunEnd;
@@ -47,7 +48,13 @@ pub struct Door {
 
 impl Door {
     /// Listen for the calls of this session's commands. Must be called within the runtime.
-    pub fn open(cx: Cx, program: &Path, folder: &Path) -> std::io::Result<Self> {
+    /// `cancel` is always the running turn's.
+    pub fn open(
+        cx: Cx,
+        cancel: Arc<Mutex<Cancel>>,
+        program: &Path,
+        folder: &Path,
+    ) -> std::io::Result<Self> {
         let names = folder.join("bin");
         name_it(program, &names)?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -64,7 +71,10 @@ impl Door {
                 if is_closed.load(Ordering::SeqCst) {
                     return;
                 }
-                let (cx, word, runtime) = (cx.clone(), word.clone(), runtime.clone());
+                let (mut cx, word, runtime) = (cx.clone(), word.clone(), runtime.clone());
+                let now = cancel.lock().unwrap_or_else(PoisonError::into_inner);
+                cx.cancel = now.clone();
+                drop(now);
                 std::thread::spawn(move || {
                     // Some tools reach out, which needs the runtime.
                     let _inside = runtime.enter();
@@ -137,7 +147,7 @@ fn answer(ask: &Ask, cx: &Cx) -> (bool, String) {
             ),
         );
     };
-    let done = tool.run(&ask.input, cx);
+    let done = cx.gate.perform(tool, None, &ask.input, cx);
     (done.how == RunEnd::Ok, say_all(&done.shown))
 }
 
@@ -221,7 +231,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_script_reaches_the_tools_of_its_session_and_nobody_else_does() {
         let (dir, cx) = cx();
-        let door = Door::open(cx.clone(), Path::new("/bin/ls"), dir.path()).unwrap();
+        let door =
+            Door::open(cx.clone(), Arc::default(), Path::new("/bin/ls"), dir.path()).unwrap();
         let (names, at) = door.vars();
         assert_eq!(
             std::fs::read_link(names.join("z")).unwrap(),

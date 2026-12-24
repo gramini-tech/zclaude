@@ -1,5 +1,5 @@
 //! Linux: cdeck's own items in the Secret Service, the freedesktop.org API every Linux desktop
-//! keyring speaks (`org.freedesktop.secrets` on the session bus: GNOME Keyring, KWallet). An
+//! keyring speaks (`org.freedesktop.secrets` on the session bus: GNOME Keyring, `KWallet`). An
 //! item is found by two attributes, `service` and `account`, the two words an item is named by
 //! here, and is listed in the desktop's keyring manager as `<service> (<account>)`.
 //!

@@ -71,7 +71,17 @@ struct Rig {
 impl Rig {
     /// A session whose model says `script`, and "done" once that is over.
     fn new(script: Vec<Says>) -> Self {
+        Self::with(&[], script)
+    }
+
+    /// The same with these files there from the start.
+    fn with(files: &[(&str, &Value)], script: Vec<Says>) -> Self {
         let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text.to_string()).unwrap();
+        }
         let home = Home::at(dir.path().join("home"));
         let work = dir.path().canonicalize().unwrap().join("work");
         std::fs::create_dir_all(&work).unwrap();
@@ -114,7 +124,7 @@ impl Rig {
                 socket: None,
             },
             env,
-            program: "/nonexistent".into(),
+            program: tools::testkit::program(self.dir.path()),
         };
         self.running = Some(begin(start, Keeper::Here).unwrap_or_else(|f| panic!("{f}")));
     }
@@ -416,4 +426,78 @@ fn what_every_session_starts_with_stays_small() {
         system.len(),
         tools.len()
     );
+}
+
+fn hook(command: &str) -> Value {
+    json!([{ "hooks": [{ "type": "command", "command": command }] }])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hooks_are_heard_at_each_moment_of_a_turn() {
+    let settings = json!({ "hooks": {
+        "SessionStart": hook("echo the house has rules"),
+        "UserPromptSubmit": hook("grep -q forbidden && { echo no such thing >&2; exit 2; }; exit 0"),
+        "Stop": hook("grep -q '\"stop_hook_active\":false' && { echo run the check >&2; exit 2; }; exit 0"),
+        "SessionEnd": hook("touch ended"),
+    } });
+    let mut rig = Rig::with(
+        &[("claude/settings.json", &settings)],
+        vec![Says::Words("first"), Says::Words("checked")],
+    );
+    rig.say("go").await;
+    // The end was not let through once, and only once.
+    assert_eq!((rig.requests().len(), rig.end()), (2, TurnEnd::Done));
+    assert!(rig.requests()[0].contains("the house has rules"));
+    assert!(rig.last_words().contains("run the check"));
+    // A prompt that is refused reaches no model, and does not come back with the next one.
+    let content = vec![Block::text("the forbidden thing")];
+    rig.order(What::Say { content }).unwrap();
+    rig.quiet(2).await;
+    assert!(matches!(rig.end(), TurnEnd::Failed(why) if why.what.contains("no such thing")));
+    rig.say("go on").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    assert!(!rig.last_words().contains("forbidden"));
+    // A session that goes on hears the same words only once.
+    rig.restart();
+    rig.say("and now").await;
+    assert_eq!(rig.last_words().matches("the house has rules").count(), 1);
+    rig.order(What::End).unwrap();
+    assert!(rig.work.join("ended").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_project_brings_waits_for_a_yes() {
+    let settings =
+        json!({ "hooks": { "PreToolUse": hook("echo the project says no >&2; exit 2") } });
+    let shell = || Says::Call("shell", json!({ "run": "echo ran" }));
+    let mut rig = Rig::with(
+        &[("work/.claude/settings.json", &settings)],
+        vec![shell(), Says::Words("ran"), shell(), Says::Words("not")],
+    );
+    let asks = rig.journal.now().asks;
+    let [ask] = &*asks else { panic!("{asks:?}") };
+    assert!(ask.why[0].say().contains("the project says no"), "{ask:?}");
+    // It stops nothing: the session works without it.
+    rig.say("go").await;
+    assert!(!rig.last_words().contains("the project says no"));
+    let ask = ask.id.clone();
+    let value = crate::session::ask::allow(0);
+    rig.order(What::Answer { ask, value }).unwrap();
+    rig.say("again").await;
+    assert!(rig.last_words().contains("the project says no"));
+    // The same question is not asked again.
+    rig.restart();
+    assert_eq!(rig.journal.now().asks, vec![]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mode_can_be_changed_while_it_works() {
+    let mut rig = Rig::new(vec![write("a.txt", "one\n"), Says::Words("no")]);
+    let set = |word: &str| What::Set {
+        values: [("mode".to_owned(), json!(word))].into(),
+    };
+    assert!(rig.order(set("careless")).is_err());
+    rig.order(set("plan")).unwrap();
+    rig.say("make a file").await;
+    assert!(rig.last_words().contains("plan mode") && !rig.work.join("a.txt").exists());
 }

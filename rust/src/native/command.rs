@@ -72,6 +72,106 @@ const GIT_READS: [&str; 11] = [
     "status",
 ];
 
+/// The commands that a line is made of, those inside `$(..)` and brackets too.
+#[must_use]
+pub fn parts(command: &str) -> Vec<String> {
+    scan(command).0
+}
+
+/// Whether a line is only commands side by side: nothing substituted, nothing written to a file.
+/// Then it does what its parts say.
+#[must_use]
+pub fn plain(command: &str) -> bool {
+    scan(command).1
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum In {
+    Code,
+    Double,
+}
+
+fn scan(command: &str) -> (Vec<String>, bool) {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut is_plain = true;
+    let mut within = vec![In::Code];
+    let mut chars = command.chars().peekable();
+    let mut last = ' ';
+    while let Some(c) = chars.next() {
+        let at = within.last().copied().unwrap_or(In::Code);
+        let mut cut = |part: &mut String| parts.push(std::mem::take(part));
+        match (c, at) {
+            ('\\', _) => {
+                part.push(c);
+                part.extend(chars.next());
+            }
+            ('\'', In::Code) => {
+                part.push(c);
+                for c in chars.by_ref() {
+                    part.push(c);
+                    if c == '\'' {
+                        break;
+                    }
+                }
+            }
+            ('"', In::Double) => {
+                within.pop();
+                part.push(c);
+            }
+            ('"', In::Code) => {
+                within.push(In::Double);
+                part.push(c);
+            }
+            ('$', _) if chars.peek() == Some(&'(') => {
+                chars.next();
+                is_plain = false;
+                within.push(In::Code);
+                cut(&mut part);
+            }
+            // The end of one looks like its beginning, and both only cut.
+            ('`', _) => {
+                is_plain = false;
+                cut(&mut part);
+            }
+            ('(', In::Code) => {
+                is_plain = false;
+                within.push(In::Code);
+                cut(&mut part);
+            }
+            (')', In::Code) => {
+                if within.len() > 1 {
+                    within.pop();
+                }
+                cut(&mut part);
+            }
+            // `2>&1` and `&>file` are no separators.
+            ('&', In::Code) if last == '>' || chars.peek() == Some(&'>') => part.push(c),
+            ('&' | '|' | ';' | '\n', In::Code) => cut(&mut part),
+            ('>', In::Code) => {
+                let rest: String = chars.clone().take(16).collect();
+                let rest = rest.trim_start_matches('>').trim_start();
+                is_plain &= rest.starts_with(['&', '>']) || is_nowhere(rest);
+                part.push(c);
+            }
+            ('<', In::Code) => {
+                is_plain &= chars.peek() != Some(&'<') && last != '<';
+                part.push(c);
+            }
+            _ => part.push(c),
+        }
+        last = c;
+    }
+    parts.push(part);
+    let parts = parts.iter().map(|p| p.trim()).filter(|p| !p.is_empty());
+    (parts.map(str::to_owned).collect(), is_plain)
+}
+
+fn is_nowhere(rest: &str) -> bool {
+    rest.strip_prefix("/dev/null")
+        .is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || "/._-".contains(c)))
+}
+
 /// Whether a command can be known to change nothing.
 #[must_use]
 pub fn only_reads(command: &str) -> bool {
@@ -113,6 +213,29 @@ fn reads(piece: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_is_told_by_its_commands_also_those_inside_others() {
+        for (line, expected, is_plain) in [
+            (
+                "a b && c | d; e & f\ng",
+                vec!["a b", "c", "d", "e", "f", "g"],
+                true,
+            ),
+            ("a 'b; c' \"d && e\"", vec!["a 'b; c' \"d && e\""], true),
+            ("a 2>&1 >/dev/null", vec!["a 2>&1 >/dev/null"], true),
+            ("a > b", vec!["a > b"], false),
+            ("a >/dev/nullx", vec!["a >/dev/nullx"], false),
+            ("a \"$(b c)\" d", vec!["a \"", "b c", "\" d"], false),
+            ("(a; b) `c`", vec!["a", "b", "c"], false),
+            ("a \\; b", vec!["a \\; b"], true),
+            ("a <<E", vec!["a <<E"], false),
+            ("a &> b", vec!["a &> b"], false),
+        ] {
+            assert_eq!(parts(line), expected, "{line}");
+            assert_eq!(plain(line), is_plain, "{line}");
+        }
+    }
 
     #[test]
     fn only_what_is_known_to_read_counts_as_reading() {

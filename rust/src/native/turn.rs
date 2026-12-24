@@ -6,20 +6,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::boot::Boot;
 use super::cancel::Cancel;
 use super::compact::{self, TOKEN};
 use super::facts::{self, Here, Sources};
+use super::gate::hooks::{self, Heard};
 use super::model::{Model, NoReply, Reply, Served, UNREADABLE};
 use super::prompt;
 use super::tools::{self, Cx, Done, Touch};
 use super::window::Window;
 use crate::harness::Live;
 use crate::model::env::Env;
-use crate::session::block::Block;
-use crate::session::event::{Author, Body, Call, Event, Fault, Part, RunEnd, Stop, TurnEnd, calls};
+use crate::session::block::{Block, say_all};
+use crate::session::event::{Author, Body, Call, Event, Fault, Part, Stop, TurnEnd, calls};
 use crate::session::ids::{ItemId, RequestId};
 use crate::session::journal::Journal;
 use crate::session::log::{LogError, Tail};
@@ -38,6 +39,8 @@ const GO_ON: u32 = 3;
 /// The same call with the same result this often gets a word, and this often ends the turn.
 const REPEATS_TOLD: u32 = 3;
 const REPEATS_END: u32 = 6;
+/// A turn that hooks do not let end goes on at most this often.
+const SENT_BACK: u32 = 5;
 /// What a reply says that leaves something for later.
 const PROMISES: [&str; 9] = [
     "i'll report back",
@@ -84,6 +87,10 @@ pub struct Loop {
     full: Option<(u64, usize)>,
     /// Whether something was run since facts were last read.
     ran: bool,
+    /// Whether hooks know that the session has started.
+    has_begun: bool,
+    /// A prompt that a hook refused, by its event: it is taken back once the turn has ended.
+    refused: Option<u64>,
 }
 
 /// What the loop keeps in mind during one turn.
@@ -92,6 +99,8 @@ struct Mind {
     went_on: u32,
     was_empty: bool,
     has_promised: bool,
+    /// How often a hook did not let the turn end.
+    sent_back: u32,
     /// The window was rolled and nothing has come of it yet: rolling again would not help.
     has_rolled: bool,
     last: Option<(String, Value, String)>,
@@ -116,6 +125,8 @@ impl Loop {
             served: None,
             full: None,
             ran: false,
+            has_begun: false,
+            refused: None,
         })
     }
 
@@ -127,11 +138,65 @@ impl Loop {
             let Some(how) = self.step(cancel, &mut mind).await? else {
                 continue;
             };
+            if let TurnEnd::Failed(fault) = &how {
+                let more = json!({ "error": fault.what });
+                self.moment(hooks::STOP_FAILURE, "", more).await;
+            }
             // A turn that is done reads first what was said in the meantime.
             let upto = (how == TurnEnd::Done).then(|| self.window.seq());
             if self.journal.end(upto, how)? {
+                if let Some(to) = self.refused.take() {
+                    self.journal.append(Body::Rewound {
+                        to,
+                        touched: vec![],
+                        left: vec![],
+                    })?;
+                }
                 return Ok(());
             }
+        }
+    }
+
+    /// Run the hooks for a moment, on a thread of their own, and tell the model what they add.
+    async fn moment(&self, event: &'static str, subject: &str, more: Value) -> Heard {
+        let laws = self.cx.gate.laws();
+        if !laws.hooks.listen(event) {
+            return Heard::default();
+        }
+        let (gate, subject) = (Arc::clone(&self.cx.gate), subject.to_owned());
+        let heard = tokio::task::spawn_blocking(move || gate.moment(event, &subject, &more)).await;
+        heard.unwrap_or_else(|error| {
+            tracing::error!(%error, "the hooks were not run");
+            Heard::default()
+        })
+    }
+
+    /// Hooks may say something as a session starts, goes on, or has a new window. It is told
+    /// when it is something else than last time.
+    async fn begin(&mut self, how: &str) -> Result<(), LogError> {
+        self.has_begun = true;
+        let heard = self
+            .moment(hooks::START, how, json!({ "source": how }))
+            .await;
+        let text = heard.context.join("\n\n");
+        let key = "hook.start";
+        let was = self.window.told().get(key).and_then(Value::as_str);
+        if !text.is_empty() && was != Some(&text) {
+            let told = facts::tell(key, json!(text), text.clone(), None);
+            self.journal.append(told)?;
+        }
+        Ok(())
+    }
+
+    /// Read the settings, and everything else that a session starts from, again.
+    fn reread(&mut self) {
+        match Boot::read(self.boot.places.clone(), &self.env) {
+            Ok(boot) => {
+                self.cx.gate.renew(&boot);
+                self.cx.more.set_servers(boot.servers.clone());
+                self.boot = Arc::new(boot);
+            }
+            Err(fault) => tracing::warn!(%fault, "the settings stay as they were"),
         }
     }
 
@@ -157,7 +222,7 @@ impl Loop {
     pub async fn compact(&mut self, cancel: &Cancel) -> Result<(), LogError> {
         self.catch_up()?;
         if self.window.messages().len() > 1 {
-            self.roll(cancel).await?;
+            self.roll(cancel, "manual").await?;
         }
         self.wished.store(false, Ordering::SeqCst);
         Ok(())
@@ -228,7 +293,10 @@ impl Loop {
     }
 
     /// Fold the conversation up. `false`: it was stopped, and nothing has changed.
-    async fn roll(&mut self, cancel: &Cancel) -> Result<bool, LogError> {
+    async fn roll(&mut self, cancel: &Cancel, by: &str) -> Result<bool, LogError> {
+        let _ = self
+            .moment(hooks::COMPACT, by, json!({ "trigger": by }))
+            .await;
         let mut summary = None;
         for _ in 0..2 {
             let body = self
@@ -257,12 +325,11 @@ impl Loop {
         counted.retain(|event| event.seq <= upto);
         let carried = compact::carried(&counted, self.window.messages(), summary.as_deref());
         // The next window starts from the files as they are now.
-        match Boot::read(self.boot.places.clone(), &self.env) {
-            Ok(boot) => self.boot = Arc::new(boot),
-            Err(fault) => tracing::warn!(%fault, "the settings stay as they were"),
-        }
+        self.reread();
         self.open(Some(carried), upto)?;
         self.full = None;
+        self.catch_up()?;
+        self.begin("compact").await?;
         Ok(true)
     }
 
@@ -279,6 +346,27 @@ impl Loop {
         let weight = self.window.weight();
         let (known, then) = self.full.unwrap_or((0, 0));
         known + (weight.saturating_sub(then) / TOKEN) as u64
+    }
+
+    /// Let hooks see what the person said and no request has read yet; the turn's end when they
+    /// refuse it.
+    async fn submit(&mut self) -> Result<Option<TurnEnd>, LogError> {
+        for (seq, (_, said)) in self.unread.clone() {
+            let more = json!({ "prompt": say_all(&said) });
+            let heard = self.moment(hooks::PROMPT, "", more).await;
+            if heard.denies() {
+                self.refused = Some(seq);
+                return Ok(Some(TurnEnd::Failed(Fault::new(format!(
+                    "A hook refused the prompt: {}",
+                    heard.reason
+                )))));
+            }
+            for text in heard.context {
+                self.journal
+                    .append(facts::tell("hook", Value::Null, text, None))?;
+            }
+        }
+        Ok(None)
     }
 
     /// Tell what is new before a request.
@@ -329,7 +417,21 @@ impl Loop {
         if cancel.is_cancelled() {
             return Ok(Some(TurnEnd::Stopped));
         }
+        if self.cx.gate.take_stale() {
+            self.reread();
+        }
         self.catch_up()?;
+        if !self.has_begun {
+            let is_new = self.window.is_unused();
+            self.begin(if is_new { "startup" } else { "resume" })
+                .await?;
+        }
+        if let Some(end) = self.submit().await? {
+            return Ok(Some(end));
+        }
+        if let Some(why) = self.cx.gate.take_halt() {
+            return Ok(Some(halted(&why)));
+        }
         self.tell_facts().await?;
         let (size, room) = (self.size(), self.room());
         let is_full = room.is_some_and(|room| size + RESERVE.min(room / 5) > room);
@@ -436,8 +538,27 @@ impl Loop {
                 )?;
                 Ok(None)
             }
-            _ => Ok(Some(TurnEnd::Done)),
+            _ => self.finish(parts, mind).await,
         }
+    }
+
+    /// The model has nothing left to do; a hook may see that otherwise.
+    async fn finish(&self, parts: &[Part], mind: &mut Mind) -> Result<Option<TurnEnd>, LogError> {
+        let more = json!({
+            "stop_hook_active": mind.sent_back > 0,
+            "last_assistant_message": text_of(parts),
+        });
+        let heard = self.moment(hooks::STOP, "", more).await;
+        if let Some(why) = self.cx.gate.take_halt() {
+            tracing::info!(why, "a hook ends the turn");
+            return Ok(Some(TurnEnd::Done));
+        }
+        if !heard.denies() || mind.sent_back >= SENT_BACK {
+            return Ok(Some(TurnEnd::Done));
+        }
+        mind.sent_back += 1;
+        self.tell("hook", &heard.reason)?;
+        Ok(None)
     }
 
     fn has_promised(&self, parts: &[Part]) -> bool {
@@ -451,7 +572,7 @@ impl Loop {
     }
 
     async fn rolled(&mut self, cancel: &Cancel) -> Result<Option<TurnEnd>, LogError> {
-        let done = self.roll(cancel).await?;
+        let done = self.roll(cancel, "auto").await?;
         Ok((!done).then_some(TurnEnd::Stopped))
     }
 
@@ -501,7 +622,7 @@ impl Loop {
                 running.spawn_blocking(move || {
                     let began = Instant::now();
                     let done = run_one(&call, &cx);
-                    let said = crate::session::block::say_all(&done.shown);
+                    let said = say_all(&done.shown);
                     journal
                         .append_timed(
                             Body::Ran {
@@ -528,6 +649,9 @@ impl Loop {
                     // model is told as such.
                     Err(error) => tracing::error!(%error, "a tool broke"),
                 }
+            }
+            if let Some(why) = self.cx.gate.take_halt() {
+                return Ok(Some(halted(&why)));
             }
         }
         Ok(None)
@@ -559,6 +683,10 @@ impl Loop {
             ))
         }))
     }
+}
+
+fn halted(why: &str) -> TurnEnd {
+    TurnEnd::Failed(Fault::new(format!("A hook ended the turn: {why}")))
 }
 
 /// The words of a reply; `None` when it has none.
@@ -601,10 +729,7 @@ fn run_one(call: &Call, cx: &Cx) -> Done {
         );
     }
     if cx.cancel.is_cancelled() {
-        return Done {
-            how: RunEnd::Stopped,
-            ..Done::ok(vec![])
-        };
+        return Done::stopped();
     }
-    tool.run(&call.input, cx)
+    cx.gate.perform(tool, Some(&call.id), &call.input, cx)
 }

@@ -149,8 +149,8 @@ impl Sse {
 // The block state machine.
 
 /// Turns provider parts into Anthropic stream events for one message: `message_start` on
-/// the first content, a block per text or `tool_use` run (a foreign provider's reasoning
-/// never becomes a thinking block), and `message_delta` plus
+/// the first content, a block per text or `tool_use` run (reasoning
+/// only where its provider wants it back: its signature then names that provider), and `message_delta` plus
 /// `message_stop` once. A `tool_use` block stays open until the next block opens or the
 /// message ends, so a usage-only chunk between them closes nothing.
 #[derive(Debug)]
@@ -167,6 +167,7 @@ pub struct Blocks {
 enum Kind {
     Text,
     Tool,
+    Thinking,
 }
 
 impl Blocks {
@@ -248,6 +249,40 @@ impl Blocks {
                     "delta": {"type": "input_json_delta", "partial_json": input.to_string()}}),
         ));
         out
+    }
+
+    /// Reasoning that goes back to its provider later: opens a block of it (also for no text,
+    /// when it is there for its signature alone), or goes on with the open one.
+    pub fn thinking(&mut self, text: &str) -> Vec<Bytes> {
+        let mut out = self.ensure_started();
+        if self.open != Some(Kind::Thinking) {
+            self.open_block(
+                Kind::Thinking,
+                &json!({"type": "thinking", "thinking": "", "signature": ""}),
+                &mut out,
+            );
+        }
+        if !text.is_empty() {
+            out.push(self.delta(&json!({"type": "thinking_delta", "thinking": text})));
+        }
+        out
+    }
+
+    /// The open reasoning's signature, and its end. Nothing when none is open.
+    pub fn signature(&mut self, signature: &str) -> Vec<Bytes> {
+        if self.open != Some(Kind::Thinking) {
+            return Vec::new();
+        }
+        let mut out = vec![self.delta(&json!({"type": "signature_delta", "signature": signature}))];
+        self.close(&mut out);
+        out
+    }
+
+    fn delta(&self, delta: &Value) -> Bytes {
+        frame(
+            "content_block_delta",
+            &json!({"type": "content_block_delta", "index": self.next_index - 1, "delta": delta}),
+        )
     }
 
     /// The open block's `content_block_stop`, then `message_delta` with the stop reason and
@@ -508,6 +543,32 @@ mod tests {
                 "cut {cut}"
             );
         }
+    }
+
+    #[test]
+    fn reasoning_ends_with_its_signature_before_the_words_begin() {
+        let mut blocks = Blocks::new("m", "id".to_owned());
+        let mut out = blocks.thinking("a");
+        out.extend(blocks.signature("s"));
+        assert_eq!(blocks.signature("again"), Vec::<Bytes>::new());
+        out.extend(blocks.text("b"));
+        let seen: Vec<(String, u64)> = out
+            .iter()
+            .filter_map(|frame| {
+                let data = std::str::from_utf8(frame).unwrap().split_once("data: ")?.1;
+                let event: Value = serde_json::from_str(data.trim()).unwrap();
+                Some((event["type"].as_str()?.to_owned(), event["index"].as_u64()?))
+            })
+            .collect();
+        let expected = [
+            ("content_block_start", 0),
+            ("content_block_delta", 0),
+            ("content_block_delta", 0),
+            ("content_block_stop", 0),
+            ("content_block_start", 1),
+            ("content_block_delta", 1),
+        ];
+        assert_eq!(seen, expected.map(|(kind, n)| (kind.to_owned(), n)));
     }
 
     #[test]

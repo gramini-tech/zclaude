@@ -2,6 +2,7 @@
 //! a function from input to blocks; the gate, the fence and the order in which calls run are all
 //! worked out from what it may touch, so none of them has a list of tools.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,11 +10,15 @@ use serde_json::{Value, json};
 
 use super::cancel::Cancel;
 use super::files::Files;
+use super::gate::Gate;
+use super::gate::act::Act;
 use super::undo::Undo;
+use crate::session::ask::Ask;
 use crate::session::block::Block;
 use crate::session::event::{RunEnd, Touched};
 use crate::session::ids::PileId;
 use crate::session::journal::Journal;
+use crate::session::log::LogError;
 use crate::session::pile::Piles;
 
 pub mod ask;
@@ -31,6 +36,23 @@ pub trait Tool: Sync {
     fn input(&self) -> Value;
     /// What this call may touch.
     fn touch(&self, input: &Value) -> Touch;
+    /// The same in detail, for the gate: every single thing the call does, in the words that hooks
+    /// and permission rules know. None for one whose input makes no sense: `run` says why.
+    fn acts(&self, _: &Value, _: &Path) -> Vec<Act> {
+        vec![]
+    }
+    /// The input without some of its acts, where the others can be done alone.
+    fn without(&self, _: &Value, _: &[usize]) -> Option<Value> {
+        None
+    }
+    /// The input with another command in place of the one it runs.
+    fn with_command(&self, _: &Value, _: &str) -> Option<Value> {
+        None
+    }
+    /// What the person sees before they allow it; an error when it could not be done anyway.
+    fn preview(&self, _: &Value, _: &Cx) -> Result<Vec<Block>, String> {
+        Ok(vec![])
+    }
     /// Do it. Blocking: it runs on a thread of its own.
     fn run(&self, input: &Value, cx: &Cx) -> Done;
 }
@@ -59,6 +81,60 @@ pub struct Cx {
     pub undo: Arc<Undo>,
     pub more: Arc<more::Shelf>,
     pub net: Arc<web::Net>,
+    pub gate: Arc<Gate>,
+    /// The files that this call may change.
+    pub cleared: Cleared,
+}
+
+/// What came of asking the person.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    Given(Value),
+    /// The ask was closed without one.
+    Nobody,
+    /// The turn was stopped.
+    Stopped,
+}
+
+impl Cx {
+    /// Ask, and stand still until there is an answer. Blocking, within the runtime.
+    pub fn hear(&self, ask: Ask) -> Result<Answer, LogError> {
+        let id = ask.id.clone();
+        let answer = tokio::runtime::Handle::current().block_on(async {
+            tokio::select! {
+                answer = self.journal.ask(ask) => Some(answer),
+                () = self.cancel.cancelled() => None,
+            }
+        });
+        match answer {
+            Some(answer) => Ok(answer?.map_or(Answer::Nobody, Answer::Given)),
+            None => self.journal.void(&id).map(|()| Answer::Stopped),
+        }
+    }
+}
+
+/// The files that the gate has let a call change. A path is looked up again when it is written,
+/// and a link may have been put in its place since.
+#[derive(Debug, Clone, Default)]
+pub enum Cleared {
+    /// What does not come through the gate.
+    #[default]
+    None,
+    Only(Arc<BTreeSet<PathBuf>>),
+    #[cfg(test)]
+    All,
+}
+
+impl Cleared {
+    #[must_use]
+    pub fn holds(&self, path: &Path) -> bool {
+        match self {
+            Self::None => false,
+            Self::Only(paths) => paths.contains(path),
+            #[cfg(test)]
+            Self::All => true,
+        }
+    }
 }
 
 /// How a call ended.
@@ -78,6 +154,14 @@ impl Done {
             shown,
             full: None,
             touched: vec![],
+        }
+    }
+
+    #[must_use]
+    pub fn stopped() -> Self {
+        Self {
+            how: RunEnd::Stopped,
+            ..Self::ok(vec![])
         }
     }
 
@@ -192,6 +276,17 @@ fn pile_file(cx: &Cx, path: &str) -> Option<PathBuf> {
 pub(crate) mod testkit {
     use super::*;
 
+    /// Stands in for this program where a fence is put up by it: runs the command, unfenced.
+    #[cfg(unix)]
+    pub fn program(folder: &Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = folder.join("program");
+        let text = "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
     /// A scratch folder with a session in it.
     pub fn cx() -> (tempfile::TempDir, Cx) {
         let dir = tempfile::tempdir().unwrap();
@@ -209,6 +304,8 @@ pub(crate) mod testkit {
             undo: Arc::default(),
             more: Arc::default(),
             net: Arc::default(),
+            gate: Arc::new(Gate::open(&cwd)),
+            cleared: Cleared::All,
             journal,
             cwd,
         };

@@ -13,6 +13,8 @@ use super::boot::instructions::Instructions;
 use super::boot::skills::{self, Skill, first_sentence};
 use super::boot::taught::Taught;
 use super::boot::{Boot, Places};
+use super::gate::mark;
+use super::gate::mode::Mode;
 use super::model::Served;
 use super::tools::{Cx, shown_path};
 use crate::session::event::Body;
@@ -75,8 +77,8 @@ pub trait Fact: Sync {
     }
 }
 
-static ALL: [&dyn Fact; 8] = [
-    &Place, &Date, &Git, &Model, &Room, &Follow, &Skills, &Servers,
+static ALL: [&dyn Fact; 9] = [
+    &Place, &Date, &Git, &Model, &Leave, &Room, &Follow, &Skills, &Servers,
 ];
 
 /// The events that tell what is new against `told`, the last values of this window.
@@ -169,13 +171,6 @@ fn cut(text: &str) -> String {
 fn words(value: &Value, key: &str) -> String {
     let text = value.get(key).and_then(Value::as_str);
     text.unwrap_or_default().to_owned()
-}
-
-/// A short name for a text, to see that it changed.
-fn mark(text: &str) -> String {
-    use sha2::{Digest as _, Sha256};
-    let digest = Sha256::digest(text.as_bytes());
-    crate::model::paths::hex(digest.get(..8).unwrap_or_default())
 }
 
 /// The entries of a table that are new or different, and the names of those that are gone.
@@ -354,6 +349,71 @@ impl Fact for Model {
     }
 }
 
+/// What may be done without asking, and where commands can write.
+struct Leave;
+
+impl Fact for Leave {
+    fn key(&self) -> &'static str {
+        "mode"
+    }
+
+    fn read(&self, here: &Here<'_>) -> Option<Value> {
+        let laws = here.cx.gate.laws();
+        Some(json!({
+            "mode": here.cx.gate.mode().word(),
+            "writes": laws.fence.named(),
+            "missing": laws.fence.missing(),
+        }))
+    }
+
+    fn first(&self, now: &Value, here: &Here<'_>) -> String {
+        let writes = now.get("writes").and_then(Value::as_array);
+        let writes: Vec<&str> = writes
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let fence = match now.get("missing").and_then(Value::as_str) {
+            Some(why) => format!(
+                "Nothing holds commands back on this machine ({why}): write only in {} and in temporary folders.",
+                writes.join(", ")
+            ),
+            None => format!(
+                "Commands can write only in {}, in temporary folders and in the caches of tools.",
+                writes.join(", ")
+            ),
+        };
+        format!("{fence} {}", self.mode(now, here))
+    }
+
+    fn changed(&self, was: &Value, now: &Value, here: &Here<'_>) -> String {
+        if words(was, "mode") == words(now, "mode") {
+            return self.first(now, here);
+        }
+        self.mode(now, here)
+    }
+}
+
+impl Leave {
+    #[allow(clippy::unused_self)] // it belongs to the fact
+    fn mode(&self, now: &Value, here: &Here<'_>) -> String {
+        match Mode::of(&words(now, "mode")) {
+            Some(Mode::Plan) => format!(
+                "The session is in plan mode: change nothing. Read what you need, then write the plan into a file in {} and end your turn with where it is and what it decides. The user leaves plan mode when they agree.",
+                here.boot.places.config.join("plans").display()
+            ),
+            Some(Mode::Ask) => {
+                "The user is asked before a file is changed or something leaves these folders.".to_owned()
+            }
+            Some(Mode::Edits) => "The user is asked before something leaves these folders.".to_owned(),
+            Some(Mode::Auto) => {
+                "The user is not at hand: what leaves these folders is checked against what they asked for, and may be refused.".to_owned()
+            }
+            Some(Mode::Bypass) | None => "Nothing is asked: take care.".to_owned(),
+        }
+    }
+}
+
 struct Room;
 
 impl Fact for Room {
@@ -410,7 +470,7 @@ impl Fact for Follow {
     fn read(&self, here: &Here<'_>) -> Option<Value> {
         let marks: BTreeMap<String, String> = Self::texts(here)
             .into_iter()
-            .map(|(path, text)| (path, mark(&text)))
+            .map(|(path, text)| (path, mark([text.as_bytes()])))
             .collect();
         Some(json!(marks))
     }
@@ -448,7 +508,7 @@ impl Fact for Skills {
             .skills
             .iter()
             .filter(|s| s.offered)
-            .map(|s| (s.name.as_str(), mark(&s.about)))
+            .map(|s| (s.name.as_str(), mark([s.about.as_bytes()])))
             .collect();
         Some(json!(marks))
     }
@@ -604,7 +664,7 @@ mod tests {
         let mut rig = Rig::new();
         let first = rig.tell();
         let keys: Vec<&str> = first.iter().map(|t| t.split(':').next().unwrap()).collect();
-        assert_eq!(keys, ["place", "date", "git"], "{first:?}");
+        assert_eq!(keys, ["place", "date", "git", "mode"], "{first:?}");
         assert!(first[2].contains("branch main at 012345678"));
         assert_eq!(rig.tell(), Vec::<String>::new());
         rig.at.work("CLAUDE.md", "Use spaces.");

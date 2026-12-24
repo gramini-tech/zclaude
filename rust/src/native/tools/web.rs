@@ -1,6 +1,7 @@
 //! `web`: a page as text, or a search. The search is done by whichever account's provider offers
 //! one; the pages it finds are read with `fetch`.
 
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use serde_json::{Value, json};
 use super::look::media_type;
 use super::{Cx, Done, Tool, Touch, kept};
 use crate::harness::Models;
+use crate::native::gate::act::Act;
 use crate::session::block::{Block, Ref};
 use crate::session::event::RunEnd;
 
@@ -78,6 +80,17 @@ impl Tool for Web {
 
     fn touch(&self, _: &Value) -> Touch {
         Touch::Reach
+    }
+
+    fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
+        let text = |key: &str| input.get(key).and_then(Value::as_str);
+        match (text("fetch"), text("search")) {
+            (Some(url), _) => vec![Act::reach(url)],
+            (None, Some(query)) => {
+                vec![Act::harmless("WebSearch", json!({ "query": query }))]
+            }
+            _ => vec![],
+        }
     }
 
     fn run(&self, input: &Value, cx: &Cx) -> Done {

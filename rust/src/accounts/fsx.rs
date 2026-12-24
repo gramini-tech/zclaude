@@ -19,9 +19,25 @@ pub fn mkdir_private(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
+/// Make a link at `at` that leads to `target`. Windows refuses it to a person without the right.
+///
+/// # Errors
+///
+/// When the system refuses.
+pub fn link(target: &Path, at: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, at);
+    #[cfg(windows)]
+    return if at.parent().unwrap_or(at).join(target).is_dir() {
+        std::os::windows::fs::symlink_dir(target, at)
+    } else {
+        std::os::windows::fs::symlink_file(target, at)
+    };
+}
+
 /// The mode a file has, or `fallback` when it does not exist.
 #[must_use]
-pub fn mode_or(path: &Path, fallback: u32) -> u32 {
+pub fn mode_or(#[cfg_attr(not(unix), allow(unused_variables))] path: &Path, fallback: u32) -> u32 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;

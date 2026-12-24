@@ -190,7 +190,9 @@ impl Journal {
                     value: open.loggable(value),
                     assumed: false,
                 };
-                if open.stops == Stops::All && assumed.is_none() {
+                // Leave that nothing waits for is no news to the model.
+                let is_leave = matches!(open.want, Want::Permit { .. });
+                if (open.stops == Stops::All && assumed.is_none()) || is_leave {
                     answered
                 } else {
                     // The team went on: it reads this like anything else that is said to it.
@@ -251,6 +253,12 @@ impl Journal {
     /// Every event so far, also those that a rewind took back.
     pub fn events(&self) -> Result<Vec<Event>, LogError> {
         self.lock().log.read()
+    }
+
+    /// Whether this was asked already, answered or not.
+    #[must_use]
+    pub fn knows(&self, id: &AskId) -> bool {
+        self.lock().asked.contains_key(id)
     }
 
     /// Close an ask that nobody waits for any more.

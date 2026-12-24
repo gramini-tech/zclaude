@@ -56,10 +56,11 @@ pub fn read(
         listed("enabledMcpjsonServers"),
         listed("disabledMcpjsonServers"),
     );
-    let all_on = settings
-        .get("/enableAllProjectMcpServers")
-        .and_then(Value::as_bool)
-        == Some(true);
+    let all_on = crate::native::gate::trust::is_agreed(at)
+        || settings
+            .get("/enableAllProjectMcpServers")
+            .and_then(Value::as_bool)
+            == Some(true);
     let projects = json_file(&at.root.join(".mcp.json"))?.unwrap_or_default();
     for (name, entry) in entries(&projects) {
         if off.contains(name) {

@@ -46,7 +46,6 @@ use crate::launch::table::{AUTO_PICK_SECONDS, TABLE_VERSION};
 #[cfg(windows)]
 mod windows;
 
-#[cfg(unix)]
 pub const RC_MARKER: &str = "# cdeck: claude follows `cdeck use`";
 /// The wrapper's name without an extension: what the editors' setting names, with the platform's own suffix.
 pub(crate) const WRAPPER_NAME: &str = "claude-vscode-wrapper";

@@ -10,6 +10,7 @@ use crate::accounts::paths::{config_file_path, default_config_dir};
 use crate::harness::slug_of;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::native::gate::trust;
 use crate::session::event::Fault;
 
 pub mod front;
@@ -40,6 +41,8 @@ pub struct Places {
     pub config: PathBuf,
     /// Claude Code's own record, with the person's servers and what was agreed to for a project.
     pub login_file: PathBuf,
+    /// Where it is kept which projects the person agreed to.
+    pub trust: PathBuf,
 }
 
 impl Places {
@@ -54,6 +57,7 @@ impl Places {
             root: root.to_owned(),
             config: default_config_dir(home, env).into(),
             login_file: config_file_path(env),
+            trust: home.root().join("trust"),
         }
     }
 
@@ -64,9 +68,12 @@ impl Places {
         self.config.join("projects").join(slug).join("memory")
     }
 
-    /// Whether the person has agreed to what this project brings along.
+    /// Whether the person has agreed to what this project brings along, here or in Claude Code.
     #[must_use]
     pub fn is_trusted(&self) -> bool {
+        if trust::is_agreed(self) {
+            return true;
+        }
         let Ok(Some(logins)) = settings::json_file(&self.login_file) else {
             return false;
         };
@@ -93,6 +100,9 @@ pub struct Boot {
     pub memory: String,
     pub skills: Vec<Skill>,
     pub servers: Vec<crate::native::mcp::Server>,
+    /// The project's own servers that nobody agreed to yet.
+    pub waiting: Vec<String>,
+    pub plugins: Vec<skills::Plugin>,
     /// What was left out and why, a line each.
     pub notes: Vec<String>,
 }
@@ -101,11 +111,11 @@ impl Boot {
     pub fn read(places: Places, env: &Env) -> Result<Self, Fault> {
         let settings = Settings::read(&places)?;
         let plugins = skills::plugins(&places, &settings);
-        let (at, plugins, settings_of) = (&places, &plugins, &settings);
+        let (at, plugged, settings_of) = (&places, &plugins, &settings);
         let (instructions, skills, servers) = std::thread::scope(|all| {
             let instructions = all.spawn(|| Instructions::read(at));
-            let skills = all.spawn(|| skills::read(at, plugins));
-            let servers = servers::read(at, settings_of, plugins, env);
+            let skills = all.spawn(|| skills::read(at, plugged));
+            let servers = servers::read(at, settings_of, plugged, env);
             (
                 instructions.join().unwrap_or_default(),
                 skills.join().unwrap_or_default(),
@@ -140,6 +150,8 @@ impl Boot {
             taught,
             skills,
             servers,
+            waiting,
+            plugins,
             notes,
         })
     }
@@ -274,6 +286,7 @@ pub(crate) mod testkit {
                 root,
                 config: base.join("claude"),
                 login_file: base.join("claude.json"),
+                trust: base.join("trust"),
             },
         }
     }

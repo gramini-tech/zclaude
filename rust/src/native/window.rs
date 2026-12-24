@@ -94,6 +94,12 @@ impl Window {
         !self.system.is_empty()
     }
 
+    /// Whether nothing was sent of it yet.
+    #[must_use]
+    pub fn is_unused(&self) -> bool {
+        self.messages.is_empty()
+    }
+
     /// The last event it holds.
     #[must_use]
     pub const fn seq(&self) -> u64 {

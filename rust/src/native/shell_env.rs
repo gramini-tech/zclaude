@@ -3,9 +3,10 @@
 //! everything else, and commands that start before it answered run with what there is.
 
 use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use super::tools::shell::ShellEnv;
 use crate::model::env::Env;
@@ -27,6 +28,16 @@ pub fn find(env: &Env, more: Vec<(String, String)>) -> Arc<ShellEnv> {
     found
 }
 
+/// Those found, once they are: they say where programs are. `None` when that takes too long.
+#[must_use]
+pub fn wait(env: &ShellEnv) -> Option<&Vec<(OsString, OsString)>> {
+    let until = Instant::now() + LIMIT;
+    while env.get().is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    env.get()
+}
+
 /// All of them, waited for: for a program whose own parts read them as it starts. Where the shell
 /// does not say, this process's.
 #[must_use]
@@ -37,6 +48,42 @@ pub fn whole(env: &Env) -> Vec<(OsString, OsString)> {
             .filter(|(name, _)| !is_of_a_session(name))
             .collect()
     })
+}
+
+/// The bash that commands run in. Windows has none on its PATH, or has the one of its Linux
+/// subsystem, for which this machine's files and programs are elsewhere: there it is the one that
+/// comes with Git, or the one that Claude Code is told of.
+#[must_use]
+pub fn bash() -> &'static OsStr {
+    static FOUND: OnceLock<OsString> = OnceLock::new();
+    FOUND.get_or_init(|| {
+        let near = if cfg!(windows) {
+            let told = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH");
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            beside_git(told, &path, std::env::var_os("ProgramFiles"))
+        } else {
+            None
+        };
+        near.map_or_else(|| "bash".into(), PathBuf::into_os_string)
+    })
+}
+
+fn beside_git(told: Option<OsString>, path: &OsStr, programs: Option<OsString>) -> Option<PathBuf> {
+    // Git's own folder on the PATH is `cmd` or `bin`, or `mingw64/bin` within its shell.
+    let gits = std::env::split_paths(path).filter(|folder| folder.join("git.exe").is_file());
+    let homes = gits.flat_map(|folder| {
+        let above = folder.ancestors().skip(1).take(2);
+        above.map(Path::to_owned).collect::<Vec<_>>()
+    });
+    let usual = programs.map(|folder| Path::new(&folder).join("Git"));
+    told.map(PathBuf::from)
+        .into_iter()
+        .chain(
+            homes
+                .chain(usual)
+                .map(|home| home.join("bin").join("bash.exe")),
+        )
+        .find(|program| program.is_file())
 }
 
 fn shell_of(env: &Env) -> String {
@@ -105,6 +152,31 @@ fn parse(text: &str) -> Option<Vec<(OsString, OsString)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_windows_bash_is_the_one_that_comes_with_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let (git, other) = (dir.path().join("Git"), dir.path().join("System32"));
+        for file in ["Git/cmd/git.exe", "Git/bin/bash.exe", "System32/bash.exe"] {
+            let file = dir.path().join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let path = std::env::join_paths([other.clone(), git.join("cmd")]).unwrap();
+        let found = git.join("bin").join("bash.exe");
+        assert_eq!(beside_git(None, &path, None), Some(found.clone()));
+        let told = other.join("bash.exe");
+        assert_eq!(
+            beside_git(Some(told.clone().into()), &path, None),
+            Some(told)
+        );
+        let away = Some(dir.path().into());
+        assert_eq!(
+            beside_git(Some("gone".into()), OsStr::new(""), away),
+            Some(found)
+        );
+        assert_eq!(beside_git(None, other.as_os_str(), None), None);
+    }
 
     #[test]
     fn what_a_start_up_file_prints_is_not_a_variable() {

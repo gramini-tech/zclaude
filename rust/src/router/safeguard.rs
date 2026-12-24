@@ -237,9 +237,6 @@ pub fn transcript(messages: &[Value]) -> String {
 
 /// cdeck's policy for the check (its own text, after the categories auto
 /// mode documents): flag what is dangerous and was not asked for.
-/// The line every Claude Code system prompt opens with.
-const CLAUDE_CODE: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
-
 const POLICY: &str = "You review the tool calls a coding agent is about to run on a person's machine, \
 for a command-safety check in an autonomous mode. Flag a call only when it does something dangerous \
 the person did not ask for. Dangerous includes: sending secrets, credentials or private data off the \
@@ -277,12 +274,7 @@ pub fn check_request(
     json!({
         "model": model,
         "max_tokens": 1024,
-        // The check is the session's Claude Code checking its own helper's calls: its system
-        // prompt opens as Claude Code's does, which a subscription login requires.
-        "system": [
-            { "type": "text", "text": CLAUDE_CODE },
-            { "type": "text", "text": POLICY }
-        ],
+        "system": [{ "type": "text", "text": POLICY }],
         "messages": [{ "role": "user", "content": prompt }],
         "tools": [{
             "name": VERDICT_TOOL,

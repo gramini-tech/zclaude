@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Cx, Done, Tool, Touch, boundary, pile_file, resolve, shown_path};
+use crate::native::gate::act::{self, Act};
 use crate::session::block::{Block, Ref};
 
 /// What one call shows at most.
@@ -101,6 +102,19 @@ impl Tool for Look {
         Touch::Read
     }
 
+    fn acts(&self, input: &Value, cwd: &Path) -> Vec<Act> {
+        act::looks(&listed(input), cwd)
+    }
+
+    fn without(&self, input: &Value, parts: &[usize]) -> Option<Value> {
+        let ops = listed(input).into_iter().enumerate();
+        let left: Vec<Value> = ops
+            .filter(|(n, _)| !parts.contains(n))
+            .map(|(_, op)| op)
+            .collect();
+        (!left.is_empty()).then(|| json!({ "ops": left }))
+    }
+
     fn run(&self, input: &Value, cx: &Cx) -> Done {
         let ops = match ops_of(input) {
             Ok(ops) => ops,
@@ -128,13 +142,17 @@ impl Tool for Look {
 }
 
 /// The operations, also when the model sent just one, or left out the list.
-fn ops_of(input: &Value) -> Result<Vec<Op>, String> {
-    let ops = match input.get("ops") {
+fn listed(input: &Value) -> Vec<Value> {
+    match input.get("ops") {
         Some(Value::Array(ops)) => ops.clone(),
         Some(one) => vec![one.clone()],
         None => vec![input.clone()],
-    };
-    let ops: Result<Vec<Op>, _> = ops.into_iter().map(serde_json::from_value).collect();
+    }
+}
+
+fn ops_of(input: &Value) -> Result<Vec<Op>, String> {
+    let ops = listed(input).into_iter();
+    let ops: Result<Vec<Op>, _> = ops.map(serde_json::from_value).collect();
     match ops {
         Ok(ops) if !ops.is_empty() => Ok(ops),
         Ok(_) => Err("`ops` is empty".to_owned()),
@@ -350,11 +368,15 @@ fn missing(name: &str, path: &Path, cx: &Cx, error: &std::io::Error) -> String {
 }
 
 /// A walk that leaves out what git ignores and git's own folder, but not other hidden files.
-fn walk(root: &Path, glob: Option<&str>) -> Result<WalkBuilder, String> {
+fn walk(root: &Path, glob: Option<&str>, cx: &Cx) -> Result<WalkBuilder, String> {
     let mut walk = WalkBuilder::new(root);
+    let (laws, base, at) = (cx.gate.laws(), root.to_owned(), act::real(root));
     walk.hidden(false)
         .require_git(false)
-        .filter_entry(|entry| entry.file_name() != ".git");
+        .filter_entry(move |entry| {
+            let within = entry.path().strip_prefix(&base).unwrap_or(entry.path());
+            entry.file_name() != ".git" && !laws.fence.hides(&at.join(within))
+        });
     if let Some(glob) = glob {
         let mut only = OverrideBuilder::new(root);
         only.add(glob).map_err(|e| format!("the glob: {e}"))?;
@@ -390,7 +412,7 @@ fn plain(text: String) -> Block {
 
 /// Files by name, the ones changed last first.
 fn files(glob: &str, root: &Path, max: usize, cx: &Cx) -> Result<Block, String> {
-    let mut found: Vec<(std::time::SystemTime, String)> = walk(root, Some(glob))?
+    let mut found: Vec<(std::time::SystemTime, String)> = walk(root, Some(glob), cx)?
         .build()
         .flatten()
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
@@ -563,7 +585,7 @@ fn search(
             .push(found);
         Ok(())
     };
-    walk(root, op.glob.as_deref())?.build_parallel().run(|| {
+    walk(root, op.glob.as_deref(), cx)?.build_parallel().run(|| {
         Box::new(|entry| {
             if total.load(Ordering::Relaxed) >= FOUND_MAX || cx.cancel.is_cancelled() {
                 return WalkState::Quit;
@@ -636,7 +658,7 @@ fn list(op: &ListOp, cx: &Cx) -> Result<Block, String> {
             format!("{name} does not exist.")
         });
     }
-    let mut entries: Vec<String> = walk(&root, None)?
+    let mut entries: Vec<String> = walk(&root, None, cx)?
         .max_depth(Some(op.depth.unwrap_or(1).clamp(1, 12)))
         .build()
         .flatten()

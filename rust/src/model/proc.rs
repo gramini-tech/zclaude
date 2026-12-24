@@ -98,7 +98,9 @@ fn raw(command: &mut Command, input: Option<&str>, limit: Duration) -> std::io::
         .stderr(Stdio::piped())
         .spawn()?;
     if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
-        let _ = pipe.write_all(text.as_bytes());
+        // On its own thread: one that never reads it does not hold the caller past the limit.
+        let text = text.to_owned();
+        std::thread::spawn(move || pipe.write_all(text.as_bytes()));
     }
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
