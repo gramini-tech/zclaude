@@ -26,6 +26,8 @@ use crate::session::pile::Piles;
 /// Shown of a command's output: the start says what ran, the end how it went.
 const HEAD: usize = 2 * 1024;
 const TAIL: usize = 6 * 1024;
+/// Output no longer than this is shown whole.
+pub const WHOLE: u64 = (HEAD + TAIL) as u64;
 /// A pile that grows past this ends its command: a runaway one would fill the disk.
 const PILE_MAX: u64 = 2 * 1024 * 1024 * 1024;
 const SECONDS_DEFAULT: u64 = 120;
@@ -254,7 +256,7 @@ fn excerpt(piles: &Piles, pile: &PileId, len: u64) -> String {
         let bytes = piles.read(pile, from, max).unwrap_or_default();
         crate::model::logger::redact(&clean(&String::from_utf8_lossy(&bytes)))
     };
-    if len <= (HEAD + TAIL) as u64 {
+    if len <= WHOLE {
         return text(0, HEAD + TAIL);
     }
     let head = text(0, HEAD);

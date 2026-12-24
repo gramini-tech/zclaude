@@ -7,6 +7,7 @@ pub mod admin;
 pub mod former;
 pub mod harness;
 pub mod host;
+pub mod house;
 pub mod launch;
 pub mod mcp;
 pub mod model;

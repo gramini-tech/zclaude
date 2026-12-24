@@ -52,7 +52,8 @@ pub struct Dial {
 }
 
 impl Dial {
-    fn models(&self) -> Models {
+    #[must_use]
+    pub fn models(&self) -> Models {
         Models {
             base: self.daemon.clone(),
             ticket: self.ticket.clone(),

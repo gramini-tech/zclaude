@@ -52,18 +52,8 @@ fn main() -> std::process::ExitCode {
         return cdeck::native::fence::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
     }
     let env = Env::process();
-    if let [first, id, rest @ ..] = argv.as_slice()
-        && first == "session"
-    {
-        let _log = logger::init(
-            &env,
-            &logger::Options {
-                argv: argv.clone(),
-                version: VERSION.to_owned(),
-                ..logger::Options::default()
-            },
-        );
-        return cdeck::session::worker::main(id, rest == ["--inside"], &env);
+    if let Some(code) = process_of_ours(&argv, &env) {
+        return code;
     }
     // The MCP server owns stdout for protocol: no banner, no run log on it.
     if argv.first().map(String::as_str) == Some("mcp") && argv.len() == 1 {
@@ -126,15 +116,36 @@ fn main() -> std::process::ExitCode {
     std::process::ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
+/// What the daemon starts: a session's worker, and a run of the house.
+fn process_of_ours(argv: &[String], env: &Env) -> Option<std::process::ExitCode> {
+    let run: Box<dyn Fn() -> std::process::ExitCode> = match argv {
+        [first, id, rest @ ..] if first == "session" => {
+            Box::new(move || cdeck::session::worker::main(id, rest == ["--inside"], env))
+        }
+        [first, run, root] if first == "house" && run == "--run" => {
+            Box::new(move || cdeck::house::start::main(std::path::Path::new(root), env))
+        }
+        _ => return None,
+    };
+    let _log = logger::init(
+        env,
+        &logger::Options {
+            argv: argv.to_vec(),
+            version: VERSION.to_owned(),
+            ..logger::Options::default()
+        },
+    );
+    Some(run())
+}
+
 /// One command, sent to the area that owns it.
 fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
     cli::set_levels(parsed.flag("quiet"), parsed.flag("verbose"));
     match parsed.command.as_str() {
         "launch" | "exec" => cdeck::launch::command(parsed, env),
         "account" => cdeck::accounts::command(parsed, env),
-        "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" | "run" | "move" => {
-            cdeck::ops::command(parsed, env)
-        }
+        "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" | "run" | "move" | "house"
+        | "remember" | "rules" => cdeck::ops::command(parsed, env),
         "sync" => cdeck::sync::command(parsed, env),
         "setup" if parsed.arg(0) == Some("shims") => cdeck::launch::command(parsed, env),
         "setup" if parsed.arg(0) == Some("mcp") => cdeck::mcp::command(parsed, env),
@@ -367,13 +378,19 @@ async fn listen_on(
 fn sessions_of(home: &Home, router: &Router, port: u16) -> Result<Arc<Sessions>> {
     let feed = Arc::clone(&router.control);
     let program = std::env::current_exe().context("could not find this program")?;
-    Ok(Arc::new(Sessions::new(
+    let daemon = format!("http://127.0.0.1:{port}");
+    let sessions = Arc::new(Sessions::new(
         home.clone(),
         Env::process(),
         router.token.clone(),
-        sessions::spawn_worker(format!("http://127.0.0.1:{port}"), program),
+        sessions::spawn_worker(daemon.clone(), program.clone()),
         Box::new(move |event| feed.events.emit(event)),
-    )))
+    ));
+    let (home, for_house) = (home.clone(), Arc::clone(&sessions));
+    std::thread::spawn(move || {
+        cdeck::house::start::keep(&home, &Env::process(), &daemon, &program, &for_house);
+    });
+    Ok(sessions)
 }
 
 async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {

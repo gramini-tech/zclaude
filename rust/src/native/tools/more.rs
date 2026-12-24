@@ -18,6 +18,7 @@ use super::{Cx, Done, Tool, Touch, kept};
 use crate::native::boot::skills::{Skill, first_sentence};
 use crate::native::gate::act::{Act, real};
 use crate::native::mcp::{Card, Client, McpError, Offer, Server};
+use crate::native::opinion::playbook;
 use crate::native::{files, shell_env};
 use crate::session::block::Block;
 use crate::session::event::RunEnd;
@@ -98,7 +99,7 @@ impl Tool for More {
         };
         match (input.tool, input.skill, input.find) {
             (Some(tool), _, _) => cx.more.call(&tool, &input.args, cx),
-            (None, Some(skill), _) => cx.more.open(&skill),
+            (None, Some(skill), _) => cx.more.open(&skill, cx),
             (None, None, Some(words)) => Done::ok(vec![Block::text(cx.more.find(&words))]),
             (None, None, None) => Done::failed("Give `find`, `use` or `skill`."),
         }
@@ -227,7 +228,7 @@ impl Shelf {
         self.slots().into_iter().find(|s| s.server.name == name)
     }
 
-    fn open(&self, name: &str) -> Done {
+    fn open(&self, name: &str, cx: &Cx) -> Done {
         let skills = self.skills();
         let name = name.trim().trim_start_matches('/');
         let Some(skill) = skills.iter().find(|s| s.name == name) else {
@@ -236,9 +237,13 @@ impl Shelf {
                 names(skills.iter().filter(|s| s.offered).map(|s| &*s.name))
             ));
         };
-        match skill.text("") {
+        let whole = || {
+            let text = skill.text("");
+            text.map_err(|error| format!("{}: {error}", skill.path.display()))
+        };
+        match playbook::open(skill, None, cx).unwrap_or_else(whole) {
             Ok(text) => Done::ok(vec![Block::text(text)]),
-            Err(error) => Done::failed(format!("{}: {error}", skill.path.display())),
+            Err(why) => Done::failed(why),
         }
     }
 

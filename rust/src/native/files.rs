@@ -171,11 +171,11 @@ impl Files {
 }
 
 /// A line that only one of two texts has.
-struct Changed<'a> {
-    text: &'a str,
-    is_new: bool,
+pub(crate) struct Changed<'a> {
+    pub text: &'a str,
+    pub is_new: bool,
     /// Where it is, or was, counted in the new text from 1.
-    line: usize,
+    pub line: usize,
 }
 
 /// Collects what differs, as indexes into the lines of either text.
@@ -198,7 +198,7 @@ impl DiffHook for Differs {
 
 /// One algorithm on numbered lines: the crate's own way to compare texts brings all of them
 /// along, a third of a megabyte.
-fn differs<'a>(before: &'a str, after: &'a str) -> Vec<Changed<'a>> {
+pub(crate) fn differs<'a>(before: &'a str, after: &'a str) -> Vec<Changed<'a>> {
     let mut known: HashMap<&str, u32> = HashMap::new();
     let mut numbered = |text: &'a str| -> (Vec<&'a str>, Vec<u32>) {
         let lines: Vec<&str> = text.split_inclusive('\n').collect();

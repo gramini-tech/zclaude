@@ -1,0 +1,133 @@
+//! The opinions inside the loop: what one turn gets told, and when it may end.
+
+use super::*;
+use crate::session::ask::Ask;
+
+/// The model that checks claims finds this one.
+fn claims(claim: &str, missing: &str) -> Says {
+    let claims = json!([{ "claim": claim, "missing": missing }]);
+    Says::Call("record_claims", json!({ "claims": claims }))
+}
+
+fn told(rig: &Rig, wanted: &str) -> Vec<String> {
+    let bodies = rig.bodies().into_iter();
+    bodies
+        .filter_map(|b| match b {
+            Body::Told { key, text, .. } if key == wanted => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_claims_more_than_the_commands_show_gets_one_note() {
+    let mut rig = Rig::new(vec![
+        write("a.txt", "one\n"),
+        Says::Words("Written, and all tests pass."),
+        Says::Words("Written. The tests were not run."),
+    ]);
+    let found = claims("all tests pass", "no test was run");
+    rig.checks.lock().unwrap().extend([found.clone(), found]);
+    rig.say("make a file").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    let notes = told(&rig, "rule.14.2");
+    assert_eq!(notes.len(), 1, "one round of it, not two: {notes:?}");
+    assert!(notes[0].contains("\"all tests pass\" (no test was run)"));
+    assert!(
+        rig.last_words()
+            .contains("claims more than the commands show")
+    );
+    assert_eq!(rig.requests().len(), 3);
+    // A turn that changed nothing asks nobody.
+    let before = rig.seen.lock().unwrap().len();
+    rig.say("thanks").await;
+    assert_eq!(rig.seen.lock().unwrap().len(), before + 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whether_it_is_production_is_asked_once_and_assumed() {
+    let mut rig = Rig::new(vec![
+        Says::Call("shell", json!({ "run": "cat a.txt" })),
+        Says::Words("nothing there"),
+        write("a.txt", "one\n"),
+        write("b.txt", "two\n"),
+    ]);
+    std::fs::create_dir(rig.work.join(".git")).unwrap();
+    let asked = |rig: &Rig| -> Vec<Ask> {
+        let bodies = rig.bodies().into_iter();
+        bodies
+            .filter_map(|b| match b {
+                Body::Asked(ask) => Some(ask),
+                _ => None,
+            })
+            .collect()
+    };
+    rig.say("look").await;
+    assert!(asked(&rig).is_empty(), "nothing was changed");
+    rig.say("make two files").await;
+    let asks = asked(&rig);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    let is_assumed =
+        |b: &Body| matches!(b, Body::Answered { ask, assumed: true, .. } if *ask == asks[0].id);
+    assert!(rig.bodies().iter().any(is_assumed));
+    // The person says otherwise: that is kept, and the next session does not ask.
+    let value = json!({ "production": "yes" });
+    let ask = asks[0].id.clone();
+    rig.order(What::Answer { ask, value }).unwrap();
+    let kept = rig.home.root().join("projects");
+    let settings = walk(&kept);
+    assert_eq!(settings, ["production = true\n"], "{settings:?}");
+}
+
+fn walk(folder: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(walk(&path));
+        } else if path.ends_with("project.toml") {
+            found.push(std::fs::read_to_string(path).unwrap());
+        }
+    }
+    found
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ask_of_this_message_is_closed_or_named() {
+    let mut rig = Rig::new(vec![
+        Says::Call("list", json!({ "add": "the export" })),
+        Says::Words("All done."),
+        Says::Words("i1 waits for your key."),
+    ]);
+    rig.say("do the export").await;
+    let notes = told(&rig, "rule.01.27");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(rig.requests().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_house_answers_for_itself_and_hears_a_standing_word() {
+    let mut rig = Rig::new(vec![Says::Words("fixed")]);
+    rig.order(What::Say {
+        content: vec![Block::text("/remember Always use tabs here.")],
+    })
+    .unwrap();
+    rig.quiet(0).await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    assert!(rig.seen.lock().unwrap().is_empty(), "no model is asked");
+    rig.say("Fix the form. Never touch the lock file.").await;
+    assert_eq!(rig.requests().len(), 1);
+    let words = rig.last_words();
+    assert!(
+        words.contains("Remembered: added always-use-tabs-here"),
+        "{words}"
+    );
+    let rules = rig.home.root().join("projects");
+    let mut found = Vec::new();
+    for entry in ignore::WalkBuilder::new(rules).build().flatten() {
+        found.extend(entry.file_name().to_str().map(str::to_owned));
+    }
+    for name in ["always-use-tabs-here.md", "never-touch-the-lock-file.md"] {
+        assert!(found.iter().any(|f| f == name), "{name}: {found:?}");
+    }
+}

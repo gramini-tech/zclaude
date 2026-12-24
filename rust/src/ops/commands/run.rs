@@ -11,9 +11,10 @@ use crate::model::api::Client;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::session::ask::Stops;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Fault, Part, TurnEnd};
-use crate::session::ids::ItemId;
+use crate::session::ids::{AskId, ItemId};
 use crate::session::options::{EFFORT, MODE, TIER};
 use crate::session::talk::Talk;
 
@@ -116,6 +117,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         item: talk.say(&[Block::text(&asked.prompt)])?,
         json: asked.json,
         steps: std::io::stderr().is_terminal() && !asked.json && !parsed.flag("quiet"),
+        open: vec![],
         end: None,
     };
     stop_on_ctrl_c(talk.clone());
@@ -238,7 +240,7 @@ fn stop_on_ctrl_c(talk: Talk) {
     });
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 enum End {
     Turn(TurnEnd),
     Asked(String),
@@ -250,6 +252,8 @@ struct Watch {
     json: bool,
     /// Whether what it does is shown on standard error.
     steps: bool,
+    /// What nobody has answered and a part of the work waits for.
+    open: Vec<(AskId, String)>,
     end: Option<End>,
 }
 
@@ -270,9 +274,17 @@ impl Watch {
         };
         match event.body {
             Body::Replied { parts, .. } => self.reply(&parts),
-            Body::Asked(ask) => self.end = Some(End::Asked(ask.title)),
+            Body::Asked(ask) => match ask.stops {
+                Stops::Nothing => {}
+                Stops::Item(_) => self.open.push((ask.id, ask.title)),
+                Stops::All => self.end = Some(End::Asked(ask.title)),
+            },
+            Body::Answered { ask, .. } => self.open.retain(|(id, _)| *id != ask),
             Body::Ended { said, how } if said.contains(&self.item) => {
-                self.end = Some(End::Turn(how));
+                self.end = Some(match self.open.pop() {
+                    Some((_, title)) if how == TurnEnd::Done => End::Asked(title),
+                    _ => End::Turn(how),
+                });
             }
             Body::Ran { how, shown, .. }
                 if self.steps && how != crate::session::event::RunEnd::Ok =>
@@ -390,6 +402,7 @@ mod tests {
             item: "mine".into(),
             json: false,
             steps: false,
+            open: vec![],
             end: None,
         };
         let ended = |seq: u64, item: &str| json!({ "seq": seq, "at_ms": 1, "event": "ended", "said": [item], "how": "done" });
@@ -398,5 +411,38 @@ mod tests {
         assert!(watch.end.is_none());
         assert!(!watch.take(ended(4, "mine")));
         assert_eq!(watch.end, Some(End::Turn(TurnEnd::Done)));
+    }
+
+    #[test]
+    fn a_question_ends_it_only_when_the_work_waits_for_the_answer() {
+        let asked = |stops: Value| {
+            json!({ "seq": 2, "at_ms": 1, "event": "asked", "id": "q", "from": "s", "title": "Which?",
+                    "why": [], "want": { "kind": "text" }, "undoable": false, "stops": stops })
+        };
+        let answered = json!({ "seq": 3, "at_ms": 1, "event": "answered", "ask": "q",
+                               "by": { "is": "harness" }, "value": "a", "assumed": true });
+        let done =
+            json!({ "seq": 4, "at_ms": 1, "event": "ended", "said": ["mine"], "how": "done" });
+        let end = |events: &[&Value]| {
+            let mut watch = Watch {
+                item: "mine".into(),
+                json: false,
+                steps: false,
+                open: vec![],
+                end: None,
+            };
+            let read = events.iter().take_while(|e| watch.take((**e).clone()));
+            let read = read.count();
+            (read, watch.end)
+        };
+        let which = || Some(End::Asked("Which?".to_owned()));
+        let is_done = Some(End::Turn(TurnEnd::Done));
+        let nothing = asked(serde_json::to_value(Stops::Nothing).unwrap());
+        assert_eq!(end(&[&nothing, &done]), (1, is_done.clone()));
+        let item = asked(serde_json::to_value(Stops::Item("i".into())).unwrap());
+        assert_eq!(end(&[&item, &done]), (1, which()));
+        assert_eq!(end(&[&item, &answered, &done]), (2, is_done));
+        let all = asked(serde_json::to_value(Stops::All).unwrap());
+        assert_eq!(end(&[&all, &done]), (0, which()));
     }
 }

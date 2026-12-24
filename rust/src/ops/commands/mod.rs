@@ -1,6 +1,7 @@
 //! The commands: each parses its arguments, calls the daemon's API and prints.
 
 mod accounts;
+mod house;
 mod moving;
 mod run;
 mod sessions;
@@ -26,6 +27,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "usage" => usage::usage(parsed, env),
         "run" => run::run(parsed, env),
         "move" => moving::run(parsed, env),
+        "house" | "remember" | "rules" => house::run(parsed, env),
         other => Err(CliError::internal(format!(
             "`cdeck {other}` is not an ops command"
         ))),

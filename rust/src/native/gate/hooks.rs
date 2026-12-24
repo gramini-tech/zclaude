@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use regex::Regex;
@@ -15,6 +15,7 @@ use crate::model::proc;
 use crate::native::boot::Places;
 use crate::native::boot::settings::{Settings, json_file};
 use crate::native::boot::skills::Plugin;
+use crate::native::opinion::builtin;
 use crate::native::shell_env;
 use crate::native::tools::shell::ShellEnv;
 
@@ -141,6 +142,16 @@ pub struct Hooks {
     env: Arc<ShellEnv>,
 }
 
+/// The Python that runs the guards which ship with cdeck, looked for once.
+fn python(env: &ShellEnv) -> Option<PathBuf> {
+    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let path = || {
+        let mut vars = shell_env::wait(env)?.iter();
+        vars.find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+    };
+    FOUND.get_or_init(|| builtin::python(&path()?.1)).clone()
+}
+
 impl Hooks {
     #[must_use]
     pub fn read(
@@ -163,17 +174,31 @@ impl Hooks {
         if settings.get("/disableAllHooks").and_then(Value::as_bool) == Some(true) {
             return hooks;
         }
-        for layer in settings.counted() {
-            hooks.add(&layer.value, None);
-        }
+        let mut files: Vec<(&Value, Option<&Path>)> = settings
+            .counted()
+            .map(|layer| (&layer.value, None))
+            .collect();
+        let mut plugged = Vec::new();
         for plugin in plugins {
             for file in ["hooks/hooks.json", ".claude-plugin/plugin.json"] {
                 match json_file(&plugin.at.join(file)) {
-                    Ok(Some(value)) => hooks.add(&value, Some(&plugin.at)),
+                    Ok(Some(value)) => plugged.push((value, &*plugin.at)),
                     Ok(None) => {}
                     Err(fault) => hooks.notes.push(fault.what),
                 }
             }
+        }
+        files.extend(plugged.iter().map(|(value, at)| (value, Some(*at))));
+        let theirs: Vec<&Value> = files.iter().map(|(file, _)| *file).collect();
+        match builtin::hooks(&at.home.join(builtin::FOLDER), &theirs, || {
+            python(&hooks.env)
+        }) {
+            Ok(Some(ours)) => hooks.add(&ours, None),
+            Ok(None) => {}
+            Err(note) => hooks.notes.push(note),
+        }
+        for (file, plugin) in files {
+            hooks.add(file, plugin);
         }
         hooks
     }

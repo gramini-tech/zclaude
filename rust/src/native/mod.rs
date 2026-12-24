@@ -31,6 +31,7 @@ pub mod gate;
 pub mod keep;
 pub mod mcp;
 pub mod model;
+pub mod opinion;
 pub mod prompt;
 pub mod shell_env;
 pub mod tools;
@@ -44,6 +45,7 @@ use cancel::Cancel;
 use drive::{Asker, Drive};
 use gate::mode::Mode;
 use gate::{Gate, hooks};
+use opinion::{Past, builtin, gates};
 use serde_json::{Value, json};
 use tools::more::Shelf;
 use tools::shell::{Jobs, Keeper};
@@ -105,7 +107,9 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         )));
     }
     let places = boot::Places::of(&opened.cwd, start.journal.home(), &start.env);
-    let boot = Boot::read(places, &start.env)?;
+    let unpacked = builtin::install(&places.home);
+    let mut boot = Boot::read(places, &start.env)?;
+    boot.notes.extend(unpacked.err());
     let env = shell_env::find(&start.env, boot.settings.env());
     let folder = start.journal.home().sessions().join(&opened.id.0);
     let is_contained = opened.image.is_some();
@@ -145,6 +149,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         cancel: Cancel::default(),
         journal: Arc::clone(&start.journal),
         jobs: Arc::new(Jobs::new(keeper, env)),
+        past: Arc::new(Past::new(&start.env)),
         files: Arc::default(),
         undo: Arc::default(),
         more: Arc::new(more),
@@ -399,8 +404,14 @@ impl Running for AtWork {
         match &order.what {
             What::Say { .. } => self.wake.notify_one(),
             What::Answer { ask, value } => {
-                if gate::trust::answered(&self.cx.gate.laws().places, ask, value) {
+                let places = self.cx.gate.laws().places.clone();
+                if gate::trust::answered(&places, ask, value) {
                     self.cx.gate.outdate();
+                }
+                if ask.0 == gates::PRODUCTION
+                    && let Err(error) = gates::keep_production(&places, value)
+                {
+                    tracing::warn!(%error, "whether the project is production is not kept");
                 }
                 // One that nobody waits for is read as something said.
                 self.wake.notify_one();

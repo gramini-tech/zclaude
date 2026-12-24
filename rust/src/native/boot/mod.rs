@@ -15,6 +15,7 @@ use crate::session::event::Fault;
 
 pub mod front;
 pub mod instructions;
+pub mod project;
 pub mod servers;
 pub mod settings;
 pub mod skills;
@@ -41,23 +42,25 @@ pub struct Places {
     pub config: PathBuf,
     /// Claude Code's own record, with the person's servers and what was agreed to for a project.
     pub login_file: PathBuf,
-    /// Where it is kept which projects the person agreed to.
-    pub trust: PathBuf,
+    /// cdeck's own folder.
+    pub home: PathBuf,
+}
+
+/// The repository that a folder is in.
+#[must_use]
+pub fn root_of(folder: &Path) -> Option<&Path> {
+    folder.ancestors().find(|at| at.join(".git").exists())
 }
 
 impl Places {
     #[must_use]
     pub fn of(cwd: &Path, home: &Home, env: &Env) -> Self {
-        let root = cwd
-            .ancestors()
-            .find(|folder| folder.join(".git").exists())
-            .unwrap_or(cwd);
         Self {
             cwd: cwd.to_owned(),
-            root: root.to_owned(),
+            root: root_of(cwd).unwrap_or(cwd).to_owned(),
             config: default_config_dir(home, env).into(),
             login_file: config_file_path(env),
-            trust: home.root().join("trust"),
+            home: home.root().to_owned(),
         }
     }
 
@@ -66,6 +69,20 @@ impl Places {
     pub fn memory(&self) -> PathBuf {
         let slug = slug_of(&self.root.to_string_lossy());
         self.config.join("projects").join(slug).join("memory")
+    }
+
+    /// Where `.cdeck/` is for a project that has none of its own.
+    #[must_use]
+    pub fn kept(&self) -> PathBuf {
+        let slug = slug_of(&self.root.to_string_lossy());
+        self.home.join("projects").join(slug)
+    }
+
+    /// What the project has taught and how its tools are set.
+    #[must_use]
+    pub fn own(&self) -> PathBuf {
+        let own = self.root.join(".cdeck");
+        if own.is_dir() { own } else { self.kept() }
     }
 
     /// Whether the person has agreed to what this project brings along, here or in Claude Code.
@@ -124,7 +141,7 @@ impl Boot {
         });
         let (servers, waiting) = servers?;
         let taught = if settings.trusted {
-            Taught::read(&places.root)
+            Taught::read(&places.own())
         } else {
             Taught::default()
         };
@@ -184,7 +201,7 @@ impl Boot {
                 let _ = write!(out, "\n## {}\n\n{}\n", told.path.display(), told.text);
             }
         }
-        let taught = self.taught.index();
+        let taught = self.taught.index(&self.places.root);
         if !self.memory.is_empty() || !taught.is_empty() {
             out.push_str("\n# Notes\n\nWhat was learned earlier, by its index; read a note when it is wanted. A note was true when it was written.\n\n");
             out.push_str(&taught);
@@ -215,7 +232,8 @@ fn index(folder: &Path) -> String {
 }
 
 /// The Markdown files in a folder and those below it, by name.
-fn markdown_in(folder: &Path) -> Vec<PathBuf> {
+#[must_use]
+pub fn markdown_in(folder: &Path) -> Vec<PathBuf> {
     if !folder.is_dir() {
         return vec![];
     }
@@ -286,7 +304,7 @@ pub(crate) mod testkit {
                 root,
                 config: base.join("claude"),
                 login_file: base.join("claude.json"),
-                trust: base.join("trust"),
+                home: base.join("cdeck"),
             },
         }
     }

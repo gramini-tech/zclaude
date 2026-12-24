@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::Places;
 use super::front::Page;
 use super::settings::{Settings, json_file};
+use crate::native::opinion::builtin;
 
 /// For all of them together in the frozen prefix.
 const LISTED: usize = 6000;
@@ -34,6 +35,7 @@ pub struct Plugin {
 #[must_use]
 pub fn read(at: &Places, plugins: &[Plugin]) -> Vec<Skill> {
     let mut found = BTreeMap::new();
+    folder(&at.home, "", &mut found);
     for plugin in plugins {
         folder(&plugin.at, &format!("{}:", plugin.name), &mut found);
     }
@@ -48,6 +50,7 @@ pub fn read(at: &Places, plugins: &[Plugin]) -> Vec<Skill> {
         folder(&inner.join(".claude"), "", &mut found);
     }
     folder(&at.config, "", &mut found);
+    builtin::alias(&mut found);
     found.into_values().collect()
 }
 

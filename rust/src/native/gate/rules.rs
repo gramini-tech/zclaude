@@ -284,7 +284,7 @@ mod tests {
                 root: "/work".into(),
                 config: "/me/.claude".into(),
                 login_file: PathBuf::new(),
-                trust: PathBuf::new(),
+                home: PathBuf::new(),
             },
         )
     }

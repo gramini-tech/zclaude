@@ -1,7 +1,7 @@
 //! The one log of a session that is at work, shared by everything in its worker: the harness
 //! writes what happens, orders become events here, and whoever follows is told that it grew.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
@@ -14,7 +14,7 @@ use super::ids::{AskId, ItemId, SessionId};
 use super::log::{LogError, Writer};
 use super::order::{Order, Refused, What};
 use super::pile::{INLINE_MAX, Piles};
-use super::reading::{Glance, Now, Reading as _, live};
+use super::reading::{Glance, Item, Now, Reading as _, live};
 use crate::harness::Place;
 use crate::model::paths::Home;
 
@@ -379,6 +379,12 @@ impl Journal {
     #[must_use]
     pub fn running(&self) -> Vec<super::ids::CallId> {
         self.lock().glance.running().keys().cloned().collect()
+    }
+
+    /// What was asked for, and how each piece ended.
+    #[must_use]
+    pub fn list(&self) -> BTreeMap<ItemId, Item> {
+        self.lock().glance.list().clone()
     }
 
     #[must_use]

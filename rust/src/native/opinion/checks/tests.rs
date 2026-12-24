@@ -1,0 +1,358 @@
+//! Each check with its planted breach beside its lawful twin.
+
+use serde_json::{Value, json};
+
+use super::super::testkit::Log;
+use super::*;
+use crate::session::event::{Level, Touched};
+use crate::session::ids::{CallId, PileId};
+
+/// A call as the loop sees it: judged with the log that does not have its result yet, then
+/// written down.
+fn call(
+    log: &mut Log,
+    name: &str,
+    input: Value,
+    how: RunEnd,
+    shown: &str,
+    touched: Vec<Touched>,
+) -> Vec<Note> {
+    let id = log.asked(name, input.clone());
+    let call = Call {
+        id: id.clone(),
+        name: name.to_owned(),
+        input,
+    };
+    let done = Done {
+        how: how.clone(),
+        shown: vec![Block::text(shown)],
+        full: None,
+        touched: touched.clone(),
+    };
+    let notes = after(&log.work(), &call, &done);
+    log.ran(&id, how, shown, touched);
+    notes
+}
+
+fn run(log: &mut Log, command: &str, code: i32) -> Vec<Note> {
+    let how = if code == 0 {
+        RunEnd::Ok
+    } else {
+        RunEnd::Failed { exit: Some(code) }
+    };
+    call(log, "shell", json!({ "run": command }), how, "", vec![])
+}
+
+fn edit(log: &mut Log, path: &str, before: Option<&str>, after: &str) -> Vec<Note> {
+    let touched = vec![log.touched(path, before, Some(after))];
+    let input = json!({ "changes": [{ "path": path, "create": after }] });
+    call(log, "edit", input, RunEnd::Ok, "", touched)
+}
+
+fn rules(notes: &[Note]) -> Vec<&str> {
+    notes.iter().map(|n| n.rule).collect()
+}
+
+const NONE: [&str; 0] = [];
+
+#[test]
+fn the_third_failure_with_fixes_between_ends_the_guessing() {
+    let mut log = Log::new();
+    let check = "cargo test parse";
+    assert_eq!(rules(&run(&mut log, check, 1)), NONE);
+    edit(&mut log, "src/a.rs", Some("a"), "b");
+    assert_eq!(rules(&run(&mut log, check, 1)), NONE);
+    edit(&mut log, "src/a.rs", Some("b"), "c");
+    assert_eq!(rules(&run(&mut log, check, 1)), ["08.21"]);
+    edit(&mut log, "src/a.rs", Some("c"), "d");
+    assert_eq!(rules(&run(&mut log, check, 1)), NONE, "told once");
+    // The twin: the same three failures with nothing changed between, and a pass in the middle.
+    let mut log = Log::new();
+    for _ in 0..4 {
+        assert_eq!(rules(&run(&mut log, check, 1)), NONE);
+    }
+    let mut log = Log::new();
+    for code in [1, 1, 0, 1, 1] {
+        assert_eq!(rules(&run(&mut log, check, code)), NONE);
+        edit(&mut log, "src/a.rs", Some("a"), "b");
+        if code == 0 {
+            assert_eq!(rules(&run(&mut log, check, 0)), NONE);
+        }
+    }
+    // A failure repeated with nothing changed between is one attempt.
+    let mut log = Log::new();
+    for code in [1, 1] {
+        assert_eq!(rules(&run(&mut log, check, code)), NONE);
+    }
+    edit(&mut log, "src/a.rs", Some("a"), "b");
+    assert_eq!(rules(&run(&mut log, check, 1)), NONE);
+}
+
+#[test]
+fn a_test_that_closes_an_item_has_been_seen_red() {
+    let close = |log: &mut Log, evidence: &CallId| {
+        let input = json!({ "close": { "item": "i", "evidence": evidence.0 } });
+        call(log, "list", input, RunEnd::Ok, "", vec![])
+    };
+    let mut log = Log::new();
+    let green = log.shell("cargo test parse", 0, "");
+    assert_eq!(rules(&close(&mut log, &green)), NONE, "it wrote no test");
+    log.edit("tests/parse.rs", None, "#[test]");
+    assert_eq!(rules(&close(&mut log, &green)), ["04.11"]);
+    let by_words = CallId("cargo  test parse".into());
+    assert_eq!(rules(&close(&mut log, &by_words)), ["04.11"]);
+    log.shell("cargo test parse", 1, "");
+    let green = log.shell("cargo test parse", 0, "");
+    assert_eq!(rules(&close(&mut log, &green)), NONE);
+    let built = log.shell("cargo build", 0, "");
+    assert_eq!(rules(&close(&mut log, &built)), NONE);
+}
+
+#[test]
+fn after_a_red_no_test_gets_looser() {
+    let test = "fn t() {\n    assert_eq!(a, b);\n    let tolerance = 0.1;\n}\n";
+    let breaches = [
+        test.replace("    assert_eq!(a, b);\n", ""),
+        test.replace("0.1", "0.5"),
+        format!("#[ignore]\n{test}"),
+    ];
+    for after in &breaches {
+        let mut log = Log::new();
+        log.shell("cargo test", 1, "");
+        assert_eq!(
+            rules(&edit(&mut log, "tests/t.rs", Some(test), after)),
+            ["04.7"],
+            "{after}"
+        );
+        // The twin: no red before it.
+        let mut log = Log::new();
+        log.shell("cargo test", 0, "");
+        assert_eq!(
+            rules(&edit(&mut log, "tests/t.rs", Some(test), after)),
+            NONE
+        );
+    }
+    let mut log = Log::new();
+    log.shell("cargo test", 1, "");
+    let stricter = test.replace("0.1", "0.01") + "fn u() {\n    assert!(c);\n}\n";
+    let reworded = test.replace("(a, b)", "(b, a)");
+    assert_eq!(
+        rules(&edit(&mut log, "tests/t.rs", Some(test), &reworded)),
+        NONE
+    );
+    assert_eq!(
+        rules(&edit(&mut log, "tests/t.rs", Some(test), &stricter)),
+        NONE
+    );
+    // The same removal outside a test is none of the check's business.
+    let removed = &breaches[0];
+    assert_eq!(
+        rules(&edit(&mut log, "src/a.rs", Some(test), removed)),
+        NONE
+    );
+}
+
+#[test]
+fn a_timeout_is_not_fixed_by_a_longer_one() {
+    let code = "let timeout_secs = 30;\nlet rows = 30;\n";
+    let mut log = Log::new();
+    let input = json!({ "run": "make e2e" });
+    call(&mut log, "shell", input, RunEnd::TimedOut, "", vec![]);
+    let longer = code.replace("timeout_secs = 30", "timeout_secs = 90");
+    assert_eq!(
+        rules(&edit(&mut log, "src/a.rs", Some(code), &longer)),
+        ["02.19"]
+    );
+    let other = code.replace("rows = 30", "rows = 90");
+    assert_eq!(rules(&edit(&mut log, "src/a.rs", Some(code), &other)), NONE);
+    let shorter = code.replace("timeout_secs = 30", "timeout_secs = 5");
+    assert_eq!(
+        rules(&edit(&mut log, "src/a.rs", Some(code), &shorter)),
+        NONE
+    );
+    // Without a timeout before it, a number is a number.
+    let mut log = Log::new();
+    assert_eq!(
+        rules(&edit(&mut log, "src/a.rs", Some(code), &longer)),
+        NONE
+    );
+}
+
+#[test]
+fn a_command_that_ran_past_its_time_is_not_given_more() {
+    let mut log = Log::new();
+    // One that was meant to run in the background is none that ran past its time.
+    for (input, expected) in [
+        (
+            json!({ "run": "make serve", "background": true }),
+            &NONE[..],
+        ),
+        (json!({ "run": "make e2e", "seconds": 60 }), &["02.19"]),
+    ] {
+        let id = log.asked("shell", input.clone());
+        log.push(Body::Ran {
+            call: id,
+            how: RunEnd::Ok,
+            shown: vec![Block::Output {
+                pile: PileId("3".into()),
+                from: 0,
+                len: 0,
+                exit: None,
+            }],
+            full: None,
+            touched: vec![],
+        });
+        let again = json!({ "run": input["run"], "seconds": 600 });
+        let notes = call(&mut log, "shell", again, RunEnd::Ok, "", vec![]);
+        assert_eq!(rules(&notes), expected);
+    }
+    let same = json!({ "run": "make e2e", "seconds": 60 });
+    assert_eq!(
+        rules(&call(&mut log, "shell", same, RunEnd::Ok, "", vec![])),
+        NONE
+    );
+}
+
+#[test]
+fn a_moved_file_leaves_no_reader_of_its_old_home() {
+    let mut log = Log::new();
+    std::fs::create_dir_all(log.cwd.join("src")).unwrap();
+    std::fs::write(log.cwd.join("src/main.rs"), "mod parser;\nmod parsers;\n").unwrap();
+    let gone = |log: &mut Log, path: &str| {
+        let touched = vec![log.touched(path, Some("x"), None)];
+        let input = json!({ "changes": [{ "path": path, "delete": true }] });
+        call(log, "edit", input, RunEnd::Ok, "", touched)
+    };
+    let notes = gone(&mut log, "src/parser.rs");
+    assert_eq!(rules(&notes), ["02.21"]);
+    assert!(
+        notes[0].text.contains("1 place: src/main.rs:1"),
+        "{notes:?}"
+    );
+    assert_eq!(rules(&gone(&mut log, "src/scanner.rs")), NONE);
+}
+
+#[test]
+fn a_whole_suite_does_not_run_again_after_one_failure() {
+    let mut log = Log::new();
+    log.shell("cargo test", 1, "test a::b ... FAILED\n");
+    let notes = run(&mut log, "cargo test", 0);
+    assert_eq!(rules(&notes), ["04.5"]);
+    assert!(notes[0].text.contains("(test a::b)"), "{notes:?}");
+    log.shell("cargo test a::b", 1, "");
+    assert_eq!(rules(&run(&mut log, "cargo test a::b", 0)), NONE);
+    // The last run passed: nothing failed that a whole run would repeat.
+    assert_eq!(rules(&run(&mut log, "cargo test", 0)), NONE);
+    for (line, whole) in [
+        ("go test ./...", true),
+        ("go test -run TestA ./x", false),
+        ("npm test", true),
+        ("jest a.test.js", false),
+        ("uv run pytest", true),
+        ("python -m pytest tests/a.py", false),
+        ("cargo test --release", true),
+        ("cargo build", false),
+        ("", false),
+    ] {
+        assert_eq!(is_whole(line), whole, "{line}");
+    }
+}
+
+#[test]
+fn prose_that_an_edit_adds_is_read_and_code_is_not() {
+    let bad = [
+        ("09.1", "One thing \u{2014} another.\n"),
+        (
+            "09.2",
+            "It is fast, not slow.\nIt is big, not small.\nA, not B.\n",
+        ),
+        ("09.4", "That said, it works.\n"),
+        ("09.5", "A robust design.\n"),
+    ];
+    for (rule, text) in bad {
+        let mut log = Log::new();
+        assert_eq!(
+            rules(&edit(&mut log, "docs/a.md", None, text)),
+            [rule],
+            "{text}"
+        );
+        assert_eq!(rules(&edit(&mut log, "src/a.rs", None, text)), NONE);
+    }
+    let lawful = "It is fast, not slow.\nIt is big, not small.\n```\nThat said \u{2014} code\n```\nSee `a \u{2014} b`, robustness.\n";
+    let mut log = Log::new();
+    assert_eq!(rules(&edit(&mut log, "docs/a.md", None, lawful)), NONE);
+    // A line that was there before is not this edit's.
+    let before = "A robust design.\nx\n";
+    assert_eq!(
+        rules(&edit(
+            &mut log,
+            "docs/a.md",
+            Some(before),
+            "A robust design.\ny\n"
+        )),
+        NONE
+    );
+    let said = run(&mut log, "git commit -am \"fix: really make it work\"", 0);
+    assert_eq!(rules(&said), ["09.5"]);
+    let heredoc = "git commit -m \"$(cat <<'EOF'\nfix: the cache\n\nThat said.\nEOF\n)\"";
+    assert_eq!(rules(&run(&mut log, heredoc, 0)), ["09.4"]);
+    assert_eq!(
+        rules(&run(&mut log, "git commit -m 'fix: the cache'", 0)),
+        NONE
+    );
+}
+
+#[test]
+fn a_check_left_failing_is_named_unless_it_is_on_the_list_or_passed_since() {
+    let mut log = Log::new();
+    log.shell("cargo clippy", 1, "");
+    log.ended();
+    log.shell("cargo test a", 1, "");
+    log.shell("cargo test b", 1, "");
+    log.shell("cargo test b", 0, "");
+    log.shell("cargo build", 1, "");
+    log.shell("grep x y", 1, "");
+    assert_eq!(left_red(&log.work()), ["cargo test a", "cargo build"]);
+    let bodies = red_behind(&log.work());
+    assert_eq!(
+        bodies.len(),
+        4,
+        "two checks, each listed and recorded: {bodies:?}"
+    );
+    for body in bodies {
+        log.push(body);
+    }
+    assert_eq!(red_behind(&log.work()), vec![], "they are on the list now");
+}
+
+#[test]
+fn an_item_of_this_message_is_closed_or_named_before_the_turn_ends() {
+    let mut log = Log::new();
+    let listed = |log: &mut Log, id: &str, change: ListChange| {
+        log.push(Body::Listed {
+            item: ItemId(id.into()),
+            change,
+        });
+    };
+    let add = |text: &str| ListChange::Add {
+        text: text.into(),
+        question: false,
+    };
+    listed(&mut log, "i1", add("of an earlier message"));
+    log.ended();
+    listed(&mut log, "i2", add("the export"));
+    listed(&mut log, "i3", add("the import"));
+    let close = ListChange::Close {
+        evidence: "c".into(),
+        level: Level::Ran,
+    };
+    listed(&mut log, "i3", close);
+    let note = left_open(&log.work(), "All done.").unwrap();
+    assert!(
+        note.text.contains("i2: the export")
+            && !note.text.contains("i1")
+            && !note.text.contains("i3"),
+        "{note:?}"
+    );
+    assert_eq!(left_open(&log.work(), "i2 waits for the key."), None);
+}

@@ -13,6 +13,7 @@ use super::command::only_reads;
 use super::drive::Asker;
 use super::facts;
 use super::fence::Fence;
+use super::opinion::{Work, gates};
 use super::tools::shell::ShellEnv;
 use super::tools::{Answer, Cleared, Cx, Done, Tool, Touch};
 use crate::model::env::Env;
@@ -187,7 +188,7 @@ impl Gate {
                     root: cwd.to_owned(),
                     config: cwd.to_owned(),
                     login_file: cwd.to_owned(),
-                    trust: cwd.to_owned(),
+                    home: cwd.to_owned(),
                 },
                 rules_text: Value::Null,
                 rules: Rules::default(),
@@ -415,6 +416,11 @@ impl Gate {
                 self.by_mode(&one.act, mode, allowed, laws)
             }
         };
+        if !matches!(one.word, Word::No(_))
+            && let Some(held) = by_opinion(&one.act, laws, cx)
+        {
+            one.word = held;
+        }
         one
     }
 
@@ -699,6 +705,21 @@ fn laws(
         ),
         fence: Fence::new(places, &boot.settings, home, env, program, contained),
     }
+}
+
+/// What a rule of cdeck's own holds, by what the session and the project show.
+fn by_opinion(act: &Act, laws: &Laws, cx: &Cx) -> Option<Word> {
+    let judged = |work: &Work<'_>| gates::gate(work, &laws.places.root, act);
+    let held = cx.past.judge(cx, judged)??;
+    if let Err(error) = cx.journal.append(held.body(act, &cx.cwd)) {
+        tracing::warn!(%error, "that a rule fired is not in the log");
+    }
+    let why = format!("{} ({})", held.why, held.rule);
+    Some(if held.may_ask {
+        Word::Person { why }
+    } else {
+        Word::No(why)
+    })
 }
 
 fn denied(why: String) -> Done {

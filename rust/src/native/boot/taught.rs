@@ -28,8 +28,7 @@ pub struct Taught {
 
 impl Taught {
     #[must_use]
-    pub fn read(root: &Path) -> Self {
-        let folder = root.join(".cdeck");
+    pub fn read(folder: &Path) -> Self {
         Self {
             rules: entries(&folder.join("rules")),
             memory: entries(&folder.join("memory")),
@@ -78,18 +77,18 @@ impl Taught {
 
     /// A line for each fact that is known, and where it is.
     #[must_use]
-    pub fn index(&self) -> String {
-        let lines: Vec<String> = self
-            .memory
-            .iter()
-            .map(|m| format!("- .cdeck/memory/{}.md: {}\n", m.name, m.about))
-            .collect();
-        lines.concat()
+    pub fn index(&self, root: &Path) -> String {
+        let line = |m: &Entry| {
+            let at = m.path.strip_prefix(root).unwrap_or(&m.path);
+            format!("- {}: {}\n", at.display(), m.about)
+        };
+        self.memory.iter().map(line).collect()
     }
 }
 
 /// The sections whose lines a project may replace.
-fn section_of(title: &str) -> &'static str {
+#[must_use]
+pub fn section_of(title: &str) -> &'static str {
     match title {
         "How to work" => "work",
         "How to write" => "write",
@@ -106,7 +105,9 @@ fn in_one_line(about: &str, body: &str) -> String {
     }
 }
 
-fn entries(folder: &Path) -> Vec<Entry> {
+/// The notes in a folder and those below it.
+#[must_use]
+pub fn entries(folder: &Path) -> Vec<Entry> {
     super::markdown_in(folder)
         .into_iter()
         .filter_map(|path| {
@@ -148,7 +149,7 @@ mod tests {
             ".cdeck/memory/retries.md",
             "---\ndescription: Webhooks retry 3 times.\n---\nx",
         );
-        let taught = Taught::read(&at.places.root);
+        let taught = Taught::read(&at.places.own());
         let text =
             "# How this works\n\n- a fact\n\n# How to work\n\n- one\n- two\n  goes on\n- three\n";
         assert_eq!(
@@ -156,7 +157,7 @@ mod tests {
             "# How this works\n\n- a fact\n\n# How to work\n\n- one\n- three\n\n# What this project has taught\n\n- Start the emulator first. With `make emu`.\n- No tags.\n"
         );
         assert_eq!(
-            taught.index(),
+            taught.index(&at.places.root),
             "- .cdeck/memory/retries.md: Webhooks retry 3 times.\n"
         );
     }

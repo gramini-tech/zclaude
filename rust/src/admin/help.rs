@@ -11,6 +11,7 @@ Start Claude Code                                                  cdeck help st
 Give a prompt to a session of its own                              cdeck help run
   cdeck run "<prompt>"          the answer on standard output; the session can be gone on with
   cdeck move <session>          its work goes on, on another harness or account
+  cdeck remember|rules|house    what this project has taught, kept for the next session
 
 Switch accounts for every session                                  cdeck help switch
   cdeck use [account]           show or set the account new sessions start on, everywhere
@@ -100,6 +101,17 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   list and how it went last. The old one is stopped if it was at
                                   work, and stays readable. For an account that is full, a
                                   provider that is down or a model that will not do it
+
+  What a project teaches is kept in its .cdeck/ folder, or in cdeck's own where you have never
+  committed to it. Once its sessions have been quiet for ten minutes, the house goes over them:
+  what you said is standing, what you corrected twice and what failed twice become short rules,
+  and rules that no longer hold go. A session has the same words with a / in front.
+  cdeck remember <text>         keep it now; "always" and "never" make a rule, the rest a fact
+  cdeck rules                   the project's rules, and how often each rule of cdeck's own fired
+  cdeck house                   what the house changed and what that cost
+  cdeck house undo <id>         take a change back; it is not learned again
+                                  `house = false` in .cdeck/project.toml switches it off; a number
+                                  is the percent of the project's tokens it may use (1)
 
   The session runs in the background service: closing this terminal does not end it, and it can
   be watched and answered elsewhere. Ctrl-C stops the turn; a second one only leaves.
@@ -352,7 +364,7 @@ fn topic_of(word: &str) -> &str {
     match word {
         "use" | "pin" => "switch",
         "sessions" => "usage",
-        "move" => "run",
+        "move" | "house" | "remember" | "rules" => "run",
         "launch" => "start",
         "open" => "router",
         other => other,

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::boot::instructions::imports;
 use super::boot::skills::Skill;
 use super::facts::tell;
+use super::opinion::playbook;
 use super::tools::look::Look;
 use super::tools::{Cx, Tool as _, resolve};
 use crate::session::block::{Block, say_all};
@@ -31,9 +32,10 @@ pub fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> Vec
             .split_once(char::is_whitespace)
             .unwrap_or((command, ""));
         if let Some(skill) = skills.iter().find(|s| s.name == name) {
-            let told = match skill.text(arguments) {
+            let whole = || skill.text(arguments).map_err(|error| error.to_string());
+            let told = match playbook::open(skill, Some(arguments), cx).unwrap_or_else(whole) {
                 Ok(text) => format!("The user has asked for this skill; follow it.\n\n{text}"),
-                Err(error) => format!("The skill {name} cannot be read: {error}."),
+                Err(why) => format!("The skill {name} cannot be used: {why}"),
             };
             out.push(tell(&key_of(item), json!(true), told, None));
         }

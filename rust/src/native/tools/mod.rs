@@ -12,6 +12,7 @@ use super::cancel::Cancel;
 use super::files::Files;
 use super::gate::Gate;
 use super::gate::act::Act;
+use super::opinion::Past;
 use super::undo::Undo;
 use crate::session::ask::Ask;
 use crate::session::block::Block;
@@ -23,6 +24,7 @@ use crate::session::pile::Piles;
 
 pub mod ask;
 pub mod edit;
+pub mod list;
 pub mod look;
 pub mod more;
 pub mod shell;
@@ -76,6 +78,8 @@ pub struct Cx {
     pub piles: Piles,
     pub cancel: Cancel,
     pub journal: Arc<Journal>,
+    /// The session so far, as rules judge it.
+    pub past: Arc<Past>,
     pub jobs: Arc<shell::Jobs>,
     pub files: Arc<Files>,
     pub undo: Arc<Undo>,
@@ -174,13 +178,14 @@ impl Done {
     }
 }
 
-static ALL: [&dyn Tool; 6] = [
+static ALL: [&dyn Tool; 7] = [
     &look::Look,
     &edit::Edit,
     &shell::Shell,
     &web::Web,
     &more::More,
     &ask::Ask,
+    &list::List,
 ];
 
 #[must_use]
@@ -291,6 +296,7 @@ pub(crate) mod testkit {
             piles: journal.piles().clone(),
             cancel: Cancel::default(),
             jobs: Arc::new(shell::Jobs::new(shell::Keeper::Here, Arc::default())),
+            past: Arc::default(),
             files: Arc::default(),
             undo: Arc::default(),
             more: Arc::default(),

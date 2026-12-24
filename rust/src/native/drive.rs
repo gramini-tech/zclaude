@@ -110,6 +110,11 @@ impl Drive {
         }
     }
 
+    #[must_use]
+    pub const fn asker(&self) -> &Asker {
+        &self.asker
+    }
+
     pub async fn ask(
         &mut self,
         window: &mut Window,

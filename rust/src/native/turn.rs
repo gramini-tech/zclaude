@@ -1,7 +1,7 @@
 //! The loop: ask the model, run what it calls, and again, until it has nothing left to do. Every
 //! step is in the log before the next one starts, so a session goes on from any point.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -13,12 +13,16 @@ use super::cancel::Cancel;
 use super::compact::{self, TOKEN};
 use super::drive::{Drive, Request, Wish};
 use super::facts::{self, Here, Sources};
+use super::gate::act::{Act, Kind};
 use super::gate::hooks::{self, Heard};
 use super::model::{NoReply, Reply, Served, UNREADABLE};
+use super::opinion::rules::Book;
+use super::opinion::{checks, claims, gates};
 use super::prompt;
 use super::tools::{self, Cx, Done, Touch};
 use super::window::Window;
 use crate::harness::Live;
+use crate::house;
 use crate::model::env::Env;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Call, Event, Fault, Kept, Part, Stop, TurnEnd, calls};
@@ -81,6 +85,8 @@ pub struct Loop {
     tail: Tail,
     cx: Cx,
     boot: Arc<Boot>,
+    /// The rules, told when their subject comes up.
+    book: Book,
     env: Env,
     wished: Arc<AtomicBool>,
     /// What was said and may bring something along that is not told yet.
@@ -102,7 +108,8 @@ pub struct Loop {
 struct Mind {
     went_on: u32,
     was_empty: bool,
-    has_promised: bool,
+    /// The notes that a turn gets once: `promise`, `short`.
+    once: BTreeSet<&'static str>,
     /// How often a hook did not let the turn end.
     sent_back: u32,
     /// The window was rolled and nothing has come of it yet: rolling again would not help.
@@ -121,6 +128,7 @@ impl Loop {
             drive: parts.drive,
             chosen: parts.chosen,
             cx: parts.cx,
+            book: Book::read(&parts.boot.places),
             boot: Arc::new(parts.boot),
             env: parts.env,
             wished: parts.wished,
@@ -198,6 +206,7 @@ impl Loop {
             Ok(boot) => {
                 self.cx.gate.renew(&boot);
                 self.cx.more.set_servers(boot.servers.clone());
+                self.book = Book::read(&boot.places);
                 self.boot = Arc::new(boot);
             }
             Err(fault) => tracing::warn!(%fault, "the settings stay as they were"),
@@ -393,6 +402,41 @@ impl Loop {
                     .append(facts::tell("hook", Value::Null, text, None))?;
             }
         }
+        self.house_hears().await
+    }
+
+    /// The person's word to the house needs no model; the turn's end when nothing else was said.
+    async fn house_hears(&mut self) -> Result<Option<TurnEnd>, LogError> {
+        // A child's words are another session's.
+        if self.journal.opened().parent.is_some() {
+            return Ok(None);
+        }
+        let is_alone = self.unread.len() == 1;
+        for (seq, (id, said)) in self.unread.clone() {
+            let (at, env, text) = (self.boot.places.clone(), self.env.clone(), say_all(&said));
+            let heard = tokio::task::spawn_blocking(move || house::start::hear(&text, &at, &env));
+            let Ok(Some(answer)) = heard.await else {
+                continue;
+            };
+            if is_alone {
+                self.journal.append(Body::Replied {
+                    id: ItemId::fresh(),
+                    upto: seq,
+                    parts: vec![Part::Text { text: answer }],
+                    stop: Stop::Done,
+                    request: None,
+                    kept: None,
+                })?;
+                self.catch_up()?;
+                return Ok(Some(TurnEnd::Done));
+            }
+            self.journal.append(facts::tell(
+                &prompt::key_of(&id),
+                Value::Bool(true),
+                answer,
+                None,
+            ))?;
+        }
         Ok(None)
     }
 
@@ -538,7 +582,7 @@ impl Loop {
         (mind.was_empty, mind.has_rolled) = (false, false);
         self.journal
             .append_timed(replied(parts.clone(), stop.clone(), kept), Some(ms))?;
-        self.after(&parts, &stop, mind).await
+        self.after(&parts, &stop, mind, cancel).await
     }
 
     /// What a reply asks for.
@@ -547,6 +591,7 @@ impl Loop {
         parts: &[Part],
         stop: &Stop,
         mind: &mut Mind,
+        cancel: &Cancel,
     ) -> Result<Option<TurnEnd>, LogError> {
         if *stop == Stop::Refused {
             return Ok(Some(TurnEnd::Refused));
@@ -570,20 +615,32 @@ impl Loop {
                 Ok(None)
             }
             Stop::Paused => Ok(None),
-            _ if !mind.has_promised && self.has_promised(parts) => {
-                mind.has_promised = true;
+            _ if !mind.once.contains("promise") && self.has_promised(parts) => {
+                mind.once.insert("promise");
                 self.tell(
                     "promise",
                     "You said that you will come back to this, and nothing runs that would wake you: when this turn ends, nothing more happens until the user writes. Do it now, or say what is left undone.",
                 )?;
                 Ok(None)
             }
-            _ => self.finish(parts, mind).await,
+            _ => self.finish(parts, mind, cancel).await,
         }
     }
 
-    /// The model has nothing left to do; a hook may see that otherwise.
-    async fn finish(&self, parts: &[Part], mind: &mut Mind) -> Result<Option<TurnEnd>, LogError> {
+    /// The model has nothing left to do; what the log shows, or a hook, may see that otherwise.
+    async fn finish(
+        &self,
+        parts: &[Part],
+        mind: &mut Mind,
+        cancel: &Cancel,
+    ) -> Result<Option<TurnEnd>, LogError> {
+        if mind.once.insert("short")
+            && self
+                .is_short_of(&text_of(parts).unwrap_or_default(), cancel)
+                .await?
+        {
+            return Ok(None);
+        }
         let more = json!({
             "stop_hook_active": mind.sent_back > 0,
             "last_assistant_message": text_of(parts),
@@ -599,6 +656,76 @@ impl Loop {
         mind.sent_back += 1;
         self.tell("hook", &heard.reason)?;
         Ok(None)
+    }
+
+    /// Look once a turn at what the final message claims beyond the commands, and at what it
+    /// leaves open without a word; whether the model was told something to answer.
+    async fn is_short_of(&self, message: &str, cancel: &Cancel) -> Result<bool, LogError> {
+        let looked = self.cx.past.judge(&self.cx, |work| {
+            let open = checks::left_open(work, message);
+            (
+                checks::red_behind(work),
+                open,
+                claims::request(work, message),
+            )
+        });
+        let Some((red, open, request)) = looked else {
+            return Ok(false);
+        };
+        for body in red {
+            self.journal.append(body)?;
+        }
+        let mut notes: Vec<_> = open.into_iter().collect();
+        if let Some(request) = request {
+            match self.drive.asker().once(&request, cancel).await {
+                Ok(reply) => {
+                    let reply = json!({ "content": reply.parts });
+                    notes.extend(claims::claims_in(&reply).and_then(|c| claims::note(&c)));
+                }
+                Err(no) => tracing::warn!(?no, "what the message claims was not checked"),
+            }
+        }
+        for note in &notes {
+            self.journal.append(note.told())?;
+        }
+        Ok(!notes.is_empty() && !cancel.is_cancelled())
+    }
+
+    /// Before calls run: the rules of a subject that comes up, and, before the project is changed
+    /// for the first time, whether it is production.
+    fn before(&self, called: &[Call]) -> Result<(), LogError> {
+        if self.cx.past.is_off() {
+            return Ok(());
+        }
+        for body in self.book.told(called, &self.cx.cwd, self.window.told()) {
+            self.journal.append(body)?;
+        }
+        let places = &self.boot.places;
+        let is_change =
+            |act: &Act| matches!(&act.kind, Kind::Write(path) if path.starts_with(&places.root));
+        let changes = called.iter().any(|call| {
+            let tool = tools::find(&call.name);
+            tool.is_some_and(|t| t.acts(&call.input, &self.cx.cwd).iter().any(is_change))
+        });
+        if !changes || !places.root.join(".git").exists() || gates::production(places).is_some() {
+            return Ok(());
+        }
+        let ask = gates::is_it_production(&self.journal.opened().id);
+        if self.journal.knows(&ask.id) {
+            return Ok(());
+        }
+        let (id, value) = (ask.id.clone(), ask.recommended.clone().unwrap_or_default());
+        self.journal.append(Body::Asked(ask))?;
+        self.journal.append(Body::Answered {
+            ask: id,
+            by: Author::Harness,
+            value,
+            assumed: true,
+        })?;
+        if let Err(error) = gates::assume_no_production(places) {
+            tracing::warn!(%error, "the next session asks again whether this is production");
+        }
+        Ok(())
     }
 
     fn has_promised(&self, parts: &[Part]) -> bool {
@@ -649,6 +776,7 @@ impl Loop {
         called: Vec<Call>,
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
+        self.before(&called)?;
         self.ran |= called.iter().any(is_running);
         let mut called = called.into_iter().peekable();
         while let Some(first) = called.next() {
@@ -661,20 +789,29 @@ impl Loop {
                 let (cx, journal) = (self.cx.clone(), Arc::clone(&self.journal));
                 running.spawn_blocking(move || {
                     let began = Instant::now();
-                    let done = run_one(&call, &cx);
+                    let mut done = run_one(&call, &cx);
                     let said = say_all(&done.shown);
-                    journal
-                        .append_timed(
-                            Body::Ran {
-                                call: call.id.clone(),
-                                how: done.how,
-                                shown: done.shown,
-                                full: done.full,
-                                touched: done.touched,
-                            },
-                            Some(millis(began)),
-                        )
-                        .map(|_| (call, said))
+                    let ms = millis(began);
+                    let notes = if is_reading(&call) {
+                        None
+                    } else {
+                        cx.past.judge(&cx, |work| checks::after(work, &call, &done))
+                    };
+                    let notes = notes.unwrap_or_default();
+                    let lines = notes.iter().map(|note| Block::text(note.line()));
+                    done.shown.extend(lines);
+                    let ran = Body::Ran {
+                        call: call.id.clone(),
+                        how: done.how,
+                        shown: done.shown,
+                        full: done.full,
+                        touched: done.touched,
+                    };
+                    journal.append_timed(ran, Some(ms))?;
+                    for note in notes {
+                        journal.append(note.body())?;
+                    }
+                    Ok((call, said))
                 });
             }
             while let Some(ended) = running.join_next().await {

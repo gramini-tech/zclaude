@@ -92,7 +92,7 @@ pub const CLAUDE_COMMANDS: &[&str] = &[
 /// cdeck's own commands, which take the word in front of everything else.
 pub const OWN_COMMANDS: &[&str] = &[
     "use", "pin", "account", "usage", "sessions", "router", "sync", "setup", "self", "help",
-    "exec", "api", "off", "on", "mode", "open", "run", "move",
+    "exec", "api", "off", "on", "mode", "open", "run", "move", "house", "remember", "rules",
 ];
 
 /// The built-ins and keywords that are never profile names, before the two command lists.

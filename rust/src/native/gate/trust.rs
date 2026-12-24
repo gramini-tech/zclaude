@@ -47,13 +47,22 @@ fn record(at: &Places) -> Option<Record> {
 
 fn file(at: &Places) -> std::path::PathBuf {
     let name = super::mark([at.root.as_os_str().as_encoded_bytes()]);
-    at.trust.join(format!("{name}.json"))
+    at.home.join("trust").join(format!("{name}.json"))
 }
 
 /// Whether the person said yes to this project here.
 #[must_use]
 pub fn is_agreed(at: &Places) -> bool {
     record(at).is_some_and(|r| r.yes)
+}
+
+/// cdeck is about to make the project's `.cdeck/` itself. Where the project brings nothing else
+/// along, what is in there is no stranger's, so nobody is asked about it.
+pub fn is_ours(at: &Places) {
+    let brings = FILES.iter().any(|name| at.root.join(name).exists());
+    if !brings && !at.root.join(".cdeck").exists() && record(at).is_none() {
+        keep(at, mark_of(&at.root), true);
+    }
 }
 
 /// The question to ask, when there is one that was not answered yet.
@@ -179,21 +188,27 @@ fn short(text: &str) -> String {
 }
 
 /// Keep the answer to [`question`]; `false` when `ask` is another one.
+#[must_use]
 pub fn answered(at: &Places, ask: &AskId, value: &Value) -> bool {
     let Some(mark) = ask.0.strip_prefix(ASK) else {
         return false;
     };
+    keep(at, mark.to_owned(), value.get("allow").is_some());
+    true
+}
+
+fn keep(at: &Places, mark: String, yes: bool) {
     let record = Record {
         root: at.root.to_string_lossy().into_owned(),
-        mark: mark.to_owned(),
-        yes: value.get("allow").is_some(),
+        mark,
+        yes,
     };
     let bytes = serde_json::to_vec(&record).unwrap_or_default();
-    let written = std::fs::create_dir_all(&at.trust).and_then(|()| std::fs::write(file(at), bytes));
+    let written = std::fs::create_dir_all(at.home.join("trust"))
+        .and_then(|()| std::fs::write(file(at), bytes));
     if let Err(error) = written {
         tracing::warn!(%error, "the answer about the project was not kept");
     }
-    true
 }
 
 #[cfg(test)]

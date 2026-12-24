@@ -19,7 +19,11 @@ use crate::session::ids::{ItemId, OrderId, RequestId};
 use crate::session::journal::Taken;
 use crate::session::log::{self, Writer};
 
+mod opinion;
 mod plan;
+
+/// What only a request that checks a final message holds.
+const CHECK: &str = r#""tool_choice":{"type":"tool","name":"record_claims"}"#;
 
 /// What the model says next.
 #[derive(Clone)]
@@ -72,6 +76,8 @@ struct Rig {
     running: Option<Box<dyn Running>>,
     base: String,
     seen: Requests,
+    /// What the model says of the claims of a final message; it finds none once that is over.
+    checks: Arc<Mutex<VecDeque<Says>>>,
     orders: u32,
 }
 
@@ -96,7 +102,14 @@ impl Rig {
         opened.cwd.clone_from(&work);
         drop(Writer::open(&home, opened).unwrap());
         let script = Mutex::new(VecDeque::from(script));
-        let (base, seen) = http_server(move |_| {
+        let checks: Arc<Mutex<VecDeque<Says>>> = Arc::default();
+        let of_claims = Arc::clone(&checks);
+        let (base, seen) = http_server(move |request| {
+            if request.body.contains(CHECK) {
+                let next = of_claims.lock().unwrap().pop_front();
+                let none = Says::Call("record_claims", json!({ "claims": [] }));
+                return stream(&next.unwrap_or(none));
+            }
             let next = script.lock().unwrap().pop_front();
             stream(&next.unwrap_or(Says::Words("done")))
         });
@@ -109,6 +122,7 @@ impl Rig {
             running: None,
             base,
             seen,
+            checks,
             orders: 0,
         };
         rig.start();
@@ -190,11 +204,12 @@ impl Rig {
         events.into_iter().map(|e| e.body).collect()
     }
 
-    /// The requests as they were sent, without their cache marks.
+    /// The requests of the conversation as they were sent, without their cache marks.
     fn requests(&self) -> Vec<String> {
         let seen = self.seen.lock().unwrap();
         let plain = |r: &crate::model::testkit::Seen| r.body.replace(window::MARK, "}");
-        seen.iter().map(plain).collect()
+        let ours = seen.iter().filter(|r| !r.body.contains(CHECK));
+        ours.map(plain).collect()
     }
 
     /// The words of the last request's messages.

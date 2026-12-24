@@ -87,6 +87,14 @@ An ACP agent's session has these `key`s of `told`: `agent` (what it is and what 
 session it keeps for this one), `plan` (a block of `steps`), `usage`, `notice`, `agent.update` (something it said that
 this version does not know, whole) and `set.<option>` (an option that was not set, and why).
 
+Native has two families of `key` of its own beside the facts about the place, the model and the project. `rule.<id>` is a
+rule that fired: its `value` is `{"wants":"change"|"leave","at":[paths]}`, and `cdeck rules` counts them.
+`stage.<skill>` has the phases of a playbook that are done; the last one for a skill says where it stands.
+
+The house of a project is a session too, with the harness `house` and an id made from the project's root. `GET sessions`
+leaves it out. Every change it makes is a `ran` whose `touched` names the files, so that it can be undone. `house.did`
+says what it did and why, `house.cursor` how far it has read, and `house.undone` what is not to be learned again.
+
 `thinking` and `signature` are opaque: they go back to the provider that wrote them exactly as they came. What a reply
 cost is not in the log. It is the row of `<home>/router/ledger.jsonl` whose `request` equals the reply's, with
 `usage` (`input`, `output`, `cacheRead`, `cacheCreation`), `attempts`, `status`, `ms`, `model`, `tier` and `role`.

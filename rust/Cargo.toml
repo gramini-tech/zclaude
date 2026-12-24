@@ -34,6 +34,7 @@ hyper = { version = "1.13.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 ignore = { version = "0.4.35" }
 if-addrs = { version = "0.16.0" }
+miniz_oxide = { version = "0.8.9" }
 notify = { version = "8.2.2", default-features = false, features = ["macos_fsevent"] }
 portable-pty = { version = "0.9.0" }
 # With the tables for \w, \d, \s and (?i) only. ripgrep's own crates bring every encoding's and every

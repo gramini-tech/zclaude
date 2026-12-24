@@ -589,6 +589,10 @@ pub fn list(home: &Home) -> Vec<Value> {
         .flatten()
         .filter_map(|dir| {
             let (opened, tail) = log::ends(&dir.path(), LIST_TAIL).ok()?;
+            // The house works for the teams and is none.
+            if opened.harness == crate::house::HARNESS {
+                return None;
+            }
             let glance = Glance::of(live(&tail));
             let live = log::is_live(&dir.path());
             let now = now_of(&glance, &dir.path(), live);

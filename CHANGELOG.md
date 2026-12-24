@@ -26,8 +26,9 @@ The program, its folder, its variables, its services and its extension are calle
 - Native reads what Claude Code reads: `CLAUDE.md` files with their imports, rules, memory index, skills, commands,
   plugins, settings and MCP servers, plus `AGENTS.md` and a project's own `.cdeck/rules` and `.cdeck/memory`. What
   changes while a session is open is told to the model once and never rewrites what is cached.
-- Native has six tools: `look` (many reads and searches in one call), `edit` (many changes, all or none, and a check to
-  run after them), `shell`, `web`, `more` (MCP tools and skills by search) and `ask`. Long output is kept under a number
+- Native has seven tools: `look` (many reads and searches in one call), `edit` (many changes, all or none, and a check to
+  run after them), `shell`, `web`, `list` (what you asked for, closed with the call that proves it), `more` (MCP tools
+  and skills by search) and `ask`. Long output is kept under a number
   such as #12, which can be read in parts or given to a command as its input. Scripts call the tools as `z <tool>`.
 - A session can go back to an earlier prompt. The files that edits and commands changed since then go back with it,
   except where somebody else changed them; those are named.
@@ -67,6 +68,23 @@ The program, its folder, its variables, its services and its extension are calle
 - A research subagent that Antigravity takes, and the `antigravity_task` tool, are sessions now: you can read them, stop
   them and go on with them like any other, and they may only read. `harness-sessions.json` and the folder of transcripts
   are gone; the session's log has both.
+- Native works by engineering rules, and what a program can hold is held by one. A second fix that failed, a test that
+  never failed, a loosened test, a raised timeout or a whole suite run again after one failure puts one line into the
+  result of the call. Deleting a file that others use, changing a migration that was pushed or ending somebody else's
+  process waits for your word. An item of the list closes only with a call that ran after the last edit.
+- A turn that changed files ends with one small question to a cheap model: does the final message claim more than its
+  commands showed? If it does, the session gets that as a note before the turn ends.
+- `/finish`, `/incident`, `/retro` and `/handover` are built in. A long skill can be shown one phase at a time, and the
+  next phase opens when what the last one had to leave is there. A skill of yours with the same name takes the place of
+  ours.
+- The first session that is about to change a git project asks whether the tree is production. It goes on as "no"
+  until you answer, and your answer stays in `.cdeck/project.toml`.
+- A project keeps what it taught in `.cdeck/`, one small file for each rule and fact. The house, which the daemon runs once
+  the project has been quiet for ten minutes, writes them from what you said is standing, what you corrected twice and
+  what failed twice; it takes out what no longer holds, and commits `.cdeck/` alone. It uses at most 1% of the project's
+  tokens. Text with a secret, a name, a mail address or a path of yours stays out of the repository.
+- `cdeck remember <text>`, `cdeck rules` and `cdeck house` (what changed, what it cost, `undo <id>`), and the same words
+  with a `/` in a session.
 - [docs/harness.md](docs/harness.md) says what is in a session's log and what the daemon's session API takes.
 - A routed session no longer sends its requests for this machine's daemon through your proxy: with `HTTPS_PROXY` or its
   like set, in the environment or in Claude Code's settings, the daemon's address is excepted.

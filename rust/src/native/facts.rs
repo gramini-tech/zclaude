@@ -16,6 +16,7 @@ use super::boot::{Boot, Places};
 use super::gate::mark;
 use super::gate::mode::Mode;
 use super::model::Served;
+use super::opinion::gates;
 use super::tools::{Cx, shown_path};
 use crate::session::event::Body;
 use crate::session::ids::PileId;
@@ -55,7 +56,7 @@ impl Sources {
         Self {
             instructions: Instructions::read(&boot.places),
             taught: if boot.settings.trusted {
-                Taught::read(&boot.places.root)
+                Taught::read(&boot.places.own())
             } else {
                 Taught::default()
             },
@@ -196,11 +197,17 @@ impl Fact for Place {
     }
 
     fn read(&self, here: &Here<'_>) -> Option<Value> {
-        Some(json!({
+        let mut place = json!({
             "folder": here.cx.cwd,
             "root": here.boot.places.root,
             "system": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-        }))
+        });
+        if gates::production(&here.boot.places) == Some(true)
+            && let Some(place) = place.as_object_mut()
+        {
+            place.insert(gates::PRODUCTION.to_owned(), json!(true));
+        }
+        Some(place)
     }
 
     fn first(&self, now: &Value, _: &Here<'_>) -> String {
@@ -210,7 +217,15 @@ impl Fact for Place {
         } else {
             format!(", in the project {root}")
         };
-        format!("You work in {folder}{root}, on {}.", words(now, "system"))
+        let live = if now.get(gates::PRODUCTION).is_some() {
+            " The project is production: a change that touches live data or behaviour ships with a way back, and the user signs it off."
+        } else {
+            ""
+        };
+        format!(
+            "You work in {folder}{root}, on {}.{live}",
+            words(now, "system")
+        )
     }
 
     fn changed(&self, _: &Value, now: &Value, here: &Here<'_>) -> String {
@@ -571,6 +586,9 @@ impl Fact for Servers {
         lines.join("\n")
     }
 }
+
+/// Before the id of a child, for what it answered.
+pub const CHILD: &str = "child.";
 
 /// The key under which the end of a background command is told.
 #[must_use]
