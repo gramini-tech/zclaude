@@ -97,6 +97,8 @@ pub struct Fence {
     hidden: Vec<PathBuf>,
     /// Never written by a command, wherever it is.
     home: PathBuf,
+    /// Inside the roots, and still not for this session to write.
+    shut: Vec<PathBuf>,
 }
 
 impl Fence {
@@ -112,6 +114,7 @@ impl Fence {
             theirs: Arc::default(),
             hidden: vec![],
             home: PathBuf::from("/nowhere"),
+            shut: vec![],
         }
     }
 
@@ -183,7 +186,14 @@ impl Fence {
             theirs: ask_theirs(places, settings, env),
             hidden: whole(hidden).into_iter().filter(|p| p.exists()).collect(),
             home: real(home.root()),
+            shut: vec![],
         }
+    }
+
+    /// Keep commands out of `path`, though it is inside a folder that they may write. Landlock can
+    /// only open folders, so on Linux it is the gate alone that keeps them out.
+    pub fn shut(&mut self, path: &Path) {
+        self.shut.push(real(path));
     }
 
     /// Whether commands are held.
@@ -224,6 +234,7 @@ impl Fence {
     #[must_use]
     pub fn may_write(&self, path: &Path) -> bool {
         !path.starts_with(&self.home)
+            && !self.shut.iter().any(|shut| path.starts_with(shut))
             && (self
                 .named
                 .iter()
@@ -249,7 +260,7 @@ impl Fence {
                 vec![
                     seatbelt::PROGRAM.into(),
                     "-p".into(),
-                    seatbelt::profile(&roots, &self.hidden, &self.home).into(),
+                    seatbelt::profile(&roots, &self.shut, &self.hidden, &self.home).into(),
                 ]
             }
             #[cfg(not(any(target_os = "macos", test)))]
@@ -514,9 +525,11 @@ mod tests {
             theirs: Arc::new(OnceLock::from(vec![])),
             hidden: vec![home.join("token")],
             home,
+            shut: vec![inside.join("shut")],
         };
         for (script, may) in [
             ("echo x > in/a", true),
+            ("mkdir in/shut", false),
             ("echo x > /dev/null", true),
             ("cat out/kept", true),
             ("ps ax", true),

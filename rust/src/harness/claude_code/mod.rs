@@ -94,6 +94,8 @@ impl Harness for ClaudeCode {
             compact: !is_ours,
             // Only keys reach a terminal.
             images: at != Place::Terminal,
+            // Its own wakes are its own affair.
+            wakes: false,
             gate: GateBy::Them,
         }
     }

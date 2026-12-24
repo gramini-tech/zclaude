@@ -47,7 +47,21 @@ impl Sessions {
         };
         let opened = self.opened_for(&old.0, read::<Chosen>(&old.1), &to)?;
         let was_unfinished = handoff::is_unfinished(&old.1);
-        if was_unfinished {
+        // Those that the new harness cannot keep are items of its list.
+        let laters = Glance::of(live(&old.1)).laters().clone();
+        let can_wake = harness::find(&opened.harness).is_some_and(|h| h.can(Place::Headless).wakes);
+        let kept: Vec<Body> = laters
+            .into_values()
+            .map(|later| {
+                if can_wake {
+                    Body::Later(later)
+                } else {
+                    handoff::listed(later)
+                }
+            })
+            .collect();
+        let has_wakes = !kept.is_empty();
+        if was_unfinished || has_wakes {
             self.stop_and_wait(from, &to.at).await?;
         }
         let sessions = Arc::clone(self);
@@ -55,12 +69,12 @@ impl Sessions {
         off(move || {
             // With what it did while it was being stopped.
             let (from, events) = sessions.whole(&from)?;
-            sessions.begin(opened, &from, &events, was_unfinished)
+            sessions.begin(opened, &from, &events, kept, was_unfinished)
         })
         .await?;
         let shown = self.show(&id)?;
         (self.changed)(json!({ "kind": "session", "id": id }));
-        if was_unfinished {
+        if was_unfinished || (has_wakes && can_wake) {
             self.ensure_worker(&id, &self.line(&id));
         }
         Ok(shown)
@@ -124,7 +138,8 @@ impl Sessions {
         let mut is_told = false;
         while Instant::now() < until {
             let glance = Glance::of(live(&log::read(&self.home, id, 0)?));
-            if glance.is_closed() || glance.unanswered().is_empty() {
+            if glance.is_closed() || (glance.unanswered().is_empty() && glance.laters().is_empty())
+            {
                 return Ok(());
             }
             if !is_told {
@@ -150,6 +165,7 @@ impl Sessions {
         opened: Opened,
         from: &Opened,
         events: &[Event],
+        wakes: Vec<Body>,
         goes_on: bool,
     ) -> Result<(), ApiError> {
         let id = opened.id.clone();
@@ -166,6 +182,7 @@ impl Sessions {
             return Err(ApiError::conflict(format!("{id} is another session.")));
         }
         let mut first = handoff::left_by(from, events);
+        first.extend(wakes);
         if goes_on {
             first.push(Body::Said {
                 id: ItemId::from(format!("go on from {}", from.id).as_str()),

@@ -10,11 +10,10 @@ use serde_json::{Value, json};
 use super::{Step, Work};
 use crate::native::boot::skills::Skill;
 use crate::native::command::parts;
-use crate::native::facts;
 use crate::native::tools::shell::{Shell, WHOLE};
 use crate::native::tools::{Cx, resolve};
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Body, RunEnd};
+use crate::session::event::{Author, Body, RunEnd};
 
 /// What `look` writes when it shows a part of a file.
 const CUT: [&str; 2] = ["[lines ", "more lines:"];
@@ -374,8 +373,8 @@ fn was_read(work: &Work<'_>, step: &Step<'_>, words: &str) -> bool {
     is_it && {
         let said = step.said();
         work.events.iter().any(|e| {
-            matches!(&e.body, Body::Told { key, .. }
-                if key.strip_prefix(facts::CHILD).is_some_and(|id| said.contains(id)))
+            matches!(&e.body, Body::Said { by: Author::Session { session }, .. }
+                if said.contains(session.as_str()))
         })
     }
 }

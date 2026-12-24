@@ -16,12 +16,14 @@ use crate::session::event::Fault;
 pub mod front;
 pub mod instructions;
 pub mod project;
+pub mod roles;
 pub mod servers;
 pub mod settings;
 pub mod skills;
 pub mod taught;
 
 use instructions::Instructions;
+use roles::Role;
 use settings::Settings;
 use skills::Skill;
 use taught::Taught;
@@ -120,6 +122,7 @@ pub struct Boot {
     /// The project's own servers that nobody agreed to yet.
     pub waiting: Vec<String>,
     pub plugins: Vec<skills::Plugin>,
+    pub roles: Vec<Role>,
     /// What was left out and why, a line each.
     pub notes: Vec<String>,
 }
@@ -160,6 +163,7 @@ impl Boot {
             ));
         }
         Ok(Self {
+            roles: roles::read(&places, &plugins),
             memory: index(&places.memory()),
             places,
             settings,

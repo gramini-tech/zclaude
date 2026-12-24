@@ -60,15 +60,16 @@ format number.
 | `answered` | `ask`, `by`, `value`, `assumed?`                                                                                            | `assumed`: the harness went on with its recommendation. A later `answered` for the same ask replaces it                                                                                                                                                 |
 | `listed`   | `item`, `change`                                                                                                            | the session's list changed                                                                                                                                                                                                                              |
 | `noted`    | `id`, `text`, `when?`                                                                                                       | something to remember                                                                                                                                                                                                                                   |
-| `later`    | `id`, `due_ms`, `prompt`, `check?`                                                                                          | a wake to come; with `check`, the model wakes only if that command exits 0                                                                                                                                                                              |
-| `woke`     | `later`, `late_ms`, `result`                                                                                                | `nothing`, `progress`, `done`, `blocked` or `needs_you`                                                                                                                                                                                                 |
+| `later`    | `id`, `due_ms`, `prompt`, `check?`, `every_ms?`                                                                             | a wake to come; with `check`, that command runs every `every_ms` and the model wakes only when it exits 0                                                                                                                                               |
+| `woke`     | `later`, `late_ms`, `result`                                                                                                | `nothing`, `progress`, `done`, `blocked`, `needs_you` or `dropped` (called off)                                                                                                                                                                         |
 | `rewound`  | `to`, `touched?`, `left?`                                                                                                   | go on from just before event `to`; `touched` were put back, `left` names what was not, with the reason                                                                                                                                                  |
 | `told`     | `key`, `value`, `text`, `quoted?`                                                                                           | a fact the model was told. `quoted` is somebody else's text and is data only. A fired rule's `key` starts with `rule.`                                                                                                                                  |
 | `set`      | `values` (an object)                                                                                                        | options set; Native and Claude Code take `tier` (T1 to T5), `effort` (`low`, `medium`, `high`, `xhigh`, `max`) and `mode` (`plan`, `ask`, `edits`, `auto`, `bypass`). What the harness refuses is told as `set.<option>`, and what was set before holds |
 | `ended`    | `said` (ids), `how`                                                                                                         | a turn ended; `said` are the items it answered                                                                                                                                                                                                          |
 | `closed`   | none                                                                                                                        | the session is over                                                                                                                                                                                                                                     |
 
-`later` and `woke` are defined and read; no code writes them yet.
+A wake that is due is `said` by the harness with the wake's `id`, and `woke` says what came of it when that turn ends.
+What was missed while the machine slept comes at once, in one turn. A stop calls the wakes of a session off.
 
 ### Shared values
 
@@ -87,7 +88,9 @@ An ACP agent's session has these `key`s of `told`: `agent` (what it is and what 
 session it keeps for this one), `plan` (a block of `steps`), `usage`, `notice`, `agent.update` (something it said that
 this version does not know, whole) and `set.<option>` (an option that was not set, and why).
 
-Native has two families of `key` of its own beside the facts about the place, the model and the project. `rule.<id>` is a
+Native has four kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what a
+child was given: `{"outcome","evidence","paths","role?"}`. `child.<id>` in its parent's log says that it was started
+(`{"outcome","role"}`) or, with a value of `false`, that nothing more is waited for. `rule.<id>` is a
 rule that fired: its `value` is `{"wants":"change"|"leave","at":[paths]}`, and `cdeck rules` counts them.
 `stage.<skill>` has the phases of a playbook that are done; the last one for a skill says where it stands.
 
@@ -173,20 +176,30 @@ The daemon serves `/__cdeck/api/` on loopback. `<home>/router/router.json` holds
 `content-type: application/json` and `x-cdeck-csrf`. An error is `{"error","hint?"}` with 400, 401, 403, 404, 409, 500
 or 502.
 
-| Call                               | Body                                                                                                                                    | Answers                                                                                                     |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `GET harnesses`                    |                                                                                                                                         | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                                           |
-| `POST sessions`                    | `id`, `cwd` (absolute), `harness?` (`native`), `profile?`, `tier?`, `parent?`, `image?`, `set?` (options, as an order `set` takes them) | as `show`. The same id twice is one session, and its options are then left as they are                      |
-| `GET sessions/{id}`                |                                                                                                                                         | `opened`, `now`, `can`, `place`                                                                             |
-| `POST sessions/{id}/orders`        | `id`, `at`, `do` and its fields                                                                                                         | `{"taken":true}`; `false` when nobody took it within 10 s and it still waits                                |
-| `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                              | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work |
-| `GET sessions/{id}/events?after=N` |                                                                                                                                         | a stream, below                                                                                             |
-| `GET sessions/{id}/piles/{pile}`   |                                                                                                                                         | bytes; `Range: bytes=a-b`, `a-` or `-n` gives 206                                                           |
+| Call                               | Body                                                                                                                         | Answers                                                                                                     |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `GET harnesses`                    |                                                                                                                              | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                                           |
+| `POST sessions`                    | `id`, `cwd` (absolute), `harness?` (`native`), `profile?`, `tier?`, `image?`, `set?` (options, as an order `set` takes them) | as `show`. The same id twice is one session, and its options are then left as they are                      |
+| `GET sessions/{id}`                |                                                                                                                              | `opened`, `now`, `can`, `place`                                                                             |
+| `POST sessions/{id}/orders`        | `id`, `at`, `do` and its fields                                                                                              | `{"taken":true}`; `false` when nobody took it within 10 s and it still waits                                |
+| `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                   | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work |
+| `GET sessions/{id}/events?after=N` |                                                                                                                              | a stream, below                                                                                             |
+| `GET sessions/{id}/piles/{pile}`   |                                                                                                                              | bytes; `Range: bytes=a-b`, `a-` or `-n` gives 206                                                           |
 
-`work` and `feed` under a session belong to its worker alone, which has a ticket for that and for model calls.
+`work`, `feed` and `children` under a session belong to its worker alone, which has a ticket for them and for model calls.
+
+### Children
+
+A child is a session with a `parent`: `GET sessions` lists it, and you can read it, speak to it and stop it like any
+other. Its parent's worker starts it (`POST sessions/{id}/children`) in the parent's folder, container and account, and
+speaks to it or stops it (`POST sessions/{id}/children/{child}`). When a turn of the child ends, the daemon says its
+answer to the parent once, as a `said` with the id `<child>#<seq of ended>`: first what the child's log shows that it
+changed and ran, then its last words. The parent's turn stays open until every child that it waits for has answered.
+A child starts no children of its own, changes only the `paths` of its brief and never writes the project's git
+repository. Rewinding the parent undoes what its children changed since then.
 
 `can` is `steer` (`at_next_tool`, `next_turn`), `rewind` (`talk_and_files`, `talk`, `only_there`, `no`), `asks`
-(`all`, `{"some":words}`, `only_there`), `compact`, `images` and `gate` (`us`, `them`). Draw nothing that it says would
+(`all`, `{"some":words}`, `only_there`), `compact`, `images`, `wakes` and `gate` (`us`, `them`). Draw nothing that it says would
 not work.
 
 `now` is worked out from the log on each call: `state` (`idle`, `working` with `calls`, `waiting`, `failed` with

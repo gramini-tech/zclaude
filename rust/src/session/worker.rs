@@ -46,7 +46,7 @@ pub struct Dial {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socket: Option<PathBuf>,
     pub place: Place,
-    /// Seconds without work before it ends; for tests.
+    /// How long it stays without work, where that is not as usual.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_ms: Option<u64>,
 }

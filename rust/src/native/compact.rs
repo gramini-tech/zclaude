@@ -93,6 +93,22 @@ fn standing(events: &[&Event]) -> String {
     if !open.is_empty() {
         out.push(format!("Open on the session's list:\n{}", open.join("\n")));
     }
+    let children = glance.children().iter();
+    let at_work: Vec<String> = children
+        .filter(|(_, child)| child.at_work)
+        .map(|(id, child)| format!("- {id}: {}", child.outcome))
+        .collect();
+    if !at_work.is_empty() {
+        out.push(format!("Children at work:\n{}", at_work.join("\n")));
+    }
+    let wakes: Vec<String> = glance
+        .laters()
+        .values()
+        .map(|later| format!("- {}: {}", later.id, later.prompt))
+        .collect();
+    if !wakes.is_empty() {
+        out.push(format!("Wakes that you have set:\n{}", wakes.join("\n")));
+    }
     let mut files: Vec<&str> = Vec::new();
     let mut skills = BTreeSet::new();
     for event in events {

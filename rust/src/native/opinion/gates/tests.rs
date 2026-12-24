@@ -196,3 +196,51 @@ fn what_a_running_job_may_read_is_not_edited_under_it() {
     });
     assert_eq!(held(&log, "src/a.rs"), None, "it has ended");
 }
+
+#[test]
+fn the_eleventh_child_for_one_thing_needs_a_word_of_the_persons() {
+    let mut log = Log::new();
+    let act = Act::harmless("Agent", json!({}));
+    let start = |log: &mut Log, how: RunEnd| {
+        let call = log.asked("task", json!({ "start": { "outcome": "x" } }));
+        log.ran(&call, how, "", vec![]);
+    };
+    let judged = |log: &Log| rule(gate(&log.work(), &log.cwd, &act));
+    log.said("do it");
+    for _ in 0..10 {
+        assert_eq!(judged(&log), None);
+        start(&mut log, RunEnd::Ok);
+        start(&mut log, RunEnd::Failed { exit: None });
+    }
+    assert_eq!(judged(&log), Some(("06.3", true)));
+    log.said("go on");
+    assert_eq!(judged(&log), None);
+}
+
+#[test]
+fn gits_writing_words_are_told_from_those_that_show() {
+    let at = scratch("");
+    let root = &at.places.root;
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    let held = |run: &str| git_is_the_parents(root, &root.join("sub"), run).is_some();
+    for run in [
+        "git commit -m x",
+        "make && git -c a=b --no-pager add .",
+        "cd .. && git stash",
+        "cd /tmp && git -C ROOT reset --hard",
+        "git tag v1",
+        "echo $(git checkout x)",
+    ] {
+        assert!(held(&run.replace("ROOT", &root.to_string_lossy())), "{run}");
+    }
+    for run in [
+        "git status && git diff && git log",
+        "git stash list; git tag; git tag -l 'v*'; git worktree list",
+        "cd /tmp/x && git init . && git commit -m x",
+        "git -C /tmp/x commit",
+        "echo git commit",
+        "git",
+    ] {
+        assert!(!held(run), "{run}");
+    }
+}

@@ -12,7 +12,7 @@ use crate::native::drive::Asker;
 use crate::native::model::NoReply;
 use crate::router::safeguard::{self, ToolCall};
 use crate::session::block::say_all;
-use crate::session::event::{Author, Body, Event};
+use crate::session::event::{Body, Event};
 use crate::session::reading::live;
 
 /// The tiers asked, cheapest first.
@@ -81,10 +81,15 @@ pub async fn judge(
 /// The conversation as the check reads it.
 fn messages(events: &[Event]) -> Vec<Value> {
     let message = |role: &str, content: Value| Some(json!({ "role": role, "content": content }));
-    live(events)
+    let events = live(events);
+    let parent = events.iter().find_map(|event| match &event.body {
+        Body::Opened(opened) => opened.parent.clone(),
+        _ => None,
+    });
+    events
         .into_iter()
         .filter_map(|event| match &event.body {
-            Body::Said { by, content, .. } if *by != Author::Harness => {
+            Body::Said { by, content, .. } if by.leads(parent.as_ref()) => {
                 message("user", json!(say_all(content)))
             }
             Body::Replied { parts, .. } => message("assistant", json!(parts)),

@@ -39,3 +39,13 @@ impl Cancel {
         }
     }
 }
+
+/// Cancels when it goes, for work on another thread that is of no use without its asker.
+#[derive(Debug)]
+pub struct WhileHeld(pub Cancel);
+
+impl Drop for WhileHeld {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}

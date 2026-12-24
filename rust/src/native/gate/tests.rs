@@ -40,7 +40,7 @@ impl Rig {
                 program: testkit::program(dir.path()),
                 headless: false,
                 contained: false,
-                session: "s".into(),
+                who: "s".into(),
                 shell_env,
                 asker,
                 events: &[],

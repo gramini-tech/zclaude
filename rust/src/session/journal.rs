@@ -9,7 +9,7 @@ use tokio::sync::watch;
 
 use super::ask::{Ask, Stops, Want, deny};
 use super::block::Block;
-use super::event::{Author, Body, Event, Opened, TurnEnd};
+use super::event::{Author, Body, Event, Later, Opened, TurnEnd};
 use super::ids::{AskId, ItemId, SessionId};
 use super::log::{LogError, Writer};
 use super::order::{Order, Refused, What};
@@ -389,7 +389,40 @@ impl Journal {
 
     #[must_use]
     pub fn is_waiting_for_a_wake(&self) -> bool {
-        self.lock().glance.is_waiting_for_a_wake()
+        !self.lock().glance.laters().is_empty()
+    }
+
+    /// The sessions it has started whose answer is still to come.
+    #[must_use]
+    pub fn children_at_work(&self) -> Vec<SessionId> {
+        let inner = self.lock();
+        let children = inner.glance.children().iter();
+        let at_work = children.filter(|(_, child)| child.at_work);
+        at_work.map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Whether it has started `child`, whatever became of that since.
+    #[must_use]
+    pub fn has_child(&self, child: &SessionId) -> bool {
+        self.lock().glance.children().contains_key(child)
+    }
+
+    /// Whether something was said after event `seq` that no turn has ended with.
+    #[must_use]
+    pub fn said_after(&self, seq: u64) -> bool {
+        self.lock().glance.said_after(seq)
+    }
+
+    /// The wakes still to come.
+    #[must_use]
+    pub fn laters(&self) -> Vec<Later> {
+        self.lock().glance.laters().values().cloned().collect()
+    }
+
+    /// The wakes whose turn has not ended, each with how late it came.
+    #[must_use]
+    pub fn woken(&self) -> BTreeMap<ItemId, u64> {
+        self.lock().glance.woken().clone()
     }
 
     #[must_use]

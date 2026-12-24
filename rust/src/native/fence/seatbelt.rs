@@ -12,7 +12,7 @@ const FREE: [&str; 1] = ["/bin/ps"];
 /// The rules; of two that fit, the later counts. Paths have their links resolved: the system
 /// judges the real path.
 #[must_use]
-pub fn profile(write: &[&PathBuf], hidden: &[PathBuf], home: &Path) -> String {
+pub fn profile(write: &[&PathBuf], shut: &[PathBuf], hidden: &[PathBuf], home: &Path) -> String {
     let mut out = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
     let mut rule = |what: &str, kind: &str, path: &Path| {
         let path = path.to_string_lossy();
@@ -21,6 +21,9 @@ pub fn profile(write: &[&PathBuf], hidden: &[PathBuf], home: &Path) -> String {
     };
     for path in write {
         rule("allow file-write*", "subpath", path);
+    }
+    for path in shut {
+        rule("deny file-write*", "subpath", path);
     }
     rule("deny file-write*", "subpath", home);
     for path in hidden {
@@ -43,7 +46,7 @@ mod tests {
     #[test]
     fn a_path_cannot_end_its_own_rule() {
         let odd = PathBuf::from("/a\")(allow file-write* (subpath \"/");
-        let text = profile(&[&odd], &[], Path::new("/h"));
+        let text = profile(&[&odd], &[], &[], Path::new("/h"));
         assert!(text.contains(r#"(subpath "/a\")(allow file-write* (subpath \"/")"#));
     }
 }

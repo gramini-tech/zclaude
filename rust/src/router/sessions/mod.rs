@@ -2,6 +2,7 @@
 //! a process of its own. What is here is the way between them and whoever watches: orders go in,
 //! events come out, and a worker is started when there is something for one to do.
 
+mod children;
 pub mod http;
 mod moving;
 #[cfg(unix)]
@@ -27,6 +28,7 @@ use crate::model::api::{ApiError, Reply};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
+use crate::native::team::Brief;
 use crate::session::event::{Author, Body, FORMAT, Fault, Opened, TurnEnd};
 use crate::session::ids::{OrderId, PileId, SessionId};
 use crate::session::journal::Journal;
@@ -47,6 +49,8 @@ const LOOK_AFTER: Duration = Duration::from_secs(5);
 const BEAT: Duration = Duration::from_secs(15);
 /// Starts in a row that added nothing to the log before a session is given up.
 const STARTS: u32 = 3;
+/// A child has answered: it is kept a moment, for a word that corrects it.
+const CHILD_IDLE_MS: u64 = 30_000;
 /// Read of a log's end to list it.
 const LIST_TAIL: u64 = 64 * 1024;
 /// After a restart, sessions that were at work this long ago still go on.
@@ -63,6 +67,8 @@ pub struct Sessions {
     key: String,
     spawn: Box<Spawn>,
     live: Mutex<HashMap<SessionId, Arc<Line>>>,
+    /// The children that went first on a model.
+    first: Mutex<Vec<children::First>>,
     /// Told when a session changed, for lists of them.
     changed: Box<dyn Fn(Value) + Send + Sync>,
 }
@@ -73,6 +79,8 @@ struct Line {
     has_orders: Notify,
     grew: watch::Sender<u64>,
     words: broadcast::Sender<Delta>,
+    /// Whether a word of any reply has come.
+    spoke: watch::Sender<bool>,
     starts: Mutex<Starts>,
     /// The state it was announced in.
     state: Mutex<String>,
@@ -115,10 +123,54 @@ impl Default for Line {
             has_orders: Notify::new(),
             grew: watch::Sender::new(0),
             words: broadcast::channel(1024).0,
+            spoke: watch::Sender::new(false),
             starts: Mutex::default(),
             state: Mutex::default(),
         }
     }
+}
+
+impl Line {
+    /// Put an order where the worker finds it, and hear what became of it.
+    fn give(&self, by: Author, given: Given) -> oneshot::Receiver<Result<(), Refused>> {
+        let (taken, answer) = oneshot::channel();
+        let mut queue = locked(&self.queue);
+        queue.last += 1;
+        let n = queue.last;
+        queue.waiting.push_back(Waiting {
+            queued: Queued {
+                n,
+                order: Order {
+                    id: given.id,
+                    by,
+                    what: given.what,
+                },
+            },
+            taken,
+        });
+        drop(queue);
+        self.has_orders.notify_one();
+        answer
+    }
+
+    /// The same where nobody listens; `false`: it waits there already.
+    fn leave(&self, by: Author, given: Given) -> bool {
+        let is_it = |waiting: &Waiting| waiting.queued.order.id == given.id;
+        if locked(&self.queue).waiting.iter().any(is_it) {
+            return false;
+        }
+        drop(self.give(by, given));
+        true
+    }
+}
+
+/// What a harness is set to by the first facts of a log.
+fn set_in(first: &[Body]) -> BTreeMap<String, Value> {
+    let set = first.iter().find_map(|body| match body {
+        Body::Set { values } => Some(values.clone()),
+        _ => None,
+    });
+    set.unwrap_or_default()
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -134,12 +186,14 @@ pub struct Open {
     pub harness: Option<String>,
     pub profile: Option<String>,
     pub tier: Option<String>,
-    pub parent: Option<SessionId>,
     /// The container image to work in.
     pub image: Option<String>,
     /// What the harness is set to from the start, such as its `mode`.
     #[serde(default)]
     pub set: BTreeMap<String, Value>,
+    /// The session that starts it, and what for: never a surface's to say.
+    #[serde(skip)]
+    pub born: Option<(SessionId, Brief)>,
 }
 
 /// What a surface sends to order something.
@@ -179,6 +233,7 @@ impl Sessions {
             key,
             spawn,
             live: Mutex::default(),
+            first: Mutex::default(),
             changed,
         }
     }
@@ -202,7 +257,8 @@ impl Sessions {
     }
 
     /// Open a session: its log's first line is written, and that is all there is to it.
-    pub fn open(&self, open: Open) -> Reply {
+    pub fn open(&self, mut open: Open) -> Reply {
+        let first = Self::first_facts(&mut open);
         let harness = open
             .harness
             .unwrap_or_else(|| crate::harness::DEFAULT.to_owned());
@@ -212,7 +268,7 @@ impl Sessions {
             )));
         };
         options::check_tier(open.tier.as_deref())
-            .and_then(|()| options::check(&known.options(Place::Headless), &open.set))
+            .and_then(|()| options::check(&known.options(Place::Headless), &set_in(&first)))
             .map_err(ApiError::invalid)?;
         if !open.cwd.is_absolute() || !open.cwd.is_dir() {
             return Err(ApiError::invalid(format!(
@@ -229,19 +285,14 @@ impl Sessions {
                 return Err(ApiError::invalid(why));
             }
         }
-        let root = match &open.parent {
-            None => open.id.clone(),
-            Some(parent) => {
-                log::ends(&log::dir_of(&self.home, parent)?, LIST_TAIL)?
-                    .0
-                    .root
-            }
-        };
+        let parent = open.born.map(|(parent, _)| parent);
+        // A child starts none, so this is all there is above it.
+        let root = parent.clone().unwrap_or_else(|| open.id.clone());
         let opened = Opened {
             format: FORMAT,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             id: open.id.clone(),
-            parent: open.parent,
+            parent,
             root,
             moved_from: None,
             machine: crate::model::router_state::hostname(),
@@ -253,8 +304,10 @@ impl Sessions {
         };
         match Writer::open(&self.home, opened) {
             // Only the first time: opened again, it is the same session, as it is by now.
-            Ok(mut writer) if writer.last() == 1 && !open.set.is_empty() => {
-                writer.append(Body::Set { values: open.set })?;
+            Ok(mut writer) if writer.last() == 1 => {
+                for body in first {
+                    writer.append(body)?;
+                }
             }
             // Or it is at work.
             Ok(_) | Err(LogError::Held { .. }) => {}
@@ -327,24 +380,7 @@ impl Sessions {
             return Err(LogError::Missing(id.0.clone()).into());
         }
         let line = self.line(id);
-        let (taken, mut answer) = oneshot::channel();
-        {
-            let mut queue = locked(&line.queue);
-            queue.last += 1;
-            let n = queue.last;
-            queue.waiting.push_back(Waiting {
-                queued: Queued {
-                    n,
-                    order: Order {
-                        id: send.id,
-                        by,
-                        what: send.what,
-                    },
-                },
-                taken,
-            });
-        }
-        line.has_orders.notify_one();
+        let mut answer = line.give(by, send);
         let until = Instant::now() + TAKEN;
         while Instant::now() < until {
             self.ensure_worker(id, &line);
@@ -395,7 +431,7 @@ impl Sessions {
             socket: None,
             ticket: self.ticket(id),
             place: Place::Headless,
-            idle_ms: None,
+            idle_ms: self.is_child(id).then_some(CHILD_IDLE_MS),
         };
         let ended = (self.spawn)(id, &dial);
         if let Err(error) = &ended {
@@ -408,6 +444,8 @@ impl Sessions {
         if waits || (ended.is_err() && self.has_work(id)) {
             self.ensure_worker(id, line);
         }
+        // Whatever it did not say itself while it was there.
+        self.report(id);
     }
 
     /// Whether a turn is under way or a wake is to come, by the log. A session that broke off
@@ -420,7 +458,7 @@ impl Sessions {
             return false;
         };
         let glance = Glance::of(live(&events));
-        !glance.is_closed() && (!glance.unanswered().is_empty() || glance.is_waiting_for_a_wake())
+        !glance.is_closed() && (!glance.unanswered().is_empty() || !glance.laters().is_empty())
     }
 
     /// Nothing starts for this session: say so in its log, and to whoever waits.
@@ -454,6 +492,7 @@ impl Sessions {
                 others.push(id);
             } else if recent {
                 self.go_on(&id);
+                self.report(&id);
             }
         }
         while !others.is_empty() {
@@ -462,6 +501,7 @@ impl Sessions {
                 let live = log::dir_of(&self.home, id).is_ok_and(|dir| log::is_live(&dir));
                 if !live {
                     self.go_on(id);
+                    self.report(id);
                 }
                 live
             });
@@ -502,8 +542,11 @@ impl Sessions {
     }
 
     /// A worker says how far its log is, and passes on words.
-    pub fn feed(&self, id: &SessionId, feed: Feed) {
+    pub fn feed(self: &Arc<Self>, id: &SessionId, feed: Feed) {
         let line = self.line(id);
+        if !feed.live.is_empty() {
+            line.spoke.send_replace(true);
+        }
         for word in feed.live {
             let _ = line.words.send(word);
         }
@@ -519,6 +562,9 @@ impl Sessions {
                 last.clone_from(&state);
                 drop(last);
                 (self.changed)(json!({ "kind": "session", "id": id, "state": state }));
+                if state != "working" {
+                    self.report_soon(id);
+                }
             }
         }
     }

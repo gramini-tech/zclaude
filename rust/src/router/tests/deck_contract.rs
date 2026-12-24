@@ -101,6 +101,11 @@ impl App for Areas {
 
 impl Machine {
     pub async fn new() -> Self {
+        Self::with(model()).await
+    }
+
+    /// One whose model is at `model`.
+    async fn with(model: String) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("work")).unwrap();
         std::fs::write(dir.path().join("work/a.txt"), "x").unwrap();
@@ -127,7 +132,7 @@ impl Machine {
         router.routing.lock().unwrap().snapshot = Snapshot {
             local: vec![LocalServer {
                 name: "here".into(),
-                url: model(),
+                url: model,
                 model: "m".into(),
                 context_window: Some(100_000),
                 tools: true,
@@ -404,6 +409,141 @@ async fn work_moves_to_another_harness_and_back_with_every_word_that_was_said() 
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_goes_along_and_comes_in_one_place() {
+    let machine = Machine::new().await;
+    machine.open("a", "native").await;
+    let home = Home::at(machine.dir.path().join("cdeck"));
+    let due_ms = crate::native::wake::now_ms() + 600_000;
+    let later = crate::session::event::Later {
+        id: "w1".into(),
+        due_ms,
+        prompt: "look at the build".into(),
+        check: None,
+        every_ms: None,
+    };
+    let mut log = crate::session::log::Writer::resume(&home, &"a".into()).unwrap();
+    log.append(crate::session::event::Body::Later(later))
+        .unwrap();
+    drop(log);
+    let to = |id: &str, on: &str| json!({"id": id, "at": "deck", "harness": on});
+    let body = to("b", "native");
+    let (status, shown) = machine.call("POST", "sessions/a/move", TOKEN, &body).await;
+    assert_eq!((status, &shown["now"]["wakes_ms"]), (200, &json!(due_ms)));
+    let old = machine.read("a", 0, is("woke")).await;
+    assert_eq!(old.last().unwrap()["result"], "dropped");
+    // Where nothing wakes by itself it stays in sight.
+    testkit::program(machine.dir.path(), &machine.work(), "c");
+    let body = to("c", "claude-code");
+    let (status, shown) = machine.call("POST", "sessions/b/move", TOKEN, &body).await;
+    assert_eq!((status, &shown["now"]["wakes_ms"]), (200, &Value::Null));
+    assert_eq!(shown["now"]["item"], "Left for later: look at the build");
+}
+
+/// A model that has a child look, and says what it heard.
+fn leading_model() -> String {
+    let (url, _) = http_server(|request| {
+        let has = |text: &str| request.body.contains(text);
+        let words = |text: &str| {
+            reply(
+                &json!({"type":"text","text":""}),
+                &json!({"type":"text_delta","text":text}),
+                "end_turn",
+            )
+        };
+        let call = |name: &str, input: &Value| {
+            reply(
+                &json!({"type":"tool_use","id":"c1","name":name,"input":{}}),
+                &json!({"type":"input_json_delta","partial_json":input.to_string()}),
+                "tool_use",
+            )
+        };
+        let is_lead = has("have it looked at");
+        let text = if is_lead && has("has answered") {
+            words("One file, it says.")
+        } else if is_lead && has("tool_result") {
+            words("I wait for it.")
+        } else if is_lead {
+            let start = json!({"start": {"outcome": "known", "evidence": "a list", "brief": "List it.",
+                "tier": "T4", "paths": []}});
+            call("task", &start)
+        } else if has("tool_result") {
+            words("It holds a file.")
+        } else {
+            call("look", &json!({"ops":[{"list":{"path":"."}}]}))
+        };
+        Answer::status(200, &text).with_header("content-type", "text/event-stream")
+    });
+    url
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
+    let machine = Machine::with(leading_model()).await;
+    machine.open("a", "native").await;
+    assert_eq!(machine.say("a", "p", "have it looked at").await, 200);
+    let events = machine.read("a", 0, is("ended")).await;
+    let said: Vec<&Value> = events.iter().filter(|e| e["event"] == "said").collect();
+    let [_, answer] = &*said else {
+        panic!("{said:?}")
+    };
+    let child = answer["by"]["session"].as_str().unwrap();
+    let words = answer["content"].to_string();
+    assert!(words.contains("no change to a file; no command"), "{words}");
+    assert!(words.contains("It holds a file."), "{words}");
+    let seq = events.last().unwrap()["seq"].as_u64().unwrap();
+    // It is a team's member on the deck, with its parent's folder and its brief first.
+    let (_, shown) = machine
+        .call("GET", &format!("sessions/{child}"), TOKEN, &Value::Null)
+        .await;
+    let opened = &shown["opened"];
+    assert_eq!(
+        (&opened["parent"], &opened["root"]),
+        (&json!("a"), &json!("a"))
+    );
+    assert_eq!(
+        (&opened["tier"], &opened["harness"]),
+        (&json!("T4"), &json!("native"))
+    );
+    let theirs = machine.read(child, 0, is("ended")).await;
+    assert_eq!(theirs[1]["key"], "brief");
+    // It leads nobody, and only its own parent leads it.
+    let start = json!({"id": "s-9", "tier": "T4", "set": {}, "brief": theirs[1]["value"]});
+    let ticket = machine.sessions.ticket(&child.into());
+    let (status, _) = machine
+        .call(
+            "POST",
+            &format!("sessions/{child}/children"),
+            &ticket,
+            &start,
+        )
+        .await;
+    assert_eq!(status, 400);
+    machine.open("b", "native").await;
+    let ticket = machine.sessions.ticket(&"b".into());
+    let stop = json!({"id": "x", "do": "stop"});
+    let (status, _) = machine
+        .call(
+            "POST",
+            &format!("sessions/b/children/{child}"),
+            &ticket,
+            &stop,
+        )
+        .await;
+    assert_eq!(status, 404);
+    // A surface cannot pass a session off as a child.
+    let body = json!({"id": "c", "cwd": machine.work(), "parent": "a", "born": ["a", {}]});
+    let (_, shown) = machine.call("POST", "sessions", TOKEN, &body).await;
+    assert_eq!(shown["opened"]["parent"], Value::Null);
+    // The person asks the child itself. That is not the parent's to hear, now or as it ends.
+    let last = theirs.last().unwrap()["seq"].as_u64().unwrap();
+    assert_eq!(machine.say(child, "q", "and you?").await, 200);
+    machine.read(child, last, is("ended")).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let (_, shown) = machine.call("GET", "sessions/a", TOKEN, &Value::Null).await;
+    assert_eq!(shown["now"]["seq"].as_u64(), Some(seq), "{shown}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_worker_without_a_network_reaches_the_daemon_by_its_socket() {
     let machine = Machine::new().await;
@@ -452,6 +592,8 @@ async fn a_workers_ticket_opens_its_own_session_and_nothing_else() {
         ("POST", "sessions/other/orders"),
         ("POST", "sessions/other/work"),
         ("POST", "sessions/other/feed"),
+        ("POST", "sessions/other/children"),
+        ("POST", "sessions/other/children/mine"),
         ("GET", "status"),
         ("GET", "accounts"),
     ];

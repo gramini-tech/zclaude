@@ -1,4 +1,4 @@
-//! The calls about sessions, under `/__cdeck/api/`. A surface uses all but the last two, which
+//! The calls about sessions, under `/__cdeck/api/`. A surface uses all but the last four, which
 //! are a worker's: it has a ticket for its own session and for nothing else here.
 
 use std::sync::Arc;
@@ -31,6 +31,10 @@ pub enum Asked {
     Pile(SessionId, PileId),
     Work(SessionId),
     Feed(SessionId),
+    /// A session starts a child.
+    Child(SessionId),
+    /// A session says something to a child of its own.
+    Tell(SessionId, SessionId),
 }
 
 impl Asked {
@@ -49,6 +53,10 @@ impl Asked {
             ("GET", ["sessions", id, "piles", pile]) => Self::Pile((*id).into(), (*pile).into()),
             ("POST", ["sessions", id, "work"]) => Self::Work((*id).into()),
             ("POST", ["sessions", id, "feed"]) => Self::Feed((*id).into()),
+            ("POST", ["sessions", id, "children"]) => Self::Child((*id).into()),
+            ("POST", ["sessions", id, "children", child]) => {
+                Self::Tell((*id).into(), (*child).into())
+            }
             _ => return None,
         })
     }
@@ -57,7 +65,7 @@ impl Asked {
     #[must_use]
     pub const fn worker_of(&self) -> Option<&SessionId> {
         match self {
-            Self::Work(id) | Self::Feed(id) => Some(id),
+            Self::Work(id) | Self::Feed(id) | Self::Child(id) | Self::Tell(id, _) => Some(id),
             _ => None,
         }
     }
@@ -124,12 +132,10 @@ pub async fn answer(
                 .await,
             )
         }
-        Asked::Open | Asked::Order(_) | Asked::Move(_) | Asked::Work(_) | Asked::Feed(_) => {
-            match json_body(request).await {
-                Ok(body) => said(write(sessions, asked, body).await),
-                Err(refused) => refused,
-            }
-        }
+        _ => match json_body(request).await {
+            Ok(body) => said(write(sessions, asked, body).await),
+            Err(refused) => refused,
+        },
     }
 }
 
@@ -156,6 +162,8 @@ async fn write(sessions: &Arc<Sessions>, asked: Asked, body: Value) -> Result<Va
             sessions.feed(&id, read(body)?);
             Ok(json!({}))
         }
+        Asked::Child(id) => sessions.open_child(&id, read(body)?).await,
+        Asked::Tell(id, child) => sessions.order_child(&id, &child, read(body)?).await,
         _ => Err(ApiError::invalid("that call takes no body")),
     }
 }

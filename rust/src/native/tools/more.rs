@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::shell::{Keeper, ShellEnv};
 use super::{Cx, Done, Tool, Touch, kept};
+use crate::native::boot::roles::Role;
 use crate::native::boot::skills::{Skill, first_sentence};
 use crate::native::gate::act::{Act, real};
 use crate::native::mcp::{Card, Client, McpError, Offer, Server};
@@ -121,6 +122,8 @@ pub struct Shelf {
     /// Servers used for the first time, whose own words are to be passed on.
     met: Mutex<Vec<String>>,
     skills: RwLock<Arc<Vec<Skill>>>,
+    /// What a child can be.
+    roles: RwLock<Arc<Vec<Role>>>,
     servers: RwLock<Vec<Arc<Slot>>>,
     /// How to start one; none for a shelf that stays empty.
     way: Option<(Way, PathBuf)>,
@@ -163,6 +166,7 @@ impl Shelf {
         let shelf = Self {
             met: Mutex::default(),
             skills: RwLock::new(Arc::new(skills)),
+            roles: RwLock::default(),
             servers: RwLock::default(),
             way: Some((way, cache.to_owned())),
         };
@@ -199,6 +203,14 @@ impl Shelf {
 
     pub fn set_skills(&self, skills: Vec<Skill>) {
         *self.skills.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(skills);
+    }
+
+    pub fn roles(&self) -> Arc<Vec<Role>> {
+        Arc::clone(&self.roles.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub fn set_roles(&self, roles: Vec<Role>) {
+        *self.roles.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(roles);
     }
 
     /// How each server stands, in words that change only when something did.

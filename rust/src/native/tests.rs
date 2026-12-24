@@ -15,15 +15,20 @@ use crate::harness::{Live, Models};
 use crate::model::paths::Home;
 use crate::model::testkit::{Answer, Requests, http_server};
 use crate::session::event::Was;
-use crate::session::ids::{ItemId, OrderId, RequestId};
+use crate::session::ids::{ItemId, OrderId, RequestId, SessionId};
 use crate::session::journal::Taken;
 use crate::session::log::{self, Writer};
 
+mod later;
 mod opinion;
 mod plan;
+mod task;
 
 /// What only a request that checks a final message holds.
 const CHECK: &str = r#""tool_choice":{"type":"tool","name":"record_claims"}"#;
+
+/// In the calls that go to the daemon about children.
+const CHILDREN: &str = "/children";
 
 /// What the model says next.
 #[derive(Clone)]
@@ -89,6 +94,11 @@ impl Rig {
 
     /// The same with these files there from the start.
     fn with(files: &[(&str, &Value)], script: Vec<Says>) -> Self {
+        Self::born(files, script, None)
+    }
+
+    /// The same for a session that the session `p` has started with this brief.
+    fn born(files: &[(&str, &Value)], script: Vec<Says>, brief: Option<&Brief>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         for (name, text) in files {
             let path = dir.path().join(name);
@@ -100,7 +110,12 @@ impl Rig {
         std::fs::create_dir_all(&work).unwrap();
         let mut opened = log::testkit::opened("s");
         opened.cwd.clone_from(&work);
-        drop(Writer::open(&home, opened).unwrap());
+        opened.parent = brief.map(|_| "p".into());
+        let mut log = Writer::open(&home, opened).unwrap();
+        if let Some(brief) = brief {
+            log.append(brief.told()).unwrap();
+        }
+        drop(log);
         let script = Mutex::new(VecDeque::from(script));
         let checks: Arc<Mutex<VecDeque<Says>>> = Arc::default();
         let of_claims = Arc::clone(&checks);
@@ -109,6 +124,9 @@ impl Rig {
                 let next = of_claims.lock().unwrap().pop_front();
                 let none = Says::Call("record_claims", json!({ "claims": [] }));
                 return stream(&next.unwrap_or(none));
+            }
+            if request.target.contains(CHILDREN) {
+                return Answer::status(200, "{}");
             }
             let next = script.lock().unwrap().pop_front();
             stream(&next.unwrap_or(Says::Words("done")))
@@ -208,7 +226,10 @@ impl Rig {
     fn requests(&self) -> Vec<String> {
         let seen = self.seen.lock().unwrap();
         let plain = |r: &crate::model::testkit::Seen| r.body.replace(window::MARK, "}");
-        let ours = seen.iter().filter(|r| !r.body.contains(CHECK));
+        let is_ours = |r: &&crate::model::testkit::Seen| {
+            !r.body.contains(CHECK) && !r.target.contains(CHILDREN)
+        };
+        let ours = seen.iter().filter(is_ours);
         ours.map(plain).collect()
     }
 

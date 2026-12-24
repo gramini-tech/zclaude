@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::block::{Block, say_all};
-use super::event::{Author, Body, Event, ListChange, Opened, RunEnd, TurnEnd, calls};
+use super::event::{Author, Body, Event, Later, ListChange, Opened, RunEnd, TurnEnd, calls};
 use super::ids::ItemId;
 use super::options::{Chosen, EFFORT, MODE};
 use super::reading::{Glance, live, read};
@@ -70,6 +70,22 @@ pub fn left_by(from: &Opened, events: &[Event]) -> Vec<Body> {
     out
 }
 
+/// A wake, for a harness that has none: what it was for stays on the list.
+#[must_use]
+pub fn listed(later: Later) -> Body {
+    let what = match later.check {
+        None => String::new(),
+        Some(check) => format!(" (once `{check}` succeeds)"),
+    };
+    Body::Listed {
+        item: later.id,
+        change: ListChange::Add {
+            text: format!("Left for later{what}: {}", later.prompt),
+            question: false,
+        },
+    }
+}
+
 /// Whether the work was broken off: whoever takes it over goes on without being told to.
 #[must_use]
 pub fn is_unfinished(events: &[Event]) -> bool {
@@ -82,23 +98,23 @@ pub fn is_unfinished(events: &[Event]) -> bool {
     !glance.unanswered().is_empty() || matches!(last, Some(TurnEnd::Failed(_) | TurnEnd::Refused))
 }
 
-/// Everything a person or another session said up to event `upto`, with what was said before the
-/// work moved here.
+/// Everything said by whoever leads this session (the person, or the session that started it) up
+/// to event `upto`, with what was said before the work moved here.
 #[must_use]
 pub fn said_until(events: &[&Event], upto: u64) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    let mut parent = None;
     for event in events.iter().filter(|event| event.seq <= upto) {
         match &event.body {
+            Body::Opened(opened) => parent.clone_from(&opened.parent),
             Body::Told { key, value, .. } if key == SAID => {
                 let before = value.get("said").and_then(Value::as_array);
                 let before = before.into_iter().flatten().filter_map(Value::as_str);
                 out.extend(before.map(str::to_owned));
             }
-            Body::Said {
-                by: Author::Owner { .. } | Author::Session { .. },
-                content,
-                ..
-            } => out.push(say_all(content)),
+            Body::Said { by, content, .. } if by.leads(parent.as_ref()) => {
+                out.push(say_all(content));
+            }
             _ => {}
         }
     }

@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use super::boot::Boot;
 use super::cancel::Cancel;
@@ -20,6 +21,7 @@ use super::opinion::rules::Book;
 use super::opinion::{checks, claims, gates};
 use super::prompt;
 use super::tools::{self, Cx, Done, Touch};
+use super::wake;
 use super::window::Window;
 use crate::harness::Live;
 use crate::house;
@@ -73,6 +75,8 @@ pub struct Parts {
     pub env: Env,
     /// Set when the person wants the window rolled.
     pub wished: Arc<AtomicBool>,
+    /// Told when there may be something to do.
+    pub wake: Arc<Notify>,
 }
 
 pub struct Loop {
@@ -89,6 +93,7 @@ pub struct Loop {
     book: Book,
     env: Env,
     wished: Arc<AtomicBool>,
+    wake: Arc<Notify>,
     /// What was said and may bring something along that is not told yet.
     unread: BTreeMap<u64, (ItemId, Vec<Block>)>,
     /// Who answered last.
@@ -116,6 +121,7 @@ struct Mind {
     has_rolled: bool,
     last: Option<(String, Value, String)>,
     repeats: u32,
+    has_called: bool,
 }
 
 impl Loop {
@@ -132,6 +138,7 @@ impl Loop {
             boot: Arc::new(parts.boot),
             env: parts.env,
             wished: parts.wished,
+            wake: parts.wake,
             tail,
             unread: BTreeMap::new(),
             served: None,
@@ -146,17 +153,28 @@ impl Loop {
     pub async fn turn(&mut self, cancel: &Cancel) -> Result<(), LogError> {
         self.cx.cancel = cancel.clone();
         let mut mind = Mind::default();
+        let mut was_done = self.was_done()?;
         loop {
-            let Some(how) = self.step(cancel, &mut mind).await? else {
-                continue;
+            let mut how = if std::mem::take(&mut was_done) {
+                self.catch_up()?;
+                TurnEnd::Done
+            } else {
+                match self.step(cancel, &mut mind).await? {
+                    Some(how) => how,
+                    None => continue,
+                }
             };
+            if how == TurnEnd::Done {
+                how = self.hear_children(cancel).await?;
+            }
             if let TurnEnd::Failed(fault) = &how {
                 let more = json!({ "error": fault.what });
                 self.moment(hooks::STOP_FAILURE, "", more).await;
             }
             // A turn that is done reads first what was said in the meantime.
             let upto = (how == TurnEnd::Done).then(|| self.window.seq());
-            if self.journal.end(upto, how)? {
+            if self.journal.end(upto, how.clone())? {
+                wake::settle(&self.journal, &how, mind.has_called)?;
                 if let Some(to) = self.refused.take() {
                     self.journal.append(Body::Rewound {
                         to,
@@ -165,6 +183,59 @@ impl Loop {
                     })?;
                 }
                 return Ok(());
+            }
+        }
+    }
+
+    /// Whether the model had finished when the worker before this one ended: it is not asked
+    /// again for what it has said.
+    fn was_done(&self) -> Result<bool, LogError> {
+        let events = self.journal.events()?;
+        let last = live(&events)
+            .into_iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::Replied { parts, stop, .. } => {
+                    Some(*stop == Stop::Done && calls(parts).next().is_none())
+                }
+                Body::Said { .. } | Body::Ran { .. } => Some(false),
+                Body::Told { text, .. } if !text.is_empty() => Some(false),
+                _ => None,
+            });
+        Ok(last == Some(true))
+    }
+
+    /// A turn is not over while children are at work for it: whoever waits for its end waits for
+    /// theirs. Returns when there is something to read, or nobody left to wait for.
+    async fn hear_children(&mut self, cancel: &Cancel) -> Result<TurnEnd, LogError> {
+        let mut grew = self.journal.follow();
+        loop {
+            grew.borrow_and_update();
+            if cancel.is_cancelled() {
+                return Ok(TurnEnd::Stopped);
+            }
+            let due = self.journal.laters().iter().map(|later| later.due_ms).min();
+            let left = due.map(|due| due.saturating_sub(wake::now_ms()));
+            if self.journal.said_after(self.window.seq())
+                || self.journal.children_at_work().is_empty()
+                || left == Some(0)
+                || self.hear_of_jobs()?
+            {
+                return Ok(TurnEnd::Done);
+            }
+            if self.wished.swap(false, Ordering::SeqCst) {
+                if !self.roll(cancel, "manual").await? {
+                    return Ok(TurnEnd::Stopped);
+                }
+                continue;
+            }
+            tokio::select! {
+                () = self.wake.notified() => {}
+                changed = grew.changed() => if changed.is_err() {
+                    return Ok(TurnEnd::Stopped);
+                },
+                () = cancel.cancelled() => {}
+                () = tokio::time::sleep(Duration::from_millis(left.unwrap_or(u64::MAX >> 22))) => {}
             }
         }
     }
@@ -261,7 +332,7 @@ impl Loop {
     fn take(&mut self, event: &Event) -> Result<(), LogError> {
         self.chosen.take(event);
         match &event.body {
-            Body::Said { id, by, content } if *by != Author::Harness => {
+            Body::Said { id, by, content } if by.leads(self.journal.opened().parent.as_ref()) => {
                 self.unread.insert(event.seq, (id.clone(), content.clone()));
             }
             Body::Told { key, .. } => self.unread.retain(|_, (id, _)| *key != prompt::key_of(id)),
@@ -456,6 +527,9 @@ impl Loop {
             if *cx.more.skills() != now.skills {
                 cx.more.set_skills(now.skills.clone());
             }
+            if *cx.more.roles() != now.roles {
+                cx.more.set_roles(now.roles.clone());
+            }
             let here = Here {
                 boot: &boot,
                 cx: &cx,
@@ -598,6 +672,7 @@ impl Loop {
         }
         let called: Vec<Call> = calls(parts).cloned().collect();
         if !called.is_empty() {
+            mind.has_called = true;
             return self.run(called, mind).await;
         }
         match stop {

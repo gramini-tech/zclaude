@@ -165,6 +165,30 @@ fn whole_seconds(seconds: f64) -> u64 {
     seconds.clamp(1.0, 3600.0).ceil() as u64
 }
 
+/// Run a command for the harness itself: whether it ended with 0 within `limit`, and what it
+/// printed. The model hears nothing of it, and nothing is kept of one that failed.
+#[must_use]
+pub fn quietly(run: &str, limit: Duration, cx: &Cx) -> (bool, String) {
+    let job = match cx.jobs.start(run, None, true, cx) {
+        Ok(job) => job,
+        Err(error) => return (false, error.to_string()),
+    };
+    job.told.store(true, Ordering::SeqCst);
+    job.wait(limit, cx);
+    let end = job.end();
+    if end.is_none() {
+        job.stop();
+        job.wait(STOP_WAIT, cx);
+    }
+    let len = cx.piles.len(&job.pile).unwrap_or(0);
+    let output = excerpt(&cx.piles, &job.pile, len);
+    let is_ok = end == Some(End::Exit(0));
+    if !is_ok {
+        cx.jobs.forget(&job.pile, &cx.piles);
+    }
+    (is_ok, output)
+}
+
 fn on_job(pile: &PileId, input: &Input, cx: &Cx) -> Done {
     let Some(job) = cx.jobs.get(pile) else {
         return Done::failed(format!("There is no command #{pile} in this session."));
@@ -464,6 +488,14 @@ impl Jobs {
     #[must_use]
     pub fn get(&self, pile: &PileId) -> Option<Arc<Job>> {
         locked(&self.all).get(pile).cloned()
+    }
+
+    /// As if a command that has ended had never been.
+    fn forget(&self, pile: &PileId, piles: &Piles) {
+        locked(&self.all).remove(pile);
+        if let Some(path) = piles.path(pile) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// Whether a command still runs.

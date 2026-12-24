@@ -215,7 +215,7 @@ impl Host {
             harness: Some(login.agent.clone()),
             profile: Some(login.profile.clone()),
             tier: None,
-            parent: None,
+            born: None,
             image: None,
             // It reads; a change or a command is refused without asking anyone.
             set: [(MODE.to_owned(), json!("plan"))].into(),

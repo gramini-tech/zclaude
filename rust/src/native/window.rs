@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use super::drive::Wish;
 use super::tools::look::media_type;
 use crate::session::block::Block;
-use crate::session::event::{Author, Body, Event, Kept, Part, RunEnd, Stop, calls};
-use crate::session::ids::{CallId, PileId};
+use crate::session::event::{Body, Event, Kept, Part, RunEnd, Stop, calls};
+use crate::session::ids::{CallId, PileId, SessionId};
 use crate::session::pile::Piles;
 
 pub(super) const MARK: &str = r#","cache_control":{"type":"ephemeral"}}"#;
@@ -72,6 +72,8 @@ pub struct Window {
     told: BTreeMap<String, Value>,
     images: usize,
     seq: u64,
+    /// The session that started this one.
+    parent: Option<SessionId>,
 }
 
 impl Window {
@@ -88,6 +90,7 @@ impl Window {
             told: BTreeMap::new(),
             images: 0,
             seq: 0,
+            parent: None,
         }
     }
 
@@ -149,10 +152,14 @@ impl Window {
                     self.images = self.blocks().map(|b| images(b)).sum();
                 }
             }
+            Body::Opened(opened) => self.parent.clone_from(&opened.parent),
             Body::Said { by, content, .. } => {
+                // The words of who leads the session are the user's to it. A child is another
+                // matter: its answer is something to read.
+                let is_led = by.leads(self.parent.as_ref());
                 for (at, block) in content.iter().enumerate() {
                     // The first words of the harness are its own; what follows is what it read.
-                    let block = if at == 0 && *by == Author::Harness {
+                    let block = if at == 0 && !is_led {
                         fact(&block.say())
                     } else {
                         self.said(block)
@@ -538,7 +545,7 @@ fn unforged(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::event::Call;
+    use crate::session::event::{Author, Call};
 
     struct Rig {
         _dir: tempfile::TempDir,

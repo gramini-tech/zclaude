@@ -11,7 +11,7 @@ use crate::harness::{Asks, Can, GateBy, Harness, Place, Ready, Rewind, Running, 
 use crate::model::env::Env;
 use crate::session::ask::Field;
 use crate::session::block::Block;
-use crate::session::event::{Author, Body, Event, Fault, RunEnd, TurnEnd};
+use crate::session::event::{Author, Body, Event, Fault, Later, RunEnd, TurnEnd};
 use crate::session::ids::PileId;
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
@@ -34,9 +34,11 @@ pub mod model;
 pub mod opinion;
 pub mod prompt;
 pub mod shell_env;
+pub mod team;
 pub mod tools;
 pub mod turn;
 pub mod undo;
+pub mod wake;
 pub mod window;
 pub mod z;
 
@@ -47,6 +49,7 @@ use gate::mode::Mode;
 use gate::{Gate, hooks};
 use opinion::{Past, builtin, gates};
 use serde_json::{Value, json};
+use team::{Brief, Team};
 use tools::more::Shelf;
 use tools::shell::{Jobs, Keeper};
 use tools::web::Net;
@@ -78,6 +81,7 @@ impl Harness for Native {
             asks: Asks::All,
             compact: true,
             images: true,
+            wakes: true,
             gate: GateBy::Us,
         }
     }
@@ -121,6 +125,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         home: start.journal.home().clone(),
     });
     let asker = Asker::new(model::Model::new(start.models.clone()), place);
+    let events = start.journal.events().map_err(fault)?;
     let gate = Arc::new(Gate::new(
         gate::Parts {
             home: start.journal.home().clone(),
@@ -128,10 +133,18 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
             program: start.program.clone(),
             headless: start.place == Place::Headless,
             contained: is_contained,
-            session: opened.id.0.clone(),
+            who: hooks::Who {
+                id: opened.id.0.clone(),
+                parent: opened.parent.as_ref().map(|parent| hooks::Parent {
+                    id: parent.0.clone(),
+                    role: Brief::of(&events)
+                        .and_then(|brief| brief.role)
+                        .unwrap_or_else(|| team::PLAIN.to_owned()),
+                }),
+            },
             shell_env: Arc::clone(&env),
             asker: Some(asker.clone()),
-            events: &start.journal.events().map_err(fault)?,
+            events: &events,
         },
         &boot,
     ));
@@ -143,6 +156,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         Arc::clone(&env),
         boot.places.root.clone(),
     );
+    more.set_roles(boot.roles.clone());
     let cx = tools::Cx {
         cwd: opened.cwd.clone(),
         piles: start.journal.piles().clone(),
@@ -155,6 +169,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         more: Arc::new(more),
         net: Arc::new(Net::new(start.models.clone())),
         gate,
+        team: Arc::new(Team::new(start.models.clone())),
         cleared: tools::Cleared::default(),
     };
     if let Some(ask) = gate::trust::question(&boot, &opened.id)
@@ -171,8 +186,10 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
 
 /// Start a session's loop; `keeper` is the parent of what it runs.
 fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
+    let cut = team::cut_short(&start.journal).map_err(fault)?;
     let gave_up = recover(&start.journal).map_err(fault)?;
     let (boot, asker, cx) = prepare(&start, keeper)?;
+    cx.team.dismiss(&start.journal, cut);
     let opened = start.journal.opened();
     let wake = Arc::new(Notify::new());
     cx.jobs.on_end({
@@ -201,6 +218,7 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
         boot,
         env: start.env,
         wished: Arc::clone(&wished),
+        wake: Arc::clone(&wake),
     })
     .map_err(fault)?;
     if !gave_up {
@@ -213,10 +231,14 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
             Arc::clone(&cancel),
             Arc::clone(&wished),
         );
+        let mut wakes = wake::Wakes::new(cx.clone());
         async move {
             loop {
-                wake.notified().await;
-                if let Err(error) = work(&mut inner, &journal, &cancel, &wished).await {
+                tokio::select! {
+                    () = wake.notified() => {}
+                    () = wakes.due() => {}
+                }
+                if let Err(error) = work(&mut inner, &mut wakes, &journal, &cancel, &wished).await {
                     // The log cannot be written or read: nothing may go on without it.
                     tracing::error!(%error, "the session stops");
                     return;
@@ -237,6 +259,7 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
 /// Do whatever there is to do now.
 async fn work(
     inner: &mut turn::Loop,
+    wakes: &mut wake::Wakes,
     journal: &Journal,
     cancel: &Mutex<Cancel>,
     wished: &AtomicBool,
@@ -251,7 +274,7 @@ async fn work(
             inner.turn(&now).await?;
         } else if wished.load(Ordering::SeqCst) {
             inner.compact(&now).await?;
-        } else if !inner.hear_of_jobs()? {
+        } else if !inner.hear_of_jobs()? && !wakes.say().await? {
             return Ok(());
         }
     }
@@ -298,13 +321,12 @@ fn recover(journal: &Journal) -> Result<bool, LogError> {
     if in_a_row < CRASHES {
         return Ok(false);
     }
-    journal.end(
-        None,
-        TurnEnd::Failed(
-            Fault::new("The session ended three times in the middle of a command.")
-                .with_next("Look at what that command does before you go on."),
-        ),
-    )?;
+    let how = TurnEnd::Failed(
+        Fault::new("The session ended three times in the middle of a command.")
+            .with_next("Look at what that command does before you go on."),
+    );
+    journal.end(None, how.clone())?;
+    wake::settle(journal, &how, true)?;
     Ok(true)
 }
 
@@ -348,6 +370,18 @@ impl AtWork {
             .cancel();
     }
 
+    /// Stop the children at work, and wait for none.
+    fn leave_children(&self, why: &str) -> Result<(), Refused> {
+        let journal = &self.cx.journal;
+        let at_work = journal.children_at_work();
+        for child in &at_work {
+            let off = team::call_off(journal, child, why);
+            off.map_err(|error| Refused::Invalid(error.to_string()))?;
+        }
+        self.cx.team.dismiss(journal, at_work);
+        Ok(())
+    }
+
     /// Go back to before event `to`: a prompt of the person's, or an earlier going back.
     fn rewind(&self, to: u64) -> Result<(), Refused> {
         let invalid = |error: LogError| Refused::Invalid(error.to_string());
@@ -375,7 +409,15 @@ impl AtWork {
         }
         let after = events.partition_point(|event| event.seq < to);
         let taken_back = events.get(after..).unwrap_or_default();
-        let back = undo::back(taken_back, &self.cx.cwd, &self.cx.piles);
+        let at_work = journal.children_at_work();
+        // What its children did in that stretch is part of it.
+        let theirs = team::logs_since(journal, taken_back);
+        let mut changes: Vec<_> = undo::changes(taken_back, &self.cx.piles).collect();
+        for (log, piles) in &theirs.logs {
+            changes.extend(undo::changes(log, piles));
+        }
+        let mut back = undo::back(changes, &self.cx.cwd, &self.cx.piles);
+        back.left.extend(theirs.unread);
         let text = if back.left.is_empty() {
             String::new()
         } else {
@@ -395,7 +437,16 @@ impl AtWork {
             let told = facts::tell("rewind", serde_json::Value::Null, text, None);
             journal.append(told).map_err(invalid)?;
         }
-        Ok(())
+        let still = journal.children_at_work();
+        let (gone, _): (Vec<_>, Vec<_>) = at_work.iter().cloned().partition(|c| !still.contains(c));
+        self.cx.team.dismiss(journal, gone);
+        for child in still.iter().filter(|child| !at_work.contains(child)) {
+            let why = "what it answered was taken back with the rest. `tell` it to answer again";
+            team::call_off(journal, child, why).map_err(invalid)?;
+        }
+        // One that is set again by this, and long over, would start at once.
+        let is_over = |later: &Later| later.due_ms <= wake::now_ms();
+        wake::call_off(journal, is_over, "The user went back to this point").map_err(invalid)
     }
 }
 
@@ -416,9 +467,16 @@ impl Running for AtWork {
                 // One that nobody waits for is read as something said.
                 self.wake.notify_one();
             }
-            What::Stop => self.stop(),
+            What::Stop => {
+                self.stop();
+                let all = |_: &Later| true;
+                let off = wake::call_off(&self.cx.journal, all, "The user stopped the work");
+                off.map_err(|error| Refused::Invalid(error.to_string()))?;
+                self.leave_children("the user stopped the work")?;
+            }
             What::End => {
                 self.stop();
+                self.leave_children("")?;
                 let more = json!({ "reason": "other" });
                 let _ = self.cx.gate.moment(hooks::END, "other", &more);
             }

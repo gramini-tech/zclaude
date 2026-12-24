@@ -95,6 +95,16 @@ impl Rig {
     }
 }
 
+fn answered_by(child: &str) -> Body {
+    Body::Said {
+        id: crate::session::ids::ItemId(format!("{child}#9")),
+        by: Author::Session {
+            session: child.into(),
+        },
+        content: vec![Block::text("Nothing.")],
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phase_is_left_only_when_the_log_and_the_files_show_what_it_asks_for() {
     let rig = Rig::new();
@@ -188,8 +198,7 @@ async fn a_phase_is_left_only_when_the_log_and_the_files_show_what_it_asks_for()
         rig.go_on().unwrap_err().contains("no child"),
         "it has not answered"
     );
-    let told = facts::tell("child.s-77", json!(true), "Nothing.".into(), None);
-    rig.cx.journal.append(told).unwrap();
+    rig.cx.journal.append(answered_by("s-77")).unwrap();
     assert_eq!(rig.go_on().unwrap(), "That was the last phase.");
     assert!(rig.go_on().unwrap_err().contains("begins it anew with /do"));
     let anew = open(&rig.skill, Some("again"), &rig.cx).unwrap().unwrap();

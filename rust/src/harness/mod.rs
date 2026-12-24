@@ -96,6 +96,8 @@ pub struct Can {
     pub asks: Asks,
     pub compact: bool,
     pub images: bool,
+    /// Whether it wakes by itself for what it left for later.
+    pub wakes: bool,
     pub gate: GateBy,
 }
 

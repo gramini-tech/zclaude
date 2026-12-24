@@ -13,6 +13,7 @@ use super::files::Files;
 use super::gate::Gate;
 use super::gate::act::Act;
 use super::opinion::Past;
+use super::team::Team;
 use super::undo::Undo;
 use crate::session::ask::Ask;
 use crate::session::block::Block;
@@ -24,10 +25,12 @@ use crate::session::pile::Piles;
 
 pub mod ask;
 pub mod edit;
+pub mod later;
 pub mod list;
 pub mod look;
 pub mod more;
 pub mod shell;
+pub mod task;
 pub mod web;
 
 pub trait Tool: Sync {
@@ -86,6 +89,8 @@ pub struct Cx {
     pub more: Arc<more::Shelf>,
     pub net: Arc<web::Net>,
     pub gate: Arc<Gate>,
+    /// The way to its children.
+    pub team: Arc<Team>,
     /// The files that this call may change.
     pub cleared: Cleared,
 }
@@ -178,7 +183,7 @@ impl Done {
     }
 }
 
-static ALL: [&dyn Tool; 7] = [
+static ALL: [&dyn Tool; 9] = [
     &look::Look,
     &edit::Edit,
     &shell::Shell,
@@ -186,6 +191,8 @@ static ALL: [&dyn Tool; 7] = [
     &more::More,
     &ask::Ask,
     &list::List,
+    &task::Task,
+    &later::Later,
 ];
 
 #[must_use]
@@ -302,6 +309,7 @@ pub(crate) mod testkit {
             more: Arc::default(),
             net: Arc::default(),
             gate: Arc::new(Gate::open(&cwd)),
+            team: Arc::default(),
             cleared: Cleared::All,
             journal,
             cwd,

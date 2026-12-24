@@ -34,7 +34,7 @@ pub mod trust;
 
 use act::{Act, Kind, numbered};
 use grants::{Grants, Need, is_guard};
-use hooks::{Decision, Heard, Hooks};
+use hooks::{Decision, Heard, Hooks, Who};
 use mode::Mode;
 use rules::{Rules, Says};
 
@@ -63,7 +63,7 @@ pub struct Parts<'a> {
     pub headless: bool,
     /// The session has a container of its own.
     pub contained: bool,
-    pub session: String,
+    pub who: Who,
     pub shell_env: Arc<ShellEnv>,
     pub asker: Option<Asker>,
     /// The session's log so far.
@@ -92,7 +92,7 @@ pub struct Gate {
     env: Env,
     program: PathBuf,
     contained: bool,
-    session: String,
+    who: Who,
     shell_env: Arc<ShellEnv>,
 }
 
@@ -158,7 +158,7 @@ impl Gate {
             &parts.env,
             &parts.program,
             parts.contained,
-            &parts.session,
+            &parts.who,
             &parts.shell_env,
         );
         Self {
@@ -172,7 +172,7 @@ impl Gate {
             env: parts.env,
             program: parts.program,
             contained: parts.contained,
-            session: parts.session,
+            who: parts.who,
             shell_env: parts.shell_env,
         }
     }
@@ -204,7 +204,7 @@ impl Gate {
             env: Env::from_pairs([]),
             program: PathBuf::new(),
             contained: false,
-            session: String::new(),
+            who: Who::default(),
             shell_env: Arc::default(),
         }
     }
@@ -222,7 +222,7 @@ impl Gate {
             &self.env,
             &self.program,
             self.contained,
-            &self.session,
+            &self.who,
             &self.shell_env,
         );
         *self.laws.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(laws);
@@ -682,15 +682,20 @@ fn laws(
     env: &Env,
     program: &Path,
     contained: bool,
-    session: &str,
+    who: &Who,
     shell_env: &Arc<ShellEnv>,
 ) -> Laws {
     let places = &boot.places;
-    let log = home.sessions().join(session).join("log.jsonl");
+    let log = home.sessions().join(&who.id).join("log.jsonl");
     let lists = ["allow", "ask", "deny"].map(|name| {
         let rules = boot.settings.names(&format!("/permissions/{name}"));
         (name.to_owned(), json!(rules))
     });
+    let mut fence = Fence::new(places, &boot.settings, home, env, program, contained);
+    if who.parent.is_some() {
+        // One writer of the project's history: whoever started it.
+        fence.shut(&places.root.join(".git"));
+    }
     Laws {
         places: places.clone(),
         rules_text: Value::Object(lists.into_iter().collect()),
@@ -699,11 +704,11 @@ fn laws(
             &boot.settings,
             &boot.plugins,
             places,
-            session,
+            who,
             log,
             Arc::clone(shell_env),
         ),
-        fence: Fence::new(places, &boot.settings, home, env, program, contained),
+        fence,
     }
 }
 

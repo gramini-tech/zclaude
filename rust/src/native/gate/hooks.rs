@@ -35,6 +35,49 @@ pub const NOTICE: &str = "Notification";
 pub const STOP: &str = "Stop";
 pub const STOP_FAILURE: &str = "StopFailure";
 pub const COMPACT: &str = "PreCompact";
+const CHILD_START: &str = "SubagentStart";
+const CHILD_STOP: &str = "SubagentStop";
+
+/// Which session it is, as hooks are told: they know a child as an agent of the session that
+/// started it.
+#[derive(Debug, Clone, Default)]
+pub struct Who {
+    pub id: String,
+    pub parent: Option<Parent>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Parent {
+    pub id: String,
+    /// The role that the child has there.
+    pub role: String,
+}
+
+impl From<&str> for Who {
+    fn from(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            parent: None,
+        }
+    }
+}
+
+impl Who {
+    /// A moment of this session as hooks know it, with what their matchers are about. A child has
+    /// no prompts of the person's, and its end is that of its work.
+    fn moment<'a>(&'a self, event: &'a str, subject: &'a str) -> Option<(&'a str, &'a str)> {
+        let Some(parent) = &self.parent else {
+            return Some((event, subject));
+        };
+        match event {
+            START if subject == "compact" => None,
+            START => Some((CHILD_START, &parent.role)),
+            STOP | STOP_FAILURE => Some((CHILD_STOP, &parent.role)),
+            PROMPT | END => None,
+            _ => Some((event, subject)),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Decision {
@@ -134,7 +177,7 @@ pub struct Hooks {
     all: Vec<Hook>,
     /// What cannot be run here, a line each.
     pub notes: Vec<String>,
-    session: String,
+    who: Who,
     log: PathBuf,
     cwd: PathBuf,
     root: PathBuf,
@@ -158,12 +201,12 @@ impl Hooks {
         settings: &Settings,
         plugins: &[Plugin],
         at: &Places,
-        session: &str,
+        who: &Who,
         log: PathBuf,
         env: Arc<ShellEnv>,
     ) -> Self {
         let mut hooks = Self {
-            session: session.to_owned(),
+            who: who.clone(),
             log,
             cwd: at.cwd.clone(),
             root: at.root.clone(),
@@ -277,7 +320,8 @@ impl Hooks {
     /// Whether anybody listens, so that nothing is put together for nobody.
     #[must_use]
     pub fn listen(&self, event: &str) -> bool {
-        self.all.iter().any(|h| h.event == event)
+        let known = self.who.moment(event, "");
+        known.is_some_and(|(event, _)| self.all.iter().any(|h| h.event == event))
     }
 
     /// Run the hooks for a moment, all at once, and hear what they say. `subject` is what their
@@ -291,13 +335,16 @@ impl Hooks {
         mode: &str,
         about: &Value,
     ) -> Heard {
-        let hooks = self.for_moment(event, subject, act);
         let mut heard = Heard::default();
+        let Some((event, subject)) = self.who.moment(event, subject) else {
+            return heard;
+        };
+        let hooks = self.for_moment(event, subject, act);
         if hooks.is_empty() {
             return heard;
         }
         let mut input = json!({
-            "session_id": self.session,
+            "session_id": self.who.parent.as_ref().map_or(&self.who.id, |parent| &parent.id),
             "transcript_path": self.log,
             "cwd": self.cwd,
             "permission_mode": mode,
@@ -305,6 +352,10 @@ impl Hooks {
         });
         if let (Some(all), Some(about)) = (input.as_object_mut(), about.as_object()) {
             all.extend(about.clone());
+            if let Some(parent) = &self.who.parent {
+                all.insert("agent_id".to_owned(), json!(self.who.id));
+                all.insert("agent_type".to_owned(), json!(parent.role));
+            }
         }
         let input = input.to_string();
         for one in proc::side_by_side(hooks, |hook| self.run(hook, &input)) {
@@ -459,7 +510,7 @@ mod tests {
         let settings = Settings::read(&at.places).unwrap();
         let env: Arc<ShellEnv> = Arc::default();
         env.set(std::env::vars_os().collect()).unwrap();
-        Hooks::read(&settings, &[], &at.places, "s", "/log".into(), env)
+        Hooks::read(&settings, &[], &at.places, &"s".into(), "/log".into(), env)
     }
 
     fn before(hooks: &Hooks, act: &Act) -> Heard {

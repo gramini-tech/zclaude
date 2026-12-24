@@ -8,8 +8,12 @@ use serde::Serialize;
 
 use super::ask::Ask;
 use super::block::say_all;
-use super::event::{Author, Body, Event, Fault, Level, ListChange, Opened, TurnEnd, calls};
+use super::event::{Author, Body, Event, Fault, Later, Level, ListChange, Opened, TurnEnd, calls};
 use super::ids::{AskId, CallId, ItemId, SessionId};
+
+/// Before the id of a child, in the key of the fact that says what became of it: its outcome while
+/// it is at work, `false` once it was called off.
+pub const CHILD: &str = "child.";
 
 /// Something read from a session, one event at a time.
 pub trait Reading: Default {
@@ -102,6 +106,8 @@ pub struct Now {
     pub assumed: Vec<AskId>,
     /// When the next wake is due.
     pub wakes_ms: Option<u64>,
+    /// How many of its children are at work.
+    pub children: usize,
     /// The last sign of life.
     pub at_ms: u64,
     /// The last event read: where to go on.
@@ -123,11 +129,23 @@ pub struct Glance {
     assumed: Vec<AskId>,
     list: BTreeMap<ItemId, Item>,
     touched: Option<ItemId>,
-    laters: BTreeMap<ItemId, u64>,
+    laters: BTreeMap<ItemId, Later>,
+    /// The wakes that were said and whose turn has not ended, each with how late it came.
+    woken: BTreeMap<ItemId, u64>,
+    /// The children it has started, by what each is to bring about.
+    children: BTreeMap<SessionId, Child>,
     fault: Option<Fault>,
     closed: bool,
     at_ms: u64,
     seq: u64,
+}
+
+/// A session that this one has started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Child {
+    pub outcome: String,
+    /// Its answer is still to come.
+    pub at_work: bool,
 }
 
 /// An entry of a session's list.
@@ -215,10 +233,35 @@ impl Glance {
         self.closed
     }
 
-    /// Whether a wake is still to come.
+    /// The wakes still to come.
     #[must_use]
-    pub fn is_waiting_for_a_wake(&self) -> bool {
-        !self.laters.is_empty()
+    pub fn laters(&self) -> &BTreeMap<ItemId, Later> {
+        &self.laters
+    }
+
+    /// The wakes that have come and whose turn has not ended, each with how late it came.
+    #[must_use]
+    pub fn woken(&self) -> &BTreeMap<ItemId, u64> {
+        &self.woken
+    }
+
+    /// The sessions that this one has started.
+    #[must_use]
+    pub fn children(&self) -> &BTreeMap<SessionId, Child> {
+        &self.children
+    }
+
+    fn take_child(&mut self, id: &str, value: &serde_json::Value) {
+        let id = SessionId::from(id);
+        if let Some(outcome) = value.get("outcome").and_then(serde_json::Value::as_str) {
+            let child = Child {
+                outcome: outcome.to_owned(),
+                at_work: true,
+            };
+            self.children.insert(id, child);
+        } else if let Some(child) = self.children.get_mut(&id) {
+            child.at_work = false;
+        }
     }
 
     fn state(&self) -> State {
@@ -291,12 +334,26 @@ impl Reading for Glance {
                     self.title = title_of(&say_all(content));
                 }
                 self.fault = None;
+                if let Some(later) = self.laters.remove(id) {
+                    let late = event.at_ms.saturating_sub(later.due_ms);
+                    self.woken.insert(id.clone(), late);
+                }
+                if let Author::Session { session } = by
+                    && let Some(child) = self.children.get_mut(session)
+                {
+                    child.at_work = false;
+                }
                 self.said.push(id.clone());
                 self.said_at = event.seq;
             }
             Body::Told { key, value, .. } if key == super::handoff::SAID => {
                 let title = value.get("title").and_then(serde_json::Value::as_str);
                 title.unwrap_or_default().clone_into(&mut self.title);
+            }
+            Body::Told { key, value, .. } => {
+                if let Some(id) = key.strip_prefix(CHILD) {
+                    self.take_child(id, value);
+                }
             }
             Body::Replied { parts, .. } => {
                 self.running
@@ -319,11 +376,12 @@ impl Reading for Glance {
                 }
             }
             Body::Listed { item, change } => self.list_change(item, change),
-            Body::Later { id, due_ms, .. } => {
-                self.laters.insert(id.clone(), *due_ms);
+            Body::Later(later) => {
+                self.laters.insert(later.id.clone(), later.clone());
             }
             Body::Woke { later, .. } => {
                 self.laters.remove(later);
+                self.woken.remove(later);
             }
             Body::Ended { said, how } => {
                 self.running.clear();
@@ -362,7 +420,8 @@ impl Reading for Glance {
                 .or_else(|| self.list.values().find(|i| i.end.is_none()))
                 .map(|i| i.text.clone()),
             assumed: self.assumed.clone(),
-            wakes_ms: self.laters.values().min().copied(),
+            wakes_ms: self.laters.values().map(|later| later.due_ms).min(),
+            children: self.children.values().filter(|c| c.at_work).count(),
             at_ms: self.at_ms,
             seq: self.seq,
         }

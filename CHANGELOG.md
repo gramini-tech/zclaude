@@ -26,10 +26,16 @@ The program, its folder, its variables, its services and its extension are calle
 - Native reads what Claude Code reads: `CLAUDE.md` files with their imports, rules, memory index, skills, commands,
   plugins, settings and MCP servers, plus `AGENTS.md` and a project's own `.cdeck/rules` and `.cdeck/memory`. What
   changes while a session is open is told to the model once and never rewrites what is cached.
-- Native has seven tools: `look` (many reads and searches in one call), `edit` (many changes, all or none, and a check to
+- Native has nine tools: `look` (many reads and searches in one call), `edit` (many changes, all or none, and a check to
   run after them), `shell`, `web`, `list` (what you asked for, closed with the call that proves it), `more` (MCP tools
-  and skills by search) and `ask`. Long output is kept under a number
-  such as #12, which can be read in parts or given to a command as its input. Scripts call the tools as `z <tool>`.
+  and skills by search), `ask`, `task` and `later`. Long output is kept under a number such as #12, which can be read in
+  parts or given to a command as its input. Scripts call the tools as `z <tool>`.
+- `task` starts a child: a session of its own with an outcome, the evidence wanted back, a tier and the paths that it may
+  change. Up to eight work at once, and the first on a model goes ahead so that the others find its prefix cached. Its
+  answer begins with what its log shows that it did. A child cannot commit, and an eleventh for one thing you asked waits
+  for your word. Roles are read from `agents/*.md`; `reader` is built in and is heard only for what it can quote.
+- `later` wakes a session at a time, or when a command that it names succeeds; until then no model is asked. `/loop` runs
+  on it. What was missed while the machine slept comes once. Stop calls wakes off and stops the children.
 - A session can go back to an earlier prompt. The files that edits and commands changed since then go back with it,
   except where somebody else changed them; those are named.
 - A conversation is folded up only when the next request would not fit, at the window of the model or the

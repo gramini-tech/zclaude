@@ -26,6 +26,7 @@ use crate::native::boot::taught::Entry;
 use crate::native::cancel::Cancel;
 use crate::native::gate::{mark, trust};
 use crate::native::model::Model;
+use crate::native::undo;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{
     Author, Body, Event, FORMAT, Fault, ListChange, Opened, Part, RunEnd, Stop, Was,
@@ -536,7 +537,11 @@ impl House {
         }
         let piles = writer.piles();
         let seat = self.seat();
-        let back = crate::native::undo::back(std::slice::from_ref(event), seat.root(), &piles);
+        let back = undo::back(
+            undo::changes([event], &piles).collect(),
+            seat.root(),
+            &piles,
+        );
         if back.touched.is_empty() && !back.left.is_empty() {
             return Err(fault(format!("Not undone: {}.", back.left.join("; "))));
         }

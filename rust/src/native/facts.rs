@@ -3,6 +3,7 @@
 //! says was told last in this window, so a session that goes on is told nothing twice.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -10,6 +11,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::boot::instructions::Instructions;
+use super::boot::roles::{self, Role};
 use super::boot::skills::{self, Skill, first_sentence};
 use super::boot::taught::Taught;
 use super::boot::{Boot, Places};
@@ -23,6 +25,8 @@ use crate::session::ids::PileId;
 
 /// A server's own words, and those of one instruction file that changed: at most this much.
 const WORDS_MAX: usize = 4 * 1024;
+/// What is said of all roles together.
+const ROLES: usize = 1500;
 /// How long `git status` may take for the one count that the first request has.
 const COUNT_LIMIT: Duration = Duration::from_secs(1);
 /// Where a window fills up enough to say so.
@@ -47,6 +51,7 @@ pub struct Sources {
     pub instructions: Instructions,
     pub taught: Taught,
     pub skills: Vec<Skill>,
+    pub roles: Vec<Role>,
 }
 
 impl Sources {
@@ -61,6 +66,7 @@ impl Sources {
                 Taught::default()
             },
             skills: skills::read(&boot.places, &plugins),
+            roles: roles::read(&boot.places, &plugins),
         }
     }
 }
@@ -78,8 +84,8 @@ pub trait Fact: Sync {
     }
 }
 
-static ALL: [&dyn Fact; 9] = [
-    &Place, &Date, &Git, &Model, &Leave, &Room, &Follow, &Skills, &Servers,
+static ALL: [&dyn Fact; 10] = [
+    &Place, &Date, &Git, &Model, &Leave, &Room, &Follow, &Skills, &Roles, &Servers,
 ];
 
 /// The events that tell what is new against `told`, the last values of this window.
@@ -552,6 +558,70 @@ impl Fact for Skills {
     }
 }
 
+struct Roles;
+
+impl Roles {
+    /// Each role with when it is for, as far as there is room; the rest by name.
+    fn lines<'a>(roles: impl Iterator<Item = &'a Role>) -> String {
+        let mut out = String::new();
+        let mut rest = Vec::new();
+        for role in roles {
+            let line = format!("\n- {}: {}", role.name, first_sentence(&role.about, 160));
+            if out.len() + line.len() <= ROLES {
+                out.push_str(&line);
+            } else {
+                rest.push(role.name.as_str());
+            }
+        }
+        if !rest.is_empty() {
+            let _ = write!(out, "\n- also {}", rest.join(", "));
+        }
+        out
+    }
+}
+
+impl Fact for Roles {
+    fn key(&self) -> &'static str {
+        "roles"
+    }
+
+    fn read(&self, here: &Here<'_>) -> Option<Value> {
+        // A child starts none.
+        if here.cx.journal.opened().parent.is_some() {
+            return None;
+        }
+        let roles = here.now.roles.iter();
+        let marks: BTreeMap<&str, String> = roles
+            .map(|role| (role.name.as_str(), mark([role.about.as_bytes()])))
+            .collect();
+        Some(json!(marks))
+    }
+
+    fn first(&self, _: &Value, here: &Here<'_>) -> String {
+        if here.now.roles.is_empty() {
+            return String::new();
+        }
+        format!(
+            "Besides `reader`, a child of `task` can have one of these roles:{}",
+            Self::lines(here.now.roles.iter())
+        )
+    }
+
+    fn changed(&self, was: &Value, now: &Value, here: &Here<'_>) -> String {
+        let (changed, gone) = differs(was, now);
+        let new = here.now.roles.iter();
+        let new = Self::lines(new.filter(|role| changed.contains(&role.name.as_str())));
+        let mut out = Vec::new();
+        if !new.is_empty() {
+            out.push(format!("New roles for a child of `task`:{new}"));
+        }
+        if !gone.is_empty() {
+            out.push(format!("No longer there as a role: {}.", gone.join(", ")));
+        }
+        out.join("\n")
+    }
+}
+
 struct Servers;
 
 impl Fact for Servers {
@@ -586,9 +656,6 @@ impl Fact for Servers {
         lines.join("\n")
     }
 }
-
-/// Before the id of a child, for what it answered.
-pub const CHILD: &str = "child.";
 
 /// The key under which the end of a background command is told.
 #[must_use]

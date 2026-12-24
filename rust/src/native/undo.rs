@@ -252,6 +252,9 @@ fn parse(status: &str) -> (String, BTreeMap<String, bool>) {
     (head, paths)
 }
 
+/// What a file was, and where that is kept.
+type Side<'a> = (&'a Was, &'a Piles);
+
 /// What a rewind did to the files.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Back {
@@ -259,25 +262,54 @@ pub struct Back {
     pub left: Vec<String>,
 }
 
-/// Put back the files that `events` changed. A file that is not as the last of them left it was
-/// changed by somebody else: it stays.
+/// A change to a file, as the log says it that `piles` belong to.
+#[derive(Clone, Copy)]
+pub struct Change<'a> {
+    at_ms: u64,
+    touched: &'a Touched,
+    piles: &'a Piles,
+}
+
+/// The changes to files in `events`, by a session that keeps what they were in `piles`.
+pub fn changes<'a>(
+    events: impl IntoIterator<Item = &'a Event>,
+    piles: &'a Piles,
+) -> impl Iterator<Item = Change<'a>> {
+    events.into_iter().flat_map(move |event| {
+        let touched = match &event.body {
+            Body::Ran { touched, .. } | Body::Rewound { touched, .. } => touched.as_slice(),
+            _ => &[],
+        };
+        touched.iter().map(move |touched| Change {
+            at_ms: event.at_ms,
+            touched,
+            piles,
+        })
+    })
+}
+
+/// Put back the files that `changes` made different, by however many sessions; what it takes to
+/// undo that is kept in `piles`. A file that is not as the last of them left it was changed by
+/// somebody else: it stays.
 #[must_use]
-pub fn back(events: &[Event], cwd: &Path, piles: &Piles) -> Back {
-    let mut spans: BTreeMap<&str, (&Was, &Was)> = BTreeMap::new();
-    let touched = events.iter().flat_map(|event| match &event.body {
-        Body::Ran { touched, .. } | Body::Rewound { touched, .. } => touched.as_slice(),
-        _ => &[],
-    });
-    for one in touched {
+pub fn back(mut changes: Vec<Change<'_>>, cwd: &Path, piles: &Piles) -> Back {
+    changes.sort_by_key(|change| change.at_ms);
+    let mut spans: BTreeMap<&str, (Side<'_>, Side<'_>)> = BTreeMap::new();
+    for one in changes {
+        let after = (&one.touched.after, one.piles);
         spans
-            .entry(&one.path)
-            .and_modify(|(_, after)| *after = &one.after)
-            .or_insert((&one.before, &one.after));
+            .entry(&one.touched.path)
+            .and_modify(|(_, last)| *last = after)
+            .or_insert(((&one.touched.before, one.piles), after));
     }
+    let keep = |bytes: &Option<Vec<u8>>| match bytes {
+        None => Was::Absent,
+        Some(bytes) => piles.keep(bytes).map_or(Was::Lost, Was::Kept),
+    };
     let mut back = Back::default();
     for (path, (first, last)) in spans {
         let at = real(&cwd.join(path));
-        let bytes = |was: &Was| match was {
+        let bytes = |(was, piles): Side<'_>| match was {
             Was::Kept(pile) => std::fs::read(piles.path(pile)?).ok().map(Some),
             Was::Absent => Some(None),
             Was::Lost => None,
@@ -303,8 +335,8 @@ pub fn back(events: &[Event], cwd: &Path, piles: &Piles) -> Back {
         match put {
             Ok(()) => back.touched.push(Touched {
                 path: path.to_owned(),
-                before: last.clone(),
-                after: first.clone(),
+                before: keep(&last_bytes),
+                after: keep(&first_bytes),
             }),
             Err(error) => back.left.push(format!("{path}: {error}")),
         }
@@ -394,7 +426,11 @@ mod tests {
         rig.command("git add -A && git commit -qm two && echo more > sub/more");
         rig.command("echo third > dirty");
         let after = rig.all();
-        let there = back(&rig.events, &rig.cwd, &rig.piles);
+        let there = back(
+            changes(&rig.events, &rig.piles).collect(),
+            &rig.cwd,
+            &rig.piles,
+        );
         assert_eq!(there.left, Vec::<String>::new());
         assert_eq!(rig.all(), before);
         rig.push(Body::Rewound {
@@ -403,7 +439,10 @@ mod tests {
             left: vec![],
         });
         let last = rig.events.split_off(3);
-        assert_eq!(back(&last, &rig.cwd, &rig.piles).left, Vec::<String>::new());
+        assert_eq!(
+            back(changes(&last, &rig.piles).collect(), &rig.cwd, &rig.piles).left,
+            Vec::<String>::new()
+        );
         assert_eq!(rig.all(), after, "and the rewind itself can be taken back");
     }
 
@@ -412,7 +451,11 @@ mod tests {
         let mut rig = Rig::new();
         rig.command("echo mine > dirty; echo mine > 'a clean'");
         rig.sh("echo theirs > dirty");
-        let back = back(&rig.events, &rig.cwd, &rig.piles);
+        let back = back(
+            changes(&rig.events, &rig.piles).collect(),
+            &rig.cwd,
+            &rig.piles,
+        );
         assert_eq!(back.left, ["dirty: somebody else has changed it since"]);
         assert!(rig.all().contains("a clean=clean") && rig.all().contains("dirty=theirs"));
     }

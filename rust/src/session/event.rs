@@ -103,14 +103,7 @@ pub enum Body {
         when: Option<String>,
     },
     /// A wake to come. With `check`, the model wakes only if that command exits 0.
-    Later {
-        id: ItemId,
-        /// The time it is due (`at_ms` is when it was asked for).
-        due_ms: u64,
-        prompt: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        check: Option<String>,
-    },
+    Later(Later),
     Woke {
         later: ItemId,
         late_ms: u64,
@@ -199,6 +192,18 @@ pub enum Author {
         session: SessionId,
     },
     Harness,
+}
+
+impl Author {
+    /// Whether its words are the user's to a session that `parent` started, or nobody did.
+    #[must_use]
+    pub fn leads(&self, parent: Option<&SessionId>) -> bool {
+        match self {
+            Self::Owner { .. } => true,
+            Self::Session { session } => parent == Some(session),
+            Self::Harness => false,
+        }
+    }
 }
 
 /// A piece of a model's reply. `Thinking` is opaque: it goes back to the provider that wrote it
@@ -312,14 +317,33 @@ pub enum Level {
     Released,
 }
 
+/// A wake that a session asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Later {
+    /// What is said then has the same id, so that it is said once.
+    pub id: ItemId,
+    /// The time it is due (the event's own time is when it was asked for).
+    pub due_ms: u64,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+    /// How often the check is run, from `due_ms` on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_ms: Option<u64>,
+}
+
+/// What came of a wake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WakeResult {
+    /// Its turn found nothing to do.
     Nothing,
     Progress,
     Done,
     Blocked,
     NeedsYou,
+    /// It was called off before it was due.
+    Dropped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -472,12 +496,13 @@ mod tests {
                     level: Level::Ran,
                 },
             },
-            Body::Later {
+            Body::Later(Later {
                 id: "l".into(),
                 due_ms: 9,
                 prompt: "p".into(),
                 check: None,
-            },
+                every_ms: None,
+            }),
             Body::Rewound {
                 to: 2,
                 touched: vec![],

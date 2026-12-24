@@ -8,9 +8,11 @@ use serde_json::{Value, json};
 use super::{Shows, Wants, Work, fired, is_scratch, shows_line, squeezed, words};
 use crate::native::boot::{Places, project};
 use crate::native::command::parts;
-use crate::native::gate::act::{Act, Kind};
+use crate::native::gate::act::{Act, Kind, real};
+use crate::native::team::Brief;
+use crate::native::tools::resolve;
 use crate::session::ask::{Ask, Choice, Field, FieldKind, Stops, Want};
-use crate::session::event::{Body, Was};
+use crate::session::event::{Author, Body, Event, RunEnd, Was};
 use crate::session::ids::SessionId;
 
 /// How long a question to git may take.
@@ -20,6 +22,8 @@ const FILE_MAX: u64 = 1024 * 1024;
 /// As many files are searched, and as many places are shown.
 const FILES_MAX: usize = 20_000;
 const SHOWN: usize = 5;
+/// So many children need no word of the person's.
+const CHILDREN: usize = 10;
 /// Code that nothing may delete unasked.
 const MARK: &str = "critical: do-not-delete";
 
@@ -66,18 +70,163 @@ impl Held {
 pub fn gate(work: &Work<'_>, root: &Path, act: &Act) -> Option<Held> {
     match &act.kind {
         Kind::Write(path) => {
+            if let Some(held) = of_a_child(work, |brief| kept_out(brief, root, path, work.cwd)) {
+                return Some(held);
+            }
             let goes = act.input.get("command").and_then(Value::as_str);
             let goes = goes.is_some_and(|command| !removed(command).is_empty());
             frozen(root, path)
                 .or_else(|| under_check(work, path))
                 .or_else(|| goes.then(|| deletion(work, root, path)).flatten())
         }
-        Kind::Run { command, .. } => signals(work, command).or_else(|| {
-            let mut gone = removed(command).into_iter();
-            gone.find_map(|file| deletion(work, root, &work.cwd.join(file)))
-        }),
+        Kind::Run { command, .. } => {
+            of_a_child(work, |_| git_is_the_parents(root, work.cwd, command))
+                .or_else(|| signals(work, command))
+                .or_else(|| {
+                    let mut gone = removed(command).into_iter();
+                    gone.find_map(|file| deletion(work, root, &work.cwd.join(file)))
+                })
+        }
+        Kind::Reach(_) if act.tool == "Agent" => many_children(work),
         Kind::Read(_) | Kind::Reach(_) | Kind::Other => None,
     }
+}
+
+/// What holds only a session that another one has started.
+fn of_a_child(work: &Work<'_>, held: impl FnOnce(&Brief) -> Option<Held>) -> Option<Held> {
+    let opened = work.events.first().map(|event| &event.body);
+    if !matches!(opened, Some(Body::Opened(opened)) if opened.parent.is_some()) {
+        return None;
+    }
+    held(&Brief::of(work.events.iter().copied())?)
+}
+
+/// 06.6: a child changes what its brief names.
+fn kept_out(brief: &Brief, root: &Path, path: &Path, cwd: &Path) -> Option<Held> {
+    if path.starts_with(real(&root.join(".git"))) {
+        return Some(Held::no("05.4", GIT.to_owned()));
+    }
+    if brief.covers(path, cwd) {
+        return None;
+    }
+    let paths = if brief.paths.is_empty() {
+        "nothing".to_owned()
+    } else {
+        brief.paths.join(", ")
+    };
+    Some(Held::no(
+        "06.6",
+        format!(
+            "this session was started to change {paths}: say in your answer what else has to change, and why"
+        ),
+    ))
+}
+
+const GIT: &str = "the session that started this one is the only one that writes with git: leave your changes in the files, and it commits them";
+
+/// What git does that changes a repository.
+const GIT_WRITES: [&str; 23] = [
+    "add",
+    "am",
+    "apply",
+    "checkout",
+    "cherry-pick",
+    "clean",
+    "commit",
+    "gc",
+    "merge",
+    "mv",
+    "pull",
+    "push",
+    "rebase",
+    "reset",
+    "restore",
+    "revert",
+    "rm",
+    "stash",
+    "switch",
+    "symbolic-ref",
+    "tag",
+    "update-ref",
+    "worktree",
+];
+
+/// 05.4: one session writes the project's repository. What happens in another one, such as a
+/// scratch repository of a test, is not held.
+fn git_is_the_parents(root: &Path, cwd: &Path, command: &str) -> Option<Held> {
+    let mut at = cwd.to_owned();
+    for part in parts(command) {
+        let all = words(&part);
+        let mut all = all.iter().map(String::as_str);
+        match all.next() {
+            Some("cd") => {
+                at = all.next().map_or_else(|| at.clone(), |to| resolve(&at, to));
+                continue;
+            }
+            Some("git") => {}
+            _ => continue,
+        }
+        let mut here = at.clone();
+        let mut verb = None;
+        while let Some(word) = all.next() {
+            match word {
+                "-C" => here = all.next().map_or(here, |to| resolve(&at, to)),
+                "-c" => {
+                    all.next();
+                }
+                _ if word.starts_with('-') => {}
+                _ => {
+                    verb = Some(word);
+                    break;
+                }
+            }
+        }
+        let rest: Vec<&str> = all.collect();
+        let first = rest.first().copied();
+        let only_shows = match verb {
+            Some("stash") => matches!(first, Some("list" | "show")),
+            Some("worktree") => first == Some("list"),
+            Some("tag") => first.is_none_or(|word| matches!(word, "-l" | "--list" | "-n")),
+            _ => false,
+        };
+        if verb.is_some_and(|verb| GIT_WRITES.contains(&verb))
+            && !only_shows
+            && real(&here).starts_with(real(root))
+        {
+            return Some(Held::no("05.4", GIT.to_owned()));
+        }
+    }
+    None
+}
+
+/// 06.3: more than ten children for one thing the person asked for need their word.
+fn many_children(work: &Work<'_>) -> Option<Held> {
+    let is_owners = |event: &&&Event| {
+        matches!(
+            &event.body,
+            Body::Said {
+                by: Author::Owner { .. },
+                ..
+            }
+        )
+    };
+    let since = work
+        .events
+        .iter()
+        .rev()
+        .find(is_owners)
+        .map_or(0, |e| e.seq);
+    let steps = work.steps().iter().filter(|step| step.seq > since);
+    let started = steps
+        .filter(|step| step.name == "task" && step.input.get("start").is_some())
+        .filter(|step| *step.how == RunEnd::Ok)
+        .count();
+    (started >= CHILDREN).then(|| {
+        Held::ask(
+            "06.3",
+            format!("{started} children were started for this already; say how many more it takes and what for"),
+        )
+    })
 }
 
 /// 03.9: a migration that is in the upstream branch is frozen.

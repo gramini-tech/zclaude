@@ -46,7 +46,7 @@ pub enum Made {
     Code,
 }
 
-pub const COMMANDS: [(&str, Made); 11] = [
+pub const COMMANDS: [(&str, Made); 12] = [
     ("plan", Made::Packed),
     ("review", Made::Alias("arch-review")),
     ("finish", Made::Ours(FINISH)),
@@ -58,6 +58,7 @@ pub const COMMANDS: [(&str, Made); 11] = [
     ("rules", Made::Code),
     ("house", Made::Code),
     ("remember", Made::Code),
+    ("loop", Made::Ours(LOOP)),
 ];
 
 const FINISH: &str = "---
@@ -131,6 +132,19 @@ Rewrite `tmp/HANDOVER.md` from `${CLAUDE_SKILL_DIR}/../ai-rules/templates/HANDOV
 line from a call made now: the released and pushed commits, unpushed commits and why each is held,
 uncommitted paths and whose they are, running jobs, open counts, the next three actions, what was
 not verified, guards switched off.
+";
+
+const LOOP: &str = "---
+description: Do a piece of work again and again: /loop 5m <what>, or without a time at your own pace.
+---
+# Loop
+
+The words after the command are a time such as `30s`, `5m` or `2h`, if they begin with one, and what
+to do. Do it once now. Then set the next wake with `later`, with the time that was given; without
+one, choose it by how soon there can be something new, and by any limit the user has set. Its
+`prompt` is what to do, word for word, with \"then set the next wake\" and what the next round
+has to know. Where a command can tell whether there is anything to do, give it as `check`. End the
+turn. When nothing is left to do, say so and set no wake.
 ";
 
 #[derive(Debug, PartialEq, Eq)]
