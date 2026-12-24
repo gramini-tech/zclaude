@@ -1,5 +1,5 @@
-//! Research subagents end to end on scratch ports: served by `agy` over ACP as one delegated
-//! task (a fake ACP agent), by a Google profile through the Gemini translator (a fake Gemini
+//! Research subagents end to end on scratch ports: served by `agy` as one turn of a session
+//! (a fake agent), by a Google profile through the Gemini translator (a fake Gemini
 //! HTTP server), or, when neither can, by the Anthropic account holding the role.
 //!
 //! The process's `HOME` must be a scratch one for these (the Google driver keeps its signature
@@ -8,7 +8,6 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,17 +21,22 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+use crate::harness::agent::fake::{Agy, login};
+use crate::model::env::Env;
+use crate::model::paths::Home;
 use crate::model::roles::{Role, Settings};
 use crate::model::tiers::Tier;
 use crate::providers::google::prices;
-use crate::providers::harness::fake_acp::{Behaviour, Fake, Script, spawn};
 use crate::providers::{Billing, Credential, ProviderId};
 use crate::router::attempt::Logins;
 use crate::router::attribution::AgentCall;
 use crate::router::harness::Host;
 use crate::router::select::{Account, GoogleProfile, RoleView, Snapshot};
 use crate::router::server::{self, Router};
+use crate::router::sessions::testkit::on_threads;
 use crate::router::tests::attempts::{OK_STREAM, fake};
+use crate::session::event::{Body, Event};
+use crate::session::log;
 
 const TOKEN: &str = "zcr_test-token-0123456789abcdef";
 const PROMPT: &str = "Find every caller of router::rank::rank and say what each passes as the class, with file and line.";
@@ -206,6 +210,7 @@ struct Rig {
     url: String,
     home: tempfile::TempDir,
     router: Arc<Router>,
+    agy: Agy,
 }
 
 impl Rig {
@@ -219,24 +224,40 @@ impl Rig {
 }
 
 /// A router on a scratch home with the given machine view. Subagents of `PROMPT` are expected.
-async fn rig(
-    anthropic: &str,
-    snapshot: Snapshot,
-    setup: impl FnOnce(&Path) -> Option<Host>,
-) -> Rig {
+/// With a heartbeat it also has the sessions that a login's agent works in, and a login of the
+/// fake `agy`.
+async fn rig(anthropic: &str, snapshot: Snapshot, heartbeat: Option<Duration>) -> Rig {
     let home = tempfile::tempdir().unwrap();
-    let host = setup(home.path());
+    let agy = Agy::install(home.path());
+    let listener = server::bind(0, server::Listen::Local).await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
     let mut router = Router::new(TOKEN.into(), anthropic);
     router.home = Some(home.path().to_owned());
     router.logins = Arc::new(Keys);
     router.routing.lock().unwrap().snapshot = snapshot;
-    router.harness = host.map(Arc::new);
+    if let Some(heartbeat) = heartbeat {
+        login(home.path(), "g1");
+        let at = Home::at(home.path());
+        let env = Env::from_pairs([
+            ("HOME", home.path().to_str().unwrap()),
+            ("PATH", &Agy::path(home.path())),
+        ]);
+        let program = crate::native::tools::testkit::program(home.path());
+        let sessions = on_threads(at.clone(), url.clone(), env, program, TOKEN);
+        let mut host = Host::new(at, home.path().to_owned(), Arc::clone(&sessions));
+        host.heartbeat = heartbeat;
+        router.sessions = Some(sessions);
+        router.harness = Some(Arc::new(host));
+    }
     expect_subagent(&router);
     let router = Arc::new(router);
-    let listener = server::bind(0, server::Listen::Local).await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(server::serve(listener, Arc::clone(&router)));
-    Rig { url, home, router }
+    Rig {
+        url,
+        home,
+        router,
+        agy,
+    }
 }
 
 fn expect_subagent(router: &Router) {
@@ -313,73 +334,32 @@ fn text_of(events: &[(String, Value)]) -> String {
 }
 
 // ---------------------------------------------------------------------------------------
-// A harness login: a fake ACP agent.
+// A login of an agent: the fake `agy`, in sessions of this machine.
 
-struct Agents {
-    spawned: AtomicUsize,
-    fakes: Mutex<Vec<Fake>>,
-}
-
-/// A host whose agent is the fake the `script` names for the nth task (`Err`: it cannot start).
-fn host(
-    home: &Path,
-    script: impl Fn(usize) -> Result<Script, String> + Send + Sync + 'static,
-) -> (Host, Arc<Agents>) {
-    let agents = Arc::new(Agents {
-        spawned: AtomicUsize::new(0),
-        fakes: Mutex::new(Vec::new()),
-    });
-    let seen = Arc::clone(&agents);
-    let connect = Arc::new(
-        move |_: &crate::providers::harness::HarnessLogin, _: &Path| {
-            let nth = seen.spawned.fetch_add(1, Ordering::SeqCst);
-            let script = script(nth).map_err(std::io::Error::other)?;
-            let (transport, fake) = spawn(script);
-            seen.fakes.lock().unwrap().push(fake);
-            Ok(transport)
-        },
-    );
-    let mut host = Host::new(
-        crate::model::paths::Home::at(home),
-        "testbox".into(),
-        home.to_owned(),
-        connect,
-    );
-    host.heartbeat = Duration::from_millis(40);
-    host.idle = Duration::from_secs(20);
-    (host, agents)
-}
-
-/// `harness/logins.json` with one login, as the sign-in flow writes it.
-fn login(home: &Path, profile: &str) {
-    std::fs::create_dir_all(home.join("harness")).unwrap();
-    std::fs::write(
-        home.join("harness").join("logins.json"),
-        json!({ "logins": [{ "profile": profile, "root": home.join(profile), "plan": "ultra" }] })
-            .to_string(),
-    )
-    .unwrap();
-}
+const BEAT: Duration = Duration::from_millis(40);
 
 fn anthropic_ok() -> crate::router::tests::attempts::Script {
     |_, _| (200, vec![("content-type", SSE)], OK_STREAM)
 }
 
+/// The logs of the machine's sessions, each as its events.
+fn logs(rig: &Rig) -> Vec<Vec<Event>> {
+    let home = Home::at(rig.home.path());
+    let folders = std::fs::read_dir(rig.home.path().join("sessions")).unwrap();
+    folders
+        .map(|folder| {
+            let id = folder.unwrap().file_name().into_string().unwrap();
+            log::read(&home, &id.as_str().into(), 0).unwrap()
+        })
+        .collect()
+}
+
 #[tokio::test]
-async fn a_research_subagent_runs_as_one_agy_task_and_its_text_streams_back_as_sse() {
+async fn a_research_subagent_runs_as_one_session_and_its_text_streams_back_as_sse() {
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let cwd = tempfile::tempdir().unwrap();
-    let work = cwd.path().to_owned();
-    let agents = Mutex::new(None);
-    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), |home| {
-        login(home, "g1");
-        let (host, made) = host(home, |_| Ok(Script::new(Behaviour::Stream)));
-        *agents.lock().unwrap() = Some(made);
-        Some(host)
-    })
-    .await;
-    let agents = agents.lock().unwrap().take().unwrap();
-    let reply = send(&rig.url, &turn(&work, true, &[]), Some("agent-1")).await;
+    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), Some(BEAT)).await;
+    let reply = send(&rig.url, &turn(cwd.path(), true, &[]), Some("agent-1")).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(reply.headers()["content-type"], "text/event-stream");
     assert_eq!(reply.headers()["x-cdeck-target"], "agy.g1/g1");
@@ -389,22 +369,23 @@ async fn a_research_subagent_runs_as_one_agy_task_and_its_text_streams_back_as_s
     assert_eq!(kinds.first(), Some(&"message_start"), "{body}");
     assert_eq!(kinds.last(), Some(&"message_stop"));
     assert!(kinds.contains(&"content_block_delta"));
-    assert_eq!(text_of(&sse), "Found three files.", "the agent's text");
+    assert_eq!(text_of(&sse), "Hello there.", "once, as it was said");
     let delta = sse.iter().find(|(n, _)| n == "message_delta").unwrap();
     assert_eq!(delta.1["delta"]["stop_reason"], "end_turn");
     assert!(delta.1["usage"]["output_tokens"].as_u64().unwrap() > 0);
 
-    // One ACP task: the subagent's words without Claude Code's injected context, nothing of
-    // its tools; no model call reached Anthropic.
-    let fakes = agents.fakes.lock().unwrap();
-    assert_eq!(fakes.len(), 1, "one task, one agent");
-    assert_eq!(
-        fakes[0].methods(),
-        ["initialize", "session/new", "session/prompt"]
-    );
-    let prompt = fakes[0].request("session/prompt").unwrap();
-    assert_eq!(prompt["params"]["prompt"][0]["text"], PROMPT);
+    // One turn: the subagent's words without Claude Code's injected context, nothing of its
+    // tools; no model call reached Anthropic.
+    assert_eq!(rig.agy.count("session/new"), 1);
+    assert_eq!(rig.agy.prompts(), [PROMPT]);
     assert!(claude_seen.lock().unwrap().is_empty(), "nothing forwarded");
+    let logs = logs(&rig);
+    assert_eq!(logs.len(), 1);
+    let Body::Opened(opened) = &logs[0][0].body else {
+        panic!("a log opens with who runs it: {:?}", logs[0][0])
+    };
+    assert_eq!(opened.harness, "agy");
+    assert_eq!(opened.profile.as_deref(), Some("g1"));
 
     let rows = rig.ledger();
     assert_eq!(rows.len(), 1, "one entry per subagent task: {rows:?}");
@@ -420,78 +401,63 @@ async fn a_research_subagent_runs_as_one_agy_task_and_its_text_streams_back_as_s
 }
 
 #[tokio::test]
-async fn a_follow_up_from_the_same_subagent_resumes_the_same_acp_session() {
+async fn a_subagent_may_only_read() {
     let (claude, _) = fake(anthropic_ok()).await;
     let cwd = tempfile::tempdir().unwrap();
-    let work = cwd.path().to_owned();
-    let agents = Mutex::new(None);
-    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), |home| {
-        login(home, "g1");
-        let (host, made) = host(home, |_| Ok(Script::new(Behaviour::Stream)));
-        *agents.lock().unwrap() = Some(made);
-        Some(host)
-    })
-    .await;
-    let agents = agents.lock().unwrap().take().unwrap();
-    let first = send(&rig.url, &turn(&work, true, &[]), Some("agent-7")).await;
+    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), Some(BEAT)).await;
+    rig.agy.does("write");
+    let reply = send(&rig.url, &turn(cwd.path(), true, &[]), Some("agent-w")).await;
+    let _ = reply.text().await.unwrap();
+    let answered = |sent: &Value| sent["id"] == "w1" && sent.get("method").is_none();
+    for _ in 0..200 {
+        if let Some(answer) = rig.agy.sent().into_iter().find(answered) {
+            assert!(answer["error"].is_object(), "{answer}");
+            assert!(!cwd.path().join("made.txt").exists());
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the agent's write was not answered: {:?}", rig.agy.sent());
+}
+
+#[tokio::test]
+async fn a_follow_up_from_the_same_subagent_goes_on_in_the_same_session() {
+    let (claude, _) = fake(anthropic_ok()).await;
+    let cwd = tempfile::tempdir().unwrap();
+    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), Some(BEAT)).await;
+    let first = send(&rig.url, &turn(cwd.path(), true, &[]), Some("agent-7")).await;
     assert_eq!(first.status(), 200);
     let _ = first.text().await.unwrap();
-    let map = rig.home.path().join("router").join("harness-sessions.json");
-    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&map).unwrap()).unwrap();
-    assert_eq!(kept["sessions"]["agent-7"]["session"], "sess_fake_1");
-    assert_eq!(kept["sessions"]["agent-7"]["login"], "g1");
 
-    let mut later = vec![json!({ "role": "assistant", "content": "Found three files." })];
-    later.push(json!({ "role": "user", "content": "Now the tests too." }));
-    let second = send(&rig.url, &turn(&work, true, &later), Some("agent-7")).await;
+    let later = [
+        json!({ "role": "assistant", "content": "Hello there." }),
+        json!({ "role": "user", "content": "Now the tests too." }),
+    ];
+    let second = send(&rig.url, &turn(cwd.path(), true, &later), Some("agent-7")).await;
     assert_eq!(second.status(), 200);
     let sse = events(&second.text().await.unwrap());
     assert_eq!(
         text_of(&sse),
-        "Found three files.",
-        "the new turn's answer, not the replayed history"
-    );
-    let fakes = agents.fakes.lock().unwrap();
-    assert_eq!(fakes.len(), 2);
-    assert_eq!(
-        fakes[1].methods(),
-        ["initialize", "session/load", "session/prompt"],
-        "the same session, loaded not made"
+        "Hello there.",
+        "the new turn's answer, without what was said before"
     );
     assert_eq!(
-        fakes[1].request("session/load").unwrap()["params"]["sessionId"],
-        "sess_fake_1"
-    );
-    assert_eq!(
-        fakes[1].request("session/prompt").unwrap()["params"]["prompt"][0]["text"],
-        "Now the tests too.",
+        rig.agy.prompts(),
+        [PROMPT, "Now the tests too."],
         "a follow-up continues with the latest words"
     );
+    assert_eq!(rig.agy.count("session/new"), 1);
+    assert_eq!(logs(&rig).len(), 1);
     assert_eq!(rig.ledger().len(), 2, "one entry per task");
 }
 
 #[tokio::test]
-async fn a_login_that_needs_a_sign_in_or_cannot_start_hands_the_task_to_the_next_target() {
+async fn a_login_that_needs_a_sign_in_hands_the_task_to_the_next_target_and_sits_out() {
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let cwd = tempfile::tempdir().unwrap();
-    let work = cwd.path().to_owned();
-    let agents = Mutex::new(None);
-    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), |home| {
-        login(home, "g1");
-        let (host, made) = host(home, |nth| match nth {
-            0 => Ok(Script {
-                needs_sign_in: true,
-                ..Script::new(Behaviour::Stream)
-            }),
-            _ => Err("no such file or directory".to_owned()),
-        });
-        *agents.lock().unwrap() = Some(made);
-        Some(host)
-    })
-    .await;
-    let agents = agents.lock().unwrap().take().unwrap();
-
-    let reply = send(&rig.url, &turn(&work, true, &[]), Some("agent-2")).await;
+    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), Some(BEAT)).await;
+    rig.agy.does("signin");
+    let reply = send(&rig.url, &turn(cwd.path(), true, &[]), Some("agent-2")).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(
         reply.headers()["x-cdeck-target"],
@@ -500,14 +466,15 @@ async fn a_login_that_needs_a_sign_in_or_cannot_start_hands_the_task_to_the_next
     );
     let _ = reply.text().await.unwrap();
     assert_eq!(*claude_seen.lock().unwrap(), ["Bearer oat-scout"]);
-    assert_eq!(agents.spawned.load(Ordering::SeqCst), 1);
+    let tried = rig.agy.count("initialize");
+    assert!(tried > 0);
 
     // The login sits out: a second subagent does not start `agy` again.
     expect_subagent(&rig.router);
-    let again = send(&rig.url, &turn(&work, true, &[]), Some("agent-3")).await;
+    let again = send(&rig.url, &turn(cwd.path(), true, &[]), Some("agent-3")).await;
     assert_eq!(again.headers()["x-cdeck-target"], "any/scout");
     let _ = again.text().await.unwrap();
-    assert_eq!(agents.spawned.load(Ordering::SeqCst), 1, "sitting out");
+    assert_eq!(rig.agy.count("initialize"), tried, "sitting out");
     let out = rig
         .router
         .routing
@@ -517,7 +484,7 @@ async fn a_login_that_needs_a_sign_in_or_cannot_start_hands_the_task_to_the_next
         .sitting_out(crate::model::time::now_ms().unsigned_abs());
     assert!(
         out.iter()
-            .any(|(name, _, _, why)| name == "agy.g1" && why.contains("sign-in")),
+            .any(|(name, _, _, why)| name == "agy.g1" && why.contains("signed in")),
         "{out:?}"
     );
     let rows = rig.ledger();
@@ -525,29 +492,22 @@ async fn a_login_that_needs_a_sign_in_or_cannot_start_hands_the_task_to_the_next
 }
 
 #[tokio::test]
-async fn an_agent_that_never_starts_falls_through_and_one_that_dies_after_output_is_not_handed_off()
+async fn an_agent_that_is_not_there_falls_through_and_one_that_dies_after_output_is_not_handed_off()
 {
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let cwd = tempfile::tempdir().unwrap();
-    let work = cwd.path().to_owned();
-    let rig_a = rig(&claude, snapshot(Vec::new(), &["g1"]), |home| {
-        login(home, "g1");
-        Some(host(home, |_| Err("`agy` is not installed".into())).0)
-    })
-    .await;
-    let reply = send(&rig_a.url, &turn(&work, true, &[]), None).await;
+    let gone = rig(&claude, snapshot(Vec::new(), &["g1"]), Some(BEAT)).await;
+    gone.agy.uninstall();
+    let reply = send(&gone.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(reply.headers()["x-cdeck-target"], "any/scout");
     let _ = reply.text().await.unwrap();
     assert_eq!(claude_seen.lock().unwrap().len(), 1);
 
     // Output began, then the agent died: the client has bytes, so an error event ends the
     // stream and nothing else answers.
-    let rig_b = rig(&claude, snapshot(Vec::new(), &["g1"]), |home| {
-        login(home, "g1");
-        Some(host(home, |_| Ok(Script::new(Behaviour::DieMidTurn))).0)
-    })
-    .await;
-    let reply = send(&rig_b.url, &turn(&work, true, &[]), Some("agent-9")).await;
+    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), Some(BEAT)).await;
+    rig.agy.does("die");
+    let reply = send(&rig.url, &turn(cwd.path(), true, &[]), Some("agent-9")).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(reply.headers()["x-cdeck-target"], "agy.g1/g1");
     let body = reply.text().await.unwrap();
@@ -560,104 +520,71 @@ async fn an_agent_that_never_starts_falls_through_and_one_that_dies_after_output
         1,
         "no hand-off after the first byte"
     );
-    let rows = rig_b.ledger();
+    let rows = rig.ledger();
     assert_eq!(rows.len(), 1);
-    assert!(
-        rows[0]["error"].as_str().unwrap().contains("agent"),
-        "{rows:?}"
-    );
+    assert!(!rows[0]["error"].as_str().unwrap().is_empty(), "{rows:?}");
 }
 
 #[tokio::test]
-async fn a_login_without_room_is_not_offered_and_a_closed_client_cancels_the_task() {
+async fn a_login_without_room_is_not_offered() {
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let cwd = tempfile::tempdir().unwrap();
-    let work = cwd.path().to_owned();
-    let agents = Mutex::new(None);
     // The login is in the store but the snapshot lists no harness login with room.
-    let rig_a = rig(&claude, snapshot(Vec::new(), &[]), |home| {
-        login(home, "g1");
-        let (host, made) = host(home, |_| Ok(Script::new(Behaviour::UntilCancelled)));
-        *agents.lock().unwrap() = Some(made);
-        Some(host)
-    })
-    .await;
-    let agents = agents.lock().unwrap().take().unwrap();
-    let reply = send(&rig_a.url, &turn(&work, true, &[]), Some("agent-4")).await;
+    let rig = rig(&claude, snapshot(Vec::new(), &[]), Some(BEAT)).await;
+    let reply = send(&rig.url, &turn(cwd.path(), true, &[]), Some("agent-4")).await;
     assert_eq!(reply.headers()["x-cdeck-target"], "any/scout");
     let _ = reply.text().await.unwrap();
-    assert_eq!(agents.spawned.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.agy.sent().len(), 0);
     assert_eq!(claude_seen.lock().unwrap().len(), 1);
+}
 
-    // With room: the stream is kept alive with pings while the agent works, and when the client
-    // goes away the task is cancelled.
-    let agents = Mutex::new(None);
-    let rig_b = rig(&claude, snapshot(Vec::new(), &["g1"]), |home| {
-        login(home, "g1");
-        let (host, made) = host(home, |_| Ok(Script::new(Behaviour::UntilCancelled)));
-        *agents.lock().unwrap() = Some(made);
-        Some(host)
-    })
-    .await;
-    let agents = agents.lock().unwrap().take().unwrap();
-    let mut reply = send(&rig_b.url, &turn(&work, true, &[]), Some("agent-5")).await;
-    assert_eq!(reply.headers()["x-cdeck-target"], "agy.g1/g1");
+/// What came of the reply until it held `words`; the client then goes away.
+async fn until(mut reply: reqwest::Response, words: &str) -> String {
     let mut text = String::new();
-    while !text.contains("event: ping") {
+    while !text.contains(words) {
         let chunk = tokio::time::timeout(Duration::from_secs(10), reply.chunk())
             .await
-            .expect("a ping within the heartbeat")
+            .expect("the reply goes on")
             .unwrap()
             .expect("the stream is open");
         text.push_str(&String::from_utf8_lossy(&chunk));
     }
-    assert!(text.contains("working"), "{text}");
-    drop(reply);
-    let fake_methods = || agents.fakes.lock().unwrap()[0].methods();
+    text
+}
+
+async fn told_to_stop(agy: &Agy) {
     for _ in 0..200 {
-        if fake_methods().contains(&"session/cancel".to_owned()) {
+        if agy.count("session/cancel") > 0 {
             return;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    panic!("the agent was never told to cancel: {:?}", fake_methods());
+    panic!("the agent was never told to stop: {:?}", agy.methods());
 }
 
 #[tokio::test]
-async fn a_client_that_goes_away_cancels_the_task_without_waiting_for_the_next_event() {
+async fn a_quiet_task_is_kept_alive_with_pings_and_a_closed_client_stops_it() {
     let (claude, _) = fake(anthropic_ok()).await;
     let cwd = tempfile::tempdir().unwrap();
-    let agents = Mutex::new(None);
-    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), |home| {
-        login(home, "g1");
-        let (mut host, made) = host(home, |_| Ok(Script::new(Behaviour::UntilCancelled)));
-        host.heartbeat = Duration::from_secs(300);
-        *agents.lock().unwrap() = Some(made);
-        Some(host)
-    })
-    .await;
-    let agents = agents.lock().unwrap().take().unwrap();
-    let mut reply = send(&rig.url, &turn(cwd.path(), true, &[]), Some("agent-6")).await;
-    let mut text = String::new();
-    while !text.contains("working") {
-        let chunk = tokio::time::timeout(Duration::from_secs(10), reply.chunk())
-            .await
-            .expect("the agent's first text")
-            .unwrap()
-            .expect("the stream is open");
-        text.push_str(&String::from_utf8_lossy(&chunk));
-    }
-    drop(reply);
-    for _ in 0..200 {
-        if agents.fakes.lock().unwrap()[0]
-            .methods()
-            .contains(&"session/cancel".to_owned())
-        {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("the agent was not told to cancel while it was quiet");
+    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), Some(BEAT)).await;
+    rig.agy.does("cancel");
+    let reply = send(&rig.url, &turn(cwd.path(), true, &[]), Some("agent-5")).await;
+    assert_eq!(reply.headers()["x-cdeck-target"], "agy.g1/g1");
+    let text = until(reply, "event: ping").await;
+    assert!(text.contains("working"), "{text}");
+    told_to_stop(&rig.agy).await;
+}
+
+#[tokio::test]
+async fn a_client_that_goes_away_stops_the_task_without_waiting_for_the_next_event() {
+    let (claude, _) = fake(anthropic_ok()).await;
+    let cwd = tempfile::tempdir().unwrap();
+    let never = Some(Duration::from_mins(5));
+    let rig = rig(&claude, snapshot(Vec::new(), &["g1"]), never).await;
+    rig.agy.does("cancel");
+    let reply = send(&rig.url, &turn(cwd.path(), true, &[]), Some("agent-6")).await;
+    until(reply, "working").await;
+    told_to_stop(&rig.agy).await;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -679,7 +606,7 @@ async fn a_research_subagent_is_translated_to_gemini_whole_and_back() {
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let (google, log) = gemini(Arc::new(|_, _| (200, JSON, PLAIN.to_owned()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(METERED, &google), |_| None).await;
+    let rig = rig(&claude, google_rig_snapshot(METERED, &google), None).await;
     let reply = send(&rig.url, &turn(cwd.path(), false, &[]), None).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(
@@ -738,7 +665,7 @@ async fn a_streamed_gemini_reply_reaches_claude_code_as_anthropic_sse_with_its_u
     let (claude, _) = fake(anthropic_ok()).await;
     let (google, log) = gemini(Arc::new(|_, _| (200, SSE, STREAM_TEXT.to_owned()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(METERED, &google), |_| None).await;
+    let rig = rig(&claude, google_rig_snapshot(METERED, &google), None).await;
     let reply = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(reply.status(), 200);
     let body = reply.text().await.unwrap();
@@ -784,7 +711,7 @@ async fn a_tool_call_comes_back_whole_and_its_signature_goes_with_the_next_turn(
     }))
     .await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(METERED, &google), |_| None).await;
+    let rig = rig(&claude, google_rig_snapshot(METERED, &google), None).await;
     let reply = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     let body = reply.text().await.unwrap();
     let sse = events(&body);
@@ -819,7 +746,7 @@ async fn a_daily_quota_refusal_moves_on_and_the_profile_sits_out() {
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let (google, log) = gemini(Arc::new(|_, _| (429, JSON, per_day()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(METERED, &google), |_| None).await;
+    let rig = rig(&claude, google_rig_snapshot(METERED, &google), None).await;
     let reply = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(reply.status(), 200);
     assert_eq!(
@@ -856,7 +783,7 @@ async fn a_surfaced_gemini_error_reaches_the_client_in_anthropics_shape() {
         "message": "The input token count exceeds the maximum number of tokens allowed."}});
     let (google, _) = gemini(Arc::new(move |_, _| (400, JSON, invalid.to_string()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(METERED, &google), |_| None).await;
+    let rig = rig(&claude, google_rig_snapshot(METERED, &google), None).await;
     let reply = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(
         reply.status(),
@@ -883,10 +810,7 @@ async fn a_free_key_takes_research_without_repository_content_and_is_refused_it_
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let (google, log) = gemini(Arc::new(|_, _| (200, SSE, STREAM_TEXT.to_owned()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let rig = rig(&claude, google_rig_snapshot(Billing::Free, &google), |_| {
-        None
-    })
-    .await;
+    let rig = rig(&claude, google_rig_snapshot(Billing::Free, &google), None).await;
     // A web or documentation question: the free key takes it.
     let plain = send(&rig.url, &turn(cwd.path(), true, &[]), None).await;
     assert_eq!(
@@ -914,17 +838,9 @@ async fn nothing_but_a_research_subagent_ever_reaches_google_or_a_harness() {
     let (claude, claude_seen) = fake(anthropic_ok()).await;
     let (google, log) = gemini(Arc::new(|_, _| (200, JSON, PLAIN.to_owned()))).await;
     let cwd = tempfile::tempdir().unwrap();
-    let agents = Mutex::new(None);
     let mut snap = google_rig_snapshot(METERED, &google);
     snap.harness = vec!["g1".into()];
-    let rig = rig(&claude, snap, |home| {
-        login(home, "g1");
-        let (host, made) = host(home, |_| Ok(Script::new(Behaviour::Stream)));
-        *agents.lock().unwrap() = Some(made);
-        Some(host)
-    })
-    .await;
-    let agents = agents.lock().unwrap().take().unwrap();
+    let rig = rig(&claude, snap, Some(BEAT)).await;
     // The main agent: same words, no subagent attribution (a different system prompt).
     let mut main = turn(cwd.path(), true, &[]);
     main["system"] = json!("You are Claude Code.");
@@ -934,7 +850,7 @@ async fn nothing_but_a_research_subagent_ever_reaches_google_or_a_harness() {
     assert_eq!(reply.headers()["x-cdeck-target"], "session/own login");
     let _ = reply.text().await.unwrap();
     assert!(log.lock().unwrap().is_empty());
-    assert_eq!(agents.spawned.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.agy.sent().len(), 0);
     assert_eq!(claude_seen.lock().unwrap().len(), 1);
 }
 

@@ -6,12 +6,15 @@ use serde_json::{Value, json};
 
 use super::block::{Block, say_all};
 use super::event::{Author, Body, Event, ListChange, Opened, RunEnd, TurnEnd, calls};
+use super::ids::ItemId;
 use super::reading::{Glance, live};
 
 /// The fact that holds what was said before; it outlives every window.
 pub const SAID: &str = "moved.said";
 /// The fact that holds the end of the work before.
 const LAST: &str = "moved.last";
+/// What a session is set to that means the same on every harness: how much it may do unasked.
+pub const MODE: &str = "mode";
 /// How much of the end goes along, in bytes: about 20,000 tokens.
 const LAST_MAX: usize = 60_000;
 /// How much of one step in it.
@@ -33,6 +36,14 @@ pub fn left_by(from: &Opened, events: &[Event]) -> Vec<Body> {
             },
         })
         .collect();
+    // A team that may only plan does not get to change things by moving.
+    let mode = events.iter().rev().find_map(|event| match &event.body {
+        Body::Set { values } => values.get(MODE).cloned(),
+        _ => None,
+    });
+    out.extend(mode.map(|mode| Body::Set {
+        values: [(MODE.to_owned(), mode)].into(),
+    }));
     let said = said_until(&events, u64::MAX);
     out.push(Body::Told {
         key: SAID.to_owned(),
@@ -97,17 +108,56 @@ pub fn numbered(said: &[String]) -> String {
     said.join("\n\n")
 }
 
-/// The facts of a log as a harness is told them that has no way of its own for facts.
+/// What a harness has to be told of a session that began elsewhere, where it has no way of its
+/// own for facts.
 #[must_use]
 pub fn facts(events: &[Event]) -> Vec<Block> {
+    told(live(events).into_iter().map(|event| &event.body))
+}
+
+/// A session's work so far, in words, for an agent that has lost its own record of it or never
+/// had one. `None` where nothing was said or done yet.
+#[must_use]
+pub fn retold(opened: &Opened, events: &[Event]) -> Option<String> {
+    let bodies = left_by(opened, events);
+    let began = live(events).into_iter().any(|event| match &event.body {
+        Body::Said { .. } | Body::Replied { .. } => true,
+        Body::Told { key, .. } => key == SAID,
+        _ => false,
+    });
+    began.then(|| {
+        let words = told(bodies.iter());
+        words
+            .iter()
+            .map(Block::say)
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    })
+}
+
+/// The facts among `bodies`, and what the list still holds.
+fn told<'a>(bodies: impl Iterator<Item = &'a Body>) -> Vec<Block> {
     let mut out = Vec::new();
-    for event in live(events) {
-        if let Body::Told { text, quoted, .. } = &event.body
-            && !text.is_empty()
-        {
-            out.push(Block::text(text));
-            out.extend(quoted.as_deref().map(Block::text));
+    let mut open: Vec<(&ItemId, &str)> = Vec::new();
+    for body in bodies {
+        match body {
+            Body::Told { text, quoted, .. } if !text.is_empty() => {
+                out.push(Block::text(text));
+                out.extend(quoted.as_deref().map(Block::text));
+            }
+            Body::Listed { item, change } => {
+                if let ListChange::Add { text, .. } = change {
+                    open.push((item, text));
+                } else {
+                    open.retain(|(id, _)| *id != item);
+                }
+            }
+            _ => {}
         }
+    }
+    if !open.is_empty() {
+        let open: Vec<String> = open.iter().map(|(_, text)| format!("- {text}")).collect();
+        out.push(Block::text(format!("Still open:\n{}", open.join("\n"))));
     }
     out
 }

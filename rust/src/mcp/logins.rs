@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
+use crate::harness::agent::HarnessLogin;
 use crate::model::paths::Home;
-use crate::providers::harness::HarnessLogin;
 
 /// The store's path.
 #[must_use]
@@ -37,6 +37,7 @@ pub fn read(home: &Home, machine: &str) -> Vec<HarnessLogin> {
                 return None;
             }
             Some(HarnessLogin {
+                agent: text("agent")?,
                 profile: text("profile")?,
                 machine: login_machine,
                 root: PathBuf::from(text("root").filter(|r| !r.is_empty())?),
@@ -61,10 +62,10 @@ mod tests {
         std::fs::write(
             path(&home),
             r#"{"logins":[
-              {"profile":"g1","root":"/r/g1","plan":"ultra"},
-              {"profile":"g2","machine":"lab","root":"/r/g2"},
-              {"profile":"g3","machine":"mac","root":"/r/g3","accountLabel":"x"},
-              {"root":"/r/none"}, {"profile":"g4","root":""}]}"#,
+              {"agent":"agy","profile":"g1","root":"/r/g1","plan":"ultra"},
+              {"agent":"agy","profile":"g2","machine":"lab","root":"/r/g2"},
+              {"agent":"agy","profile":"g3","machine":"mac","root":"/r/g3","accountLabel":"x"},
+              {"agent":"agy","root":"/r/none"}, {"agent":"agy","profile":"g4","root":""}]}"#,
         )
         .unwrap();
         let logins = read(&home, "mac");

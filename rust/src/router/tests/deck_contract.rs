@@ -21,7 +21,7 @@ use crate::router::control::{App, Control};
 use crate::router::select::{LocalServer, Snapshot};
 use crate::router::server::{self, Router};
 use crate::router::sessions::Sessions;
-use crate::session::worker::{self, Dial};
+use crate::router::sessions::testkit::on_threads;
 
 const TOKEN: &str = "zcr_test-token-0123456789abcdef";
 
@@ -107,22 +107,6 @@ impl Machine {
         let home = Home::at(dir.path().join("cdeck"));
         let listener = server::bind(0, server::Listen::Local).await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let (daemon, at, person) = (url.clone(), home.clone(), dir.path().to_owned());
-        // A worker as the daemon starts one, but on a thread.
-        let spawn = move |id: &crate::session::ids::SessionId, dial: &Dial| {
-            let dial = Dial {
-                daemon: daemon.clone(),
-                idle_ms: Some(300),
-                ..dial.clone()
-            };
-            let env = Env::from_pairs([("HOME", person.to_str().unwrap())]);
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_all()
-                .build()?
-                .block_on(worker::work(&at, id, env, dial, person.join("fake"), None))
-                .map_err(std::io::Error::other)
-        };
         let env = Env::from_pairs([
             ("HOME", dir.path().to_str().unwrap()),
             (
@@ -134,13 +118,8 @@ impl Machine {
             home: home.clone(),
             env: Env::from_pairs([]),
         };
-        let sessions = Arc::new(Sessions::new(
-            home,
-            env,
-            TOKEN.into(),
-            Box::new(spawn),
-            Box::new(|_| {}),
-        ));
+        let program = dir.path().join("fake");
+        let sessions = on_threads(home, url.clone(), env, program, TOKEN);
         let mut router = Router::new(TOKEN.into(), "http://127.0.0.1:9");
         router.control = Arc::new(Control::with_app(Arc::new(areas)));
         router.home = Some(dir.path().join("cdeck"));

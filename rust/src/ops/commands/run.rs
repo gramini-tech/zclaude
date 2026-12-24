@@ -7,21 +7,23 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::model::api::{Client, ErrorKind};
+use crate::model::api::Client;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
+use crate::model::paths::Home;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Fault, Part, TurnEnd};
-use crate::session::ids::{ItemId, SessionId};
+use crate::session::ids::ItemId;
+use crate::session::talk::Talk;
 
 /// The session waits for an answer that nobody here can give.
 const WAITING: i32 = 3;
+/// Where this talks from, as the log names it.
+const AT: &str = "terminal";
 /// How long the first of what is piped in may take when there is a prompt without it.
 const FIRST: Duration = Duration::from_secs(3);
 /// How long the daemon may take to start.
 const START: Duration = Duration::from_secs(15);
-/// How long a daemon that went away in the middle may take to come back.
-const AWAY: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Asked {
@@ -103,49 +105,16 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     }
     let home = super::home(env)?;
     let _ = crate::launch::ensure_router(&home, env, START);
-    let client = Client::connect(&home)?;
-    let (id, after) = session(&client, &asked)?;
-    let item = ItemId::fresh();
-    client.post(
-        &format!("sessions/{id}/orders"),
-        &json!({
-            "id": item, "at": "terminal", "do": "say",
-            "content": [Block::text(&asked.prompt)],
-        }),
-    )?;
-    stop_on_ctrl_c(&home, &id);
+    let mut talk = session(&home, &asked)?;
+    let id = talk.id.clone();
     let mut watch = Watch {
-        item,
-        seq: after,
+        item: talk.say(&[Block::text(&asked.prompt)])?,
         json: asked.json,
         steps: std::io::stderr().is_terminal() && !asked.json && !parsed.flag("quiet"),
         end: None,
     };
-    let mut away = None;
-    while watch.end.is_none() {
-        let path = format!("sessions/{id}/events?after={}", watch.seq);
-        let before = watch.seq;
-        let followed =
-            Client::connect(&home).and_then(|c| c.follow(&path, |value| watch.take(value)));
-        if let Err(error) = followed
-            && error.kind != ErrorKind::Upstream
-        {
-            return Err(error.into());
-        }
-        if watch.end.is_some() {
-            break;
-        }
-        // The daemon restarts: the session goes on, and is read on from where this was.
-        if watch.seq > before {
-            away = None;
-        }
-        let since = *away.get_or_insert_with(std::time::Instant::now);
-        if since.elapsed() > AWAY {
-            return Err(CliError::new(exit::NETWORK, "The cdeck daemon went away.")
-                .with_hint(format!("The session is {id}.")));
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    }
+    stop_on_ctrl_c(talk.clone());
+    talk.follow(&mut |value| watch.take(value))?;
     if watch.steps {
         cli::info(&format!("Go on with it: cdeck run --resume {id} \"…\""));
     }
@@ -215,32 +184,22 @@ fn failed(fault: Fault) -> CliError {
     }
 }
 
-/// Open the session, or find the one to go on with; and the last event it has.
-fn session(client: &Client, asked: &Asked) -> Result<(SessionId, u64), CliError> {
+/// Open the session, or find the one to go on with.
+fn session(home: &Home, asked: &Asked) -> Result<Talk, CliError> {
     if let Some(id) = &asked.resume {
-        let id = super::session_of(client, id)?;
-        let shown = client.get(&format!("sessions/{id}"))?;
-        let seq = shown
-            .pointer("/now/seq")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        return Ok((id, seq));
+        let id = super::session_of(&Client::connect(home)?, id)?;
+        return Ok(Talk::resume(home, AT, id)?);
     }
-    let id = SessionId::fresh();
     let cwd = std::env::current_dir()?;
-    client.post(
-        "sessions",
-        &json!({
-            "id": id, "cwd": cwd, "harness": asked.on, "tier": asked.tier, "profile": asked.profile,
-            "image": asked.image,
-        }),
-    )?;
-    Ok((id, 0))
+    let open = json!({
+        "cwd": cwd, "harness": asked.on, "tier": asked.tier, "profile": asked.profile,
+        "image": asked.image,
+    });
+    Ok(Talk::open(home, AT, open)?)
 }
 
 /// Ctrl-C ends the turn and lets its end be read; a second one leaves at once.
-fn stop_on_ctrl_c(home: &crate::model::paths::Home, id: &SessionId) {
-    let (home, id) = (home.clone(), id.clone());
+fn stop_on_ctrl_c(talk: Talk) {
     std::thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -251,10 +210,7 @@ fn stop_on_ctrl_c(home: &crate::model::paths::Home, id: &SessionId) {
         if runtime.block_on(tokio::signal::ctrl_c()).is_err() {
             return;
         }
-        let stop = json!({ "id": ItemId::fresh(), "at": "terminal", "do": "stop" });
-        let told = Client::connect(&home)
-            .and_then(|client| client.post(&format!("sessions/{id}/orders"), &stop));
-        if told.is_ok() && runtime.block_on(tokio::signal::ctrl_c()).is_err() {
+        if talk.stop().is_ok() && runtime.block_on(tokio::signal::ctrl_c()).is_err() {
             return;
         }
         std::process::exit(exit::INTERRUPTED);
@@ -270,7 +226,6 @@ enum End {
 /// Reads the session's events and shows them as they come.
 struct Watch {
     item: ItemId,
-    seq: u64,
     json: bool,
     /// Whether what it does is shown on standard error.
     steps: bool,
@@ -292,7 +247,6 @@ impl Watch {
         let Ok(event) = serde_json::from_value::<Event>(value) else {
             return true;
         };
-        self.seq = event.seq;
         match event.body {
             Body::Replied { parts, .. } => self.reply(&parts),
             Body::Asked(ask) => self.end = Some(End::Asked(ask.title)),
@@ -408,7 +362,6 @@ mod tests {
     fn only_the_end_of_its_own_prompt_ends_it() {
         let mut watch = Watch {
             item: "mine".into(),
-            seq: 0,
             json: false,
             steps: false,
             end: None,
@@ -416,7 +369,7 @@ mod tests {
         let ended = |seq: u64, item: &str| json!({ "seq": seq, "at_ms": 1, "event": "ended", "said": [item], "how": "done" });
         assert!(watch.take(json!({ "item": "x", "text": "wo" })));
         assert!(watch.take(ended(3, "another")));
-        assert_eq!((watch.seq, watch.end.is_none()), (3, true));
+        assert!(watch.end.is_none());
         assert!(!watch.take(ended(4, "mine")));
         assert_eq!(watch.end, Some(End::Turn(TurnEnd::Done)));
     }

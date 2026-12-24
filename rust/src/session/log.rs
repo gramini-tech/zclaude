@@ -11,7 +11,7 @@ use super::ids::SessionId;
 use super::pile::Piles;
 use crate::model::paths::Home;
 
-const LOG: &str = "log.jsonl";
+pub const LOG: &str = "log.jsonl";
 const LOCK: &str = "writer.lock";
 /// The lock of the process that started the writer's container.
 const OUTSIDE: &str = "outside.lock";

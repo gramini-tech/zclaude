@@ -1,5 +1,5 @@
 //! `cdeck mcp`: a stdio MCP server with one tool, `antigravity_task`, that hands a whole
-//! research task to `agy` over ACP; `cdeck setup mcp`, which registers it (and a subagent
+//! research task to an agent in a session of its own; `cdeck setup mcp`, which registers it (and a subagent
 //! that uses it) in Claude Code's config; and `cdeck setup editor --acp`, which points Zed
 //! and `JetBrains` at `agy acp`.
 
@@ -17,8 +17,6 @@ use tokio::sync::mpsc::unbounded_channel;
 use crate::model::cli::{CliError, Outcome, Parsed};
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::model::tiers::Tiers;
-use crate::providers::harness::antigravity::Antigravity;
 
 pub use register::{AgentFile, SERVER_KEY};
 pub use server::{SERVER_NAME, TOOL};
@@ -34,8 +32,7 @@ pub fn serve_stdio(env: &Env) -> std::process::ExitCode {
         }
     };
     let cwd = std::env::current_dir().unwrap_or_default();
-    let harness = Antigravity::new(Tiers::load(&home));
-    let backend = Rc::new(task::Backend::live(home, cwd, harness));
+    let backend = Rc::new(task::Backend::live(home, env.clone(), cwd));
 
     let (in_tx, in_rx) = unbounded_channel::<Option<String>>();
     std::thread::spawn(move || {

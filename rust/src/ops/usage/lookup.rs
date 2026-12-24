@@ -122,7 +122,7 @@ fn endpoint_refusal(entry: &Entry) -> bool {
 
 /// When a full window resets: until then its reading cannot change (usage only rises within a
 /// window), so it is not asked for again. A full account polled every few minutes spent its
-/// user's few usage-endpoint calls for nothing (max and hoomanely, one user, 21 Dec).
+/// user's few usage-endpoint calls for nothing (two accounts of one user, 21 Dec).
 fn full_until(entry: &Value, now: f64) -> Option<f64> {
     ["weekly", "fiveHour"]
         .iter()

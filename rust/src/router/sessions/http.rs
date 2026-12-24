@@ -161,7 +161,7 @@ async fn write(sessions: &Arc<Sessions>, asked: Asked, body: Value) -> Result<Va
 }
 
 /// Work that reads files, off the threads that serve.
-pub(super) async fn off<T: Send + 'static>(
+pub(in crate::router) async fn off<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(work)

@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::admin::editor::{self, Editors};
 use crate::admin::layout::{self, Kind};
-use crate::admin::release::{compare_versions, find_on_path, this_asset};
+use crate::admin::release::{compare_versions, this_asset};
 use crate::admin::update;
 use crate::launch::envs::vars_of;
 use crate::launch::profiles::state_flag;
@@ -113,7 +113,7 @@ fn home_dir(home: &Home) -> Value {
 }
 
 fn on_path(exe: &Path, env: &Env) -> Value {
-    let found = find_on_path(layout::binary_name(), env.get("PATH").unwrap_or_default());
+    let found = env.program(layout::binary_name());
     let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok();
     match found {
         Some(first) if same(&first, exe) => check(

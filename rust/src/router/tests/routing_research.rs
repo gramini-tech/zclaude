@@ -37,7 +37,7 @@ fn research_machine(dir: &std::path::Path, agy_room: bool) -> Machine {
     std::fs::create_dir_all(dir.join("harness")).unwrap();
     std::fs::write(
         dir.join("harness").join("logins.json"),
-        serde_json::json!({ "logins": [{ "profile": "agy1", "root": dir.join("agy1"), "plan": "ultra" }] })
+        serde_json::json!({ "logins": [{ "agent": "agy", "profile": "agy1", "root": dir.join("agy1"), "plan": "ultra" }] })
             .to_string(),
     )
     .unwrap();

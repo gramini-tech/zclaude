@@ -14,7 +14,7 @@ use super::drive::Asker;
 use super::facts;
 use super::fence::Fence;
 use super::tools::shell::ShellEnv;
-use super::tools::{Answer, Cleared, Cx, Done, Tool};
+use super::tools::{Answer, Cleared, Cx, Done, Tool, Touch};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::proc::side_by_side;
@@ -108,6 +108,31 @@ enum Word {
         why: String,
     },
     No(String),
+}
+
+/// Stands for a call made elsewhere: nothing here shows it, changes it or runs it.
+struct Foreign;
+
+impl Tool for Foreign {
+    fn name(&self) -> &'static str {
+        "foreign"
+    }
+
+    fn about(&self) -> &'static str {
+        ""
+    }
+
+    fn input(&self) -> Value {
+        Value::Null
+    }
+
+    fn touch(&self, _: &Value) -> Touch {
+        Touch::Run
+    }
+
+    fn run(&self, _: &Value, _: &Cx) -> Done {
+        Done::ok(vec![])
+    }
 }
 
 struct Judged {
@@ -251,7 +276,7 @@ impl Gate {
             return tool.run(input, cx);
         }
         let laws = self.laws();
-        let settled = self.settle(tool, id, input, acts, &laws, cx);
+        let settled = self.settle(tool, id, input, acts, &laws, cx, false);
         let (input, acts, refused) = match settled {
             Ok(settled) => settled,
             Err(done) => return done,
@@ -270,8 +295,17 @@ impl Gate {
         done
     }
 
+    /// A call that another program makes with tools of its own, judged and asked for as ours are.
+    /// Nothing of it can be changed: what refuses one of its acts refuses the call, and so does
+    /// a hook that wants another command.
+    pub fn foreign(&self, acts: &[Act], id: Option<&CallId>, cx: &Cx) -> Result<(), Done> {
+        let laws = self.laws();
+        self.settle(&Foreign, id, &Value::Null, acts.to_vec(), &laws, cx, true)
+            .map(|_| ())
+    }
+
     /// The input that may be run, its acts, and what of it was refused.
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn settle(
         &self,
         tool: &dyn Tool,
@@ -280,6 +314,7 @@ impl Gate {
         acts: Vec<Act>,
         laws: &Laws,
         cx: &Cx,
+        only_once: bool,
     ) -> Result<(Value, Vec<Act>, Vec<String>), Done> {
         let mut input = input.clone();
         let judge = |act: Act| self.judge(act, id, laws, cx);
@@ -313,7 +348,7 @@ impl Gate {
                 line.insert_str(0, "Refused: ");
             }
         }
-        self.ask(tool, &input, &judged, laws, cx)?;
+        self.ask(tool, &input, &judged, laws, cx, only_once)?;
         let acts = judged.into_iter().map(|j| j.act).collect();
         Ok((input, acts, refused))
     }
@@ -478,6 +513,7 @@ impl Gate {
         judged: &[Judged],
         laws: &Laws,
         cx: &Cx,
+        only_once: bool,
     ) -> Result<(), Done> {
         let mut open = Vec::new();
         for one in judged {
@@ -503,7 +539,7 @@ impl Gate {
             return Ok(());
         }
         let shown = tool.preview(input, cx).map_err(Done::failed)?;
-        let ask = self.question(&open, shown, laws, cx);
+        let ask = self.question(&open, shown, laws, cx, only_once);
         self.notice(&ask.title, laws);
         let asked = ask.clone();
         match cx.hear(ask) {
@@ -529,12 +565,14 @@ impl Gate {
         shown: Vec<Block>,
         laws: &Laws,
         cx: &Cx,
+        only_once: bool,
     ) -> Ask {
         let of = |one: &Judged| Need::of(&one.act, laws.fence.named());
         let needs: Vec<Need> = open.iter().map(|(one, _)| of(one)).collect();
-        let for_longer = open
-            .iter()
-            .all(|(one, _)| matches!(one.word, Word::Leave { .. }));
+        let for_longer = !only_once
+            && open
+                .iter()
+                .all(|(one, _)| matches!(one.word, Word::Leave { .. }));
         let mut why: Vec<Block> = Vec::new();
         for (one, reason) in open {
             why.push(Block::text(format!("{}: {reason}.", said_of(&one.act))));

@@ -3,7 +3,7 @@
 //! stopping and moving are written once, against this interface.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -16,6 +16,7 @@ use crate::session::ids::ItemId;
 use crate::session::journal::Journal;
 use crate::session::order::{Order, Refused};
 
+pub mod agent;
 mod claude_code;
 pub mod seen;
 
@@ -205,15 +206,21 @@ impl Live {
     }
 }
 
-/// Every harness there is here, in the order they are offered.
-static ALL: [&dyn Harness; 2] = [&claude_code::ClaudeCode, &crate::native::Native];
+static OWN: [&dyn Harness; 2] = [&claude_code::ClaudeCode, &crate::native::Native];
 
+/// Every harness that is offered here, in this order.
 #[must_use]
 pub fn all() -> &'static [&'static dyn Harness] {
-    &ALL
+    static ALL: OnceLock<Vec<&'static dyn Harness>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let agents = agent::harnesses().iter().copied();
+        OWN.iter().copied().chain(agents).collect()
+    })
 }
 
+/// The harness of that name, offered or not: a session may have been opened on it.
 #[must_use]
 pub fn find(id: &str) -> Option<&'static dyn Harness> {
-    ALL.iter().copied().find(|h| h.id() == id)
+    let own = OWN.iter().copied().find(|h| h.id() == id);
+    own.or_else(|| agent::find(id))
 }

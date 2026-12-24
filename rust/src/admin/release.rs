@@ -219,7 +219,7 @@ impl Source {
                 token: token(env, base),
             };
         }
-        if let Some(gh) = find_on_path("gh", env.get("PATH").unwrap_or_default())
+        if let Some(gh) = env.program("gh")
             && gh_signed_in(&gh)
         {
             return Self::Gh(gh);
@@ -393,14 +393,6 @@ fn auth(token: Option<&str>) -> reqwest::header::HeaderMap {
         headers.insert(reqwest::header::AUTHORIZATION, value);
     }
     headers
-}
-
-/// A file named `name` in one of the `PATH` directories (`.exe` too on Windows).
-#[must_use]
-pub fn find_on_path(name: &str, path: &str) -> Option<PathBuf> {
-    std::env::split_paths(path)
-        .flat_map(|dir| [dir.join(name), dir.join(format!("{name}.exe"))])
-        .find(|candidate| candidate.is_file())
 }
 
 /// What one `gh` run said; a service manager's answer is data, so a failure carries `ok: false`.

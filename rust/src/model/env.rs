@@ -2,6 +2,7 @@
 //! in tests, so nothing below reads `std::env` behind the caller's back.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Default)]
 pub struct Env {
@@ -20,6 +21,14 @@ fn spelled(name: String, windows: bool) -> String {
 }
 
 impl Env {
+    /// The program called `name` in one of the `PATH` folders (`.exe` too on Windows).
+    #[must_use]
+    pub fn program(&self, name: &str) -> Option<PathBuf> {
+        std::env::split_paths(self.get("PATH").unwrap_or_default())
+            .flat_map(|dir| [dir.join(name), dir.join(format!("{name}.exe"))])
+            .find(|candidate| candidate.is_file())
+    }
+
     /// The running process's environment (variables that are not UTF-8 are left out).
     #[must_use]
     pub fn process() -> Self {

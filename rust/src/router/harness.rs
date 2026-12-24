@@ -1,67 +1,64 @@
-//! A research subagent served by a harness login: the router does not forward the request, it
-//! hands the subagent's whole task to the login's agent (`agy` over ACP) and answers Claude
-//! Code with the result as one Anthropic message.
+//! A research subagent served by an agent of its own: the router does not forward the request,
+//! it hands the subagent's whole task to the login's agent in a session, and answers Claude Code
+//! with what that session says as one Anthropic message.
 //!
-//! Antigravity's terms (section 6) allow the unmodified harness as a subagent of another
-//! harness and forbid a raw model proxy, so this never relays call by call: Claude Code's tool
-//! definitions are not forwarded, the agent uses its own tools under the research policy, and
-//! one request becomes one task (one ledger row). The reply streams as text deltas while the
-//! task runs, with a `ping` on each heartbeat so the connection is not taken for dead.
+//! The terms of such a plan allow the unmodified program as a subagent of another harness and
+//! forbid a raw model proxy, so this never relays call by call: Claude Code's tool definitions
+//! are not forwarded, the agent uses its own tools and may only read, and one request becomes
+//! one turn (one ledger row). The reply streams while the turn runs, with a `ping` on each quiet
+//! heartbeat so the connection is not taken for dead.
 //!
-//! A follow-up from the same subagent (the same `x-claude-code-agent-id`, a history longer
-//! than its first turn) resumes the same ACP session (`session/load`); the agent-to-session map
-//! is kept in `router/harness-sessions.json`.
+//! The session is one like any other: it is on the deck, and its log is all there is to know of
+//! it. A follow-up of the same subagent (the same `x-claude-code-agent-id`) goes on in it.
 //!
 //! Before the first output the task may be refused (no such login, a working directory that is
 //! not on this machine, a sign-in needed, the agent dying): the attempt loop then moves to the
 //! next target. After output began there is no hand-off, and a failure is an `error` event.
 
-use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue};
 use serde_json::{Value, json};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use sha2::{Digest as _, Sha256};
 
+use crate::harness::agent::{HarnessLogin, is_signed_out};
+use crate::harness::{Delta, DeltaOf};
+use crate::model::api::ApiError;
 use crate::model::paths::Home;
-use crate::model::store::{self, Read};
 use crate::providers::Unsupported;
-use crate::providers::harness::acp::{
-    AcpError, CancelToken, Config, Event, Outcome, StopReason, Transport, run_task,
-};
-use crate::providers::harness::{HarnessLogin, Policy, Task, TaskUpdate};
 use crate::providers::translate::{Blocks, Usage, frame, stream_error};
 use crate::router::attempt::{EventStream, Upstream};
+use crate::router::sessions::http::off;
+use crate::router::sessions::{Following, Given, Open, Piece, Sessions};
+use crate::session::block::Block;
+use crate::session::event::{Author, Body, Event, Fault, Part, Stop, TurnEnd};
+use crate::session::handoff::MODE;
+use crate::session::ids::{ItemId, OrderId, SessionId};
+use crate::session::log;
+use crate::session::order::What;
 
 /// Claude Code's subagent id header.
 pub const AGENT_HEADER: &str = "x-claude-code-agent-id";
-/// Where the model name in the reply says who answered.
-const MODEL: &str = "antigravity";
+/// Who gives the orders, as the session's log names them.
+const AT: &str = "router";
 /// A refused login sits out this long when it needs the owner (a sign-in), or this long when
 /// the agent could not be run.
 const SIGN_IN_SIT_OUT_MS: u64 = 600_000;
 const DOWN_SIT_OUT_MS: u64 = 60_000;
-/// Agent ids kept for resuming: this old, and at most this many.
-const KEEP_MS: u64 = 7 * 24 * 3_600_000;
-const KEEP_MAX: usize = 500;
 
-/// Starts the agent for a login in a directory.
-pub type Connect = Arc<dyn Fn(&HarnessLogin, &Path) -> std::io::Result<Transport> + Send + Sync>;
-
-/// What a harness task needs of the machine: the logins file, a way to start the agent, how
-/// often a quiet task pings and how long it may be silent.
+/// What a task needs of the machine.
 pub struct Host {
     pub home: Home,
     pub machine: String,
     /// The directory a task runs in when the request names none.
     pub cwd: PathBuf,
-    pub connect: Connect,
+    pub sessions: Arc<Sessions>,
+    /// How long a task may be quiet before the client is told that it is still at work.
     pub heartbeat: Duration,
-    pub idle: Duration,
-    sessions: Mutex<()>,
 }
 
 /// Why a task was not started, and for how long the login sits out.
@@ -85,105 +82,62 @@ impl Refused {
             sit_out_ms: Some(ms),
         }
     }
+
+    /// The task came to nothing before it said anything.
+    fn failed(login: &str, fault: &Fault) -> Self {
+        let ms = if is_signed_out(fault) {
+            SIGN_IN_SIT_OUT_MS
+        } else {
+            DOWN_SIT_OUT_MS
+        };
+        Self::down(format!("login {login}: {} {}", fault.what, fault.next), ms)
+    }
+}
+
+impl From<ApiError> for Refused {
+    fn from(error: ApiError) -> Self {
+        Self::down(error.message, DOWN_SIT_OUT_MS)
+    }
 }
 
 impl Host {
     #[must_use]
-    pub fn new(home: Home, machine: String, cwd: PathBuf, connect: Connect) -> Self {
+    pub fn new(home: Home, cwd: PathBuf, sessions: Arc<Sessions>) -> Self {
         Self {
             home,
-            machine,
+            machine: crate::model::router_state::hostname(),
             cwd,
-            connect,
+            sessions,
             heartbeat: Duration::from_secs(15),
-            idle: Duration::from_mins(15),
-            sessions: Mutex::new(()),
         }
     }
 
-    /// The real thing: `agy` on the PATH, one process per task.
-    #[must_use]
-    pub fn live(
-        home: Home,
-        cwd: PathBuf,
-        harness: crate::providers::harness::antigravity::Antigravity,
-    ) -> Self {
-        use crate::providers::harness::Harness as _;
-        Self::new(
-            home,
-            crate::model::router_state::hostname(),
-            cwd,
-            Arc::new(move |login, dir| Transport::spawn(&harness.command(login, dir))),
-        )
+    /// The session a subagent's task runs in on a login. Named by both, so that it is found again
+    /// with nothing stored.
+    pub(crate) fn session_of(subagent: &str, login: &HarnessLogin) -> SessionId {
+        let name = json!([subagent, login.agent, login.profile]).to_string();
+        let digest = crate::model::paths::hex(&Sha256::digest(name));
+        SessionId::from(digest.get(..32).unwrap_or(&digest))
     }
 
-    fn sessions_file(&self) -> PathBuf {
-        self.home.router_dir().join("harness-sessions.json")
+    /// The login's session with this subagent, where its agent ever answered in it.
+    fn began(&self, subagent: &str, login: &HarnessLogin) -> Option<SessionId> {
+        let id = Self::session_of(subagent, login);
+        let events = log::read(&self.home, &id, 0).ok()?;
+        let answered = |event: &Event| matches!(event.body, Body::Replied { .. });
+        events.iter().any(answered).then_some(id)
     }
 
-    /// The session an agent id's earlier task ran in, and on which login.
-    fn remembered(&self, agent: &str) -> Option<(String, String)> {
-        let _held = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Read::Json(file) = store::read_json(&self.sessions_file()) else {
-            return None;
-        };
-        let entry = file.get("sessions")?.get(agent)?;
-        Some((
-            entry.get("session")?.as_str()?.to_owned(),
-            entry.get("login")?.as_str()?.to_owned(),
-        ))
-    }
-
-    /// Remember the session an agent id's task runs in (oldest entries and old ones go).
-    fn remember(&self, agent: &str, session: &str, login: &str) {
-        let _held = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path = self.sessions_file();
-        let now = crate::model::time::now_ms().unsigned_abs();
-        let mut entries: Vec<(String, Value)> = match store::read_json(&path) {
-            Read::Json(file) => file
-                .get("sessions")
-                .and_then(Value::as_object)
-                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        entries.retain(|(key, value)| {
-            key != agent
-                && value
-                    .get("at")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|at| now.saturating_sub(at) < KEEP_MS)
-        });
-        entries.push((
-            agent.to_owned(),
-            json!({ "session": session, "login": login, "at": now }),
-        ));
-        let from = entries.len().saturating_sub(KEEP_MAX);
-        let kept: serde_json::Map<String, Value> = entries.into_iter().skip(from).collect();
-        if let Err(error) = store::write_json_atomic(
-            &path,
-            &json!({ "version": 1, "sessions": Value::Object(kept) }),
-            0o600,
-        ) {
-            tracing::warn!(%error, "the harness session map was not written");
-        }
-    }
-
-    /// Run the request's task on `login` and answer it as a streamed Anthropic message.
+    /// Run the request's task on the login called `name` and answer it as a streamed Anthropic
+    /// message.
     ///
     /// # Errors
     ///
-    /// The task could not be started or produced nothing before it failed; no byte has gone
-    /// to the client.
+    /// The task could not be started or came to nothing before it said anything; no byte has
+    /// gone to the client.
     pub async fn serve(
         &self,
-        login: &str,
+        name: &str,
         body: Option<&Value>,
         headers: &HeaderMap,
     ) -> Result<Upstream, Refused> {
@@ -191,63 +145,46 @@ impl Host {
         if body.get("stream").and_then(Value::as_bool) != Some(true) {
             return Err(Refused::plain("a harness answers streamed requests only"));
         }
-        let entry = crate::mcp::logins::read(&self.home, &self.machine)
-            .into_iter()
-            .find(|l| l.profile == login)
-            .ok_or_else(|| {
-                Refused::down(
-                    format!("login {login} is not in the harness login store on this machine"),
-                    DOWN_SIT_OUT_MS,
-                )
-            })?;
-        let agent = headers
+        let logins = crate::mcp::logins::read(&self.home, &self.machine);
+        let login = logins.iter().find(|l| l.profile == name).ok_or_else(|| {
+            Refused::down(
+                format!("login {name} is not in the harness login store on this machine"),
+                DOWN_SIT_OUT_MS,
+            )
+        })?;
+        let subagent = headers
             .get(AGENT_HEADER)
-            .and_then(|v| v.to_str().ok())
+            .and_then(|value| value.to_str().ok())
             .map(str::trim)
-            .filter(|a| !a.is_empty());
-        let follow_up = turns(body) > 1;
-        let resume = match agent.filter(|_| follow_up).and_then(|a| self.remembered(a)) {
-            Some((_, on)) if on != login => {
+            .filter(|subagent| !subagent.is_empty());
+        let mut goes_on = false;
+        if let Some(subagent) = subagent.filter(|_| turns(body) > 1) {
+            goes_on = self.began(subagent, login).is_some();
+            let has_it = |other: &&HarnessLogin| self.began(subagent, other).is_some();
+            if !goes_on && let Some(other) = logins.iter().find(has_it) {
                 return Err(Refused::plain(format!(
-                    "the subagent's session lives on login {on}"
+                    "the subagent's session lives on login {}",
+                    other.profile
                 )));
             }
-            Some((session, _)) => Some(session),
-            None => None,
-        };
-        let prompt = prompt_of(body, resume.is_some())
+        }
+        let prompt = prompt_of(body, goes_on)
             .ok_or_else(|| Refused::plain("the request carries no task text"))?;
         let cwd = match crate::providers::google::rule::working_dir(body) {
+            Some(dir) if PathBuf::from(&dir).is_dir() => PathBuf::from(dir),
             Some(dir) => {
-                let dir = PathBuf::from(dir);
-                if !dir.is_dir() {
-                    return Err(Refused::plain(format!(
-                        "the working directory {} is not on this machine",
-                        dir.display()
-                    )));
-                }
-                dir
+                return Err(Refused::plain(format!(
+                    "the working directory {dir} is not on this machine"
+                )));
             }
             None => self.cwd.clone(),
         };
         let prompt_tokens = estimate(prompt.len());
-        let started = self.start(entry, prompt, cwd, resume).await.map_err(
-            |failure| match failure {
-                AcpError::SignInNeeded { message, .. } => Refused::down(
-                    format!(
-                        "login {login} needs a sign-in ({message}); sign in again in the console"
-                    ),
-                    SIGN_IN_SIT_OUT_MS,
-                ),
-                AcpError::SessionNotFound(session) => {
-                    Refused::plain(format!("the agent no longer holds session {session}"))
-                }
-                other => Refused::down(format!("login {login}: {other}"), DOWN_SIT_OUT_MS),
-            },
-        )?;
-        if let (Some(agent), Some(session)) = (agent, &started.session) {
-            self.remember(agent, session, login);
-        }
+        let id = subagent.map_or_else(SessionId::fresh, |name| Self::session_of(name, login));
+        let mut task = self.start(id, login, cwd, prompt).await?;
+        task.begun()
+            .await
+            .map_err(|fault| Refused::failed(name, &fault))?;
         let mut headers = HeaderMap::new();
         headers.insert(
             http::header::CONTENT_TYPE,
@@ -260,132 +197,186 @@ impl Host {
         Ok(Upstream::Events {
             status: http::StatusCode::OK,
             headers,
-            body: answer(started, prompt_tokens),
+            body: answer(task, &login.agent, prompt_tokens),
         })
     }
 
-    /// Start the task on its own thread and wait for its first output.
+    /// Open the session, or find it as it is, and give it the task.
     async fn start(
         &self,
-        login: HarnessLogin,
-        prompt: String,
+        id: SessionId,
+        login: &HarnessLogin,
         cwd: PathBuf,
-        resume: Option<String>,
-    ) -> Result<Started, AcpError> {
-        let (tx, mut rx) = unbounded_channel::<Message>();
-        let cancel = CancelToken::new();
-        let guard = CancelOnDrop(cancel.clone());
-        let connect = Arc::clone(&self.connect);
-        let (heartbeat, idle) = (self.heartbeat, self.idle);
-        let thread_cancel = cancel.clone();
-        std::thread::spawn(move || {
-            let built = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let Ok(runtime) = built else {
-                let _ = tx.send(Message::End(Err(AcpError::Died(
-                    "no runtime for the agent".to_owned(),
-                ))));
-                return;
-            };
-            runtime.block_on(async move {
-                let transport = match connect(&login, &cwd) {
-                    Ok(transport) => transport,
-                    Err(error) => {
-                        let _ = tx.send(Message::End(Err(AcpError::Died(format!(
-                            "`agy` could not be started: {error}"
-                        )))));
-                        return;
-                    }
-                };
-                let mut config = Config::new(Policy::RESEARCH, vec![cwd.clone()]);
-                config.heartbeat = heartbeat;
-                config.idle_timeout = idle;
-                let task = Task {
-                    prompt,
-                    cwd,
-                    model: None,
-                    policy: Policy::RESEARCH,
-                    resume,
-                };
-                let (sink_tx, sink_cancel) = (tx.clone(), thread_cancel.clone());
-                let mut sink = move |event: Event| {
-                    if sink_tx.send(Message::Event(event)).is_err() {
-                        sink_cancel.cancel();
-                    }
-                };
-                let outcome = run_task(transport, config, &task, &thread_cancel, &mut sink).await;
-                let _ = tx.send(Message::End(outcome));
-            });
-        });
-
-        let mut session = None;
-        let mut queue = VecDeque::new();
-        let output = loop {
-            match rx.recv().await {
-                Some(Message::Event(Event::Update(TaskUpdate::Session(id)))) => session = Some(id),
-                Some(Message::Event(Event::Update(TaskUpdate::Text(text)))) => {
-                    queue.push_back(text);
-                    break Output::Begun;
-                }
-                Some(Message::Event(Event::Update(TaskUpdate::Tool { .. }))) => {
-                    break Output::Begun;
-                }
-                Some(Message::Event(_)) => {}
-                Some(Message::End(Ok(outcome))) => {
-                    if outcome.text.trim().is_empty() {
-                        return Err(AcpError::Protocol("the agent returned no text".to_owned()));
-                    }
-                    break Output::Ended(outcome);
-                }
-                Some(Message::End(Err(error))) => return Err(error),
-                None => return Err(AcpError::Died("the agent's task thread ended".to_owned())),
-            }
+        prompt: String,
+    ) -> Result<Task, Refused> {
+        let open = Open {
+            id: id.clone(),
+            cwd,
+            harness: Some(login.agent.clone()),
+            profile: Some(login.profile.clone()),
+            tier: None,
+            parent: None,
+            image: None,
+            // It reads; a change or a command is refused without asking anyone.
+            set: [(MODE.to_owned(), json!("plan"))].into(),
         };
-        let mut over = None;
-        if let Output::Ended(outcome) = output {
-            queue.push_back(outcome.text.clone());
-            over = Some(Ok(outcome));
+        let sessions = Arc::clone(&self.sessions);
+        let shown = off(move || sessions.open(open)).await?;
+        let seq = shown.pointer("/now/seq").and_then(Value::as_u64);
+        let heard = self
+            .sessions
+            .hear(&id, seq.unwrap_or_default(), self.heartbeat)?;
+        let item = ItemId::fresh();
+        let task = Task {
+            sessions: Arc::clone(&self.sessions),
+            id: id.clone(),
+            item: item.clone(),
+            heard,
+            passed_on: HashMap::new(),
+            ready: VecDeque::new(),
+            cut_short: false,
+            is_over: false,
+        };
+        let say = Given {
+            id: OrderId::from(item.as_str()),
+            at: AT.to_owned(),
+            what: What::Say {
+                content: vec![Block::text(prompt)],
+            },
+        };
+        match self.sessions.order(&id, by(), say).await? {
+            Some(Ok(())) => Ok(task),
+            Some(Err(refused)) => Err(Refused::plain(refused.to_string())),
+            None => Err(Refused::down("its session did not start", DOWN_SIT_OUT_MS)),
         }
-        Ok(Started {
-            session,
-            rx,
-            queue,
-            over,
-            _guard: guard,
-        })
     }
 }
 
-/// What the task's thread reports.
-enum Message {
-    Event(Event),
-    End(Result<Outcome, AcpError>),
+fn by() -> Author {
+    Author::Owner { at: AT.to_owned() }
 }
 
-enum Output {
-    /// Text or a tool call came: the task is under way.
-    Begun,
-    /// The task ended before any streamed output (its whole answer arrived at the end).
-    Ended(Outcome),
+/// A task under way in its session.
+struct Task {
+    sessions: Arc<Sessions>,
+    id: SessionId,
+    item: ItemId,
+    heard: Following,
+    /// How much of each reply was passed on while it was written; `None` once all of it was.
+    passed_on: HashMap<ItemId, Option<usize>>,
+    ready: VecDeque<News>,
+    /// Its last reply ended at the model's limit.
+    cut_short: bool,
+    is_over: bool,
 }
 
-/// A task whose first output has come.
-struct Started {
-    session: Option<String>,
-    rx: UnboundedReceiver<Message>,
-    queue: VecDeque<String>,
-    over: Option<Result<Outcome, AcpError>>,
-    /// Held for the reply's life: dropped with it, the task is cancelled.
-    _guard: CancelOnDrop,
+/// What a task brings.
+enum News {
+    Words(String),
+    /// It works on something, or waits for an answer.
+    Working,
+    Quiet,
+    Over(Result<&'static str, Fault>),
 }
 
-/// Cancels the task when the reply is dropped (the client went away).
-struct CancelOnDrop(CancelToken);
+impl Task {
+    async fn next(&mut self) -> News {
+        loop {
+            if let Some(news) = self.ready.pop_front() {
+                return news;
+            }
+            match self.heard.next().await {
+                Some(Piece::Quiet) => return News::Quiet,
+                Some(Piece::Word(word)) => self.word(word),
+                Some(Piece::Events(lines)) => {
+                    for (_, line) in lines {
+                        if let Ok(event) = serde_json::from_slice::<Event>(&line) {
+                            self.event(event.body);
+                        }
+                    }
+                }
+                None => {
+                    let fault = Fault::new("its session can no longer be read");
+                    return News::Over(Err(fault));
+                }
+            }
+        }
+    }
 
-impl Drop for CancelOnDrop {
+    /// Wait for the first sign of work. What it said is kept for the reply.
+    async fn begun(&mut self) -> Result<(), Fault> {
+        loop {
+            match self.next().await {
+                News::Quiet => {}
+                News::Over(Err(fault)) => return Err(fault),
+                News::Over(Ok(_)) => return Err(Fault::new("the agent returned no text")),
+                news => {
+                    self.ready.push_front(news);
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    fn word(&mut self, word: Delta) {
+        let DeltaOf::Text(text) = word.of else { return };
+        // Words may come after the event that has them all.
+        if let Some(so_far) = self.passed_on.entry(word.item).or_insert(Some(0)) {
+            *so_far += text.len();
+            self.ready.push_back(News::Words(text));
+        }
+    }
+
+    fn event(&mut self, body: Body) {
+        match body {
+            Body::Replied {
+                id, parts, stop, ..
+            } => {
+                self.cut_short = stop == Stop::Length;
+                let words: String = parts
+                    .iter()
+                    .filter_map(|part| match part {
+                        Part::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                let so_far = self.passed_on.insert(id, None).flatten().unwrap_or(0);
+                if let Some(rest) = words.get(so_far..).filter(|rest| !rest.is_empty()) {
+                    self.ready.push_back(News::Words(rest.to_owned()));
+                }
+                if parts.iter().any(|part| matches!(part, Part::Call(_))) {
+                    self.ready.push_back(News::Working);
+                }
+            }
+            Body::Asked(_) => self.ready.push_back(News::Working),
+            Body::Ended { said, how } if said.contains(&self.item) => {
+                self.is_over = true;
+                self.ready.push_back(News::Over(match how {
+                    TurnEnd::Done if self.cut_short => Ok("max_tokens"),
+                    TurnEnd::Done => Ok("end_turn"),
+                    TurnEnd::Refused => Ok("refusal"),
+                    TurnEnd::Stopped => Err(Fault::new("the agent's task was stopped")),
+                    TurnEnd::Failed(fault) => Err(fault),
+                }));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Drop for Task {
+    /// Nobody waits for the answer any more, so the turn ends.
     fn drop(&mut self) {
-        self.0.cancel();
+        if self.is_over {
+            return;
+        }
+        let (sessions, id) = (Arc::clone(&self.sessions), self.id.clone());
+        let stop = Given {
+            id: OrderId::fresh(),
+            at: AT.to_owned(),
+            what: What::Stop,
+        };
+        tokio::spawn(async move { sessions.order(&id, by(), stop).await.map(|_| ()) });
     }
 }
 
@@ -394,30 +385,28 @@ fn estimate(bytes: usize) -> u64 {
     u64::try_from(bytes.div_ceil(4)).unwrap_or(u64::MAX)
 }
 
-/// The streamed reply: `message_start`, the task's text as deltas, a `ping` on each heartbeat,
-/// then the closing events (or an `error` event if the task failed after output began).
-fn answer(started: Started, prompt_tokens: u64) -> EventStream {
+/// The streamed reply: `message_start`, the task's words as deltas, a `ping` on each quiet
+/// heartbeat, then the closing events (or an `error` event if the task failed after output began).
+fn answer(task: Task, model: &str, prompt_tokens: u64) -> EventStream {
     struct State {
-        started: Started,
+        task: Task,
         blocks: Blocks,
         pending: VecDeque<Bytes>,
         chars: usize,
-        prompt_tokens: u64,
+        usage: Usage,
         done: bool,
     }
-    let mut blocks = Blocks::new(MODEL, format!("msg_{}", crate::model::time::now_ms()));
-    let pending: VecDeque<Bytes> = blocks
-        .start(Usage {
-            input_tokens: prompt_tokens,
-            ..Usage::default()
-        })
-        .into();
+    let usage = Usage {
+        input_tokens: prompt_tokens,
+        ..Usage::default()
+    };
+    let mut blocks = Blocks::new(model, format!("msg_{}", crate::model::time::now_ms()));
     let state = State {
-        started,
+        task,
+        pending: blocks.start(usage).into(),
         blocks,
-        pending,
         chars: 0,
-        prompt_tokens,
+        usage,
         done: false,
     };
     Box::pin(futures_util::stream::unfold(state, |mut st| async move {
@@ -428,52 +417,27 @@ fn answer(started: Started, prompt_tokens: u64) -> EventStream {
             if st.done {
                 return None;
             }
-            while let Some(text) = st.started.queue.pop_front() {
-                st.chars += text.len();
-                let frames = st.blocks.text(&text);
-                st.pending.extend(frames);
-            }
-            if !st.pending.is_empty() {
-                continue;
-            }
-            let next = match st.started.over.take() {
-                Some(end) => Some(Message::End(end)),
-                None => st.started.rx.recv().await,
-            };
-            match next {
-                Some(Message::Event(Event::Update(TaskUpdate::Text(text)))) => {
-                    st.started.queue.push_back(text);
+            match st.task.next().await {
+                News::Words(text) => {
+                    st.chars += text.len();
+                    st.pending.extend(st.blocks.text(&text));
                 }
-                Some(Message::Event(Event::Heartbeat { .. })) => {
-                    st.pending
-                        .push_back(frame("ping", &json!({ "type": "ping" })));
-                }
-                Some(Message::Event(_)) => {}
-                Some(Message::End(Ok(outcome))) => {
+                News::Working => {}
+                News::Quiet => st
+                    .pending
+                    .push_back(frame("ping", &json!({ "type": "ping" }))),
+                News::Over(end) => {
                     st.done = true;
-                    let usage = Usage {
-                        input_tokens: st.prompt_tokens,
-                        output_tokens: estimate(st.chars),
-                        ..Usage::default()
-                    };
-                    let reason = match outcome.stop {
-                        StopReason::MaxTokens => "max_tokens",
-                        StopReason::Refusal => "refusal",
-                        _ => "end_turn",
-                    };
-                    let closing = st.blocks.end(reason, usage);
-                    st.pending.extend(closing);
-                }
-                Some(Message::End(Err(error))) => {
-                    st.done = true;
-                    st.pending
-                        .push_back(stream_error(&Unsupported(error.to_string())));
-                }
-                None => {
-                    st.done = true;
-                    st.pending.push_back(stream_error(&Unsupported(
-                        "the agent's task ended without an answer".to_owned(),
-                    )));
+                    match end {
+                        Ok(reason) => {
+                            st.usage.output_tokens = estimate(st.chars);
+                            st.pending.extend(st.blocks.end(reason, st.usage));
+                        }
+                        Err(fault) => {
+                            let why = Unsupported(fault.to_string());
+                            st.pending.push_back(stream_error(&why));
+                        }
+                    }
                 }
             }
         }

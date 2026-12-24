@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::model::paths::Home;
 use crate::native::boot::settings::{Level, Settings};
 use crate::session::event::{Body, Event};
+use crate::session::handoff::MODE;
 
 /// Strictest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -19,9 +20,6 @@ pub enum Mode {
     Auto,
     Bypass,
 }
-
-/// The value of an order that sets it.
-pub const KEY: &str = "mode";
 
 impl Mode {
     /// By our word or Claude Code's.
@@ -90,7 +88,7 @@ impl Mode {
 
 fn set_by(event: &Event) -> Option<Mode> {
     match &event.body {
-        Body::Set { values } => Mode::of(values.get(KEY).and_then(Value::as_str)?),
+        Body::Set { values } => Mode::of(values.get(MODE).and_then(Value::as_str)?),
         _ => None,
     }
 }

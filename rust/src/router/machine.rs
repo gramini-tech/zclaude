@@ -558,8 +558,8 @@ impl Machine {
                 overage: overage_of(entry, &settings),
                 serves: None,
                 // A login that is there and unexpired is not signed out because the usage endpoint
-                // refused it: that endpoint limits a user's calls (max and hoomanely, one user in
-                // two orgs, 21 Dec: 429s and 401s by turns while the login served requests). Only
+                // refused it: that endpoint limits a user's calls (one user in two
+                // organizations, 21 Dec: 429s and 401s by turns while the login served requests). Only
                 // a missing login, or one refused on the request path, is signed out.
                 signed_out: login.is_none()
                     || (state.is_some_and(|s| SIGNED_OUT.contains(&s))
@@ -797,20 +797,14 @@ impl Machine {
         }
     }
 
-    /// The harness logins on this machine, and whether each has room (blocking: `agy usage` per
+    /// The harness logins on this machine, and whether each has room (blocking: a usage command per
     /// login; the router calls it every few minutes). A reading that fails leaves room.
     pub fn refresh_harness_usage(&self) {
-        use crate::providers::harness::Harness as _;
-        let harness = providers::harness::antigravity::Antigravity::new(self.tiers.clone());
         let machine = crate::model::router_state::hostname();
         let room: HashMap<String, bool> = crate::mcp::logins::read(&self.home, &machine)
             .into_iter()
             .map(|login| {
-                let has = blocking(|| harness.usage(&login)).map_or(true, |windows| {
-                    windows
-                        .iter()
-                        .all(|w| !w.critical && w.pct < crate::router::rank::CEILING)
-                });
+                let has = blocking(|| login.has_room());
                 (login.profile, has)
             })
             .collect();

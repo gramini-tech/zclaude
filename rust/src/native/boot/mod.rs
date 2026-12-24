@@ -175,7 +175,7 @@ impl Boot {
         }
     }
 
-    fn theirs(&self) -> String {
+    pub(crate) fn theirs(&self) -> String {
         use std::fmt::Write as _;
         let mut out = String::new();
         if !self.instructions.always.is_empty() {

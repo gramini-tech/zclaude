@@ -4,8 +4,11 @@
 
 pub mod http;
 mod moving;
+#[cfg(unix)]
+#[cfg(test)]
+pub mod testkit;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -134,6 +137,9 @@ pub struct Open {
     pub parent: Option<SessionId>,
     /// The container image to work in.
     pub image: Option<String>,
+    /// What the harness is set to from the start, such as its `mode`.
+    #[serde(default)]
+    pub set: BTreeMap<String, Value>,
 }
 
 /// What a surface sends to order something.
@@ -214,7 +220,7 @@ impl Sessions {
                 open.cwd.display()
             )));
         }
-        self.check_account(open.profile.as_deref(), &open.cwd)?;
+        self.check_account(known.id(), open.profile.as_deref(), &open.cwd)?;
         if let Some(image) = &open.image {
             let person = self.env.get("HOME").map(std::path::PathBuf::from);
             if let Some(why) =
@@ -246,7 +252,11 @@ impl Sessions {
             image: open.image,
         };
         match Writer::open(&self.home, opened) {
-            // Opened before, and at work: it is the same session.
+            // Only the first time: opened again, it is the same session, as it is by now.
+            Ok(mut writer) if writer.last() == 1 && !open.set.is_empty() => {
+                writer.append(Body::Set { values: open.set })?;
+            }
+            // Or it is at work.
             Ok(_) | Err(LogError::Held { .. }) => {}
             Err(error) => return Err(error.into()),
         }
@@ -254,8 +264,31 @@ impl Sessions {
         self.show(&open.id)
     }
 
-    fn check_account(&self, name: Option<&str>, cwd: &std::path::Path) -> Result<(), ApiError> {
+    /// Whether `harness` can work on the account or login called `name`.
+    fn check_account(
+        &self,
+        harness: &str,
+        name: Option<&str>,
+        cwd: &std::path::Path,
+    ) -> Result<(), ApiError> {
         let Some(name) = name else { return Ok(()) };
+        if crate::harness::agent::all()
+            .iter()
+            .any(|agent| agent.row().id == harness)
+        {
+            let machine = crate::model::router_state::hostname();
+            let logins = crate::mcp::logins::read(&self.home, &machine);
+            return if logins
+                .iter()
+                .any(|login| login.agent == harness && login.profile == name)
+            {
+                Ok(())
+            } else {
+                Err(ApiError::invalid(format!(
+                    "{harness} has no login called \"{name}\" here."
+                )))
+            };
+        }
         let (registry, _) = Registry::read(&self.home.registry(), cwd);
         if [AUTO_ACCOUNT, DEFAULT_ACCOUNT].contains(&name) || registry.get(name).is_some() {
             return Ok(());
@@ -491,16 +524,28 @@ impl Sessions {
         id: &SessionId,
         after: u64,
     ) -> Result<impl Stream<Item = Bytes> + Send + use<>, ApiError> {
+        let following = self.hear(id, after, BEAT)?;
+        Ok(futures_util::stream::unfold(
+            following,
+            |mut following| async move {
+                let piece = following.next().await?;
+                Some((piece.to_bytes(), following))
+            },
+        ))
+    }
+
+    /// The same for a reader in this process, who hears at least every `beat`.
+    pub fn hear(&self, id: &SessionId, after: u64, beat: Duration) -> Result<Following, ApiError> {
         let line = self.line(id);
         let tail = Tail::of(&self.home, id, after)?;
         let (opened, _) = log::ends(&log::dir_of(&self.home, id)?, 0)?;
-        let following = Following {
+        Ok(Following {
+            beat,
             log: Some((tail, Seen::of(opened, self.home.clone(), self.env.clone()))),
             grew: line.grew.subscribe(),
             words: line.words.subscribe(),
             _line: line,
-        };
-        Ok(futures_util::stream::unfold(following, Following::next))
+        })
     }
 
     /// At most `max` bytes of a pile, from byte `from`.
@@ -560,7 +605,8 @@ pub fn list(home: &Home) -> Vec<Value> {
 const DEFAULT_HARNESS: &str = "native";
 
 /// One reader of a session.
-struct Following {
+pub struct Following {
+    beat: Duration,
     /// Away only while a thread reads with it.
     log: Option<(Tail, Seen)>,
     grew: watch::Receiver<u64>,
@@ -571,8 +617,41 @@ struct Following {
 /// Events in one piece of the stream.
 const PIECE: usize = 256;
 
+/// What a reader of a session gets at once.
+pub enum Piece {
+    /// Events with their numbers, each as its line of JSON.
+    Events(Vec<(u64, Vec<u8>)>),
+    /// Words on their way; the event that holds them comes later.
+    Word(Delta),
+    /// Nothing for a while.
+    Quiet,
+}
+
+impl Piece {
+    /// As server-sent events.
+    fn to_bytes(&self) -> Bytes {
+        match self {
+            Self::Events(lines) => {
+                let mut out = Vec::new();
+                for (seq, line) in lines {
+                    out.extend_from_slice(format!("id: {seq}\ndata: ").as_bytes());
+                    out.extend_from_slice(line);
+                    out.extend_from_slice(b"\n\n");
+                }
+                out.into()
+            }
+            Self::Word(word) => {
+                let data = serde_json::to_string(word).unwrap_or_default();
+                format!("event: live\ndata: {data}\n\n").into()
+            }
+            Self::Quiet => Bytes::from_static(b": alive\n\n"),
+        }
+    }
+}
+
 impl Following {
-    async fn next(mut self) -> Option<(Bytes, Self)> {
+    /// `None` when the log can no longer be read. Whoever drops this half way has to follow anew.
+    pub async fn next(&mut self) -> Option<Piece> {
         loop {
             // Marked as seen before the file is read, so that what comes during it is not missed.
             self.grew.borrow_and_update();
@@ -581,11 +660,7 @@ impl Following {
                 let mut out = Vec::new();
                 for _ in 0..PIECE {
                     match tail.line() {
-                        Ok(Some(line)) => {
-                            out.extend_from_slice(format!("id: {}\ndata: ", tail.seq()).as_bytes());
-                            out.extend_from_slice(&seen.line(line));
-                            out.extend_from_slice(b"\n\n");
-                        }
+                        Ok(Some(line)) => out.push((tail.seq(), seen.line(line))),
                         Ok(None) => break,
                         Err(error) => {
                             tracing::warn!(%error, "a session's log could not be read");
@@ -599,22 +674,17 @@ impl Following {
             .ok()?;
             self.log = log;
             if !lines.is_empty() {
-                return Some((Bytes::from(lines), self));
+                return Some(Piece::Events(lines));
             }
             self.log.as_ref()?;
             tokio::select! {
-                changed = self.grew.changed() => if changed.is_err() { return None },
+                changed = self.grew.changed() => changed.ok()?,
                 word = self.words.recv() => match word {
-                    Ok(word) => {
-                        let data = serde_json::to_string(&word).unwrap_or_default();
-                        return Some((Bytes::from(format!("event: live\ndata: {data}\n\n")), self));
-                    }
+                    Ok(word) => return Some(Piece::Word(word)),
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => return None,
                 },
-                () = tokio::time::sleep(BEAT) => {
-                    return Some((Bytes::from_static(b": alive\n\n"), self));
-                }
+                () = tokio::time::sleep(self.beat) => return Some(Piece::Quiet),
             }
         }
     }

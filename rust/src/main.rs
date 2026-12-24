@@ -407,11 +407,6 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         std::env::current_dir().unwrap_or_default(),
     ));
     router.logins = Arc::<Machine>::clone(&machine);
-    router.harness = Some(Arc::new(cdeck::router::harness::Host::live(
-        home.clone(),
-        std::env::current_dir().unwrap_or_default(),
-        cdeck::providers::harness::antigravity::Antigravity::new(router.tiers.clone()),
-    )));
     router.control = Arc::new(cdeck::router::control::Control::with_app(Arc::new(
         Daemon {
             machine: Arc::clone(&machine),
@@ -421,7 +416,13 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     )));
     let feed = Arc::clone(&router.control);
     cdeck::model::api::set_announcer(move |event| feed.events.emit(event));
-    router.sessions = Some(sessions_of(&home, &router, bound)?);
+    let sessions = sessions_of(&home, &router, bound)?;
+    router.harness = Some(Arc::new(cdeck::router::harness::Host::new(
+        home.clone(),
+        std::env::current_dir().unwrap_or_default(),
+        Arc::clone(&sessions),
+    )));
+    router.sessions = Some(sessions);
     let state = RouterState {
         pid: std::process::id(),
         port: bound,

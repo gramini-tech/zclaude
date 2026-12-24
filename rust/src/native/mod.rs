@@ -41,7 +41,7 @@ pub mod z;
 use boot::Boot;
 use cancel::Cancel;
 use drive::{Asker, Drive};
-use gate::mode::{self, Mode};
+use gate::mode::Mode;
 use gate::{Gate, hooks};
 use serde_json::{Value, json};
 use tools::more::Shelf;
@@ -98,7 +98,7 @@ fn fault(error: LogError) -> Fault {
 }
 
 /// Read what a session starts from, and make what its tools need.
-fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, tools::Cx), Fault> {
+pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, tools::Cx), Fault> {
     let opened = start.journal.opened();
     if !opened.cwd.is_dir() {
         return Err(Fault::new(format!(
@@ -414,7 +414,10 @@ impl Running for AtWork {
                 let _ = self.cx.gate.moment(hooks::END, "other", &more);
             }
             What::Set { values } => {
-                if let Some(word) = values.get(mode::KEY).and_then(Value::as_str) {
+                if let Some(word) = values
+                    .get(crate::session::handoff::MODE)
+                    .and_then(Value::as_str)
+                {
                     let mode = Mode::of(word)
                         .ok_or_else(|| Refused::Invalid(format!("there is no mode {word:?}")))?;
                     self.cx.gate.set_mode(mode);

@@ -71,7 +71,7 @@ function accountDescription(entry, counts) {
   return [usageText(entry.usage) || shortAccount(entry), running].filter(Boolean).join(" ".repeat(3));
 }
 
-/** "vipinr · Hoomanely Inc", for a row with no numbers to show. */
+/** "person · Company Inc", for a row with no numbers to show. */
 function shortAccount(entry) {
   const account = accountOf(entry);
   return account.replace(/@[^ ]+/u, "");

@@ -67,7 +67,7 @@ pub const RENEW_ARGS: [&str; 2] = ["self", "renew"];
 /// An hour. A run refreshes only the tokens inside `renew::HORIZON_MS` (two hours), so a
 /// token is still refreshed once, as it nears its end, and no rotation is spent twice; the
 /// interval must stay inside the horizon or a token can expire between two runs. Six hours
-/// (Node's, kept until 21 Dec) let hoomanely's token lapse four hours after the cut-over.
+/// (Node's, kept until 21 Dec) let a token lapse four hours after the cut-over.
 pub const RENEW_INTERVAL_SECS: u64 = 60 * 60;
 #[allow(clippy::cast_precision_loss)] // an hour in seconds is exact in f64
 const _: () = assert!(

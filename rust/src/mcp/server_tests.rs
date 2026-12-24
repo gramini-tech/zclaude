@@ -1,7 +1,6 @@
-//! The MCP server driven over in-memory channels against the harness's fake ACP agent, in a
-//! scratch cdeck home.
+//! The MCP server driven over in-memory channels, against a daemon on a scratch home whose
+//! Antigravity is the fake one.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,43 +11,75 @@ use tokio::task::LocalSet;
 
 use super::server::{TOOL, VERSIONS, serve};
 use super::task::{ANSWER_LIMIT, Backend};
+use crate::harness::agent::fake::{Agy, login};
+use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::providers::harness::fake_acp::{Behaviour, Fake, Script, spawn};
+use crate::model::router_state::{RouterState, hostname};
+use crate::router::server::{self, Router};
+use crate::router::sessions::testkit::on_threads;
+
+const TOKEN: &str = "zcr_test-token-0123456789abcdef";
 
 struct Rig {
     to_server: UnboundedSender<Option<String>>,
     from_server: UnboundedReceiver<String>,
-    fake: Rc<RefCell<Option<Fake>>>,
+    agy: Agy,
     dir: tempfile::TempDir,
 }
 
+/// A daemon for the home, on a thread of its own, as long as the test's process lives.
+fn daemon(dir: &std::path::Path) {
+    let (home, person) = (Home::at(dir), dir.to_owned());
+    let (send, bound) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let run = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        run.block_on(async move {
+            let listener = server::bind(0, server::Listen::Local).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let env = Env::from_pairs([
+                ("HOME", person.to_str().unwrap()),
+                ("PATH", &Agy::path(&person)),
+            ]);
+            let program = crate::native::tools::testkit::program(&person);
+            let url = format!("http://127.0.0.1:{port}");
+            let mut router = Router::new(TOKEN.into(), "http://127.0.0.1:9");
+            router.sessions = Some(on_threads(home.clone(), url, env, program, TOKEN));
+            router.home = Some(person);
+            let state = RouterState {
+                pid: std::process::id(),
+                port,
+                token: TOKEN.into(),
+                host: hostname(),
+                started_at_ms: 1,
+            };
+            state.write(&home).unwrap();
+            send.send(()).unwrap();
+            server::serve(listener, Arc::new(router)).await.unwrap();
+        });
+    });
+    bound.recv().unwrap();
+}
+
 impl Rig {
-    /// A server over a scratch home; `logins` is written to the store when `Some`.
-    fn new(script: Script, logins: bool, room: bool) -> Self {
+    /// A server over a scratch home; a login is in the store when `logins`.
+    fn new(logins: bool, room: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         if logins {
-            std::fs::create_dir_all(dir.path().join("harness")).unwrap();
-            std::fs::write(
-                dir.path().join("harness/logins.json"),
-                json!({"logins": [{"profile": "g1", "root": dir.path().join("g1-env")}]})
-                    .to_string(),
-            )
-            .unwrap();
+            login(dir.path(), "g1");
         }
-        let fake = Rc::new(RefCell::new(None));
-        let held = Rc::clone(&fake);
+        let agy = Agy::install(dir.path());
+        daemon(dir.path());
         let backend = Backend {
             home: Home::at(dir.path()),
             machine: "testbox".to_owned(),
             cwd: dir.path().to_path_buf(),
             has_room: Arc::new(move |_| room),
-            connect: Box::new(move |_, _| {
-                let (transport, seen) = spawn(script.clone());
-                *held.borrow_mut() = Some(seen);
-                Ok(transport)
-            }),
+            start_daemon: Arc::new(|| {}),
             heartbeat: Duration::from_millis(40),
-            idle: Duration::from_secs(10),
         };
         let (to_server, input) = unbounded_channel();
         let (output, from_server) = unbounded_channel();
@@ -56,7 +87,7 @@ impl Rig {
         Self {
             to_server,
             from_server,
-            fake,
+            agy,
             dir,
         }
     }
@@ -74,7 +105,7 @@ impl Rig {
     }
 
     async fn next(&mut self) -> Value {
-        let line = tokio::time::timeout(Duration::from_secs(5), self.from_server.recv())
+        let line = tokio::time::timeout(Duration::from_secs(15), self.from_server.recv())
             .await
             .expect("the server answered")
             .expect("the server is open");
@@ -112,7 +143,7 @@ fn local<F: std::future::Future>(future: F) -> F::Output {
 #[test]
 fn the_handshake_negotiates_a_version_and_lists_the_one_tool() {
     local(async {
-        let mut rig = Rig::new(Script::new(Behaviour::Stream), true, true);
+        let mut rig = Rig::new(true, true);
         rig.send(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}));
         let init = rig.next().await;
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
@@ -140,7 +171,7 @@ fn the_handshake_negotiates_a_version_and_lists_the_one_tool() {
 #[test]
 fn a_call_streams_progress_and_returns_the_answer_with_its_transcript() {
     local(async {
-        let mut rig = Rig::new(Script::new(Behaviour::Stream), true, true);
+        let mut rig = Rig::new(true, true);
         rig.call(7, &json!({"prompt": "how many files?"}), Some("tok-1"));
         let (progress, answer) = rig.until_answer(7).await;
         assert_ne!(progress.len(), 0);
@@ -154,32 +185,20 @@ fn a_call_streams_progress_and_returns_the_answer_with_its_transcript() {
         }
         assert_eq!(answer["result"]["isError"], false);
         let text = text_of(&answer);
-        assert!(text.starts_with("Found three files."), "{text}");
+        assert!(text.starts_with("Hello there."), "{text}");
         let path = text.split("Transcript: ").nth(1).unwrap().trim();
         let kept = std::fs::read_to_string(path).unwrap();
-        assert!(
-            path.ends_with("harness/transcripts/sess_fake_1.jsonl"),
-            "{path}"
-        );
-        assert!(kept.contains(r#""kind":"done""#) && kept.contains("three files"));
-        // The agent was asked under the research policy: no write capability offered.
-        let fake = rig.fake.borrow();
-        let init = fake.as_ref().unwrap().request("initialize").unwrap();
-        assert_eq!(
-            init["params"]["clientCapabilities"]["fs"]["writeTextFile"],
-            false
-        );
+        assert!(path.ends_with("log.jsonl"), "{path}");
+        assert!(kept.contains(r#""event":"ended""#) && kept.contains("Hello there."));
+        assert_eq!(rig.agy.prompts(), ["how many files?"]);
     });
 }
 
 #[test]
 fn a_quiet_call_sends_heartbeats_as_progress() {
     local(async {
-        let mut rig = Rig::new(
-            Script::new(Behaviour::Slow(Duration::from_millis(300))),
-            true,
-            true,
-        );
+        let mut rig = Rig::new(true, true);
+        rig.agy.does("slow");
         rig.call(8, &json!({"prompt": "slow"}), Some("seven"));
         let (progress, answer) = rig.until_answer(8).await;
         let beats = progress
@@ -190,7 +209,7 @@ fn a_quiet_call_sends_heartbeats_as_progress() {
                     .is_some_and(|m| m.starts_with("working"))
             })
             .count();
-        assert!(beats >= 3, "{beats} heartbeats in 300 ms at 40 ms");
+        assert!(beats >= 3, "{beats} heartbeats in 1 s at 40 ms");
         assert_eq!(answer["result"]["isError"], false);
         // No token, no notification.
         rig.call(9, &json!({"prompt": "slow"}), None);
@@ -203,7 +222,8 @@ fn a_quiet_call_sends_heartbeats_as_progress() {
 fn a_long_answer_is_cut_and_the_whole_is_in_the_transcript() {
     local(async {
         let long = format!("HEAD{}TAIL", "z".repeat(ANSWER_LIMIT * 2));
-        let mut rig = Rig::new(Script::new(Behaviour::Text(long.clone())), true, true);
+        let mut rig = Rig::new(true, true);
+        rig.agy.says(&long);
         rig.call(1, &json!({"prompt": "big"}), None);
         let (_, answer) = rig.until_answer(1).await;
         let text = text_of(&answer);
@@ -222,7 +242,8 @@ fn a_long_answer_is_cut_and_the_whole_is_in_the_transcript() {
 #[test]
 fn a_cancel_stops_the_agent_and_gets_no_answer() {
     local(async {
-        let mut rig = Rig::new(Script::new(Behaviour::UntilCancelled), true, true);
+        let mut rig = Rig::new(true, true);
+        rig.agy.does("cancel");
         rig.call(11, &json!({"prompt": "long"}), Some("t"));
         let first = rig.next().await; // the session's start, so the task is running
         assert_eq!(first["method"], "notifications/progress");
@@ -232,15 +253,13 @@ fn a_cancel_stops_the_agent_and_gets_no_answer() {
         let (between, pong) = rig.until_answer(12).await;
         assert!(between.iter().all(|m| m.get("id") != Some(&json!(11))));
         assert_eq!(pong["result"], json!({}));
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(
-            rig.fake
-                .borrow()
-                .as_ref()
-                .unwrap()
-                .methods()
-                .contains(&"session/cancel".to_owned())
-        );
+        for _ in 0..400 {
+            if rig.agy.count("session/cancel") > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(rig.agy.count("session/cancel") > 0);
         while let Ok(late) = rig.from_server.try_recv() {
             assert!(
                 !late.contains(r#""id":11"#),
@@ -253,7 +272,7 @@ fn a_cancel_stops_the_agent_and_gets_no_answer() {
 #[test]
 fn no_login_and_a_signed_out_login_say_what_to_do() {
     local(async {
-        let mut rig = Rig::new(Script::new(Behaviour::Stream), false, true);
+        let mut rig = Rig::new(false, true);
         rig.call(1, &json!({"prompt": "q"}), None);
         let (_, none) = rig.until_answer(1).await;
         assert_eq!(none["result"]["isError"], true);
@@ -262,14 +281,14 @@ fn no_login_and_a_signed_out_login_say_what_to_do() {
             text.contains("sign-in") && text.contains("cdeck open"),
             "{text}"
         );
-        assert!(
-            rig.fake.borrow().is_none(),
+        assert_eq!(
+            rig.agy.sent().len(),
+            0,
             "no agent was started without a login"
         );
 
-        let mut script = Script::new(Behaviour::Stream);
-        script.needs_sign_in = true;
-        let mut out = Rig::new(script, true, true);
+        let mut out = Rig::new(true, true);
+        out.agy.does("signin");
         out.call(2, &json!({"prompt": "q"}), None);
         let (_, answer) = out.until_answer(2).await;
         assert_eq!(answer["result"]["isError"], true);
@@ -280,11 +299,11 @@ fn no_login_and_a_signed_out_login_say_what_to_do() {
 #[test]
 fn a_login_without_room_is_not_used_and_bad_calls_are_protocol_errors() {
     local(async {
-        let mut rig = Rig::new(Script::new(Behaviour::Stream), true, false);
+        let mut rig = Rig::new(true, false);
         rig.call(1, &json!({"prompt": "q"}), None);
         let (_, answer) = rig.until_answer(1).await;
         assert!(text_of(&answer).contains("usage limit"));
-        assert!(rig.fake.borrow().is_none());
+        assert_eq!(rig.agy.sent().len(), 0);
         rig.call(2, &json!({}), None);
         assert_eq!(rig.next().await["error"]["code"], -32602);
         rig.send(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"other","arguments":{}}}));

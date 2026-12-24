@@ -1,0 +1,212 @@
+# Reading a session: the log and the API
+
+This page answers one question for somebody who writes another reader of cdeck's sessions: what is on disk, what the
+daemon sends, and what each field means. The code is the authority: `rust/src/session/` for the log and
+`rust/src/router/sessions/` for the API.
+
+## On disk
+
+A session is the folder `<home>/sessions/<id>/`, where `<home>` is `CDECK_HOME` or `~/.cdeck`.
+
+| File           | What it is                                             |
+| -------------- | ------------------------------------------------------ |
+| `log.jsonl`    | one event a line, appended by the session's one worker |
+| `writer.lock`  | locked while a writer is alive; holds its process id   |
+| `outside.lock` | locked by the process outside a session's container    |
+| `piles/`       | large bytes by name; an event carries the name only    |
+
+An id (session or pile) is 1 to 80 letters, digits, `-` or `_`. Ids that cdeck makes are 32 hex characters.
+
+A line that does not end in a newline is unfinished: ignore it, because the next writer cuts it off and gives its
+number to another event. Line n is event n. What a person said or decided, a model's reply and the first line are
+synced to the disk before anything goes on; the rest is only out of the process.
+
+## An event
+
+```json
+{
+  "seq": 4,
+  "at_ms": 1766660000000,
+  "ms": 1200,
+  "event": "ran",
+  "call": "toolu_1",
+  "how": "ok",
+  "shown": [{ "kind": "text", "text": "ok" }]
+}
+```
+
+`seq` counts from 1 without gaps, `at_ms` is milliseconds since 1970, `ms` (absent on most) is how long a finished
+piece of work took, and `event` names the kind. Every other key belongs to the kind. A field marked `?` below is left
+out when it is empty. A reader keeps and passes on a kind or a field it does not know; new ones do not raise the
+format number.
+
+## Kinds
+
+| `event`    | Fields                                                                                                                      | Meaning                                                                                                                       |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `opened`   | `format` (1), `version`, `id`, `parent?`, `root`, `moved_from?`, `machine`, `cwd`, `harness`, `profile?`, `tier?`, `image?` | always line 1, and only there. `root` is the session a person talks to                                                        |
+| `window`   | `system`, `tools` (piles), `carried?` (pile), `upto`                                                                        | a frozen prefix: every request until the next one starts with it. `carried` holds the messages taken over, up to event `upto` |
+| `folded`   | `summary`                                                                                                                   | the conversation up to here was folded up, and the harness goes on with this in its place                                     |
+| `said`     | `id`, `by`, `content` (blocks)                                                                                              | something said to the model                                                                                                   |
+| `replied`  | `id`, `upto`, `parts`, `stop`, `request?`                                                                                   | a model's whole reply, logged before any of its calls starts. `upto` is the last event its request held                       |
+| `ran`      | `call`, `how`, `shown` (blocks), `full?` (pile), `touched?`                                                                 | a call's end. `shown` is what the model saw; `full` has all of it when that is a part                                         |
+| `seen`     | `from`, `len`                                                                                                               | a byte range of another harness's own transcript; the API sends the event it stands for                                       |
+| `asked`    | the fields of an ask, below                                                                                                 | somebody wants a value back                                                                                                   |
+| `answered` | `ask`, `by`, `value`, `assumed?`                                                                                            | `assumed`: the harness went on with its recommendation. A later `answered` for the same ask replaces it                       |
+| `listed`   | `item`, `change`                                                                                                            | the session's list changed                                                                                                    |
+| `noted`    | `id`, `text`, `when?`                                                                                                       | something to remember                                                                                                         |
+| `later`    | `id`, `due_ms`, `prompt`, `check?`                                                                                          | a wake to come; with `check`, the model wakes only if that command exits 0                                                    |
+| `woke`     | `later`, `late_ms`, `result`                                                                                                | `nothing`, `progress`, `done`, `blocked` or `needs_you`                                                                       |
+| `rewound`  | `to`, `touched?`, `left?`                                                                                                   | go on from just before event `to`; `touched` were put back, `left` names what was not, with the reason                        |
+| `told`     | `key`, `value`, `text`, `quoted?`                                                                                           | a fact the model was told. `quoted` is somebody else's text and is data only. A fired rule's `key` starts with `rule.`        |
+| `set`      | `values` (an object)                                                                                                        | the harness's options changed                                                                                                 |
+| `ended`    | `said` (ids), `how`                                                                                                         | a turn ended; `said` are the items it answered                                                                                |
+| `closed`   | none                                                                                                                        | the session is over                                                                                                           |
+
+`later` and `woke` are defined and read; no code writes them yet.
+
+### Shared values
+
+| Type             | JSON                                                                                                                                                     |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `by`             | `{"is":"owner","at":"terminal"}`, `{"is":"session","session":id}` or `{"is":"harness"}`                                                                  |
+| part of a reply  | `{"type":"text","text"}`, `{"type":"thinking","thinking","signature"}`, `{"type":"redacted_thinking","data"}`, `{"type":"tool_use","id","name","input"}` |
+| `stop`           | `calls`, `done`, `length`, `cut` (you stopped it), `paused`, `too_long`, `refused`, `empty`                                                              |
+| `how` of `ran`   | `"ok"`, `{"failed":{"exit":2}}` (`exit` may be `null`), `{"denied":"why"}`, `"stopped"`, `"timed_out"`, `"unknown"` (its worker ended while it ran)      |
+| `touched`        | a list of `{"path","before","after"}`; `before` and `after` are `"absent"`, `{"kept":pile}` or `"lost"`                                                  |
+| `change`         | `{"do":"add","text","question?"}`, `{"do":"close","evidence":call,"level"}`, `{"do":"drop","owner_words"}`                                               |
+| `level`          | `compiles`, `checked`, `ran`, `observed`, `released`, weakest first                                                                                      |
+| `how` of `ended` | `"done"`, `"stopped"`, `"refused"`, `{"failed":{"what","next?","again_ms?"}}`                                                                            |
+
+An ACP agent's session has these `key`s of `told`: `agent` (what it is and what its session offers), `agent.session` (the
+session it keeps for this one), `plan` (a block of `steps`), `usage`, `notice`, `agent.update` (something it said that
+this version does not know, whole) and `set.<option>` (an option that was not set, and why).
+
+`thinking` and `signature` are opaque: they go back to the provider that wrote them exactly as they came. What a reply
+cost is not in the log. It is the row of `<home>/router/ledger.jsonl` whose `request` equals the reply's, with
+`usage` (`input`, `output`, `cacheRead`, `cacheCreation`), `attempts`, `status`, `ms`, `model`, `tier` and `role`.
+The ledger rotates to `.1` through `.8` at 2 MiB.
+
+### Reading it right
+
+`rewound` takes events back without removing them. The events that count are found from the end: take the last
+`rewound`, keep it and all after it, drop the events numbered `to` or higher before it, and repeat on what is left.
+A rewind of a rewind brings them in again. Cost is counted over all events, since they were paid for.
+
+## Asks
+
+```json
+{
+  "id": "a1",
+  "from": "<session>",
+  "title": "Publish it?",
+  "why": [],
+  "want": { "kind": "text" },
+  "undoable": false,
+  "stops": "all"
+}
+```
+
+| Field                 | Meaning                                                                       |
+| --------------------- | ----------------------------------------------------------------------------- |
+| `id`, `from`, `title` | `from` is the session that asks; a child's ask reaches its root's inbox       |
+| `about?`              | a ref to what it is about                                                     |
+| `why?`                | blocks: what led to it                                                        |
+| `want`                | `{"kind":"permit","grants"}`, `{"kind":"form","fields"}` or `{"kind":"text"}` |
+| `recommended?`        | the team's own choice, as an answer                                           |
+| `undoable`            | the team goes on with `recommended` and marks it `assumed`                    |
+| `stops`               | `"all"`, `"nothing"` or `{"item":id}`: what stands still meanwhile            |
+| `until_ms?`           | when it lapses                                                                |
+
+A grant is `{"label","what","scope"}` with `scope` `"once"`, `"session"` or `{"project":{"root","until_ms?"}}`. A field
+is `{"key","label","is","required","now?","help?"}`, where `is` is `{"kind":k}` with `k` one of `text` (`lines`),
+`number` (`min?`, `max?`, `step?`), `switch`, `choice` (`options` of `{"value","label","help?"}`, `many`, `free?`),
+`date` (`YYYY-MM-DD`), `path` and `secret`.
+
+Answers: a permission takes `{"allow":n}` (the index of a grant) or `{"deny":"why"}`, and anything else refuses. A form
+takes an object keyed by field `key`; `text` takes a string. A secret is logged as `{"given":true}`.
+
+## Blocks and refs
+
+A block is what a session shows, as data. `kind` is one of:
+
+| `kind`    | Fields                                                                                             |
+| --------- | -------------------------------------------------------------------------------------------------- |
+| `text`    | `text` (Markdown)                                                                                  |
+| `code`    | `text`, `lang?`, `at?` (ref)                                                                       |
+| `diff`    | `file` (ref), `before`, `after` (piles or `null`), `added`, `removed`                              |
+| `table`   | `columns` of `{"label","unit?"}`, `rows` of cells: a number, a string, `{"text","link"}` or `null` |
+| `measure` | `label`, `value`, `unit`, `of?`, `marks?` of `{"at","label"}`, `good` (`high`, `low`, `neither`)   |
+| `series`  | `label`, `unit`, `points` of `[at_ms, value]`                                                      |
+| `steps`   | `steps` of `{"label","state"}`: `waiting`, `running`, `done`, `failed`, `dropped`                  |
+| `output`  | `pile`, `from`, `len`, `exit` (`null` while it runs)                                               |
+| `image`   | `pile`, `alt`                                                                                      |
+| `group`   | `title`, `blocks`, `folded`                                                                        |
+
+A `unit` is `count`, `percent`, `bytes`, `tokens`, `ms`, `usd` or any other string, written after the number. A block
+of an unknown kind is shown by its `say` field. A ref says `to`: `file` (`path`, `line?`), `commit` (`hash`), `session`
+(`session`), `event` (`session`, `seq`), `pile` (`pile`), `ask` (`ask`) or `url` (`url`).
+
+## Piles
+
+A pile whose content was known whole is named `h` and 32 hex characters of its SHA-256; one that a command writes as it
+runs is named by a number (`#12` in what the model sees). Text over 16 KiB that is said to a session is kept as a pile
+and cut in the log.
+
+## The API
+
+The daemon serves `/__cdeck/api/` on loopback. `<home>/router/router.json` holds its `port` and `token`; send
+`Authorization: Bearer <token>`. A page opened with `cdeck open` uses its cookie, and its writes need
+`content-type: application/json` and `x-cdeck-csrf`. An error is `{"error","hint?"}` with 400, 401, 403, 404, 409, 500
+or 502.
+
+| Call                               | Body                                                                                                                                    | Answers                                                                                |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `GET harnesses`                    |                                                                                                                                         | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                      |
+| `POST sessions`                    | `id`, `cwd` (absolute), `harness?` (`native`), `profile?`, `tier?`, `parent?`, `image?`, `set?` (options, as an order `set` takes them) | as `show`. The same id twice is one session, and its options are then left as they are |
+| `GET sessions/{id}`                |                                                                                                                                         | `opened`, `now`, `can`                                                                 |
+| `POST sessions/{id}/orders`        | `id`, `at`, `do` and its fields                                                                                                         | `{"taken":true}`; `false` when nobody took it within 10 s and it still waits           |
+| `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                              | the new session, as `show`. The old one is stopped first when it is at work            |
+| `GET sessions/{id}/events?after=N` |                                                                                                                                         | a stream, below                                                                        |
+| `GET sessions/{id}/piles/{pile}`   |                                                                                                                                         | bytes; `Range: bytes=a-b`, `a-` or `-n` gives 206                                      |
+
+`work` and `feed` under a session belong to its worker alone, which has a ticket for that and for model calls.
+
+`can` is `steer` (`at_next_tool`, `next_turn`), `rewind` (`talk_and_files`, `talk`, `only_there`, `no`), `asks`
+(`all`, `{"some":words}`, `only_there`), `compact`, `images` and `gate` (`us`, `them`). Draw nothing that it says would
+not work.
+
+`now` is worked out from the log on each call: `state` (`idle`, `working` with `calls`, `waiting`, `failed` with
+`fault`, `closed`), `title`, `asks` (open ones), `open`, `closed`, `item`, `assumed` (ask ids), `wakes_ms`, `at_ms` and
+`seq`.
+
+### Orders
+
+`do` is `say` (`content`: blocks; the order's `id` becomes the item's), `answer` (`ask`, `value`), `stop`, `rewind`
+(`to`), `set` (`values`), `compact` or `end`. An order counts when an event says so, and the same `id` twice has one
+effect. A refusal is 409 (already answered, or the session has ended), 404 (no such ask) or 400 (a wrong value, or
+something this harness cannot do).
+
+### `events?after=N`
+
+Server-sent events. First every event after number `N`, then each as it is written. A frame is `id: <seq>` and
+`data: <the event's line>`, with `seen` replaced by what it stands for (it stays `seen` when the other record is
+gone). Words of a reply on the way come as `event: live` with `{"item","text"}`, `{"item","thinking"}` or
+`{"item","again"}` (what came so far is void); they have no number, and the `replied` with that `id` brings them whole.
+`: alive` comes every 15 s. After a cut, ask again with the last number you have (or send `Last-Event-ID`).
+
+## `cdeck run`
+
+`cdeck run [--on <harness>] [--tier T] [--profile P] [--resume <id>] [--in <image>] [--json] [prompt]`. A piped input
+goes after the prompt, or is the prompt. It opens a session (or goes on with one), says the prompt and follows the
+events until that turn ends or an ask appears. `--json` prints each event's line to standard output, from the point it
+started at (event 1 for a new session); without it, the model's text.
+
+| Exit | Meaning                                                              |
+| ---- | -------------------------------------------------------------------- |
+| 0    | the turn ended `done`                                                |
+| 1    | the turn failed or was refused, or something inside cdeck went wrong |
+| 2    | wrong use, or a call the daemon refused                              |
+| 3    | it waits for an answer; `cdeck open` answers it                      |
+| 6    | the daemon could not be reached, or was away for 10 minutes          |
+| 130  | stopped, by Ctrl-C or an order                                       |

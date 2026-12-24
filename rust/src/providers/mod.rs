@@ -1,9 +1,8 @@
 //! Providers: what cdeck needs from each upstream, as one contract.
 //!
 //! A [`Driver`] serves one model call for one provider (Anthropic, Z.ai, a local server,
-//! Google's Gemini API, and reference drivers for `OpenAI` and `xAI`). A
-//! [`harness::Harness`] runs a whole task in another agent's own loop (`agy` over ACP).
-//! Everything provider-specific lives behind these two traits; the router, the ranking,
+//! Google's Gemini API, and reference drivers for `OpenAI` and `xAI`).
+//! Everything provider-specific lives behind this trait; the router, the ranking,
 //! the usage poller, profile creation, sign-in, renewal and the surfaces read the
 //! declarations and never `match` on a provider.
 //!
@@ -24,7 +23,6 @@ pub mod body;
 pub mod catalog;
 mod chat;
 pub mod google;
-pub mod harness;
 pub mod local;
 mod messages;
 pub mod openai;

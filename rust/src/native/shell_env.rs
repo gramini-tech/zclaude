@@ -5,7 +5,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::tools::shell::ShellEnv;
@@ -13,6 +13,7 @@ use crate::model::env::Env;
 
 /// Slower than this, a start-up file waits for something it will not get.
 const LIMIT: Duration = Duration::from_secs(5);
+const AGAIN: Duration = Duration::from_mins(1);
 const MARK: &str = "cdeck-env-begins";
 
 /// Begin to find out; `more` is added to them, and wins.
@@ -36,6 +37,30 @@ pub fn wait(env: &ShellEnv) -> Option<&Vec<(OsString, OsString)>> {
         std::thread::sleep(Duration::from_millis(10));
     }
     env.get()
+}
+
+/// The program called `name`: on this process's `PATH`, else on that of the person's shell, which
+/// is asked again only once a minute.
+#[must_use]
+pub fn program(env: &Env, name: &str) -> Option<PathBuf> {
+    static ASKED: Mutex<Option<(String, Instant, Env)>> = Mutex::new(None);
+    if let Some(found) = env.program(name) {
+        return Some(found);
+    }
+    if cfg!(windows) {
+        return None;
+    }
+    let shell = shell_of(env);
+    let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+    let fresh = |(of, at, _): &(String, Instant, Env)| *of == shell && at.elapsed() < AGAIN;
+    if !asked.as_ref().is_some_and(fresh) {
+        let all = ask(&shell).unwrap_or_default();
+        let path = all.iter().find(|(name, _)| name == OsStr::new("PATH"));
+        let path = path.map(|(_, path)| path.to_string_lossy().into_owned());
+        let its = Env::from_pairs([("PATH", path.as_deref().unwrap_or_default())]);
+        *asked = Some((shell, Instant::now(), its));
+    }
+    asked.as_ref().and_then(|(_, _, its)| its.program(name))
 }
 
 /// All of them, waited for: for a program whose own parts read them as it starts. Where the shell

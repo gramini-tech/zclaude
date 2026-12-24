@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::task::{Backend, Call, ToolResult, run};
-use crate::providers::harness::acp::CancelToken;
+use crate::native::cancel::Cancel;
 
 /// The protocol revisions spoken, newest first. A client asking for one of these gets it; any
 /// other request is answered with the newest.
@@ -89,7 +89,7 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-type InFlight = Rc<RefCell<HashMap<String, CancelToken>>>;
+type InFlight = Rc<RefCell<HashMap<String, Cancel>>>;
 
 /// Serve until the input ends. Must run inside a `tokio::task::LocalSet`.
 pub async fn serve(
@@ -173,7 +173,7 @@ fn call_tool(
         .get("_meta")
         .and_then(|m| m.get("progressToken"))
         .cloned();
-    let cancel = CancelToken::new();
+    let cancel = Cancel::default();
     let key = id.to_string();
     in_flight.borrow_mut().insert(key.clone(), cancel.clone());
     let (id, backend, in_flight, output) = (

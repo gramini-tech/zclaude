@@ -88,8 +88,13 @@ impl Sessions {
                 .ready(Place::Headless, &self.env)
                 .map_err(|fault| ApiError::invalid(fault.what).with_hint(fault.next))?;
         }
-        let profile = to.profile.clone().or_else(|| old.profile.clone());
-        self.check_account(profile.as_deref(), &old.cwd)?;
+        self.check_account(known.id(), to.profile.as_deref(), &old.cwd)?;
+        // The account it had goes along where the new harness can work on it.
+        let kept = || {
+            let had = old.profile.clone();
+            had.filter(|name| self.check_account(known.id(), Some(name), &old.cwd).is_ok())
+        };
+        let profile = to.profile.clone().or_else(kept);
         Ok(Opened {
             format: FORMAT,
             version: env!("CARGO_PKG_VERSION").to_owned(),

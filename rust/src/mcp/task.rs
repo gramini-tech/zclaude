@@ -1,81 +1,74 @@
-//! The `antigravity_task` tool: one whole task handed to `agy` over ACP under the research
-//! policy, its progress passed on, its answer bounded, its full transcript kept on disk.
+//! The `antigravity_task` tool: one whole task handed to an agent with a login of its own, as a
+//! session that may only read. Its progress is passed on and its answer bounded; the whole of
+//! it is in the session's log, and the session is on the deck like any other.
 //!
-//! Antigravity's terms allow the unmodified harness as a subagent of another harness on the
-//! owner's own login; this hands it a task and takes the answer. Nothing here reads its
-//! credential, and a login's environment root is the only thing the store names.
+//! The terms of such a plan allow the unmodified program as a subagent of another harness on
+//! the owner's own login; this hands it a task and takes the answer. Nothing here reads its
+//! credential.
 
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+use crate::harness::agent::{HarnessLogin, is_signed_out};
+use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::providers::harness::acp::{
-    AcpError, CancelToken, Config, Event, StopReason, Transport, run_task,
-};
-use crate::providers::harness::antigravity::Antigravity;
-use crate::providers::harness::{Harness, HarnessLogin, Policy, Task, TaskUpdate};
+use crate::native::cancel::Cancel;
+use crate::session::block::Block;
+use crate::session::event::{Body, Event, Part, TurnEnd, calls};
+use crate::session::handoff::MODE;
+use crate::session::ids::ItemId;
+use crate::session::log;
+use crate::session::talk::Talk;
 
 /// The final answer kept whole up to this many bytes; beyond it, head and tail.
 pub const ANSWER_LIMIT: usize = 40 * 1024;
 /// How much of the head and of the tail a longer answer keeps.
 const HEAD: usize = 30 * 1024;
 const TAIL: usize = 8 * 1024;
+/// How long the daemon may take to start.
+const START: Duration = Duration::from_secs(15);
 
 /// What the owner does when no login can take a task.
 const SIGN_IN_HELP: &str = "Run `cdeck open` and add an Antigravity login in the console \
     (Providers, Antigravity, Sign in); the tool works as soon as a login is listed.";
 
-/// Starts the agent for a login in a directory.
-pub type Connect = Box<dyn Fn(&HarnessLogin, &Path) -> std::io::Result<Transport>>;
-
-/// How tasks reach the agent: swapped in tests for an in-memory fake.
+/// What a task needs of the machine.
 pub struct Backend {
     pub home: Home,
     pub machine: String,
     /// The server's own working directory, the default `cwd`.
     pub cwd: PathBuf,
-    /// Whether a login has room (its usage windows are not exhausted; unreadable usage counts as room).
+    /// Whether a login has room (blocking).
     pub has_room: Arc<dyn Fn(&HarnessLogin) -> bool + Send + Sync>,
-    /// Starts the agent for a login in a directory.
-    pub connect: Connect,
+    /// Starts the daemon where it is not running (blocking).
+    pub start_daemon: Arc<dyn Fn() + Send + Sync>,
     /// How often a quiet task reports (the progress notifications).
     pub heartbeat: Duration,
-    /// How long the agent may stay silent before the task is given up.
-    pub idle: Duration,
 }
 
 impl Backend {
-    /// The real thing: `agy` on the PATH, its usage read with `agy usage --json`.
     #[must_use]
-    pub fn live(home: Home, cwd: PathBuf, harness: Antigravity) -> Self {
-        let usage = harness.clone();
-        let spawn = harness;
+    pub fn live(home: Home, env: Env, cwd: PathBuf) -> Self {
+        let daemon_of = home.clone();
         Self {
             home,
             machine: crate::model::router_state::hostname(),
             cwd,
-            has_room: Arc::new(move |login| {
-                usage.usage(login).map_or(true, |windows| {
-                    windows.iter().all(|w| !w.critical && w.pct < 100.0)
-                })
+            has_room: Arc::new(HarnessLogin::has_room),
+            start_daemon: Arc::new(move || {
+                let _ = crate::launch::ensure_router(&daemon_of, &env, START);
             }),
-            connect: Box::new(move |login, cwd| Transport::spawn(&spawn.command(login, cwd))),
             heartbeat: Duration::from_secs(15),
-            idle: Duration::from_mins(15),
         }
-    }
-
-    fn transcripts(&self) -> PathBuf {
-        self.home.root().join("harness").join("transcripts")
     }
 }
 
-/// `research` reads and searches; `plan` asks for a plan and nothing else. Both run under
-/// [`Policy::RESEARCH`]: the mode shapes the question, never the permissions.
+/// `research` reads and searches; `plan` asks for a plan and nothing else. Neither may change
+/// anything: the mode shapes the question, never the permissions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Research,
@@ -180,109 +173,18 @@ pub fn bound(text: &str) -> String {
     )
 }
 
-/// The session's transcript, one JSON line per event, appended as they arrive.
-struct Transcript {
-    dir: PathBuf,
-    file: Option<(PathBuf, std::fs::File)>,
-    /// Events before the session id (the name) is known.
-    held: Vec<Value>,
-}
-
-impl Transcript {
-    fn new(dir: PathBuf) -> Self {
-        Self {
-            dir,
-            file: None,
-            held: Vec::new(),
-        }
-    }
-
-    fn path(&self) -> Option<&Path> {
-        self.file.as_ref().map(|(path, _)| path.as_path())
-    }
-
-    fn open(&mut self, name: &str) {
-        let safe: String = name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let path = self.dir.join(format!("{safe}.jsonl"));
-        let opened = std::fs::create_dir_all(&self.dir).and_then(|()| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-        });
-        match opened {
-            Ok(file) => {
-                self.file = Some((path, file));
-                for line in std::mem::take(&mut self.held) {
-                    self.write(&line);
-                }
-            }
-            Err(error) => tracing::warn!(path = %path.display(), %error, "transcript not opened"),
-        }
-    }
-
-    fn write(&mut self, line: &Value) {
-        if let Some((_, file)) = &mut self.file {
-            let _ = writeln!(file, "{line}");
-        } else {
-            self.held.push(line.clone());
-        }
-    }
-
-    fn event(&mut self, event: &Event) {
-        let at = crate::model::time::now_ms();
-        let line = match event {
-            Event::Update(TaskUpdate::Session(id)) => {
-                self.open(id);
-                json!({ "at": at, "kind": "session", "id": id })
-            }
-            Event::Update(TaskUpdate::Text(text)) => {
-                json!({ "at": at, "kind": "text", "text": text })
-            }
-            Event::Update(TaskUpdate::Tool { name, status }) => {
-                json!({ "at": at, "kind": "tool", "name": name, "status": status })
-            }
-            Event::Update(TaskUpdate::Permission { tool, granted }) => {
-                json!({ "at": at, "kind": "permission", "tool": tool, "granted": granted })
-            }
-            Event::Update(TaskUpdate::Done { text }) => {
-                json!({ "at": at, "kind": "done", "text": text })
-            }
-            Event::Update(TaskUpdate::Failed(why)) => {
-                json!({ "at": at, "kind": "failed", "why": why })
-            }
-            Event::Heartbeat { elapsed } => {
-                json!({ "at": at, "kind": "heartbeat", "elapsedMs": u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX) })
-            }
-        };
-        self.write(&line);
-    }
-}
-
 fn sign_in_error(detail: &str) -> ToolResult {
     ToolResult::error(format!(
         "Antigravity needs a sign-in ({detail}). {SIGN_IN_HELP}"
     ))
 }
 
-/// The progress message for an event worth telling the client about (`None`: not worth it; the
-/// text stream would flood the client and means nothing as a count).
-fn progress_message(event: &Event) -> Option<String> {
-    match event {
-        Event::Heartbeat { elapsed } => Some(format!("working, {}s", elapsed.as_secs())),
-        Event::Update(TaskUpdate::Tool { name, status }) => Some(format!("{name}: {status}")),
-        Event::Update(TaskUpdate::Session(id)) => Some(format!("session {id} started")),
-        Event::Update(_) => None,
-    }
+/// What comes back from the thread that has the session.
+enum News {
+    Opened(Talk),
+    Did(String),
+    /// Its last word, or why there is none.
+    Over(Result<String, ToolResult>),
 }
 
 /// Run one task. `progress` is called with a message for each event worth reporting. `None`:
@@ -290,7 +192,7 @@ fn progress_message(event: &Event) -> Option<String> {
 pub async fn run(
     backend: &Backend,
     call: &Call,
-    cancel: &CancelToken,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(String),
 ) -> Option<ToolResult> {
     let cwd = call.cwd.clone().unwrap_or_else(|| backend.cwd.clone());
@@ -306,71 +208,151 @@ pub async fn run(
             "no Antigravity login is set up on this machine",
         ));
     }
-    let room = Arc::clone(&backend.has_room);
-    let candidates = logins.clone();
-    let with_room =
-        tokio::task::spawn_blocking(move || candidates.into_iter().find(|login| room(login)))
-            .await
-            .ok()
-            .flatten();
-    let Some(login) = with_room else {
-        let names: Vec<_> = logins.iter().map(|l| l.profile.as_str()).collect();
-        return Some(ToolResult::error(format!(
+    let (send, mut heard) = unbounded_channel();
+    // A thread of its own, since a process that is told to end does not wait for it.
+    std::thread::spawn({
+        let (home, prompt) = (backend.home.clone(), call.framed());
+        let (has_room, start) = (
+            Arc::clone(&backend.has_room),
+            Arc::clone(&backend.start_daemon),
+        );
+        let cancel = cancel.clone();
+        move || {
+            let end = login_with_room(logins, &*has_room).and_then(|login| {
+                start();
+                converse(&home, &login, &cwd, &prompt, &cancel, &send)
+            });
+            let _ = send.send(News::Over(end));
+        }
+    });
+    let (began, mut talk) = (Instant::now(), None);
+    loop {
+        tokio::select! {
+            () = cancel.cancelled() => {
+                // Said before the turn began, the thread itself stops it.
+                if let Some(talk) = talk {
+                    let _ = tokio::task::spawn_blocking(move || Talk::stop(&talk)).await;
+                }
+                return None;
+            }
+            news = heard.recv() => match news? {
+                News::Opened(opened) => {
+                    progress(format!("session {} started", opened.id));
+                    talk = Some(opened);
+                }
+                News::Did(what) => progress(what),
+                News::Over(end) => return Some(end.map_or_else(|error| error, ToolResult::ok)),
+            },
+            () = tokio::time::sleep(backend.heartbeat) => {
+                progress(format!("working, {}s", began.elapsed().as_secs()));
+            }
+        }
+    }
+}
+
+fn login_with_room(
+    logins: Vec<HarnessLogin>,
+    has_room: &dyn Fn(&HarnessLogin) -> bool,
+) -> Result<HarnessLogin, ToolResult> {
+    let names: Vec<String> = logins.iter().map(|login| login.profile.clone()).collect();
+    logins.into_iter().find(has_room).ok_or_else(|| {
+        ToolResult::error(format!(
             "Every Antigravity login is at its usage limit ({}). Try again after a window resets.",
             names.join(", ")
-        )));
+        ))
+    })
+}
+
+/// Give the task to a new session on `login`, tell what it does, and return what it answered.
+fn converse(
+    home: &Home,
+    login: &HarnessLogin,
+    cwd: &std::path::Path,
+    prompt: &str,
+    cancel: &Cancel,
+    send: &UnboundedSender<News>,
+) -> Result<String, ToolResult> {
+    let failed = |error: crate::model::api::ApiError| match error.hint {
+        Some(hint) => ToolResult::error(format!("{} {hint}", error.message)),
+        None => ToolResult::error(error.message),
     };
-    let transport = match (backend.connect)(&login, &cwd) {
-        Ok(transport) => transport,
-        Err(error) => {
-            return Some(ToolResult::error(format!(
-                "`agy` could not be started for login {}: {error}. Is Antigravity installed and `agy` on the PATH?",
-                login.profile
-            )));
+    let open = json!({
+        "cwd": cwd, "harness": login.agent, "profile": login.profile, "set": { MODE: "plan" },
+    });
+    let mut talk = Talk::open(home, "mcp", open).map_err(failed)?;
+    let _ = send.send(News::Opened(talk.clone()));
+    let mut answer = Answer {
+        item: talk.say(&[Block::text(prompt)]).map_err(failed)?,
+        words: Vec::new(),
+        end: None,
+    };
+    if cancel.is_cancelled() {
+        let _ = talk.stop();
+    }
+    talk.follow(&mut |value| {
+        if let Ok(event) = serde_json::from_value::<Event>(value) {
+            answer.take(event.body, &mut |did| {
+                let _ = send.send(News::Did(did));
+            });
         }
-    };
-    let mut config = Config::new(Policy::RESEARCH, vec![cwd.clone()]);
-    config.heartbeat = backend.heartbeat;
-    config.idle_timeout = backend.idle;
-    let task = Task {
-        prompt: call.framed(),
-        cwd,
-        model: None,
-        policy: Policy::RESEARCH,
-        resume: None,
-    };
-    let mut transcript = Transcript::new(backend.transcripts());
-    let mut sink = |event: Event| {
-        transcript.event(&event);
-        if let Some(message) = progress_message(&event) {
-            progress(message);
-        }
-    };
-    let outcome = run_task(transport, config, &task, cancel, &mut sink).await;
-    let kept = transcript
-        .path()
-        .map_or_else(String::new, |p| format!("\nTranscript: {}", p.display()));
-    match outcome {
-        Ok(done) => {
-            let answer = if done.text.trim().is_empty() {
+        answer.end.is_none()
+    })
+    .map_err(failed)?;
+    let dir = log::dir_of(home, &talk.id).unwrap_or_default();
+    let kept = format!("Transcript: {}", dir.join(log::LOG).display());
+    match answer.end {
+        Some(TurnEnd::Done) => {
+            let words = answer.words.join("\n\n");
+            let words = if words.trim().is_empty() {
                 "(the agent returned no text)".to_owned()
             } else {
-                bound(&done.text)
+                bound(&words)
             };
-            let note = match done.stop {
-                StopReason::EndTurn => String::new(),
-                other => format!("\nThe turn ended early: {other:?}."),
-            };
-            Some(ToolResult::ok(format!(
-                "{answer}\n\n---\nAntigravity session {}, login {}.{note}{kept}",
-                done.session, login.profile
-            )))
+            Ok(format!(
+                "{words}\n\n---\nSession {}, login {}.\n{kept}",
+                talk.id, login.profile
+            ))
         }
-        Err(AcpError::Cancelled) => None,
-        Err(AcpError::SignInNeeded { message, .. }) => Some(sign_in_error(&message)),
-        Err(error) => Some(ToolResult::error(format!(
-            "The Antigravity task failed: {error}.{kept}"
+        Some(TurnEnd::Failed(fault)) if is_signed_out(&fault) => {
+            Err(sign_in_error(&format!("{} {}", fault.what, fault.next)))
+        }
+        Some(TurnEnd::Failed(fault)) => Err(ToolResult::error(format!(
+            "The task failed: {} {}\n{kept}",
+            fault.what, fault.next
         ))),
+        Some(TurnEnd::Refused) => Err(ToolResult::error(format!(
+            "The agent refused the task.\n{kept}"
+        ))),
+        Some(TurnEnd::Stopped) | None => {
+            Err(ToolResult::error(format!("The task was stopped.\n{kept}")))
+        }
+    }
+}
+
+/// What a session has answered so far to what was said to it.
+struct Answer {
+    item: ItemId,
+    words: Vec<String>,
+    end: Option<TurnEnd>,
+}
+
+impl Answer {
+    fn take(&mut self, body: Body, did: &mut dyn FnMut(String)) {
+        match body {
+            Body::Replied { parts, .. } => {
+                for call in calls(&parts) {
+                    did(call.name.clone());
+                }
+                for part in parts {
+                    if let Part::Text { text } = part {
+                        self.words.push(text);
+                    }
+                }
+            }
+            Body::Asked(ask) => did(format!("it waits for you in cdeck: {}", ask.title)),
+            Body::Ended { said, how } if said.contains(&self.item) => self.end = Some(how),
+            _ => {}
+        }
     }
 }
 

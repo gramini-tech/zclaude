@@ -48,6 +48,13 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck move <session> --on <harness> --as <account>` lets the work go on elsewhere when an account is full, a provider
   is down or a model will not do it. The new session starts with every word you said, the open list and how it went last;
   no model is asked for that. `cdeck sessions` lists the daemon's sessions too, and the start of an id names one.
+- Any agent that speaks the Agent Client Protocol is a harness of its own: a row in `rust/assets/agents.json`.
+  Antigravity is offered; nine others have their row and are offered once they have been run here. What the agent asks
+  leave for goes through Native's gate, with your rules, hooks and modes, and is granted for that one call only.
+- A research subagent that Antigravity takes, and the `antigravity_task` tool, are sessions now: you can read them, stop
+  them and go on with them like any other, and they may only read. `harness-sessions.json` and the folder of transcripts
+  are gone; the session's log has both.
+- [docs/harness.md](docs/harness.md) says what is in a session's log and what the daemon's session API takes.
 - A routed session no longer sends its requests for this machine's daemon through your proxy: with `HTTPS_PROXY` or its
   like set, in the environment or in Claude Code's settings, the daemon's address is excepted.
 
