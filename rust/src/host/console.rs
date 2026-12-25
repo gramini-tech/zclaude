@@ -71,7 +71,8 @@ fn link(runtime: &tokio::runtime::Runtime, client: &Client) -> Result<String> {
 
 /// A one-time console link from the daemon at `host`, proving the command line with the router token.
 pub async fn mint(host: &str, token: &str) -> Result<String> {
-    let response = reqwest::Client::new()
+    let response = crate::harness::to_the_daemon()
+        .build()?
         .post(format!("http://{host}/__cdeck/ticket"))
         .bearer_auth(token)
         .timeout(std::time::Duration::from_secs(5))

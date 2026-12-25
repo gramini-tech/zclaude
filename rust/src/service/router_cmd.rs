@@ -82,7 +82,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "route" => route(&home, env, parsed),
         "models" => models(&home, env, parsed),
         "log" => crate::service::router_log::run(&home, env, parsed),
-        "open" => open(&home, parsed),
+        "open" => open(parsed),
         "config" => config(&home, env, parsed),
         other => Err(
             CliError::usage(format!("`cdeck router {other}` is not a command."))
@@ -668,44 +668,11 @@ fn resolve_targets(home: &Home, env: &Env, all: &Value) -> Outcome {
 
 // --------------------------------------------------------------------- open
 
-/// A one-use link to the console from the running daemon; the router token proves this is the command line.
-fn open(home: &Home, parsed: &Parsed) -> Outcome {
-    let Some(state) = RouterState::read(home) else {
-        return Err(CliError::usage("No daemon is running.").with_hint(
-            "Start it with `cdeck setup services`, or run `cdeck router serve` in a terminal.",
-        ));
-    };
-    let reply = reqwest::blocking::Client::new()
-        .post(format!("http://127.0.0.1:{}/__cdeck/ticket", state.port))
-        .bearer_auth(&state.token)
-        .timeout(std::time::Duration::from_secs(3))
-        .send()
-        .ok()
-        .filter(|r| r.status().is_success())
-        .and_then(|r| r.json::<Value>().ok());
-    let Some(url) = reply
-        .as_ref()
-        .and_then(|r| r.get("url"))
-        .and_then(Value::as_str)
-    else {
-        return Err(CliError::usage("The daemon would not issue a link.")
-            .with_hint("Try `cdeck router status`."));
-    };
-    let seconds = reply
-        .as_ref()
-        .and_then(|r| r.get("expiresInMs"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        / 1000;
-    // The link carries a single-use ticket rather than the router's token, so nothing long-lived lands in browser history.
-    cli::info(&format!(
-        "{url}  {}",
-        grey(&format!("(single use, {seconds}s)"))
-    ));
-    if !parsed.flag("print") {
-        crate::ui::browser::show(url, None);
-    }
-    Ok(cli::exit::OK)
+/// The console, as `cdeck open` opens it.
+fn open(parsed: &Parsed) -> Outcome {
+    crate::host::open_app(parsed.flag("print"), false)
+        .map(|()| cli::exit::OK)
+        .map_err(|error| CliError::internal(format!("{error:#}")))
 }
 
 // ------------------------------------------------------------------- config

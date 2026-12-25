@@ -48,6 +48,11 @@ fn main() -> std::process::ExitCode {
     if argv.first().map(String::as_str) == Some("keep") {
         return cdeck::native::keep::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
     }
+    #[cfg(unix)]
+    if argv.first().map(String::as_str) == Some(cdeck::session::container::roots::VERB) {
+        let rest: Vec<_> = std::env::args_os().skip(2).collect();
+        return cdeck::session::container::roots::main(&rest);
+    }
     if argv.first().map(String::as_str) == Some("fence") {
         return cdeck::native::fence::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
     }

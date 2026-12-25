@@ -27,7 +27,7 @@ pub struct Web;
 /// The way out.
 #[derive(Debug, Default)]
 pub struct Net {
-    client: OnceLock<reqwest::Client>,
+    client: OnceLock<Result<reqwest::Client, String>>,
     models: Models,
 }
 
@@ -40,16 +40,22 @@ impl Net {
         }
     }
 
-    fn client(&self) -> &reqwest::Client {
-        self.client.get_or_init(|| {
+    fn client(&self) -> Result<&reqwest::Client, String> {
+        let client = self.client.get_or_init(|| {
             reqwest::Client::builder()
                 .user_agent(concat!("cdeck/", env!("CARGO_PKG_VERSION")))
                 .redirect(reqwest::redirect::Policy::limited(5))
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(LIMIT)
                 .build()
-                .unwrap_or_default()
-        })
+                .map_err(|error| {
+                    format!(
+                        "The web cannot be reached: {}",
+                        crate::model::api::reason(&error)
+                    )
+                })
+        });
+        client.as_ref().map_err(Clone::clone)
     }
 }
 
@@ -130,7 +136,7 @@ async fn fetch(at: &str, cx: &Cx) -> Result<Done, String> {
     }
     let mut response = cx
         .net
-        .client()
+        .client()?
         .get(url)
         .header("accept", "text/markdown, text/html;q=0.9, */*;q=0.5")
         .send()

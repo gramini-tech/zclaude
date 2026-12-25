@@ -126,6 +126,7 @@ fn check(rig: &Rig<'_>) -> Outcome {
 fn shell(rig: &Rig<'_>, command: &[String]) -> Outcome {
     let is_seen = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let mut podman = podman(rig)?;
+    podman.args([container::PROGRAM, container::roots::VERB]);
     if command.is_empty() {
         podman.args(["sh", "-c", "exec $(command -v bash || echo sh)"]);
     } else {

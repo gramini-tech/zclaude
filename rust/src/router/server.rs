@@ -85,6 +85,11 @@ impl Router {
             .pool_idle_timeout(Duration::from_secs(120))
             .redirect(reqwest::redirect::Policy::none())
             .build()
+            // Local models need no certificates, and every other call then says what is missing.
+            .or_else(|error| {
+                tracing::error!(%error, "no provider can be reached from this system");
+                crate::harness::to_the_daemon().build()
+            })
             .unwrap_or_default();
         Self {
             token,

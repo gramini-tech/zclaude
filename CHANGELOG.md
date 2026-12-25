@@ -43,7 +43,7 @@ The program, its folder, its variables, its services and its extension are calle
   tries it out, `cdeck box sh` opens it, and `--in none` works without it. No login or token goes in; a Claude plan is
   used through Anthropic's program outside.
 - `cdeck run --in <image>` works in a container of that image, which is fetched when it is not here and its name says
-  from where. On Linux it has no network and reaches models through the
+  from where. One without certificates is lent the machine's. On Linux it has no network and reaches models through the
   daemon; on macOS the network stays open. `containers/Containerfile` makes an image that also runs on its own, and a
   second one with Claude Code in it. Neither holds a login.
 - An account of any of 322 providers: the table is made from models.dev, and where a gateway has its models on different

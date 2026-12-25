@@ -90,6 +90,8 @@ pub fn hardware(
     Ok(given)
 }
 
+const WSL_SMI: &str = "/usr/lib/wsl/lib/nvidia-smi";
+
 fn cards(given: &mut Hardware, has_all: bool, there: &dyn Fn(&str) -> bool) -> Result<(), Fault> {
     let mut found = false;
     if CARDS.iter().any(|at| there(at)) {
@@ -105,6 +107,11 @@ fn cards(given: &mut Hardware, has_all: bool, there: &dyn Fn(&str) -> bool) -> R
             ]
             .map(Into::into),
         );
+        // By which everybody looks for a card, and which no image finds in Windows' folder.
+        if there(WSL_SMI) {
+            let smi = format!("--volume={WSL_SMI}:/usr/local/bin/nvidia-smi:ro");
+            given.args.push(smi.into());
+        }
         found = true;
     } else if there("/dev/nvidiactl") {
         return Err(
@@ -251,7 +258,10 @@ mod tests {
                 true
             )
         );
-        assert!(said(&gpu, &["/dev/dxg"]).0.contains("/usr/lib/wsl/lib"));
+        let (bare, _) = said(&gpu, &["/dev/dxg"]);
+        assert!(bare.contains("/usr/lib/wsl/lib") && !bare.contains("nvidia-smi"));
+        let (full, _) = said(&gpu, &["/dev/dxg", WSL_SMI]);
+        assert!(full.contains(":/usr/local/bin/nvidia-smi:ro"), "{full}");
         let refused = |there: &[&str]| hardware(&gpu, true, &|at| there.contains(&at)).unwrap_err();
         assert!(refused(&["/dev/nvidiactl"]).next.contains("nvidia-ctk"));
         assert!(refused(&[]).what.contains("has none"));

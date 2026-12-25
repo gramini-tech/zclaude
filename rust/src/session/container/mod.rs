@@ -6,6 +6,7 @@
 
 pub mod gives;
 pub mod image;
+pub mod roots;
 pub mod wants;
 pub mod wire;
 
@@ -201,7 +202,14 @@ impl Rig<'_> {
         podman.args(self.arguments(id, socket, &folders));
         podman.args(hardware.args).arg(image);
         if let Some(id) = id {
-            podman.args([PROGRAM, "session", id.as_str(), "--inside"]);
+            podman.args([
+                PROGRAM,
+                roots::VERB,
+                PROGRAM,
+                "session",
+                id.as_str(),
+                "--inside",
+            ]);
         }
         Ok(podman)
     }
@@ -277,6 +285,11 @@ impl Rig<'_> {
         all.extend(self.program(tell).map(|at| Mount {
             at,
             to: PROGRAM.into(),
+            write: false,
+        }));
+        all.extend(roots::of_the_machine(self.env, &own).map(|at| Mount {
+            at,
+            to: roots::INSIDE.into(),
             write: false,
         }));
         Ok(all)
@@ -509,7 +522,7 @@ mod tests {
             .zip(words.iter().skip(1))
             .filter(|(option, _)| *option == "--volume")
             .map(|(_, volume)| volume.as_str())
-            .filter(|volume| !volume.ends_with("/usr/local/bin/cdeck:ro"))
+            .filter(|volume| !volume.contains(":/usr/local/"))
             .collect();
         let slug = crate::harness::slug_of(&at.room.root.to_string_lossy());
         let own = format!("~/.cdeck/boxes/{slug}");
