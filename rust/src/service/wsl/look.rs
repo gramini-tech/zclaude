@@ -81,6 +81,7 @@ echo "uid=$(id -u)"
 for program in curl git podman crun; do
   command -v "$program" >/dev/null 2>&1 && echo "has=$program"
 done
+[ -S "/run/user/$(id -u)/bus" ] && echo has=bus
 [ -e /dev/dxg ] && echo gpu=yes
 while read -r name size _; do
   [ "$name" = MemTotal: ] && echo "memory=$size"
@@ -105,6 +106,13 @@ else
   exit 1
 fi
 ";
+
+/// As the person. The session bus comes with the packages, and their service manager has been
+/// running since before: without this podman keeps no box to its limits until WSL restarts.
+pub const BUS: &str = r#"
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+systemctl --user daemon-reload && systemctl --user start dbus.socket
+"#;
 
 /// The installer of this very version, in a session that may not have been told where its
 /// services answer.
@@ -154,6 +162,11 @@ impl Facts {
             }
         }
         (is_whole && !facts.user.is_empty()).then_some(facts)
+    }
+
+    /// Whether the person's session bus is up, over which podman asks systemd for limits.
+    pub fn has_bus(&self) -> bool {
+        self.has.iter().any(|has| has == "bus")
     }
 
     pub fn missing(&self) -> Vec<&'static str> {

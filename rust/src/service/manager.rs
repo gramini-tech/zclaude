@@ -413,7 +413,18 @@ impl Manager<'_> {
     /// nobody sits at leaves the deck. What to do where it is refused.
     fn linger(&self) -> Option<String> {
         let ran = self.run.run("loginctl", &["enable-linger"], None);
-        (!ran.ok).then(|| {
+        // It is refused outside a session, where it may be on already (`cdeck setup wsl` does that).
+        let is_on = || {
+            self.run
+                .run(
+                    "loginctl",
+                    &["show-user", &self.uid.to_string(), "-p", "Linger"],
+                    None,
+                )
+                .stdout
+                .contains("Linger=yes")
+        };
+        (!ran.ok && !is_on()).then(|| {
             format!(
                 "It ends when you sign out of this machine ({}). `sudo loginctl enable-linger $USER` keeps it running.",
                 said(&ran)

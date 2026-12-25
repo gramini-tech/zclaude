@@ -13,7 +13,7 @@ use crate::service::manager::fake::Fake;
 
 /// As WSL prints it on a German Windows; `wsl.exe` older than its UTF-8 switch puts a zero after each byte.
 const LIST: &str = "  NAME              STATUS           VERSION\r\n* Debian            Beendet          2\r\n  Old               Wird ausgeführt  1\r\n  docker-desktop    Beendet          2\r\n";
-const FIT: &str = "user=ada\nuid=1000\nsystemd=yes\nlinger=yes\nhas=curl\nhas=git\nhas=podman\nhas=crun\ngpu=yes\nmemory=25165824\ncdeck=cdeck 9.9.9\nend=yes\n";
+const FIT: &str = "user=ada\nuid=1000\nsystemd=yes\nlinger=yes\nhas=curl\nhas=git\nhas=podman\nhas=crun\nhas=bus\ngpu=yes\nmemory=25165824\ncdeck=cdeck 9.9.9\nend=yes\n";
 
 /// A machine where Debian is fit and nothing runs.
 fn machine() -> (Fake, tempfile::TempDir) {
@@ -147,11 +147,34 @@ fn a_bare_distribution_gets_systemd_the_programs_and_cdeck() {
         at("--shutdown"),
         at("apt-get install -y"),
         at("-u root --exec loginctl enable-linger ada"),
+        at("systemctl --user start dbus.socket"),
         at("https://gramini-tech.github.io/zclaude/install"),
     ];
     assert!(order.is_sorted(), "{order:?}");
+    assert!(ready.notes.is_empty(), "{:?}", ready.notes);
     assert!(log[order[2]].contains("-u root"));
-    assert!(!log[order[4]].contains("-u root"), "cdeck is the person's");
+    assert!(
+        !log[order[4]].contains("-u root"),
+        "the bus is the person's"
+    );
+    assert!(!log[order[5]].contains("-u root"), "cdeck is the person's");
+}
+
+/// 25 Dec 2026, in Debian's own image for WSL: the packages bring the bus, and nothing starts it.
+#[test]
+fn a_session_bus_that_does_not_start_is_told_and_nothing_else_stops() {
+    let (fake, folder) = machine();
+    fake.answer(
+        &["-d Debian --exec sh -s"],
+        Fake::ok(&FIT.replace("has=bus\n", "")),
+    );
+    fake.answer(&["start dbus.socket"], Fake::failed(5, "Unit not found."));
+    let ready = bring(&fake, folder.path(), None, true).unwrap();
+    assert!(
+        ready.notes[0].contains("limits") && ready.notes[0].contains("Unit not found"),
+        "{:?}",
+        ready.notes
+    );
 }
 
 #[test]
@@ -224,7 +247,7 @@ fn a_persons_wslconfig_keeps_its_lines_and_its_limit() {
 
 #[test]
 fn the_scripts_run_in_a_plain_shell() {
-    for text in [look::LOOK, look::PACKAGES, &look::installer()] {
+    for text in [look::LOOK, look::PACKAGES, look::BUS, &look::installer()] {
         let ran = crate::model::proc::run(
             std::process::Command::new("sh").arg("-n"),
             Some(text),

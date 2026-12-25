@@ -255,6 +255,9 @@ fn a_systemd_service_is_let_run_with_nobody_signed_in_or_says_how() {
         detail.contains("Access denied") && detail.contains("sudo loginctl enable-linger"),
         "{detail}"
     );
+    // Refused, and on all the same: root did it.
+    bed.fake.answer(&["show-user"], Fake::ok("Linger=yes\n"));
+    assert_eq!(bed.manager(Platform::Linux).install(&ROUTER).detail, None);
 }
 
 #[test]

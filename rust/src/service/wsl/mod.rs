@@ -252,7 +252,7 @@ impl Windows<'_> {
             };
             return Err(CliError::usage(format!("{name} runs without systemd.")).with_hint(hint));
         }
-        let facts = self.fill(name, facts)?;
+        let facts = self.fill(name, facts, &mut notes)?;
         Ok(Ready {
             distribution,
             lines: facts.lines(),
@@ -338,7 +338,12 @@ impl Windows<'_> {
     }
 
     /// Put in what is missing: the programs, cdeck, and leave to run with nobody signed in there.
-    fn fill(&self, name: &str, mut facts: Facts) -> Result<Facts, CliError> {
+    fn fill(
+        &self,
+        name: &str,
+        mut facts: Facts,
+        notes: &mut Vec<String>,
+    ) -> Result<Facts, CliError> {
         let missing = facts.missing();
         if !missing.is_empty() {
             (self.tell)(&format!("Installing {} in {name}...", missing.join(", ")));
@@ -368,6 +373,15 @@ impl Windows<'_> {
                 return Err(failed(
                     "Services could not be let run without a sign-in.",
                     &ran,
+                ));
+            }
+        }
+        if !facts.has_bus() {
+            let ran = self.script(name, false, look::BUS);
+            if !ran.ok {
+                notes.push(format!(
+                    "A box in {name} is not held to its limits: your session bus there does not start ({}).",
+                    look::said(&ran)
                 ));
             }
         }

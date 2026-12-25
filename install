@@ -155,6 +155,7 @@ ok "Checksum verified ($ASSET)"
 chmod 755 "$WORK/$ASSET"
 "$WORK/$ASSET" --version >/dev/null 2>&1 || die "The downloaded binary does not run on this machine."
 mkdir -p "$BIN_DIR"
+chmod 700 "$CDECK_HOME" # it holds profiles and logins
 mv "$WORK/$ASSET" "$BIN_DIR/.cdeck-install.$$"
 mv -f "$BIN_DIR/.cdeck-install.$$" "$BIN"
 ok "$("$BIN" --version | head -n 1) installed at $BIN"
