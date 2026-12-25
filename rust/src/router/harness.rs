@@ -145,7 +145,7 @@ impl Host {
         if body.get("stream").and_then(Value::as_bool) != Some(true) {
             return Err(Refused::plain("a harness answers streamed requests only"));
         }
-        let logins = crate::mcp::logins::read(&self.home, &self.machine);
+        let logins = crate::harness::agent::logins::read(&self.home, &self.machine);
         let login = logins.iter().find(|l| l.profile == name).ok_or_else(|| {
             Refused::down(
                 format!("login {name} is not in the harness login store on this machine"),

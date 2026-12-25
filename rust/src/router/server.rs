@@ -997,7 +997,11 @@ async fn relay(
                 attempts: 1,
                 ..request_row(&request, subagent.as_ref())
             });
-            return fail(StatusCode::SERVICE_UNAVAILABLE, "api_error", &message);
+            let mut reply = fail(StatusCode::SERVICE_UNAVAILABLE, "api_error", &message);
+            if refusals.is_empty() {
+                tell_when(&selector, &ask, &mut reply);
+            }
+            return reply;
         }
     };
     commit(
@@ -1032,6 +1036,9 @@ const HOLD_PAST_MS: u64 = 50;
 /// How long the ranker is given to re-rank after an event, and how often it is looked at then.
 const HOLD_SETTLE_MS: u64 = 3_000;
 const HOLD_SETTLE_POLL_MS: u64 = 250;
+/// Nobody is told to come again before this, nor for what is further off than the longest window.
+const AGAIN_AFTER_MS: u64 = 60_000;
+const AGAIN_WITHIN_MS: u64 = 7 * 86_400_000;
 
 impl Hold {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the table's bounds are small and positive
@@ -1093,6 +1100,17 @@ impl Hold {
                 }
             }
         }
+    }
+}
+
+/// The answer that nobody has room says when somebody may have it, for whoever would come again.
+fn tell_when(selector: &Choosing<'_>, ask: &Ask<'_>, reply: &mut Response<Body>) {
+    let now = crate::model::time::now_ms().unsigned_abs();
+    if let Some(back) = selector.back_at(ask, now, now + AGAIN_WITHIN_MS) {
+        let at = back.max(now + AGAIN_AFTER_MS);
+        reply
+            .headers_mut()
+            .insert("x-cdeck-again", http::HeaderValue::from(at));
     }
 }
 

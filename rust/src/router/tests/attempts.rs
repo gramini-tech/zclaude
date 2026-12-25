@@ -341,6 +341,10 @@ async fn a_login_with_no_newer_token_sits_out_briefly_and_the_client_is_told_who
     assert!(*until - now <= 30_000, "not minutes for one refusal");
     let next = send(&url).await;
     assert_eq!(next.status(), 503);
+    let again = next.headers().get("x-cdeck-again").unwrap();
+    let again: u64 = again.to_str().unwrap().parse().unwrap();
+    let wait = again - now;
+    assert!((60_000..90_000).contains(&wait), "in {wait} ms");
     let text = next.text().await.unwrap();
     assert!(
         text.contains("roomy sits out for 1 min: its login was refused"),

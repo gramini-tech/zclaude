@@ -169,6 +169,51 @@ async fn a_turn_that_failed_leaves_its_wake_blocked() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn work_that_no_account_had_room_for_goes_on_by_itself_and_only_once() {
+    let mut rig = Rig::new(vec![
+        Says::Full(700),
+        Says::Full(700),
+        Says::Call("look", json!({ "ops": [{ "list": { "path": "." } }] })),
+        Says::Words("the work is done"),
+    ]);
+    rig.say("do the work").await;
+    let ends = |rig: &Rig| -> Vec<TurnEnd> {
+        let bodies = rig.bodies().into_iter();
+        bodies
+            .filter_map(|b| match b {
+                Body::Ended { how, .. } => Some(how),
+                _ => None,
+            })
+            .collect()
+    };
+    let TurnEnd::Failed(fault) = ends(&rig).remove(0) else {
+        panic!("{:?}", ends(&rig));
+    };
+    assert!(fault.next.contains("goes on by itself at "), "{fault:?}");
+    woken(&rig, 2).await;
+    assert_eq!(ends(&rig).last(), Some(&TurnEnd::Done));
+    let words = rig.last_words();
+    assert!(words.contains("An account may have room again"), "{words}");
+    assert_eq!(
+        results(&rig),
+        [
+            ("room1".to_owned(), WakeResult::Nothing),
+            ("room2".to_owned(), WakeResult::Done)
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_for_room_ends_with_the_next_turn_that_had_it() {
+    let mut rig = Rig::new(vec![Says::Full(60_000), Says::Words("here it is")]);
+    rig.say("do the work").await;
+    assert!(rig.journal.is_waiting_for_a_wake());
+    rig.say("now?").await;
+    assert_eq!(results(&rig), [("room1".to_owned(), WakeResult::Dropped)]);
+    assert!(!rig.journal.is_waiting_for_a_wake());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn going_back_does_not_start_a_wake_that_is_long_over() {
     let mut rig = Rig::new(vec![]);
     rig.journal.append(overdue("w0", 0)).unwrap();

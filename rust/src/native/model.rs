@@ -165,11 +165,12 @@ impl Model {
         if let Some(plan) = plan.and_then(|name| name.to_str().ok()) {
             return Err(Broken::For(NoReply::Program(plan.to_owned())));
         }
-        if !status.is_success() {
-            let text = response.text().await.unwrap_or_default();
-            return Err(refusal(status.as_u16(), &text));
-        }
         let said = |name: &str| response.headers().get(name)?.to_str().ok()?.parse().ok();
+        if !status.is_success() {
+            let again_ms = said("x-cdeck-again");
+            let text = response.text().await.unwrap_or_default();
+            return Err(refusal(status.as_u16(), &text, again_ms));
+        }
         reader.served.window = said("x-cdeck-window");
         reader.served.output = said("x-cdeck-output");
         let mut chunks = response.bytes_stream();
@@ -216,7 +217,7 @@ fn says_too_long(message: &str) -> bool {
 }
 
 /// What an answer that is no stream means.
-fn refusal(status: u16, text: &str) -> Broken {
+fn refusal(status: u16, text: &str, again_ms: Option<u64>) -> Broken {
     let message = serde_json::from_str::<Value>(text)
         .ok()
         .and_then(|v| v.pointer("/error/message")?.as_str().map(str::to_owned))
@@ -229,7 +230,9 @@ fn refusal(status: u16, text: &str) -> Broken {
     } else {
         message
     };
-    Broken::For(NoReply::Failed(Fault::new(what)))
+    let mut fault = Fault::new(what);
+    fault.again_ms = again_ms;
+    Broken::For(NoReply::Failed(fault))
 }
 
 /// The `data:` lines of a stream, whatever the pieces it comes in.

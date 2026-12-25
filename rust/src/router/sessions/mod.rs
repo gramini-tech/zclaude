@@ -332,7 +332,7 @@ impl Sessions {
         let Some(name) = name else { return Ok(()) };
         if crate::harness::find(harness).is_some_and(crate::harness::Harness::signs_in) {
             let machine = crate::model::router_state::hostname();
-            let logins = crate::mcp::logins::read(&self.home, &machine);
+            let logins = crate::harness::agent::logins::read(&self.home, &machine);
             return if logins
                 .iter()
                 .any(|login| login.agent == harness && login.profile == name)

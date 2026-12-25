@@ -2,7 +2,6 @@
 //! research task to an agent in a session of its own; `cdeck setup mcp`, which registers it (and a subagent
 //! that uses it) in Claude Code's config.
 
-pub mod logins;
 pub(crate) mod register;
 mod server;
 mod task;

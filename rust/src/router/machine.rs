@@ -889,7 +889,7 @@ impl Machine {
     /// login; the router calls it every few minutes). A reading that fails leaves room.
     pub fn refresh_harness_usage(&self) {
         let machine = crate::model::router_state::hostname();
-        let room: HashMap<String, bool> = crate::mcp::logins::read(&self.home, &machine)
+        let room: HashMap<String, bool> = crate::harness::agent::logins::read(&self.home, &machine)
             .into_iter()
             .map(|login| {
                 let has = blocking(|| login.has_room());
@@ -926,7 +926,7 @@ impl Machine {
             .harness_room
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::mcp::logins::read(&self.home, &machine)
+        crate::harness::agent::logins::read(&self.home, &machine)
             .into_iter()
             .map(|login| login.profile)
             .filter(|name| room.get(name).copied().unwrap_or(true))

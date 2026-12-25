@@ -36,6 +36,8 @@ enum Says {
     Words(&'static str),
     Call(&'static str, Value),
     TooLong,
+    /// No account has room until so many milliseconds from now.
+    Full(u64),
     /// Not me: ask this plan's program.
     Program(&'static str),
 }
@@ -53,6 +55,11 @@ fn stream(says: &Says) -> Answer {
         Says::TooLong => {
             let error = json!({"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 9 tokens > 8 maximum"}});
             return Answer::status(400, &error.to_string());
+        }
+        Says::Full(ms) => {
+            let at = (wake::now_ms() + ms).to_string();
+            let text = json!({"error":{"message":"nobody has room"}}).to_string();
+            return Answer::status(503, &text).with_header("x-cdeck-again", &at);
         }
         Says::Program(plan) => {
             return Answer::status(421, "{}").with_header("x-cdeck-program", plan);

@@ -105,6 +105,9 @@ impl Wakes {
     /// What is said for a wake; `None` when its check wants more time.
     async fn words(&mut self, later: &Later) -> Option<String> {
         let (id, prompt) = (&later.id, &later.prompt);
+        if is_for_room(later) {
+            return Some(prompt.clone());
+        }
         let Some(check) = &later.check else {
             let late = now_ms().saturating_sub(later.due_ms);
             let late = if late < LATE_MS {
@@ -173,6 +176,7 @@ pub fn settle(journal: &Journal, how: &TurnEnd, did: bool) -> Result<(), LogErro
         TurnEnd::Done if journal.is_waiting_for_a_wake() => WakeResult::Progress,
         TurnEnd::Done if !did => WakeResult::Nothing,
         TurnEnd::Done => WakeResult::Done,
+        TurnEnd::Failed(fault) if fault.again_ms.is_some() => WakeResult::Nothing,
         TurnEnd::Stopped | TurnEnd::Refused | TurnEnd::Failed(_) => WakeResult::Blocked,
     };
     for (later, late_ms) in woken {
@@ -182,6 +186,46 @@ pub fn settle(journal: &Journal, how: &TurnEnd, did: bool) -> Result<(), LogErro
             result,
         })?;
     }
+    Ok(())
+}
+
+/// The names of the wakes that a session sets for itself when no account has room for it.
+const ROOM: &str = "room";
+
+fn is_for_room(later: &Later) -> bool {
+    later.id.as_str().starts_with(ROOM)
+}
+
+/// A turn ends as `how`: one that no account had room for goes on by itself once one may have it,
+/// and any other end leaves nothing to wait for. A child's is over: its parent has the answer.
+pub fn for_room(journal: &Journal, how: &mut TurnEnd) -> Result<(), LogError> {
+    for later in journal.laters().iter().filter(|later| is_for_room(later)) {
+        journal.append(Body::Woke {
+            later: later.id.clone(),
+            late_ms: 0,
+            result: WakeResult::Dropped,
+        })?;
+    }
+    let TurnEnd::Failed(fault) = how else {
+        return Ok(());
+    };
+    let Some(due_ms) = fault.again_ms.filter(|_| journal.opened().parent.is_none()) else {
+        return Ok(());
+    };
+    fault.next = format!(
+        "It goes on by itself at {}, when an account may have room again. Stop calls that off.",
+        crate::model::time::local_clock(due_ms, now_ms())
+    );
+    let events = journal.events()?;
+    let laters = events.iter().filter(|e| matches!(e.body, Body::Later(_)));
+    journal.append(Body::Later(Later {
+        id: ItemId(format!("{ROOM}{}", laters.count() + 1)),
+        due_ms,
+        prompt: "An account may have room again. Go on with the work from where it stopped."
+            .to_owned(),
+        check: None,
+        every_ms: None,
+    }))?;
     Ok(())
 }
 

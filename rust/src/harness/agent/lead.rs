@@ -130,7 +130,7 @@ impl Lead {
             return Ok(None);
         };
         let machine = opened.machine.clone();
-        let found = crate::mcp::logins::read(start.journal.home(), &machine)
+        let found = super::logins::read(start.journal.home(), &machine)
             .into_iter()
             .find(|login| login.agent == agent.row.id && login.profile == profile);
         match found {
@@ -140,8 +140,8 @@ impl Lead {
                 agent.row.name
             ))
             .with_next(format!(
-                "Sign in again with `{}`, or open the session without a login.",
-                agent.row.sign_in_line(None).unwrap_or_default()
+                "Sign in again with `cdeck account agent {} {profile}`, or open the session without a login.",
+                agent.row.id
             ))),
         }
     }

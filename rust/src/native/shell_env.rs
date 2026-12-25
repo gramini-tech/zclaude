@@ -47,7 +47,8 @@ pub fn program(env: &Env, name: &str) -> Option<PathBuf> {
     if let Some(found) = env.program(name) {
         return Some(found);
     }
-    if cfg!(windows) {
+    // A test names the shell that it means: the person's own would lead it to their real programs.
+    if cfg!(windows) || (cfg!(test) && env.get("SHELL").is_none()) {
         return None;
     }
     let shell = shell_of(env);

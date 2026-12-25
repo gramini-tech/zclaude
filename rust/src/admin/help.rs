@@ -206,6 +206,11 @@ const ACCOUNT: &str = r#"Manage accounts
                                   while its login has expired or the service is failing
   cdeck account unlock <name>   give it back to the router
   cdeck account check [--fix]   check every profile and this shell; --fix relinks shares
+  cdeck account agent [<agent> <name> [--remove]]
+                                  the agents that work here with a program of their own, and a
+                                  login of one beside its own: its program signs in, in a folder
+                                  that only this login uses. Research that the router gives to
+                                  an agent goes to these logins
   cdeck account shell <name>    a terminal where plain `claude` is that account, until you exit
   cdeck account env <name>      the same variables, printed for a script to evaluate
   cdeck account roles           each profile's roles, the routing mode and the subagent map

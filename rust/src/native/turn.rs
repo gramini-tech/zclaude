@@ -181,6 +181,7 @@ impl Loop {
             if how == TurnEnd::Done {
                 how = self.hear_children(cancel).await?;
             }
+            wake::for_room(&self.journal, &mut how)?;
             if let TurnEnd::Failed(fault) = &how {
                 let more = json!({ "error": fault.what });
                 self.moment(hooks::STOP_FAILURE, "", more).await;

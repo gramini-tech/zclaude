@@ -15,6 +15,7 @@ pub mod claude_bin;
 mod client;
 pub mod clock;
 mod cmd_add;
+mod cmd_agent;
 mod cmd_lock;
 mod cmd_login;
 mod cmd_manage;
@@ -57,7 +58,7 @@ pub fn api(
     api::api(ctx, call)
 }
 
-const SUBCOMMANDS: [&str; 16] = [
+const SUBCOMMANDS: [&str; 17] = [
     "add",
     "list",
     "show",
@@ -74,6 +75,7 @@ const SUBCOMMANDS: [&str; 16] = [
     "lock",
     "unlock",
     "providers",
+    "agent",
 ];
 
 /// The `cdeck account` commands this area owns.
@@ -94,6 +96,7 @@ pub fn command(
         Some("rename") => cmd_manage::rename(parsed, env),
         Some("share") => cmd_manage::share(parsed, env),
         Some("providers") => cmd_model::providers(parsed),
+        Some("agent") => cmd_agent::command(parsed, env),
         Some("roles") => roles::command(parsed, env),
         Some("lock") => cmd_lock::lock(parsed, env),
         Some("unlock") => cmd_lock::unlock(parsed, env),

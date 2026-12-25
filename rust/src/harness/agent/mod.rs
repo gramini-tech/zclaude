@@ -5,12 +5,14 @@
 //! other tool; its files are read and written here, through the same gate.
 //!
 //! [`client`] is the wire, [`lead`] the task that runs one session, [`updates`] turns what the
-//! agent says into events, [`permit`] answers what it asks for, [`rows`] the table.
+//! agent says into events, [`permit`] answers what it asks for, [`rows`] the table, [`logins`]
+//! the logins of an agent beside its own.
 
 mod client;
 #[cfg(test)]
 pub(crate) mod fake;
 mod lead;
+pub mod logins;
 mod permit;
 mod rows;
 #[cfg(test)]
@@ -81,12 +83,14 @@ impl Agent {
     }
 
     /// Its program on this machine: the daemon's own `PATH` has less than the person's shell.
-    fn found(&self, env: &Env) -> Option<PathBuf> {
+    #[must_use]
+    pub fn found(&self, env: &Env) -> Option<PathBuf> {
         let own = self.program.clone().filter(|program| program.is_file());
         own.or_else(|| shell_env::program(env, &self.row.program))
     }
 
-    fn missing(&self) -> Fault {
+    #[must_use]
+    pub fn missing(&self) -> Fault {
         Fault::new(format!("{} is not installed here.", self.row.name))
             .with_next(self.row.install.clone())
     }

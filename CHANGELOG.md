@@ -7,7 +7,8 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck self install` moves a machine from 0.7.0: `~/.zclaude` becomes `~/.cdeck` by one rename and stays as a link, so
   every profile keeps its login and an open session goes on. Services, the renewal schedule, shims, secrets, the MCP
   entry and the VS Code item move to the new name. An interrupted move is finished by running it again.
-- `cdeck self restore-home` gives the machine back to 0.7.0.
+- `cdeck self restore-home` gives the machine back to 0.7.0. Accounts of a kind that 0.7.0 does not know, which it would
+  delete, are set aside and come back with the next move.
 - For this one release the daemon also reads the variables, headers and paths that a session opened by 0.7.0 sends.
 - 0.7.0's `self update` refuses this version, because the binary answers with another name. Use the installer once.
 - `cdeck run "<prompt>"` does a piece of work without a screen, with Native, cdeck's own harness. The session belongs to
@@ -36,6 +37,8 @@ The program, its folder, its variables, its services and its extension are calle
   for your word. Roles are read from `agents/*.md`; `reader` is built in and is heard only for what it can quote.
 - `later` wakes a session at a time, or when a command that it names succeeds; until then no model is asked. `/loop` runs
   on it. What was missed while the machine slept comes once. Stop calls wakes off and stops the children.
+- Work that no account has room for goes on by itself when one may have it again. The session says at what time, and Stop
+  calls it off.
 - A session can go back to an earlier prompt. The files that edits and commands changed since then go back with it,
   except where somebody else changed them; those are named.
 - A conversation is folded up only when the next request would not fit, at the window of the model or the
@@ -84,6 +87,8 @@ The program, its folder, its variables, its services and its extension are calle
 - Any agent that speaks the Agent Client Protocol is a harness of its own: a row in `rust/assets/agents.json`.
   Antigravity is offered; nine others have their row and are offered once they have been run here. What the agent asks
   leave for goes through Native's gate, with your rules, hooks and modes, and is granted for that one call only.
+- `cdeck account agent <agent> <name>` adds another login of such an agent. Its own program signs in, in a folder that only
+  this login uses; `--remove` takes it away again.
 - A research subagent that Antigravity takes, and the `antigravity_task` tool, are sessions now: you can read them, stop
   them and go on with them like any other, and they may only read. `harness-sessions.json` and the folder of transcripts
   are gone; the session's log has both.

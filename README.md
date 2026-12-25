@@ -1,7 +1,8 @@
 # cdeck
 
-Run [Claude Code](https://claude.com/claude-code) on more than one account, and keep one session
-going across them.
+One command deck for the coding sessions on your machine. Run [Claude Code](https://claude.com/claude-code) on more
+than one account and keep a session going across them, or run cdeck's own harness, Native, on nearly any provider. See
+what every session does, answer what it asks and give it work, from a terminal, a browser or your editor.
 
 <p align="center">
   <img src="site/logo.svg" alt="cdeck" width="560">
@@ -9,13 +10,13 @@ going across them.
 
 <p align="center"><a href="https://gramini-tech.github.io/zclaude/">gramini-tech.github.io/zclaude</a></p>
 
-Every command, with the options each takes, is in `cdeck help` and `cdeck help <topic>` (start,
+Every command, with the options each takes, is in `cdeck help` and `cdeck help <topic>` (start, run,
 switch, account, usage, router, sync, setup, self). This page explains how it all works.
 
-cdeck was rewritten from Node.js into Rust in December 2026 and is now one binary of about 6.7 MB.
-A daemon of its own routes the requests and serves one API to the command line, the VS Code item
-and the web console. It reads the files the Node version wrote, so a machine moves to it and back
-without losing a profile or a setting.
+cdeck is one binary, written in Rust. A daemon of its own routes the requests, keeps the sessions and serves one API to
+the command line, the VS Code item and the web console. Version 0.7.0 and older
+had another name: `cdeck self install` moves a machine from that version with its accounts and logins, and `cdeck self restore-home` moves
+it back.
 
 ## The thing it fixes
 
@@ -94,6 +95,9 @@ http://ml.lan:8003`), so your Claude window lasts through a lot more work.
 uses first the room that resets first and keeps as reserve the room that lasts, so a week of demand
 on several accounts stalls less ([the order it picks in](#the-order-earliest-deadline-first)).
 
+**Leave a session alone.** A session of [cdeck's own](#sessions-that-stay-native-and-the-deck) belongs to the daemon. It
+goes on when you close the window, and its questions wait in one place, where you answer them from any surface.
+
 **Know what is left before you start.** Claude Code says nothing about your remaining quota until it
 stops you. `cdeck usage` says it ([below](#how-much-of-each-plan-is-left)), and the same table is
 in the launch menu and in the VS Code status bar item.
@@ -105,8 +109,10 @@ in the launch menu and in the VS Code status bar item.
 - **Routing covers the sessions started on this machine.** With the shims installed that is every new
   claude; without them, only `cdeck <profile>` launches. A single router handles them all, kept running
   by the operating system; when it is not answering, a session starts unrouted.
-- **It never logs your prompts.** The router records the class, the account, the model id, the
-  status, the duration and the token counts. No prompts, no responses, and no flag that changes it.
+- **The router never logs your prompts.** It records the class, the account, the model id, the
+  status, the duration, the token counts and which session asked for what purpose. No prompts, no responses, and no
+  flag that changes it. A session keeps its own history on this machine, as Claude Code does
+  ([Security and privacy](#security-and-privacy)).
 - **macOS and Linux are the tested platforms.** The installer and the services (launchd, systemd)
   are for them. Each release also carries `cdeck-x86_64-pc-windows-msvc.exe`: put it on your PATH
   as `cdeck.exe`; the scheduled token renewal is something you set up yourself there.
@@ -115,8 +121,8 @@ in the launch menu and in the VS Code status bar item.
 
 ## Install
 
-Pick one. All of them end with a `cdeck` command on your PATH. Every command but `help`, `version`
-and `self` refuses, naming the install command to run, while Claude Code itself is missing.
+Pick one. All of them end with a `cdeck` command on your PATH. Claude accounts need Claude Code, which the installer
+puts in where it is missing. Every other account works without it, on Native.
 
 ```sh
 curl -fsSL https://gramini-tech.github.io/zclaude/install | bash   # macOS or Linux, arm64 or x86_64
@@ -134,7 +140,7 @@ not run.
 **From source.** A recent Rust toolchain, then:
 
 ```sh
-git clone https://github.com/gramini-tech/zclaude.git && cd cdeck
+git clone https://github.com/gramini-tech/zclaude.git cdeck && cd cdeck
 cargo build --release --manifest-path rust/Cargo.toml
 rust/target/release/cdeck self install
 ```
@@ -330,6 +336,8 @@ cdeck account logout work                # sign out of that profile only
 cdeck account rename work acme           # change the name; directory and login stay
 cdeck account remove work                # delete the profile, its login and its directory
 cdeck account check [--fix]              # check every profile and this shell; --fix relinks shares
+cdeck account agent                      # agents with a program of their own, and their logins
+cdeck account agent antigravity work     # a second login of one: its own program signs in, in a folder of its own
 ```
 
 The first word is treated as a profile only when a profile by that name exists; a name that
@@ -633,8 +641,8 @@ cdeck account add bedrock --provider amazon-bedrock --set region=eu-west-1 \
   --limits '{"plan":"metered","dailyBudgetUsd":10}'             # asks for the key
 ```
 
-These accounts serve models through the router, to Native and to work that a Claude Code session hands on. No Claude
-Code session starts on one. The providers are rows of [a table](rust/assets/providers.json); a new one is a row, never
+These accounts serve models through the router, to Native and to work that a Claude Code session hands on.
+`cdeck gpt` starts Native on one, since Claude Code itself cannot. The providers are rows of [a table](rust/assets/providers.json); a new one is a row, never
 code. There are three ways in, and a provider has one or more of them:
 
 - **A key**, kept in the same store as your other keys. Say how it is paid for with `--limits`, since a key does not tell:
@@ -852,6 +860,47 @@ takes `--yes`) deletes the whole vault from Drive, for every machine.
 `CDECK_GOOGLE_CLIENT_ID` and `CDECK_GOOGLE_CLIENT_SECRET` use an OAuth client of your own; by
 default cdeck reads Gramini's published installed-app client from `gramini.com/zclaude/google-oauth.json`
 (Google documents such a client's secret as not confidential).
+
+## Sessions that stay: Native and the deck
+
+Native is cdeck's own harness: the program that turns a prompt into model requests, runs the tools and keeps the
+conversation. It reads what Claude Code reads (`CLAUDE.md` files, rules, skills, commands, hooks, MCP servers and
+permission rules) and starts with fewer tokens. Its sessions belong to the daemon.
+
+```sh
+cdeck work --on native                   # Native on this terminal, on that account
+cdeck use work --harness native          # ... every time cdeck starts that account
+cdeck run "fix the failing test"         # one piece of work without a screen; exit code 0, 1, or 3 when it asks
+cdeck run --on claude-code "..."         # the same, done by your installed Claude Code
+cdeck run --in cdeck-tools "..."         # ... in a podman container that gets the project and no login
+cdeck sessions                           # what is open, and the ids; the start of an id is enough
+cdeck attach 3f2a                        # see a session and talk to it here; Ctrl-C twice leaves it at work
+cdeck move 3f2a --as personal            # another account or harness goes on with its work
+cdeck open                               # the deck in a browser
+cdeck acp                                # what an editor starts (Zed, JetBrains): cdeck setup editor --acp
+```
+
+**The deck** is the console's Sessions page. Open questions stand at the top, the longest wait first, then a card for
+each session, of Claude Code as of Native. A session opens with its whole history and its live turn, and takes what you
+type. The first answer to a question counts, wherever it was given.
+
+**A question seldom stops the work.** Native says what it recommends. What can be undone it does at once, marked as
+assumed, and you can overturn it. What cannot be undone waits for you, while the other items go on.
+
+**A full account does not end it either.** The next account takes over in the middle of a session. With none left, the
+session goes on by itself when one may have room again and says at what time; Stop calls that off.
+
+**It works by rules.** An item of its list closes only with a command that ran after the last edit. A second fix that
+failed, a loosened test or a raised timeout puts one line into the result. `cdeck stats` counts how often each rule
+fired, and what every session used and for what.
+
+**A project keeps what it taught**, in a `.cdeck/` folder that git carries to your other machines. `cdeck remember
+"always start the emulator first"` adds to it at once. The house goes over a project's sessions when they have been quiet
+for ten minutes, for at most 1% of the project's tokens, and commits that folder alone. `cdeck house` shows what it
+changed and `cdeck house undo <id>` takes it back; `house = false` in `.cdeck/project.toml` switches it off.
+
+[docs/harness.md](docs/harness.md) describes a session's log and the API; [docs/deck.md](docs/deck.md) says where this
+is going.
 
 ## In VS Code
 
@@ -1321,8 +1370,19 @@ profile in needs a browser and so a terminal.
   over an encrypted VPN (Tailscale, WireGuard). The proxied paths ignore cookies entirely, so a
   hostile page in your browser cannot make the browser spend your quota; the console takes a cookie
   those paths never accept.
-- **The router's request log is metadata only**: class, target, account, model id, status, duration
-  and token counts. No prompts and no responses, not behind a flag, and no setting turns it on.
+- **The router's request log is metadata only**: class, target, account, model id, status, duration,
+  token counts, session and purpose. No prompts and no responses, not behind a flag, and no setting turns it on. It is
+  kept for 90 days.
+- **A session keeps what was said and done**, in `~/.cdeck/sessions/<id>`, readable by you alone and never synced:
+  prompts, replies, and what commands printed. Text that looks like a secret is masked where output is shown or sent to
+  a model. A session goes 90 days after its last event and full outputs after 7; `cdeck sessions rm <id>` removes one
+  now.
+- **What a Native session can touch.** On macOS and Linux the system keeps its commands from writing outside the project
+  and from reading where logins are kept; on Windows it asks before each command that does more than read. The network
+  is open to commands everywhere, so a command can send what it can read. `cdeck run --in <image>` on Linux closes that
+  too.
+- **A project's `.cdeck/` folder is committed**, so nothing goes into it that holds a secret, a name, a mail address or a
+  path of yours. What fails that check stays on the machine.
 - **Sync** keeps its secrets (the Google sign-in, the vault key, the device key) in your credential
   store and everything else encrypted, in your own Drive. [The cdeck privacy
   policy](https://gramini.com/privacy/zclaude) says what sits where. Secrets are masked in every log
@@ -1330,7 +1390,7 @@ profile in needs a browser and so a terminal.
 
 ## Performance
 
-cdeck sits in the path of every Claude Code request on a machine, so it is built to cost nothing
+cdeck sits in the path of every request on a machine, so it is built to cost nothing
 you notice. `rust/bench/gate10.py` measures it against a fake Anthropic API that streams replies in
 chunks, comparing requests through the daemon with requests made directly. Measured on an
 Apple-silicon MacBook Pro, 20 Dec 2026:

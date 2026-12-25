@@ -71,6 +71,8 @@ format number.
 
 A wake that is due is `said` by the harness with the wake's `id`, and `woke` says what came of it when that turn ends.
 What was missed while the machine slept comes at once, in one turn. A stop calls the wakes of a session off.
+A turn that no account had room for sets a wake by itself, whose `id` starts with `room`; its `ended` holds the time in
+`again_ms`.
 
 ### Shared values
 
@@ -319,3 +321,23 @@ A permission is the editor's own dialog, with each grant as an option. A questio
 elsewhere it is written into the conversation and the next prompt answers it. `/compact` folds the conversation up and is
 answered when that is over. The MCP servers that an editor offers are not used: a session has those of the project and
 the account.
+
+## Comparing with stock Claude Code
+
+`rust/bench/audit.py` reads a log or a Claude Code transcript with one set of definitions, written at its head.
+`rust/bench/harness.py` runs tasks under several arms and prints a verdict a hypothesis;
+`rust/bench/tasks.example.json` shows the shape of a plan. Neither is part of any gate.
+
+The hypotheses: H1 weighted tokens per accepted task at most 0.70 of stock (95% interval below 0.85), H2 model calls at
+most 0.70 and 1.5 calls a turn, H3 as many accepted results, H4 at most half the false claims of done, H5 fewer stops
+and corrections, H6 at most 60 MB, H7 at most a quarter of the time standing still, H8 corrected mistakes return half
+as often. The plan states a condition on the interval for H1 only; for H2 the runner also wants the whole interval
+below 1.0.
+
+### Results
+
+No run has been made yet.
+
+| H   | measure | stock | native | ratio [95%] | verdict |
+| --- | ------- | ----- | ------ | ----------- | ------- |
+|     |         |       |        |             |         |

@@ -194,6 +194,41 @@ fn going_back_gives_the_old_version_its_folder_settings_and_secrets() {
 }
 
 #[test]
+fn accounts_that_the_old_version_would_drop_wait_for_the_move_back() {
+    let w = World::new();
+    w.adopt();
+    let (mut registry, _) = Registry::read(&w.home().registry(), Path::new("/"));
+    let work = registry.get("work").unwrap().clone();
+    let openai = ProviderId::parse("openai").unwrap();
+    for name in ["gpt", "taken"] {
+        let mut profile = work.clone();
+        name.clone_into(&mut profile.name);
+        profile.provider = openai;
+        profile.login = None;
+        registry.profiles.push(profile);
+    }
+    registry.write(&w.home().registry()).unwrap();
+
+    let back = restore(&w.home(), &w.machine()).unwrap();
+    assert!(back.left[0].contains("gpt, taken"), "{:?}", back.left);
+    let old = Home::at(w.path(".zclaude"));
+    let (mut left, _) = Registry::read(&old.registry(), Path::new("/"));
+    assert_eq!(left.names(), ["work"]);
+    // The old version writes the file, with an account of its own by one of the names.
+    let mut taken = work;
+    "taken".clone_into(&mut taken.name);
+    left.profiles.push(taken);
+    left.write(&old.registry()).unwrap();
+
+    w.adopt();
+    let (again, _) = Registry::read(&w.home().registry(), Path::new("/"));
+    assert_eq!(again.names(), ["gpt", "taken", "work"]);
+    assert_eq!(again.get("gpt").unwrap().provider, openai);
+    assert_eq!(again.get("taken").unwrap().provider, ProviderId::Anthropic);
+    assert!(!w.home().root().join(ASIDE).exists());
+}
+
+#[test]
 fn the_old_services_end_under_the_names_they_were_installed_with() {
     let w = World::new();
     let agents = w.path("Library/LaunchAgents");

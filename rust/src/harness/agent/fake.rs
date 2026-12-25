@@ -305,7 +305,7 @@ const SESSION: &str = "fake-session";
 /// in `<dir>/seen`. Its modes: `text` (when there is none), `ask`, `ask2`, `unknown`, `plan`,
 /// `read`, `write`, `say` (what `<dir>/words` holds), `slow`, `silent`, `hang`, `cancel`, `die`, `signin`, `mute`, `lost`,
 /// `noload`, `nosys`, `noversion`. A sign-in it has none of: the `login` subcommand writes
-/// `<dir>/login`. Its process id is in `<dir>/pid`.
+/// its `HOME` to `<dir>/login`, unless the mode is `nologin`. Its process id is in `<dir>/pid`.
 pub(super) fn program(dir: &std::path::Path) -> std::path::PathBuf {
     let program = dir.join("agent");
     let text = AGENT.replace("DIR", &dir.to_string_lossy().replace('\\', "/"));
@@ -406,7 +406,8 @@ answered() { while IFS= read -r more; do log "$more"; [[ $more == *"\"id\":\"$1\
 mode() { cat "$dir/mode" 2>/dev/null; }
 call() { upd "{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"c1\",\"title\":\"Listing\",\"kind\":\"$1\",\"status\":\"pending\",\"rawInput\":$2}"; }
 if [ "$1" = login ]; then
-  printf 'signed in\n' >"$dir/login"
+  [[ $(mode) == nologin ]] && exit 1
+  printf '%s\n' "$HOME" >"$dir/login"
   exit 0
 fi
 echo $$ >"$dir/pid"

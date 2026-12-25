@@ -202,7 +202,7 @@ pub async fn run(
             cwd.display()
         )));
     }
-    let logins = super::logins::read(&backend.home, &backend.machine);
+    let logins = crate::harness::agent::logins::read(&backend.home, &backend.machine);
     if logins.is_empty() {
         return Some(sign_in_error(
             "no Antigravity login is set up on this machine",

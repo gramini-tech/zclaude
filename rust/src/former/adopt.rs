@@ -24,6 +24,7 @@ use crate::model::keychain::{self, Keychain};
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
 use crate::model::store;
+use crate::providers::ProviderId;
 use crate::service::defs::{self, Def, Schedule};
 use crate::service::manager::Run;
 use crate::service::names::Place;
@@ -92,6 +93,10 @@ const NEW: Name = Name {
 /// There while secrets are still to be moved: a session over SSH cannot open the Keychain, so
 /// the daemon finishes the job from the desktop session ([`finish_secrets`]).
 const SECRETS_LEFT: &str = "secrets-to-move";
+
+/// The accounts that 0.7.0 cannot read and would drop when it next writes `profiles.json`. They
+/// wait here for the move back.
+const ASIDE: &str = "profiles-aside.json";
 
 /// What a move needs from the machine; a test gives its own.
 pub struct Machine<'a, K: Keychain> {
@@ -180,6 +185,7 @@ pub fn adopt<K: Keychain>(home: &Home, machine: &Machine<'_, K>) -> io::Result<M
     let bin = home.root().join("bin");
     moved.shims = bin.join("claude").exists() || bin.join("claude.exe").exists();
     clear_traces(&OLD, home, machine, &mut moved);
+    put_back(home)?;
     let secrets = move_secrets(home, machine.env, machine.keychain, &OLD, &NEW);
     settle_secrets(home, machine.env, &secrets);
     moved.secrets = secrets.moved;
@@ -203,6 +209,7 @@ pub fn restore<K: Keychain>(home: &Home, machine: &Machine<'_, K>) -> io::Result
     rename_settings(home, &NEW, &OLD)?;
     clear_traces(&NEW, home, machine, &mut moved);
     let _ = fs::remove_file(home.root().join(SECRETS_LEFT));
+    moved.left.extend(set_aside(home)?);
     if let Some(old) = sibling(home).filter(|_| home.root().is_dir()) {
         if is_real_dir(&old) {
             return Err(io::Error::other(format!(
@@ -235,6 +242,46 @@ fn settle_secrets(home: &Home, env: &Env, done: &Secrets) {
     if done.left.is_empty() && keychain::available(env) {
         let _ = fs::remove_file(home.root().join(SECRETS_LEFT));
     }
+}
+
+/// Whether 0.7.0 reads the account: it has none of the provider table, and one way in for each
+/// provider.
+fn is_known_to_the_old(profile: &Profile) -> bool {
+    profile.auth.is_none() && !matches!(profile.provider, ProviderId::Keyed(_))
+}
+
+/// Take the accounts that the old version would drop out of its sight, and say which.
+fn set_aside(home: &Home) -> io::Result<Option<String>> {
+    let (mut registry, _) = Registry::read(&home.registry(), Path::new("/"));
+    let all = std::mem::take(&mut registry.profiles);
+    let (known, aside): (Vec<_>, Vec<_>) = all.into_iter().partition(is_known_to_the_old);
+    if aside.is_empty() {
+        return Ok(None);
+    }
+    let aside = Registry { profiles: aside };
+    aside.write(&home.root().join(ASIDE))?;
+    Registry { profiles: known }.write(&home.registry())?;
+    Ok(Some(format!(
+        "zclaude 0.7.0 has no use for {}: kept, and there again when you move back to cdeck.",
+        aside.names().join(", ")
+    )))
+}
+
+/// The accounts set aside, among the others again. A name taken since then keeps its new meaning.
+fn put_back(home: &Home) -> io::Result<()> {
+    let file = home.root().join(ASIDE);
+    if !file.is_file() {
+        return Ok(());
+    }
+    let (aside, _) = Registry::read(&file, Path::new("/"));
+    let (mut registry, _) = Registry::read(&home.registry(), Path::new("/"));
+    for profile in aside.profiles {
+        if registry.get(&profile.name).is_none() {
+            registry.profiles.push(profile);
+        }
+    }
+    registry.write(&home.registry())?;
+    fs::remove_file(file)
 }
 
 fn end_services<K: Keychain>(
