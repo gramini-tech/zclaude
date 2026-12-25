@@ -641,9 +641,12 @@ mod tests {
             "$@" <"$from" 2>&1 3<&- 4>&- & child=$!
             { cat <&3 >/dev/null; kill -TERM -- -$child; sleep 0.3; kill -KILL -- -$child; } >/dev/null 2>&1 4>&- &
             wait $child; echo "exit $?" >&4"#;
-        let mut command = Command::new(crate::native::shell_env::bash());
-        command.args(["-c", script, "keep"]).args(args);
-        command
+        let args: Vec<OsString> = ["-c", script, "keep"]
+            .into_iter()
+            .map(OsString::from)
+            .chain(args)
+            .collect();
+        crate::native::shell_env::command(crate::native::shell_env::bash(), &args)
     }
 
     fn shell(cx: &Cx, input: &Value) -> (RunEnd, String) {

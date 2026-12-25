@@ -112,6 +112,46 @@ fn beside_git(told: Option<OsString>, path: &OsStr, programs: Option<OsString>) 
         .find(|program| program.is_file())
 }
 
+/// `program` with `args`, each of which reaches it as it is. Windows hands a program one line, and
+/// the bash that comes with Git takes it apart by rules of its own, where `\\` becomes `\`.
+#[must_use]
+pub fn command(program: &OsStr, args: &[OsString]) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        let name = Path::new(program).file_stem().unwrap_or_default();
+        if ["bash", "sh"]
+            .iter()
+            .any(|shell| name.eq_ignore_ascii_case(shell))
+        {
+            for arg in args {
+                command.raw_arg(quoted(&arg.to_string_lossy()));
+            }
+            return command;
+        }
+    }
+    command.args(args);
+    command
+}
+
+/// `arg` as Cygwin's runtime, which is in Git's bash, reads it back (`globify` in its `dcrt0.cc`).
+#[cfg(any(windows, test))]
+fn quoted(arg: &str) -> String {
+    // It leaves alone what begins like a path, so the first letter of one stands by itself.
+    let is_path = match arg.as_bytes() {
+        [drive, b':', ..] => drive.is_ascii_alphabetic(),
+        bytes => bytes.starts_with(br"\\"),
+    };
+    let (first, rest) = arg.split_at(usize::from(is_path));
+    let first = match first {
+        "" => String::new(),
+        first => format!("'{}'", first.replace('\\', r"\\")),
+    };
+    let rest = rest.replace('\\', r"\\").replace('"', r#"\""#);
+    format!("{first}\"{rest}\"")
+}
+
 fn shell_of(env: &Env) -> String {
     env.get("SHELL").unwrap_or("/bin/sh").to_owned()
 }
@@ -202,6 +242,39 @@ mod tests {
             Some(found)
         );
         assert_eq!(beside_git(None, other.as_os_str(), None), None);
+    }
+
+    #[test]
+    fn what_bash_is_given_reaches_it_as_it_is() {
+        let given = [
+            r"a\b \d+ \\ c",
+            r#"say "hi" \"x\" 'y' $HOME `z`"#,
+            "two\nlines *.txt {a,b} ~",
+            r"ends in \",
+            r"C:\a b\c.sh",
+            r#"C:\a\b.exe "x y""#,
+            r"\\host\share",
+            "",
+        ];
+        for one in given {
+            let script = r#"printf '%s' "$1""#;
+            let args = ["-c", script, "bash", one].map(OsString::from);
+            let ran = command(bash(), &args).output().unwrap();
+            let got = String::from_utf8(ran.stdout).unwrap();
+            assert_eq!(got, one);
+        }
+    }
+
+    #[test]
+    fn an_argument_is_quoted_as_git_s_bash_reads_it() {
+        for (arg, line) in [
+            (r"s/\\d/x/", r#""s/\\\\d/x/""#),
+            (r#"a "b""#, r#""a \"b\"""#),
+            (r#"C:\a "b""#, r#"'C'":\\a \"b\"""#),
+            (r"\\host\share", r#"'\\'"\\host\\share""#),
+        ] {
+            assert_eq!(quoted(arg), line);
+        }
     }
 
     #[test]

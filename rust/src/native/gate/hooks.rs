@@ -409,13 +409,12 @@ impl Hooks {
             command.args(args);
             command
         } else {
-            let mut command = Command::new(if cfg!(windows) {
+            let shell = if cfg!(windows) {
                 shell_env::bash()
             } else {
                 "sh".as_ref()
-            });
-            command.args(["-c", &hook.command]);
-            command
+            };
+            shell_env::command(shell, &["-c".into(), hook.command.clone().into()])
         };
         if let Some(env) = shell_env::wait(&self.env) {
             command.env_clear().envs(env.iter().cloned());

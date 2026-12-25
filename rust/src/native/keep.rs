@@ -16,7 +16,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
-use std::process::{ChildStdin, Command, ExitCode, Stdio};
+use std::process::{ChildStdin, ExitCode, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -74,8 +74,8 @@ fn keep(args: &[OsString]) -> std::io::Result<()> {
     watch(Arc::clone(&kept));
     // Held until everything the command left behind has ended.
     let _turn = alone.map(my_turn).transpose()?;
-    let mut child = Command::new(program);
-    child.args(rest).stdin(stdin);
+    let mut child = crate::native::shell_env::command(program, rest);
+    child.stdin(stdin);
     if !talks {
         child.stderr(Stdio::from(same_output()?));
     }
