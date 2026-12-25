@@ -76,13 +76,18 @@ impl Tool for Edit {
     }
 
     /// A change that names no file is in the one that was read and has its `old`, or in the one of
-    /// the project: a command may have shown it. One that holds nothing at all is left out.
+    /// the project: a command may have shown it. One that holds nothing at all is left out, and so
+    /// is one that changes nothing where another does.
     fn whole(&self, input: &Value, cx: &Cx) -> Value {
         let mut input = listed(input);
         let mut changes = input.get_mut("changes").and_then(Value::as_array_mut);
         if let Some(changes) = &mut changes {
             let is_blank = |v: &Value| v.as_str().is_some_and(|text| text.trim().is_empty());
             changes.retain(|c| !c.as_object().is_some_and(|c| c.values().all(is_blank)));
+            let is_idle = |c: &Value| c.get("old").is_some_and(|old| Some(old) == c.get("new"));
+            if !changes.iter().all(is_idle) {
+                changes.retain(|c| !is_idle(c));
+            }
         }
         for change in changes
             .into_iter()
@@ -688,6 +693,22 @@ mod tests {
             json!({ "changes": [{ "new": " " }, { "path": "a", "old": "two", "new": "2" }] });
         let (how, said) = edit(&cx, &Edit.whole(&with_a_blank, &cx));
         assert_eq!(how, RunEnd::Ok, "{said}");
+    }
+
+    #[test]
+    fn a_change_that_changes_nothing_does_not_hold_up_the_others() {
+        let (_dir, cx) = cx();
+        std::fs::write(cx.cwd.join("a"), "one two\n").unwrap();
+        cx.files.saw(&cx.cwd.join("a"));
+        let idle = json!({ "path": "a", "old": "two", "new": "two" });
+        let real = json!({ "path": "a", "old": "one", "new": "1" });
+        let give = |changes: Value| edit(&cx, &Edit.whole(&json!({ "changes": changes }), &cx));
+        let (how, said) = give(json!([idle, real]));
+        assert_eq!(how, RunEnd::Ok, "{said}");
+        assert_eq!(text(&cx, "a"), "1 two\n");
+        let (how, said) = give(json!([idle]));
+        assert_eq!(how, RunEnd::Failed { exit: None });
+        assert!(said.contains("are the same"), "{said}");
     }
 
     #[test]
