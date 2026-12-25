@@ -4,7 +4,7 @@
 // from each log on the machine that keeps it.
 
 import { newId, sendOrder, sessionHash } from "../api.js";
-import { button, el, inOrder, input, labelled, select, text } from "../dom.js";
+import { button, el, inOrder, input, labelled, select, statusLine, text } from "../dom.js";
 import { agoText, lengthText } from "../format.js";
 import { rowsOf } from "../state.js";
 import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
@@ -159,7 +159,7 @@ function sessionForm(actions, machines, most) {
     "aria-label": "What should the team do?",
     placeholder: "What should the team do?",
   });
-  const note = el("p", { class: "refused", role: "status" });
+  const { node: note, say } = statusLine();
   const start = button("Start", null, "primary");
   start.type = "submit";
   folder.addEventListener("input", fresh);
@@ -173,11 +173,11 @@ function sessionForm(actions, machines, most) {
     event.preventDefault();
     const cwd = folder.value.trim();
     if (!cwd) {
-      note.textContent = "Name the folder to work in.";
+      say("Name the folder to work in.", true);
       return;
     }
     start.disabled = true;
-    note.textContent = "starting… (a project that is not there yet is cloned first)";
+    say("starting… (a project that is not there yet is cloned first)");
     try {
       const asked = { id: draft.id, cwd, at: where.value, ...(harness.value && { harness: harness.value }) };
       const { at, note: told } = await actions.api.post("/start", asked);
@@ -188,14 +188,14 @@ function sessionForm(actions, machines, most) {
       }
       const { id } = draft;
       words.value = "";
-      note.textContent = "";
+      say("");
       fresh();
       const open = () => actions.open("session", at ? `${at.id}/${id}` : id);
       // What is only here and did not go with the project has to be read before the page changes.
       if (told) note.replaceChildren(el("span", { text: `${told} ` }), button("Open the session", open));
       else await open();
     } catch (error) {
-      note.textContent = error.message;
+      say(error.message, true);
     }
     start.disabled = false;
   }
@@ -220,7 +220,7 @@ function sessionForm(actions, machines, most) {
       harness.replaceChildren(el("option", { value: "", text: "default" }), ...options);
       harness.value = "";
     } catch (error) {
-      note.textContent = error.message;
+      say(error.message, true);
     }
   }
   offer();

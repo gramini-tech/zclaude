@@ -431,8 +431,13 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
     view.nav.replaceChildren(...links, picker);
   }
 
+  /** How often another page was asked for, and which of these is shown. */
+  let asked = 0;
+  let shown = 0;
+
   function render() {
-    if (!view || !route.page) return;
+    // While another page is read, what is held is no longer the one that is open.
+    if (asked !== shown || !view || !route.page) return;
     drawMain(store.current);
     drawNav();
   }
@@ -440,7 +445,12 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
   /** Show a page; the hash follows it, so a refresh or the history returns to it. */
   async function navigate(page, name = "") {
     if (route.page && (route.page !== page || route.name !== name)) pages[route.page].leave?.();
+    asked += 1;
+    const mine = asked;
     await store.open(page, name);
+    // Another one was asked for meanwhile: that one is shown.
+    if (mine !== asked) return;
+    shown = mine;
     route.page = page;
     route.name = name;
     if (location && location.hash !== hashFor(page, name)) location.hash = hashFor(page, name);

@@ -27,6 +27,20 @@ test("the hash names a page, and a page names its hash", () => {
   assert.equal(hashFor("session", "my lab/s1"), "#session/my%20lab/s1");
 });
 
+test("a session's page is left without asking for one that has no name, and the page asked for last is shown", async () => {
+  const world = daemon();
+  const { app, main, location } = boot(world, { hash: "#session/s1" });
+  await app.start();
+  await settled();
+  const both = [app.followHash("#router"), app.followHash("#sessions")];
+  await Promise.all(both);
+  await settled();
+  const named = world.calls.map((call) => call.path).filter((path) => path.startsWith("sessions/"));
+  assert.deepEqual([...new Set(named)], ["sessions/s1"]);
+  assert.match(read(main), /^Sessions/u);
+  assert.equal(location.hash, "#sessions");
+});
+
 test("each page reads only what it shows, and a change on the feed re-reads exactly that", async () => {
   const world = daemon();
   const { app, main, nav, location } = boot(world);

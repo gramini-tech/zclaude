@@ -3,7 +3,7 @@
 // filled in; the first answer wins, and a refusal says who gave it.
 
 import { enc, followStream, newId, sendOrder } from "./api.js";
-import { button, el, input, labelled, text } from "./dom.js";
+import { button, el, input, labelled, statusLine, text } from "./dom.js";
 import { agoText, inText } from "./format.js";
 import { blocksNodes, refNode, unknownText } from "./blocks.js";
 
@@ -173,7 +173,7 @@ function formControls(ask, send, say) {
   const submit = (event) => {
     event.preventDefault();
     const answer = formAnswer(controls);
-    if (answer.missing) say(`${answer.missing} is required.`);
+    if (answer.missing) say(`${answer.missing} is required.`, true);
     else send(answer.value);
   };
   const go = button("Answer", null, "primary");
@@ -187,7 +187,7 @@ function textControls(ask, send, say) {
   const submit = (event) => {
     event.preventDefault();
     if (box.value.trim()) send(box.value.trim());
-    else say("Write an answer first.");
+    else say("Write an answer first.", true);
   };
   const go = button("Answer", null, "primary");
   go.type = "submit";
@@ -264,12 +264,9 @@ export function waitText(ask, now) {
  * its own window. `tick(now)` renews the age without touching the form.
  */
 export function askCard(ask, { ctx, answer, from = "", elsewhere = false, now = Date.now() }) {
-  const note = el("p", { class: "refused", role: "status" });
+  const { node: note, say } = statusLine();
   const aged = (waited) => (waited ? ` · ${waited}` : "");
   const age = el("span", { class: "muted small", text: aged(waitText(ask, now)) });
-  const say = (words) => {
-    note.textContent = words;
-  };
   let sending = false;
   const send = async (value) => {
     if (sending) return;
@@ -278,7 +275,7 @@ export function askCard(ask, { ctx, answer, from = "", elsewhere = false, now = 
     const done = await answer(value);
     sending = false;
     if (done.queued) say("Sent. The team has not taken it yet.");
-    else say(done.ok ? "Answered." : done.error);
+    else say(done.ok ? "Answered." : done.error, !done.ok);
   };
   const body = elsewhere
     ? el("p", { class: "muted", text: "Answer it in the window where this team runs." })
@@ -306,7 +303,6 @@ export function askCard(ask, { ctx, answer, from = "", elsewhere = false, now = 
     },
     close: (words) => {
       body.hidden = true;
-      note.className = "muted small";
       say(words);
     },
   };

@@ -25,6 +25,8 @@ pub struct Line {
     pub(super) moved: Notify,
     /// Somebody looks at what it said.
     pub(super) wanted: Notify,
+    /// It did something since it last said how it is.
+    pub(super) stale: AtomicBool,
     said: Mutex<Said>,
     over: watch::Sender<bool>,
 }
@@ -53,6 +55,7 @@ impl Line {
             came: AtomicBool::new(false),
             moved: Notify::new(),
             wanted: Notify::new(),
+            stale: AtomicBool::new(true),
             said: Mutex::default(),
             over: watch::channel(false).0,
         }
@@ -150,7 +153,7 @@ impl Line {
         let age = said
             .seen_ms
             .map(|at| crate::model::time::now_ms().saturating_sub(at));
-        if up && age.is_none_or(|age| age > FRESH_MS) {
+        if up && (self.stale.load(Ordering::Relaxed) || age.is_none_or(|age| age > FRESH_MS)) {
             self.wanted.notify_one();
         }
         let mut is = said.is.clone();

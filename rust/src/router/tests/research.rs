@@ -249,7 +249,7 @@ async fn rig_at(
             ("PATH", &Agy::path(home.path())),
         ]);
         let program = crate::native::tools::testkit::program(home.path());
-        let sessions = on_threads(at.clone(), url.clone(), env, program, TOKEN);
+        let sessions = on_threads(at.clone(), url.clone(), env, program, TOKEN, |_| {});
         let mut host = Host::new(at, home.path().to_owned(), Arc::clone(&sessions));
         host.heartbeat = heartbeat;
         router.sessions = Some(sessions);

@@ -18,6 +18,7 @@ pub fn on_threads(
     env: Env,
     program: PathBuf,
     key: &str,
+    changed: impl Fn(serde_json::Value) + Send + Sync + 'static,
 ) -> Arc<Sessions> {
     let (at, person) = (home.clone(), env.clone());
     let spawn = move |id: &SessionId, dial: &Dial| {
@@ -45,6 +46,6 @@ pub fn on_threads(
         env,
         key.to_owned(),
         Box::new(spawn),
-        Box::new(|_| {}),
+        Box::new(changed),
     ))
 }

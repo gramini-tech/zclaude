@@ -135,9 +135,12 @@ impl Machine {
             env: Env::from_pairs([]),
         };
         let program = dir.path().join("fake");
-        let sessions = on_threads(home, url.clone(), env, program, TOKEN);
+        let control = Arc::new(Control::with_app(Arc::new(areas)));
+        let feed = Arc::clone(&control);
+        let changed = move |event| feed.events.emit(event);
+        let sessions = on_threads(home, url.clone(), env, program, TOKEN, changed);
         let mut router = Router::new(TOKEN.into(), "http://127.0.0.1:9");
-        router.control = Arc::new(Control::with_app(Arc::new(areas)));
+        router.control = control;
         router.home = Some(dir.path().join("cdeck"));
         router.sessions = Some(Arc::clone(&sessions));
         router.routing.lock().unwrap().snapshot = Snapshot {
@@ -167,6 +170,11 @@ impl Machine {
             router,
             http: reqwest::Client::new(),
         }
+    }
+
+    /// What it announces from now on, as a page that is open hears it.
+    pub fn hears(&self) -> tokio::sync::broadcast::Receiver<Value> {
+        self.router.control.events.subscribe()
     }
 
     pub fn work(&self) -> PathBuf {

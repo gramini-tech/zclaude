@@ -416,6 +416,45 @@ fn a_record_counts_only_when_this_vault_sealed_it_under_its_own_name() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_a_team_does_on_another_machine_is_told_here_within_seconds() {
+    let (_drive, a, b) = two(true).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    // A page is open here, and nobody asks for the list of machines meanwhile.
+    let page = a.machine.hears();
+    b.machine.open("t1", "native").await;
+    b.machine.say("t1", "p1", "What is here?").await;
+    b.machine.read("t1", 0, is("ended")).await;
+    let idle = async |mut page: tokio::sync::broadcast::Receiver<Value>, team: &str| {
+        loop {
+            let (_, all) = a.machine.call("GET", "machines", TOKEN, &Value::Null).await;
+            let rows = all["machines"].as_array().unwrap();
+            let lab = rows.iter().find(|row| row["id"] == *there).unwrap();
+            let teams = lab["is"]["teams"].as_array().unwrap();
+            if teams
+                .iter()
+                .any(|t| t["opened"]["id"] == team && t["now"]["state"] == "idle")
+            {
+                return;
+            }
+            while page.recv().await.unwrap() != json!({"kind": "machine", "machine": there}) {}
+        }
+    };
+    let soon = Duration::from_secs(5);
+    let told = tokio::time::timeout(soon, idle(page, "t1")).await;
+    told.expect("a page that is open is told");
+
+    // Nobody looks while it works; the page that is opened then is not shown what was before.
+    b.machine.open("t2", "native").await;
+    b.machine.say("t2", "p1", "What is here?").await;
+    b.machine.read("t2", 0, is("ended")).await;
+    // Its worker leaves too: nothing that comes later wakes the line.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let told = tokio::time::timeout(soon, idle(a.machine.hears(), "t2")).await;
+    told.expect("a page that opens is told");
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {

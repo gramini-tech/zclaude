@@ -47,7 +47,7 @@ fn daemon(dir: &std::path::Path) {
             let program = crate::native::tools::testkit::program(&person);
             let url = format!("http://127.0.0.1:{port}");
             let mut router = Router::new(TOKEN.into(), "http://127.0.0.1:9");
-            router.sessions = Some(on_threads(home.clone(), url, env, program, TOKEN));
+            router.sessions = Some(on_threads(home.clone(), url, env, program, TOKEN, |_| {}));
             router.home = Some(person);
             let state = RouterState {
                 pid: std::process::id(),

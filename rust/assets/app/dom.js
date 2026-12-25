@@ -107,3 +107,13 @@ export function shown(value) {
   if (Array.isArray(value)) return value.map(shown).join(", ");
   return JSON.stringify(value);
 }
+
+/** The short line under a form: `say(words)` tells how it stands, `say(words, true)` what went wrong. */
+export function statusLine() {
+  const node = el("p", { class: "muted small", role: "status" });
+  const say = (words, isWrong = false) => {
+    node.className = isWrong ? "refused" : "muted small";
+    node.textContent = words;
+  };
+  return { node, say };
+}

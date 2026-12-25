@@ -4,7 +4,7 @@
 
 import { newId, sendOrder } from "../api.js";
 import { fieldControl } from "../asks.js";
-import { button, el } from "../dom.js";
+import { button, el, statusLine } from "../dom.js";
 import { rewindCost, prompts } from "../reading.js";
 
 /** How long a second Esc counts as meaning it. */
@@ -32,16 +32,12 @@ function costLines(events, seq, rewind) {
 export function createComposer({ api, session, reading, draft, hooks }) {
   const box = el("textarea", { rows: 2, "aria-label": "Message to the team", placeholder: "Say something…" });
   box.value = draft.words;
-  const note = el("p", { class: "muted small", role: "status" });
+  const { node: note, say } = statusLine();
   const queued = el("div", { class: "queued" });
   const panel = el("div", { class: "rewind-panel", hidden: true });
   let can = null;
   let sending = false;
   let stopArmed = 0;
-
-  const say = (words) => {
-    note.textContent = words;
-  };
 
   function showQueue() {
     const rows = draft.queue.map((entry) => el("p", { text: `↳ queued: ${entry.words}` }));
@@ -67,7 +63,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
         if (error.status === 0 || error.status >= 500) break;
         draft.queue.shift();
         if (!box.value) box.value = entry.words;
-        say(error.message);
+        say(error.message, true);
       }
     }
     sending = false;
@@ -80,7 +76,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
       say(reply?.taken === false ? "Sent. The team has not taken it yet." : "");
       return true;
     } catch (error) {
-      say(error.message);
+      say(error.message, true);
       return false;
     }
   }
@@ -93,7 +89,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     const ask = hooks.answering();
     if (ask) {
       const done = await hooks.answer(ask, words);
-      say(done.ok ? "Answered." : done.error);
+      say(done.ok ? "Answered." : done.error, !done.ok);
       if (!done.ok && !box.value) box.value = words;
       return;
     }
@@ -238,7 +234,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * what was changed is sent; a choice never set has "leave it" chosen.
  */
 export function createSettings({ api, session }) {
-  const note = el("p", { class: "refused", role: "status" });
+  const { node: note, say } = statusLine();
   const form = el("form", { class: "answer", novalidate: true, on: { submit: (event) => set(event) } });
   const summary = el("summary");
   const node = el("details", { class: "fold settings" }, summary, form);
@@ -255,14 +251,14 @@ export function createSettings({ api, session }) {
       values[field.key] = given;
     }
     if (Object.keys(values).length === 0) {
-      note.textContent = "Nothing was changed.";
+      say("Nothing was changed.");
       return;
     }
     try {
       await sendOrder(api, session, { do: "set", values });
       node.open = false;
     } catch (error) {
-      note.textContent = error.message;
+      say(error.message, true);
     }
   }
 
@@ -277,7 +273,7 @@ export function createSettings({ api, session }) {
     const go = button("Set", null, "primary");
     go.type = "submit";
     form.replaceChildren(...controls.map((one) => one.node), go, note);
-    note.textContent = "";
+    say("");
   }
 
   let stamp = "";

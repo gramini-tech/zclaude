@@ -2,6 +2,7 @@
 //! does, and a machine that was reached and does not reach back within a few seconds is offered a
 //! line on which it may ask. Dead lines are found by the pings of HTTP/2.
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -329,10 +330,13 @@ impl Links {
                 return std::future::pending().await;
             };
             let mut events = events.into_body();
-            let mut changed = true;
+            line.stale.store(true, Ordering::Relaxed);
             let mut looked: Option<Instant> = None;
+            // Somebody read what it last said, perhaps before their page listens for changes.
+            let mut wanted = false;
             loop {
-                let every = if changed && self.is_watched(router) {
+                let is_stale = line.stale.load(Ordering::Relaxed);
+                let every = if wanted || (is_stale && self.is_watched(router)) {
                     LOOKED_AT
                 } else {
                     UNSEEN
@@ -340,14 +344,17 @@ impl Links {
                 let due = looked.map_or(Duration::ZERO, |at| every.saturating_sub(at.elapsed()));
                 tokio::select! {
                     frame = events.frame() => match frame {
-                        Some(Ok(frame)) => changed |= frame.data_ref().is_some_and(|d| d.starts_with(b"data:")),
+                        Some(Ok(frame)) => if frame.data_ref().is_some_and(|d| d.starts_with(b"data:")) {
+                            line.stale.store(true, Ordering::Relaxed);
+                        },
                         _ => break,
                     },
                     () = tokio::time::sleep(due) => {}
-                    () = line.wanted.notified() => looked = None,
+                    () = line.wanted.notified() => wanted = true,
                 }
                 if looked.is_none_or(|at| at.elapsed() >= every) {
-                    (looked, changed) = (Some(Instant::now()), false);
+                    (looked, wanted) = (Some(Instant::now()), false);
+                    line.stale.store(false, Ordering::Relaxed);
                     self.look(line, router, &mut send).await;
                 }
                 if !line.is_the(n) {

@@ -77,6 +77,7 @@ impl Rig {
             scratch.env.clone(),
             scratch.path("fake"),
             TOKEN,
+            |_| {},
         );
         let ticket = sessions.ticket(&"s".into());
         let mut router = Router::new(TOKEN.into(), &format!("{zai}/claude"));
