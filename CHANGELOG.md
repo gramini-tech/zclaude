@@ -54,6 +54,8 @@ The program, its folder, its variables, its services and its extension are calle
 - `/plan`, `/review`, `/finish`, `/incident`, `/retro`, `/handover`, `/patent` and `/where` are built in, with 342 working
   rules, four rule packs and the guards that hold them. A rule is told when its subject comes up. A skill of the same
   name in your folder or the project takes its place, and a guard that your settings already run is not run twice.
+- A model that runs off into blanks in the middle of a call is stopped after a thousand of them, and arguments that cannot
+  be read are not carried along whole.
 - Native reads what Claude Code reads: `CLAUDE.md` files with their imports, rules, memory index, skills, commands,
   plugins, settings and MCP servers, plus `AGENTS.md` and a project's own `.cdeck/rules` and `.cdeck/memory`. What
   changes while a session is open is told to the model once and never rewrites what is cached.

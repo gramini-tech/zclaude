@@ -8,7 +8,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use crate::harness::{Delta, DeltaOf};
-use crate::native::tools::look::media_type;
+use crate::native::tools::look::{media_type, operations};
 use crate::native::tools::resolve;
 use crate::session::ask::{Ask, Field, FieldKind};
 use crate::session::block::{Block, Ref, StepState};
@@ -264,18 +264,12 @@ impl View {
             }
         };
         look(input);
-        for list in ["ops", "changes"] {
-            for op in input
-                .get(list)
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                look(op);
-                op.as_object()
-                    .into_iter()
-                    .flatten()
-                    .for_each(|(_, inner)| look(inner));
+        let changes = input.get("changes").and_then(Value::as_array);
+        changes.into_iter().flatten().for_each(&mut look);
+        if input.get("ops").is_some() {
+            for op in operations(input) {
+                let inner = op.as_object().and_then(|op| op.values().next());
+                inner.into_iter().for_each(&mut look);
             }
         }
         found
@@ -387,8 +381,7 @@ pub(super) fn note(text: &str) -> Value {
 fn kind_of(input: &Value) -> &'static str {
     let has = |keys: &[&str]| keys.iter().any(|key| input.get(key).is_some());
     let ops = |key: &str| {
-        let ops = input.get("ops").and_then(Value::as_array);
-        ops.is_some_and(|ops| ops.iter().all(|op| op.get(key).is_some()))
+        input.get("ops").is_some() && operations(input).iter().all(|op| op.get(key).is_some())
     };
     if has(&["run", "command", "job"]) {
         "execute"

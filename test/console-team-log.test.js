@@ -237,6 +237,15 @@ test("team log: a path in the session's folder is written from there", () => {
 test("team log: what a call is about comes from its input, and how it ended is worded", () => {
   assert.equal(callSubject({ changes: [{ path: "a" }, { path: "a" }, { path: "b" }] }), "a, b");
   assert.equal(callSubject({ ops: [{ pattern: "x" }] }), "x");
+  const ops = [
+    { read: "a", from: 2 },
+    { read: { path: "b" } },
+    { find: "x", in: "src" },
+    { list: { path: "c" } },
+    "d",
+    null,
+  ];
+  assert.equal(callSubject({ ops }), "a, b, x, c, d");
   assert.equal(callSubject({ run: "cargo\ntest" }), "cargo");
   assert.equal(callSubject({}), "");
   assert.deepEqual(

@@ -10,7 +10,7 @@ use ignore::overrides::OverrideBuilder;
 use ignore::{WalkBuilder, WalkState};
 use regex::bytes::{Regex, RegexBuilder};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{Cx, Done, Tool, Touch, pile_file, resolve, shown_path};
 use crate::native::gate::act::{self, Act};
@@ -66,7 +66,7 @@ impl Tool for Look {
     }
 
     fn about(&self) -> &'static str {
-        "Read files, search them and list folders. Put everything you want to see into one call: the operations run at the same time. `read` gives a file, or lines `from` to `to` of it; images are shown to you. `find` searches file contents by regular expression, or lists files by `glob` when it has no pattern. What git ignores is left out unless you name it."
+        "Read files, search them and list folders. Put everything you want to see into one call: the operations run at the same time. Each is one of: `read`, a file, or its lines `from` to `to`; images are shown to you. `find`, a regular expression, in the files under `in`; with `glob` only in those, and `glob` without `find` lists them. `list`, a folder. What git ignores is left out unless you name it."
     }
 
     fn input(&self) -> Value {
@@ -74,24 +74,18 @@ impl Tool for Look {
             "type": "object",
             "properties": { "ops": { "type": "array", "minItems": 1, "items": {
                 "type": "object",
-                "description": "One of read, find or list",
+                "description": "One of read, find or list, and what goes with it",
                 "properties": {
-                    "read": { "type": "object", "required": ["path"], "properties": {
-                        "path": { "type": "string" },
-                        "from": { "type": "integer", "description": "First line, from 1" },
-                        "to": { "type": "integer", "description": "Last line" }
-                    } },
-                    "find": { "type": "object", "properties": {
-                        "pattern": { "type": "string", "description": "Regular expression" },
-                        "in": { "type": "string", "description": "File or folder" },
-                        "glob": { "type": "string", "description": "Such as *.rs or src/**/*.ts" },
-                        "around": { "type": "integer", "description": "Lines shown around each match" },
-                        "max": { "type": "integer", "description": "Matches shown, 200 unless given" }
-                    } },
-                    "list": { "type": "object", "properties": {
-                        "path": { "type": "string" },
-                        "depth": { "type": "integer", "description": "1 unless given" }
-                    } }
+                    "read": { "type": "string", "description": "A file" },
+                    "from": { "type": "integer", "description": "First line to read, from 1" },
+                    "to": { "type": "integer", "description": "Last line to read" },
+                    "find": { "type": "string", "description": "A regular expression" },
+                    "in": { "type": "string", "description": "The file or folder to search" },
+                    "glob": { "type": "string", "description": "Such as *.rs or src/**/*.ts" },
+                    "around": { "type": "integer", "description": "Lines shown around each match" },
+                    "max": { "type": "integer", "description": "Matches shown, 200 unless given" },
+                    "list": { "type": "string", "description": "A folder" },
+                    "depth": { "type": "integer", "description": "1 unless given" }
                 }
             } } },
             "required": ["ops"]
@@ -103,11 +97,11 @@ impl Tool for Look {
     }
 
     fn acts(&self, input: &Value, cwd: &Path) -> Vec<Act> {
-        act::looks(&listed(input), cwd)
+        act::looks(&operations(input), cwd)
     }
 
     fn without(&self, input: &Value, parts: &[usize]) -> Option<Value> {
-        let ops = listed(input).into_iter().enumerate();
+        let ops = operations(input).into_iter().enumerate();
         let left: Vec<Value> = ops
             .filter(|(n, _)| !parts.contains(n))
             .map(|(_, op)| op)
@@ -116,7 +110,7 @@ impl Tool for Look {
     }
 
     fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let ops = listed(input);
+        let ops = operations(input);
         if ops.is_empty() {
             return Done::failed("`ops` is empty");
         }
@@ -142,9 +136,18 @@ impl Tool for Look {
     }
 }
 
-/// The operations, each with its one key: what the gate judges is what runs. Models leave out the
-/// list, put two operations into one entry, or add a key of their own beside it.
-fn listed(input: &Value) -> Vec<Value> {
+/// Each kind of operation: the word it is about, and what goes with it.
+const KINDS: [(&str, &str, &[&str]); 3] = [
+    ("read", "path", &["from", "to"]),
+    ("find", "pattern", &["in", "glob", "around", "max"]),
+    ("list", "path", &["depth"]),
+];
+
+/// The operations of a call, each as `{"read": {"path": ..}}` and its like: what the gate judges is
+/// what runs, and whoever reads a call reads it here. Models put an operation's words beside it
+/// or inside it, two operations into one entry, a list where one is meant, or one without a list.
+#[must_use]
+pub fn operations(input: &Value) -> Vec<Value> {
     let ops = match input.get("ops") {
         Some(Value::Array(ops)) => ops.clone(),
         Some(one) => vec![one.clone()],
@@ -154,18 +157,47 @@ fn listed(input: &Value) -> Vec<Value> {
 }
 
 fn apart(op: Value) -> Vec<Value> {
-    let named = ["read", "find", "list"];
-    let ops: Vec<Value> = named
-        .iter()
-        .filter_map(|kind| Some((kind, op.get(kind).filter(|v| v.is_object())?)))
-        .map(|(kind, one)| json!({ *kind: one }))
-        .collect();
-    if ops.is_empty() { vec![op] } else { ops }
+    let mut ops = Vec::new();
+    for (kind, about, with) in KINDS {
+        let given = match op.get(kind) {
+            None | Some(Value::Null) => continue,
+            Some(Value::Array(all)) => all.clone(),
+            Some(one) => vec![one.clone()],
+        };
+        for one in given {
+            let mut words = match one {
+                Value::Object(words) => words,
+                word => Map::from_iter([(about.to_owned(), word)]),
+            };
+            for key in with {
+                if let (false, Some(word)) = (words.contains_key(*key), op.get(key)) {
+                    words.insert((*key).to_owned(), word.clone());
+                }
+            }
+            if kind == "find" && !words.contains_key("in") {
+                let place = words.get("path").or_else(|| op.get("path")).cloned();
+                words.extend(place.map(|place| ("in".to_owned(), place)));
+            }
+            ops.push(json!({ kind: words }));
+        }
+    }
+    if !ops.is_empty() {
+        return ops;
+    }
+    // One that does not say which it is.
+    let has = |key: &str| op.get(key).is_some();
+    let kind = match &op {
+        Value::String(_) => "read",
+        _ if has("pattern") || has("glob") => "find",
+        _ if has("path") => "read",
+        _ => return vec![op],
+    };
+    apart(json!({ kind: op }))
 }
 
 fn op_of(op: Value) -> Result<Op, String> {
     serde_json::from_value(op).map_err(|error| {
-        format!("each entry of `ops` is {{read: ..}}, {{find: ..}} or {{list: ..}}: {error}")
+        format!("each entry of `ops` has `read`, `find` or `list`, such as {{\"read\": \"src/main.rs\"}}: {error}")
     })
 }
 
@@ -724,13 +756,59 @@ mod tests {
         let (how, out) = look(&cx, &ops);
         assert_eq!(how, RunEnd::Ok, "{out}");
         assert!(out.contains("alpha") && out.contains("beta"), "{out}");
-        assert!(out.contains("each entry of `ops` is"), "{out}");
+        assert!(out.contains("each entry of `ops` has"), "{out}");
         // The gate sees each of them, and can take one out.
         let input = json!({ "ops": ops });
         let acts = Look.acts(&input, &cx.cwd);
         assert_eq!(acts.len(), 4);
         let left = Look.without(&input, &[0, 1, 3]).unwrap();
         assert_eq!(left, json!({ "ops": [{ "read": { "path": "b" } }] }));
+    }
+
+    #[test]
+    fn an_operation_is_understood_with_its_words_beside_it_or_inside_it() {
+        let read = json!({ "read": { "path": "a", "from": 2, "to": 3 } });
+        let find = json!({ "find": { "pattern": "x", "in": "src", "max": 5 } });
+        for (said, meant) in [
+            (json!([{ "read": "a", "from": 2, "to": 3 }]), vec![&read]),
+            (
+                json!([{ "read": { "path": "a" }, "from": 2, "to": 3 }]),
+                vec![&read],
+            ),
+            (json!([{ "path": "a", "from": 2, "to": 3 }]), vec![&read]),
+            (json!([{ "find": "x", "in": "src", "max": 5 }]), vec![&find]),
+            (
+                json!([{ "find": { "pattern": "x", "path": "src" }, "max": 5 }]),
+                vec![],
+            ),
+            (
+                json!([{ "pattern": "x", "in": "src", "max": 5 }]),
+                vec![&find],
+            ),
+            (
+                json!([{ "read": "a", "from": 2, "to": 3, "find": "x", "in": "src", "max": 5 }]),
+                vec![&read, &find],
+            ),
+            (json!({ "read": "a", "from": 2, "to": 3 }), vec![&read]),
+        ] {
+            let ops = operations(&json!({ "ops": said }));
+            if meant.is_empty() {
+                assert_eq!(ops[0].pointer("/find/in"), Some(&json!("src")), "{said}");
+            } else {
+                assert_eq!(ops.iter().collect::<Vec<_>>(), meant, "{said}");
+            }
+        }
+        let paths = |said: Value| -> Vec<Value> {
+            let ops = operations(&json!({ "ops": said })).into_iter();
+            ops.map(|op| op.pointer("/read/path").cloned().unwrap_or_default())
+                .collect()
+        };
+        assert_eq!(paths(json!(["a", "b"])), ["a", "b"]);
+        assert_eq!(paths(json!([{ "read": ["a", "b"] }])), ["a", "b"]);
+        let listed =
+            operations(&json!({ "ops": [{ "list": "src", "depth": 2 }, { "glob": "*.md" }] }));
+        assert_eq!(listed[0], json!({ "list": { "path": "src", "depth": 2 } }));
+        assert_eq!(listed[1], json!({ "find": { "glob": "*.md" } }));
     }
 
     #[test]

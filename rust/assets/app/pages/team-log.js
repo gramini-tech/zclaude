@@ -28,10 +28,13 @@ const fromHere = (words, cwd) =>
 export function callSubject(input) {
   const many = input?.changes ?? input?.ops;
   if (Array.isArray(many)) {
-    const names = many.map(
-      (one) => one.path ?? one.pattern ?? Object.values(one)[0]?.path ?? Object.values(one)[0]?.pattern,
+    // A change, or operations: `{read: "a.rs"}`, `{read: {path}}`, or two in one.
+    const names = many.flatMap((one) =>
+      typeof one === "string"
+        ? one
+        : [one, one?.read, one?.find, one?.list].map((at) => (typeof at === "string" ? at : (at?.path ?? at?.pattern))),
     );
-    return [...new Set(names.filter(Boolean))].join(", ");
+    return [...new Set(names.filter((name) => typeof name === "string" && name))].join(", ");
   }
   const found = SUBJECT.map((key) => input?.[key]).find((value) => typeof value === "string" && value);
   return found ? firstLine(found) : "";

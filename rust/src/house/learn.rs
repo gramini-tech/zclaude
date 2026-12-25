@@ -144,16 +144,14 @@ fn sessions_of<'a>(keys: impl IntoIterator<Item = &'a String>) -> usize {
 fn read_paths(parts: &[Part]) -> Vec<String> {
     calls(parts)
         .filter(|c| c.name == "look")
-        .filter_map(|c| c.input.get("ops").and_then(Value::as_array))
-        .flatten()
+        .flat_map(|c| crate::native::tools::look::operations(&c.input))
         .filter_map(|op| {
-            op.get("read")
-                .or_else(|| op.get("find"))?
-                .get("path")?
-                .as_str()
+            let place = op
+                .pointer("/read/path")
+                .or_else(|| op.pointer("/find/in"))?;
+            place.as_str().map(str::to_owned)
         })
         .filter(|p| p.contains('/') || p.contains('.'))
-        .map(str::to_owned)
         .collect()
 }
 

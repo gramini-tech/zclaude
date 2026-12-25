@@ -146,9 +146,11 @@ fn from_here(line: &str, folder: &str) -> String {
 
 /// A call that does several things at once, by what each is about.
 fn several(input: &Value) -> Option<String> {
-    let all = ["ops", "changes"]
-        .iter()
-        .find_map(|key| input.get(key).and_then(Value::as_array))?;
+    let all = match input.get("changes").and_then(Value::as_array) {
+        Some(changes) => changes.clone(),
+        None if input.get("ops").is_some() => crate::native::tools::look::operations(input),
+        None => return None,
+    };
     let about = |one: &Value| {
         // `{"read":{"path"}}` or `{"path"}`.
         let inner = one.as_object().and_then(|o| o.values().next());

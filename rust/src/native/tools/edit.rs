@@ -74,6 +74,25 @@ impl Tool for Edit {
         }
     }
 
+    /// A change that names no file is in the one file that was read and has its `old`.
+    fn whole(&self, input: &Value, cx: &Cx) -> Value {
+        let mut input = listed(input);
+        let changes = input.get_mut("changes").and_then(Value::as_array_mut);
+        for change in changes
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object_mut)
+        {
+            if !change.contains_key("path")
+                && let Some(old) = change.get("old").and_then(Value::as_str)
+                && let Some(path) = cx.files.only_with(old)
+            {
+                change.insert("path".to_owned(), json!(path.to_string_lossy()));
+            }
+        }
+        input
+    }
+
     fn acts(&self, input: &Value, cwd: &Path) -> Vec<Act> {
         act::edits(&listed(input), cwd)
     }
@@ -620,6 +639,27 @@ mod tests {
         let (how, out) = edit(&cx, &json!({ "changes": [], "then": "echo checked" }));
         assert_eq!(how, RunEnd::Ok, "{out}");
         assert!(out.contains("checked"), "{out}");
+    }
+
+    #[test]
+    fn a_change_that_names_no_file_is_in_the_one_that_was_read_and_has_it() {
+        let (_dir, cx) = cx();
+        for (name, all) in [("a", "one two\n"), ("b", "two three\n"), ("c", "four\n")] {
+            std::fs::write(cx.cwd.join(name), all).unwrap();
+        }
+        cx.files.saw(&cx.cwd.join("a"));
+        cx.files.saw(&cx.cwd.join("b"));
+        let change = |old: &str| {
+            let input = json!({ "changes": [{ "old": old, "new": "1" }] });
+            let whole = Edit.whole(&input, &cx);
+            let acts = Edit.acts(&whole, &cx.cwd).len();
+            (acts, edit(&cx, &whole).0)
+        };
+        assert_eq!(change("one"), (1, RunEnd::Ok), "the gate sees it too");
+        assert_eq!(text(&cx, "a"), "1 two\n");
+        let refused = (0, RunEnd::Failed { exit: None });
+        assert_eq!(change("two"), refused, "it is in both");
+        assert_eq!(change("four"), refused, "this one was never read");
     }
 
     #[test]

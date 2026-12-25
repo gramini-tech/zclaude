@@ -79,7 +79,7 @@ impl Tool for Web {
             "type": "object",
             "properties": {
                 "fetch": { "type": "string", "description": "An address" },
-                "search": { "type": "string", "description": "What to look for" }
+                "search": { "type": "string", "description": "The words to search the web for" }
             }
         })
     }

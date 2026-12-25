@@ -276,6 +276,7 @@ impl Gate {
 
     /// Do a call, as far as it may be done.
     pub fn perform(&self, tool: &dyn Tool, id: Option<&CallId>, input: &Value, cx: &Cx) -> Done {
+        let input = &tool.whole(input, cx);
         let acts = numbered(tool.acts(input, &cx.cwd));
         if acts.is_empty() {
             return tool.run(input, cx);

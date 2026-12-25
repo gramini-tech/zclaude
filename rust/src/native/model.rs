@@ -361,7 +361,15 @@ struct Building {
     index: u64,
     part: Part,
     arguments: String,
+    /// How many blanks the arguments end with so far.
+    blanks: usize,
 }
+
+/// A model that writes this many blanks in a row into a call's arguments does not stop by itself:
+/// one was seen to write a million. JSON needs none, and in its strings they are written as `\n`.
+const BLANKS: usize = 1000;
+/// What is kept of arguments that are no JSON: every later request would carry them.
+const KEPT: usize = 2000;
 
 impl Reader {
     /// Whether anything of a reply is there.
@@ -388,12 +396,19 @@ impl Reader {
                     index,
                     part,
                     arguments: String::new(),
+                    blanks: 0,
                 });
                 Ok(Step::Content(None))
             }
             Some("content_block_delta") => {
                 let delta = event.get("delta").cloned().unwrap_or_default();
-                Ok(Step::Content(self.grow(index, &delta)))
+                let grown = self.grow(index, &delta);
+                if self.parts.iter().any(|part| part.blanks > BLANKS) {
+                    // The call is answered as one that cannot be read, which gets the model out of it.
+                    self.stop = Some("tool_use".to_owned());
+                    return self.end().map(Step::End);
+                }
+                Ok(Step::Content(grown))
             }
             Some("message_delta") => {
                 if let Some(stop) = event.pointer("/delta/stop_reason").and_then(Value::as_str) {
@@ -439,7 +454,14 @@ impl Reader {
                 Some(DeltaOf::Thinking(more.to_owned()))
             }
             Part::Call(_) => {
-                building.arguments.push_str(field("partial_json")?);
+                let more = field("partial_json")?;
+                building.arguments.push_str(more);
+                let ending = more.len() - more.trim_end().len();
+                building.blanks = if ending == more.len() {
+                    building.blanks + ending
+                } else {
+                    ending
+                };
                 None
             }
             Part::RedactedThinking { .. } | Part::Other(_) => None,
@@ -524,7 +546,11 @@ fn with_arguments(mut call: Call, arguments: &str) -> Call {
         call.input = serde_json::from_str(arguments)
             .ok()
             .filter(Value::is_object)
-            .unwrap_or_else(|| serde_json::json!({ UNREADABLE: arguments }));
+            .unwrap_or_else(|| {
+                let end = arguments.floor_char_boundary(KEPT);
+                let kept = arguments.get(..end).unwrap_or_default().trim_end();
+                serde_json::json!({ UNREADABLE: kept })
+            });
     }
     if !call.input.is_object() {
         call.input = Value::Object(serde_json::Map::new());
@@ -638,6 +664,36 @@ mod tests {
             json!({ UNREADABLE: "{\"a\":" })
         );
         assert_eq!(with_arguments(call, "").input, json!({}));
+    }
+
+    #[tokio::test]
+    async fn arguments_that_run_off_into_blanks_are_stopped_and_kept_short() {
+        let mut events = whole();
+        let at = events.iter().position(|e| {
+            e.pointer("/delta/type").and_then(Value::as_str) == Some("input_json_delta")
+        });
+        let at = at.unwrap();
+        let mut one = events[at].clone();
+        let begun = "{\"ops\":[{\"";
+        one["delta"]["partial_json"] = json!(begun);
+        let mut blanks = one.clone();
+        blanks["delta"]["partial_json"] = json!("\t\n ".repeat(100));
+        // It never ends: what comes after them would be an error of the stream.
+        events.truncate(at);
+        events.push(one);
+        events.extend(std::iter::repeat_n(blanks, 20));
+        let (base, seen) = http_server(move |_| Answer::status(200, &stream(&events)));
+        let (live, cancel) = (Live::default(), Cancel::default());
+        let reply = ask_of(base, &cancel, &live).await.unwrap();
+        assert_eq!(reply.stop, Stop::Calls);
+        assert_eq!(seen.lock().unwrap().len(), 1, "it is not asked again");
+        let Some(Part::Call(call)) = reply.parts.last() else {
+            panic!("{:?}", reply.parts)
+        };
+        assert_eq!(call.input, json!({ UNREADABLE: begun }));
+
+        let long = with_arguments(call.clone(), &"é".repeat(KEPT)).input;
+        assert!(long[UNREADABLE].as_str().unwrap().len() <= KEPT);
     }
 
     async fn ask_of(base: String, cancel: &Cancel, live: &Live) -> Result<Reply, NoReply> {

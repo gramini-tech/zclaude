@@ -124,6 +124,20 @@ impl Files {
         }
     }
 
+    /// The one file of those seen that has `text` in it now.
+    #[must_use]
+    pub fn only_with(&self, text: &str) -> Option<PathBuf> {
+        if text.trim().is_empty() {
+            return None;
+        }
+        let paths: Vec<PathBuf> = self.lock().keys().cloned().collect();
+        let mut with = paths.into_iter().filter(|path| {
+            Stamp::of(path).is_some_and(|stamp| stamp.len <= REMEMBERED)
+                && std::fs::read_to_string(path).is_ok_and(|all| all.contains(text))
+        });
+        with.next().filter(|_| with.next().is_none())
+    }
+
     /// The files read since this was last called.
     pub fn fresh(&self) -> BTreeSet<PathBuf> {
         std::mem::take(&mut *self.fresh.lock().unwrap_or_else(PoisonError::into_inner))

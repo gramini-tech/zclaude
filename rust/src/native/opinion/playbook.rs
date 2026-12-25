@@ -433,11 +433,7 @@ fn reads(cwd: &Path, step: &Step<'_>, at: &Path) -> Vec<(u64, u64)> {
     if step.name != "look" {
         return vec![];
     }
-    let ops = match step.input.get("ops") {
-        Some(Value::Array(ops)) => ops.iter().collect(),
-        Some(one) => vec![one],
-        None => vec![step.input],
-    };
+    let ops = crate::native::tools::look::operations(step.input);
     // Each has its block in its place; an error there is no `Code`.
     let shown = ops.into_iter().zip(step.shown).filter_map(|(op, shown)| {
         let read = op.get("read")?;

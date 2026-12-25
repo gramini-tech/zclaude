@@ -41,6 +41,10 @@ pub trait Tool: Sync {
     fn input(&self) -> Value;
     /// What this call may touch.
     fn touch(&self, input: &Value) -> Touch;
+    /// The input with what the model left out and the session knows. What it gives is judged and run.
+    fn whole(&self, input: &Value, _: &Cx) -> Value {
+        input.clone()
+    }
     /// The same in detail, for the gate: every single thing the call does, in the words that hooks
     /// and permission rules know. None for one whose input makes no sense: `run` says why.
     fn acts(&self, _: &Value, _: &Path) -> Vec<Act> {
