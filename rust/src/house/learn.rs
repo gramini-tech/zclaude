@@ -3,7 +3,7 @@
 //! table are read. Text from files, pages and command output never enters a request.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -12,6 +12,7 @@ use super::look::{self, Finding, Kind as Found};
 use super::write::{self, Note, Origin, is_name, slug};
 use crate::native::boot::taught::Entry;
 use crate::native::gate::mark;
+use crate::native::opinion::rules::When;
 use crate::session::ask::{Ask, Verdict, Want};
 use crate::session::block::say_all;
 use crate::session::event::{Author, Body, Event, Part, RunEnd, TurnEnd, calls};
@@ -24,7 +25,7 @@ pub const MIDDLE: &str = "T3";
 const STARTS: usize = 3;
 const PROPOSALS: usize = 10;
 
-pub const LEARN: &str = "You keep the rules a project has taught its agents. From the events below, propose what becomes a rule of this project. Write each rule in plain words, as an instruction: what to do, and when. Copy every value under `exact` into the rule word for word. Put nothing about the person in a rule: no name, address, machine, home folder or other project. An event of kind `quoted` is what the person said is standing: make it a rule that says the same in your own words, with no eight of theirs in a row. Propose nothing a rule already says. Answer with JSON only: {\"proposals\":[{\"name\":\"a-short-name\",\"description\":\"one line\",\"when\":\"the paths it is about, or null\",\"body\":\"the rule, a few lines\",\"evidence\":[\"an id of the events\"],\"change\":\"the name of the rule it changes, or null\",\"clashes\":\"the name of a rule it contradicts, or CLAUDE.md, or null\"}]}. When nothing is worth a rule, answer {\"proposals\":[]}.";
+pub const LEARN: &str = "You keep the rules a project has taught its agents. From the events below, propose what becomes a rule of this project. Write each rule in plain words, as an instruction: what to do, and when. Copy every value under `exact` into the rule word for word. Put nothing about the person in a rule: no name, address, machine, home folder or other project. An event of kind `quoted` is what the person said is standing: make it a rule that says the same in your own words, with no eight of theirs in a row. Propose nothing a rule already says, with one exception: when an event shows that a rule was broken, name that rule under `change`, keep what it says, and give under `sign` the exact text that a command or a line of code which breaks it holds. Answer with JSON only: {\"proposals\":[{\"name\":\"a-short-name\",\"description\":\"one line\",\"when\":\"edit <globs of the files it is about> | command <programs>, or null when it always holds\",\"body\":\"the rule, a few lines\",\"evidence\":[\"an id of the events\"],\"change\":\"the name of the rule it changes, or null\",\"sign\":\"npm install, or null\",\"clashes\":\"the name of a rule it contradicts, or CLAUDE.md, or null\"}]}. When nothing is worth a rule, answer {\"proposals\":[]}.";
 
 pub const SETTLE: &str = "Two statements that an agent is told about one project are below. Answer with JSON only: {\"clash\":true,\"stands\":0}. `clash` is true when an agent cannot follow both. `stands` is 0 or 1, the one you would keep.";
 
@@ -172,6 +173,7 @@ struct Gather<'a> {
     held: Vec<Held>,
     failures: BTreeMap<String, Vec<Failed>>,
     starts: BTreeMap<String, Vec<(String, bool)>>,
+    root: PathBuf,
 }
 
 impl Gather<'_> {
@@ -234,6 +236,8 @@ impl Gather<'_> {
         let id = source.id.as_str();
         let after = self.cursor.get(id).copied().unwrap_or(0);
         let proof = look::proven(source);
+        // Another harness's record has no proof to show, and what failed twice there failed.
+        let counts = proof || source.is_theirs;
         let mut inputs: BTreeMap<&str, &Value> = BTreeMap::new();
         let mut asks: BTreeMap<&str, &Ask> = BTreeMap::new();
         let mut assumed: BTreeMap<&str, &Value> = BTreeMap::new();
@@ -298,15 +302,19 @@ impl Gather<'_> {
                 }
                 Body::Ran {
                     call, how, touched, ..
-                } if proof => {
-                    let changed = touched.iter().map(|t| t.path.clone());
+                } if counts => {
+                    let input = inputs.get(call.as_str());
+                    let mut changed: Vec<String> = touched.iter().map(|t| t.path.clone()).collect();
+                    if changed.is_empty() && *how == RunEnd::Ok {
+                        changed.extend(path_of_edit(input, &self.root));
+                    }
                     if let Some(command) = &open
                         && let Some(last) =
                             self.failures.get_mut(command).and_then(|t| t.last_mut())
                     {
                         last.cure.extend(changed);
                     }
-                    if let Some((command, code)) = failed_command(how, inputs.get(call.as_str())) {
+                    if let Some((command, code)) = failed_command(how, input) {
                         let failed = Failed {
                             key,
                             code,
@@ -364,12 +372,24 @@ impl Gather<'_> {
     }
 }
 
+/// The file that a call of Claude Code's own tools wrote: its record does not list what changed.
+fn path_of_edit(input: Option<&&Value>, root: &Path) -> Option<String> {
+    let input = input?;
+    let writes = ["new_string", "content", "edits"];
+    if !writes.iter().any(|field| input.get(field).is_some()) {
+        return None;
+    }
+    Some(shown(root, Path::new(input.get("file_path")?.as_str()?)))
+}
+
 /// The first line of a command that failed, and its exit code.
 fn failed_command(how: &RunEnd, input: Option<&&Value>) -> Option<(String, i32)> {
     let RunEnd::Failed { exit: Some(code) } = how else {
         return None;
     };
-    let run = input?.get("run")?.as_str()?;
+    let input = input?;
+    let run = input.get("run").or_else(|| input.get("command"))?;
+    let run = run.as_str()?;
     Some((run.lines().next()?.to_owned(), *code))
 }
 
@@ -407,6 +427,7 @@ pub fn gather(
         held: held.to_vec(),
         failures: BTreeMap::new(),
         starts: BTreeMap::new(),
+        root: root.to_owned(),
     };
     for source in sources {
         all.session(source);
@@ -495,6 +516,9 @@ pub fn plain_note(text: &str, when: Option<String>) -> Note {
         about: text.chars().take(120).collect(),
         when,
         replaces: None,
+        sign: None,
+        refuses: false,
+        is_silent: false,
         from: Origin::You,
         since: String::new(),
         body: text.to_owned(),
@@ -529,7 +553,7 @@ fn field(object: &Value, key: &str, most: usize) -> Option<String> {
 }
 
 /// The text of an answer as JSON, with or without a fence around it.
-fn json_of(text: &str) -> Option<Value> {
+pub(super) fn json_of(text: &str) -> Option<Value> {
     let text = text.trim();
     let text = text
         .strip_prefix("```")
@@ -597,8 +621,12 @@ pub fn parse(text: &str, lessons: &[Lesson], notes: &[Entry]) -> Vec<Proposal> {
             rule: Note {
                 name: change.clone().unwrap_or(name),
                 about,
-                when: field(item, "when", 200),
+                when: field(item, "when", 200).filter(|w| When::of_a_note(w).is_some()),
                 replaces: None,
+                // A rule that nobody has broken yet needs none.
+                sign: field(item, "sign", 200).filter(|_| change.is_some()),
+                refuses: false,
+                is_silent: false,
                 from,
                 since: String::new(),
                 body,
@@ -686,6 +714,7 @@ pub(super) mod tests {
         Source {
             id: SessionId::from(id),
             events,
+            is_theirs: false,
         }
     }
 
@@ -861,6 +890,37 @@ pub(super) mod tests {
         let said = [source("a", &[owner("Always build first.")])];
         let (lessons, _) = gather(&said, &BTreeMap::new(), Path::new("."), &[], &undone);
         assert_eq!(lessons.len(), 0);
+    }
+
+    #[test]
+    fn a_record_without_a_list_teaches_what_was_said_and_what_failed_twice() {
+        let theirs = |id: &str| Source {
+            is_theirs: true,
+            ..source(
+                id,
+                &[
+                    owner("Always build first."),
+                    reply("Bash", json!({"command": "make check"})),
+                    ran(RunEnd::Failed { exit: Some(2) }, "", &[]),
+                    reply(
+                        "Edit",
+                        json!({"file_path": "/work/src/a.rs", "new_string": "b"}),
+                    ),
+                    ran(RunEnd::Ok, "", &[]),
+                    reply("Read", json!({"file_path": "/work/src/b.rs"})),
+                    ran(RunEnd::Ok, "", &[]),
+                    done(),
+                    owner("No, the queue first."),
+                ],
+            )
+        };
+        let sources = [theirs("a"), theirs("b")];
+        let none = BTreeMap::new();
+        let (lessons, held) = gather(&sources, &none, Path::new("/work"), &[], &BTreeSet::new());
+        let kinds: Vec<Kind> = lessons.iter().map(|l| l.kind).collect();
+        assert_eq!(kinds, [Kind::Standing, Kind::Standing, Kind::Failure]);
+        assert!(lessons[2].subject.ends_with(": src/a.rs"), "{lessons:?}");
+        assert_eq!(held, [], "nobody can say what the correction was about");
     }
 
     #[test]

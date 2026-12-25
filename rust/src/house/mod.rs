@@ -6,6 +6,7 @@
 pub mod learn;
 pub mod look;
 mod run;
+pub mod sort;
 pub mod start;
 pub mod write;
 
@@ -20,6 +21,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::harness::Live;
+use crate::harness::seen::Seen;
+use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::native::boot::Places;
 use crate::native::boot::taught::Entry;
@@ -61,6 +64,9 @@ const THEIRS: [&str; 4] = [
 pub struct Source {
     pub id: SessionId,
     pub events: Vec<Event>,
+    /// What happened is read from another harness's record, which keeps no list of what was asked
+    /// and proven.
+    pub is_theirs: bool,
 }
 
 /// A model's answer for the house.
@@ -123,6 +129,16 @@ pub fn request(tier: &str, system: &str, user: &str) -> String {
         "messages": [{"role": "user", "content": [{"type": "text", "text": user}]}],
     })
     .to_string()
+}
+
+/// About how many tokens a text is.
+fn tokens(text: &str) -> u64 {
+    u64::try_from(text.len()).unwrap_or(u64::MAX) / 3
+}
+
+/// What a request can cost at most, in weighted tokens.
+fn worst(body: &str) -> u64 {
+    tokens(body).saturating_add(REPLY * 5)
 }
 
 /// What one run has: the model, the clock, the budget, and what is private here.
@@ -222,6 +238,28 @@ fn held_of(events: &[Event]) -> Vec<learn::Held> {
         .collect()
 }
 
+/// What is left of the tokens that the person gave for sorting the notes, while that is not done.
+/// A day later nobody waits for it any more.
+fn sort_wanted(events: &[Event], now_ms: u64) -> Option<u64> {
+    let is = |e: &Event, wanted: &str| matches!(&e.body, Body::Told { key, .. } if key == wanted);
+    let at = events.iter().rposition(|e| is(e, "house.sort"))?;
+    let after = events.get(at..)?;
+    let since = after.first()?.at_ms;
+    if now_ms.saturating_sub(since) > look::DAY || after.iter().any(|e| is(e, "house.sorted")) {
+        return None;
+    }
+    let given = told(after, "house.sort").next()?.as_u64()?;
+    let spent = told(after, "house.looked").filter_map(|v| v.get("spent")?.as_u64());
+    Some(given.saturating_sub(spent.sum()))
+}
+
+/// The notes of the memory folder that were sorted out of its index.
+fn sorted_out(events: &[Event]) -> BTreeSet<String> {
+    told(events, "house.looked")
+        .flat_map(|v| words(v, "out"))
+        .collect()
+}
+
 fn kept_privately(why: &str, note: &Note) -> String {
     format!("kept privately ({why}): {}", note.name)
 }
@@ -302,30 +340,47 @@ pub fn budget_of(rows: &[Value], requests: &BTreeSet<String>, since_ms: u64, per
     used.saturating_mul(percent) / 100
 }
 
-/// The logs of the sessions that worked in this project, the ones written last.
+/// The logs of the sessions that worked in this project, the ones written last, with what another
+/// harness's record holds in its place and without what calls showed: that teaches nothing.
 #[must_use]
-pub fn sources(home: &Home, root: &Path) -> Vec<Source> {
+pub fn sources(home: &Home, root: &Path, env: &Env) -> Vec<Source> {
     let Ok(dirs) = std::fs::read_dir(home.sessions()) else {
         return vec![];
     };
-    let mut found: Vec<(std::time::SystemTime, SessionId)> = dirs
+    let mut found: Vec<(std::time::SystemTime, Opened)> = dirs
         .flatten()
         .filter_map(|dir| {
             let (opened, _) = log::ends(&dir.path(), 1).ok()?;
             let at = std::fs::metadata(dir.path().join("log.jsonl")).ok()?;
             (opened.harness != HARNESS && opened.cwd.starts_with(root))
-                .then_some((at.modified().ok()?, opened.id))
+                .then_some((at.modified().ok()?, opened))
         })
         .collect();
     found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
     found
         .into_iter()
         .take(SESSIONS)
-        .filter_map(|(_, id)| {
-            let events = log::read(home, &id, 0)
+        .filter_map(|(_, opened)| {
+            let id = opened.id.clone();
+            let mut events = log::read(home, &id, 0)
                 .map_err(|error| tracing::warn!(%error, "the house passes a log over"))
                 .ok()?;
-            Some(Source { id, events })
+            let mut seen = Seen::of(opened, home.clone(), env.clone());
+            let mut is_theirs = false;
+            for event in &mut events {
+                if matches!(event.body, Body::Seen { .. }) {
+                    is_theirs = true;
+                    *event = seen.event(event.clone());
+                }
+                if let Body::Ran { shown, .. } = &mut event.body {
+                    shown.clear();
+                }
+            }
+            Some(Source {
+                id,
+                events,
+                is_theirs,
+            })
         })
         .collect()
 }
@@ -461,6 +516,29 @@ impl House {
             writer.append(ran).map_err(fault)?;
         }
         Ok(change)
+    }
+
+    /// `/house sort`: the person's yes to going over a whole memory folder. The daemon starts it.
+    pub fn want_sort<M: Mind>(&self, rig: &Rig<M>) -> Result<String, Fault> {
+        let pile = sort::Pile::read(&self.places.memory(), &self.places.root, &rig.path);
+        if pile.notes.is_empty() {
+            return Err(fault("There are no notes in this project's memory folder."));
+        }
+        let tokens = pile.cost();
+        let mut writer = self.open(true)?;
+        writer
+            .append(Body::Told {
+                key: "house.sort".to_owned(),
+                value: json!(tokens),
+                text: String::new(),
+                quoted: None,
+            })
+            .map_err(fault)?;
+        Ok(format!(
+            "{} notes are looked over next, for {tokens} weighted tokens at most. What goes loses \
+             its line in the index and stays on disk; `house` lists it.",
+            pile.notes.len()
+        ))
     }
 
     /// A message of the person's: its standing sentences are remembered at once.

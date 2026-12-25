@@ -64,6 +64,12 @@ pub struct Note {
     pub when: Option<String>,
     /// The line of the harness's text it stands in for.
     pub replaces: Option<String>,
+    /// What a breach of it holds, so that code sees one.
+    pub sign: Option<String>,
+    /// The person made a gate of its sign. The house keeps the mark and never sets it.
+    pub refuses: bool,
+    /// It holds by its sign alone: its text is told no more.
+    pub is_silent: bool,
     pub from: Origin,
     /// The day it was written, `YYYY-MM-DD`.
     pub since: String,
@@ -91,6 +97,14 @@ impl Note {
         if let Some(replaces) = &self.replaces {
             let _ = writeln!(out, "replaces: {}", head(replaces));
         }
+        if let Some(sign) = &self.sign {
+            let _ = writeln!(out, "sign: {}", head(sign));
+        }
+        for (key, is_set) in [("refuse", self.refuses), ("silent", self.is_silent)] {
+            if is_set {
+                let _ = writeln!(out, "{key}: yes");
+            }
+        }
         let _ = write!(
             out,
             "from: {}\nsince: {}\n---\n{}\n",
@@ -105,14 +119,18 @@ impl Note {
     #[must_use]
     pub fn parse(text: &str, name: &str) -> Self {
         let page = Page::of(text);
+        let entry = Entry::of(name.to_owned(), &page, PathBuf::new());
         Self {
-            name: name.to_owned(),
-            about: page.text("description").unwrap_or_else(|| name.to_owned()),
-            when: page.text("when"),
-            replaces: page.text("replaces"),
+            name: entry.name,
+            about: entry.about,
+            when: entry.when,
+            replaces: entry.replaces,
+            sign: entry.sign,
+            refuses: entry.refuses,
+            is_silent: entry.is_silent,
             from: Origin::parse(&page.text("from").unwrap_or_default()),
             since: page.text("since").unwrap_or_default(),
-            body: page.body.trim().to_owned(),
+            body: entry.body,
         }
     }
 }
@@ -248,7 +266,7 @@ impl Private {
 pub fn always_bytes<'a>(rules: impl IntoIterator<Item = &'a Entry>) -> usize {
     rules
         .into_iter()
-        .filter(|r| r.when.is_none())
+        .filter(|r| r.when.is_none() && !r.is_silent)
         .map(|r| r.about.len() + r.body.len() + 4)
         .sum()
 }
@@ -479,6 +497,18 @@ pub fn from_memory(folder: &Path, note: &Note, piles: &Piles) -> io::Result<Vec<
 
 /// Index lines of the memory folder whose note is not there. Lines with one live link stay.
 pub fn prune_index(folder: &Path, piles: &Piles) -> io::Result<Option<Touched>> {
+    let at = &real(folder);
+    out_of_index(folder, piles, |link| {
+        is_markdown(link) && !link.contains("://") && !at.join(link).exists()
+    })
+}
+
+/// Take the lines out of the memory index that link to nothing but what `goes`.
+pub fn out_of_index(
+    folder: &Path,
+    piles: &Piles,
+    goes: impl Fn(&str) -> bool,
+) -> io::Result<Option<Touched>> {
     let folder = &real(folder);
     let index = folder.join("MEMORY.md");
     let Ok(text) = std::fs::read_to_string(&index) else {
@@ -490,10 +520,7 @@ pub fn prune_index(folder: &Path, piles: &Piles) -> io::Result<Option<Touched>> 
             .skip(1)
             .filter_map(|t| t.split(')').next())
             .collect();
-        !links.is_empty()
-            && links
-                .iter()
-                .all(|l| is_markdown(l) && !l.contains("://") && !folder.join(l).exists())
+        !links.is_empty() && links.iter().all(|link| goes(link))
     };
     let left: Vec<&str> = text.lines().filter(|line| !is_dead(line)).collect();
     if left.len() == text.lines().count() {
@@ -503,6 +530,45 @@ pub fn prune_index(folder: &Path, piles: &Piles) -> io::Result<Option<Touched>> 
     let mut one = put(&index, &left, piles, folder)?;
     one.path = index.display().to_string();
     Ok(Some(one))
+}
+
+/// What Claude Code reads of a memory index: lines and bytes.
+const INDEX: (usize, usize) = (200, 25_000);
+
+/// Give each of these notes a line in the memory index, for as long as there is room. Answers how
+/// many had none.
+pub fn into_index(
+    folder: &Path,
+    notes: &[&Entry],
+    piles: &Piles,
+) -> io::Result<(Option<Touched>, usize)> {
+    let folder = &real(folder);
+    let index = folder.join("MEMORY.md");
+    let was = std::fs::read_to_string(&index).unwrap_or_default();
+    let mut text = was.clone();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let mut left = 0;
+    for note in notes {
+        let link = format!("]({}.md)", note.name);
+        if was.contains(&link) {
+            continue;
+        }
+        let about: String = head(&note.about).chars().take(120).collect();
+        let entry = format!("- [{}{link}\n", about.replace(['[', ']'], ""));
+        if text.lines().count() < INDEX.0 && text.len() + entry.len() <= INDEX.1 {
+            text.push_str(&entry);
+        } else {
+            left += 1;
+        }
+    }
+    if text.trim_end() == was.trim_end() {
+        return Ok((None, left));
+    }
+    let mut one = put(&index, &text, piles, folder)?;
+    one.path = index.display().to_string();
+    Ok((Some(one), left))
 }
 
 #[cfg(test)]
@@ -515,6 +581,9 @@ mod tests {
             about: "Start the emulator first.".to_owned(),
             when: Some("edit store/**".to_owned()),
             replaces: Some("work.4".to_owned()),
+            sign: None,
+            refuses: false,
+            is_silent: false,
             from: Origin::You,
             since: "2027-01-09".to_owned(),
             body: body.to_owned(),

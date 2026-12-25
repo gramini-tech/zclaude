@@ -1,16 +1,18 @@
 //! One run at work: what step 1 found and step 2 proposes is settled, written and logged.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
 use super::learn::{self, By, Proposal, Statement};
 use super::look::{self, Finding, Kind};
+use super::sort::{MANY, Pile};
 use super::write::{self, Note, Origin, Seat};
 use super::{
-    Change, House, Mind, REPLY, Rig, Run, Source, THEIRS, body_mark, changes_in, day, fault,
-    held_of, kept_privately, note_of, pairs, request, told, words,
+    Change, House, Mind, Rig, Run, Source, THEIRS, body_mark, changes_in, day, fault, held_of,
+    kept_privately, note_of, pairs, request, sort_wanted, sorted_out, tokens, told, words, worst,
 };
 use crate::native::boot::{self, taught, taught::Entry};
 use crate::native::gate::{mark, trust};
@@ -33,6 +35,8 @@ struct AtWork<'a, M: Mind> {
     undone: BTreeSet<String>,
     /// The seq of this run's first event; its changes are `<start>-<n>`.
     start: u64,
+    /// Weighted tokens this run may spend.
+    budget: u64,
     /// Something a model was to be asked was left: the cursor stays.
     deferred: bool,
     run: Run,
@@ -110,21 +114,20 @@ impl<M: Mind> AtWork<'_, M> {
 
     /// One request, when the budget allows its worst case. `None` leaves the work for later.
     async fn answer(&mut self, body: &str, what: &str) -> Result<Option<String>, Fault> {
-        let asked = u64::try_from(body.len()).unwrap_or(u64::MAX) / 3;
-        let worst = asked.saturating_add(REPLY * 5);
-        if self.run.spent.saturating_add(worst) > self.rig.budget {
+        let worst = worst(body);
+        if self.run.spent.saturating_add(worst) > self.budget {
             self.deferred = true;
             self.say(&format!(
                 "{what} waits: the budget is {} weighted tokens, {} spent, up to {worst} needed",
-                self.rig.budget, self.run.spent
+                self.budget, self.run.spent
             ))?;
             return Ok(None);
         }
         match self.rig.mind.answer(body).await {
             Ok(answer) => {
-                let out = u64::try_from(answer.text.len()).unwrap_or(u64::MAX) / 3;
+                let out = tokens(&answer.text);
                 self.run.asked += 1;
-                self.run.spent += answer.used.unwrap_or(asked + out) + out * 4;
+                self.run.spent += answer.used.unwrap_or(tokens(body) + out) + out * 4;
                 self.log(Body::Replied {
                     id: ItemId::fresh(),
                     upto: self.writer.last(),
@@ -159,6 +162,13 @@ impl<M: Mind> AtWork<'_, M> {
             .and_then(|n| notes.iter().find(|e| &e.name == n));
         if let Some(old) = old {
             let was = note_of(old);
+            if was.from == Origin::You && note.from != Origin::You && note.sign.is_some() {
+                // Its words stay the person's: only how a breach is seen is new.
+                note = Note {
+                    sign: was.sign.clone().or(note.sign),
+                    ..was.clone()
+                };
+            }
             if was.from == Origin::You && note.from != Origin::You {
                 return self.ask_person(format!(
                     "Your rule `{}` looks out of date; change it to: {}",
@@ -167,6 +177,8 @@ impl<M: Mind> AtWork<'_, M> {
             }
             note.when = note.when.or(was.when);
             note.replaces = note.replaces.or(was.replaces);
+            note.sign = note.sign.or(was.sign);
+            note.refuses = was.refuses;
         } else if notes.iter().any(|e| e.body == note.body) {
             return Ok(());
         }
@@ -203,6 +215,47 @@ impl<M: Mind> AtWork<'_, M> {
             touched.extend(write::from_memory(&self.memory, &private, &self.piles).map_err(fault)?);
         }
         self.changed(what, touched)
+    }
+
+    /// Whether code can look for this text: it is new to the project, says nothing private, and
+    /// its file gives it back as it is.
+    fn is_a_sign(&self, sign: &str) -> bool {
+        let note = Note {
+            sign: Some(sign.to_owned()),
+            ..learn::plain_note("a rule", None)
+        };
+        Note::parse(&note.render(), "").sign.as_deref() == Some(sign)
+            && self.private.refuses(sign).is_none()
+            && look::is_a_sign(&self.house.places.root, sign)
+    }
+
+    /// Tell a rule's text no more; its sign goes on being looked for.
+    fn hush(&mut self, entry: &Entry, why: &str) -> Result<(), Fault> {
+        if self.undone.contains(&body_mark(&entry.body)) {
+            return Ok(());
+        }
+        let note = Note {
+            is_silent: true,
+            ..note_of(entry)
+        };
+        let one = write::put(&entry.path, &note.render(), &self.piles, self.seat.root());
+        let what = format!("tells {} no more, its sign holds it: {why}", entry.name);
+        self.changed(what, vec![one.map_err(fault)?])
+    }
+
+    /// A rule of the person's that goes on being broken: they can make a gate of it, once asked.
+    fn offer_a_gate(&mut self, entry: &Entry, what: &str, log: &[Event]) -> Result<(), Fault> {
+        self.say(&format!("yours, so only listed: {} {what}", entry.name))?;
+        let name = Value::String(entry.name.clone());
+        if entry.sign.is_none() || entry.refuses || told(log, "house.offered").any(|v| *v == name) {
+            return Ok(());
+        }
+        self.told("house.offered", name)?;
+        self.ask_person(format!(
+            "`{}` was {what}. Put `refuse: yes` into the head of its file, and what breaks it is \
+             refused before it happens.",
+            entry.name
+        ))
     }
 
     /// Take a note away. Its text stays in git and in this log, so it can be undone.
@@ -341,6 +394,90 @@ impl<M: Mind> AtWork<'_, M> {
         Ok(())
     }
 
+    /// Go over the person's whole memory folder with what they gave for it, a request at a time.
+    /// What was looked at is not read again when a run breaks off.
+    async fn sort(&mut self, given: u64, log: &[Event]) -> Result<(), Fault> {
+        let pile = Pile::read(&self.memory, &self.house.places.root, &self.rig.path);
+        let since = log
+            .iter()
+            .rposition(|e| matches!(&e.body, Body::Told { key, .. } if key == "house.sort"));
+        let since = log.get(since.unwrap_or(0)..).unwrap_or_default();
+        let mut out = sorted_out(log);
+        let mut seen: BTreeSet<String> = told(since, "house.looked")
+            .flat_map(|v| words(v, "seen"))
+            .chain(out.iter().cloned())
+            .collect();
+        let (usual, deferred, before) = (self.budget, self.deferred, self.run.spent);
+        self.budget = before.saturating_add(given);
+        let mut is_whole = true;
+        for batch in pile.batches(&seen) {
+            let spent = self.run.spent;
+            let body = pile.request(&batch);
+            let Some(text) = self.answer(&body, "sorting the notes").await? else {
+                is_whole = false;
+                break;
+            };
+            let outs = pile.outs(&text, &batch, &out);
+            let names: BTreeSet<&str> = outs.iter().map(|o| o.name.as_str()).collect();
+            let goes = |link: &str| link.strip_suffix(".md").is_some_and(|n| names.contains(n));
+            let touched = write::out_of_index(&self.memory, &self.piles, goes).map_err(fault)?;
+            for one in &outs {
+                self.say(&format!("sorted out {}: {}", one.name, one.why))?;
+            }
+            let looked: Vec<&str> = batch.iter().map(|n| n.name.as_str()).collect();
+            let spent = self.run.spent - spent;
+            self.told(
+                "house.looked",
+                json!({ "seen": looked, "out": names, "spent": spent }),
+            )?;
+            self.changed(
+                format!(
+                    "took {} notes out of the memory index: {}",
+                    names.len(),
+                    names.iter().copied().collect::<Vec<_>>().join(", ")
+                ),
+                touched.into_iter().collect(),
+            )?;
+            seen.extend(looked.into_iter().map(str::to_owned));
+            out.extend(names.into_iter().map(str::to_owned));
+        }
+        // What this run may spend on the rest, and whether that is done, is as it was.
+        self.budget = usual.saturating_add(self.run.spent - before);
+        self.deferred = deferred;
+        if !is_whole {
+            return Ok(());
+        }
+        let stay: Vec<&Entry> = pile
+            .notes
+            .iter()
+            .filter(|n| !out.contains(&n.name))
+            .collect();
+        let (touched, left) = write::into_index(&self.memory, &stay, &self.piles).map_err(fault)?;
+        let mut what = "gave the notes that stay a line in the memory index".to_owned();
+        if left > 0 {
+            let _ = write!(what, "; {left} more found no room there");
+        }
+        self.changed(what, touched.into_iter().collect())?;
+        self.told("house.sorted", json!(true))
+    }
+
+    /// A memory folder that has grown for long is offered to be sorted, once.
+    fn offer_a_sort(&mut self, log: &[Event]) -> Result<(), Fault> {
+        let is_known = |key: &str| told(log, key).next().is_some();
+        let notes = boot::markdown_in(&self.memory).len();
+        if notes <= MANY || is_known("house.sort") || is_known("house.offered_sort") {
+            return Ok(());
+        }
+        let pile = Pile::read(&self.memory, &self.house.places.root, &self.rig.path);
+        self.told("house.offered_sort", json!(true))?;
+        self.ask_person(format!(
+            "{} notes: sort out what is stale or doubled? It takes {} weighted tokens at most; \
+             `house sort` starts it.",
+            pile.notes.len(),
+            pile.cost()
+        ))
+    }
+
     /// The end of a run: the commit, the marks, the summary and the cursor.
     fn end(mut self, sources: &[Source], log: &[Event]) -> Result<Run, Fault> {
         if let Seat::Project { root, commits } = self.seat.clone() {
@@ -425,9 +562,10 @@ impl House {
             memory: &taught::entries(&folder.join("memory")),
             index: &index,
             notes: &boot::markdown_in(&at.memory),
+            sorted_out: &sorted_out(log),
             system: crate::native::SYSTEM,
             baseline: &pairs(log, "house.baseline", |v| v.as_str().map(str::to_owned)),
-            told: &look::told(sources),
+            told: &look::told(sources, &taught::entries(&folder.join("rules"))),
             path: &at.rig.path,
             oldest_ms: oldest.unwrap_or(at.rig.now_ms),
             now_ms: at.rig.now_ms,
@@ -452,6 +590,7 @@ impl House {
             undone: told(&log, "house.undone")
                 .flat_map(|v| words(v, "marks"))
                 .collect(),
+            budget: rig.budget,
             deferred: false,
             run: Run::default(),
         };
@@ -469,6 +608,11 @@ impl House {
                 "removed dead lines of the memory index".to_owned(),
                 vec![one],
             )?;
+        }
+        if let Some(given) = sort_wanted(&log, rig.now_ms) {
+            at.sort(given, &log).await?;
+        } else {
+            at.offer_a_sort(&log)?;
         }
         for proposal in learn::moved(&findings, &at.notes(), &self.places.root) {
             at.apply(&proposal)?;
@@ -491,22 +635,31 @@ impl House {
             let user = learn::user_text(&lessons, &notes);
             let body = request(learn::SMALL, learn::LEARN, &user);
             if let Some(text) = at.answer(&body, "learning").await? {
-                for proposal in learn::parse(&text, &lessons, &notes) {
+                let rules: Vec<Entry> = taught::entries(&at.seat.folder().join("rules"));
+                let counts = look::told(sources, &rules);
+                for mut proposal in learn::parse(&text, &lessons, &notes) {
+                    let was_told = counts.get(&proposal.rule.name).is_some_and(|c| c.told > 0);
+                    proposal.rule.sign = proposal
+                        .rule
+                        .sign
+                        .filter(|sign| was_told && at.is_a_sign(sign));
                     self.learn_one(&mut at, &proposal).await?;
                 }
             }
         }
         at.doubles(&findings, &log).await?;
         for f in &findings {
-            if !matches!(f.kind, Kind::Overruled | Kind::NeverTold) {
+            let Some(entry) = at.notes().into_iter().find(|e| e.name == f.note) else {
                 continue;
-            }
-            if let Some(entry) = at.notes().into_iter().find(|e| e.name == f.note) {
-                if note_of(&entry).from == Origin::You {
-                    at.say(&format!("yours, so only listed: {} {}", f.note, f.what))?;
-                } else {
-                    at.retire(&entry, &f.what)?;
+            };
+            let is_theirs = note_of(&entry).from == Origin::You;
+            match f.kind {
+                Kind::Unneeded if !is_theirs => at.hush(&entry, &f.what)?,
+                Kind::Overruled | Kind::NeverTold if is_theirs => {
+                    at.offer_a_gate(&entry, &f.what, &log)?;
                 }
+                Kind::Overruled | Kind::NeverTold => at.retire(&entry, &f.what)?,
+                _ => {}
             }
         }
         at.end(sources, &log)

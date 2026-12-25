@@ -15,6 +15,8 @@ use crate::session::ask::{Ask, Choice, Field, FieldKind, Stops, Want};
 use crate::session::event::{Author, Body, Event, RunEnd, Was};
 use crate::session::ids::SessionId;
 
+mod outside;
+
 /// How long a question to git may take.
 const GIT_LIMIT: Duration = Duration::from_secs(2);
 /// A file larger than this is not searched for a name.
@@ -82,6 +84,9 @@ pub fn gate(work: &Work<'_>, root: &Path, act: &Act) -> Option<Held> {
         Kind::Run { command, .. } => {
             of_a_child(work, |_| git_is_the_parents(root, work.cwd, command))
                 .or_else(|| signals(work, command))
+                .or_else(|| outside::drops_a_store(command))
+                .or_else(|| outside::takes_a_login(command))
+                .or_else(|| outside::is_for_another_machine(root, command))
                 .or_else(|| {
                     let mut gone = removed(command).into_iter();
                     gone.find_map(|file| deletion(work, root, &work.cwd.join(file)))

@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 
 use super::command::{only_reads, parts};
 use super::files;
-use super::tools::Cx;
+use super::tools::{Cx, Done};
 use crate::model::env::Env;
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Body, Event, Part, RunEnd, Touched, Was, calls};
+use crate::session::event::{Body, Call, Event, Part, RunEnd, Touched, Was, calls};
 use crate::session::ids::CallId;
 use crate::session::log::{LogError, Tail};
 use crate::session::pile::Piles;
@@ -26,6 +26,7 @@ pub mod gates;
 pub mod playbook;
 pub mod prose;
 pub mod rules;
+pub mod signs;
 pub mod tally;
 
 /// A fired gate or check is a `Told` with this before its id. `cdeck rules` counts them, and
@@ -161,6 +162,20 @@ pub struct Step<'a> {
 }
 
 impl<'a> Step<'a> {
+    /// A call that has just run and has no result in the log yet.
+    #[must_use]
+    pub fn now(work: &Work<'_>, call: &'a Call, done: &'a Done) -> Self {
+        Self {
+            seq: work.events.last().map_or(1, |e| e.seq + 1),
+            id: &call.id,
+            name: &call.name,
+            input: &call.input,
+            how: &done.how,
+            shown: &done.shown,
+            touched: &done.touched,
+        }
+    }
+
     /// The command it ran.
     #[must_use]
     pub fn command(&self) -> Option<&'a str> {

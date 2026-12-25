@@ -211,6 +211,20 @@ impl Sitting {
         self.record.uuid() == uuid
     }
 
+    /// Whether anything was said in it.
+    #[must_use]
+    pub fn has_words(&self) -> bool {
+        self.journal.now().seq > 1
+    }
+
+    /// The model was told this beside what the record holds.
+    pub fn was_told(&self, bodies: Vec<Body>) -> Result<(), LogError> {
+        for body in bodies {
+            self.journal.append(body)?;
+        }
+        Ok(())
+    }
+
     /// Before a prompt of the past: the turn that it came after is over.
     fn end_of_old_turn(&self, line: &Line) -> Result<(), LogError> {
         let is_said = matches!(transcript::meaning(&line.value), Some(Body::Said { .. }));

@@ -22,19 +22,26 @@ use crate::model::paths::Home;
 use crate::model::store;
 
 mod clerk;
+mod handed;
 mod sitting;
 
 pub use super::screen::input;
 
 /// Says to a hook where its session's seat is.
 const VAR: &str = "CDECK_SEAT";
-/// The hooks we need, with the seconds each may take. A permission waits as long as a person does.
-const HOOKS: [(&str, u32); 5] = [
-    ("SessionStart", 10),
-    ("SessionEnd", 5),
-    ("Stop", 10),
-    ("StopFailure", 10),
-    ("PermissionRequest", 86400),
+/// The hooks we need, with the seconds each may take and the tools it is for. A permission waits
+/// as long as a person does.
+const HOOKS: [(&str, u32, &str); 6] = [
+    ("SessionStart", 10, ""),
+    ("SessionEnd", 5, ""),
+    ("Stop", 10, ""),
+    ("StopFailure", 10, ""),
+    ("PermissionRequest", 86400, ""),
+    (
+        "PreToolUse",
+        5,
+        "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit",
+    ),
 ];
 /// How long the last events may take to reach whoever watches.
 const LEAVES: Duration = Duration::from_secs(4);
@@ -155,9 +162,11 @@ fn write_plugin(folder: &Path, program: &Path) -> std::io::Result<()> {
     let command = format!("{} hook", quoted(&program.to_string_lossy()));
     let hooks: serde_json::Map<String, Value> = HOOKS
         .iter()
-        .map(|(event, seconds)| {
+        .map(|(event, seconds, tools)| {
             let hook = json!({ "type": "command", "command": command, "timeout": seconds });
-            ((*event).to_owned(), json!([{ "hooks": [hook] }]))
+            // An empty matcher is every tool, and events without tools do not read it.
+            let group = json!({ "matcher": tools, "hooks": [hook] });
+            ((*event).to_owned(), json!([group]))
         })
         .collect();
     let about = json!({

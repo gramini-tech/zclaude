@@ -2,6 +2,7 @@
 //! project taught, memory, skills, MCP servers. Every source is a file that Claude Code reads
 //! too, or `.cdeck/`; nothing is written here.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -185,8 +186,8 @@ impl Boot {
     /// The frozen system text: what cdeck says, with what the project taught, and then what the
     /// person and the project say.
     #[must_use]
-    pub fn system(&self) -> Value {
-        let ours = self.taught.applied(super::SYSTEM);
+    pub fn system(&self, left_out: &BTreeSet<String>) -> Value {
+        let ours = self.taught.applied(super::SYSTEM, left_out);
         let theirs = self.theirs();
         let block = |text: &str| json!({ "type": "text", "text": text.trim_end() });
         if theirs.is_empty() {
@@ -339,7 +340,12 @@ mod tests {
         let env = Env::from_pairs([]);
         let boot = Boot::read(at.places.clone(), &env).unwrap();
         assert_eq!(boot.settings.env(), [("A".into(), "1".into())]);
-        assert!(!boot.system().to_string().contains("Taught."));
+        assert!(
+            !boot
+                .system(&BTreeSet::new())
+                .to_string()
+                .contains("Taught.")
+        );
         let root = at.places.root.to_string_lossy().into_owned();
         let trust = json!({ "projects": { root: { "hasTrustDialogAccepted": true } } });
         std::fs::write(&at.places.login_file, trust.to_string()).unwrap();
@@ -348,7 +354,11 @@ mod tests {
             boot.settings.env(),
             [("A".into(), "2".into()), ("B".into(), "true".into())]
         );
-        assert!(boot.system().to_string().contains("Taught."));
+        assert!(
+            boot.system(&BTreeSet::new())
+                .to_string()
+                .contains("Taught.")
+        );
     }
 
     #[test]
@@ -362,7 +372,7 @@ mod tests {
         let read = || {
             Boot::read(at.places.clone(), &Env::from_pairs([]))
                 .unwrap()
-                .system()
+                .system(&BTreeSet::new())
                 .to_string()
         };
         let text = read();

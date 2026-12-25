@@ -110,6 +110,8 @@ const RUN: &str = r#"Give a prompt to a session of its own
   cdeck rules                   the project's rules, and how often each rule of cdeck's own fired
   cdeck house                   what the house changed and what that cost
   cdeck house undo <id>         take a change back; it is not learned again
+  cdeck house sort              go over the project's whole memory folder once; it says first what
+                                  that may cost
                                   `house = false` in .cdeck/project.toml switches it off; a number
                                   is the percent of the project's tokens it may use (1)
 

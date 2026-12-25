@@ -59,12 +59,13 @@ impl Note {
 
 type Check = fn(&Work<'_>, &Step<'_>) -> Option<Note>;
 
-const CHECKS: [Check; 7] = [
+const CHECKS: [Check; 8] = [
     two_fixes,
     test_never_red,
     loosened_test,
     raised_timeout,
     old_home,
+    formatted_others,
     wide_rerun,
     prose::check,
 ];
@@ -72,15 +73,7 @@ const CHECKS: [Check; 7] = [
 /// What the checks say of a call that has just run and has no result in the log yet.
 #[must_use]
 pub fn after(work: &Work<'_>, call: &Call, done: &Done) -> Vec<Note> {
-    let now = Step {
-        seq: work.events.last().map_or(1, |e| e.seq + 1),
-        id: &call.id,
-        name: &call.name,
-        input: &call.input,
-        how: &done.how,
-        shown: &done.shown,
-        touched: &done.touched,
-    };
+    let now = Step::now(work, call, done);
     CHECKS
         .iter()
         .filter_map(|check| check(work, &now))
@@ -340,8 +333,55 @@ fn failed_names(output: &str) -> Vec<String> {
     names
 }
 
+/// Whether a part of a command lays files out anew.
+fn formats(part: &str) -> bool {
+    let all = words(part);
+    let has = |word: &str| all.iter().any(|w| w == word);
+    let mut all = all.iter().map(String::as_str);
+    let mut program = all.next();
+    if matches!(program, Some("npx" | "bunx" | "uvx" | "uv" | "pnpm")) {
+        program = all.find(|w| !w.starts_with('-') && !matches!(*w, "run" | "exec"));
+    }
+    match program {
+        Some("cargo" | "dart" | "go" | "deno") => (has("fmt") || has("format")) && !has("--check"),
+        Some("rustfmt" | "black" | "isort") => !has("--check"),
+        Some("ruff") => (has("format") && !has("--check")) || has("--fix"),
+        Some("prettier" | "biome") => has("--write") || has("-w"),
+        Some("eslint") => has("--fix"),
+        Some("gofmt" | "goimports" | "shfmt") => has("-w"),
+        Some("clang-format") => has("-i"),
+        _ => false,
+    }
+}
+
+/// A formatter wrote files that this work had not changed.
+fn formatted_others(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
+    let command = now.command()?;
+    if !parts(command).iter().any(|part| formats(part)) {
+        return None;
+    }
+    let ours = |path: &str| {
+        let mut touched = work.steps().iter().flat_map(|s| s.touched);
+        touched.any(|t| t.path == path)
+    };
+    let others = now.touched.iter().filter(|t| !ours(&t.path));
+    let others: Vec<String> = others.map(|t| t.path.clone()).collect();
+    let count = match others.len() {
+        0 => return None,
+        1 => "a file".to_owned(),
+        n => format!("{n} files"),
+    };
+    let shown: Vec<&str> = others.iter().take(SHOWN).map(String::as_str).collect();
+    let text = format!(
+        "the formatter changed {count} that this work had not touched ({}): take that back, and name your own files to it.",
+        shown.join(", ")
+    );
+    Some(Note::new("02.25", Wants::Change, others, text))
+}
+
 /// Whether a line runs every test there is, and nothing besides.
-fn is_whole(command: &str) -> bool {
+#[must_use]
+pub fn is_whole(command: &str) -> bool {
     let parts = parts(command);
     let mut tests = parts.iter().filter(|p| shows(p) != Shows::Read).peekable();
     tests.peek().is_some()

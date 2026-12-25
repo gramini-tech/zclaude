@@ -462,7 +462,10 @@ fn what_every_session_starts_with_stays_small() {
     let home = Home::at(dir.path().join("home"));
     let env = Env::from_pairs([("HOME", dir.path().to_str().unwrap())]);
     let boot = Boot::read(boot::Places::of(dir.path(), &home, &env), &env).unwrap();
-    let (system, tools) = (boot.system().to_string(), tools::definitions().to_string());
+    let (system, tools) = (
+        boot.system(&std::collections::BTreeSet::new()).to_string(),
+        tools::definitions().to_string(),
+    );
     let tokens = (system.len() + tools.len()) * 2 / 7;
     assert!(
         tokens <= 3500,

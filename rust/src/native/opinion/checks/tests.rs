@@ -356,3 +356,34 @@ fn an_item_of_this_message_is_closed_or_named_before_the_turn_ends() {
     );
     assert_eq!(left_open(&log.work(), "i2 waits for the key."), None);
 }
+
+#[test]
+fn a_formatter_is_for_the_files_of_this_work() {
+    let mut log = Log::new();
+    log.edit("src/mine.rs", Some("a"), "b");
+    let formats = |log: &mut Log, command: &str, files: &[&str]| {
+        let touched = files.iter().map(|f| log.touched(f, Some("x"), Some("y")));
+        let touched = touched.collect();
+        call(
+            log,
+            "shell",
+            json!({ "run": command }),
+            RunEnd::Ok,
+            "",
+            touched,
+        )
+    };
+    assert_eq!(
+        rules(&formats(&mut log, "cargo fmt", &["src/mine.rs"])),
+        NONE
+    );
+    assert_eq!(rules(&formats(&mut log, "make gen", &["src/gen.rs"])), NONE);
+    let notes = formats(
+        &mut log,
+        "npx prettier --write .",
+        &["src/mine.rs", "a.md", "b.md"],
+    );
+    assert_eq!(rules(&notes), ["02.25"]);
+    assert_eq!(notes[0].at, ["a.md", "b.md"]);
+    assert!(notes[0].text.contains("2 files"), "{notes:?}");
+}

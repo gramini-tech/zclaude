@@ -1,7 +1,7 @@
 //! How the house comes to work: the daemon looks for a project whose teams have gone quiet and
 //! starts a process that does one run, and the person's `/remember`, `/rules` and `/house`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ use crate::native::model::Model;
 use crate::native::opinion::tally::Tally;
 use crate::router::ledger;
 use crate::router::sessions::Sessions;
+use crate::session::event::{Body, Event};
 use crate::session::log;
 use crate::session::reading::{Glance, Reading as _, State, live};
 use crate::session::worker::Dial;
@@ -54,6 +55,9 @@ fn changed_ms(session: &Path) -> Option<u64> {
 #[must_use]
 pub fn due(home: &Home, now_ms: u64) -> Vec<PathBuf> {
     let mut last: BTreeMap<PathBuf, u64> = BTreeMap::new();
+    let mut sorts: BTreeSet<PathBuf> = BTreeSet::new();
+    let is_told =
+        |e: &Event, wanted: &str| matches!(&e.body, Body::Told { key, .. } if key == wanted);
     for dir in std::fs::read_dir(home.sessions())
         .into_iter()
         .flatten()
@@ -66,7 +70,21 @@ pub fn due(home: &Home, now_ms: u64) -> Vec<PathBuf> {
         let Ok((opened, tail)) = log::ends(&dir, TAIL) else {
             continue;
         };
-        let Some(root) = root_of(&opened.cwd).filter(|_| opened.harness != HARNESS) else {
+        if opened.harness == HARNESS {
+            let events = live(&tail);
+            // The person waits for it. A run that got no answer is tried again after a while.
+            let is_tried = events
+                .iter()
+                .rev()
+                .take_while(|e| !is_told(e, "house.sort"))
+                .any(|e| is_told(e, "house.did"));
+            let rested = !is_tried || now_ms.saturating_sub(at) >= IDLE_MS;
+            if rested && super::sort_wanted(&tail, now_ms).is_some() {
+                sorts.insert(opened.cwd);
+            }
+            continue;
+        }
+        let Some(root) = root_of(&opened.cwd) else {
             continue;
         };
         let state = Glance::of(live(&tail)).out().state;
@@ -79,11 +97,11 @@ pub fn due(home: &Home, now_ms: u64) -> Vec<PathBuf> {
         let log = log::dir_of(home, &House::id_of(root)).ok()?;
         changed_ms(&log)
     };
-    last.into_iter()
-        .filter(|(_, at)| now_ms.saturating_sub(*at) >= IDLE_MS)
-        .filter(|(root, at)| was_there(root).is_none_or(|was| was < *at))
-        .map(|(root, _)| root)
-        .collect()
+    last.retain(|root, at| {
+        now_ms.saturating_sub(*at) >= IDLE_MS && was_there(root).is_none_or(|was| was < *at)
+    });
+    sorts.extend(last.into_keys());
+    sorts.into_iter().collect()
 }
 
 /// For as long as the daemon runs: one project after the other. Blocking.
@@ -157,7 +175,7 @@ fn run(root: &Path, env: &Env) -> anyhow::Result<()> {
         return Ok(());
     };
     let house = House::new(places.clone(), home.clone());
-    let sources = sources(&home, &places.root);
+    let sources = sources(&home, &places.root, env);
     let rows = ledger::read_recent(home.root(), ROWS);
     let requests = requests_of(sources.iter().flat_map(|s| &s.events));
     let since = house.last_run_ms()?;
@@ -236,8 +254,18 @@ pub fn command(line: &str, at: &Places, env: &Env) -> Option<Result<String, Stri
         }
         ("house", Some(("undo", id))) => house.undo(id.trim()).map(|change| change.what),
         ("house", None) if rest.is_empty() => report(&house),
-        ("rules", None) if rest.is_empty() => Ok(rules(at)),
-        ("house", _) => return Some(Err("Say `house`, or `house undo <id>`.".to_owned())),
+        ("house", None) if rest == "sort" => {
+            if percent(at).is_none() {
+                return Some(Err("The house is switched off here.".to_owned()));
+            }
+            house.want_sort(&Rig::here((), at, env))
+        }
+        ("rules", None) if rest.is_empty() => Ok(rules(at, env)),
+        ("house", _) => {
+            return Some(Err(
+                "Say `house`, `house sort`, or `house undo <id>`.".to_owned()
+            ));
+        }
         ("rules", _) => return Some(Err("`rules` takes nothing more.".to_owned())),
         _ => return None,
     };
@@ -284,7 +312,7 @@ fn report(house: &House) -> Result<String, crate::session::event::Fault> {
 }
 
 /// The project's rules, and how often each built-in one fired in its sessions.
-fn rules(at: &Places) -> String {
+fn rules(at: &Places, env: &Env) -> String {
     let taught = Taught::read(&at.own());
     let mut out = String::new();
     let line = |entry: &Entry| {
@@ -296,12 +324,14 @@ fn rules(at: &Places) -> String {
             when.unwrap_or_default()
         )
     };
-    if taught.rules.is_empty() {
+    if taught.rules.is_empty() && taught.silent.is_empty() {
         out.push_str("This project has taught no rule yet.\n");
     }
     out.extend(taught.rules.iter().map(line));
+    let held = |rule: &Entry| format!("{} Held by its sign alone.\n", line(rule).trim_end());
+    out.extend(taught.silent.iter().map(held));
     let mut tally = Tally::default();
-    for source in sources(&Home::at(&at.home), &at.root) {
+    for source in sources(&Home::at(&at.home), &at.root, env) {
         source.events.iter().for_each(|event| tally.take(event));
     }
     let _ = write!(out, "\n```\n{}```", tally.out().say(clock()));
@@ -313,7 +343,7 @@ mod tests {
     use super::*;
     use crate::native::boot::testkit::scratch;
     use crate::session::block::Block;
-    use crate::session::event::{Author, Body, Opened};
+    use crate::session::event::{Author, Opened};
     use crate::session::log::{Writer, testkit};
 
     const NOW: u64 = 1_800_000_000_000;
@@ -378,6 +408,31 @@ mod tests {
     }
 
     #[test]
+    fn a_sort_that_was_said_yes_to_is_due_at_once_and_after_a_failure_in_a_while() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("home"));
+        let root = dir.path().join("p");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let id = House::id_of(&root);
+        let told = |key: &str| Body::Told {
+            key: key.to_owned(),
+            value: serde_json::json!(5),
+            text: String::new(),
+            quoted: None,
+        };
+        let mut house = session(&home, id.as_str(), &root, HARNESS, 0);
+        let now = clock();
+        assert_eq!(due(&home, now), Vec::<PathBuf>::new());
+        house.append(told("house.sort")).unwrap();
+        assert_eq!(due(&home, now), std::slice::from_ref(&root));
+        house.append(told("house.did")).unwrap();
+        assert_eq!(due(&home, now), Vec::<PathBuf>::new());
+        assert_eq!(due(&home, now + IDLE_MS + 60_000), [root]);
+        house.append(told("house.sorted")).unwrap();
+        assert_eq!(due(&home, now + IDLE_MS + 60_000), Vec::<PathBuf>::new());
+    }
+
+    #[test]
     fn what_is_said_to_the_house_is_done_and_can_be_taken_back() {
         let at = scratch("");
         let (places, env) = (&at.places, Env::default());
@@ -406,6 +461,7 @@ mod tests {
         );
         assert!(!path.exists());
         assert!(say("/house undo 99-1").unwrap().contains("no change 99-1"));
+        assert!(say("/house sort").unwrap().contains("no notes"));
         assert!(say("/house now").unwrap().contains("house undo <id>"));
         assert!(say("/remember").unwrap().contains("nothing to remember"));
         // Switched off, it learns nothing by itself and still does what it is told.

@@ -416,3 +416,71 @@ async fn a_window_that_broke_off_is_shown_as_that_and_nobody_goes_on_for_the_per
     assert_eq!(machine.say(UUID, "p1", "go on").await, 200);
     machine.read(UUID, 0, is("ended")).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_project_taught_is_handed_over_as_it_starts_and_when_its_subject_comes_up() {
+    let world = World::new(Place::Terminal).await;
+    let work = world.machine.work();
+    std::fs::create_dir_all(work.join(".git")).unwrap();
+    std::fs::create_dir_all(work.join(".cdeck/rules")).unwrap();
+    std::fs::create_dir_all(work.join(".cdeck/memory")).unwrap();
+    let write = |at: &str, text: &str| std::fs::write(work.join(".cdeck").join(at), text).unwrap();
+    write(
+        "rules/build.md",
+        "---\ndescription: Build first.\n---\nWith `make`.",
+    );
+    write(
+        "rules/store.md",
+        "---\ndescription: Start the emulator.\nwhen: store/**\n---\n",
+    );
+    write(
+        "memory/retries.md",
+        "---\ndescription: Hooks retry.\n---\nx",
+    );
+    let begins = async || world.hook(UUID, "SessionStart", json!({})).await;
+    assert_eq!(begins().await, "", "nobody has agreed to the project yet");
+    let agreed = json!({"projects": {work.to_string_lossy(): {"hasTrustDialogAccepted": true}}});
+    // In the profile that the session runs on, and not in the default one.
+    let logins = world
+        .record(UUID)
+        .ancestors()
+        .nth(3)
+        .unwrap()
+        .join(".claude.json");
+    assert_ne!(logins, world.machine.dir.path().join(".claude.json"));
+    std::fs::write(logins, agreed.to_string()).unwrap();
+    let first = begins().await;
+    for words in [
+        "Build first. With `make`.",
+        ".cdeck/memory/retries.md: Hooks retry.",
+        "\"hookEventName\":\"SessionStart\"",
+    ] {
+        assert!(first.contains(words), "{words}: {first}");
+    }
+    assert!(!first.contains("emulator"), "{first}");
+
+    let edits = async |file: &str, agent: &str| {
+        let input = json!({"file_path": work.join(file), "old_string": "a", "new_string": "b"});
+        let more = json!({"tool_name": "Edit", "tool_input": input, "agent_id": agent});
+        world.hook(UUID, "PreToolUse", more).await
+    };
+    assert_eq!(edits("src/a.rs", "").await, "");
+    let told = edits("store/a.rs", "").await;
+    assert!(told.contains("Start the emulator."), "{told}");
+    assert_eq!(edits("store/b.rs", "").await, "", "once");
+    assert_ne!(
+        edits("store/b.rs", "c1").await,
+        "",
+        "another agent's window"
+    );
+    begins().await;
+    assert_ne!(edits("store/b.rs", "").await, "", "a new window");
+
+    // The house counts it where something was said.
+    world.prompt(UUID, "u1", "hello");
+    let events = world
+        .machine
+        .read(UUID, 0, |e| e["key"] == "area..cdeck/rules/store.md")
+        .await;
+    assert!(events.iter().any(|e| e["key"] == "taught"), "{events:?}");
+}

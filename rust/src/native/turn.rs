@@ -18,7 +18,7 @@ use super::gate::act::{Act, Kind};
 use super::gate::hooks::{self, Heard};
 use super::model::{NoReply, Reply, Served, UNREADABLE};
 use super::opinion::rules::Book;
-use super::opinion::{checks, claims, gates};
+use super::opinion::{Step, checks, claims, gates, signs};
 use super::prompt;
 use super::tools::{self, Cx, Done, Touch};
 use super::wake;
@@ -124,6 +124,20 @@ struct Mind {
     has_called: bool,
 }
 
+/// What the checks say of a call that has just run: the lines for its result, and their records.
+fn judged(cx: &Cx, call: &Call, done: &Done) -> Vec<(Block, Body)> {
+    let laws = cx.gate.laws();
+    let said = cx.past.judge(cx, |work| {
+        let ours = checks::after(work, call, done);
+        let ours = ours.iter().map(|note| (note.line(), note.body()));
+        let now = Step::now(work, call, done);
+        ours.chain(laws.signs.after(work, &now, &laws.places.root))
+            .collect::<Vec<_>>()
+    });
+    let said = said.unwrap_or_default().into_iter();
+    said.map(|(line, body)| (Block::text(line), body)).collect()
+}
+
 impl Loop {
     pub fn new(parts: Parts) -> Result<Self, LogError> {
         let tail = Tail::of(parts.journal.home(), &parts.journal.opened().id, 0)?;
@@ -134,7 +148,7 @@ impl Loop {
             drive: parts.drive,
             chosen: parts.chosen,
             cx: parts.cx,
-            book: Book::read(&parts.boot.places),
+            book: Book::read(&parts.boot.places).with(&parts.boot.taught),
             boot: Arc::new(parts.boot),
             env: parts.env,
             wished: parts.wished,
@@ -277,7 +291,7 @@ impl Loop {
             Ok(boot) => {
                 self.cx.gate.renew(&boot);
                 self.cx.more.set_servers(boot.servers.clone());
-                self.book = Book::read(&boot.places);
+                self.book = Book::read(&boot.places).with(&boot.taught);
                 self.boot = Arc::new(boot);
             }
             Err(fault) => tracing::warn!(%fault, "the settings stay as they were"),
@@ -365,8 +379,14 @@ impl Loop {
     /// Freeze a prefix, and start a window with it.
     fn open(&self, carried: Option<String>, upto: u64) -> Result<(), LogError> {
         let piles = self.journal.piles();
+        let session = &self.journal.opened().id;
+        let left_out = if self.cx.past.is_off() {
+            BTreeSet::new()
+        } else {
+            signs::left_out(&self.boot.taught, session.as_str(), upto)
+        };
         self.journal.append(Body::Window {
-            system: piles.keep(self.boot.system().to_string().as_bytes())?,
+            system: piles.keep(self.boot.system(&left_out).to_string().as_bytes())?,
             tools: piles.keep(tools::definitions().to_string().as_bytes())?,
             carried: match carried {
                 Some(carried) => Some(piles.keep(carried.as_bytes())?),
@@ -374,6 +394,9 @@ impl Loop {
             },
             upto,
         })?;
+        for body in signs::untold(&left_out) {
+            self.journal.append(body)?;
+        }
         Ok(())
     }
 
@@ -772,10 +795,11 @@ impl Loop {
         if self.cx.past.is_off() {
             return Ok(());
         }
-        for body in self.book.told(called, &self.cx.cwd, self.window.told()) {
+        let places = &self.boot.places;
+        let told = self.window.told();
+        for body in self.book.told(called, &self.cx.cwd, &places.root, told) {
             self.journal.append(body)?;
         }
-        let places = &self.boot.places;
         let is_change =
             |act: &Act| matches!(&act.kind, Kind::Write(path) if path.starts_with(&places.root));
         let changes = called.iter().any(|call| {
@@ -868,12 +892,11 @@ impl Loop {
                     let said = say_all(&done.shown);
                     let ms = millis(began);
                     let notes = if is_reading(&call) {
-                        None
+                        vec![]
                     } else {
-                        cx.past.judge(&cx, |work| checks::after(work, &call, &done))
+                        judged(&cx, &call, &done)
                     };
-                    let notes = notes.unwrap_or_default();
-                    let lines = notes.iter().map(|note| Block::text(note.line()));
+                    let (lines, notes): (Vec<Block>, Vec<Body>) = notes.into_iter().unzip();
                     done.shown.extend(lines);
                     let ran = Body::Ran {
                         call: call.id.clone(),
@@ -884,7 +907,7 @@ impl Loop {
                     };
                     journal.append_timed(ran, Some(ms))?;
                     for note in notes {
-                        journal.append(note.body())?;
+                        journal.append(note)?;
                     }
                     Ok((call, said))
                 });

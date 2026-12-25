@@ -13,7 +13,8 @@ use super::command::only_reads;
 use super::drive::Asker;
 use super::facts;
 use super::fence::Fence;
-use super::opinion::{Work, gates};
+use super::opinion::signs::Signs;
+use super::opinion::{Wants, Work, fired, gates};
 use super::tools::shell::ShellEnv;
 use super::tools::{Answer, Cleared, Cx, Done, Tool, Touch};
 use crate::model::env::Env;
@@ -77,6 +78,8 @@ pub struct Laws {
     rules: Rules,
     pub hooks: Hooks,
     pub fence: Fence,
+    /// The project's rules whose breach can be seen.
+    pub signs: Signs,
 }
 
 pub struct Gate {
@@ -194,6 +197,7 @@ impl Gate {
                 rules: Rules::default(),
                 hooks: Hooks::default(),
                 fence: Fence::none(),
+                signs: Signs::default(),
             })),
             mode: Mutex::new(Mode::Bypass),
             grants: Grants::default(),
@@ -709,13 +713,20 @@ fn laws(
             Arc::clone(shell_env),
         ),
         fence,
+        signs: Signs::of(&boot.taught),
     }
 }
 
 /// What a rule of cdeck's own holds, by what the session and the project show.
 fn by_opinion(act: &Act, laws: &Laws, cx: &Cx) -> Option<Word> {
     let judged = |work: &Work<'_>| gates::gate(work, &laws.places.root, act);
-    let held = cx.past.judge(cx, judged)??;
+    let Some(held) = cx.past.judge(cx, judged)? else {
+        let (place, line) = laws.signs.refuses(act, &laws.places.root)?;
+        if let Err(error) = cx.journal.append(fired(place, Wants::Leave, &[], "")) {
+            tracing::warn!(%error, "that a rule fired is not in the log");
+        }
+        return Some(Word::No(format!("{line} ({place})")));
+    };
     if let Err(error) = cx.journal.append(held.body(act, &cx.cwd)) {
         tracing::warn!(%error, "that a rule fired is not in the log");
     }

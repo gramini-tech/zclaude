@@ -131,3 +131,69 @@ async fn the_house_answers_for_itself_and_hears_a_standing_word() {
         assert!(found.iter().any(|f| f == name), "{name}: {found:?}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_is_held_by_its_sign_also_in_a_window_that_goes_without_its_words() {
+    use crate::native::boot::Places;
+    use crate::native::boot::taught::Taught;
+    use crate::native::opinion::signs;
+
+    let mut rig = Rig::new(vec![
+        Says::Call("shell", json!({ "run": "echo with npm install" })),
+        Says::Call("shell", json!({ "run": "echo with make world > a.txt" })),
+        Says::Words("done"),
+    ]);
+    let places = Places::of(&rig.work, &rig.home, &Env::default());
+    let folder = places.own().join("rules");
+    std::fs::create_dir_all(&folder).unwrap();
+    crate::native::gate::trust::is_ours(&places);
+    let rule = |name: &str, about: &str, more: &str| {
+        let text = format!("---\ndescription: {about}\n{more}\n---\n");
+        std::fs::write(folder.join(format!("{name}.md")), text).unwrap();
+    };
+    // Which windows go without a rule follows from its name: one that this window has, and one
+    // that it has not.
+    let is_left_out = |name: &str| {
+        rule(name, "Try.", "sign: npm install\nfrom: failures");
+        let found = signs::left_out(&Taught::read(&places.own()), "s", 0);
+        std::fs::remove_file(folder.join(format!("{name}.md"))).unwrap();
+        !found.is_empty()
+    };
+    let names: Vec<String> = (0..40).map(|n| format!("r{n}")).collect();
+    let (out, within): (Vec<&String>, Vec<&String>) = names.iter().partition(|n| is_left_out(n));
+    rule(
+        out[0],
+        "Install with pnpm.",
+        "sign: npm install\nfrom: failures",
+    );
+    rule(
+        within[0],
+        "Use the clock.",
+        "sign: gettimeofday\nfrom: failures",
+    );
+    rule(
+        "world",
+        "Never build the world.",
+        "sign: make world\nfrom: you\nrefuse: yes",
+    );
+    rig.restart();
+    rig.say("go").await;
+    let request: Value = serde_json::from_str(&rig.requests()[0]).unwrap();
+    let system = request["system"].to_string();
+    assert!(system.contains("Use the clock.") && system.contains("Never build the world."));
+    assert!(!system.contains("Install with pnpm."), "{system}");
+    assert_eq!(
+        told(&rig, &format!("untold..cdeck/rules/{}.md", out[0])),
+        [""]
+    );
+    let words = rig.last_words();
+    assert!(
+        words.contains("was not followed: Install with pnpm."),
+        "{words}"
+    );
+    assert!(
+        words.contains("Never build the world. (.cdeck/rules/world.md)"),
+        "{words}"
+    );
+    assert!(!rig.work.join("a.txt").exists());
+}

@@ -10,12 +10,16 @@ use super::Source;
 use crate::native::boot::front::Page;
 use crate::native::boot::taught::{self, Entry};
 use crate::native::gate::mark;
+use crate::native::opinion::signs::{LEFT_OUT, SHORTEST, UNTOLD, holds};
+use crate::native::opinion::{FIRED, is_prose};
 use crate::session::event::{Body, Level, ListChange, RunEnd};
 
 /// A day in milliseconds.
 pub const DAY: u64 = 24 * 60 * 60 * 1000;
 /// A rule of failures that was told in no session for this long goes.
 pub const QUIET_DAYS: u64 = 60;
+/// So many windows without a rule, and no breach, show that its text is not needed.
+const CLEAN: u32 = 10;
 /// Files looked into for a name, and bytes of them.
 const FILES: usize = 3000;
 const BYTES: u64 = 64 * 1024 * 1024;
@@ -35,6 +39,8 @@ pub enum Kind {
     NeverTold,
     /// Broken more often than followed.
     Overruled,
+    /// Windows went without its text and nobody broke it: its sign is enough.
+    Unneeded,
     /// The line of the harness's text it stands in for is gone or changed.
     Baseline,
 }
@@ -52,6 +58,10 @@ pub struct Counts {
     pub told: u32,
     pub followed: u32,
     pub broken: u32,
+    /// Windows that went without its text while its subject came up, and in which nothing broke it.
+    pub clean: u32,
+    /// The same, and it was broken.
+    pub missed: u32,
 }
 
 /// What is looked over.
@@ -59,9 +69,11 @@ pub struct Look<'a> {
     pub root: &'a Path,
     pub rules: &'a [Entry],
     pub memory: &'a [Entry],
-    /// The person's memory folder: its index and its notes, which the house never edits.
+    /// The person's memory folder: its index and its notes, whose text the house never edits.
     pub index: &'a str,
     pub notes: &'a [PathBuf],
+    /// The notes there that were sorted out: they stay on disk and in no index.
+    pub sorted_out: &'a BTreeSet<String>,
     /// The harness's own text, and the marks of its lines when they were last looked at.
     pub system: &'a str,
     pub baseline: &'a BTreeMap<String, String>,
@@ -78,14 +90,15 @@ pub struct Look<'a> {
 pub fn over(look: &Look<'_>) -> Vec<Finding> {
     let all: Vec<&Entry> = look.rules.iter().chain(look.memory).collect();
     let mut out = Vec::new();
-    out.extend(names(look, &all));
+    out.extend(names(look.root, look.path, &all));
     out.extend(links(look, &all));
     out.extend(doubled(&all));
     for path in look.notes {
         let Some(name) = path.file_name().map(|name| name.to_string_lossy()) else {
             continue;
         };
-        if name != "MEMORY.md" && !look.index.contains(&*name) {
+        let is_out = look.sorted_out.contains(name.trim_end_matches(".md"));
+        if name != "MEMORY.md" && !is_out && !look.index.contains(&*name) {
             out.push(Finding {
                 kind: Kind::Unindexed,
                 what: format!("not in the index; a line for it: `[{name}]({name})`"),
@@ -99,7 +112,7 @@ pub fn over(look: &Look<'_>) -> Vec<Finding> {
 }
 
 /// The names in backticks that lead nowhere.
-fn names(look: &Look<'_>, all: &[&Entry]) -> Vec<Finding> {
+pub(super) fn names(root: &Path, on: &[PathBuf], all: &[&Entry]) -> Vec<Finding> {
     let mut found = Vec::new();
     let mut symbols: BTreeSet<String> = BTreeSet::new();
     for entry in all {
@@ -108,7 +121,7 @@ fn names(look: &Look<'_>, all: &[&Entry]) -> Vec<Finding> {
             match classify(name) {
                 Named::Skip => {}
                 Named::Path(path) => {
-                    if !look.root.join(&path).exists() {
+                    if !root.join(&path).exists() {
                         found.push(Finding {
                             kind: Kind::DeadPath,
                             note: entry.name.clone(),
@@ -117,7 +130,7 @@ fn names(look: &Look<'_>, all: &[&Entry]) -> Vec<Finding> {
                     }
                 }
                 Named::Command(command) => {
-                    if !on_path(&command, look.path) {
+                    if !on_path(&command, on) {
                         found.push(Finding {
                             kind: Kind::DeadCommand,
                             note: entry.name.clone(),
@@ -131,7 +144,7 @@ fn names(look: &Look<'_>, all: &[&Entry]) -> Vec<Finding> {
             }
         }
     }
-    let there = find_symbols(look.root, &symbols);
+    let there = find_symbols(root, &symbols);
     for entry in all {
         let text = format!("{} {}", entry.about, entry.body);
         for name in names_in(&text) {
@@ -399,7 +412,16 @@ fn counted(look: &Look<'_>, all: &[&Entry]) -> Vec<Finding> {
             .map(|t| Page::of(&t))
             .unwrap_or_default();
         let from = page.text("from").unwrap_or_default();
-        if counts.broken > counts.followed && counts.broken >= 2 {
+        if counts.clean >= CLEAN && counts.missed == 0 && !entry.is_silent {
+            out.push(Finding {
+                kind: Kind::Unneeded,
+                note: entry.name.clone(),
+                what: format!(
+                    "nothing broke it in {} windows that were not told it",
+                    counts.clean
+                ),
+            });
+        } else if counts.broken > counts.followed && counts.broken >= 2 {
             out.push(Finding {
                 kind: Kind::Overruled,
                 note: entry.name.clone(),
@@ -408,7 +430,12 @@ fn counted(look: &Look<'_>, all: &[&Entry]) -> Vec<Finding> {
                     counts.broken, counts.followed
                 ),
             });
-        } else if counts.told == 0 && from == "failures" && long && logged(entry.when.is_some()) {
+        } else if counts.told == 0
+            && !entry.is_silent
+            && from == "failures"
+            && long
+            && logged(entry.when.is_some())
+        {
             let since = page
                 .text("since")
                 .and_then(|s| chrono::NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok())
@@ -468,15 +495,34 @@ fn baseline(look: &Look<'_>) -> Vec<Finding> {
 
 /// How often each rule was told, followed and broken, where the project's logs say: a session
 /// was told a rule when a `Told` event names its file; it broke it when a refusal there names
-/// the file, and followed it when it did not and its work was proven.
+/// the file or its sign was seen, and followed it when it did not and its work was proven.
+/// Beside that, how the windows went that were not told a rule to see whether it is needed.
 #[must_use]
-pub fn told(sources: &[Source]) -> BTreeMap<String, Counts> {
+pub fn told(sources: &[Source], rules: &[Entry]) -> BTreeMap<String, Counts> {
+    let always: BTreeSet<&String> = rules
+        .iter()
+        .filter(|r| r.when.is_none())
+        .map(|r| &r.name)
+        .collect();
     let mut out: BTreeMap<String, Counts> = BTreeMap::new();
     for source in sources {
         let mut names = BTreeSet::new();
         let mut broken = BTreeSet::new();
+        // Of the window that is being read: the rules it went without, and those seen broken.
+        let (mut without, mut seen) = (BTreeSet::new(), BTreeSet::new());
         for event in &source.events {
             match &event.body {
+                Body::Told { key, .. } if key.starts_with(FIRED) => {
+                    let names = named(key);
+                    seen.extend(names.iter().cloned());
+                    broken.extend(names);
+                }
+                Body::Told { key, value, .. } if value == LEFT_OUT => without.extend(named(key)),
+                // One that always holds has its subject at any time.
+                Body::Told { key, .. } if key.starts_with(UNTOLD) => {
+                    without.extend(named(key).into_iter().filter(|name| always.contains(name)));
+                }
+                Body::Window { .. } => trial(&mut out, &mut without, &mut seen),
                 Body::Told { key, value, .. } => names.extend(named(&format!("{key}{value}"))),
                 Body::Ran {
                     how: RunEnd::Denied(why),
@@ -485,6 +531,7 @@ pub fn told(sources: &[Source]) -> BTreeMap<String, Counts> {
                 _ => {}
             }
         }
+        trial(&mut out, &mut without, &mut seen);
         for name in &names {
             let counts = out.entry(name.clone()).or_default();
             counts.told += 1;
@@ -497,6 +544,35 @@ pub fn told(sources: &[Source]) -> BTreeMap<String, Counts> {
         }
     }
     out
+}
+
+/// A window is over: how it went for the rules it went without.
+fn trial(
+    out: &mut BTreeMap<String, Counts>,
+    without: &mut BTreeSet<String>,
+    seen: &mut BTreeSet<String>,
+) {
+    for name in std::mem::take(without) {
+        let is_broken = seen.contains(&name);
+        let counts = out.entry(name).or_default();
+        if is_broken {
+            counts.missed += 1;
+        } else {
+            counts.clean += 1;
+        }
+    }
+    seen.clear();
+}
+
+/// Whether a text can be the sign of a rule: no file of the project that is not a document holds
+/// it, so what holds it from now on is new.
+#[must_use]
+pub fn is_a_sign(root: &Path, sign: &str) -> bool {
+    sign.chars().count() >= SHORTEST
+        && !files(root).iter().any(|path| {
+            !is_prose(&path.to_string_lossy())
+                && std::fs::read_to_string(path).is_ok_and(|text| holds(&text, sign))
+        })
 }
 
 /// The notes of `.cdeck/` whose files a text names.
@@ -539,10 +615,9 @@ mod tests {
         Entry {
             name: name.to_owned(),
             about: String::new(),
-            when: None,
-            replaces: None,
             body: text.to_owned(),
             path: folder.join(format!("{name}.md")),
+            ..Entry::of(String::new(), &Page::of(""), PathBuf::new())
         }
     }
 
@@ -553,6 +628,7 @@ mod tests {
             memory: &[],
             index: "",
             notes: &[],
+            sorted_out: const { &BTreeSet::new() },
             system: "# How to work\n\n- one\n- two\n",
             baseline: const { &BTreeMap::new() },
             told: const { &BTreeMap::new() },
@@ -695,10 +771,9 @@ mod tests {
             Entry {
                 name: name.to_owned(),
                 about: "d".to_owned(),
-                when: None,
-                replaces: None,
                 body: "b".to_owned(),
                 path,
+                ..Entry::of(String::new(), &Page::of(""), PathBuf::new())
             }
         };
         let old = write(
@@ -722,7 +797,7 @@ mod tests {
             Counts {
                 told: 1,
                 followed: 1,
-                broken: 0,
+                ..Counts::default()
             },
         );
         let note = root.join("note.md");
@@ -764,6 +839,7 @@ mod tests {
                 told: 3,
                 followed: 1,
                 broken: 2,
+                ..Counts::default()
             },
         );
         let mut looking = look(root, &rules, &[]);
@@ -810,19 +886,22 @@ mod tests {
             touched: vec![],
         };
         let source = |bodies: Vec<Body>| Source {
+            is_theirs: false,
             id: SessionId::from("s"),
             events: bodies.into_iter().map(|b| event(1, b)).collect(),
         };
-        let counts = told(&[
+        let sources = [
             source(vec![told_it.clone(), done.clone()]),
             source(vec![told_it, refused, done]),
-        ]);
+        ];
+        let counts = told(&sources, &[]);
         assert_eq!(
             counts.get("emulator"),
             Some(&Counts {
                 told: 2,
                 followed: 1,
-                broken: 1
+                broken: 1,
+                ..Counts::default()
             })
         );
         assert_eq!(counts.len(), 1);
@@ -838,10 +917,12 @@ mod tests {
             },
         };
         let with = Source {
+            is_theirs: false,
             id: SessionId::from("s"),
             events: vec![event(1, close(Level::Ran))],
         };
         let without = Source {
+            is_theirs: false,
             id: SessionId::from("s"),
             events: vec![event(
                 1,
@@ -852,6 +933,7 @@ mod tests {
             )],
         };
         let weak = Source {
+            is_theirs: false,
             id: SessionId::from("s"),
             events: vec![event(1, close(Level::Compiles))],
         };

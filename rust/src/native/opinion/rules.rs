@@ -7,8 +7,10 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::signs::{LEFT_OUT, UNTOLD};
 use super::{builtin, command_of, edited, words};
 use crate::native::boot::Places;
+use crate::native::boot::taught::Taught;
 use crate::native::command::parts;
 use crate::session::event::{Body, Call};
 
@@ -38,13 +40,22 @@ impl When {
         (when != Self::default()).then_some(when)
     }
 
-    fn fits(&self, call: &Call, cwd: &Path) -> bool {
+    /// The same of a line that names files alone, as a note may: `edit` goes without saying.
+    #[must_use]
+    pub fn of_a_note(line: &str) -> Option<Self> {
+        Self::read(line).or_else(|| Self::read(&format!("edit {line}")))
+    }
+
+    /// Whether a file of the project is one of those it is about.
+    #[must_use]
+    pub fn names(&self, path: &Path, root: &Path) -> bool {
+        let inside = path.strip_prefix(root).unwrap_or(path);
+        self.globs.iter().any(|glob| matches(glob, inside))
+    }
+
+    fn fits(&self, call: &Call, cwd: &Path, root: &Path) -> bool {
         if call.name == "edit" {
-            let is_named = |path: &String| {
-                let path = Path::new(path);
-                let inside = path.strip_prefix(cwd).unwrap_or(path);
-                self.globs.iter().any(|glob| matches(glob, inside))
-            };
+            let is_named = |path: &String| self.names(&cwd.join(path), root);
             if edited(&call.input).iter().any(is_named) {
                 return true;
             }
@@ -185,6 +196,29 @@ impl Book {
             .map_or_else(Self::default, |files| Self::of(&files))
     }
 
+    /// The project's own rules that have a subject.
+    #[must_use]
+    pub fn taught(taught: &Taught) -> Self {
+        let areas = taught.rules.iter().filter_map(|rule| {
+            Some(Area {
+                name: rule.place(),
+                about: rule.line(),
+                when: Some(When::of_a_note(rule.when.as_ref()?)?),
+                rules: vec![],
+            })
+        });
+        Self {
+            areas: areas.collect(),
+        }
+    }
+
+    /// Both, the project's own first.
+    #[must_use]
+    pub fn with(mut self, taught: &Taught) -> Self {
+        self.areas.splice(..0, Self::taught(taught).areas);
+        self
+    }
+
     /// From (file name, text) pairs.
     #[must_use]
     pub fn of(files: &[(String, String)]) -> Self {
@@ -207,30 +241,43 @@ impl Book {
     /// What the calls of one reply bring up that this window has not been told. An area is told
     /// whole once, and a rule with a subject of its own by itself.
     #[must_use]
-    pub fn told(&self, calls: &[Call], cwd: &Path, told: &BTreeMap<String, Value>) -> Vec<Body> {
+    pub fn told(
+        &self,
+        calls: &[Call],
+        cwd: &Path,
+        root: &Path,
+        told: &BTreeMap<String, Value>,
+    ) -> Vec<Body> {
         let mut said = Vec::new();
         let mut out = Vec::new();
-        let mut tell = |key: String, text: String| {
+        let mut tell = |name: &str, text: String| {
+            let key = format!("area.{name}");
             if !told.contains_key(&key) && !said.contains(&key) {
                 said.push(key.clone());
+                // The window goes without this one: that it would have been told is kept.
+                let is_told = !told.contains_key(&format!("{UNTOLD}{name}"));
                 out.push(Body::Told {
                     key,
-                    value: json!(true),
-                    text,
+                    value: if is_told {
+                        json!(true)
+                    } else {
+                        json!(LEFT_OUT)
+                    },
+                    text: if is_told { text } else { String::new() },
                     quoted: None,
                 });
             }
         };
         let fits = |when: &Option<When>| {
             when.as_ref()
-                .is_some_and(|w| calls.iter().any(|c| w.fits(c, cwd)))
+                .is_some_and(|w| calls.iter().any(|c| w.fits(c, cwd, root)))
         };
         for area in &self.areas {
             if fits(&area.when) {
                 let own = area.rules.iter().filter(|r| r.when.is_none());
                 let lines: Vec<&str> = own.map(|r| r.text.as_str()).collect();
                 tell(
-                    format!("area.{}", area.name),
+                    &area.name,
                     format!(
                         "Rules that hold for what you are about to work on:\n\n{}{}",
                         area.about,
@@ -239,7 +286,7 @@ impl Book {
                 );
             }
             for rule in area.rules.iter().filter(|r| fits(&r.when)) {
-                tell(format!("area.{}", rule.id), rule.text.clone());
+                tell(&rule.id, rule.text.clone());
             }
         }
         out
@@ -293,7 +340,7 @@ mod tests {
         let mut seen = BTreeMap::new();
         let other = call("edit", json!({"changes": [{"path": "a.rs"}]}));
         let read = call("shell", json!({"run": "cat psql.md"}));
-        assert_eq!(book.told(&[other, read.clone()], cwd, &seen), []);
+        assert_eq!(book.told(&[other, read.clone()], cwd, cwd, &seen), []);
         for first in [
             call(
                 "edit",
@@ -309,10 +356,10 @@ mod tests {
                 json!({"path": "a", "create": "", "then": "alembic upgrade head"}),
             ),
         ] {
-            let told = book.told(&[first.clone(), first], cwd, &seen);
+            let told = book.told(&[first.clone(), first], cwd, cwd, &seen);
             assert_eq!(keys(&told), ["area.03-data"]);
         }
-        let told = book.told(&[call("shell", json!({"run": "psql"}))], cwd, &seen);
+        let told = book.told(&[call("shell", json!({"run": "psql"}))], cwd, cwd, &seen);
         let Some(Body::Told { text, .. }) = told.first() else {
             panic!("{told:?}")
         };
@@ -327,15 +374,45 @@ mod tests {
         }
         seen.insert("area.03-data".to_owned(), json!(true));
         assert_eq!(
-            book.told(&[call("shell", json!({"run": "psql"}))], cwd, &seen),
+            book.told(&[call("shell", json!({"run": "psql"}))], cwd, cwd, &seen),
             []
         );
         let told = book.told(
             &[call("shell", json!({"run": "flyway migrate"}))],
             cwd,
+            cwd,
             &seen,
         );
         assert_eq!(keys(&told), ["area.03.9"]);
+    }
+
+    #[test]
+    fn a_rule_of_the_project_is_told_when_its_files_are_touched_from_any_folder() {
+        let at = scratch("");
+        let rule = |name: &str, when: &str| {
+            let text = format!("---\ndescription: About {name}.\n{when}---\nDo it.");
+            at.work(&format!(".cdeck/rules/{name}.md"), &text);
+        };
+        rule("store", "when: store/**, *.rules\n");
+        rule("make", "when: command make\n");
+        rule("always", "");
+        let taught = Taught::read(&at.places.own());
+        let book = Book::of(&[("03-data.md".into(), DATA.into())]).with(&taught);
+        let (root, seen) = (&at.places.root, BTreeMap::new());
+        let told = |cwd: &Path, call: Call| book.told(&[call], cwd, root, &seen);
+        let edit = |path: &str| call("edit", json!({ "path": path, "create": "" }));
+        let deep = root.join("store/orders");
+        assert_eq!(
+            keys(&told(&deep, edit("a.rs"))),
+            ["area..cdeck/rules/store.md"]
+        );
+        assert_eq!(keys(&told(root, edit("src/store/a.rs"))), [""; 0]);
+        let ran = told(root, call("shell", json!({"run": "make all"})));
+        let [Body::Told { key, text, .. }] = &*ran else {
+            panic!("{ran:?}")
+        };
+        assert_eq!(key, "area..cdeck/rules/make.md");
+        assert!(text.ends_with("About make. Do it."), "{text}");
     }
 
     #[test]

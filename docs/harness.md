@@ -88,15 +88,37 @@ An ACP agent's session has these `key`s of `told`: `agent` (what it is and what 
 session it keeps for this one), `plan` (a block of `steps`), `usage`, `notice`, `agent.update` (something it said that
 this version does not know, whole) and `set.<option>` (an option that was not set, and why).
 
-Native has four kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what a
+Native has six kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what a
 child was given: `{"outcome","evidence","paths","role?"}`. `child.<id>` in its parent's log says that it was started
 (`{"outcome","role"}`) or, with a value of `false`, that nothing more is waited for. `rule.<id>` is a
 rule that fired: its `value` is `{"wants":"change"|"leave","at":[paths]}`, and `cdeck rules` counts them.
-`stage.<skill>` has the phases of a playbook that are done; the last one for a skill says where it stands.
+`stage.<skill>` has the phases of a playbook that are done; the last one for a skill says where it stands. `area.<name>` is a rule file, or a rule of the project by
+its path, that was told because its subject came up, with the `value` `"left out"` where this window goes without it;
+`untold.<path>`, right after `window`, names a rule that this window goes without.
+
+A session of a stock Claude Code has `taught`, the project's rules and the list of its facts as they were handed to it at
+the start, and the same `area.<path>` for a rule whose subject came up later.
 
 The house of a project is a session too, with the harness `house` and an id made from the project's root. `GET sessions`
 leaves it out. Every change it makes is a `ran` whose `touched` names the files, so that it can be undone. `house.did`
 says what it did and why, `house.cursor` how far it has read, and `house.undone` what is not to be learned again.
+`house.sort` is the person's yes to sorting the memory folder with the tokens given for it, `house.looked` what was
+looked at (`{"seen","out","spent"}`), and `house.sorted` that it is done.
+
+### A rule of the project
+
+`.cdeck/rules/<name>.md` holds one rule and `.cdeck/memory/<name>.md` one fact. The head is between two lines of `---`:
+
+| Field         | Meaning                                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `description` | the rule or the fact in one line                                                                                          |
+| `when`        | `edit <globs>`, `command <programs>`, or both with a bar between; globs alone mean `edit`. Without it a rule always holds |
+| `replaces`    | the line of Native's own text that it stands in for, such as `work.4`                                                     |
+| `sign`        | the exact text that a command or a new line which breaks the rule holds; code looks for it after each call                |
+| `refuse`      | `yes`: what holds the `sign` is refused before it happens. Only you write this one                                        |
+| `silent`      | `yes`: the text is told no more, since the `sign` is enough                                                               |
+| `from`        | `you`, `failures` or `code`. What is from you is never rewritten or retired, only listed                                  |
+| `since`       | the day it was written                                                                                                    |
 
 `thinking` and `signature` are opaque: they go back to the provider that wrote them exactly as they came. What a reply
 cost is not in the log. It is the row of `<home>/router/ledger.jsonl` whose `request` equals the reply's, with

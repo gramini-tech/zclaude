@@ -89,8 +89,19 @@ The program, its folder, its variables, its services and its extension are calle
   the project has been quiet for ten minutes, writes them from what you said is standing, what you corrected twice and
   what failed twice; it takes out what no longer holds, and commits `.cdeck/` alone. It uses at most 1% of the project's
   tokens. Text with a secret, a name, a mail address or a path of yours stays out of the repository.
-- `cdeck remember <text>`, `cdeck rules` and `cdeck house` (what changed, what it cost, `undo <id>`), and the same words
-  with a `/` in a session.
+- `cdeck remember <text>`, `cdeck rules` and `cdeck house` (what changed, what it cost, `undo <id>`, `sort`), and the same
+  words with a `/` in a session.
+- A rule of a project that is broken although it was told gets a `sign`, the text that a breach holds, and from then on
+  code looks for it after each call. You can add `refuse: yes`, which stops it beforehand. A rule that came from failures
+  is left out of one window in four; after ten of those without a breach its text is told no more and the sign stays.
+- A project with more than 50 notes in Claude Code's memory folder is asked about once. `cdeck house sort` goes over all
+  of them, for the number of tokens it names first: a note that says what another says, or that is over and names things
+  the project no longer has, loses its line in the index. The file stays where it is.
+- Claude Code itself gets a project's rules as well: the ones that always hold when a session starts, each other one when
+  its subject comes up, by hooks that cdeck adds at launch and only in a project you have agreed to. The house learns
+  from those sessions too.
+- Dropping a data store, reading another program's stored login and starting a heavy build on a machine the project does
+  not name for it wait for your word.
 - [docs/harness.md](docs/harness.md) says what is in a session's log and what the daemon's session API takes.
 - A routed session no longer sends its requests for this machine's daemon through your proxy: with `HTTPS_PROXY` or its
   like set, in the environment or in Claude Code's settings, the daemon's address is excepted.

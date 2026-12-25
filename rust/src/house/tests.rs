@@ -399,3 +399,194 @@ async fn a_long_standing_word_is_said_in_other_words_before_it_is_committed() {
     house.undo(&run.changes[0].id).unwrap();
     assert_eq!((read(&at, rule).as_str(), private.is_file()), ("", true));
 }
+
+fn told_it(name: &str) -> Body {
+    fact("taught", json!([format!(".cdeck/rules/{name}.md")]))
+}
+
+fn fact(key: &str, value: Value) -> Body {
+    Body::Told {
+        key: key.to_owned(),
+        value,
+        text: String::new(),
+        quoted: None,
+    }
+}
+
+fn window() -> Body {
+    Body::Window {
+        system: "x".into(),
+        tools: "x".into(),
+        carried: None,
+        upto: 0,
+    }
+}
+
+#[tokio::test]
+async fn a_rule_that_was_told_and_broken_gets_a_sign_unless_the_project_holds_it() {
+    let (at, house, _home) = project();
+    let yours =
+        "---\nname: mine\ndescription: How a check is cured.\nfrom: you\n---\nIn the source.\n";
+    at.work(".cdeck/rules/mine.md", yours);
+    at.work("src/old.sh", "make check-fast\n");
+    at.work("why.md", "Never say make check --force.\n");
+    let answer = |sign: &str| {
+        let more = format!("\"change\":\"mine\",\"sign\":\"{sign}\",\"evidence\"");
+        LEARNED.replace("\"evidence\"", &more)
+    };
+    let mut told = teaching();
+    told.push(source("t", &[told_it("mine")]));
+    // It was in no session's text; the project has it; it is too short.
+    house
+        .run(&rig(&[&answer("make check --force")]), &teaching())
+        .await
+        .unwrap();
+    // Each time with a cursor of its own, as if these sessions were new.
+    let again = |n: usize| -> Vec<Source> {
+        let mut again = told.clone();
+        for source in &mut again {
+            source.id.0 = format!("{n}{}", source.id.0);
+        }
+        again
+    };
+    for (n, sign) in ["make check-fast", "-f"].into_iter().enumerate() {
+        let answer = answer(sign).replace("f1#", &format!("{n}f1#"));
+        house.run(&rig(&[&answer]), &again(n)).await.unwrap();
+    }
+    assert_eq!(read(&at, ".cdeck/rules/mine.md"), yours);
+    let answer = answer("make check --force").replace("f1#", "9f1#");
+    house.run(&rig(&[&answer]), &again(9)).await.unwrap();
+    let rule = read(&at, ".cdeck/rules/mine.md");
+    assert!(rule.contains("\nsign: make check --force\n"), "{rule}");
+    assert!(
+        rule.contains("In the source.") && rule.contains("from: you"),
+        "{rule}"
+    );
+}
+
+#[tokio::test]
+async fn ten_windows_without_a_rule_and_no_breach_leave_its_sign_alone() {
+    let (at, house, _home) = project();
+    let rule = |name: &str, from: &str| {
+        let text = format!(
+            "---\nname: {name}\ndescription: About {name}.\nsign: {name} --all\nfrom: {from}\nsince: 2020-01-01\n---\nThe {name} way.\n"
+        );
+        at.work(&format!(".cdeck/rules/{name}.md"), &text);
+    };
+    rule("alpha", "failures");
+    rule("bravo", "failures");
+    rule("delta", "you");
+    let without = |name: &str| fact(&format!("untold..cdeck/rules/{name}.md"), json!(true));
+    let mut bodies = Vec::new();
+    for _ in 0..10 {
+        bodies.extend([
+            window(),
+            without("alpha"),
+            without("bravo"),
+            without("delta"),
+        ]);
+    }
+    let nine: Vec<Body> = bodies.iter().take(9 * 4).cloned().collect();
+    house.run(&rig(&[]), &[source("w", &nine)]).await.unwrap();
+    assert!(!read(&at, ".cdeck/rules/alpha.md").contains("silent"));
+    // Ten windows went well for this one, and in one more it was broken.
+    bodies.extend([window(), without("bravo")]);
+    bodies.push(fact(
+        "rule..cdeck/rules/bravo.md",
+        json!({ "wants": "leave" }),
+    ));
+    house.run(&rig(&[]), &[source("w", &bodies)]).await.unwrap();
+    let is_silent = |name: &str| {
+        let text = read(&at, &format!(".cdeck/rules/{name}.md"));
+        assert!(text.contains(&format!("sign: {name} --all")), "{text}");
+        text.contains("\nsilent: yes\n")
+    };
+    assert_eq!(
+        ["alpha", "bravo", "delta"].map(is_silent),
+        [true, false, false]
+    );
+}
+
+#[tokio::test]
+async fn a_rule_of_yours_that_goes_on_being_broken_can_be_made_a_gate() {
+    let (at, house, _home) = project();
+    let text = "---\nname: mine\ndescription: Install with pnpm.\nsign: npm install\nfrom: you\n---\nAlways.\n";
+    at.work(".cdeck/rules/mine.md", text);
+    let broken = fact("rule..cdeck/rules/mine.md", json!({ "wants": "leave" }));
+    let sources = ["a", "b"].map(|id| source(id, std::slice::from_ref(&broken)));
+    house.run(&rig(&[]), &sources).await.unwrap();
+    let more = [&sources[..], &[source("c", std::slice::from_ref(&broken))]].concat();
+    house.run(&rig(&[]), &more).await.unwrap();
+    let asked = house.questions(0).unwrap();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains("refuse: yes"), "{asked:?}");
+    assert_eq!(read(&at, ".cdeck/rules/mine.md"), text);
+}
+
+#[tokio::test]
+async fn a_full_memory_folder_is_sorted_after_one_yes_and_the_files_stay() {
+    let (at, house, _home) = project();
+    let memory = at.places.memory();
+    std::fs::create_dir_all(&memory).unwrap();
+    let put = |name: &str, text: &str| std::fs::write(memory.join(name), text).unwrap();
+    for n in 0..=sort::MANY {
+        put(
+            &format!("n{n}.md"),
+            &format!("---\ndescription: Note {n}.\n---\nText {n}."),
+        );
+    }
+    put(
+        "n1.md",
+        "---\ndescription: Note 1.\n---\nSee `src/gone.rs`.",
+    );
+    put(
+        "MEMORY.md",
+        "- [Note 1](n1.md) first\n- [Note 2](n2.md) second\n",
+    );
+    // Nobody has said yes: it is offered once, and no model is asked.
+    let quiet = rig(&[]);
+    house.run(&quiet, &[]).await.unwrap();
+    put(
+        "n5.md",
+        &format!("---\ndescription: Note 5.\n---\n{}", "More. ".repeat(50)),
+    );
+    house.run(&quiet, &[]).await.unwrap();
+    let asked = house.questions(0).unwrap();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains("51 notes") && asked[0].contains("house sort"));
+    assert_eq!(quiet.mind.seen.lock().unwrap().len(), 0);
+    // A yes pays for it, whatever the run itself may spend, and a run without an answer leaves it
+    // for the next one.
+    let answer = r#"{"retire":[{"name":"n1","why":"stale"},{"name":"n2","why":"doubled","by":"n3"},{"name":"n4","why":"stale"}]}"#;
+    let mut poor = rig(&[]);
+    poor.budget = 0;
+    poor.now_ms = u64::try_from(crate::model::time::now_ms()).unwrap();
+    house.want_sort(&poor).unwrap();
+    house.run(&poor, &[]).await.unwrap();
+    assert!(
+        !house
+            .log_events()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(&e.body, Body::Told { key, .. } if key == "house.sorted"))
+    );
+    poor.mind.answers.lock().unwrap().push(answer.to_owned());
+    house.run(&poor, &[]).await.unwrap();
+    let index = std::fs::read_to_string(memory.join("MEMORY.md")).unwrap();
+    assert!(
+        !index.contains("(n1.md)") && !index.contains("(n2.md)"),
+        "{index}"
+    );
+    assert!(index.contains("- [Note 4.](n4.md)"), "{index}");
+    assert_eq!(index.lines().count(), sort::MANY - 1);
+    assert!(memory.join("n1.md").is_file() && memory.join("n2.md").is_file());
+    // Done: not again, and what was sorted out is not called lost.
+    let run = house.run(&poor, &[]).await.unwrap();
+    assert_eq!(poor.mind.seen.lock().unwrap().len(), 2);
+    assert!(
+        !run.said
+            .iter()
+            .any(|line| line.contains("not in the index")),
+        "{run:?}"
+    );
+}
