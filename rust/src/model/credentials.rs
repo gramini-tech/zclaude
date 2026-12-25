@@ -327,24 +327,21 @@ mod tests {
     #[test]
     fn names_items_and_accounts_as_claude_code_does() {
         let profile = Login::Profile {
-            canonical_dir: "/Users/vipinr/.cdeck/accounts/work".into(),
+            canonical_dir: "/Users/me/.cdeck/accounts/work".into(),
         };
         assert_eq!(
             profile.keychain_service(),
-            "Claude Code-credentials-893c3f83"
+            "Claude Code-credentials-d194a739"
         );
         assert_eq!(
             profile.file(),
-            PathBuf::from("/Users/vipinr/.cdeck/accounts/work/.credentials.json")
+            PathBuf::from("/Users/me/.cdeck/accounts/work/.credentials.json")
         );
         let default = Login::Default {
             home_dir: "/Users/u".into(),
         };
         assert_eq!(default.keychain_service(), "Claude Code-credentials");
-        assert_eq!(
-            credential_account(&Env::from_pairs([("USER", "vipinr")])),
-            "vipinr"
-        );
+        assert_eq!(credential_account(&Env::from_pairs([("USER", "me")])), "me");
         assert_eq!(
             credential_account(&Env::from_pairs([("USER", "a b"), ("LOGNAME", "lo")])),
             "lo"

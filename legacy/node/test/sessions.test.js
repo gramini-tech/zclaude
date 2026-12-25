@@ -190,7 +190,7 @@ describe("which processes are sessions", () => {
 
 describe("working or resting", () => {
   it("turns a working directory into the name Claude Code files it under", () => {
-    assert.equal(projectSlug("/Users/vipinr/work/vipinr/zclaude"), "-Users-vipinr-work-vipinr-zclaude");
+    assert.equal(projectSlug("/Users/me/work/me/zclaude"), "-Users-me-work-me-zclaude");
     assert.equal(projectSlug(""), "");
   });
 

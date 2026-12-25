@@ -22,7 +22,7 @@
     {
       "id": "gramini",
       "label": "gramini",
-      "description": "vipin@gramini.com"
+      "description": "pat.k@example.com"
     },
     {
       "id": "zai",
@@ -781,7 +781,7 @@
         },
         {
           "keys": "\u001b[A",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  pat.k@example.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "\r",
@@ -801,7 +801,7 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  pat.k@example.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "\r",
@@ -827,7 +827,7 @@
         },
         {
           "keys": "4",
-          "out": "\u001b[54G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
+          "out": "\u001b[54G\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  pat.k@example.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "9",
@@ -872,7 +872,7 @@
       ],
       "steps": [
         {
-          "out": "? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  vipin@gramini.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
+          "out": "? What do you want to launch?\n  profile               5 hours                  week\n  Auto\n  Claude Code           █░░░░░░░░░  12%  2h      ██████░░░░  61%  4d\n  work                  login expired\n❯ gramini               usage rate limited, try again shortly\n  Claude Code + Z.ai …  ████░░░░░░  42%  1h      ██████░░░░  55%  6d\n  pat.k@example.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\u001b[53G"
         },
         {
           "keys": "s",
@@ -1052,7 +1052,7 @@
         },
         {
           "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours  week\n  Auto\n  Claude Code            12%      61%\n  work                  login expired\n❯ gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n  vipin@gramini.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\n\u001b[1G"
+          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G? What do you want to launch?\n  profile               5 hours  week\n  Auto\n  Claude Code            12%      61%\n  work                  login expired\n❯ gramini               usage rate limited, try agai\nn shortly\n  Claude Code + Z.ai …   42%      55%\n  pat.k@example.com\n↑↓ navigate • ⏎ launch • a add a profile • r refresh\n\u001b[1G"
         },
         {
           "keys": "\u001b[B",

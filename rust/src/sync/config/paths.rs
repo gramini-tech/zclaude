@@ -6,7 +6,7 @@
 //! `projects/<slug>/memory/`. A symlink is an entry of its own holding the target, never
 //! followed. Each entry is named by its path under `~/.claude`, with the home directory
 //! written `${HOME}`: a memory's slug is the project's absolute path with every
-//! non-alphanumeric character a `-` (`-Users-vipinr-work-x`), so it is stored
+//! non-alphanumeric character a `-` (`-Users-me-work-x`), so it is stored
 //! `projects/${HOME}-work-x/memory/...` and mapped to the other machine's home.
 //!
 //! Never synced: transcripts and history (`projects/*/` other than `memory/`,
@@ -270,7 +270,7 @@ pub fn tokenise_text(text: &str, home: &str) -> String {
 }
 
 /// `home` in a text replaced by `with` where it is a whole path: followed by a slash, the end,
-/// or anything but a path character (`/Users/vipinr` never matches inside `/Users/vipinrother`).
+/// or anything but a path character (`/Users/me` never matches inside `/Users/meother`).
 #[must_use]
 pub fn replace_path(text: &str, home: &str, with: &str) -> String {
     let mut out = String::with_capacity(text.len());

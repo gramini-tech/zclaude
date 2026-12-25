@@ -22,8 +22,8 @@ export const IDLE_AFTER_MS = 5 * 60 * 1000;
 /**
  * Claude Code's directory name for a working directory: every character that
  * is not a letter or a digit becomes a dash. Derived from the directories on
- * this machine (`/Users/vipinr/work/vipinr/zclaude` →
- * `-Users-vipinr-work-vipinr-zclaude`), so a miss is possible and is treated as
+ * this machine (`/Users/me/work/me/zclaude` →
+ * `-Users-me-work-me-zclaude`), so a miss is possible and is treated as
  * one rather than trusted.
  * @param {string} cwd
  */

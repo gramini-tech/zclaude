@@ -76,7 +76,7 @@ describe("a row in the picker", () => {
     assert.equal(hint.command, "zclaude account login gramini");
     assert.equal(hint.why, "login expired");
     assert.equal(hint.here, true, "the picker can do this one itself");
-    const line = renderDetail({ label: "gramini", description: "vipinr@gramini.com" }, 200, { hint });
+    const line = renderDetail({ label: "work", description: "me@example.com" }, 200, { hint });
     assert.match(line, /login expired — press s, or run `zclaude account login gramini`/u);
   });
 

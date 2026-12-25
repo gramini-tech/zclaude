@@ -247,9 +247,9 @@ mod tests {
     fn a_secret_too_long_for_security_dash_i_goes_in_argv_and_reads_back() {
         let kc = Fake::default();
         let long = "x".repeat(5000);
-        write_with(&kc, "Claude Code-credentials-0a1b2c3d", "vipinr", &long).unwrap();
+        write_with(&kc, "Claude Code-credentials-0a1b2c3d", "me", &long).unwrap();
         assert_eq!(
-            read_with(&kc, "Claude Code-credentials-0a1b2c3d", "vipinr")
+            read_with(&kc, "Claude Code-credentials-0a1b2c3d", "me")
                 .unwrap()
                 .as_deref(),
             Some(long.as_str())

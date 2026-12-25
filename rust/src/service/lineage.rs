@@ -41,7 +41,7 @@ pub const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 pub const OAUTH_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 /// How long the token endpoint is given to be reached, and to answer. The grant is spent when it
 /// arrives there and its answer is the only copy of the new token, so giving up early can lose the
-/// login (gramini-max, 23 Dec 2026: 10 s, no answer, `invalid_grant` an hour later). Both tries fit
+/// login (23 Dec 2026: 10 s, no answer, `invalid_grant` an hour later). Both tries fit
 /// inside the credentials lock's 60 s.
 const REFRESH_CONNECT: Duration = Duration::from_secs(8);
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(25);

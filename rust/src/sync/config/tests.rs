@@ -265,19 +265,16 @@ fn only_the_synced_set_is_synced() {
 
 #[test]
 fn a_memory_slug_travels_with_the_home_prefix_as_a_token_and_back() {
-    let here = "/Users/vipinr";
-    let entry = paths::entry_name(
-        "projects/-Users-vipinr-work-vipinr-niyam/memory/MEMORY.md",
-        here,
-    );
-    assert_eq!(entry, "projects/${HOME}-work-vipinr-niyam/memory/MEMORY.md");
+    let here = "/Users/me";
+    let entry = paths::entry_name("projects/-Users-me-work-me-shop/memory/MEMORY.md", here);
+    assert_eq!(entry, "projects/${HOME}-work-me-shop/memory/MEMORY.md");
     assert_eq!(
         paths::local_relative(&entry, "/home/bob"),
-        "projects/-home-bob-work-vipinr-niyam/memory/MEMORY.md"
+        "projects/-home-bob-work-me-shop/memory/MEMORY.md"
     );
     assert_eq!(
         paths::local_relative(&entry, here),
-        "projects/-Users-vipinr-work-vipinr-niyam/memory/MEMORY.md"
+        "projects/-Users-me-work-me-shop/memory/MEMORY.md"
     );
     // A project outside the home directory keeps its absolute name on every machine.
     assert_eq!(
@@ -287,34 +284,34 @@ fn a_memory_slug_travels_with_the_home_prefix_as_a_token_and_back() {
     // A home that is a prefix of another path's start is not tokenised inside it.
     assert_eq!(paths::entry_name("skills/Users", here), "skills/Users");
     assert!(paths::is_scratch_workspace(
-        "-Users-vipinr-Library-Application-Support-Claude-scratch-workspaces-abc"
+        "-Users-me-Library-Application-Support-Claude-scratch-workspaces-abc"
     ));
     assert!(!paths::is_scratch_workspace(
-        "-Users-vipinr-work-Claude-scratch-workspaces-abc"
+        "-Users-me-work-Claude-scratch-workspaces-abc"
     ));
 }
 
 #[test]
 fn home_paths_in_settings_and_text_travel_as_the_token_and_expand_back() {
-    let value = json!({ "outputStyle": "default", "statusLine": { "command": "/Users/vipinr/bin/sl" }, "paths": ["/Users/vipinr/a", "/etc/x", "/Users/vipinrother"] });
-    let tokenised = paths::tokenise_json(&value, "/Users/vipinr");
+    let value = json!({ "outputStyle": "default", "statusLine": { "command": "/Users/me/bin/sl" }, "paths": ["/Users/me/a", "/etc/x", "/Users/meother"] });
+    let tokenised = paths::tokenise_json(&value, "/Users/me");
     assert_eq!(tokenised["statusLine"]["command"], "${HOME}/bin/sl");
     assert_eq!(
         tokenised["paths"],
-        json!(["${HOME}/a", "/etc/x", "/Users/vipinrother"])
+        json!(["${HOME}/a", "/etc/x", "/Users/meother"])
     );
     assert_eq!(
         paths::expand_json(&tokenised, "/home/bob")["paths"],
-        json!(["/home/bob/a", "/etc/x", "/Users/vipinrother"])
+        json!(["/home/bob/a", "/etc/x", "/Users/meother"])
     );
-    let text = "See /Users/vipinr/work/x and /Users/vipinr alone; never /Users/vipinrother.";
+    let text = "See /Users/me/work/x and /Users/me alone; never /Users/meother.";
     assert_eq!(
-        paths::tokenise_text(text, "/Users/vipinr"),
-        "See ${HOME}/work/x and ${HOME} alone; never /Users/vipinrother."
+        paths::tokenise_text(text, "/Users/me"),
+        "See ${HOME}/work/x and ${HOME} alone; never /Users/meother."
     );
     assert_eq!(
-        paths::expand_text(&paths::tokenise_text(text, "/Users/vipinr"), "/home/bob"),
-        "See /home/bob/work/x and /home/bob alone; never /Users/vipinrother."
+        paths::expand_text(&paths::tokenise_text(text, "/Users/me"), "/home/bob"),
+        "See /home/bob/work/x and /home/bob alone; never /Users/meother."
     );
 }
 
@@ -881,11 +878,11 @@ fn a_path_that_climbs_out_of_the_claude_directory_is_never_written() {
 fn conflict_names_carry_the_machine_and_the_moment() {
     let name = files::conflict_name(
         "MEMORY.md",
-        "Vipin's Mac Mini.local",
+        "Robin's Mac Mini.local",
         crate::sync::testkit::meta()["fixedNow"].as_i64().unwrap(),
     );
     assert!(
-        name.starts_with("MEMORY.conflict-vipin-s-mac-mini-2026122009"),
+        name.starts_with("MEMORY.conflict-robin-s-mac-mini-2026122009"),
         "{name}"
     );
     assert_eq!(

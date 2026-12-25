@@ -280,7 +280,7 @@ fn a_profile_moved_aside_takes_the_machines_name() {
         calls.lock().unwrap()[0].2,
         json!({ "name": "work-macbook-pro" })
     );
-    assert_eq!(host_tag("Vipin's Mac Mini.local"), "vipin-s-mac-mini");
+    assert_eq!(host_tag("Robin's Mac Mini.local"), "robin-s-mac-mini");
     assert_eq!(host_tag("..."), "here");
     assert_eq!(host_tag(""), "here");
 }

@@ -334,7 +334,7 @@ fn windows_bed() -> Bed {
     let bed = Bed::own();
     bed.fake.answer(
         &["whoami"],
-        Fake::ok("\"HOST\\vipin\",\"S-1-5-21-1-2-3-4\"\n"),
+        Fake::ok("\"HOST\\robin\",\"S-1-5-21-1-2-3-4\"\n"),
     );
     bed.fake
         .answer(&["schtasks /query /fo csv /nh"], Fake::ok("\"TaskName\"\n"));

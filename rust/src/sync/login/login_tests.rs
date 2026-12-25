@@ -21,7 +21,7 @@ fn device(machine: &str, label: &str) -> Device {
 #[test]
 fn a_machine_is_found_by_id_label_prefix_or_the_part_of_a_dotted_name_only_it_has() {
     let devices = [
-        device("1111-aaaa", "vrmacmini.local"),
+        device("1111-aaaa", "mymacmini.local"),
         device("2222-bbbb", "Air.local"),
         device("3333-cccc", "Laptop-Work.local"),
     ];
@@ -33,9 +33,9 @@ fn a_machine_is_found_by_id_label_prefix_or_the_part_of_a_dotted_name_only_it_ha
     assert_eq!(
         pick("mac"),
         Some("1111-aaaa"),
-        "an ssh name like `macmini.gramini.lan` finds `vrmacmini.local`"
+        "an ssh name like `macmini.example.lan` finds `mymacmini.local`"
     );
-    assert_eq!(pick("mini.gramini.lan"), Some("1111-aaaa"));
+    assert_eq!(pick("mini.example.lan"), Some("1111-aaaa"));
     assert_eq!(
         pick("o"),
         None,

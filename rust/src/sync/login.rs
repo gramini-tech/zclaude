@@ -27,7 +27,7 @@ pub const PICKUP_WAIT: Duration = Duration::from_secs(90);
 const PICKUP_POLL: Duration = Duration::from_secs(5);
 
 /// The machine a name means: its label, its id, or the start of either. The name you reach it by
-/// over SSH (`mini`, `mini.gramini.lan`) is often not the name it syncs under (`vrmacmini.local`):
+/// over SSH (`mini`, `mini.example.lan`) is often not the name it syncs under (`mymacmini.local`):
 /// a part of the label that only one machine has is enough.
 #[must_use]
 pub fn machine_named<'a>(devices: &'a [Device], wanted: &str) -> Option<&'a Device> {

@@ -689,7 +689,7 @@ mod tests {
     fn a_registry_path_reads_in_order_and_writes_back_byte_for_byte() {
         // 21 Dec 2026: the decoder read the UTF-16 units backwards, so `setup shims` on lt2 wrote
         // the shim directory, a NUL and the old PATH reversed: the user's PATH was lost.
-        let path = r"C:\Users\vipin\AppData\Local\Programs\Python\Python312\Scripts\;C:\Users\vipin\.cargo\bin;%USERPROFILE%\bin";
+        let path = r"C:\Users\robin\AppData\Local\Programs\Python\Python312\Scripts\;C:\Users\robin\.cargo\bin;%USERPROFILE%\bin";
         let bytes = utf16_bytes(path);
         assert_eq!(
             bytes.len(),
@@ -700,7 +700,7 @@ mod tests {
         assert_eq!(utf16_bytes(&utf16_text(&bytes)), bytes);
         let first = path_with_first(Some(&utf16_text(&bytes)), r"C:\z\bin", ';').unwrap();
         assert!(
-            first.starts_with(r"C:\z\bin;C:\Users\vipin\AppData"),
+            first.starts_with(r"C:\z\bin;C:\Users\robin\AppData"),
             "{first}"
         );
         assert_eq!(utf16_text(&utf16_bytes(&first)), first);

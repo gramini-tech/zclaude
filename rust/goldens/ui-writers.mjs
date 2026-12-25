@@ -269,7 +269,7 @@ async function recordPrompts(colourMode) {
     { id: "auto", label: "Auto", description: "the Anthropic profile the router ranks first", meta: true },
     { id: "claude", label: "Claude Code", description: "me@example.com (your default login)", builtin: true },
     { id: "work", label: "work", description: "work@example.com · Acme", sharing: "shares config and history" },
-    { id: "gramini", label: "gramini", description: "vipin@gramini.com" },
+    { id: "gramini", label: "gramini", description: "pat.k@example.com" },
     { id: "zai", label: "Claude Code + Z.ai GLM Coding Plan", description: "GLM models through api.z.ai" },
   ];
   const hour = 3_600_000;

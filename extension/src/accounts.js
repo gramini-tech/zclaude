@@ -134,7 +134,7 @@ function profilesOf(entries) {
   return entries.filter((entry) => entry.name !== DEFAULT_LOGIN);
 }
 
-/** "vipinr" for vipinr@x.com, as short as a status bar item can afford. */
+/** "me" for me@x.com, as short as a status bar item can afford. */
 function shortLabel(entry) {
   const email = entry?.identity?.email;
   if (email) return email.split("@", 1)[0];

@@ -288,7 +288,7 @@ fn a_login_made_inside_a_session_gives_way_at_the_next_start_to_a_copy_that_work
     assert!(profile.holds("own"));
 }
 
-/// 23 Dec 2026: gramini-max's own login was dead, the owner signed in with another in the editor,
+/// 23 Dec 2026: an account's own login was dead, the owner signed in with another in the editor,
 /// and each start put the dead one back.
 #[test]
 fn a_dead_copy_is_never_put_back_over_a_login_that_was_just_made() {

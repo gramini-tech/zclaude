@@ -361,12 +361,12 @@ mod tests {
     fn derives_the_same_keychain_service_as_claude_code_and_node() {
         // Vectors from test/profile-paths.test.js:29-34 (read out of claude 2.1.273).
         assert_eq!(
-            claude_credential_service(Some("/Users/vipinr/.cdeck/accounts/work")),
-            "Claude Code-credentials-893c3f83"
+            claude_credential_service(Some("/Users/me/.cdeck/accounts/work")),
+            "Claude Code-credentials-d194a739"
         );
         assert_eq!(
-            claude_credential_service(Some("/Users/vipinr/.cdeck/accounts/personal")),
-            "Claude Code-credentials-60cf3ef2"
+            claude_credential_service(Some("/Users/me/.cdeck/accounts/personal")),
+            "Claude Code-credentials-b9f32e3a"
         );
         assert_eq!(claude_credential_service(None), "Claude Code-credentials");
         assert_eq!(
@@ -409,8 +409,8 @@ mod tests {
     fn checks_profile_names_as_node_does() {
         assert_eq!(validate_profile_name(" Work ", []).unwrap(), "work");
         assert_eq!(
-            validate_profile_name("gramini-max.2_x", []).unwrap(),
-            "gramini-max.2_x"
+            validate_profile_name("work-max.2_x", []).unwrap(),
+            "work-max.2_x"
         );
         assert_eq!(validate_profile_name("", []), Err(PathError::EmptyName));
         assert_eq!(
