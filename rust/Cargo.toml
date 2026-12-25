@@ -15,8 +15,9 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
-aes-gcm = { version = "0.10.3" }
 anyhow = { version = "1.0.105" }
+# The cryptography that rustls brings, used directly (model::cipher), so that there is one of each.
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
 base64 = { version = "0.23.1" }
 bytes = { version = "1.12.2" }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
@@ -25,7 +26,6 @@ futures-util = { version = "0.3.34" }
 gethostname = { version = "1.1.0" }
 getrandom = { version = "0.4.4" }
 globset = { version = "0.4.22" }
-hkdf = { version = "0.13.0" }
 htmd = { version = "0.8.1" }
 http = { version = "1.6.0" }
 http-body-util = { version = "0.1.5" }
@@ -59,7 +59,6 @@ tracing-subscriber = { version = "0.3.24", default-features = false, features = 
 unicode-normalization = { version = "0.1.26" }
 url = { version = "2.5.9" }
 vt100 = { version = "0.18.1" }
-x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
 
 [target."cfg(unix)".dependencies]
 nix = { version = "0.32.0", features = ["fs", "poll", "signal", "term", "user"] }
@@ -80,6 +79,9 @@ keyring = { version = "3.6.3", default-features = false, features = ["windows-na
 winreg = { version = "0.10.1" }
 # The one Win32 call that needs `unsafe`, which this crate forbids: the environment-change broadcast.
 cdeck-win = { path = "win" }
+
+[build-dependencies]
+miniz_oxide = { version = "0.8.9" }
 
 [dev-dependencies]
 tempfile = { version = "3.27.0" }
@@ -110,42 +112,41 @@ large_futures = "warn"
 unimplemented = "warn"
 
 [profile.release]
-# Size (gate 10, binary <= 12 MB, the static Linux build 18 MB): fat LTO, opt-level "z" for cdeck's own code
-# and "s" for the dependencies below, with the request path (hyper, h2, tokio, rustls, serde_json, http) at full
-# speed. "z" for cdeck's crate (21 Dec 2026) took macOS from 7,541,376 to 6,544,272 bytes for the same code,
-# and the static Linux build (musl, srv1) from 8,521,376 to 8,056,760 (budget 8 MiB = 8,388,608); gate10.py on both: first byte p50 0.049 ms against 0.056, p99 0.475
-# against 0.404, start 7.7 against 7.5 ms, idle 8.8 against 9.0 MB (noise).
+# Built for size (gate 10): fat LTO, and "z" for cdeck and for what it uses. The request path (hyper, h2, tokio,
+# rustls, http) is built with "s" and serde_json for speed, since a whole conversation goes through it: with 1 MB of
+# it everything at 3 is 0.4 ms faster to the first byte than everything at "s", with a short one nothing is
+# (25 Dec 2026, both daemons side by side).
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = true
 
 [profile.release.package."*"]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.hyper]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.hyper-util]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.h2]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.http]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.http-body-util]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.bytes]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.tokio]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.rustls]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.serde_json]
 opt-level = 3

@@ -426,6 +426,7 @@ impl Loop {
         for _ in 0..2 {
             let request = Request {
                 wish: &wish,
+                size: self.size(),
                 limit: SUMMARY,
                 say: Some(compact::ASK),
                 item: ItemId::fresh(),
@@ -634,6 +635,7 @@ impl Loop {
         let wish = self.wish();
         let request = Request {
             wish: &wish,
+            size,
             limit,
             say: None,
             item: ItemId::fresh(),

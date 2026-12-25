@@ -1,9 +1,10 @@
 //! The person's hooks, as Claude Code runs them: the same settings, the same JSON in and out, the
 //! same names of tools. A guard that fails refuses: what it would have said is not known.
 
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use regex::Regex;
@@ -168,7 +169,16 @@ struct Hook {
     args: Option<Vec<String>>,
     limit: Duration,
     is_async: bool,
-    plugin: Option<PathBuf>,
+    by: By,
+}
+
+/// Whose a hook is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum By {
+    Settings,
+    Plugin(PathBuf),
+    /// It ships with cdeck, and runs in the Python that is found.
+    Us,
 }
 
 /// All hooks of a session, and what each is told of it.
@@ -177,6 +187,8 @@ pub struct Hooks {
     all: Vec<Hook>,
     /// What cannot be run here, a line each.
     pub notes: Vec<String>,
+    /// What there is to say when no Python is found for the guards that ship.
+    off: Option<String>,
     who: Who,
     log: PathBuf,
     cwd: PathBuf,
@@ -185,14 +197,21 @@ pub struct Hooks {
     env: Arc<ShellEnv>,
 }
 
-/// The Python that runs the guards which ship with cdeck, looked for once.
+/// The Python that runs the guards which ship with cdeck, looked for once on each `PATH`. It waits
+/// for the person's shell and then for programs to start.
 fn python(env: &ShellEnv) -> Option<PathBuf> {
-    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
-    let path = || {
-        let mut vars = shell_env::wait(env)?.iter();
-        vars.find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
-    };
-    FOUND.get_or_init(|| builtin::python(&path()?.1)).clone()
+    static FOUND: Mutex<Option<(OsString, Option<PathBuf>)>> = Mutex::new(None);
+    let mut vars = shell_env::wait(env)?.iter();
+    let (_, path) = vars.find(|(name, _)| name.eq_ignore_ascii_case("PATH"))?;
+    let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((of, python)) = &*found
+        && of == path
+    {
+        return python.clone();
+    }
+    let python = builtin::python(path);
+    *found = Some((path.clone(), python.clone()));
+    python
 }
 
 impl Hooks {
@@ -217,36 +236,41 @@ impl Hooks {
         if settings.get("/disableAllHooks").and_then(Value::as_bool) == Some(true) {
             return hooks;
         }
-        let mut files: Vec<(&Value, Option<&Path>)> = settings
+        let mut files: Vec<(&Value, By)> = settings
             .counted()
-            .map(|layer| (&layer.value, None))
+            .map(|layer| (&layer.value, By::Settings))
             .collect();
         let mut plugged = Vec::new();
         for plugin in plugins {
             for file in ["hooks/hooks.json", ".claude-plugin/plugin.json"] {
                 match json_file(&plugin.at.join(file)) {
-                    Ok(Some(value)) => plugged.push((value, &*plugin.at)),
+                    Ok(Some(value)) => plugged.push((value, By::Plugin(plugin.at.clone()))),
                     Ok(None) => {}
                     Err(fault) => hooks.notes.push(fault.what),
                 }
             }
         }
-        files.extend(plugged.iter().map(|(value, at)| (value, Some(*at))));
+        files.extend(plugged.iter().map(|(value, by)| (value, by.clone())));
         let theirs: Vec<&Value> = files.iter().map(|(file, _)| *file).collect();
-        match builtin::hooks(&at.home.join(builtin::FOLDER), &theirs, || {
-            python(&hooks.env)
-        }) {
-            Ok(Some(ours)) => hooks.add(&ours, None),
-            Ok(None) => {}
-            Err(note) => hooks.notes.push(note),
+        if let Some(ours) = builtin::hooks(&at.home.join(builtin::FOLDER), &theirs) {
+            hooks.add(&ours, &By::Us);
+            hooks.off = Some(builtin::off(&ours));
         }
-        for (file, plugin) in files {
-            hooks.add(file, plugin);
+        for (file, by) in files {
+            hooks.add(file, &by);
         }
         hooks
     }
 
-    fn add(&mut self, file: &Value, plugin: Option<&Path>) {
+    /// Why the guards that ship are off, if they are. It waits; what it finds is there for the
+    /// guards that run later.
+    #[must_use]
+    pub fn guards_off(&self) -> Option<String> {
+        let note = self.off.clone()?;
+        python(&self.env).is_none().then_some(note)
+    }
+
+    fn add(&mut self, file: &Value, by: &By) {
         let events = file.get("hooks").and_then(Value::as_object);
         for (event, groups) in events.into_iter().flatten() {
             for group in groups.as_array().into_iter().flatten() {
@@ -257,13 +281,13 @@ impl Hooks {
                     .into_iter()
                     .flatten()
                 {
-                    self.add_one(event, matcher.unwrap_or_default(), hook, plugin);
+                    self.add_one(event, matcher.unwrap_or_default(), hook, by);
                 }
             }
         }
     }
 
-    fn add_one(&mut self, event: &str, matcher: &str, hook: &Value, plugin: Option<&Path>) {
+    fn add_one(&mut self, event: &str, matcher: &str, hook: &Value, by: &By) {
         let text = |key: &str| hook.get(key).and_then(Value::as_str);
         let kind = text("type").unwrap_or("command");
         let Some(command) = text("command").filter(|_| kind == "command") else {
@@ -275,9 +299,9 @@ impl Hooks {
         };
         let placed = |text: &str| {
             let text = text.replace("${CLAUDE_PROJECT_DIR}", &self.root.to_string_lossy());
-            match plugin {
-                Some(at) => text.replace("${CLAUDE_PLUGIN_ROOT}", &at.to_string_lossy()),
-                None => text,
+            match by {
+                By::Plugin(at) => text.replace("${CLAUDE_PLUGIN_ROOT}", &at.to_string_lossy()),
+                By::Settings | By::Us => text,
             }
         };
         let args = hook.get("args").and_then(Value::as_array);
@@ -294,7 +318,7 @@ impl Hooks {
                 .and_then(|s| Duration::try_from_secs_f64(s).ok())
                 .unwrap_or(LIMIT),
             is_async: hook.get("async").and_then(Value::as_bool) == Some(true),
-            plugin: plugin.map(Path::to_owned),
+            by: by.clone(),
         };
         // The same one from two places runs once.
         let is_same = |h: &Hook| {
@@ -313,6 +337,10 @@ impl Hooks {
             .filter(|h| match (&h.only, act) {
                 (Some(rule), Some(act)) => rule.fits(act, &self.cwd),
                 _ => true,
+            })
+            .filter(|h| {
+                let mut args = h.args.iter().flatten();
+                h.by != By::Us || args.all(|arg| builtin::has_work(arg, &self.root))
             })
             .collect()
     }
@@ -368,8 +396,16 @@ impl Hooks {
     }
 
     fn run(&self, hook: &Hook, input: &str) -> Heard {
+        let program = if hook.by == By::Us {
+            let Some(python) = python(&self.env) else {
+                return Heard::default();
+            };
+            python
+        } else {
+            PathBuf::from(&hook.command)
+        };
         let mut command = if let Some(args) = &hook.args {
-            let mut command = Command::new(&hook.command);
+            let mut command = Command::new(program);
             command.args(args);
             command
         } else {
@@ -388,7 +424,7 @@ impl Hooks {
             .current_dir(&self.cwd)
             .env("CLAUDE_PROJECT_DIR", &self.root)
             .env("CLAUDE_CONFIG_DIR", &self.config);
-        if let Some(plugin) = &hook.plugin {
+        if let By::Plugin(plugin) = &hook.by {
             command.env("CLAUDE_PLUGIN_ROOT", plugin);
         }
         crate::native::keep::group::own(&mut command);
@@ -502,6 +538,8 @@ fn said(event: &str, stdout: &str) -> Heard {
 #[cfg(unix)]
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::native::boot::testkit::{Scratch, scratch};
 
@@ -574,6 +612,42 @@ mod tests {
         let after = hooks.fire(AFTER, "Bash", None, "auto", &json!({}));
         assert_eq!((after.decision, after.notes.len()), (None, 1));
         assert_eq!(hooks.notes.len(), 1);
+    }
+
+    #[test]
+    fn the_guards_that_ship_run_in_the_python_that_is_found_and_are_named_when_there_is_none() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let at = scratch("");
+        let guard = |file: &str| {
+            json!({ "hooks": [{ "type": "command", "command": "python3",
+            "args": [format!("__AI_RULES__/hooks/{file}")] }] })
+        };
+        let shipped = json!({ "hooks": { "SessionStart": [guard("session_handover.py"), guard("other.py")] } });
+        let pack = at.places.home.join(builtin::FOLDER).join(builtin::SNIPPET);
+        std::fs::create_dir_all(pack.parent().unwrap()).unwrap();
+        std::fs::write(&pack, shipped.to_string()).unwrap();
+        let bin = at.places.home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let start = |path: &Path| {
+            let env: Arc<ShellEnv> = Arc::default();
+            env.set(vec![("PATH".into(), path.into())]).unwrap();
+            let settings = Settings::read(&at.places).unwrap();
+            let hooks = Hooks::read(&settings, &[], &at.places, &"s".into(), "/log".into(), env);
+            let heard = hooks.fire(START, "startup", None, "auto", &json!({}));
+            (heard.context, hooks.guards_off())
+        };
+        let (said, off) = start(&bin);
+        assert_eq!(said, Vec::<String>::new());
+        assert!(off.unwrap().contains("other.py, session_handover.py"));
+        let python = at.places.home.join("python3.12");
+        let script = "#!/bin/sh\n[ \"$1\" = -I ] && echo \"$0\" || echo \"ran ${1##*/}\"\n";
+        std::fs::write(&python, script).unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(start(&at.places.home), (vec!["ran other.py".into()], None));
+        std::fs::create_dir_all(at.places.root.join("tmp")).unwrap();
+        std::fs::write(at.places.root.join("tmp/HANDOVER.md"), "next: x").unwrap();
+        let both = vec!["ran session_handover.py".into(), "ran other.py".into()];
+        assert_eq!(start(&at.places.home), (both, None));
     }
 
     #[test]

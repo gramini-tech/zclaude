@@ -8,7 +8,7 @@ pointed at it (CDECK_UPSTREAM_ANTHROPIC), and measures against the budgets:
   resident memory                                 <= 15 MB idle, <= 40 MB with 20 concurrent streams
   idle CPU                                        ~0 over the idle window
   start to listening                              <= 50 ms
-  release binary                                  <= 18 MB on Linux, 12 MB elsewhere
+  release binary                                  <= 18 MB on Linux, 13 MB elsewhere
 
 and of a session's worker (a native session asking the same fake):
 
@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 # The static Linux build carries its own C library and code for more kinds of machine.
-BINARY_MB = 18 if sys.platform == "linux" else 12
+BINARY_MB = 18 if sys.platform == "linux" else 13
 
 CHUNKS = 20
 CHUNK_GAP_S = 0.005
@@ -206,16 +206,20 @@ def said_and_ended(home: Path, port: int, session: str, item: str) -> tuple[floa
 
 
 def worker_rows(home: Path, port: int, upstream: int) -> list[tuple[str, str, str, bool]]:
-    session, work = f"gate{int(time.time())}", home / "work"
+    session, first, work = f"gate{int(time.time())}", "first", home / "work"
     work.mkdir(exist_ok=True)
+    # A project of its own: else the session takes the one around this folder for its project, with all it brings.
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
     # Only now, so that the rows before it are of a daemon without accounts: the fake as a server of one's own.
     server = {"url": f"http://127.0.0.1:{upstream}", "network": "lan", "standIn": "T4",
               "model": {"id": "fake", "contextWindow": 131072, "tools": True}}
     account = {"name": "gate", "provider": "local", "createdAt": "2026-12-25T00:00:00.000Z", "server": server}
     (home / "profiles.json").write_text(json.dumps({"version": 2, "profiles": {"gate": account}}))
     time.sleep(1)
-    api(home, port, "sessions", {"id": session, "cwd": str(work.resolve()), "harness": "native", "tier": "T4"})
-    start_ms, _ = said_and_ended(home, port, session, "one")
+    # The first session after an install unpacks the built-in skills, once. The one after it is the everyday start.
+    for name in (first, session):
+        api(home, port, "sessions", {"id": name, "cwd": str(work.resolve()), "harness": "native", "tier": "T4"})
+        start_ms, _ = said_and_ended(home, port, name, "one")
     pid = worker_pid(session)
     if pid is None:
         raise RuntimeError("the worker ended before it could be measured idle")

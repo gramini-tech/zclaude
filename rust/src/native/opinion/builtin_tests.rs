@@ -81,7 +81,7 @@ fn every_command_and_guard_that_ships_has_its_files() {
         let head = text(&dir.join(skill).join("SKILL.md"));
         assert!(head.starts_with("---\n") && head.contains("\ndescription:"));
     }
-    let ours = hooks(&dir, &[], || Some("/py".into())).unwrap().unwrap();
+    let ours = hooks(&dir, &[]).unwrap();
     let mut guards = 0;
     for (event, _, hook) in each_hook(&ours) {
         for script in hook["args"].as_array().unwrap() {
@@ -151,27 +151,38 @@ fn a_guard_that_the_person_already_runs_is_not_run_again() {
         "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "command": "python3 \"/c/ai-rules/hooks/scope_guard.py\"" }] }],
         "Stop": [{ "hooks": [{ "command": "python3", "args": ["/c/hooks/push_reminder.py"] }] }],
     }});
-    let got = hooks(&dir, &[&theirs], || Some("/py".into()))
-        .unwrap()
-        .unwrap();
+    let got = hooks(&dir, &[&theirs]).unwrap();
     let before = got["hooks"]["PreToolUse"].as_array().unwrap();
     assert_eq!(before.len(), 1, "{got}");
     assert_eq!(before[0]["matcher"], "Bash|WebFetch");
-    assert_eq!(before[0]["hooks"][0]["command"], "/py");
+    assert_eq!(before[0]["hooks"][0]["command"], "python3");
     let guard = before[0]["hooks"][0]["args"][0].as_str().unwrap();
     assert!(
         guard.starts_with(&*dir.to_string_lossy()) && !guard.contains("__"),
         "{guard}"
     );
     assert!(got["hooks"].get("Stop").is_none());
-    let off = hooks(&dir, &[&theirs], || None).unwrap_err();
+    let off = off(&got);
     assert!(
         off.contains("3.11") && off.contains("confidential_guard.py"),
         "{off}"
     );
     assert!(!off.contains("scope_guard"), "{off}");
-    let nobody = || -> Option<PathBuf> { panic!("nothing is left to run") };
-    assert_eq!(hooks(&dir, &[&theirs, &snippet], nobody), Ok(None));
+    assert_eq!(hooks(&dir, &[&theirs, &snippet]), None);
+}
+
+#[test]
+fn the_handovers_guard_runs_where_there_is_something_to_hand_over() {
+    let project = tempfile::tempdir().unwrap();
+    let handover = "/pack/ai-rules/hooks/session_handover.py";
+    assert!(!has_work(handover, project.path()));
+    assert!(has_work(
+        "/pack/ai-rules/hooks/push_reminder.py",
+        project.path()
+    ));
+    std::fs::create_dir(project.path().join("tmp")).unwrap();
+    std::fs::write(project.path().join("tmp/HANDOVER.md"), "next: x").unwrap();
+    assert!(has_work(handover, project.path()));
 }
 
 #[cfg(unix)]

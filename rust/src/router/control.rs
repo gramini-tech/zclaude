@@ -13,6 +13,8 @@ use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
 use serde_json::{Value, json};
 
+use crate::carried::{Carried, carried};
+
 type Body = UnsyncBoxBody<Bytes, std::io::Error>;
 
 const TICKET_MS: u64 = 60_000;
@@ -155,7 +157,7 @@ macro_rules! module {
         (
             concat!("/app/", $name),
             JS,
-            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/app/", $name)),
+            carried!(concat!("app/", $name)),
         )
     };
 }
@@ -170,33 +172,17 @@ const HTML: &str = "text/html; charset=utf-8";
 /// management app (assets/app: the shell and, under `pages/`, one module per
 /// page). The favicon is drawn once by Node's logo code
 /// (rust/goldens/node-writers.mjs).
-const PAGE: &[(&str, &str, &[u8])] = &[
-    ("/app", HTML, include_bytes!("../../assets/app/index.html")),
-    (
-        "/app/app.css",
-        CSS,
-        include_bytes!("../../assets/app/app.css"),
-    ),
-    (
-        "/app/favicon.svg",
-        "image/svg+xml",
-        include_bytes!("../../assets/favicon.svg"),
-    ),
+const PAGE: &[(&str, &str, Carried)] = &[
+    ("/app", HTML, carried!("app/index.html")),
+    ("/app/app.css", CSS, carried!("app/app.css")),
+    ("/app/favicon.svg", "image/svg+xml", carried!("favicon.svg")),
     (
         "/app/manifest.webmanifest",
         "application/manifest+json",
-        include_bytes!("../../assets/app/manifest.webmanifest"),
+        carried!("app/manifest.webmanifest"),
     ),
-    (
-        "/app/icon-192.png",
-        PNG,
-        include_bytes!("../../assets/app/icon-192.png"),
-    ),
-    (
-        "/app/icon-512.png",
-        PNG,
-        include_bytes!("../../assets/app/icon-512.png"),
-    ),
+    ("/app/icon-192.png", PNG, carried!("app/icon-192.png")),
+    ("/app/icon-512.png", PNG, carried!("app/icon-512.png")),
     module!("worker.js"),
     module!("enter.js"),
     module!("api.js"),
@@ -235,7 +221,7 @@ const PAGE: &[(&str, &str, &[u8])] = &[
 
 /// What a browser gets that is not signed in: the page that takes a code, and what makes it an app
 /// of its own. A phone reads the last two without a cookie.
-const ENTER: &[u8] = include_bytes!("../../assets/app/enter.html");
+const ENTER: Carried = carried!("app/enter.html");
 const FOR_ANYBODY: [&str; 6] = [
     "/app/app.css",
     "/app/favicon.svg",
@@ -249,8 +235,8 @@ const PAGE_COOKIE: &str = "cdeck_router_ui";
 const CSRF_COOKIE: &str = "cdeck_router_csrf";
 
 fn page_of(path: &str) -> Option<Response<Body>> {
-    let (_, kind, bytes) = PAGE.iter().find(|(served, ..)| *served == path)?;
-    Some(reply(StatusCode::OK, kind, Bytes::from_static(bytes)))
+    let (_, kind, file) = PAGE.iter().find(|(served, ..)| *served == path)?;
+    Some(reply(StatusCode::OK, kind, Bytes::from(file.bytes())))
 }
 
 /// The page's session, as its cookie names it.
@@ -499,7 +485,7 @@ impl Control {
         }
         let Some(principal) = self.principal(asked.headers, context.token, now) else {
             if let ("GET", "/app") = route {
-                return reply(StatusCode::UNAUTHORIZED, HTML, Bytes::from_static(ENTER));
+                return reply(StatusCode::UNAUTHORIZED, HTML, Bytes::from(ENTER.bytes()));
             }
             return error(
                 StatusCode::UNAUTHORIZED,
@@ -907,10 +893,10 @@ mod tests {
     fn every_module_the_console_imports_is_served() {
         let served: Vec<&str> = PAGE.iter().map(|(path, ..)| *path).collect();
         let mut imports = 0;
-        for (path, kind, bytes) in PAGE.iter().filter(|(_, kind, _)| *kind == JS) {
+        for (path, kind, file) in PAGE.iter().filter(|(_, kind, _)| *kind == JS) {
             let base = url::Url::parse(&format!("http://console{path}")).unwrap();
-            let text = std::str::from_utf8(bytes).unwrap();
-            for line in text
+            for line in file
+                .text()
                 .lines()
                 .filter(|l| l.contains(" from \".") && l.ends_with(".js\";"))
             {

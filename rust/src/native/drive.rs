@@ -26,6 +26,8 @@ pub struct Wish {
 #[derive(Debug)]
 pub struct Request<'a> {
     pub wish: &'a Wish,
+    /// The tokens of what is asked, as the session counts them.
+    pub size: u64,
     /// What the reply may have, in tokens.
     pub limit: u64,
     /// Said at its end, and not kept in the window.
@@ -154,7 +156,7 @@ impl Drive {
             }
         }
         let mut refused: Vec<(String, Fault)> = Vec::new();
-        let mut model = self.asker.model.clone();
+        let mut model = self.asker.model.clone().of_size(request.size);
         if let Some(why) = request.why() {
             model = model.for_a(why);
         }

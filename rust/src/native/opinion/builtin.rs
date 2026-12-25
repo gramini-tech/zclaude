@@ -24,7 +24,7 @@ const MAGIC: &[u8] = b"CDSK1\n";
 const UNPACKED_MAX: usize = 32 * 1024 * 1024;
 const PROBE: Duration = Duration::from_secs(10);
 /// The guards' registrations, as the skills repository writes them for Claude Code.
-const SNIPPET: &str = "ai-rules/hooks/settings.snippet.json";
+pub const SNIPPET: &str = "ai-rules/hooks/settings.snippet.json";
 /// The rules, one file an area.
 pub const RULES: &str = "ai-rules/rules";
 /// What a skill made for itself beside its files, and keeps.
@@ -319,13 +319,10 @@ fn each_hook(file: &Value) -> impl Iterator<Item = (&str, &Value, &Value)> {
 }
 
 /// The guards that ship, as a settings file, without those that `theirs` (settings and plugin
-/// files) run already at the same moment; `None` when none is left. `dir` is the unpacked folder;
-/// `python` is asked for only when there is something to run.
-pub fn hooks(
-    dir: &Path,
-    theirs: &[&Value],
-    python: impl FnOnce() -> Option<PathBuf>,
-) -> Result<Option<Value>, String> {
+/// files) run already at the same moment; `None` when none is left. `dir` is the unpacked folder.
+/// Their command is `python3`, for which the caller puts the one that [`python`] finds.
+#[must_use]
+pub fn hooks(dir: &Path, theirs: &[&Value]) -> Option<Value> {
     let snippet = std::fs::read(dir.join(SNIPPET)).ok();
     let snippet: Value = snippet
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -338,32 +335,15 @@ pub fn hooks(
         .filter(|(event, _, hook)| !guards_of(hook).iter().any(|g| is_theirs(event, g)))
         .collect();
     if left.is_empty() {
-        return Ok(None);
+        return None;
     }
-    let Some(python) = python() else {
-        let mut guards: Vec<&str> = left.iter().flat_map(|(_, _, h)| guards_of(h)).collect();
-        guards.sort_unstable();
-        guards.dedup();
-        return Err(format!(
-            "There is no Python 3.11 or newer on the PATH, so these guards are off: {}.",
-            guards.join(", ")
-        ));
-    };
     let placed = |text: &str| {
-        if text == "python3" {
-            return python.to_string_lossy().into_owned();
-        }
         text.replace("__AI_RULES__", &dir.join("ai-rules").to_string_lossy())
             .replace("__SKILLS__", &dir.to_string_lossy())
     };
     let mut events: Map<String, Value> = Map::new();
     for (event, group, hook) in left {
         let mut hook = hook.clone();
-        if let Some(command) = hook.get_mut("command")
-            && let Some(text) = command.as_str()
-        {
-            *command = placed(text).into();
-        }
         for arg in hook
             .get_mut("args")
             .and_then(Value::as_array_mut)
@@ -380,7 +360,27 @@ pub fn hooks(
             of.push(json!({ "matcher": matcher, "hooks": [hook] }));
         }
     }
-    Ok(Some(json!({ "hooks": events })))
+    Some(json!({ "hooks": events }))
+}
+
+/// What is said when the guards of the file that [`hooks`] made have no Python.
+#[must_use]
+pub fn off(ours: &Value) -> String {
+    let mut guards: Vec<&str> = each_hook(ours).flat_map(|(_, _, h)| guards_of(h)).collect();
+    guards.sort_unstable();
+    guards.dedup();
+    format!(
+        "There is no Python 3.11 or newer on the PATH, so these guards are off: {}.",
+        guards.join(", ")
+    )
+}
+
+/// Whether a guard that ships has anything to say in this project. The handover's only prints
+/// these two, and at a session's start a person waits for it.
+#[must_use]
+pub fn has_work(script: &str, root: &Path) -> bool {
+    let reads = ["tmp/HANDOVER.md", ".cdeck/space.toml"];
+    !script.ends_with("session_handover.py") || reads.iter().any(|file| root.join(file).is_file())
 }
 
 /// A Python of 3.11 or newer on `path`, as the program itself and not a shim. Blocking.

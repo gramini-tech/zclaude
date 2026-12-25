@@ -4,11 +4,10 @@
 
 use std::fmt::Write as _;
 
-use hkdf::hmac::{Hmac, KeyInit as _, Mac};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-type HmacSha256 = Hmac<Sha256>;
+use crate::model::cipher::mac;
 
 pub const ALGORITHM: &str = "AWS4-HMAC-SHA256";
 
@@ -141,11 +140,12 @@ pub fn signature(
         "{ALGORITHM}\n{date}\n{scope}\n{}",
         crate::model::paths::hex(&Sha256::digest(canonical_request.as_bytes()))
     );
-    let dated = hmac(format!("AWS4{}", keys.secret).as_bytes(), day)?;
-    let regional = hmac(&dated, region)?;
-    let service_key = hmac(&regional, service)?;
-    let signing = hmac(&service_key, TERMINATOR)?;
-    Some(crate::model::paths::hex(&hmac(&signing, &string_to_sign)?))
+    let dated = mac(format!("AWS4{}", keys.secret).as_bytes(), day.as_bytes());
+    let regional = mac(&dated, region.as_bytes());
+    let service_key = mac(&regional, service.as_bytes());
+    let signing = mac(&service_key, TERMINATOR.as_bytes());
+    let signed = mac(&signing, string_to_sign.as_bytes());
+    Some(crate::model::paths::hex(&signed))
 }
 
 /// `date` (`20261224T101520Z`) and the headers a signed request carries besides `Authorization`.
@@ -201,12 +201,6 @@ pub fn sign(
         ),
         headers,
     })
-}
-
-fn hmac(key: &[u8], text: &str) -> Option<Vec<u8>> {
-    let mut mac = HmacSha256::new_from_slice(key).ok()?;
-    mac.update(text.as_bytes());
-    Some(mac.finalize().into_bytes().to_vec())
 }
 
 /// `URI`-encode as `AWS` does for the canonical form: letters, digits and `-._~` stay, the rest is

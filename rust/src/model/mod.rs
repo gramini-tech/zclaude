@@ -3,6 +3,7 @@
 
 pub mod active;
 pub mod api;
+pub mod cipher;
 pub mod cli;
 pub mod collate;
 pub mod credentials;

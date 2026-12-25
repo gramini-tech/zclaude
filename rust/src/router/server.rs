@@ -1301,18 +1301,21 @@ fn ask_of<'a>(
     role: Option<Role>,
     body: Option<&'a ReadBody>,
 ) -> Ask<'a> {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let guessed = (body_bytes as f64 / 3.7).ceil() as u64;
+    // Our own harness counts from what the model last billed, and sets the reply's limit by it.
+    let counted = request.size.filter(|_| request.native);
     Ask {
         tier: request.tier,
         session_profile: request.session_profile.as_deref(),
         native: request.native,
         wanted: Some(&request.normalized),
         needs_tools: request.needs_tools,
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            clippy::cast_precision_loss
-        )]
-        prompt_tokens: (body_bytes as f64 / 3.7).ceil() as u64,
+        prompt_tokens: counted.unwrap_or(guessed),
         max_tokens: request.max_tokens,
         role,
         body,
@@ -1714,6 +1717,20 @@ mod tests {
         fn renewing(&self) -> bool {
             false
         }
+    }
+
+    #[test]
+    fn our_own_harness_is_believed_about_its_size_and_nobody_else_is() {
+        let said = |native: bool, size: &'static str| {
+            let mut headers = http::HeaderMap::new();
+            headers.insert("x-cdeck-size", http::HeaderValue::from_static(size));
+            let mut request = Classified::read(None, &headers, &Tiers::built_in());
+            request.native = native;
+            ask_of(&request, 370_000, None, None).prompt_tokens
+        };
+        assert_eq!(said(true, "1200"), 1_200);
+        assert_eq!(said(false, "1200"), 100_000, "a client is not asked");
+        assert_eq!(said(true, "many"), 100_000, "no number is no count");
     }
 
     #[test]

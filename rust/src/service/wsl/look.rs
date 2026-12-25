@@ -85,7 +85,7 @@ done
 while read -r name size _; do
   [ "$name" = MemTotal: ] && echo "memory=$size"
 done < /proc/meminfo
-[ -x "$HOME/.cdeck/bin/cdeck" ] && echo "cdeck=$("$HOME/.cdeck/bin/cdeck" version </dev/null 2>/dev/null | head -n 1)"
+[ -x "$HOME/.cdeck/bin/cdeck" ] && echo "cdeck=$("$HOME/.cdeck/bin/cdeck" --version </dev/null 2>/dev/null | head -n 1)"
 echo end=yes
 "#;
 

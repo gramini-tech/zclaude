@@ -210,6 +210,15 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         let told = facts::tell("boot", serde_json::Value::Null, note.clone(), None);
         start.journal.append(told).map_err(fault)?;
     }
+    // The log is not held meanwhile: a session that has ended is somebody else's to open.
+    let (gate, journal) = (Arc::clone(&cx.gate), Arc::downgrade(&start.journal));
+    std::thread::spawn(move || {
+        if let Some(note) = gate.laws().hooks.guards_off()
+            && let Some(journal) = journal.upgrade()
+        {
+            let _ = journal.append(facts::tell("boot", serde_json::Value::Null, note, None));
+        }
+    });
     Ok((boot, asker, cx))
 }
 

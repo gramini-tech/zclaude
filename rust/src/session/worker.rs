@@ -9,9 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinSet;
 
@@ -70,10 +68,8 @@ impl Dial {
 /// stored. See [`crate::router::sessions::Sessions::ticket`].
 #[must_use]
 pub fn ticket(key: &str, id: &SessionId) -> String {
-    let mut mac = [0u8; 32];
-    let made = Hkdf::<Sha256>::new(None, key.as_bytes())
-        .expand_multi_info(&[b"cdeck session ", id.as_str().as_bytes()], &mut mac);
-    debug_assert!(made.is_ok(), "32 bytes is a length HKDF can make");
+    let name = [b"cdeck session ", id.as_str().as_bytes()].concat();
+    let mac = crate::model::cipher::mac(key.as_bytes(), &name);
     format!("cdw_{id}.{}", crate::model::paths::hex(&mac))
 }
 

@@ -17,10 +17,11 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::carried::{Carried, carried};
 use crate::providers::{AuthKind, AuthScheme, Isolation, Question, Refresher, SignIn};
 
 /// The generated table (`rust/bench/providers.py` writes it).
-const ASSET: &str = include_str!("../../../assets/providers.json");
+const ASSET: Carried = carried!("providers.json");
 
 /// A row's `models`: the provider lists no models of its own.
 pub const NO_MODELS: &str = "none";
@@ -332,7 +333,7 @@ pub struct Found<'a> {
 /// The table's rows, in the file's order; empty when the file failed its check ([`error`]).
 #[must_use]
 pub fn rows() -> &'static [Row] {
-    ROWS.get_or_init(|| match build(ASSET) {
+    ROWS.get_or_init(|| match build(&ASSET.text()) {
         Ok(rows) => Box::leak(rows.into_boxed_slice()),
         Err(why) => {
             let _ = FAULT.set(why);
@@ -1199,7 +1200,7 @@ mod tests {
         );
         assert!(build("{").unwrap_err().contains("not read"));
         let of_the_asset = planted(
-            ASSET,
+            &ASSET.text(),
             r#""how":["key","env","command","sigv4"]"#,
             r#""how":["command"]"#,
         );

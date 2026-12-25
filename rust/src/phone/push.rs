@@ -2,17 +2,15 @@
 //! and can read neither the words nor where they lead: they are encrypted for the one browser
 //! that gave its key (RFC 8291). Who sends is proven by a key of this machine (RFC 8292).
 
-use aes_gcm::aead::{Aead as _, KeyInit as _};
-use aes_gcm::{Aes128Gcm, Nonce};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
 use super::notices::Notice;
 use crate::model::api::reason;
+use crate::model::cipher::{self, AES_128_GCM};
 use crate::model::p256::{self, POINT, Signer};
 
 /// Who the push service may ask when something is wrong with what is sent.
@@ -84,21 +82,12 @@ fn seal(
     salt: [u8; 16],
 ) -> Option<Vec<u8>> {
     let info = [b"WebPush: info\0", theirs, mine].concat();
-    let mut key = [0u8; 32];
-    Hkdf::<Sha256>::new(Some(auth), secret)
-        .expand(&info, &mut key)
-        .ok()?;
-    let keys = Hkdf::<Sha256>::new(Some(&salt), &key);
-    let (mut content, mut nonce) = ([0u8; 16], [0u8; 12]);
-    keys.expand(b"Content-Encoding: aes128gcm\0", &mut content)
-        .ok()?;
-    keys.expand(b"Content-Encoding: nonce\0", &mut nonce).ok()?;
+    let key: [u8; 32] = cipher::derive(auth, secret, &[&info])?;
+    let content: [u8; 16] = cipher::derive(&salt, &key, &[b"Content-Encoding: aes128gcm\0"])?;
+    let nonce = cipher::derive(&salt, &key, &[b"Content-Encoding: nonce\0"])?;
     // 2: the last record.
     let plain = [words, &[2]].concat();
-    let sealed = Aes128Gcm::new_from_slice(&content)
-        .ok()?
-        .encrypt(Nonce::from_slice(&nonce), plain.as_slice())
-        .ok()?;
+    let sealed = cipher::seal(&AES_128_GCM, &content, nonce, &[], &plain)?;
     let mut out = salt.to_vec();
     out.extend(RECORD.to_be_bytes());
     out.push(u8::try_from(mine.len()).ok()?);

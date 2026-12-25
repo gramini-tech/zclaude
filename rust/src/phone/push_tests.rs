@@ -41,21 +41,12 @@ impl Browser {
         let (sender, sealed) = rest[5..].split_at(65);
         let mine = self.key.pub_key().to_vec();
         let secret = self.key.complete(sender).unwrap();
-        let expand = |salt: &[u8], from: &[u8], info: &[u8], len: usize| {
-            let mut out = vec![0; len];
-            Hkdf::<Sha256>::new(Some(salt), from)
-                .expand(info, &mut out)
-                .unwrap();
-            out
-        };
         let info = [b"WebPush: info\0", mine.as_slice(), sender].concat();
-        let key = expand(&self.auth, secret.secret_bytes(), &info, 32);
-        let content = expand(salt, &key, b"Content-Encoding: aes128gcm\0", 16);
-        let nonce = expand(salt, &key, b"Content-Encoding: nonce\0", 12);
-        let mut plain = Aes128Gcm::new_from_slice(&content)
-            .unwrap()
-            .decrypt(Nonce::from_slice(&nonce), sealed)
-            .unwrap();
+        let key: [u8; 32] = cipher::derive(&self.auth, secret.secret_bytes(), &[&info]).unwrap();
+        let content: [u8; 16] =
+            cipher::derive(salt, &key, &[b"Content-Encoding: aes128gcm\0"]).unwrap();
+        let nonce = cipher::derive(salt, &key, &[b"Content-Encoding: nonce\0"]).unwrap();
+        let mut plain = cipher::open(&AES_128_GCM, &content, nonce, &[], sealed.to_vec()).unwrap();
         assert_eq!(plain.pop(), Some(2), "the last record");
         plain
     }

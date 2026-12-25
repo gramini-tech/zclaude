@@ -44,6 +44,8 @@ pub struct Request {
     pub why: Option<String>,
     /// From our own harness (set by the server, which saw its ticket).
     pub native: bool,
+    /// `x-cdeck-size`: its tokens, as the session that asks has counted them.
+    pub size: Option<u64>,
     pub max_tokens: u64,
     /// 1 h when any block asks for a one-hour cache, else 5 min.
     pub cache_ttl_ms: u64,
@@ -134,6 +136,7 @@ impl Request {
             }),
             why: ours("x-cdeck-why"),
             native: false,
+            size: ours("x-cdeck-size").and_then(|tokens| tokens.parse().ok()),
             max_tokens: Some(shape.max_tokens)
                 .filter(|n| *n <= 9_007_199_254_740_991)
                 .unwrap_or(0),

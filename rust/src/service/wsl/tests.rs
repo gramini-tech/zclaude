@@ -250,6 +250,36 @@ fn the_scripts_run_in_a_plain_shell() {
     assert_eq!(look::Facts::of("user=ada\nuid=1000\n"), None, "cut short");
 }
 
+/// A cdeck in there is asked in words that a cdeck knows.
+#[cfg(unix)]
+#[test]
+fn the_cdeck_in_a_distribution_says_its_version() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let asked = |word: &str| {
+        crate::model::cli::parse(&[word.to_owned()])
+            .unwrap()
+            .command
+    };
+    assert_eq!(asked("--version"), "version");
+    let folder = tempfile::tempdir().unwrap();
+    let program = folder.path().join(".cdeck/bin/cdeck");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let text = "#!/bin/sh\n[ \"$*\" = --version ] && printf 'cdeck 9.9.9\\nmore\\n'\n";
+    std::fs::write(&program, text).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ran = crate::model::proc::run(
+        std::process::Command::new("sh")
+            .arg("-s")
+            .env("HOME", folder.path()),
+        Some(look::LOOK),
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    let facts = look::Facts::of(&ran.stdout).unwrap();
+    assert_eq!(facts.cdeck.as_deref(), Some("cdeck 9.9.9"));
+}
+
 const STATE: &str = r#"{"Devices":[
  {"BusId":"4-4","ClientIPAddress":null,"Description":"USB Serial","InstanceId":"USB\\VID_1A86&PID_7523\\5","IsForced":false,"PersistedGuid":"0d2b7f6e-7c7c-4b07-9a53-6c1ab6a3a7f1","StubInstanceId":null},
  {"BusId":"1-2","ClientIPAddress":null,"Description":"Camera","InstanceId":"USB\\VID_0001&PID_0002\\1","IsForced":false,"PersistedGuid":null,"StubInstanceId":null},

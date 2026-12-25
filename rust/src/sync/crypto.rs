@@ -5,15 +5,13 @@
 
 use std::fmt::Write as _;
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use hkdf::Hkdf;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization as _;
-use x25519_dalek::{PublicKey, StaticSecret};
+
+use crate::model::cipher::{self, AES_256_GCM};
 
 /// A passphrase shorter than this (in UTF-16 code units, as `String.length`) is refused.
 pub const MIN_PASSPHRASE: usize = 12;
@@ -22,7 +20,7 @@ const KEYRING_CHECK_AAD: &str = "zclaude-keyring-check-v1";
 const KEYRING_CHECK_TEXT: &str = "the key of this zclaude vault";
 const GRANT_INFO: &[u8] = b"zclaude-grant-v1";
 const KEY_BYTES: usize = 32;
-const IV_BYTES: usize = 12;
+const IV_BYTES: usize = cipher::NONCE;
 const TAG_BYTES: usize = 16;
 const SPKI_PREFIX: [u8; 12] = [
     0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
@@ -112,22 +110,11 @@ fn unb64(text: &str) -> Vec<u8> {
         })
 }
 
-fn cipher(key: &[u8]) -> Result<Aes256Gcm, CryptoError> {
-    Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::Format("a key is not 32 bytes".into()))
-}
-
 /// Encrypt `plaintext` under `key`, bound to `aad` (a file name).
 pub fn seal(key: &[u8], plaintext: &[u8], aad: &str) -> Result<Sealed, CryptoError> {
     let iv = random_bytes::<IV_BYTES>()?;
-    let mut out = cipher(key)?
-        .encrypt(
-            Nonce::from_slice(&iv),
-            Payload {
-                msg: plaintext,
-                aad: aad.as_bytes(),
-            },
-        )
-        .map_err(|_| CryptoError::Format("encryption failed".into()))?;
+    let mut out = cipher::seal(&AES_256_GCM, key, iv, aad.as_bytes(), plaintext)
+        .ok_or_else(|| CryptoError::Format("a key is not 32 bytes".into()))?;
     let tag = out.split_off(out.len().saturating_sub(TAG_BYTES));
     Ok(Sealed {
         iv: STANDARD.encode(iv),
@@ -139,22 +126,17 @@ pub fn seal(key: &[u8], plaintext: &[u8], aad: &str) -> Result<Sealed, CryptoErr
 /// Decrypt what [`seal`] (or Node's `seal`) produced.
 pub fn open(key: &[u8], sealed: &Sealed, aad: &str) -> Result<Vec<u8>, CryptoError> {
     let bad = || CryptoError::BadCiphertext(aad.to_owned());
-    let iv = unb64(&sealed.iv);
+    let iv = <[u8; IV_BYTES]>::try_from(unb64(&sealed.iv).as_slice()).map_err(|_| bad())?;
     let tag = unb64(&sealed.tag);
-    if iv.len() != IV_BYTES || tag.len() != TAG_BYTES {
+    if tag.len() != TAG_BYTES {
         return Err(bad());
     }
     let mut joined = unb64(&sealed.ct);
     joined.extend_from_slice(&tag);
-    cipher(key)?
-        .decrypt(
-            Nonce::from_slice(&iv),
-            Payload {
-                msg: &joined,
-                aad: aad.as_bytes(),
-            },
-        )
-        .map_err(|_| bad())
+    if key.len() != KEY_BYTES {
+        return Err(CryptoError::Format("a key is not 32 bytes".into()));
+    }
+    cipher::open(&AES_256_GCM, key, iv, aad.as_bytes(), joined).ok_or_else(bad)
 }
 
 /// scrypt parameters as a keyring stores them.
@@ -287,11 +269,8 @@ impl DeviceKey {
     pub fn derive(&self, info: &[u8]) -> Result<Key, CryptoError> {
         let private = unpem(&self.private_key, &PKCS8_PREFIX)
             .ok_or_else(|| CryptoError::Format("this device's key is not an X25519 key".into()))?;
-        let mut out = [0_u8; KEY_BYTES];
-        Hkdf::<Sha256>::new(None, &private)
-            .expand(info, &mut out)
-            .map_err(|_| CryptoError::Format("key derivation failed".into()))?;
-        Ok(out)
+        cipher::derive(&[], &private, &[info])
+            .ok_or_else(|| CryptoError::Format("key derivation failed".into()))
     }
 }
 
@@ -316,18 +295,21 @@ fn unpem(text: &str, prefix: &[u8]) -> Option<[u8; 32]> {
     <[u8; 32]>::try_from(raw).ok()
 }
 
-fn public_pem(public: &PublicKey) -> String {
+/// The public half of a private key.
+fn public_pem(private: &[u8; 32]) -> Result<String, CryptoError> {
+    let public = cipher::x25519_public(private)
+        .ok_or_else(|| CryptoError::Format("this is not an X25519 key".into()))?;
     let mut der = SPKI_PREFIX.to_vec();
-    der.extend_from_slice(public.as_bytes());
-    pem("PUBLIC KEY", &der)
+    der.extend_from_slice(&public);
+    Ok(pem("PUBLIC KEY", &der))
 }
 
 pub fn create_device_key() -> Result<DeviceKey, CryptoError> {
-    let secret = StaticSecret::from(random_bytes::<32>()?);
+    let secret = random_bytes::<32>()?;
     let mut der = PKCS8_PREFIX.to_vec();
-    der.extend_from_slice(&secret.to_bytes());
+    der.extend_from_slice(&secret);
     Ok(DeviceKey {
-        public_key: public_pem(&PublicKey::from(&secret)),
+        public_key: public_pem(&secret)?,
         private_key: pem("PRIVATE KEY", &der),
     })
 }
@@ -353,23 +335,16 @@ pub fn show_code(code: &str) -> String {
 
 fn grant_key(shared: &[u8], ephemeral_pem: &str, recipient_pem: &str) -> Result<Key, CryptoError> {
     let salt = format!("{ephemeral_pem}{recipient_pem}");
-    let mut out = [0_u8; KEY_BYTES];
-    Hkdf::<Sha256>::new(Some(salt.as_bytes()), shared)
-        .expand(GRANT_INFO, &mut out)
-        .map_err(|_| CryptoError::Format("key derivation failed".into()))?;
-    Ok(out)
+    cipher::derive(salt.as_bytes(), shared, &[GRANT_INFO])
+        .ok_or_else(|| CryptoError::Format("key derivation failed".into()))
 }
 
 fn shared_secret(
-    secret: &StaticSecret,
-    public: &PublicKey,
+    secret: &[u8; 32],
+    public: &[u8; 32],
     name: &str,
 ) -> Result<[u8; 32], CryptoError> {
-    let shared = secret.diffie_hellman(public);
-    if shared.as_bytes().iter().all(|b| *b == 0) {
-        return Err(CryptoError::BadCiphertext(name.to_owned()));
-    }
-    Ok(*shared.as_bytes())
+    cipher::x25519_shared(secret, public).ok_or_else(|| CryptoError::BadCiphertext(name.to_owned()))
 }
 
 /// A grant: the vault key sealed to a device's public key.
@@ -382,9 +357,9 @@ pub struct Grant {
 pub fn seal_to_device(secret: &[u8], recipient_pem: &str, aad: &str) -> Result<Grant, CryptoError> {
     let recipient = unpem(recipient_pem, &SPKI_PREFIX)
         .ok_or_else(|| CryptoError::Format("a device's public key is not an X25519 key".into()))?;
-    let ephemeral = StaticSecret::from(random_bytes::<32>()?);
-    let ephemeral_pem = public_pem(&PublicKey::from(&ephemeral));
-    let shared = shared_secret(&ephemeral, &PublicKey::from(recipient), aad)?;
+    let ephemeral = random_bytes::<32>()?;
+    let ephemeral_pem = public_pem(&ephemeral)?;
+    let shared = shared_secret(&ephemeral, &recipient, aad)?;
     let key = grant_key(&shared, &ephemeral_pem, recipient_pem)?;
     Ok(Grant {
         sealed: seal(&key, secret, aad)?,
@@ -411,11 +386,7 @@ pub fn open_from_device(grant: &Grant, device: &DeviceKey, aad: &str) -> Result<
     let bad = || CryptoError::BadCiphertext(aad.to_owned());
     let private = unpem(&device.private_key, &PKCS8_PREFIX).ok_or_else(bad)?;
     let ephemeral = unpem(&grant.ephemeral, &SPKI_PREFIX).ok_or_else(bad)?;
-    let shared = shared_secret(
-        &StaticSecret::from(private),
-        &PublicKey::from(ephemeral),
-        aad,
-    )?;
+    let shared = shared_secret(&private, &ephemeral, aad)?;
     let key = grant_key(&shared, &grant.ephemeral, &device.public_key)?;
     Key::try_from(open(&key, &grant.sealed, aad)?.as_slice()).map_err(|_| bad())
 }

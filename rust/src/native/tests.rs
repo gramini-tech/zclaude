@@ -431,6 +431,21 @@ async fn going_back_takes_words_and_files_and_the_log_keeps_both() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn each_request_says_its_size_as_the_model_last_counted_it() {
+    let mut rig = Rig::new(vec![Says::Words("one"), Says::Words("two")]);
+    rig.say("first").await;
+    // What was billed, and a third of the letters that came after it.
+    rig.say(&"word ".repeat(3_000)).await;
+    let sizes: Vec<u64> = {
+        let seen = rig.seen.lock().unwrap();
+        let of = |r: &crate::model::testkit::Seen| r.header("x-cdeck-size")?.parse().ok();
+        seen.iter().filter_map(of).collect()
+    };
+    assert_eq!(sizes.len(), 2, "{sizes:?}");
+    assert!((909 + 5_000..909 + 6_000).contains(&sizes[1]), "{sizes:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_window_is_rolled_when_asked_and_what_was_said_stays_word_for_word() {
     let mut rig = Rig::new(vec![
         Says::Words("the first answer"),

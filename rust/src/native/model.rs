@@ -24,6 +24,8 @@ pub struct Model {
     silence: Duration,
     /// What it is asked for, where that is no turn of the session's own.
     why: Option<&'static str>,
+    /// The tokens of what is asked, where the session has counted them.
+    size: Option<u64>,
 }
 
 /// A model's whole reply.
@@ -75,6 +77,7 @@ impl Model {
             at,
             silence: SILENCE,
             why: None,
+            size: None,
         }
     }
 
@@ -82,6 +85,14 @@ impl Model {
     #[must_use]
     pub fn for_a(mut self, why: &'static str) -> Self {
         self.why = Some(why);
+        self
+    }
+
+    /// The same, for a request of so many tokens. The daemon can only guess them from bytes, and
+    /// its guess grows past a window that the conversation still fits.
+    #[must_use]
+    pub const fn of_size(mut self, tokens: u64) -> Self {
+        self.size = Some(tokens);
         self
     }
 
@@ -131,13 +142,19 @@ impl Model {
         }
     }
 
-    /// The account the session was started on, and what it asks for, as the daemon reads it.
+    /// The account the session was started on, what it asks for and how much that is, as the
+    /// daemon reads them.
     fn on(&self) -> reqwest::header::HeaderMap {
         let named = self.at.profile.as_deref();
-        [("x-cdeck-profile", named), ("x-cdeck-why", self.why)]
-            .into_iter()
-            .filter_map(|(name, said)| Some((name.parse().ok()?, said?.parse().ok()?)))
-            .collect()
+        let size = self.size.map(|tokens| tokens.to_string());
+        [
+            ("x-cdeck-profile", named),
+            ("x-cdeck-why", self.why),
+            ("x-cdeck-size", size.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(name, said)| Some((name.parse().ok()?, said?.parse().ok()?)))
+        .collect()
     }
 
     async fn one(
