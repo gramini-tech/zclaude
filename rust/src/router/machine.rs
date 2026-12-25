@@ -301,8 +301,8 @@ pub struct Machine {
     /// The tier table (built in, with `~/.cdeck/tiers.json` over it), read once.
     pub tiers: Tiers,
     zai_models: Mutex<Vec<ModelEntry>>,
-    /// The registry's file as the last snapshot found it.
-    registry_seen: Mutex<Option<std::time::SystemTime>>,
+    /// The registry's file as the last snapshot found it, and whose account each profile is.
+    registry_seen: Mutex<(Option<std::time::SystemTime>, HashMap<String, ProviderId>)>,
     /// Each model account's models, the one to take first in front (`refresh_account_models`).
     account_models: Mutex<HashMap<String, Vec<ModelEntry>>>,
     /// Whether each harness login has room in its usage windows (`refresh_harness_usage`); a
@@ -646,10 +646,13 @@ impl Machine {
     pub fn snapshot(&self) -> Snapshot {
         // Before the read: a change during it is looked at again.
         let seen = self.registry_changed();
+        let registry = self.registry();
+        let providers = registry.profiles.iter();
+        let providers = providers.map(|p| (p.name.clone(), p.provider)).collect();
         *self
             .registry_seen
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = seen;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = (seen, providers);
         let states = self.accounts();
         let now = crate::model::time::now_js();
         let demand = self.demand();
@@ -668,7 +671,6 @@ impl Machine {
             .into_iter()
             .map(|t| (t, crate::router::rank::rank(&states, t, demand, now)))
             .collect();
-        let registry = self.registry();
         // A hand lock takes any profile out of every target, pinned or ranked.
         let held: Vec<(&Profile, Hold)> = registry
             .profiles
@@ -970,14 +972,29 @@ impl Logins for Machine {
     /// now (off the runtime's workers). An expired one is refused (the renewal
     /// job keeps them fresh).
     fn look_again(&self) -> Option<Snapshot> {
-        let seen = *self
+        let seen = self
             .registry_seen
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
         let mut is_new = seen != self.registry_changed();
         is_new |= self.refresh_catalogues(true);
         is_new |= self.refresh_account_models(true);
         is_new.then(|| self.snapshot())
+    }
+
+    fn provider_of(&self, profile: &str) -> Option<ProviderId> {
+        let seen = {
+            let (at, providers) = &*self
+                .registry_seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            providers
+                .get(profile)
+                .copied()
+                .filter(|_| *at == self.registry_changed())
+        };
+        seen.or_else(|| blocking(|| self.registry().get(profile).map(|p| p.provider)))
     }
 
     fn token(&self, profile: &str) -> Result<String, String> {

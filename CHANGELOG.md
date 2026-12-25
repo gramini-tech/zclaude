@@ -32,6 +32,8 @@ The program, its folder, its variables, its services and its extension are calle
   window allow.
 - An account that was just added takes the next prompt, with its real context window. Its models used to be read when the
   daemon started and every six hours, so a new account could be refused until then.
+- The router never sends another company's key to Anthropic. A session on such an account that the router had not heard of
+  yet had its key passed on as if it were a Claude login.
 - Native has nine tools: `look` (many reads and searches in one call), `edit` (many changes, all or none, and a check to
   run after them), `shell`, `web`, `list` (what you asked for, closed with the call that proves it), `more` (MCP tools
   and skills by search), `ask`, `task` and `later`. Long output is kept under a number such as #12, which can be read in

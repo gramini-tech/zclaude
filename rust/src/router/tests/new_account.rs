@@ -29,6 +29,10 @@ fn zai(lists: &'static [&'static str]) -> (String, Arc<Mutex<Vec<String>>>) {
             let rows: Vec<Value> = lists.iter().map(|id| json!({ "id": id })).collect();
             return Answer::status(200, &json!({ "data": rows }).to_string());
         }
+        if request.path().contains("/claude") {
+            log.lock().unwrap().push("Anthropic".into());
+            return Answer::status(401, "{}");
+        }
         if request.path().contains("/windows") {
             return Answer::status(200, "| Model | Context |\n|---|---|\n| GLM-5.4 | 1M |\n");
         }
@@ -75,7 +79,7 @@ impl Rig {
             TOKEN,
         );
         let ticket = sessions.ticket(&"s".into());
-        let mut router = Router::new(TOKEN.into(), "http://127.0.0.1:9");
+        let mut router = Router::new(TOKEN.into(), &format!("{zai}/claude"));
         router.home = Some(scratch.home.root().to_owned());
         router.routing.lock().unwrap().snapshot = machine.snapshot();
         router.logins = machine as Arc<dyn Logins>;
@@ -137,6 +141,35 @@ async fn an_account_added_a_moment_ago_takes_the_next_prompt() {
         ["models", "glm-5.4", "glm-5.4"],
         "the list is read once"
     );
+}
+
+/// A Claude Code on the account sends that account's key as its own login.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_key_of_another_company_is_never_sent_to_anthropic() {
+    let (base, asked) = zai(&["glm-5.4", "glm-5.3-flash"]);
+    let rig = Rig::new(&base).await;
+    rig.add_zai();
+    let ask = async |token: &str| {
+        let body = json!({ "model": "glm-5.4", "stream": true, "max_tokens": 9,
+            "messages": [{ "role": "user", "content": "hello" }] });
+        let sent = reqwest::Client::new()
+            .post(format!("{}/v1/messages", rig.url))
+            .header("x-cdeck-token", token)
+            .header("x-cdeck-profile", "glm")
+            .bearer_auth("made-up-key")
+            .body(body.to_string());
+        let reply = sent.send().await.unwrap();
+        (reply.status().as_u16(), reply.text().await.unwrap())
+    };
+    // Without the router's token a request may only spend its own login, and this one is not
+    // Anthropic's.
+    let (status, said) = ask("wrong").await;
+    assert_eq!(status, 503);
+    assert!(said.contains("an account of Z.ai"), "{said}");
+    let (status, said) = ask(TOKEN).await;
+    assert_eq!(status, 200, "{said}");
+    let asked = asked.lock().unwrap();
+    assert!(!asked.iter().any(|a| a == "Anthropic"), "{asked:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

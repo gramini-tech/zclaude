@@ -80,6 +80,11 @@ pub trait Logins: Send + Sync {
         true
     }
 
+    /// Whose account `profile` is, as the machine has it now; `None` when it has none of that name.
+    fn provider_of(&self, _profile: &str) -> Option<ProviderId> {
+        None
+    }
+
     /// Nobody took a request: the machine as it is now, when it holds something the last look
     /// did not know, such as an account added a moment ago or one whose models were not read yet
     /// (blocking). `None`: there is nothing new, and the refusal stands.
@@ -292,11 +297,20 @@ impl Attempts<'_> {
     /// ranking at the next snapshot.
     fn resolve(&self, target: &Resolved) -> Result<(ProviderId, Access, String), Step> {
         match target {
-            Resolved::Session { .. } => Ok((
-                ProviderId::Anthropic,
-                Access::new(Some(self.anthropic_base), Credential::Session),
-                self.request.normalized.clone(),
-            )),
+            Resolved::Session { .. } => {
+                // What such a session sends is another company's key: it never goes to Anthropic.
+                let profile = self.request.session_profile.as_deref();
+                let provider = profile.and_then(|p| self.logins.provider_of(p));
+                if let Some(other) = provider.filter(|p| *p != ProviderId::Anthropic) {
+                    let why = format!("it is an account of {}", driver(other).label());
+                    return Err(Step::next(why));
+                }
+                Ok((
+                    ProviderId::Anthropic,
+                    Access::new(Some(self.anthropic_base), Credential::Session),
+                    self.request.normalized.clone(),
+                ))
+            }
             Resolved::Harness { .. } => Err(Step::next(
                 "a harness login runs a task, it is sent no model call".to_owned(),
             )),
