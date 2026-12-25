@@ -923,3 +923,7 @@ def self_test() -> int:
     print(f"audit.py self-test: {len(checks) - len(failed)} of {len(checks)} checks hold"
           + ("" if not failed else f"; {len(failed)} failed"))
     return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
