@@ -394,7 +394,7 @@ impl Manager<'_> {
             unchanged,
         };
         if active && std::fs::read_to_string(path).is_ok_and(|have| have == want) {
-            return made(true, None, true);
+            return made(true, self.linger(), true);
         }
         if let Err(error) = write_file(path, want) {
             return made(false, Some(error.to_string()), false);
@@ -402,7 +402,23 @@ impl Manager<'_> {
         let _ = self.systemctl(&["daemon-reload"]);
         let started = self.systemctl(&["enable", "--now", &unit]);
         let _ = self.systemctl(&["restart", &unit]);
-        made(started.ok, (!started.ok).then_some(started.stderr), false)
+        if started.ok {
+            made(true, self.linger(), false)
+        } else {
+            made(false, Some(started.stderr), false)
+        }
+    }
+
+    /// Without it systemd ends a person's services with their last session, and a machine that
+    /// nobody sits at leaves the deck. What to do where it is refused.
+    fn linger(&self) -> Option<String> {
+        let ran = self.run.run("loginctl", &["enable-linger"], None);
+        (!ran.ok).then(|| {
+            format!(
+                "It ends when you sign out of this machine ({}). `sudo loginctl enable-linger $USER` keeps it running.",
+                said(&ran)
+            )
+        })
     }
 
     /// Register the task from its definition file (replacing the one registered before) and

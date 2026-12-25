@@ -1,0 +1,342 @@
+//! What `cdeck setup wsl` does on a machine in each state, against a scripted `wsl`.
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use super::{Kept, Windows, hold, ini, look, usb};
+use crate::model::cli::CliError;
+use crate::model::paths::Home;
+use crate::service::manager::fake::Fake;
+
+/// As WSL prints it on a German Windows; `wsl.exe` older than its UTF-8 switch puts a zero after each byte.
+const LIST: &str = "  NAME              STATUS           VERSION\r\n* Debian            Beendet          2\r\n  Old               Wird ausgeführt  1\r\n  docker-desktop    Beendet          2\r\n";
+const FIT: &str = "user=ada\nuid=1000\nsystemd=yes\nlinger=yes\nhas=curl\nhas=git\nhas=podman\nhas=crun\ngpu=yes\nmemory=25165824\ncdeck=cdeck 9.9.9\nend=yes\n";
+
+/// A machine where Debian is fit and nothing runs.
+fn machine() -> (Fake, tempfile::TempDir) {
+    let fake = Fake::default();
+    fake.answer(&["--list --verbose"], Fake::ok(LIST));
+    fake.answer(
+        &["--list --running"],
+        Fake::failed(-1, "Es werden keine Distributionen ausgeführt."),
+    );
+    fake.answer(&["powershell"], Fake::ok("34359738368\r\n"));
+    fake.answer(&["-d Debian --exec sh -s"], Fake::ok(FIT));
+    (fake, tempfile::tempdir().unwrap())
+}
+
+fn bring(
+    fake: &Fake,
+    folder: &Path,
+    wanted: Option<&str>,
+    restart: bool,
+) -> Result<super::Ready, CliError> {
+    let told = RefCell::new(Vec::new());
+    let side = Windows {
+        run: fake,
+        folder,
+        tell: &|line| told.borrow_mut().push(line.to_owned()),
+    };
+    side.bring_up(wanted, restart)
+}
+
+fn hint(error: &CliError) -> String {
+    format!(
+        "{} {}",
+        error.message,
+        error.hint.clone().unwrap_or_default()
+    )
+}
+
+fn count(fake: &Fake, words: &str) -> usize {
+    fake.log()
+        .iter()
+        .filter(|call| call.contains(words))
+        .count()
+}
+
+#[test]
+fn a_fit_distribution_is_taken_as_it_is_and_gets_three_quarters_of_the_memory() {
+    let (fake, folder) = machine();
+    let ready = bring(&fake, folder.path(), None, false).unwrap();
+    assert_eq!(ready.distribution, "Debian");
+    assert!(ready.notes.is_empty(), "{:?}", ready.notes);
+    let file = folder.path().join(".wslconfig");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[wsl2]\nmemory=24GB\n"
+    );
+    // Nothing ran, so the limit counts at once.
+    assert_eq!(count(&fake, "--shutdown"), 1);
+    assert_eq!(count(&fake, "-u root"), 0);
+    assert!(ready.lines.contains(&("memory", "24 GB".to_owned())));
+
+    let again = bring(&fake, folder.path(), Some("debian"), true).unwrap();
+    assert_eq!(again.distribution, "Debian");
+    assert_eq!(
+        count(&fake, "--shutdown"),
+        1,
+        "nothing changed the second time"
+    );
+}
+
+#[test]
+fn a_limit_that_a_person_set_stays() {
+    let (fake, folder) = machine();
+    let file = folder.path().join(".wslconfig");
+    std::fs::write(&file, "[wsl2]\nmemory=6GB\n").unwrap();
+    bring(&fake, folder.path(), None, true).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[wsl2]\nmemory=6GB\n"
+    );
+    assert_eq!(count(&fake, "--shutdown"), 0);
+}
+
+#[test]
+fn what_runs_in_wsl_is_not_ended_without_a_word() {
+    let (fake, folder) = machine();
+    fake.answer(&["--list --running"], Fake::ok("O\0l\0d\0\r\0\n\0"));
+    let ready = bring(&fake, folder.path(), None, false).unwrap();
+    assert_eq!(count(&fake, "--shutdown"), 0);
+    assert!(
+        ready.notes[0].contains("What runs in Old ends then"),
+        "{:?}",
+        ready.notes
+    );
+
+    // What a container program keeps for itself ends too.
+    fake.answer(&["--list --running"], Fake::ok("docker-desktop\r\n"));
+    fake.answer(
+        &["-d Debian --exec sh -s"],
+        Fake::ok(&FIT.replace("systemd=yes\n", "")),
+    );
+    let refused = bring(&fake, folder.path(), None, false).unwrap_err();
+    assert!(hint(&refused).contains("--restart"), "{}", hint(&refused));
+    assert!(
+        hint(&refused).contains("docker-desktop"),
+        "{}",
+        hint(&refused)
+    );
+    assert_eq!(count(&fake, "--shutdown"), 0);
+}
+
+#[test]
+fn a_bare_distribution_gets_systemd_the_programs_and_cdeck() {
+    let (fake, folder) = machine();
+    let bare = "user=ada\nuid=1000\nmemory=8\nend=yes\n";
+    let up = "user=ada\nuid=1000\nsystemd=yes\nhas=git\nmemory=8\nend=yes\n";
+    fake.script(
+        &["-d Debian --exec sh -s <<\necho \"user="],
+        vec![Fake::ok(bare), Fake::ok(up), Fake::ok(FIT)],
+    );
+    fake.answer(&["cat /etc/wsl.conf"], Fake::ok("[user]\ndefault=ada\n"));
+    let ready = bring(&fake, folder.path(), None, false).unwrap();
+    assert!(ready.lines.contains(&("cdeck", "cdeck 9.9.9".to_owned())));
+    let log = fake.log();
+    let at = |words: &str| {
+        log.iter()
+            .position(|call| call.contains(words))
+            .unwrap_or_else(|| panic!("{words} in {log:#?}"))
+    };
+    let order = [
+        at("-u root --exec tee /etc/wsl.conf <<[user]\ndefault=ada\n\n[boot]\nsystemd=true\n"),
+        at("--shutdown"),
+        at("apt-get install -y"),
+        at("-u root --exec loginctl enable-linger ada"),
+        at("https://gramini-tech.github.io/zclaude/install"),
+    ];
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(log[order[2]].contains("-u root"));
+    assert!(!log[order[4]].contains("-u root"), "cdeck is the person's");
+}
+
+#[test]
+fn each_thing_that_only_a_person_can_do_is_said_with_its_command() {
+    let (fake, folder) = machine();
+    let says = |fake: &Fake, wanted| hint(&bring(fake, folder.path(), wanted, false).unwrap_err());
+    assert!(says(&fake, Some("Arch")).contains("One of: Debian, Old."));
+    assert!(says(&fake, Some("Old")).contains("wsl --set-version Old 2"));
+
+    fake.answer(
+        &["-d Debian --exec sh -s"],
+        Fake::ok("user=root\nuid=0\nsystemd=yes\nend=yes\n"),
+    );
+    assert!(says(&fake, None).contains("Open it once with `wsl -d Debian`"));
+    fake.answer(
+        &["-d Debian --exec sh -s"],
+        Fake::failed(1, "W\0S\0L\0 \0b\0r\0o\0k\0e\0"),
+    );
+    assert!(says(&fake, None).contains("WSL broke"));
+
+    fake.answer(
+        &["--list --verbose"],
+        Fake::ok("  NAME  STATE  VERSION\n* docker-desktop Stopped 2\n"),
+    );
+    assert!(says(&fake, None).contains("wsl --install -d Debian"));
+    fake.answer(&["wsl --version"], Fake::failed(1, ""));
+    assert!(says(&fake, None).contains("wsl --install --no-distribution"));
+}
+
+#[test]
+fn a_distribution_without_systemd_ends_with_the_reason() {
+    let (fake, folder) = machine();
+    fake.answer(
+        &["-d Debian --exec sh -s"],
+        Fake::ok(&FIT.replace("systemd=yes\n", "")),
+    );
+    fake.answer(&["cat /etc/wsl.conf"], Fake::ok("[boot]\nsystemd = true\n"));
+    let error = bring(&fake, folder.path(), None, false).unwrap_err();
+    assert!(
+        hint(&error).contains("runs without systemd"),
+        "{}",
+        hint(&error)
+    );
+    assert_eq!(count(&fake, "tee"), 0);
+    assert_eq!(count(&fake, "--shutdown"), 1);
+}
+
+#[test]
+fn a_persons_wslconfig_keeps_its_lines_and_its_limit() {
+    let own = "\u{feff}# mine\r\n[WSL2]\r\nMemory = 6GB\r\nswap=0\r\n";
+    assert_eq!(ini::or_else(own, "wsl2", "memory", "24GB"), None);
+    assert_eq!(
+        ini::set(own, "wsl2", "memory", "24GB").unwrap(),
+        "\u{feff}# mine\r\n[WSL2]\r\nmemory=24GB\r\nswap=0\r\n"
+    );
+    // The same word under another heading is another setting.
+    assert_eq!(
+        ini::or_else("[experimental]\nmemory=1\n", "wsl2", "memory", "24GB").unwrap(),
+        "[experimental]\nmemory=1\n\n[wsl2]\nmemory=24GB\n"
+    );
+    assert_eq!(
+        ini::or_else("[wsl2]\n# memory=4GB\n", "wsl2", "memory", "24GB").unwrap(),
+        "[wsl2]\nmemory=24GB\n# memory=4GB\n"
+    );
+    assert_eq!(
+        ini::set("[boot]\nsystemd=TRUE", "boot", "systemd", "true"),
+        None
+    );
+}
+
+#[test]
+fn the_scripts_run_in_a_plain_shell() {
+    for text in [look::LOOK, look::PACKAGES, &look::installer()] {
+        let ran = crate::model::proc::run(
+            std::process::Command::new("sh").arg("-n"),
+            Some(text),
+            Duration::from_secs(10),
+        );
+        // No `sh`, no check: Windows without Git.
+        if let Ok(ran) = ran {
+            assert!(ran.ok, "{}", ran.stderr);
+        }
+    }
+    if cfg!(unix) {
+        let ran = crate::model::proc::run(
+            std::process::Command::new("sh")
+                .arg("-s")
+                .env("HOME", "/nowhere"),
+            Some(look::LOOK),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        let facts = look::Facts::of(&ran.stdout).unwrap();
+        assert!(facts.uid.is_some() && facts.cdeck.is_none(), "{facts:?}");
+    }
+    assert_eq!(look::Facts::of("user=ada\nuid=1000\n"), None, "cut short");
+}
+
+const STATE: &str = r#"{"Devices":[
+ {"BusId":"4-4","ClientIPAddress":null,"Description":"USB Serial","InstanceId":"USB\\VID_1A86&PID_7523\\5","IsForced":false,"PersistedGuid":"0d2b7f6e-7c7c-4b07-9a53-6c1ab6a3a7f1","StubInstanceId":null},
+ {"BusId":"1-2","ClientIPAddress":null,"Description":"Camera","InstanceId":"USB\\VID_0001&PID_0002\\1","IsForced":false,"PersistedGuid":null,"StubInstanceId":null},
+ {"BusId":null,"ClientIPAddress":null,"Description":"Gone","InstanceId":"USB\\VID_0003&PID_0004\\2","IsForced":false,"PersistedGuid":"1d2b7f6e-7c7c-4b07-9a53-6c1ab6a3a7f1","StubInstanceId":null}]}"#;
+
+#[test]
+fn a_usb_port_is_given_and_taken_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::at(folder.path());
+    let fake = Fake::default();
+    let restarts = RefCell::new(0);
+    let give = |port: Option<&str>, remove: bool| {
+        usb::command(&home, &fake, port, remove, &|| {
+            *restarts.borrow_mut() += 1;
+            Ok(())
+        })
+    };
+    assert!(hint(&give(Some("4-4"), false).unwrap_err()).contains("cdeck setup wsl"));
+    let kept = Kept {
+        distribution: "Debian".to_owned(),
+        usb: Vec::new(),
+    };
+    kept.write(&home).unwrap();
+    fake.answer(&["usbipd state"], Fake::failed(1, ""));
+    assert!(hint(&give(None, false).unwrap_err()).contains("winget install"));
+
+    fake.answer(&["usbipd state"], Fake::ok(STATE));
+    fake.answer(&["-d Debian --exec sh -s"], Fake::ok(FIT));
+    assert!(give(None, false).is_ok());
+    assert!(hint(&give(Some("1-2"), false).unwrap_err()).contains("usbipd bind --busid 1-2"));
+    assert!(hint(&give(Some("9-9"), false).unwrap_err()).contains("Nothing is plugged in"));
+    assert_eq!(*restarts.borrow(), 0);
+
+    give(Some("4-4"), false).unwrap();
+    give(Some("4-4"), false).unwrap();
+    assert_eq!(Kept::read(&home).unwrap().usb, ["4-4"]);
+    assert_eq!(
+        count(&fake, "-u root --exec sh -s <<\ncat > /etc/udev/rules.d"),
+        2
+    );
+    assert!(fake.log().iter().any(|call| call.contains("OWNER=\"ada\"")));
+
+    assert!(give(Some("1-2"), true).is_err());
+    give(Some("4-4"), true).unwrap();
+    assert_eq!(Kept::read(&home).unwrap(), kept);
+    assert_eq!(count(&fake, "usbipd detach --busid 4-4"), 1);
+    assert_eq!(*restarts.borrow(), 3);
+}
+
+#[test]
+fn the_service_holds_the_distribution_and_then_each_port() {
+    let kept = Kept {
+        distribution: "Debian".to_owned(),
+        usb: vec!["4-4".to_owned()],
+    };
+    let commands: Vec<String> = hold::commands(&kept).iter().map(|c| c.join(" ")).collect();
+    assert_eq!(
+        commands,
+        [
+            "wsl -d Debian --exec sleep infinity",
+            "usbipd attach --wsl=Debian --auto-attach --unplugged --busid=4-4",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn what_the_service_holds_is_started_again_after_a_pause() {
+    let now = Instant::now();
+    let line = |script: &str| {
+        hold::Line::new(
+            "/bin/sh".into(),
+            &["-c"],
+            vec![script.to_owned()],
+            now + Duration::from_secs(1),
+        )
+    };
+    let mut short = line("exit 0");
+    assert!(!short.tend(now), "not before its time");
+    assert!(short.tend(now + Duration::from_secs(1)));
+    std::thread::sleep(Duration::from_millis(300));
+    let seen = now + Duration::from_secs(2);
+    assert!(!short.tend(seen), "seen to have ended: a pause first");
+    assert!(!short.tend(seen + Duration::from_secs(29)));
+    assert!(short.tend(seen + Duration::from_secs(30)));
+
+    // Runs until its input ends, as `cdeck keep` does.
+    let mut long = line("read line");
+    assert!(long.tend(now + Duration::from_secs(1)));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!long.tend(now + Duration::from_mins(15)), "at work");
+}

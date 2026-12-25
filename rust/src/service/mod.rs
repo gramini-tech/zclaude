@@ -23,6 +23,7 @@ pub(crate) mod setup;
 mod setup_cmd;
 pub mod system;
 mod text;
+mod wsl;
 
 use crate::model::cli::{CliError, Outcome, Parsed};
 use crate::model::env::Env;

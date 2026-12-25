@@ -135,7 +135,7 @@ one binary per platform and a `SHA256SUMS` file: `cdeck-aarch64-apple-darwin`,
 and `cdeck-x86_64-pc-windows-msvc.exe`. Download the one for your machine, check it against
 `SHA256SUMS`, put it on your PATH and run `cdeck self install` from it. The Linux binaries are
 static, so they run on any distribution. This is the way on Windows, where the script above does
-not run.
+not run; [then `cdeck setup wsl`](#a-windows-machine).
 
 **From source.** A recent Rust toolchain, then:
 
@@ -943,6 +943,30 @@ changed and `cdeck house undo <id>` takes it back; `house = false` in `.cdeck/pr
 [docs/harness.md](docs/harness.md) describes a session's log and the API; [docs/deck.md](docs/deck.md) says where this
 is going.
 
+### A Windows machine
+
+Windows itself can neither keep a session's commands inside their project nor run a box. Its Linux subsystem (WSL 2) can
+do both, with the machine's own GPU, USB devices, processors and memory. So on Windows the sessions work in there, and
+on your deck the machine is one like the others:
+
+```powershell
+cdeck setup wsl                  # the default distribution, or: cdeck setup wsl Debian
+cdeck setup wsl usb              # what is plugged in; "usb 4-4" gives that port to Linux for good
+wsl -d Debian                    # then `cdeck sync login`, and the machine is on your deck
+```
+
+It turns systemd on, installs podman, crun, git and cdeck in the distribution, raises WSL's share of the memory from a
+half to three quarters where you have set no limit, and adds one service to Windows that keeps the distribution awake
+from your sign-in on: without it WSL ends it 15 seconds after its last window closes, with the sessions in it. What
+only you can do is said with its command: installing WSL (as administrator, once), choosing a distribution and an account
+in it, and sharing a USB device (`usbipd bind`, as administrator, once for each). When WSL has to restart and something
+runs in it, it asks for `--restart` first.
+
+The machine's address needs nothing: a machine that others cannot dial, as this one behind Windows, dials out to them.
+Keep projects in the distribution's home folder; under `/mnt/c` every file goes through Windows and is slow. Windows
+must be signed in for the machine to work, and awake. `cdeck setup wsl --remove` takes the service out and leaves the
+distribution as it is.
+
 ## In VS Code
 
 `zc` in the status bar, installed by `cdeck setup editor` into every editor that speaks the `code`
@@ -1419,7 +1443,8 @@ profile in needs a browser and so a terminal.
   a model. A session goes 90 days after its last event and full outputs after 7; `cdeck sessions rm <id>` removes one
   now.
 - **What a Native session can touch.** On macOS and Linux the system keeps its commands from writing outside the project
-  and from reading where logins are kept; on Windows it asks before each command that does more than read. The network
+  and from reading where logins are kept; on Windows itself it asks before
+  each command that does more than read, and in its Linux subsystem it is as on Linux. The network
   is open to commands everywhere, so a command can send what it can read. A project's box with `network = false` closes that on Linux, and `cdeck run --in <image>` does.
 - **A project's `.cdeck/` folder is committed**, so nothing goes into it that holds a secret, a name, a mail address or a
   path of yours. What fails that check stays on the machine.

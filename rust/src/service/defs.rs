@@ -44,8 +44,25 @@ pub const KEYS: Def = Def {
     log_name: "keys.log",
 };
 
-/// Every service, in the order `setup services` lists them.
+/// Windows only: keeps the Linux distribution up in which the machine's sessions work.
+pub const WSL: Def = Def {
+    name: "wsl",
+    label: "dev.cdeck.wsl",
+    unit: "cdeck-wsl.service",
+    description: "cdeck wsl: keeps the Linux distribution up that this machine's sessions work in",
+    args: &["setup", "wsl", "hold"],
+    log_name: "wsl.log",
+};
+
+/// The services of any machine, in the order `setup services` lists them.
 pub const SERVICES: [&Def; 3] = [&ROUTER, &SYNC, &KEYS];
+
+/// Every service that this machine may have.
+pub const EVERY: &[&Def] = if cfg!(windows) {
+    &[&ROUTER, &SYNC, &KEYS, &WSL]
+} else {
+    &SERVICES
+};
 
 /// Where the renewal schedule goes under each system's scheduler.
 #[derive(Debug, PartialEq, Eq)]

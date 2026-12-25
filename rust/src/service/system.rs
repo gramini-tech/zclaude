@@ -159,7 +159,7 @@ fn restart(home: &Home, env: &Env, every_service: bool) -> AfterUpdate {
 /// [`restart_daemon`] and [`restart_after_update`] through one manager; a scripted one in tests.
 fn restart_with(manager: &Manager<'_>, daemon_listening: bool, every_service: bool) -> AfterUpdate {
     let services = if every_service {
-        defs::SERVICES
+        defs::EVERY
             .iter()
             .filter(|def| def.name != defs::ROUTER.name)
             .filter(|def| manager.restart(def))
@@ -224,7 +224,7 @@ pub fn remove_all(home: &Home, env: &Env, run: &dyn Run) -> Removal {
     let parts = Parts::new(home, env);
     let manager = parts.manager(run);
     let mut removal = Removal::default();
-    for def in defs::SERVICES {
+    for def in defs::EVERY {
         if manager.uninstall(def) {
             removal.removed.push(def.name.to_owned());
         }

@@ -238,6 +238,25 @@ fn a_bootstrap_refused_while_the_old_job_is_going_is_retried_and_any_other_refus
     );
 }
 
+/// 25 Dec 2026: systemd ended the daemon of a machine without a screen with its last sign-in.
+#[test]
+fn a_systemd_service_is_let_run_with_nobody_signed_in_or_says_how() {
+    let bed = Bed::own();
+    bed.fake.answer(&["is-active"], Fake::failed(3, ""));
+    assert_eq!(bed.manager(Platform::Linux).install(&ROUTER).detail, None);
+    // One that was installed before this was known is let run too.
+    bed.fake.answer(&["is-active"], Fake::ok("active"));
+    bed.fake
+        .answer(&["enable-linger"], Fake::failed(1, "Access denied"));
+    let again = bed.manager(Platform::Linux).install(&ROUTER);
+    assert!(again.installed && again.unchanged);
+    let detail = again.detail.unwrap();
+    assert!(
+        detail.contains("Access denied") && detail.contains("sudo loginctl enable-linger"),
+        "{detail}"
+    );
+}
+
 #[test]
 fn a_systemd_install_writes_the_unit_reloads_enables_and_restarts() {
     let bed = Bed::own();
@@ -259,6 +278,7 @@ fn a_systemd_install_writes_the_unit_reloads_enables_and_restarts() {
             "systemctl --user daemon-reload",
             "systemctl --user enable --now cdeck-router.service",
             "systemctl --user restart cdeck-router.service",
+            "loginctl enable-linger",
         ]
     );
     let held = Bed::own();
@@ -272,7 +292,7 @@ fn a_systemd_install_writes_the_unit_reloads_enables_and_restarts() {
     assert!(
         held.fake.log()[before..]
             .iter()
-            .all(|c| !c.contains("restart") && !c.contains("enable"))
+            .all(|c| !c.contains("restart") && !c.contains("systemctl --user enable"))
     );
 }
 

@@ -6,7 +6,7 @@ use crate::model::usage::iso_ms;
 use serde_json::{Value, json};
 
 use crate::model::renew_state::RenewState;
-use crate::service::defs::{RENEW_INTERVAL_SECS, SERVICES};
+use crate::service::defs::{EVERY, RENEW_INTERVAL_SECS};
 use crate::service::manager::{Manager, Status};
 use crate::service::schedule::ScheduleStatus;
 
@@ -86,7 +86,7 @@ pub fn renewal_value(manager: &Manager<'_>, home: &Home, now_ms: f64) -> Value {
 /// `GET setup`: every part this area owns.
 #[must_use]
 pub fn status_value(manager: &Manager<'_>, home: &Home, now_ms: f64) -> Value {
-    let services: Vec<Value> = SERVICES
+    let services: Vec<Value> = EVERY
         .iter()
         .map(|d| service_value(&manager.status(d)))
         .collect();

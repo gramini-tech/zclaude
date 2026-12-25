@@ -171,7 +171,7 @@ impl Rig<'_> {
     ) -> Result<std::process::Command, Fault> {
         if cfg!(windows) {
             return Err(Fault::new(ON_WINDOWS).with_next(
-                "Run cdeck inside WSL 2 on this machine, or start the session with `--in none`.",
+                "`cdeck setup wsl` lets this machine's sessions work in its Linux subsystem, where boxes are. Or start the session with `--in none`.",
             ));
         }
         let wants = &self.room.wants;

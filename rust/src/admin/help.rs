@@ -35,7 +35,7 @@ Sync your profiles to your other machines                          cdeck help sy
   cdeck sync on|status|now|approve|deny|add|login|off ...
 
 Connect cdeck to this machine                                    cdeck help setup
-  cdeck setup [shims|editor|services|renewal] [--remove]
+  cdeck setup [shims|editor|services|renewal|wsl] [--remove]
 
 cdeck itself                                                     cdeck help self
   cdeck self info|log|doctor|update|uninstall|install
@@ -372,6 +372,12 @@ const SETUP: &str = r"Connect cdeck to this machine
                                   --restart also restarts a running service onto the binary
                                   installed now (after `self install` from a new binary)
   cdeck setup renewal           a job that keeps rarely used logins from expiring
+  cdeck setup wsl [<name>]      Windows: this machine's sessions work in its Linux subsystem, where
+                                  they are kept inside their project and may have a box. Makes the
+                                  distribution fit (systemd, podman, cdeck) and keeps it up from
+                                  your sign-in on; --restart lets it restart WSL when it must
+  cdeck setup wsl usb [<port>]  Windows: the USB ports, or one of them given to the distribution
+                                  for good; --remove takes it back
   cdeck setup <part> --remove   take that part out again
 ";
 

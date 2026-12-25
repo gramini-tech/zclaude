@@ -82,7 +82,12 @@ The program, its folder, its variables, its services and its extension are calle
 - On macOS and Linux a command can write only in the project, in folders you declared, in temporary folders and in the
   caches of tools, and cannot read where logins are kept. The system enforces it, for every program the command starts;
   the network stays open. The folders that `ai-rules/hooks/write_fence.py` leaves open are open here too.
-- Windows has no such fence, because bash and Node cannot run in the only one that needs no administrator. Native asks
+- `cdeck setup wsl` makes a Windows machine a full member of the deck: its sessions work in its Linux subsystem, fenced,
+  in boxes, with its GPU, and with the USB ports that `cdeck setup wsl usb <port>` gives them. It fits out the
+  distribution, installs cdeck in it and keeps it awake from your sign-in on.
+- On Linux the services go on when you sign out. systemd ended them with the last sign-in, so a machine without a screen
+  fell silent; installing or updating them now asks it not to (`loginctl enable-linger`).
+- Windows itself has no such fence, because bash and Node cannot run in the only one that needs no administrator. Native asks
   there before each command that does more than read. It uses the bash that comes with Git for Windows.
 - On Windows, Sync says when it cannot make a link; it used to delete the file and report "linked".
 - Native works on a Claude plan. The plan is spent by the Claude Code that you installed, which gets Native's own text and

@@ -16,8 +16,9 @@ use crate::service::defs::{self, Def};
 use crate::service::manager::SystemRun;
 use crate::service::router_cmd::ask;
 use crate::service::system::{self, Parts};
+use crate::service::wsl;
 
-const PARTS: [&str; 2] = ["services", "renewal"];
+const PARTS: [&str; 3] = ["services", "renewal", "wsl"];
 
 fn grey(text: &str) -> String {
     paint(text, Style::Grey, Stream::Stdout)
@@ -26,13 +27,15 @@ fn grey(text: &str) -> String {
 /// The `cdeck setup` commands this area owns.
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
-    if parsed.args.len() > 2 {
+    let is_usb = parsed.arg(0) == Some("wsl") && parsed.arg(1) == Some("usb");
+    if parsed.args.len() > if is_usb { 3 } else { 2 } {
         return Err(CliError::usage("`cdeck setup` takes one part at a time."));
     }
     match parsed.arg(0) {
         None => status(&home, env),
         Some("services") => services(&home, env, parsed),
         Some("renewal") => renewal(&home, env, parsed),
+        Some("wsl") => wsl::run(&home, env, parsed),
         Some(other) => Err(
             CliError::usage(format!("`cdeck setup {other}` is not a part."))
                 .with_hint(format!("One of: shims, editor, {}.", PARTS.join(", "))),
@@ -87,10 +90,10 @@ fn status(home: &Home, env: &Env) -> Outcome {
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let hint = if name == "router" {
-            "cdeck setup services"
-        } else {
-            &format!("cdeck setup services {name}")
+        let hint = match name {
+            "router" => "cdeck setup services",
+            "wsl" => "cdeck setup wsl",
+            other => &format!("cdeck setup services {other}"),
         };
         cli::out(&format!(
             "{:<9}{}  {}",
@@ -244,6 +247,9 @@ fn services(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
             "The {} service is {state} with {}{at}.",
             def.name, result.mechanism
         ));
+        if let Some(detail) = result.detail {
+            cli::warn(&detail);
+        }
     }
     Ok(cli::exit::OK)
 }
