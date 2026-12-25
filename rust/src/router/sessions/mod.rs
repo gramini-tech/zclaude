@@ -7,7 +7,6 @@ pub mod http;
 mod moving;
 pub mod removal;
 pub mod shelf;
-#[cfg(unix)]
 #[cfg(test)]
 pub mod testkit;
 

@@ -133,6 +133,7 @@ pub async fn serve(listener: TcpListener, router: Arc<Router>) -> std::io::Resul
 enum Peer {
     Address(SocketAddr),
     /// Whoever was given the daemon's socket: workers in containers, and nobody else is served.
+    #[cfg_attr(not(unix), expect(dead_code, reason = "no such socket there"))]
     Socket,
 }
 

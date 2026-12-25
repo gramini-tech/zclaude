@@ -2,10 +2,9 @@
 
 use std::path::Path;
 
-use crate::accounts::share::{
-    Applied, ChangeApplied, LinkAction, LinkPlan, Start, apply_change, apply_links, links_current,
-    plan_change, plan_links,
-};
+use crate::accounts::share::{Applied, LinkPlan, apply_links, links_current, plan_links};
+#[cfg(unix)]
+use crate::accounts::share::{ChangeApplied, LinkAction, Start, apply_change, plan_change};
 use crate::accounts::test_support::{Scratch, put, rich_default};
 
 fn config_dir(scratch: &Scratch, name: &str) -> String {

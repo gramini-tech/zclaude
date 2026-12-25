@@ -10,7 +10,9 @@ use crate::model::paths::{Home, hex};
 use sha2::{Digest, Sha256};
 
 use crate::admin::release::{REPO, ReleaseError, SUMS_ASSET, Source, this_asset};
-use crate::admin::update::{Outcome, UpdateError, latest_version, update_binary};
+use crate::admin::update::latest_version;
+#[cfg(unix)]
+use crate::admin::update::{Outcome, UpdateError, update_binary};
 
 /// A fake GitHub: `/repos/<repo>/releases/latest` and the files it names (`model::testkit`'s server).
 struct FakeServer {

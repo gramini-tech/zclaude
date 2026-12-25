@@ -51,10 +51,12 @@ pub(crate) enum Event {
     /// What a menu action came to, for the bar.
     Notice(String),
     /// The child stopped itself: the host stops with it.
+    #[cfg(unix)]
     Stopped,
     /// What the terminal answered to a question of the host's (a cursor-position query).
     Reply(Vec<u8>),
     /// SIGTERM, SIGINT or SIGHUP reached the host: the child gets it too.
+    #[cfg(unix)]
     Signal(i32),
     Exit(u32),
     /// Somebody elsewhere asks what the child's input box holds.
@@ -187,6 +189,7 @@ const ANSWER: Duration = Duration::from_millis(500);
 /// How long after an unanswered question a late cursor report is still the host's, not typing.
 const LATE: Duration = Duration::from_secs(5);
 /// How long the child has to leave after it is sent the host's signal, before it is killed.
+#[cfg(any(unix, test))]
 const LEAVE: Duration = Duration::from_secs(2);
 
 /// A cursor-position report, `ESC [ row ; col R`: (0-based row, where it starts, where it ends).
@@ -419,8 +422,11 @@ fn loop_events(
                 Event::Live(live) => host.live_changed(live, out)?,
                 Event::Notice(text) => host.noticed(text),
                 // A stop the child came to by itself: the host follows it (no stop of its own).
+                #[cfg(unix)]
                 Event::Stopped if host.stop == Stop::No => host.stop = Stop::Wanted,
+                #[cfg(unix)]
                 Event::Stopped => {}
+                #[cfg(unix)]
                 Event::Signal(number) => host.terminate(number),
                 Event::Exit(code) => exit = Some(code),
                 Event::Look(tell) => {
@@ -953,6 +959,7 @@ impl Host {
 
     /// A signal reached the host: the child gets it too, and a moment to leave before it is
     /// killed.
+    #[cfg(any(unix, test))]
     fn terminate(&mut self, number: i32) {
         trace(&format!("signal {number}: passed to the child"));
         if self.child_pid != 0 {
@@ -1133,6 +1140,7 @@ enum ChildSignal {
     Continue,
     Repaint,
     /// A signal the host itself was sent, passed on by its number.
+    #[cfg(any(unix, test))]
     Pass(i32),
     Kill,
 }

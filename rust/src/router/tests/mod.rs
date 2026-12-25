@@ -8,6 +8,7 @@ mod goldens_node;
 mod helpers_route;
 mod new_account;
 mod relay;
+#[cfg(unix)] // its agent is a shell script
 mod research;
 mod roles;
 mod routing_golden;

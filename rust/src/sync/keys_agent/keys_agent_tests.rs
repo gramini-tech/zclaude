@@ -1,6 +1,7 @@
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use serde_json::json;
 
 use super::*;

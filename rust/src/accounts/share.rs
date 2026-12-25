@@ -541,6 +541,7 @@ pub fn detached_shares(config_dir: &str, share: (bool, bool)) -> Vec<String> {
         .collect()
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod race_tests {
     use super::symlink_item;
@@ -548,7 +549,6 @@ mod race_tests {
     /// A second repair racing the first finds the link made: done, not an error. Something else
     /// in its place is still refused.
     #[test]
-    #[cfg(unix)]
     fn a_link_already_made_by_a_racing_repair_is_the_result_wanted() {
         let dir = tempfile::tempdir().unwrap();
         let (global, profile) = (dir.path().join("g"), dir.path().join("p"));

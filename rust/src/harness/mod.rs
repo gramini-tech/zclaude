@@ -24,6 +24,7 @@ pub mod seen;
 pub use claude_code::plan;
 /// Sessions that a person runs in a window of their own.
 pub use claude_code::seat;
+#[cfg(unix)]
 #[cfg(test)]
 pub use claude_code::testkit;
 pub use claude_code::transcript::slug_of;

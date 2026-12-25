@@ -71,5 +71,7 @@ pub fn serve_stdio(env: &Env) -> std::process::ExitCode {
 /// `cdeck setup mcp`.
 pub use register::command;
 
+// The agent that stands in for Antigravity is a shell script.
+#[cfg(unix)]
 #[cfg(test)]
 mod server_tests;

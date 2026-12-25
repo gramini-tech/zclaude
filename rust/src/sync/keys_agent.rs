@@ -18,6 +18,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use serde_json::{Value, json};
 
+#[cfg(any(unix, test))]
 use crate::model::keychain::{self, OwnItem, SystemKeychain};
 
 /// Set in the agent's own process: it uses the Keychain itself, never itself.
@@ -34,6 +35,7 @@ pub fn usable(env: &Env) -> bool {
 }
 
 /// One request: `{op, service, account, value?}` to `{ok, value?}` or `{ok: false, error}`.
+#[cfg(any(unix, test))]
 fn answer(line: &str, default_account: &str) -> Value {
     let run = || -> Result<Value, String> {
         let request: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;

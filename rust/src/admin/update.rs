@@ -83,11 +83,11 @@ pub fn replace_binary(new: &Path, target: &Path) -> std::io::Result<()> {
         let aside = target.with_extension("old");
         let _ = std::fs::remove_file(&aside);
         let moved = std::fs::rename(target, &aside).is_ok();
-        return std::fs::rename(new, target).inspect_err(|_| {
+        std::fs::rename(new, target).inspect_err(|_| {
             if moved {
                 let _ = std::fs::rename(&aside, target);
             }
-        });
+        })
     }
     #[cfg(not(windows))]
     std::fs::rename(new, target)
