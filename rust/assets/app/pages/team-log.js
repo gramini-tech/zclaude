@@ -5,7 +5,7 @@
 import { button, el, text } from "../dom.js";
 import { clock, lengthText } from "../format.js";
 import { markdown } from "../markdown.js";
-import { blocksNodes, fold, unknownText } from "../blocks.js";
+import { blockNode, blocksNodes, fold, unknownText } from "../blocks.js";
 import { answerText, authorText } from "../asks.js";
 
 /** How near the end counts as being there, in pixels. */
@@ -16,6 +16,13 @@ const firstLine = (words, most = 90) => {
   const line = String(words).split("\n", 1)[0];
   return line.length > most ? `${line.slice(0, most - 1)}…` : line;
 };
+
+/** `words` with every path inside `cwd` written from there. */
+const fromHere = (words, cwd) =>
+  words
+    .split(/(?<=[\s"'=])/u)
+    .map((word) => (cwd && word.startsWith(`${cwd}/`) ? word.slice(cwd.length + 1) : word))
+    .join("");
 
 /** What a call is about, from whatever its input names: the tool's name is not asked. */
 export function callSubject(input) {
@@ -28,6 +35,35 @@ export function callSubject(input) {
   }
   const found = SUBJECT.map((key) => input?.[key]).find((value) => typeof value === "string" && value);
   return found ? firstLine(found) : "";
+}
+
+/** A fact the model was told that stands on its own line: the agent's plan, a member started or finished, a setting the harness refused. The rest are quiet. */
+const TOLD_ALOUD = (key) => key === "plan" || /^(?:child|set)\./u.test(key);
+
+/** One quiet fact: its key and first words, open onto all it said. */
+const factLine = (event) =>
+  fold(
+    [event.key, firstLine(event.text, 70)].filter(Boolean).join(": "),
+    () =>
+      [
+        el("div", { class: "md" }, ...markdown(event.text ?? "")),
+        event.quoted ? el("pre", { class: "code", tabindex: "0", text: event.quoted }) : null,
+      ].filter(Boolean),
+    { cls: "fold fact" },
+  );
+
+/** Quiet facts said one after the other: one dim line naming them, open onto one line each. */
+function factsGroup() {
+  const body = el("div", { class: "fold-body" });
+  const summary = el("summary");
+  const keys = [];
+  const add = (line) => {
+    body.append(line);
+    keys.push(line.firstElementChild.textContent.split(":", 1)[0]);
+    const more = keys.length > 4 ? ` +${keys.length - 4}` : "";
+    summary.textContent = `${keys.length} facts: ${keys.slice(0, 4).join(", ")}${more}`;
+  };
+  return { node: el("details", { class: "fold told" }, summary, body), add };
 }
 
 /** How a call ended, in words; "" when it went well. */
@@ -60,10 +96,10 @@ const line = (cls, symbol, ...body) =>
 
 const words = (value) => el("span", { text: value });
 
-function createCall(part, ctx) {
+function createCall(part, ctx, cwd = "") {
   const mark = el("span", { class: "sym", "aria-hidden": "true", text: "…" });
   const tail = el("span", { class: "muted" });
-  const subject = callSubject(part.input);
+  const subject = fromHere(callSubject(part.input), cwd);
   const summary = el("summary", {}, mark, el("b", { text: part.name }), text(subject ? ` ${subject}` : ""), tail);
   const body = el("div", { class: "fold-body" });
   const node = el("details", { class: "fold call" }, summary, body);
@@ -132,6 +168,10 @@ export function createLog({ ctx, reading, hooks }) {
   const live = new Map();
   const putBacks = new Map();
   let fault = null;
+  let cwd = "";
+  /** The run of quiet facts whose line is the last one: `{node, add}`, or a single `{node}` alone. */
+  let facts = null;
+  let solo = null;
 
   const atEnd = () => node.scrollHeight - node.scrollTop - node.clientHeight < AT_END;
   const toEnd = () => {
@@ -154,7 +194,10 @@ export function createLog({ ctx, reading, hooks }) {
   }
 
   const DRAW = {
-    opened: (e) => line("note", "▸", words(`Opened in ${e.cwd} on ${e.machine}, ${e.harness}`)),
+    opened: (e) => {
+      ({ cwd } = e);
+      return line("note", "▸", words(`Opened in ${e.cwd} on ${e.machine}, ${e.harness}`));
+    },
     said: (e) => {
       fault?.remove();
       const own = e.by?.is === "owner";
@@ -170,7 +213,7 @@ export function createLog({ ctx, reading, hooks }) {
         }
         if (part.type === "redacted_thinking") return el("p", { class: "muted small", text: "thinking (hidden)" });
         if (part.type !== "tool_use") return el("p", { class: "muted", text: unknownText(part) });
-        const call = createCall(part, ctx);
+        const call = createCall(part, ctx, cwd);
         calls.set(part.id, call);
         return call.node;
       });
@@ -204,13 +247,14 @@ export function createLog({ ctx, reading, hooks }) {
     later: (e) => line("note", "⏲", words(`wakes at ${clock(e.due_ms)}: ${e.prompt}`)),
     woke: (e) => line("note", "⏲", words(`woke: ${String(e.result).replaceAll("_", " ")}`)),
     told: (e) => {
-      if (!e.text && !e.quoted) return null;
-      const body = () =>
-        [
-          el("div", { class: "md" }, ...markdown(e.text)),
-          e.quoted ? el("pre", { class: "code", tabindex: "0", text: e.quoted }) : null,
-        ].filter(Boolean);
-      return line("note", "ℹ", fold(`told: ${e.key}`, body));
+      if (e.key === "plan" && e.value?.steps)
+        return line("plan", "≡", blockNode({ kind: "steps", steps: e.value.steps }, ctx));
+      if (e.key.startsWith("set.")) return line("note", "⚠", words(e.text || `${e.key.slice(4)} was not set`));
+      if (e.key.startsWith("child.")) {
+        const started = e.value?.outcome;
+        return line("note", "↳", words(started ? `a member started: ${started}` : "a member is done"));
+      }
+      return factLine(e);
     },
     set: (e) => {
       const set = Object.entries(e.values ?? {}).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
@@ -228,18 +272,32 @@ export function createLog({ ctx, reading, hooks }) {
       const left = (e.left ?? []).map((why) => el("p", { class: "muted small", text: `not put back: ${why}` }));
       const back = button("Put back", () => hooks.putBack(e.seq), "link");
       putBacks.set(e.seq, back);
-      const to = hooks.promptAt(e.to);
+      const before = hooks.eventAt(e.to);
+      // Going back to before an earlier rewind takes that one back: what it took back counts again.
+      const undone = before?.event === "rewound";
+      const to = undone
+        ? `the rewind to before “${hooks.promptAt(before.to) || `event ${before.to}`}”`
+        : hooks.promptAt(e.to);
       const changed = e.touched?.length ?? 0;
       const files = changed > 0 ? `, ${changed} ${changed === 1 ? "file" : "files"} put back` : "";
       return line(
         "note",
         "⤺",
-        words(`went back to before ${to ? `“${to}”` : `event ${e.to}`}${files} `),
+        words(
+          undone
+            ? `undone: ${to} counts no more, and what it took back is back${files} `
+            : `went back to before ${to ? `“${to}”` : `event ${e.to}`}${files} `,
+        ),
         back,
         ...left,
       );
     },
     seen: () => line("note", "·", words("Something happened here; its record is not on this machine any more.")),
+    folding: (e) => line("note", "·", words(e.off ? "nothing was folded up" : "folding the conversation up")),
+    folded: (e) =>
+      fold(["folded up: ", firstLine(e.summary, 70)], () => el("div", { class: "md" }, ...markdown(e.summary ?? "")), {
+        cls: "fold fact",
+      }),
     closed: () => line("note", "×", words("The session ended.")),
     window: () => null,
   };
@@ -258,6 +316,28 @@ export function createLog({ ctx, reading, hooks }) {
     }
   }
 
+  /** Put a line at the end; answers how many lines that added. Quiet facts said one after the other share one, so a start never reads as a wall. */
+  function place(event, made) {
+    const quiet = event.event === "told" && !TOLD_ALOUD(event.key);
+    const last = items.lastElementChild;
+    if (quiet && facts && last === facts.node) {
+      facts.add(made);
+      return 0;
+    }
+    if (quiet && solo && last === solo) {
+      facts = factsGroup();
+      solo.replaceWith(facts.node);
+      facts.add(solo);
+      facts.add(made);
+      solo = null;
+      return 0;
+    }
+    facts = null;
+    solo = quiet ? made : null;
+    items.append(made);
+    return 1;
+  }
+
   return {
     node,
     atEnd: () => stuck,
@@ -265,22 +345,21 @@ export function createLog({ ctx, reading, hooks }) {
     /** New events, already taken into the reading. */
     append(events) {
       const stick = stuck;
-      const fresh = [];
+      let added = 0;
       for (const event of events) {
         const made = draw(event);
         if (!made) continue;
         made.dataset.seq = event.seq;
         bySeq.set(event.seq, made);
-        fresh.push(made);
+        added += place(event, made);
       }
-      items.append(...fresh);
       if (events.some((event) => event.event === "rewound")) {
         const dead = reading.dead();
         for (const [seq, made] of bySeq) made.classList.toggle("rewound", dead.has(seq));
         for (const [seq, back] of putBacks) back.hidden = dead.has(seq) || !hooks.canRewind();
       }
       if (stick) toEnd();
-      return fresh.length;
+      return added;
     },
     /** Words of a reply that is on the way; the event that holds it takes their place. */
     live({ item, text: more, thinking, again }) {

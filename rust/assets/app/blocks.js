@@ -211,7 +211,12 @@ function cellNode(cell, unit, ctx) {
 }
 
 function tableBlock({ columns, rows }, ctx) {
-  const head = el("tr", {}, ...columns.map((column) => el("th", { text: column.label })));
+  const isNumbers = (at) => rows.some((row) => typeof row[at] === "number");
+  const head = el(
+    "tr",
+    {},
+    ...columns.map((column, at) => el("th", { class: isNumbers(at) ? "num" : "", text: column.label })),
+  );
   const body = rows.map((row) =>
     el(
       "tr",

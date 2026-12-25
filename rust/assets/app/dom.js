@@ -5,7 +5,8 @@
 function apply(node, key, value) {
   switch (key) {
     case "class":
-      node.className = value;
+      // Not `className`: an SVG node only lets it be read.
+      node.setAttribute("class", value);
       break;
     case "text":
       node.textContent = value;
@@ -41,6 +42,13 @@ export function fill(node, props = {}, children = []) {
 
 function listen(node, handlers) {
   for (const [type, handler] of Object.entries(handlers)) node.addEventListener(type, handler);
+}
+
+/** `nodes` first under `parent`, in this order. One already in its place is not moved, so it keeps the focus. */
+export function inOrder(parent, nodes) {
+  for (const [at, node] of nodes.entries()) {
+    if (parent.children[at] !== node) parent.insertBefore(node, parent.children[at] ?? null);
+  }
 }
 
 export function text(value) {

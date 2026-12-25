@@ -3,9 +3,9 @@
 // Read from `GET sessions`, whose `teams` are worked out from each log.
 
 import { enc, newId, sendOrder } from "../api.js";
-import { button, el, input, labelled, select, text } from "../dom.js";
+import { button, el, inOrder, input, labelled, select, text } from "../dom.js";
 import { agoText, lengthText } from "../format.js";
-import { answeredBy, askCard, createAnswerer } from "../asks.js";
+import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
 import { project, STATES } from "./session.js";
 
 /** Teams by the session a person talks to: `{lead, members}`, the ones active last first. */
@@ -25,7 +25,7 @@ export function teamsOf(rows) {
   );
 }
 
-/** Every open ask of every team, the longest wait first; those whose wait is unknown last. */
+/** Every open ask of every team, the longest wait first: each says (`at_ms`) since when it waits. */
 export function inbox(teams) {
   const all = teams.flatMap(({ lead, members }) =>
     [lead, ...members].flatMap((row) =>
@@ -33,13 +33,11 @@ export function inbox(teams) {
         key: `${row.opened.id}/${ask.id}`,
         row,
         ask,
-        // Without the time it was asked, a team that stands still has waited since its last event.
-        since: ask.at_ms ?? (row.now.state === "waiting" ? row.now.at_ms : 0),
         from: `${project(row.opened.cwd)}${row === lead ? "" : " ↳ member"}`,
       })),
     ),
   );
-  return all.toSorted((a, b) => (a.since || Infinity) - (b.since || Infinity));
+  return all.toSorted((a, b) => (a.ask.at_ms ?? Infinity) - (b.ask.at_ms ?? Infinity));
 }
 
 /** The fullest usage window of the account a team runs on, as `work 41%`; else its tier. */
@@ -61,23 +59,23 @@ export function cardBody(team, overview, now) {
   const state = stateOfTeam(team);
   const [symbol, word] = STATES[state] ?? ["·", state];
   const total = (lead.now.open ?? 0) + (lead.now.closed ?? 0);
-  const assumed = lead.now.assumed?.length ?? 0;
-  let doing = lead.now.item || lead.now.title || "no message yet";
+  // The item in hand, else the first line of what it last said, else how it was asked for.
+  let doing = [lead.now.item, lead.now.last, lead.now.title].find(Boolean) || "no message yet";
   if (state === "failed") doing = lead.now.fault?.what ?? doing;
   else if (state === "waiting") doing = "waiting on you";
   const facts = [
     total > 0 ? `${lead.now.closed}/${total} done` : "",
-    lead.now.item && lead.now.title ? lead.now.title : "",
     members.length > 0 ? `${members.length} ${members.length === 1 ? "member" : "members"}` : "",
     opened.harness,
     lead.now.at_ms ? agoText(lead.now.at_ms, now) : "",
   ].filter(Boolean);
   const mark = el("span", { class: `sym ${state}`, text: `${symbol} ` });
   const name = el("span", { class: "name" }, mark, text(project(opened.cwd)));
+  const { title } = lead.now;
   return [
     el("span", { class: "card-head" }, name, el("span", { class: "plan", text: useText(opened, overview) })),
+    title && title !== doing ? el("span", { class: "asked-for", title, text: title }) : null,
     el("span", { class: "doing" }, el("span", { class: "sr", text: `${word}: ` }), text(doing)),
-    assumed > 0 ? el("span", { class: "assumed-line", text: `▲ ${assumed} assumed · tap to change` }) : null,
     el("span", { class: "card-foot", text: `${opened.machine} · ${facts.join(" · ")}` }),
   ].filter(Boolean);
 }
@@ -180,6 +178,7 @@ function newSession(actions, cwds) {
 export function createDeck(actions) {
   const cards = new Map();
   const teamNodes = new Map();
+  const assumedNodes = new Map();
   const seqs = new Map();
   const answerer = createAnswerer(actions.api, (session, ask) =>
     answeredBy(session, ask, { after: seqs.get(session) }),
@@ -247,28 +246,51 @@ export function createDeck(actions) {
       card.node.remove();
       cards.delete(key);
     }
-    for (const { key, row, ask, since, from } of open) {
+    for (const { key, row, ask, from } of open) {
       const held = cards.get(key);
       if (held) {
-        held.tick(now, since);
+        held.tick(now);
         continue;
       }
-      const session = row.opened.id;
-      const ctx = {
-        session,
-        api: actions.api,
-        copy: (words) => navigator.clipboard?.writeText(words),
-        goAsk: () => {},
-      };
+      const ctx = { ...ctxOf(row.opened.id), goAsk: () => {} };
       const elsewhere = harnesses?.get(row.opened.harness)?.asks === "only_there";
-      const card = askCard(ask, { ctx, from, since, now, elsewhere, answer: (value) => answerer(session, ask, value) });
+      const card = askCard(ask, { ctx, from, now, elsewhere, answer: (value) => answerer(row.opened.id, ask, value) });
       card.harness = row.opened.harness;
-      card.node.append(el("a", { class: "link", href: `#session/${enc(session)}`, text: "open the team →" }));
+      card.node.append(el("a", { class: "link", href: `#session/${enc(row.opened.id)}`, text: "open the team →" }));
       cards.set(key, card);
       asks.append(card.node);
       alert.textContent = `Question from ${from}: ${ask.title}`;
     }
+    const sorted = open.map(({ key }) => cards.get(key).node);
+    inOrder(asks, sorted);
     noAsks.hidden = open.length > 0;
+  }
+
+  const ctxOf = (session) => ({
+    session,
+    api: actions.api,
+    copy: (words) => navigator.clipboard?.writeText(words),
+  });
+
+  /** What each team chose without you, kept across redraws so a form half changed stays as it is. */
+  function paintAssumed(team) {
+    const { id } = team.lead.opened;
+    const card = teamNodes.get(id);
+    const present = new Set();
+    const assumed = team.lead.now.assumed ?? [];
+    for (const entry of assumed) {
+      const key = `${id}/${entry.ask.id}`;
+      present.add(key);
+      if (assumedNodes.has(key)) continue;
+      const row = assumedRow(entry, { ctx: ctxOf(id), answer: (ask, value) => answerer(id, ask, value) });
+      assumedNodes.set(key, row);
+      card.append(row);
+    }
+    for (const [key, row] of assumedNodes) {
+      if (!key.startsWith(`${id}/`) || present.has(key)) continue;
+      row.remove();
+      assumedNodes.delete(key);
+    }
   }
 
   function paintTeams(teams, overview, now) {
@@ -279,16 +301,19 @@ export function createDeck(actions) {
       kept.add(id);
       let card = teamNodes.get(id);
       if (!card) {
-        card = el("a", { class: "card team", href: `#session/${enc(id)}` });
+        // A card with forms under it cannot itself be a link.
+        card = el("div", { class: "card team" }, el("a", { class: "team-main", href: `#session/${enc(id)}` }));
         teamNodes.set(id, card);
       }
       if (card.parentNode !== home) home.append(card);
-      card.replaceChildren(...cardBody(team, overview, now));
+      card.firstElementChild.replaceChildren(...cardBody(team, overview, now));
+      paintAssumed(team);
     }
     for (const [id, card] of teamNodes) {
       if (kept.has(id)) continue;
       card.remove();
       teamNodes.delete(id);
+      for (const key of assumedNodes.keys()) if (key.startsWith(`${id}/`)) assumedNodes.delete(key);
     }
     const closed = teams.filter((team) => team.lead.now.state === "closed").length;
     noTeams.hidden = teams.length > closed;

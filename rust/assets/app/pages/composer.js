@@ -3,6 +3,7 @@
 // it is said once. Only what the harness can do is drawn.
 
 import { newId, sendOrder } from "../api.js";
+import { fieldControl } from "../asks.js";
 import { button, el } from "../dom.js";
 import { rewindCost, prompts } from "../reading.js";
 
@@ -222,6 +223,76 @@ export function createComposer({ api, session, reading, draft, hooks }) {
       else if (state === "working") hint = can?.steer === "next_turn" ? "Read after this turn…" : "Steer the team…";
       box.setAttribute("placeholder", hint);
       form.hidden = state === "closed";
+    },
+  };
+}
+
+const LEAVE = { value: "", label: "leave it" };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The session's options, as `GET sessions/{id}` offers them (the fields of a
+ * form), set with an order `set`. What each is now comes from the log. Only
+ * what was changed is sent; a choice never set has "leave it" chosen.
+ */
+export function createSettings({ api, session }) {
+  const note = el("p", { class: "refused", role: "status" });
+  const form = el("form", { class: "answer", novalidate: true, on: { submit: (event) => set(event) } });
+  const summary = el("summary");
+  const node = el("details", { class: "fold settings" }, summary, form);
+  let offered = null;
+  let chosen = {};
+
+  /** Send what no longer reads as it did when the form was drawn; a refusal stays on the form. */
+  async function set(event) {
+    event.preventDefault();
+    const values = {};
+    for (const { field, read, start } of controls) {
+      const given = read();
+      if (given === null || given === undefined || given === "" || same(given, start)) continue;
+      values[field.key] = given;
+    }
+    if (Object.keys(values).length === 0) {
+      note.textContent = "Nothing was changed.";
+      return;
+    }
+    try {
+      await sendOrder(api, session, { do: "set", values });
+      node.open = false;
+    } catch (error) {
+      note.textContent = error.message;
+    }
+  }
+
+  function build() {
+    controls = offered.map((field) => {
+      const unset = chosen[field.key] === undefined;
+      const alone = unset && field.is.kind === "choice" && !field.is.many;
+      const told = alone ? { ...field, is: { ...field.is, options: [LEAVE, ...field.is.options] } } : field;
+      const made = fieldControl(told, alone ? "" : chosen[field.key], `set-${field.key}`);
+      return { field, ...made, start: made.read() };
+    });
+    const go = button("Set", null, "primary");
+    go.type = "submit";
+    form.replaceChildren(...controls.map((one) => one.node), go, note);
+    note.textContent = "";
+  }
+
+  let stamp = "";
+  let controls = [];
+  return {
+    node,
+    /** `fields` from the daemon, `values` from the log; redrawn only when either changes. */
+    update(fields, values) {
+      const now = JSON.stringify([fields, values]);
+      if (now === stamp) return;
+      stamp = now;
+      offered = fields ?? [];
+      chosen = values ?? {};
+      node.hidden = offered.length === 0;
+      const words = Object.entries(chosen).map(([key, value]) => `${key} ${value}`);
+      summary.textContent = `⚙ ${words.join(" · ") || "nothing set"}`;
+      build();
     },
   };
 }

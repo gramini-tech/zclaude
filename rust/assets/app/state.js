@@ -17,6 +17,7 @@ const PAGE_READS = {
   sessions: ["use", "sessions", "profiles"],
   // A session page reads its own log; this is what says whether its worker and its members are there.
   session: ["sessions"],
+  stats: ["stats"],
   router: ["router", "overview", "mode", "state", "log"],
   roles: ["roles"],
   sync: ["sync"],
@@ -30,6 +31,21 @@ const SLOW_READS = { sessions: ["overview"], router: ["models"], settings: ["edi
 /** The pages that show traffic as it happens; the others ignore the once-a-second announcement of a routed request. */
 const LIVE_PAGES = new Set(["overview", "router", "sessions"]);
 
+/** Read when opened and when asked to, whatever the feed says: each read goes over days of requests. */
+const STILL_PAGES = new Set(["stats"]);
+
+/** Whether an announcement changes nothing that `page` shows. */
+const isUnmoved = (page, event) => STILL_PAGES.has(page) || (event?.kind === "request" && !LIVE_PAGES.has(page));
+
+/** Whether what the hash of the usage page names is a number of days, and no session. */
+export const isDays = (name) => /^\d{1,3}$/u.test(name);
+
+/** What that hash names as the daemon's query; the usual days where it names nothing. */
+export function statsPath(name) {
+  if (!name) return "/stats";
+  return `/stats?${isDays(name) ? "days" : "session"}=${enc(name)}`;
+}
+
 export const EVERYTHING = [
   "overview",
   "state",
@@ -38,6 +54,7 @@ export const EVERYTHING = [
   "profile",
   "use",
   "sessions",
+  "stats",
   "router",
   "mode",
   "log",
@@ -76,6 +93,8 @@ export function createStore(api) {
     sessions: null,
     /** When `sessions` was last read: what is shown of the teams is that old. */
     sessionsAt: 0,
+    /** `GET stats` for what the hash names: blocks. */
+    stats: null,
     router: null,
     mode: null,
     /** The whole `api/state`: tiers, targets, routes and the summary. */
@@ -131,6 +150,9 @@ export function createStore(api) {
     sessions: async () => {
       data.sessions = await api.get("/sessions");
       data.sessionsAt = Date.now();
+    },
+    stats: async () => {
+      data.stats = await api.get(statsPath(route.name));
     },
     router: async () => {
       data.router = await api.get("/router");
@@ -257,9 +279,10 @@ export function createStore(api) {
     /** Show another page (`profile` names the profile) and read what it shows. */
     open(page, name = "") {
       route.page = page;
-      route.name = ["profile", "add", "session"].includes(page) ? name : "";
+      route.name = ["profile", "add", "session", "stats"].includes(page) ? name : "";
       if (page !== "profile") data.profile = null;
       data.login = null;
+      data.stats = null;
       const shown = store.reload(store.pageKeys());
       // The slow reads start once the page is drawn, and draw again when they answer.
       const slow = async () => {
@@ -298,8 +321,8 @@ export function createStore(api) {
       return flush();
     },
 
-    /** One announced change from `api/events`, of any kind: re-read the open page (a routed request only on a page that shows traffic). */
-    handle: (event) => (event?.kind === "request" && !LIVE_PAGES.has(route.page) ? Promise.resolve() : store.reload()),
+    /** One announced change from `api/events`, of any kind: re-read the open page. */
+    handle: (event) => (isUnmoved(route.page, event) ? Promise.resolve() : store.reload()),
   };
   return store;
 }

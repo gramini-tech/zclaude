@@ -18,6 +18,35 @@ export class FakeNode {
     this.checked = false;
     this.disabled = false;
     this.ownText = "";
+    this.dataset = {};
+    this.open = false;
+    this.isConnected = true;
+    this.classList = {
+      add: (name) => this.classList.toggle(name, true),
+      toggle: (name, force) => {
+        const has = this.className.split(/\s+/u).includes(name);
+        const on = force === undefined ? !has : force;
+        if (on && !has) this.className = `${this.className} ${name}`.trim();
+        if (!on && has)
+          this.className = this.className
+            .split(/\s+/u)
+            .filter((c) => c !== name)
+            .join(" ");
+        return on;
+      },
+    };
+  }
+
+  focus() {
+    FakeNode.focused = this;
+  }
+
+  get firstElementChild() {
+    return this.children.at(0) ?? null;
+  }
+
+  get lastElementChild() {
+    return this.children.at(-1) ?? null;
   }
 
   get className() {
@@ -46,6 +75,25 @@ export class FakeNode {
     if (child.parentNode) child.parentNode.children = child.parentNode.children.filter((c) => c !== child);
     child.parentNode = this;
     this.children.push(child);
+  }
+
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
+    this.parentNode = null;
+  }
+
+  insertBefore(node, before) {
+    node.remove();
+    const at = before ? this.children.indexOf(before) : this.children.length;
+    this.children.splice(at, 0, node);
+    node.parentNode = this;
+  }
+
+  replaceWith(node) {
+    const at = this.parentNode?.children.indexOf(this) ?? -1;
+    if (at !== -1) this.parentNode.children[at] = node;
+    node.parentNode = this.parentNode;
   }
 
   replaceChildren(...nodes) {
@@ -112,14 +160,27 @@ export class FakeNode {
 
 function textNode(data) {
   const node = new FakeNode("#text");
+  node.data = data;
   node.ownText = data;
+  node.appendData = (more) => {
+    node.data += more;
+    node.ownText = node.data;
+  };
   return node;
 }
 
 /** A document with the two makers the views use. */
+/** An SVG node: as in a browser, its `className` cannot be written. */
+class FakeSvg extends FakeNode {
+  get className() {
+    return super.className;
+  }
+}
+
 export function fakeDocument() {
   return {
     createElement: (tag) => new FakeNode(tag),
+    createElementNS: (_ns, tag) => new FakeSvg(tag),
     createTextNode: (data) => textNode(String(data)),
   };
 }

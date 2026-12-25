@@ -14,6 +14,7 @@ import { createRouterPage } from "./pages/router.js";
 import { createSessionPage } from "./pages/session.js";
 import { createSessionsPage } from "./pages/sessions.js";
 import { createSettingsPage } from "./pages/settings.js";
+import { createStatsPage } from "./pages/stats.js";
 import { createSyncPage } from "./pages/sync.js";
 import { createUpdatesPage } from "./pages/updates.js";
 import { clock } from "./format.js";
@@ -22,6 +23,7 @@ export const NAV = [
   ["overview", "Overview"],
   ["profiles", "Profiles"],
   ["sessions", "Sessions"],
+  ["stats", "Usage"],
   ["router", "Router"],
   ["roles", "Roles"],
   ["sync", "Sync"],
@@ -29,8 +31,8 @@ export const NAV = [
   ["updates", "Updates"],
 ];
 
-/** Pages the hash can name that the nav does not list: one profile, one session, and the add stepper (with the profile it is adding once it exists). */
-const NAMED = new Set(["profile", "session", "add"]);
+/** Pages whose hash can name something more: one profile, one session, the add stepper (with the profile it is adding once it exists), and the days or the session that usage is shown for. */
+const NAMED = new Set(["profile", "session", "add", "stats"]);
 
 /** The page and profile a hash names; anything else is the overview. */
 export function parseHash(hash) {
@@ -40,7 +42,8 @@ export function parseHash(hash) {
   if ((page === "profile" || page === "session") && rest.length > 0) {
     return { page, name: decodeURIComponent(rest.join("/")) };
   }
-  if (page === "add") return { page, name: rest.length > 0 ? decodeURIComponent(rest.join("/")) : "" };
+  if (page === "add" || page === "stats")
+    return { page, name: rest.length > 0 ? decodeURIComponent(rest.join("/")) : "" };
   return { page: NAV.some(([id]) => id === page) ? page : "overview", name: "" };
 }
 
@@ -322,6 +325,7 @@ function createActions(api, store, confirm, open) {
       const reply = await write(put, ["models"], undefined, true);
       return { ok: Boolean(reply), error: refusal };
     },
+    refreshStats: () => store.reload(["stats"]),
     /** The model list again, straight from the providers. */
     refreshModels: () => store.reload(["models"]),
     routerOff: () =>
@@ -367,6 +371,7 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
     profile: createProfileDetailPage(actions),
     sessions: createSessionsPage(actions),
     session: createSessionPage(actions),
+    stats: createStatsPage(actions),
     router: createRouterPage(actions),
     roles: createRolesPage(actions),
     add: createAddPage(actions),

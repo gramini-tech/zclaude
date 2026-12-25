@@ -87,12 +87,14 @@ function tableAt(lines, at) {
 /** A list and what is indented under it. Lines that only go on belong to the item before. */
 function listAt(lines, at) {
   const first = ITEM.exec(lines[at]).groups;
-  const list = el(/\d/u.test(first.mark) ? "ol" : "ul", {});
+  const numbered = /\d/u.test(first.mark);
+  const list = el(numbered ? "ol" : "ul", {});
   let next = at;
   let item = null;
   while (next < lines.length) {
     const found = ITEM.exec(lines[next])?.groups;
-    if (found && found.indent.length === first.indent.length) {
+    // A list ends where a line at its own indent starts another kind, numbered after bulleted.
+    if (found && found.indent.length === first.indent.length && /\d/u.test(found.mark) === numbered) {
       item = el("li", {}, ...inline(found.body));
       list.append(item);
       next++;

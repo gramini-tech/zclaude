@@ -123,10 +123,13 @@ export function orderSection(ranking, now = Date.now()) {
   return section("Who goes next", el("div", { class: "cards" }, ...cards));
 }
 
-export function otherProfiles(profiles) {
-  if (!profiles || profiles.length === 0) return null;
-  const rows = profiles.map((profile) => {
-    const kind = profile.kind === "zai" ? "Z.ai" : `local, ${profile.url}`;
+/** The profiles that are not ranked: `accounts` have their card already. */
+export function otherProfiles(profiles, accounts = []) {
+  const ranked = new Set(accounts.map((account) => account.name));
+  const others = (profiles ?? []).filter((profile) => !ranked.has(profile.name));
+  if (others.length === 0) return null;
+  const rows = others.map((profile) => {
+    const kind = [profile.label, profile.url].filter(Boolean).join(", ");
     return el("li", {}, el("span", { text: profile.name }), el("span", { class: "muted", text: ` ${kind}` }));
   });
   return section("Other profiles", el("ul", { class: "rows" }, ...rows));
@@ -150,12 +153,12 @@ export function createOverviewPage(actions = null) {
         orderSection(ranking, now),
         section("Sitting out", sittingOutList(ranking?.sittingOut, now), rank),
         section(
-          "Claude accounts",
+          "Accounts",
           accounts.length > 0
             ? el("div", { class: "cards" }, ...cards)
-            : el("p", { class: "empty", text: "No Claude accounts yet." }),
+            : el("p", { class: "empty", text: "No accounts yet." }),
         ),
-        otherProfiles(overview?.profiles),
+        otherProfiles(overview?.profiles, accounts),
         overview?.version ? el("footer", { class: "foot", text: `daemon ${overview.version}` }) : null,
       );
     },

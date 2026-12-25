@@ -14,12 +14,14 @@ export function authorText(by) {
   return "the harness";
 }
 
-/** An answer in words, a choice by its label (as `Ask::say`). */
+/** An answer in words, a choice by its label (as `Ask::say`). A permission is answered with one of its grants; anything else is a refusal, as the daemon reads it. */
 export function answerText(ask, value) {
   const words = (one) => (typeof one === "string" ? one : JSON.stringify(one));
   if (ask?.want?.kind === "permit") {
-    if (typeof value?.deny === "string") return value.deny ? `no: ${value.deny}` : "no";
-    return ask.want.grants[value?.allow]?.label ?? words(value);
+    const grant = Number.isSafeInteger(value?.allow) ? ask.want.grants?.[value.allow] : null;
+    if (grant) return grant.label;
+    const why = typeof value?.deny === "string" ? value.deny : "";
+    return why ? `no: ${why}` : "no";
   }
   if (ask?.want?.kind !== "form") return value === null ? "no answer" : words(value);
   const { fields } = ask.want;
@@ -48,7 +50,7 @@ const scopeText = (scope) => {
 };
 
 function permitControls(ask, send) {
-  const recommended = ask.recommended?.allow;
+  const { allow: recommended, deny: advisedWhy } = ask.recommended ?? {};
   const why = input("", { "aria-label": "Why not (optional)", placeholder: "why not (optional)" });
   const rows = ask.want.grants.map((grant, at) => {
     const allow = button(grant.label, () => send({ allow: at }), at === recommended ? "primary" : "");
@@ -61,7 +63,8 @@ function permitControls(ask, send) {
       el("span", { class: "muted small", text: note }),
     );
   });
-  const advised = typeof ask.recommended?.deny === "string";
+  // What cannot be taken back starts on Deny, unless the team recommends a grant.
+  const advised = typeof advisedWhy === "string" || (!ask.undoable && !Number.isSafeInteger(recommended));
   const deny = button("Deny", () => send({ deny: why.value.trim() }), advised ? "primary" : "danger");
   return el("div", { class: "grants" }, ...rows, el("div", { class: "grant" }, deny, why));
 }
@@ -246,12 +249,9 @@ export function createAnswerer(api, find) {
   };
 }
 
-/** How long it has waited and how long it still will; nothing for what is not known. */
-export function waitText(ask, since, now) {
-  // Without the time it was asked, `since` is the team's last sign of life: it has waited at least that long.
-  const held = since ? agoText(since, now).replace(" ago", "") : "";
-  const least = since && !ask.at_ms ? (held === "now" ? "waiting" : `waiting at least ${held}`) : "";
-  const waited = least || (since ? `asked ${agoText(since, now)}` : "");
+/** How long it has waited (`at_ms`, since it was asked) and how long it still will; nothing for what is not known. */
+export function waitText(ask, now) {
+  const waited = ask.at_ms ? `asked ${agoText(ask.at_ms, now)}` : "";
   const left = ask.until_ms ? `expires ${inText(ask.until_ms, now)}` : "";
   return [waited, left].filter(Boolean).join(" · ");
 }
@@ -262,10 +262,10 @@ export function waitText(ask, since, now) {
  * controls. `elsewhere` is for a harness whose questions are answered only in
  * its own window. `tick(now)` renews the age without touching the form.
  */
-export function askCard(ask, { ctx, answer, from = "", since = 0, elsewhere = false, now = Date.now() }) {
+export function askCard(ask, { ctx, answer, from = "", elsewhere = false, now = Date.now() }) {
   const note = el("p", { class: "refused", role: "status" });
   const aged = (waited) => (waited ? ` · ${waited}` : "");
-  const age = el("span", { class: "muted small", text: aged(waitText(ask, since, now)) });
+  const age = el("span", { class: "muted small", text: aged(waitText(ask, now)) });
   const say = (words) => {
     note.textContent = words;
   };
@@ -300,8 +300,8 @@ export function askCard(ask, { ctx, answer, from = "", since = 0, elsewhere = fa
   const node = el("article", { class: "ask", "data-ask": ask.id, tabindex: "-1" }, head, facts, why, body, note);
   return {
     node,
-    tick: (at, waitedSince = since) => {
-      age.textContent = aged(waitText(ask, waitedSince, at));
+    tick: (at) => {
+      age.textContent = aged(waitText(ask, at));
     },
     close: (words) => {
       body.hidden = true;
@@ -309,4 +309,14 @@ export function askCard(ask, { ctx, answer, from = "", since = 0, elsewhere = fa
       say(words);
     },
   };
+}
+
+/** A choice the team made without you (`now.assumed`): one line, open onto the same form to answer that ask again. */
+export function assumedRow({ ask, value }, { ctx, answer }) {
+  const card = askCard(
+    { ...ask, recommended: value, stops: "nothing" },
+    { ctx, answer: (changed) => answer(ask, changed) },
+  );
+  const summary = el("summary", { text: `▲ assumed: ${ask.title} → ${answerText(ask, value)} · change` });
+  return el("details", { class: "fold assumed" }, summary, card.node);
 }

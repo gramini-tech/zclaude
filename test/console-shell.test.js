@@ -10,8 +10,10 @@ installFakeDocument();
 test("the hash names a page, and a page names its hash", () => {
   assert.deepEqual(
     NAV.map(([id]) => id),
-    ["overview", "profiles", "sessions", "router", "roles", "sync", "settings", "updates"],
+    ["overview", "profiles", "sessions", "stats", "router", "roles", "sync", "settings", "updates"],
   );
+  assert.deepEqual(parseHash("#stats/30"), { page: "stats", name: "30" });
+  assert.equal(hashFor("stats"), "#stats");
   assert.deepEqual(parseHash(""), { page: "overview", name: "" });
   assert.deepEqual(parseHash("#router"), { page: "router", name: "" });
   assert.deepEqual(parseHash("#/sessions"), { page: "sessions", name: "" });
@@ -31,7 +33,7 @@ test("each page reads only what it shows, and a change on the feed re-reads exac
   assert.deepEqual(world.reads().toSorted(alphabetical), ["/overview", "/state"]);
   assert.deepEqual(
     nav.byTag("a").map((a) => `${a.textContent}${a.className === "active" ? "*" : ""}`),
-    ["Overview*", "Profiles", "Sessions", "Router", "Roles", "Sync", "Settings", "Updates"],
+    ["Overview*", "Profiles", "Sessions", "Usage", "Router", "Roles", "Sync", "Settings", "Updates"],
   );
 
   await app.followHash("#router");

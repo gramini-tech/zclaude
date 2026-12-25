@@ -199,6 +199,7 @@ const PAGE: &[(&str, &str, &[u8])] = &[
     module!("pages/sessions.js"),
     module!("pages/settings.js"),
     module!("pages/sign-in.js"),
+    module!("pages/stats.js"),
     module!("pages/sync.js"),
     module!("pages/team-log.js"),
     module!("pages/updates.js"),

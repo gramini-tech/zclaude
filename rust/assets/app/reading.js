@@ -33,9 +33,14 @@ const fresh = () => ({
   running: new Map(),
   asks: new Map(),
   assumed: new Map(),
+  /** What each option is set to, as far as the log says (`set` events; the tier it opened with), and what each was before it was set last. */
+  set: {},
+  before: {},
+  last: "",
   list: new Map(),
   touched: null,
   fault: null,
+  folding: false,
   stopped: false,
   closed: false,
 });
@@ -43,9 +48,20 @@ const fresh = () => ({
 const APPLY = {
   opened: (now, event) => {
     now.opened = event;
+    if (event.tier) now.set.tier = event.tier;
+  },
+  window: (now) => {
+    now.folding = false;
+  },
+  folding: (now, { off }) => {
+    now.folding = !off;
   },
   said: (now, event) => {
-    if (!now.title && event.by?.is === "owner") now.title = sayAll(event.content).split("\n", 1)[0];
+    // A member is named by what it is to bring: its brief opens with that.
+    if (!now.title && (event.by?.is === "owner" || now.opened?.parent))
+      now.title = sayAll(event.content)
+        .replace(/^Outcome: /u, "")
+        .split("\n", 1)[0];
     now.fault = null;
     now.stopped = false;
     now.said.set(event.id, event.seq);
@@ -55,6 +71,9 @@ const APPLY = {
     for (const part of parts) {
       if (part.type === "tool_use") now.running.set(part.id, part.name);
     }
+    // The first line of its last words.
+    const said = parts.findLast((piece) => piece.type === "text" && piece.text.trim());
+    if (said) now.last = said.text.trim().split("\n", 1)[0];
   },
   ran: (now, event) => {
     now.running.delete(event.call);
@@ -67,6 +86,21 @@ const APPLY = {
     now.asks.delete(event.ask);
     now.assumed.delete(event.ask);
     if (ask && event.assumed) now.assumed.set(event.ask, { ask, value: event.value });
+  },
+  set: (now, { values }) => {
+    // A harness that refuses a setting goes on with what was set before (session/options.rs).
+    const set = Object.entries(values ?? {}).filter(([, value]) => typeof value === "string");
+    for (const [key, value] of set) {
+      now.before[key] = now.set[key];
+      now.set[key] = value;
+    }
+  },
+  told: (now, { key, value }) => {
+    const option = key?.startsWith("set.") ? key.slice(4) : null;
+    if (option === null || typeof value?.refused !== "string" || now.set[option] !== value.value) return;
+    const was = now.before[option];
+    if (was === undefined) delete now.set[option];
+    else now.set[option] = was;
   },
   listed: (now, { item, change }) => {
     if (change?.do === "add") {
@@ -90,7 +124,7 @@ const APPLY = {
 function stateOf(now) {
   if (now.closed) return "closed";
   if (now.asks.values().some((ask) => (ask.stops ?? "all") === "all")) return "waiting";
-  if (now.said.size > 0) return "working";
+  if (now.folding || now.said.size > 0) return "working";
   if (now.fault) return "failed";
   return now.stopped ? "stopped" : "idle";
 }
@@ -149,7 +183,9 @@ export function createReading() {
         title: now.title,
         asks: [...now.asks.values()],
         assumed: [...now.assumed.values()],
-        running: [...now.running.values()],
+        set: { ...now.set },
+        last: now.last,
+        running: [...now.running.values(), ...(now.folding ? ["compact"] : [])],
         fault: now.fault,
         open: open.length,
         closed: items.filter((item) => item.end?.do === "close").length,

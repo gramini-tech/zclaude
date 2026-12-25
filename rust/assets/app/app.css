@@ -779,6 +779,7 @@ pre.code {
   overflow-x: auto;
 }
 
+.table th.num,
 .table td.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -1008,6 +1009,24 @@ main:has(.team-page) {
   color: var(--hot);
 }
 
+.line.plan > .sym {
+  color: var(--accent);
+}
+
+/* Facts the model was told: dim, and a run of them one line that opens onto one line each. */
+.line.fact,
+.fold.fact,
+.fold.told {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.fold.fact > summary,
+.fold.told > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
 .reply {
   padding-left: 20px;
 }
@@ -1181,13 +1200,61 @@ main:has(.team-page) {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.card.team > .team-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   color: var(--text);
   text-decoration: none;
-  overflow-wrap: anywhere;
 }
 
 .card.team:hover {
   border-color: var(--accent);
+}
+
+/* A choice the team made without you, under its card or in the dock, open onto the form to change it. */
+.assumed {
+  color: var(--warn);
+  font-size: 12.5px;
+}
+
+.assumed > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.assumed .ask {
+  margin-top: 6px;
+  border-color: var(--line);
+}
+
+.fold.settings > form {
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.fold.settings fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+
+.fold.settings legend {
+  padding: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.fold.settings > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 .card.team .card-head,
@@ -1195,13 +1262,20 @@ main:has(.team-page) {
   margin: 0;
 }
 
+.asked-for {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sym.working {
   color: var(--accent);
 }
 
 .sym.waiting,
-.sym.stopped,
-.assumed-line {
+.sym.stopped {
   color: var(--warn);
 }
 

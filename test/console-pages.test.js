@@ -53,7 +53,7 @@ const OVERVIEW = {
       windows: [{ name: "fiveHour", pct: 93, critical: false, resetsAtMs: at(30) }],
     },
   ],
-  profiles: [{ name: "glm", kind: "zai" }],
+  profiles: [{ name: "glm", label: "Z.ai" }],
   router: { enabled: true, mode: "sticky" },
 };
 const PROFILES = [
@@ -163,9 +163,21 @@ test("overview: switched off, with the moment, and nothing ranked yet", () => {
   const text = read(rendered(createOverviewPage(), data));
   assert.match(text, /cdeck off/u);
   assert.match(text, /cdeck is switched off since .*\. No session starts until it is switched on again\./u);
-  assert.match(text, /No Claude accounts yet\./u);
+  assert.match(text, /No accounts yet\./u);
   assert.match(text, /Nobody is sitting out\./u);
   assert.equal(rankFoot(data.ranking, NOW), "Ranked at 10:00.");
+});
+
+test("overview: an account with a card is not named again among the other profiles", () => {
+  const overview = {
+    ...OVERVIEW,
+    profiles: [
+      { name: OVERVIEW.accounts[0].name, label: "Local", url: "http://127.0.0.1:1" },
+      { name: "keyed", label: "Moonshot" },
+    ],
+  };
+  const others = rendered(createOverviewPage(), { overview, ranking: null }).byTag("LI");
+  assert.deepEqual(others.map(read), ["keyed Moonshot"]);
 });
 
 test("overview: deadlines in words", () => {
