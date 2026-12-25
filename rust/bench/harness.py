@@ -19,8 +19,9 @@ Placeholders in an arm's `run`, `resume`, `env`, `ledger`, `record` and `usage`:
 {run} (the run's folder) and {id}. In a container they are the paths inside it. An arm's `record`
 is a list of globs under the run's folder (`stdout` holds what the command printed, which for
 `cdeck run --json` is the session's log). Its `ledger` is the folder of day files, or one file. Its `setup` are
-shell lines run in the clone before the work, and `between` is a command run after each story of a chain but the last,
-where the work ran. Its `notes` is a JSON file that the run leaves: its numbers replace the record's. A task's `arm` gives
+shell lines run in the clone before the work. A task's `restore` are shell lines run there after the work and before the
+checks: they put back what git does not hold and a run may have cleaned away. An arm's `between` is a command run after
+each story of a chain but the last, where the work ran. Its `notes` is a JSON file that the run leaves: its numbers replace the record's. A task's `arm` gives
 an arm other settings for that task alone. `checks_at_once` checks of a step run together; with more than one, no check
 may change the clone.
 """
@@ -483,6 +484,8 @@ def run_one(plan: dict, unit: tuple, *, reader, prepare=clone, keep: bool = Fals
         why, code = ran["why"], ran["exit"]
         if why == "infra":
             return {**row, "status": "infra", "error": ran["error"]}
+        for command in task.get("restore", []):
+            supervise(command, cwd=at, env=dict(os.environ), out=folder / "restore.log", seconds=CHECK_S)
         results = run_checks(step.get("checks", []), plan, at, folder, f"after{number}")
         for check in step.get("checks", []):
             kind = check.get("kind", "accept")
@@ -1036,6 +1039,11 @@ def self_test() -> int:
         at_once = run_checks(lone["checks"][2:], small, scratch, scratch, "w")
         checks.append(("checks run together", (set(at_once.values()), time.monotonic() - began < 2.0), ({True}, True)))
         own = run_one(small, ("lone", "A", 1), reader=StandIn, prepare=copy, poll=0.05)
+        cleaned = {**lone, "id": "cleaned", "restore": ["echo back > packages"],
+                   "checks": [{"id": "packages", "run": f'"{python}" -c "open(\'packages\')"'}]}
+        small = {**small, "tasks": [cleaned]}
+        whole = run_one(small, ("cleaned", "A", 1), reader=StandIn, prepare=copy, poll=0.05)
+        checks.append(("what a run cleaned away is put back before the checks", whole["accepted"], True))
         checks.append(("a task's own arm and its notes", (own["accepted"], own["standing_still_ms"]), (True, 1200)))
 
         def row(task_: str, arm_: str, repeat: int, tokens: float, ok: bool, **more) -> dict:
