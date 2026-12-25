@@ -301,6 +301,7 @@ impl PlanProgram {
                             reader = Reader::default();
                             tell(DeltaOf::Again(why));
                         }
+                        Err(Broken::Full(fault)) => return Err(NoReply::Failed(fault)),
                         Err(Broken::For(why)) => return Err(why),
                     }
                     until = Instant::now() + SILENCE;

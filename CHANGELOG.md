@@ -78,6 +78,8 @@ The program, its folder, its variables, its services and its extension are calle
   for your word. Roles are read from `agents/*.md`; `reader` is built in and is heard only for what it can quote.
 - `later` wakes a session at a time, or when a command that it names succeeds; until then no model is asked. `/loop` runs
   on it. What was missed while the machine slept comes once. Stop calls wakes off and stops the children.
+- Room that comes back within two minutes is waited for inside the request, so that a team or a child that met a full
+  account goes on where it was. For later room the turn ends and says when it goes on.
 - Work that no account has room for goes on by itself when one may have it again. The session says at what time, and Stop
   calls it off.
 - A session can go back to an earlier prompt. The files that edits and commands changed since then go back with it,

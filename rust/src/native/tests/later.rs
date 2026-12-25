@@ -168,11 +168,14 @@ async fn a_turn_that_failed_leaves_its_wake_blocked() {
     assert_eq!(results(&rig), [("w1".to_owned(), WakeResult::Blocked)]);
 }
 
+/// Room that far off ends the turn.
+const LONG: u64 = 600_000;
+
 #[tokio::test(flavor = "multi_thread")]
 async fn work_that_no_account_had_room_for_goes_on_by_itself_and_only_once() {
     let mut rig = Rig::new(vec![
-        Says::Full(700),
-        Says::Full(700),
+        Says::Full(LONG),
+        Says::Full(LONG),
         Says::Call("look", json!({ "ops": [{ "list": { "path": "." } }] })),
         Says::Words("the work is done"),
     ]);
@@ -190,22 +193,38 @@ async fn work_that_no_account_had_room_for_goes_on_by_itself_and_only_once() {
         panic!("{:?}", ends(&rig));
     };
     assert!(fault.next.contains("goes on by itself at "), "{fault:?}");
-    woken(&rig, 2).await;
+    // The time comes, twice.
+    for id in ["room2", "room4"] {
+        rig.journal.append(overdue(id, 0)).unwrap();
+        rig.restart();
+        let woke = async {
+            while !results(&rig).iter().any(|(woke, _)| woke == id) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let limit = Duration::from_secs(20);
+        tokio::time::timeout(limit, woke).await.expect(id);
+    }
     assert_eq!(ends(&rig).last(), Some(&TurnEnd::Done));
-    let words = rig.last_words();
-    assert!(words.contains("An account may have room again"), "{words}");
+    let wakes = rig.journal.events().unwrap();
+    let tells = wakes.iter().filter(|e| {
+        matches!(&e.body, Body::Later(l) if l.prompt.contains("An account may have room again"))
+    });
+    assert_eq!(tells.count(), 2, "once for each time that nobody had room");
     assert_eq!(
         results(&rig),
         [
-            ("room1".to_owned(), WakeResult::Nothing),
-            ("room2".to_owned(), WakeResult::Done)
+            ("room1".to_owned(), WakeResult::Dropped),
+            ("room2".to_owned(), WakeResult::Nothing),
+            ("room3".to_owned(), WakeResult::Dropped),
+            ("room4".to_owned(), WakeResult::Done)
         ]
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wait_for_room_ends_with_the_next_turn_that_had_it() {
-    let mut rig = Rig::new(vec![Says::Full(60_000), Says::Words("here it is")]);
+    let mut rig = Rig::new(vec![Says::Full(LONG), Says::Words("here it is")]);
     rig.say("do the work").await;
     assert!(rig.journal.is_waiting_for_a_wake());
     rig.say("now?").await;

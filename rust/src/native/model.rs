@@ -8,6 +8,7 @@ use futures_util::StreamExt as _;
 use serde_json::Value;
 
 use super::cancel::Cancel;
+use super::wake::now_ms;
 use crate::harness::{Delta, DeltaOf, Live, Models};
 use crate::session::event::{Call, Fault, Kept, Part, Stop};
 use crate::session::ids::{ItemId, RequestId};
@@ -19,6 +20,11 @@ const TRIES: u32 = 3;
 /// How long a daemon may be away, and how often it is dialled meanwhile.
 const AWAY: Duration = Duration::from_mins(10);
 const REDIAL: Duration = Duration::from_secs(1);
+/// Room that comes back within this is waited for here, for as long as a daemon that is away: many
+/// teams on one plan are held back for a minute at a time. For later room the turn ends.
+const SOON_MS: u64 = 120_000;
+/// Those that were held back together do not all come back in the same moment.
+const SPREAD_MS: u64 = 5000;
 
 #[derive(Debug, Clone)]
 pub struct Model {
@@ -71,6 +77,8 @@ pub enum Broken {
     Cut(String),
     /// Nobody was there to ask.
     Away(String),
+    /// No account has room now, and the fault says when one may.
+    Full(Fault),
     For(NoReply),
 }
 
@@ -114,6 +122,7 @@ impl Model {
         let mut tried = 0;
         // Nobody answers: that is no reply that broke off, and is waited for.
         let mut away: Option<Instant> = None;
+        let mut full: Option<Instant> = None;
         loop {
             let mut reader = Reader {
                 // Reasoning that is billed and never mentioned looks the same: asked once more,
@@ -147,6 +156,23 @@ impl Model {
                         ));
                     }
                     REDIAL
+                }
+                Err(Broken::Full(fault)) => {
+                    let begun = full.is_some();
+                    let since = full.get_or_insert_with(Instant::now);
+                    let wait = fault.again_ms.map(|at| at.saturating_sub(now_ms()));
+                    let Some(wait) = wait.filter(|ms| *ms <= SOON_MS && since.elapsed() < AWAY)
+                    else {
+                        return Err(NoReply::Failed(fault));
+                    };
+                    if !begun {
+                        live.send(Delta {
+                            item: item.clone(),
+                            of: DeltaOf::Again(fault.what),
+                        });
+                    }
+                    let own = request.as_str().bytes().map(u64::from).sum::<u64>() * 97;
+                    Duration::from_millis(wait + own % SPREAD_MS)
                 }
                 Err(Broken::Cut(why)) => {
                     away = None;
@@ -286,7 +312,11 @@ fn refusal(status: u16, text: &str, again_ms: Option<u64>) -> Broken {
     };
     let mut fault = Fault::new(what);
     fault.again_ms = again_ms;
-    Broken::For(NoReply::Failed(fault))
+    if again_ms.is_some() {
+        Broken::Full(fault)
+    } else {
+        Broken::For(NoReply::Failed(fault))
+    }
 }
 
 /// The `data:` lines of a stream, whatever the pieces it comes in.
@@ -610,6 +640,7 @@ mod tests {
                 Ok(Step::End(reply)) => return reply,
                 Ok(_) => {}
                 Err(Broken::Cut(why) | Broken::Away(why)) => panic!("cut at {cut}: {why}"),
+                Err(Broken::Full(why)) => panic!("cut at {cut}: {why:?}"),
                 Err(Broken::For(why)) => panic!("cut at {cut}: {why:?}"),
             }
         }
@@ -764,6 +795,41 @@ mod tests {
             again += usize::from(matches!(delta.of, DeltaOf::Again(_)));
         }
         assert_eq!(again, 1);
+    }
+
+    #[tokio::test]
+    async fn room_that_comes_back_soon_is_waited_for_and_later_room_is_not() {
+        for (ms, asked) in [(300, 3), (SOON_MS * 2, 1)] {
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            let (base, seen) = http_server(move |_| {
+                if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 1 {
+                    return Answer::status(200, &stream(&whole()));
+                }
+                let text = json!({"error":{"message":"nobody has room"}}).to_string();
+                Answer::status(503, &text)
+                    .with_header("x-cdeck-again", &(now_ms() + ms).to_string())
+            });
+            let live = Live::default();
+            let mut deltas = live.follow();
+            let reply = ask_of(base, &Cancel::default(), &live).await;
+            assert_eq!(seen.lock().unwrap().len(), asked);
+            if asked == 1 {
+                let Err(NoReply::Failed(fault)) = reply else {
+                    panic!("{reply:?}")
+                };
+                assert!(fault.again_ms.is_some(), "the turn is told when");
+                continue;
+            }
+            assert_eq!(reply.unwrap().stop, Stop::Calls);
+            let mut said = Vec::new();
+            while let Ok(delta) = deltas.try_recv() {
+                said.extend(match delta.of {
+                    DeltaOf::Again(why) => Some(why),
+                    _ => None,
+                });
+            }
+            assert_eq!(said, ["nobody has room"], "it is said once");
+        }
     }
 
     #[tokio::test]
