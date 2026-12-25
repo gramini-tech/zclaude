@@ -249,6 +249,10 @@ ones, each with `at_ms` and `words`, its `why` as plain text), `open`, `closed`,
 effect. A refusal is 409 (already answered, or the session has ended), 404 (no such ask) or 400 (a wrong value, or
 something this harness cannot do).
 
+An ask with `stops: all` is waited for by a call of the worker. When that worker ends, Native's next one waits on for a
+question; a permission closes, and the command is judged again when the model repeats it. Claude Code and ACP agents
+cannot take a question up again: theirs close.
+
 ### `events?after=N`
 
 Server-sent events. First every event after number `N`, then each as it is written. A frame is `id: <seq>` and

@@ -263,6 +263,76 @@ impl Rig {
     }
 }
 
+/// The question that stops everything is asked, and the worker is killed: its log is as it was
+/// then, whatever it would still have written as it ended.
+async fn killed_while_it_asks() -> Rig {
+    let question = json!({ "question": "How long?", "recommended": "90 days", "undoable": false,
+        "options": ["30 days", "90 days"] });
+    let mut rig = Rig::new(vec![Says::Call("ask", question), Says::Words("thanks")]);
+    let content = vec![Block::text("go")];
+    rig.order(What::Say { content }).unwrap();
+    while rig.journal.now().asks.is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let log = rig.home.sessions().join("s/log.jsonl");
+    let then = std::fs::read(&log).unwrap();
+    rig.running = None;
+    rig.journal = Arc::new(placeholder(&rig.home));
+    while Journal::resume(&rig.home, &"s".into()).is_err() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    std::fs::write(&log, then).unwrap();
+    rig.restart();
+    rig
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_outlives_the_worker_that_asked_it() {
+    let mut rig = killed_while_it_asks().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let now = rig.journal.now();
+    assert_eq!((now.asks.len(), now.state.word()), (1, "waiting"));
+    let ask = now.asks[0].id.clone();
+    let value = json!({ "answer": "30 days" });
+    rig.order(What::Answer { ask, value }).unwrap();
+    rig.quiet(2).await;
+    let words = rig.last_words();
+    assert!(words.contains("The user answered: 30 days"), "{words}");
+    let bodies = rig.bodies();
+    let ends = bodies.iter().filter(|b| matches!(b, Body::Ran { .. }));
+    assert_eq!(ends.count(), 1, "the call ends once, with the answer");
+    assert_eq!(rig.end(), TurnEnd::Done);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_the_turn_whose_question_was_taken_up_again() {
+    let mut rig = killed_while_it_asks().await;
+    rig.order(What::Stop).unwrap();
+    rig.quiet(1).await;
+    assert_eq!(rig.end(), TurnEnd::Stopped);
+    assert_eq!(rig.journal.now().asks, vec![]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_counts_from_the_moment_something_was_asked_and_not_before() {
+    let mut rig = Rig::new(vec![]);
+    rig.quiet(0).await;
+    rig.order(What::Stop).unwrap();
+    rig.say("one").await;
+    assert_eq!(
+        rig.end(),
+        TurnEnd::Done,
+        "nothing was at work to be stopped"
+    );
+    let content = vec![Block::text("two")];
+    rig.order(What::Say { content }).unwrap();
+    rig.order(What::Stop).unwrap();
+    rig.quiet(1).await;
+    assert_eq!(rig.end(), TurnEnd::Stopped);
+    rig.say("three").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+}
+
 /// A journal of nothing, to let go of the one that is held.
 fn placeholder(home: &Home) -> Journal {
     let id = format!("other{}", ItemId::fresh());

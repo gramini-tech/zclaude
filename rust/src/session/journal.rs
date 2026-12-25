@@ -328,8 +328,14 @@ impl Journal {
     /// Close every ask that a harness waited for. Those that stop only a part of the work stay:
     /// their answer is read whenever it comes.
     pub fn void_all(&self) -> Result<(), LogError> {
+        self.void_all_but(None)
+    }
+
+    /// The same, but the one that somebody goes on waiting for.
+    pub fn void_all_but(&self, kept: Option<&AskId>) -> Result<(), LogError> {
         let asks = self.now().asks;
-        for ask in asks.iter().filter(|a| a.stops == Stops::All) {
+        let waited = asks.iter().filter(|a| a.stops == Stops::All);
+        for ask in waited.filter(|a| Some(&a.id) != kept) {
             self.void(&ask.id)?;
         }
         Ok(())
@@ -339,9 +345,14 @@ impl Journal {
     pub async fn ask(&self, ask: Ask) -> Result<Option<Value>, LogError> {
         let id = ask.id.clone();
         let asked = self.append(Body::Asked(ask))?.seq;
+        self.answer_to(&id, asked).await
+    }
+
+    /// The answer to an ask that is open or was, made at event `asked` or after it.
+    pub async fn answer_to(&self, id: &AskId, asked: u64) -> Result<Option<Value>, LogError> {
         let mut grew = self.grew.subscribe();
         loop {
-            if self.lock().glance.ask(&id).is_none() {
+            if self.lock().glance.ask(id).is_none() {
                 break;
             }
             if grew.changed().await.is_err() {
@@ -352,7 +363,7 @@ impl Journal {
             .into_iter()
             .rev()
             .find_map(|event| match event.body {
-                Body::Answered { ask, value, .. } if ask == id => Some(value),
+                Body::Answered { ask, value, .. } if ask == *id => Some(value),
                 _ => None,
             });
         Ok(answer)

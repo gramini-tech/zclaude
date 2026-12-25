@@ -8,11 +8,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Answer, Cx, Done, Tool, Touch};
+use crate::native::cancel::Cancel;
 use crate::native::gate::act::Act;
 use crate::session::ask::{self, Choice, Field, FieldKind, Stops, Want};
 use crate::session::block::Block;
-use crate::session::event::{Author, Body};
-use crate::session::ids::AskId;
+use crate::session::event::{Author, Body, Event, calls};
+use crate::session::ids::{AskId, CallId};
+use crate::session::journal::Journal;
+use crate::session::log::LogError;
 
 pub struct Ask;
 
@@ -178,7 +181,50 @@ fn made(input: Input, cx: &Cx) -> ask::Ask {
 
 fn wait(ask: ask::Ask, cx: &Cx) -> Done {
     let asked = ask.clone();
-    match cx.hear(ask) {
+    heard(&asked, cx.hear(ask))
+}
+
+/// The question that a call of this tool stood still for when its worker ended: the last call
+/// without a result that was begun, and what it asked.
+#[must_use]
+pub fn left_open(journal: &Journal, events: &[&Event]) -> Option<(CallId, ask::Ask)> {
+    let running = journal.running();
+    let begun = events.iter().rev().find_map(|event| match &event.body {
+        Body::Replied { parts, .. } => calls(parts).find(|call| running.contains(&call.id)),
+        _ => None,
+    });
+    let call = begun.filter(|call| call.name == Ask.name())?;
+    let question = call.input.get("question").and_then(Value::as_str)?;
+    let open = journal.now().asks.into_iter().find(|ask| {
+        ask.stops == Stops::All && matches!(ask.want, Want::Form { .. }) && ask.title == question
+    })?;
+    Some((call.id.clone(), open.ask))
+}
+
+/// Go on waiting for such an answer, and end the call with it.
+pub async fn wait_on(
+    call: CallId,
+    ask: ask::Ask,
+    journal: &Journal,
+    cancel: &Cancel,
+) -> Result<(), LogError> {
+    let answer = tokio::select! {
+        answer = journal.answer_to(&ask.id, 0) => answer.map(|a| a.map_or(Answer::Nobody, Answer::Given)),
+        () = cancel.cancelled() => journal.void(&ask.id).map(|()| Answer::Stopped),
+    };
+    let done = heard(&ask, answer);
+    journal.append(Body::Ran {
+        call,
+        how: done.how,
+        shown: done.shown,
+        full: None,
+        touched: vec![],
+    })?;
+    Ok(())
+}
+
+fn heard(asked: &ask::Ask, answer: Result<Answer, LogError>) -> Done {
+    match answer {
         Ok(Answer::Given(answer)) => Done::ok(vec![Block::text(format!(
             "The user answered: {}",
             asked.say(&answer)

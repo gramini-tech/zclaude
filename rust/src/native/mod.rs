@@ -13,15 +13,15 @@ use crate::harness::{
 };
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::session::ask::Field;
+use crate::session::ask::{Ask, Field};
 use crate::session::block::Block;
 use crate::session::event::{Author, Body, Event, Fault, Later, RunEnd, TurnEnd};
-use crate::session::ids::PileId;
+use crate::session::ids::{CallId, PileId};
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
 use crate::session::options::{self, Chosen, MODE};
 use crate::session::order::{Order, Refused, What};
-use crate::session::reading::{live, read};
+use crate::session::reading::{State, live, read};
 
 pub mod boot;
 pub mod cancel;
@@ -209,7 +209,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
 /// Start a session's loop; `keeper` is the parent of what it runs.
 fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     let cut = team::cut_short(&start.journal).map_err(fault)?;
-    let gave_up = recover(&start.journal).map_err(fault)?;
+    let (gave_up, mut open) = recover(&start.journal).map_err(fault)?;
     let (boot, asker, cx) = prepare(&start, keeper)?;
     cx.team.dismiss(&start.journal, cut);
     let opened = start.journal.opened();
@@ -260,7 +260,11 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
                     () = wake.notified() => {}
                     () = wakes.due() => {}
                 }
-                if let Err(error) = work(&mut inner, &mut wakes, &journal, &cancel, &wished).await {
+                if let Err(error) = work(
+                    &mut inner, &mut open, &mut wakes, &journal, &cancel, &wished,
+                )
+                .await
+                {
                     // The log cannot be written or read: nothing may go on without it.
                     tracing::error!(%error, "the session stops");
                     return;
@@ -278,20 +282,29 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     }))
 }
 
-/// Do whatever there is to do now.
+/// Do whatever there is to do now. `open` is the question that the worker before this one stood
+/// still for.
 async fn work(
     inner: &mut turn::Loop,
+    open: &mut Option<(CallId, Ask)>,
     wakes: &mut wake::Wakes,
     journal: &Journal,
     cancel: &Mutex<Cancel>,
     wished: &AtomicBool,
 ) -> Result<(), LogError> {
+    let mut was_stopped = false;
     loop {
-        let now = Cancel::default();
-        cancel
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone_from(&now);
+        // A stop may have come since the work was asked for, and counts.
+        let now = {
+            let mut at = cancel.lock().unwrap_or_else(PoisonError::into_inner);
+            if was_stopped {
+                *at = Cancel::default();
+            }
+            at.clone()
+        };
+        if let Some((call, ask)) = open.take() {
+            tools::ask::wait_on(call, ask, journal, &now).await?;
+        }
         if !journal.unanswered().is_empty() {
             inner.turn(&now).await?;
         } else if wished.load(Ordering::SeqCst) {
@@ -299,14 +312,17 @@ async fn work(
         } else if !inner.hear_of_jobs()? && !wakes.say().await? {
             return Ok(());
         }
+        was_stopped = now.is_cancelled();
     }
 }
 
-/// Settle what a worker that ended in the middle left open. Whether the turn was given up:
-/// a command that ends its worker each time would otherwise do so for ever.
-fn recover(journal: &Journal) -> Result<bool, LogError> {
-    // Whoever waited for an answer is gone.
-    journal.void_all()?;
+/// Settle what a worker that ended in the middle left open. Whether the turn was given up: a
+/// command that ends its worker each time would otherwise do so for ever. And the question that it
+/// stood still for: that one stays open, and the call that asked it gets the answer.
+fn recover(journal: &Journal) -> Result<(bool, Option<(CallId, Ask)>), LogError> {
+    let open = tools::ask::left_open(journal, &live(&journal.events()?));
+    // Whoever waited for any other answer is gone.
+    journal.void_all_but(open.as_ref().map(|(_, ask)| &ask.id))?;
     if journal.is_folding() {
         journal.append(Body::Folding { off: true })?;
     }
@@ -321,9 +337,10 @@ fn recover(journal: &Journal) -> Result<bool, LogError> {
             None,
         ))?;
     }
-    let lost = journal.running();
+    let mut lost = journal.running();
+    lost.retain(|call| open.as_ref().is_none_or(|(waits, _)| waits != call));
     if lost.is_empty() {
-        return Ok(false);
+        return Ok((false, open));
     }
     for call in lost {
         journal.append(Body::Ran {
@@ -343,8 +360,8 @@ fn recover(journal: &Journal) -> Result<bool, LogError> {
         })
         .collect();
     let in_a_row = ends.iter().rev().take_while(|lost| **lost).count();
-    if in_a_row < CRASHES {
-        return Ok(false);
+    if in_a_row < CRASHES || open.is_some() {
+        return Ok((false, open));
     }
     let how = TurnEnd::Failed(
         Fault::new("The session ended three times in the middle of a command.")
@@ -352,7 +369,7 @@ fn recover(journal: &Journal) -> Result<bool, LogError> {
     );
     journal.end(None, how.clone())?;
     wake::settle(journal, &how, true)?;
-    Ok(true)
+    Ok((true, None))
 }
 
 /// The background commands whose end the model has not been told.
@@ -493,7 +510,13 @@ impl Running for AtWork {
                 self.wake.notify_one();
             }
             What::Stop => {
-                self.stop();
+                // With nothing at work it is not kept for the next turn.
+                let state = self.cx.journal.now().state;
+                if matches!(state, State::Working { .. } | State::Waiting)
+                    || self.wished.load(Ordering::SeqCst)
+                {
+                    self.stop();
+                }
                 let all = |_: &Later| true;
                 let off = wake::call_off(&self.cx.journal, all, "The user stopped the work");
                 off.map_err(|error| Refused::Invalid(error.to_string()))?;

@@ -20,7 +20,9 @@ Placeholders in an arm's `run`, `resume`, `env`, `ledger`, `record` and `usage`:
 is a list of globs under the run's folder (`stdout` holds what the command printed, which for
 `cdeck run --json` is the session's log). Its `ledger` is the folder of day files, or one file. Its `setup` are
 shell lines run in the clone before the work, and `between` is a command run after each story of a chain but the last,
-where the work ran.
+where the work ran. Its `notes` is a JSON file that the run leaves: its numbers replace the record's. A task's `arm` gives
+an arm other settings for that task alone. `checks_at_once` checks of a step run together; with more than one, no check
+may change the clone.
 """
 
 import argparse
@@ -280,8 +282,8 @@ def fresh(folder: Path) -> None:
 def run_checks(checks: list, plan: dict, at: Path, folder: Path, label: str) -> dict:
     """{check id: passed}. A check is a shell command in the clone; `$CHECKS` is where the hidden ones are."""
     hidden = str((plan["_base"] / plan.get("checks_dir", "checks")).resolve())
-    results = {}
-    for check in checks:
+
+    def one(check: dict) -> bool:
         out = folder / f"{label}.{check['id']}.log"
         out.unlink(missing_ok=True)
         image = plan.get("check_image")
@@ -294,8 +296,10 @@ def run_checks(checks: list, plan: dict, at: Path, folder: Path, label: str) -> 
             name, argv = None, check["run"]
         ran = supervise(argv, cwd=at, env={**os.environ, "CHECKS": hidden}, out=out,
                         seconds=check.get("seconds", CHECK_S), container=name)
-        results[check["id"]] = ran["why"] is None and ran["exit"] == 0
-    return results
+        return ran["why"] is None and ran["exit"] == 0
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, plan.get("checks_at_once", 1))) as pool:
+        return dict(zip([c["id"] for c in checks], pool.map(one, checks)))
 
 
 def baseline(task: dict, plan: dict, prepare) -> dict:
@@ -409,7 +413,7 @@ def command_of(arm: dict, argv: list, places: dict, clone_at: Path, run_at: Path
 def run_one(plan: dict, unit: tuple, *, reader, prepare=clone, keep: bool = False, poll: float = POLL_S) -> dict:
     task_id, arm_name, repeat = unit
     task = next(t for t in plan["tasks"] if t["id"] == task_id)
-    arm = plan["arms"][arm_name]
+    arm = {**plan["arms"][arm_name], **task.get("arm", {}).get(arm_name, {})}
     limits = limits_of(plan, task)
     row = {"task": task_id, "arm": arm_name, "repeat": repeat, "kind": task.get("kind", "paired"),
            "plan": stamp(plan), "at": int(time.time())}
@@ -489,6 +493,7 @@ def run_one(plan: dict, unit: tuple, *, reader, prepare=clone, keep: bool = Fals
         measured["house_tokens"] = total.get("house_tokens", 0)
         # A record holds its own session's calls only; the ledger has the children's and the checks' too.
         measured["model_calls"] = total["requests"] - total.get("house_requests", 0)
+    measured.update(noted(arm, host))
     expected = sum(len(s.get("checks", [])) for s in steps_of(task))
     accepted = len(passed) == expected and all(p["ok"] for p in passed)
     claimed = bool(paths) and reader.claims_done(last_words(paths, reader))
@@ -505,6 +510,17 @@ def run_one(plan: dict, unit: tuple, *, reader, prepare=clone, keep: bool = Fals
             "tokens_from": "ledger" if total else "record" if measured.get("weighted_tokens") is not None else None,
             "window_points": None if None in window else round(window[1] - window[0], 2),
             "patch": str(patch_of) if patch_of.is_file() else None, "records": len(paths), **measured}
+
+
+def noted(arm: dict, places: dict) -> dict:
+    """The numbers of the file that the run itself left, for what a record does not tell."""
+    if not arm.get("notes"):
+        return {}
+    try:
+        left = json.loads(Path(fill(arm["notes"], places)).read_text(encoding="utf-8"))
+        return {k: v for k, v in left.items() if isinstance(v, (int, float))}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 def passed_of(passed: list, step: int, check: str) -> bool:
@@ -958,6 +974,16 @@ def self_test() -> int:
         told = run_one(small, ("chain", "B", 1), reader=StandIn, prepare=copy, poll=0.05)
         checks.append(("a chain is accepted", told["accepted"], True))
         checks.append(("set up once, and once between", marks.read_text(encoding="utf-8"), "sb"))
+        (scratch / "left.json").write_text('{"standing_still_ms": 1200, "asks": [1]}', encoding="utf-8")
+        sleeps = f'"{python}" -c "import time; time.sleep(0.6)"'
+        lone = {**task, "id": "lone", "checks": [*task["checks"], *({"id": f"slow{n}", "run": sleeps} for n in range(4))],
+                "arm": {"A": {**arm("works"), "notes": str(scratch / "left.json")}}}
+        small = {**plan, "tasks": [lone], "limits": {"seconds": 5}, "checks_at_once": 6, "arms": {"A": arm("says")}}
+        began = time.monotonic()
+        at_once = run_checks(lone["checks"][2:], small, scratch, scratch, "w")
+        checks.append(("checks run together", (set(at_once.values()), time.monotonic() - began < 2.0), ({True}, True)))
+        own = run_one(small, ("lone", "A", 1), reader=StandIn, prepare=copy, poll=0.05)
+        checks.append(("a task's own arm and its notes", (own["accepted"], own["standing_still_ms"]), (True, 1200)))
 
         def row(task_: str, arm_: str, repeat: int, tokens: float, ok: bool, **more) -> dict:
             return {"task": task_, "arm": arm_, "repeat": repeat, "kind": "paired", "status": "done",

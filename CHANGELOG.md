@@ -30,6 +30,9 @@ The program, its folder, its variables, its services and its extension are calle
   changes while a session is open is told to the model once and never rewrites what is cached.
 - Native's replies may be as long as `CLAUDE_CODE_MAX_OUTPUT_TOKENS` in your settings says, within what the model and the
   window allow.
+- A question that Native waits on outlives its process: after a crash or a restart it is still on the deck, and its
+  answer goes to the call that asked. A stop counts from the moment something was asked for, also when the process has
+  only just started.
 - An account that was just added takes the next prompt, with its real context window. Its models used to be read when the
   daemon started and every six hours, so a new account could be refused until then.
 - The router never sends another company's key to Anthropic. A session on such an account that the router had not heard of
