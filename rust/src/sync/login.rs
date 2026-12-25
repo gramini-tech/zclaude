@@ -88,19 +88,6 @@ pub struct LoginReport {
     pub failed: Vec<(String, String)>,
 }
 
-/// This machine's own IPv4 addresses on the network.
-#[must_use]
-pub fn own_addresses() -> Vec<String> {
-    if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|i| match i.ip() {
-            std::net::IpAddr::V4(ip) if !ip.is_loopback() => Some(ip.to_string()),
-            _ => None,
-        })
-        .collect()
-}
-
 /// This machine's name on the VPN (tailscale's `MagicDNS`), or `None`.
 fn vpn_name() -> Option<String> {
     [
@@ -269,7 +256,10 @@ pub fn sign_in_with(
         .collect();
     let count = accounts.len();
     let sent = std::sync::Mutex::new(Vec::<String>::new());
-    let addresses = own_addresses();
+    let addresses: Vec<String> = crate::link::book::networks()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     let hosts = lan_hosts(&addresses);
     let settled = |name: &str, minted: &Minted| -> Result<()> {
         let route = Route {

@@ -33,7 +33,8 @@ is built.
 | 2     | the same deck over all your machines, on a phone too, linked directly and encrypted                                |
 
 Phase 2 adds machines to a screen that is already in use. It calls the same API over the network, so nothing in phase 1
-may work only because both ends are on one machine. `deck_contract.rs` plays a deck on another machine and holds that.
+may work only because both ends are on one machine. `deck_contract.rs` plays a deck on another machine and holds that, and
+`machines.rs` runs the same over a real line between two.
 
 ## What it rests on
 

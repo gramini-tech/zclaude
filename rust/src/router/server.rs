@@ -69,6 +69,8 @@ pub struct Router {
     pub harness: Option<Arc<crate::router::harness::Host>>,
     /// The sessions that run here; `None` where there are none (tests of the router alone).
     pub sessions: Option<Arc<crate::router::sessions::Sessions>>,
+    /// The other machines; `None` where there are none to be had (tests of the router alone).
+    pub links: Option<Arc<crate::link::Links>>,
     client: reqwest::Client,
     started: Instant,
     port: AtomicU64,
@@ -103,6 +105,7 @@ impl Router {
             attribution: Arc::default(),
             harness: None,
             sessions: None,
+            links: None,
             client,
             started: Instant::now(),
             port: AtomicU64::new(0),
@@ -124,8 +127,25 @@ pub async fn serve(listener: TcpListener, router: Arc<Router>) -> std::io::Resul
     loop {
         let (stream, peer) = listener.accept().await?;
         let _ = stream.set_nodelay(true);
-        tokio::spawn(converse(stream, Arc::clone(&router), Peer::Address(peer)));
+        tokio::spawn(greet(stream, Arc::clone(&router), peer));
     }
+}
+
+/// How long a connection may take to say what it wants.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(70);
+
+/// Another machine's line starts with a TLS handshake; everything else is plain HTTP.
+async fn greet(stream: tokio::net::TcpStream, router: Arc<Router>, peer: SocketAddr) {
+    const HANDSHAKE: u8 = 0x16;
+    if let Some(links) = &router.links {
+        let mut first = [0];
+        match tokio::time::timeout(HEAD_TIMEOUT, stream.peek(&mut first)).await {
+            Ok(Ok(1)) if first == [HANDSHAKE] => return links.accept(stream, &router).await,
+            Ok(Ok(1)) => {}
+            _ => return,
+        }
+    }
+    converse(stream, router, Peer::Address(peer)).await;
 }
 
 /// Who is at the other end of a connection.
@@ -147,7 +167,7 @@ where
     });
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
-        .header_read_timeout(Duration::from_secs(70))
+        .header_read_timeout(HEAD_TIMEOUT)
         .keep_alive(true)
         .serve_connection(TokioIo::new(stream), service);
     if let Err(error) = connection.await {
@@ -267,9 +287,24 @@ pub(crate) async fn json_body(
     })
 }
 
+/// An admitted call that may be for another machine.
+async fn beyond(router: &Arc<Router>, request: Request<Incoming>, path: &str) -> Response<Body> {
+    if let Some(links) = &router.links {
+        let rest = path.strip_prefix("/__cdeck/api/").unwrap_or_default();
+        if rest == "machines" && request.method() == http::Method::GET {
+            return said(Ok(links.machines(router).await));
+        }
+        if let Some((machine, rest)) = rest.strip_prefix("at/").and_then(|r| r.split_once('/')) {
+            let machine = crate::model::js::decode_uri_component(machine);
+            return links.pass(router, &machine, rest, request).await;
+        }
+    }
+    api(router, request, path).await
+}
+
 /// One admitted call of the API: `events` is the change feed as server-sent
 /// events; anything else goes to the app's areas, off the async runtime.
-async fn api(router: &Router, request: Request<Incoming>, path: &str) -> Response<Body> {
+pub(crate) async fn api(router: &Router, request: Request<Incoming>, path: &str) -> Response<Body> {
     let rest = path.trim_start_matches("/__cdeck/api/").to_owned();
     if rest == "events" && request.method() == http::Method::GET {
         return events(router);
@@ -315,10 +350,15 @@ async fn api(router: &Router, request: Request<Incoming>, path: &str) -> Respons
     }
 }
 
-/// `api/events`: every announced change as one `data:` line, a comment every
-/// 15 s so proxies and the client see the stream is alive.
+/// `api/events`: every announced change as one `data:` line.
 fn events(router: &Router) -> Response<Body> {
-    let changes = tokio_stream_of(router.control.events.subscribe());
+    feed(tokio_stream_of(router.control.events.subscribe()))
+}
+
+/// `changes` as server-sent events, with a comment every 15 s so that proxies and the client see
+/// that the stream is alive.
+pub(crate) fn feed(changes: impl Stream<Item = Bytes> + Send + 'static) -> Response<Body> {
+    let changes = Box::pin(changes);
     let beats = futures_util::stream::unfold((), |()| async {
         tokio::time::sleep(Duration::from_secs(15)).await;
         Some((Bytes::from_static(b": alive\n\n"), ()))
@@ -362,7 +402,11 @@ fn tokio_stream_of(
 /// from the network (LAN, VPN) must name this machine by an IP address or one of
 /// its own names (so a rebinding page cannot reach it), and its data-plane
 /// requests must carry the router token (never relayed on its own login).
-async fn handle(router: &Router, mut request: Request<Incoming>, peer: Peer) -> Response<Body> {
+async fn handle(
+    router: &Arc<Router>,
+    mut request: Request<Incoming>,
+    peer: Peer,
+) -> Response<Body> {
     crate::former::request(&mut request);
     let path = request.uri().path().to_owned();
     if path == "/__cdeck/healthz" {
@@ -442,7 +486,7 @@ async fn handle(router: &Router, mut request: Request<Incoming>, peer: Peer) -> 
         if let Some((sessions, asked)) = about_sessions {
             return crate::router::sessions::http::answer(sessions, asked, request).await;
         }
-        return api(router, request, &path).await;
+        return beyond(router, request, &path).await;
     }
     if worker.is_some() && path != "/v1/messages" {
         return fail(

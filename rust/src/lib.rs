@@ -11,6 +11,7 @@ pub mod harness;
 pub mod host;
 pub mod house;
 pub mod launch;
+pub mod link;
 pub mod mcp;
 pub mod model;
 pub mod native;

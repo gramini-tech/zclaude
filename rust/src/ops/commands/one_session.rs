@@ -4,7 +4,7 @@ use std::io::{BufWriter, Write as _};
 
 use serde_json::{Value, json};
 
-use super::{connect, home, session_of, text};
+use super::{connect, home, session_at, session_of, text};
 use crate::harness::seen::Seen;
 use crate::model::api::Client;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
@@ -25,13 +25,18 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     match (parsed.arg(0).unwrap_or_default(), word) {
         ("stop", None) if parsed.flag("all") => stop_all(&connect(env)?),
         ("stop", Some(word)) => {
-            let client = connect(env)?;
-            let id = session_of(&client, word)?;
+            let (client, id) = session_at(connect(env)?, word)?;
             end(&client, &id)?;
             cli::success(&format!("Session {id} has ended. Its history stays."));
             Ok(exit::OK)
         }
-        ("rm", Some(word)) => remove(parsed, &connect(env)?, word),
+        ("rm", Some(word)) => {
+            let (client, id) = session_at(connect(env)?, word)?;
+            remove(parsed, &client, &id)
+        }
+        ("export", Some(word)) if word.contains('/') => Err(CliError::usage(
+            "A session is exported on the machine that it works on.",
+        )),
         ("export", Some(word)) => {
             let id = session_of(&connect(env)?, word)?;
             export(env, &id)
@@ -79,8 +84,7 @@ fn stop_all(client: &Client) -> Outcome {
     Ok(if left == 0 { exit::OK } else { exit::INTERNAL })
 }
 
-fn remove(parsed: &Parsed, client: &Client, word: &str) -> Outcome {
-    let id = session_of(client, word)?;
+fn remove(parsed: &Parsed, client: &Client, id: &SessionId) -> Outcome {
     let shown = client.get(&format!("sessions/{id}"))?;
     let title = shown.pointer("/now/title").and_then(Value::as_str);
     let title = title

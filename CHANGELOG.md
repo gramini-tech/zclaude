@@ -21,6 +21,12 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck run --effort low|medium|high|xhigh|max` and `--mode plan|ask|edits|auto|bypass` set how hard the model thinks and
   what it may do unasked. With `--resume`, they and `--tier` change a session that is open, on Native as on Claude Code,
   from its next request on. A session that moves to another harness keeps all three.
+- **One deck over all your machines.** Those that share a sync vault find each other on any network that connects them.
+  Each shows the sessions and open questions of all, in the console, the terminal and VS Code, and a session of another
+  machine is read, answered, steered, started and stopped from here. The lines are encrypted and each end knows the
+  other's key; a machine that cannot be dialled dials out itself. What cannot be reached is shown with its age.
+- `cdeck machines` lists them with their load, free memory and what waits there, `cdeck attach <machine>/<session>` opens
+  one of their sessions, and `cdeck machines remove` takes a lost machine out for good.
 - A project's sessions work in a podman container when its `.cdeck/project.toml` has a `[box]`: built from the project's
   own recipe, with the machine's GPU, USB and other devices, all of its memory and processors or a part of them, and a
   home folder that stays. A machine adds to it in a file of its own. `cdeck box` says what a project's sessions get and
@@ -117,9 +123,7 @@ The program, its folder, its variables, its services and its extension are calle
   process waits for your word. An item of the list closes only with a call that ran after the last edit.
 - A turn that changed files ends with one small question to a cheap model: does the final message claim more than its
   commands showed? If it does, the session gets that as a note before the turn ends.
-- `/finish`, `/incident`, `/retro` and `/handover` are built in. A long skill can be shown one phase at a time, and the
-  next phase opens when what the last one had to leave is there. A skill of yours with the same name takes the place of
-  ours.
+- A long skill can be shown one phase at a time, and the next phase opens when what the last one had to leave is there.
 - The first session that is about to change a git project asks whether the tree is production. It goes on as "no"
   until you answer, and your answer stays in `.cdeck/project.toml`.
 - A project keeps what it taught in `.cdeck/`, one small file for each rule and fact. The house, which the daemon runs once

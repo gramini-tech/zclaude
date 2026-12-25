@@ -213,7 +213,8 @@ describe("the view in memory", () => {
     assert.equal(await after({ kind: "request" }), null);
     assert.deepEqual(await after({ kind: "use" }), ["use"]);
     // The teams and their questions are read again when a session is said to have changed.
-    assert.deepEqual(await after({ kind: "session", id: "s" }), ["sessions"]);
+    assert.deepEqual(await after({ kind: "session", id: "s" }), ["machines", "sessions"]);
+    assert.deepEqual(await after({ kind: "machine", machine: "m2" }), ["machines"]);
     // The first ranking also sets what the profiles are compared with, so that read is left out here.
     const ranked = (await after({ kind: "ranking" })).filter((part) => part !== "profiles");
     assert.deepEqual(ranked, ["router", "sessions", "usage"]);

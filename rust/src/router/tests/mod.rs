@@ -6,6 +6,8 @@ mod deck_contract;
 mod editor;
 mod goldens_node;
 mod helpers_route;
+#[cfg(unix)]
+mod machines;
 mod new_account;
 mod relay;
 #[cfg(unix)] // its agent is a shell script

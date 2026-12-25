@@ -22,6 +22,9 @@ test("the hash names a page, and a page names its hash", () => {
   assert.deepEqual(parseHash("#nope"), { page: "overview", name: "" });
   assert.equal(hashFor("router"), "#router");
   assert.equal(hashFor("profile", "acme west"), "#profile/acme%20west");
+  // A session of another machine is named after it.
+  assert.deepEqual(parseHash("#session/my%20lab/s1"), { page: "session", name: "my lab/s1" });
+  assert.equal(hashFor("session", "my lab/s1"), "#session/my%20lab/s1");
 });
 
 test("each page reads only what it shows, and a change on the feed re-reads exactly that", async () => {

@@ -103,6 +103,12 @@ impl Events {
         let _ = self.tx.send(event);
     }
 
+    /// How many follow.
+    #[must_use]
+    pub fn followers(&self) -> usize {
+        self.tx.receiver_count()
+    }
+
     #[must_use]
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Value> {
         self.tx.subscribe()
@@ -242,17 +248,23 @@ fn reply(status: StatusCode, kind: &str, body: Bytes) -> Response<Body> {
     );
     *response.status_mut() = status;
     let headers = response.headers_mut();
-    let mut set = |k: &'static str, v: &str| {
-        if let Ok(v) = HeaderValue::from_str(v) {
-            headers.insert(k, v);
-        }
-    };
-    set("content-type", kind);
-    set("cache-control", "no-store");
-    set("content-security-policy", CSP);
-    set("x-content-type-options", "nosniff");
-    set("referrer-policy", "no-referrer");
+    if let Ok(kind) = HeaderValue::from_str(kind) {
+        headers.insert("content-type", kind);
+    }
+    never_a_page(headers);
     response
+}
+
+/// An answer of the API is data: a browser neither keeps it nor runs what is in it.
+pub fn never_a_page(headers: &mut HeaderMap) {
+    for (name, value) in [
+        ("cache-control", "no-store"),
+        ("content-security-policy", CSP),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
 }
 
 fn error(status: StatusCode, message: &str) -> Response<Body> {

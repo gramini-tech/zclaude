@@ -271,6 +271,9 @@ pub fn sync_round(drive: &dyn Drive, round: &Round<'_>, local: &mut Local<'_>) -
         None => decode_key(&secrets.read(Secret::Vault)?.unwrap_or_default())?,
     };
     let files = drive.list()?;
+    if crate::link::book::was_removed(drive, &files, &state.machine, &vault_key) {
+        return Err(SyncError::Removed);
+    }
     let journals = pull_journals(drive, &files, &state, &vault_key)?;
     let own_before = read_own_journal(round.home, &state, &vault_key)?;
     let view = merge(journals.iter().chain(std::iter::once(&own_before)));
@@ -353,6 +356,17 @@ fn finish_round(
         tracing::warn!(%profile, %why, "a login for this machine was not installed");
     }
     forget_devices(drive, files, &former);
+    let here = crate::link::book::Here {
+        home: round.home,
+        env: round.env,
+        machine: &state.machine,
+        label: &state.label,
+        device: &device,
+        vault_key,
+    };
+    if let Err(error) = crate::link::book::exchange(drive, files, &here, &former) {
+        tracing::warn!(%error, "the other machines' addresses were not read");
+    }
     let devices: Vec<Value> = list_devices(drive, Some(files))?
         .into_iter()
         .map(|d| serde_json::json!({ "machine": d.machine, "label": d.label, "at": d.at }))

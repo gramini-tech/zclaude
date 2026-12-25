@@ -10,6 +10,7 @@
 //! | `POST sync/changed` | only announces a change on `api/events`: the watch job (its own process) calls it when it finds a join request, so open consoles and the editor refresh at once |
 //! | `POST sync/approve {name?, requestId?}` | give a joining machine the vault key |
 //! | `POST sync/deny {name}` | refuse a join request |
+//! | `POST sync/remove {name}` | take another machine out of the vault |
 //! | `POST sync/login {name, accounts?, replace?}` | start signing a machine's Claude accounts in; answers with the page to open |
 
 use crate::model::api::{ApiError, Call, Ctx, ErrorKind, Reply};
@@ -25,7 +26,7 @@ impl From<SyncError> for ApiError {
         let message = error.to_string();
         match error {
             SyncError::Off => Self::invalid(message).with_hint("`cdeck sync on` turns it on."),
-            SyncError::SignedOut(_) => Self::invalid(message),
+            SyncError::SignedOut(_) | SyncError::Removed => Self::invalid(message),
             SyncError::Busy => Self::conflict(message),
             SyncError::Unreachable(_) | SyncError::Drive(_) | SyncError::WrongVaultKey => {
                 Self::new(ErrorKind::Upstream, message)
@@ -55,6 +56,7 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
             .map_err(Into::into),
         ("POST", ["approve"]) => approve(ctx, call),
         ("POST", ["deny"]) => deny(ctx, call),
+        ("POST", ["remove"]) => remove(ctx, call),
         ("POST", ["login"]) => crate::sync::login_api::start(ctx, call),
         _ => Err(ApiError::not_found(format!(
             "no sync endpoint {} {}",
@@ -90,6 +92,19 @@ fn request_value(request: &Pending) -> Value {
         "at": request.at,
         "requestId": request.request_id,
     })
+}
+
+fn remove(ctx: &Ctx<'_>, call: &Call) -> Reply {
+    let name = call
+        .field("name")
+        .ok_or_else(|| ApiError::invalid("Which machine?"))?;
+    match ops::remove_machine(ctx.home, ctx.env, name)? {
+        Some(label) => Ok(json!({ "removed": label })),
+        None => Err(
+            ApiError::not_found(format!("There is no machine {name:?}."))
+                .with_hint("`cdeck machines` lists them."),
+        ),
+    }
 }
 
 fn on(ctx: &Ctx<'_>, call: &Call) -> Reply {

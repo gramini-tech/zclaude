@@ -47,9 +47,11 @@ const opened = (extra = {}) => ({
 function daemon(events, shown) {
   const orders = [];
   const reads = [];
+  const streams = [];
   const fetchFn = async (url, init = {}) => {
     const path = url.split("/__cdeck/api", 2)[1];
-    if (path.startsWith("/sessions/s1/events")) {
+    if (path.includes("/sessions/s1/events")) {
+      streams.push(path);
       let seq = 0;
       const frames = events.map((body) => `data: ${JSON.stringify({ seq: ++seq, at_ms: NOW + seq, ...body })}\n\n`);
       // The frames, then nothing until the reader is stopped.
@@ -61,26 +63,27 @@ function daemon(events, shown) {
       const body = { getReader: () => ({ read }) };
       return { ok: true, status: 200, body };
     }
-    if (init.method === "POST") orders.push(JSON.parse(init.body));
+    if (init.method === "POST") orders.push({ path, ...JSON.parse(init.body) });
     else reads.push(path);
-    const reply = path === "/sessions/s1" ? shown : { taken: true };
+    const reply = path.endsWith("/sessions/s1") ? shown : { taken: true };
     return { ok: true, status: 200, text: async () => JSON.stringify(reply) };
   };
-  return { fetchFn, orders, reads };
+  return { fetchFn, orders, reads, streams };
 }
 
 /** The page, drawn and caught up with the log; `stop` ends its stream and clocks. */
-async function open(events, shown, teams = []) {
+async function open(events, shown, teams = [], name = "s1") {
   const world = daemon(events, shown);
   const real = fetch;
   useFetch(world.fetchFn);
   const page = createSessionPage({ api: createApi({ fetchFn: world.fetchFn, csrf: "c" }) });
-  const node = page.render({ name: "s1", sessions: { teams } });
+  const deck = (rows) => ({ name, machines: { machines: [{ is: { teams: rows } }] } });
+  const node = page.render(deck(teams));
   await wait(750);
   return {
     ...world,
     node,
-    redraw: (rows) => page.render({ name: "s1", sessions: { teams: rows } }),
+    redraw: (rows) => page.render(deck(rows)),
     stop: () => {
       page.leave();
       useFetch(real);
@@ -217,4 +220,32 @@ test("session page: plain words answer the one question that stands in the way",
   const form = { id: "f", want: { kind: "form", fields: [{ key: "a", is: { kind: "choice", free: true } }] } };
   assert.deepEqual(answeredByWords([form]).value("x"), { a: "x" });
   assert.equal(answeredByWords([{ id: "p", want: { kind: "permit", grants: [] } }]), null);
+});
+
+test("session page: a team of another machine is read, answered and followed there", async () => {
+  const at = { id: "m2", label: "lab", up: true, seen_ms: NOW };
+  const ask = { id: "q", from: "s1", title: "Which one?", want: { kind: "text" }, stops: "all" };
+  const mine = { ...row("s1"), at };
+  const child = { ...row("s2", { title: "Tests" }, { root: "s1", parent: "s1" }), at };
+  const page = await open(
+    [{ event: "opened", ...opened() }, said, { event: "asked", ...ask }],
+    shown(),
+    [mine, child],
+    "m2/s1",
+  );
+  try {
+    assert.deepEqual(page.reads, ["/at/m2/sessions/s1"]);
+    assert.ok(page.streams.length > 0 && page.streams.every((path) => path.startsWith("/at/m2/sessions/s1/events")));
+    assert.match(read(page.node), /shop · lab · native/u, "the name it has on the deck");
+    assert.equal(page.node.byClass("members")[0].byTag("A")[0].getAttribute("href"), "#session/m2/s2");
+    const usage = page.node.byTag("A").find((link) => link.textContent === "usage");
+    assert.equal(usage.getAttribute("href"), "#stats/m2/s1");
+    const [card] = page.node.byClass("ask");
+    card.byTag("TEXTAREA")[0].value = "the first";
+    card.byTag("FORM")[0].dispatch("submit");
+    await wait(20);
+    assert.deepEqual([page.orders[0].path, page.orders[0].value], ["/at/m2/sessions/s1/orders", "the first"]);
+  } finally {
+    page.stop();
+  }
 });

@@ -281,6 +281,20 @@ pub struct DeviceKey {
     pub private_key: String,
 }
 
+impl DeviceKey {
+    /// 32 bytes for another use of this device's identity, named by `info`: they tell nothing of
+    /// the key itself, and the same device always gets the same ones.
+    pub fn derive(&self, info: &[u8]) -> Result<Key, CryptoError> {
+        let private = unpem(&self.private_key, &PKCS8_PREFIX)
+            .ok_or_else(|| CryptoError::Format("this device's key is not an X25519 key".into()))?;
+        let mut out = [0_u8; KEY_BYTES];
+        Hkdf::<Sha256>::new(None, &private)
+            .expand(info, &mut out)
+            .map_err(|_| CryptoError::Format("key derivation failed".into()))?;
+        Ok(out)
+    }
+}
+
 fn pem(label: &str, der: &[u8]) -> String {
     let body = STANDARD.encode(der);
     let mut out = format!("-----BEGIN {label}-----\n");

@@ -1186,6 +1186,25 @@ main:has(.team-page) {
   max-width: 860px;
 }
 
+.machines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 22px;
+  margin: 0 0 10px;
+  padding: 0;
+  font-size: 12.5px;
+  list-style: none;
+}
+
+/* As it was when its machine was last reached. */
+.card.team.away {
+  border-style: dashed;
+}
+
+.card.team.away .sym {
+  color: var(--muted);
+}
+
 .fold.start {
   margin-bottom: 10px;
 }

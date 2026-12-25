@@ -230,6 +230,7 @@ export function daemon() {
       },
       use: { active: "claude", since: null, pins: {} },
       sessions: { sessions: [], byProfile: {} },
+      machines: { api: 1, machines: [] },
       router: {
         enabled: false,
         anthropic: "sticky",

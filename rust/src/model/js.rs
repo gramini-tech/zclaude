@@ -5,6 +5,18 @@ use std::fmt::Write as _;
 
 use serde_json::{Number, Value};
 
+/// `decodeURIComponent`, of what [`encode_uri_component`] made.
+#[must_use]
+pub fn decode_uri_component(value: &str) -> String {
+    // A form's pair, without the one thing that a form reads otherwise.
+    let pair = format!("v={}", value.replace('+', "%2B"));
+    let mut pairs = url::form_urlencoded::parse(pair.as_bytes());
+    pairs
+        .next()
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_default()
+}
+
 /// `encodeURIComponent`: everything but `A-Z a-z 0-9 - _ . ~` as percent-encoded UTF-8.
 #[must_use]
 pub fn encode_uri_component(value: &str) -> String {

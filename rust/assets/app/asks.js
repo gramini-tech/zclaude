@@ -205,7 +205,7 @@ function controlsOf(ask, send, say) {
 const LOOK_MS = 3000;
 
 /** The `answered` event of an ask, read from the session's log after event `after`; null when none shows in time. */
-export function answeredBy(session, ask, { after = 0, fetchFn, limit = LOOK_MS } = {}) {
+export function answeredBy(session, ask, { after = 0, base, fetchFn, limit = LOOK_MS } = {}) {
   return new Promise((resolve) => {
     let stream = null;
     const done = (event) => {
@@ -215,6 +215,7 @@ export function answeredBy(session, ask, { after = 0, fetchFn, limit = LOOK_MS }
     };
     const timer = setTimeout(() => done(null), limit);
     stream = followStream({
+      base,
       path: `/sessions/${enc(session)}/events`,
       query: () => ({ after }),
       ...(fetchFn && { fetchFn }),

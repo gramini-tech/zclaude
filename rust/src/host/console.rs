@@ -17,7 +17,7 @@ pub fn open_app(print_only: bool, lan: bool) -> Result<()> {
     let runtime = runtime()?;
     if lan {
         // One link per address (each is one use): the daemon names the address it was asked on.
-        let addresses = network_addresses();
+        let addresses = crate::link::book::networks();
         if addresses.is_empty() {
             bail!("this machine has no LAN or VPN address");
         }
@@ -91,18 +91,6 @@ pub async fn mint(host: &str, token: &str) -> Result<String> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| anyhow::anyhow!("the daemon's reply had no link"))
-}
-
-/// This machine's IPv4 addresses other than loopback (LAN, VPN), for `open --lan`.
-fn network_addresses() -> Vec<std::net::Ipv4Addr> {
-    if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|i| match i.ip() {
-            std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => Some(ip),
-            _ => None,
-        })
-        .collect()
 }
 
 #[cfg(test)]

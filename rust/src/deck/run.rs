@@ -223,6 +223,8 @@ struct Screen {
     deck: Deck,
     dial: Dial,
     home: Home,
+    /// The machine it works on, when that is another one.
+    machine: Option<String>,
     events: Receiver<Msg>,
     jobs: Sender<Job>,
     back: Receiver<Back>,
@@ -230,7 +232,14 @@ struct Screen {
 }
 
 impl Screen {
-    fn new(dial: Dial, home: Home, id: SessionId, look: Look, colour: Colour) -> Self {
+    fn new(
+        dial: Dial,
+        home: Home,
+        machine: Option<String>,
+        id: SessionId,
+        look: Look,
+        colour: Colour,
+    ) -> Self {
         let (jobs, job_rx) = channel();
         let (to_back, back) = channel();
         {
@@ -256,6 +265,7 @@ impl Screen {
             deck: Deck::new(id, look, colour),
             dial,
             home,
+            machine,
             jobs,
             back,
             to_back,
@@ -322,8 +332,10 @@ impl Screen {
     }
 
     fn farewell(&self) -> String {
+        let on = self.machine.as_ref();
+        let on = on.map_or_else(String::new, |machine| format!("{machine}/"));
         format!(
-            "The session goes on. Back to it: cdeck attach {}",
+            "The session goes on. Back to it: cdeck attach {on}{}",
             self.deck.id()
         )
     }
@@ -535,13 +547,20 @@ fn plain(screen: &mut Screen) -> std::io::Result<()> {
     writeln!(out, "{}", screen.farewell())
 }
 
-/// The screen on session `id`. Leaving it never ends the session.
-pub fn screen(env: &Env, id: SessionId, ask_plain: bool) -> Outcome {
+/// The screen on session `id`, of `machine` when that is another one. Leaving it never ends the
+/// session.
+fn screen(env: &Env, machine: Option<&str>, id: SessionId, ask_plain: bool) -> Outcome {
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
     let _ = crate::launch::ensure_router(&home, env, START);
     let dial: Dial = {
-        let home = home.clone();
-        Arc::new(move || Client::connect(&home))
+        let (home, machine) = (home.clone(), machine.map(str::to_owned));
+        Arc::new(move || {
+            let client = Client::connect(&home)?;
+            Ok(match &machine {
+                Some(machine) => client.on(machine),
+                None => client,
+            })
+        })
     };
     // A session that is not there is said at once, not on a screen.
     dial()?.get(&format!("sessions/{id}"))?;
@@ -562,7 +581,7 @@ pub fn screen(env: &Env, id: SessionId, ask_plain: bool) -> Outcome {
     };
     let columns = crate::model::view::columns(env).saturating_sub(1);
     let look = Look::new(theme, columns);
-    let mut screen = Screen::new(dial, home, id, look, colour);
+    let mut screen = Screen::new(dial, home, machine.map(str::to_owned), id, look, colour);
     let done = if lines_only {
         plain(&mut screen)
     } else {
@@ -599,19 +618,20 @@ pub fn open(env: &Env, start: &Start) -> Outcome {
     if let Some(prompt) = &start.prompt {
         talk.say(&[Block::text(prompt)])?;
     }
-    screen(env, talk.id, start.plain)
+    screen(env, None, talk.id, start.plain)
 }
 
-/// `cdeck attach <id> [--plain]`.
+/// `cdeck attach [<machine>/]<id> [--plain]`.
 pub fn attach(parsed: &Parsed, env: &Env) -> Outcome {
-    let Some(id) = parsed.arg(0) else {
-        cli::info("`cdeck sessions` lists the sessions of this machine.");
+    let Some(word) = parsed.arg(0) else {
+        cli::info("`cdeck sessions` lists the sessions of every machine.");
         return Err(CliError::usage("Which session? cdeck attach <id>"));
     };
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
     let _ = crate::launch::ensure_router(&home, env, START);
-    let id = crate::ops::session_of(&Client::connect(&home)?, id)?;
-    screen(env, id, parsed.flag("plain"))
+    let machine = word.split_once('/').map(|(machine, _)| machine.trim());
+    let (_, id) = crate::ops::session_at(Client::connect(&home)?, word)?;
+    screen(env, machine, id, parsed.flag("plain"))
 }
 
 #[cfg(test)]

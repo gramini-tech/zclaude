@@ -23,9 +23,9 @@ pub mod exit {
 }
 
 /// Commands that collect their subcommands and names as `args` (cli.js `COMMAND_GROUPS`).
-const COMMAND_GROUPS: [&str; 20] = [
+const COMMAND_GROUPS: [&str; 21] = [
     "sessions", "attach", "account", "router", "sync", "setup", "self", "use", "pin", "help",
-    "api", "mode", "open", "move", "house", "remember", "rules", "stats", "acp", "box",
+    "api", "mode", "open", "move", "house", "remember", "rules", "stats", "acp", "box", "machines",
 ];
 
 const VALUE_FLAGS: [(&str, &str); 26] = [

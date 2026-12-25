@@ -12,7 +12,7 @@ const { PROBLEMS, hoverPanel, statusBarText } = require("./hover.js");
 const { change, isDown, readMode, readView, view } = require("./calls.js");
 const { announceMoves, askSignIns, offerJoins } = require("./notices.js");
 const { askQuestions } = require("./sessions.js");
-const { hoverOf, itemText, tallyOf } = require("./teams.js");
+const { hoverOf, itemText, nameOf, tallyOf } = require("./teams.js");
 const { reportTooOld, signInTerminal } = require("./terminal.js");
 const { state, sayOutage, log, tell } = require("./host.js");
 
@@ -34,7 +34,7 @@ function paintMode(mode) {
  * Show how many teams wait for an answer or work on the third item, coloured as an error while
  * one waits, and hide it while none does. One click opens the team that has waited longest, or the
  * list when none waits. A daemon without the list (`null`) shows nothing.
- * @param {Array<any> | null} rows the teams of `GET sessions`
+ * @param {Array<any> | null} rows the teams of `GET machines`
  */
 function paintTeams(rows) {
   const item = state.teamsItem;
@@ -47,7 +47,7 @@ function paintTeams(rows) {
   }
   const first = tally.waiting[0];
   const click = first
-    ? { command: "cdeck.sessions", title: "Open the team", arguments: [first.lead.opened.id] }
+    ? { command: "cdeck.sessions", title: "Open the team", arguments: [nameOf(first.lead)] }
     : "cdeck.sessions";
   // The click is set only when the team it opens changes: an assignment redraws the item.
   if (JSON.stringify(item.command) !== JSON.stringify(click)) item.command = click;

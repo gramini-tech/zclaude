@@ -3,6 +3,7 @@
 mod accounts;
 mod boxes;
 mod house;
+mod machines;
 mod moving;
 mod one_session;
 mod run;
@@ -28,6 +29,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "on" => state::on(parsed, env),
         "sessions" if parsed.arg(0).is_some() => one_session::run(parsed, env),
         "sessions" => sessions::sessions(parsed, env),
+        "machines" => machines::run(parsed, env),
         "usage" => usage::usage(parsed, env),
         "stats" => stats::run(parsed, env),
         "run" => run::run(parsed, env),
@@ -53,6 +55,17 @@ fn home(env: &Env) -> Result<Home, CliError> {
 /// The text field of a reply, or empty.
 fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value.get(field).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// A session as a person names it, `<id>` or `<machine>/<id>`, and the client that speaks to the
+/// machine it works on.
+pub(crate) fn session_at(client: Client, word: &str) -> Result<(Client, SessionId), CliError> {
+    let (client, word) = match word.split_once('/') {
+        Some((machine, word)) => (client.on(machine.trim()), word),
+        None => (client, word),
+    };
+    let id = session_of(&client, word)?;
+    Ok((client, id))
 }
 
 /// The session a person means: its id, or as much of the start of it as fits no other.

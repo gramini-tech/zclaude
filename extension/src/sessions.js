@@ -1,7 +1,7 @@
-// The sessions of this machine in the editor: each question a team asks, asked once in the window
+// The sessions of every machine in the editor: each question a team asks, asked once in the window
 // in front, and the Sessions list: a team's page in the console, a new session in this folder.
 //
-// The teams and their questions come from `GET sessions` (teams.js says what they are); an answer is
+// The teams and their questions come from `GET machines` (teams.js says what they are); an answer is
 // an order like any surface's, sent from the editor, and the first answer wins wherever it is given.
 
 "use strict";
@@ -12,7 +12,7 @@ const vscode = require("vscode");
 const { change, isDown, readView, settings, view } = require("./calls.js");
 const { folder, log, sayOutage, state, tell } = require("./host.js");
 const { openConsole, sessionHash } = require("./panel.js");
-const { pickRows, questionOf, questionsOf } = require("./teams.js");
+const { nameOf, pickRows, questionOf, questionsOf } = require("./teams.js");
 const { reportTooOld } = require("./terminal.js");
 
 /** An id of this editor's own, as the daemon makes its own: 16 random bytes as 32 hex characters. */
@@ -25,7 +25,7 @@ const freshId = () => randomBytes(16).toString("hex");
  * since one that is left in the notification list would hold back every later one. Dismissing sends
  * nothing: the team goes on waiting, and the item still counts it. `cdeck.askInEditor` off turns
  * every message off.
- * @param {Array<any> | null} rows the teams of `GET sessions`
+ * @param {Array<any> | null} rows the teams of `GET machines`
  */
 async function askQuestions(rows) {
   state.teams = rows;
@@ -66,7 +66,7 @@ async function put(one, question) {
   const at = buttons.indexOf(await shown);
   if (at === -1) return;
   if (question.buttons[at].value) await sendAnswer(one, question.buttons[at].value);
-  else await openTeam(one.team.lead.opened.id);
+  else await openTeam(nameOf(one.team.lead));
 }
 
 /**
@@ -77,7 +77,9 @@ async function put(one, question) {
  */
 async function sendAnswer({ row, ask }, value) {
   const what = `answer "${ask.title}"`;
-  const path = `sessions/${encodeURIComponent(row.opened.id)}/orders`;
+  // The daemon here passes on what is for another machine.
+  const at = row.at ? `at/${encodeURIComponent(row.at.id)}/` : "";
+  const path = `${at}sessions/${encodeURIComponent(row.opened.id)}/orders`;
   try {
     const reply = await state.daemon.post(path, { id: freshId(), at: "editor", do: "answer", ask: ask.id, value });
     view().forget();
@@ -97,7 +99,7 @@ async function sendAnswer({ row, ask }, value) {
 
 /**
  * The Sessions list: the teams that wait first, then those that work, then the rest, then a new
- * session in this folder. A team's row opens its page in the console. Given a team's id (the item's
+ * session in this folder. A team's row opens its page in the console. Given a team's name (the item's
  * click), that team opens with no list. A daemon without the list shows nothing and says nothing.
  * @param {string} [id]
  */

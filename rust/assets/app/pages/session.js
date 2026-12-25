@@ -2,9 +2,10 @@
 // to steer, stop and rewind it. Everything shown is worked out from the log,
 // read from a cursor; while the line is down, nothing is shown as current.
 
-import { enc, followStream, sendOrder } from "../api.js";
+import { enc, followStream, sendOrder, sessionHash, sessionNamed } from "../api.js";
 import { button, el, inOrder } from "../dom.js";
 import { agoText, lengthText } from "../format.js";
+import { rowsOf } from "../state.js";
 import { createReading } from "../reading.js";
 import { answeredBy, answerText, askCard, assumedRow, authorText, createAnswerer } from "../asks.js";
 import { createComposer, createSettings } from "./composer.js";
@@ -40,12 +41,14 @@ export function answeredByWords(asks) {
   return typed && fields.length === 1 ? { ask, value: (words) => ({ [field.key]: words }) } : null;
 }
 
-function createTeam(id, actions, draft) {
-  const { api } = actions;
+/** `called` is the session's id, after its machine's when that is another one. */
+function createTeam(called, actions, draft) {
+  const { at, id } = sessionNamed(called);
+  const api = at ? actions.api.at(at) : actions.api;
   const reading = createReading();
   const copy = (words) => navigator.clipboard?.writeText(words);
   const cards = new Map();
-  const ctx = { session: id, api, copy, goAsk: (ask) => cards.get(`${id}/${ask}`)?.node.focus() };
+  const ctx = { session: id, at, api, copy, goAsk: (ask) => cards.get(`${id}/${ask}`)?.node.focus() };
   let can = null;
   let members = [];
   let row = null;
@@ -61,7 +64,7 @@ function createTeam(id, actions, draft) {
 
   const answerer = createAnswerer(api, (session, ask) => {
     const held = session === id ? reading.answerTo(ask) : null;
-    return held ?? answeredBy(session, ask, { after: session === id ? reading.seq : 0 });
+    return held ?? answeredBy(session, ask, { after: session === id ? reading.seq : 0, base: api.base });
   });
 
   const hooks = {
@@ -83,7 +86,7 @@ function createTeam(id, actions, draft) {
   const title = el("h1", { text: "reading…" });
   const state = el("span", { class: "pill state", role: "status" });
   const facts = el("span", { class: "muted small" });
-  const used = el("a", { class: "link small", href: `#stats/${enc(id)}`, text: "usage" });
+  const used = el("a", { class: "link small", href: `#stats/${at ? `${enc(at)}/` : ""}${enc(id)}`, text: "usage" });
   const pills = el("div", { class: "members" });
   const wentOn = el("a", { class: "link" });
   const banner = el("p", { class: "notice error", role: "status", hidden: true });
@@ -188,15 +191,16 @@ function createTeam(id, actions, draft) {
     banner.className = `notice ${down || missing ? "error" : ""}`.trim();
     if (!down && !missing && gone) {
       banner.textContent = "This session went on as ";
-      wentOn.setAttribute("href", `#session/${enc(movedTo.opened.id)}`);
+      wentOn.setAttribute("href", sessionHash(movedTo.opened.id, at));
       wentOn.textContent = `${project(movedTo.opened.cwd)}: ${movedTo.now.title || movedTo.opened.id}`;
       banner.append(wentOn, ".");
       return;
     }
     const life = Math.max(lastBeat, view.atMs);
     const queued = composer.queuedCount();
+    const cut = row?.at && !row.at.up ? `${row.at.label} cannot be reached.` : "Not connected.";
     banner.textContent = [
-      down ? `⚠ Not connected. retrying in ${Math.max(0, Math.ceil((retryAt - Date.now()) / 1000))} s` : missing,
+      down ? `⚠ ${cut} retrying in ${Math.max(0, Math.ceil((retryAt - Date.now()) / 1000))} s` : missing,
       down && life ? `last sign of life ${agoText(life)}` : "",
       down && queued ? `${queued} queued` : "",
     ]
@@ -229,7 +233,7 @@ function createTeam(id, actions, draft) {
     const count = view.open + view.closed > 0 ? `${view.closed}/${view.open + view.closed} done` : "";
     facts.textContent = [
       project(opened.cwd),
-      opened.machine,
+      row?.at?.label ?? opened.machine,
       opened.image && "in a box",
       opened.harness,
       opened.profile,
@@ -245,9 +249,9 @@ function createTeam(id, actions, draft) {
     const links = members.map((team) => {
       const [symbol] = STATES[team.now.state] ?? ["·"];
       const name = team.now.title || team.opened.id;
-      return el("a", { class: "pill", href: `#session/${enc(team.opened.id)}`, text: `${symbol} ${name}` });
+      return el("a", { class: "pill", href: sessionHash(team.opened.id, at), text: `${symbol} ${name}` });
     });
-    if (root && root !== id) links.unshift(el("a", { class: "pill", href: `#session/${enc(root)}`, text: "↑ lead" }));
+    if (root && root !== id) links.unshift(el("a", { class: "pill", href: sessionHash(root, at), text: "↑ lead" }));
     pills.replaceChildren(...links);
   }
 
@@ -311,6 +315,7 @@ function createTeam(id, actions, draft) {
   }
 
   const stream = followStream({
+    base: api.base,
     path: `/sessions/${enc(id)}/events`,
     query: () => ({ after: pending.at(-1)?.seq ?? reading.seq }),
     onEvent: receive,
@@ -336,7 +341,7 @@ function createTeam(id, actions, draft) {
       loading.hidden = true;
       missing =
         status === 404
-          ? "There is no such session on this machine."
+          ? `There is no such session on ${at ? "that" : "this"} machine.`
           : "This page's session has ended: open it again with `cdeck open`.";
       paint();
     },
@@ -369,10 +374,10 @@ function createTeam(id, actions, draft) {
   setTimeout(() => composer.box.focus(), 0);
 
   return {
-    id,
+    name: called,
     node,
     update(data) {
-      const teams = data.sessions?.teams ?? [];
+      const teams = rowsOf(data.machines);
       row = teams.find((team) => team.opened.id === id) ?? null;
       members = teams.filter((team) => team.opened.root === id && team.opened.id !== id);
       movedTo = teams.find((team) => team.opened.moved_from === id) ?? null;
@@ -394,7 +399,7 @@ export function createSessionPage(actions) {
   return {
     kept: true,
     render(data) {
-      if (team?.id !== data.name) {
+      if (team?.name !== data.name) {
         team?.stop();
         if (!drafts.has(data.name)) drafts.set(data.name, { words: "", queue: [] });
         team = createTeam(data.name, actions, drafts.get(data.name));

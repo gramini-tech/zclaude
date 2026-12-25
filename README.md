@@ -1,6 +1,6 @@
 # cdeck
 
-One command deck for the coding sessions on your machine. Run [Claude Code](https://claude.com/claude-code) on more
+One command deck for the coding sessions on all your machines. Run [Claude Code](https://claude.com/claude-code) on more
 than one account and keep a session going across them, or run cdeck's own harness, Native, on nearly any provider. See
 what every session does, answer what it asks and give it work, from a terminal, a browser or your editor.
 
@@ -877,6 +877,8 @@ cdeck run --in none "..."                # ... on the machine itself, where the 
 cdeck sessions                           # what is open, and the ids; the start of an id is enough
 cdeck attach 3f2a                        # see a session and talk to it here; Ctrl-C twice leaves it at work
 cdeck move 3f2a --as personal            # another account or harness goes on with its work
+cdeck machines                           # your other machines: reached or not, their room, what waits there
+cdeck attach lab/3f2a                    # a session of another machine, on this terminal
 cdeck open                               # the deck in a browser
 cdeck acp                                # what an editor starts (Zed, JetBrains): cdeck setup editor --acp
 ```
@@ -907,6 +909,14 @@ Xcode stays on the machine itself.
 **The deck** is the console's Sessions page. Open questions stand at the top, the longest wait first, then a card for
 each session, of Claude Code as of Native. A session opens with its whole history and its live turn, and takes what you
 type. The first answer to a question counts, wherever it was given.
+
+**The deck is over all your machines.** Machines that share one [sync](#sync-the-same-profiles-on-every-machine) vault
+find each other over any network that connects them (a LAN, Tailscale, another VPN), with nothing to set up, and each
+shows the teams of all. You read, answer, steer and start a session of another machine as if you sat there; it works,
+and keeps its history, where it was started. One that cannot be reached is shown as it was, with its age. Machines speak
+TLS 1.3 with each other, each side holding the other's key from the vault, and one may ask another for its teams and
+nothing else: no account, setting or login. A machine that nobody can dial, behind NAT or with
+`CDECK_LISTEN=local`, dials out and is led over its own line. `cdeck machines remove <name>` cuts a lost one off.
 
 **A question seldom stops the work.** Native says what it recommends. What can be undone it does at once, marked as
 assumed, and you can overturn it. What cannot be undone waits for you, while the other items go on.

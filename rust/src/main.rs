@@ -144,8 +144,10 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.command.as_str() {
         "launch" | "exec" => cdeck::launch::command(parsed, env),
         "account" => cdeck::accounts::command(parsed, env),
-        "use" | "pin" | "mode" | "off" | "on" | "usage" | "stats" | "sessions" | "run" | "box"
-        | "move" | "house" | "remember" | "rules" => cdeck::ops::command(parsed, env),
+        "use" | "pin" | "mode" | "off" | "on" | "usage" | "stats" | "sessions" | "machines"
+        | "run" | "box" | "move" | "house" | "remember" | "rules" => {
+            cdeck::ops::command(parsed, env)
+        }
         "attach" => cdeck::deck::run::attach(parsed, env),
         "acp" => cdeck::acp::command(parsed, env),
         "sync" => cdeck::sync::command(parsed, env),
@@ -256,25 +258,6 @@ fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
 }
 
 // `cdeck open` (the console's one-time link) lives with the host: host/console.rs.
-
-/// The names a peer from the network may call this machine: its host name,
-/// `<host>.local` (Bonjour), and any listed in `CDECK_LISTEN_NAMES` (comma
-/// separated, e.g. a Tailscale `MagicDNS` name). IP addresses need no listing.
-fn own_names(configured: Option<&str>) -> Vec<String> {
-    let host = cdeck::model::router_state::hostname().to_lowercase();
-    let short = host.split('.').next().unwrap_or(&host).to_owned();
-    let mut names = vec![host.clone(), format!("{short}.local"), short];
-    names.extend(
-        configured
-            .unwrap_or_default()
-            .split(',')
-            .map(|n| n.trim().to_lowercase())
-            .filter(|n| !n.is_empty()),
-    );
-    names.sort();
-    names.dedup();
-    names
-}
 
 /// What the router's machine layer sees, read only: accounts with the tiers each can take,
 /// the ranking per tier, Z.ai profiles and local servers. Nothing is written.
@@ -408,6 +391,19 @@ fn upstream() -> String {
     named
 }
 
+/// The router with its lines to the other machines, which are kept from here on.
+fn with_links(mut router: Router, home: &Home) -> Arc<Router> {
+    let links = Arc::new(cdeck::link::Links::new(
+        home.clone(),
+        Env::process(),
+        cdeck::link::Pace::USUAL,
+    ));
+    router.links = Some(Arc::clone(&links));
+    let router = Arc::new(router);
+    tokio::spawn(cdeck::link::keeper::keep(links, Arc::clone(&router)));
+    router
+}
+
 async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     let settings = cdeck::model::settings::read(&home);
     let listen = server::Listen::from_setting(settings.get("CDECK_LISTEN"));
@@ -428,7 +424,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     }
     router.home = Some(home.root().to_owned());
     router.tiers = cdeck::model::tiers::Tiers::load(&home);
-    router.names = own_names(settings.get("CDECK_LISTEN_NAMES"));
+    router.names = cdeck::link::book::own_names(settings.get("CDECK_LISTEN_NAMES"));
     if listen == server::Listen::All {
         tracing::info!(names = ?router.names, "listening on every interface; other machines need the router token");
     }
@@ -474,7 +470,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             &home.router_dir().join("affinity.json"),
             state.started_at_ms,
         );
-    let router = Arc::new(router);
+    let router = with_links(router, &home);
     let keep_router = Arc::clone(&router);
     let _following = cdeck::router::ranker::start(&router, machine, &home);
     let sessions = router.sessions.clone();

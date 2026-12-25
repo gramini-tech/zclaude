@@ -17,6 +17,10 @@ pub enum SyncError {
         "The vault in Drive was made again, and this machine's key does not open it. Run `cdeck sync off`, then `cdeck sync on` to join the new one."
     )]
     WrongVaultKey,
+    #[error(
+        "This machine was removed on another one, so it no longer syncs and no other machine talks to it. `cdeck sync on` asks to join again."
+    )]
+    Removed,
     /// No answer came: this machine is offline or just awake, or the service (named) is down.
     #[error("{0} cannot be reached; sync tries again by itself")]
     Unreachable(&'static str),

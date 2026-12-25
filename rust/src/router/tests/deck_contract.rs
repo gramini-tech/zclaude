@@ -13,6 +13,7 @@ use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 
 use crate::harness::{Place, testkit};
+use crate::link::{Links, keeper};
 use crate::model::api::{Call, Ctx, Reply};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -59,7 +60,7 @@ pub fn reply(block: &Value, delta: &Value, stop: &str) -> String {
     ])
 }
 
-fn model() -> String {
+pub fn model() -> String {
     let (url, _) = http_server(|request| {
         let text = if request.body.contains("tool_result") {
             reply(
@@ -108,6 +109,14 @@ impl Machine {
 
     /// One whose model is at `model`.
     pub async fn with(model: String) -> Self {
+        Self::linked(model, |_, _| None).await
+    }
+
+    /// One that has lines to others, as `links` keeps them for its home and port.
+    pub async fn linked(
+        model: String,
+        links: impl FnOnce(&Home, u16) -> Option<Arc<Links>>,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("work")).unwrap();
         std::fs::write(dir.path().join("work/a.txt"), "x").unwrap();
@@ -142,7 +151,14 @@ impl Machine {
             }],
             ..Snapshot::default()
         };
+        router.links = links(
+            &Home::at(dir.path().join("cdeck")),
+            url.rsplit(':').next().unwrap().parse().unwrap(),
+        );
         let router = Arc::new(router);
+        if let Some(links) = &router.links {
+            tokio::spawn(keeper::keep(Arc::clone(links), Arc::clone(&router)));
+        }
         tokio::spawn(server::serve(listener, Arc::clone(&router)));
         Self {
             dir,
@@ -206,8 +222,19 @@ impl Machine {
         after: u64,
         last: impl Fn(&Value) -> bool,
     ) -> Vec<Value> {
+        self.read_at(&format!("sessions/{session}"), after, last)
+            .await
+    }
+
+    /// The same of the session at `path`, which may be on another machine.
+    pub async fn read_at(
+        &self,
+        path: &str,
+        after: u64,
+        last: impl Fn(&Value) -> bool,
+    ) -> Vec<Value> {
         let reading = async {
-            let path = format!("sessions/{session}/events?after={after}");
+            let path = format!("{path}/events?after={after}");
             let mut body = self
                 .request("GET", &path, TOKEN)
                 .send()

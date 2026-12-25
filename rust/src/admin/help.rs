@@ -24,7 +24,8 @@ Manage accounts                                                    cdeck help ac
 
 See usage and what is running                                      cdeck help usage
   cdeck usage                   each account's five-hour and weekly windows, and when they reset
-  cdeck sessions                what is running, on which account
+  cdeck sessions                what is running, on which account, on every machine
+  cdeck machines                your machines, whether each is reached, and what waits there
 
 Route requests across accounts and models                          cdeck help router
   cdeck router on|off|status|log ...
@@ -113,9 +114,9 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   image = "..." or file = "<Containerfile>", gpu, usb and network (true
                                   or false), devices = ["/dev/..."], memory = "32g" and cpus = 8
 
-  cdeck attach <session> [--plain]
-                                the session on this terminal: all that was said and done, and what
-                                  it does now. Enter says something, also in the middle of a turn;
+  cdeck attach [<machine>/]<session> [--plain]
+                                the session on this terminal, also one of another machine: all
+                                  that was said and done, and what it does now. Enter says something, also in the middle of a turn;
                                   Esc twice stops it; 1 to 9 answer a question; Ctrl-] is the
                                   account menu. /show 12 prints the whole of output #12, and
                                   /help lists the rest. Leaving it with Ctrl-C twice leaves the
@@ -245,14 +246,23 @@ const USAGE: &str = r"See usage and what is running
   cdeck usage [--force]         each account's five-hour window, its week, any per-model weekly
                                   limit, and how long until each resets; --force skips the
                                   one-minute cache
-  cdeck sessions [--json]       the sessions of `cdeck run`, and every Claude Code running here:
-                                  what each is on, and whether it is working or idle
+  cdeck sessions [--json]       the sessions of every machine, and every Claude Code running here:
+                                  what each is on, and whether it is working or idle. One of
+                                  another machine is named <machine>/<id>, here and in
+                                  `cdeck attach`, `move`, `stats`, `sessions stop` and `rm`
   cdeck sessions stop <id>      end a session (--all: every one that runs); its history stays
   cdeck sessions rm <id>        remove a session's history and those of its children (--yes)
   cdeck sessions export <id>    its events as lines of JSON
   cdeck stats [<session>]       what was used and what it went on, by account, purpose and session;
                                   what was read again though it was cached; how long questions
                                   waited for you. --days <n> (7), at most 90; --json
+
+  cdeck machines [--json]       your machines: whether each is reached, or since when it is not,
+                                  its load and free memory, its teams and the questions that wait
+                                  there. The machines of one `cdeck sync` vault find each other
+                                  over any network that connects them, encrypted
+  cdeck machines remove <name>  no machine talks to it again and it stops syncing; its teams and
+                                  files stay on it (--yes)
 
   A session is kept for 90 days after its last event, and the whole of what its commands printed
   for 7. The files of your project are never part of it.
@@ -413,7 +423,7 @@ const SELF: &str = r"cdeck itself
 fn topic_of(word: &str) -> &str {
     match word {
         "use" | "pin" => "switch",
-        "sessions" => "usage",
+        "sessions" | "machines" => "usage",
         "attach" | "acp" | "move" | "box" | "house" | "remember" | "rules" => "run",
         "launch" => "start",
         "open" => "router",

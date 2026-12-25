@@ -418,8 +418,10 @@ fn a_foreign_file_that_landed_during_a_round_is_one_more_round_but_the_machines_
 fn the_fingerprint_is_the_times_of_the_files_a_local_change_writes() {
     let m = machine();
     let none = local_fingerprint(&m.home, &m.env);
-    let (times, config) = none.rsplit_once(",c").unwrap();
+    let (times, rest) = none.split_once(",c").unwrap();
     assert_eq!(times, "0,0,0");
+    let (config, addresses) = rest.split_once(",a").unwrap();
+    assert!(!addresses.contains("127.0.0.1"), "{addresses}");
     assert_eq!(
         config.len(),
         16,
@@ -436,5 +438,8 @@ fn the_fingerprint_is_the_times_of_the_files_a_local_change_writes() {
     std::fs::create_dir_all(&claude).unwrap();
     std::fs::write(claude.join("CLAUDE.md"), "rules\n").unwrap();
     let two = local_fingerprint(&m.home, &m.env);
-    assert_ne!(two.rsplit_once(",c").unwrap().1, config);
+    assert!(!two.contains(config));
+    // So does another way to dial this machine.
+    std::fs::write(m.home.root().join("settings"), "CDECK_LISTEN_NAMES=a.b\n").unwrap();
+    assert!(local_fingerprint(&m.home, &m.env).contains("a.b"));
 }

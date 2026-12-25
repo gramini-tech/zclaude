@@ -3,7 +3,7 @@
 // change. No kind of event is special: the feed says "something changed", and
 // the page reads its own data again.
 
-import { enc } from "./api.js";
+import { enc, sessionNamed } from "./api.js";
 
 /**
  * What each page reads. An event of any kind re-reads the open page's keys,
@@ -14,9 +14,9 @@ const PAGE_READS = {
   profiles: ["profiles"],
   profile: ["profile", "profiles", "login"],
   add: ["profiles", "login", "providers"],
-  sessions: ["use", "sessions", "profiles"],
+  sessions: ["use", "sessions", "profiles", "machines"],
   // A session page reads its own log; this is what says whether its worker and its members are there.
-  session: ["sessions"],
+  session: ["machines"],
   stats: ["stats"],
   router: ["router", "overview", "mode", "state", "log"],
   roles: ["roles"],
@@ -43,7 +43,10 @@ export const isDays = (name) => /^\d{1,3}$/u.test(name);
 /** What that hash names as the daemon's query; the usual days where it names nothing. */
 export function statsPath(name) {
   if (!name) return "/stats";
-  return `/stats?${isDays(name) ? "days" : "session"}=${enc(name)}`;
+  if (isDays(name)) return `/stats?days=${enc(name)}`;
+  // What a team used is counted on the machine that it works on.
+  const { at, id } = sessionNamed(name);
+  return `${at ? `/at/${enc(at)}` : ""}/stats?session=${enc(id)}`;
 }
 
 export const EVERYTHING = [
@@ -54,6 +57,7 @@ export const EVERYTHING = [
   "profile",
   "use",
   "sessions",
+  "machines",
   "stats",
   "router",
   "mode",
@@ -91,8 +95,10 @@ export function createStore(api) {
     profile: null,
     use: null,
     sessions: null,
-    /** When `sessions` was last read: what is shown of the teams is that old. */
-    sessionsAt: 0,
+    /** `GET machines`: this machine and the others, each with its room and its teams. */
+    machines: null,
+    /** When `machines` was last read: what is shown of the teams is at least that old. */
+    machinesAt: 0,
     /** `GET stats` for what the hash names: blocks. */
     stats: null,
     router: null,
@@ -149,7 +155,10 @@ export function createStore(api) {
     },
     sessions: async () => {
       data.sessions = await api.get("/sessions");
-      data.sessionsAt = Date.now();
+    },
+    machines: async () => {
+      data.machines = await api.get("/machines");
+      data.machinesAt = Date.now();
     },
     stats: async () => {
       data.stats = await api.get(statsPath(route.name));
@@ -326,6 +335,12 @@ export function createStore(api) {
   };
   return store;
 }
+
+/**
+ * Every session of every machine. One of another machine says where it is
+ * (`at`: the machine's id, label, whether it is reached and when it was last).
+ */
+export const rowsOf = (machines) => (machines?.machines ?? []).flatMap((one) => one.is?.teams ?? []);
 
 /** The tiers in the order the page shows them, then any other the daemon names. */
 export function tiersOf(ranking) {

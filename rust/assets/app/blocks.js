@@ -2,7 +2,7 @@
 // Ref. A kind from a newer version is shown by its own words. What is long or
 // kept in a pile is read only when somebody opens it.
 
-import { enc } from "./api.js";
+import { API, enc, sessionHash } from "./api.js";
 import { button, el, fill, text } from "./dom.js";
 import { count, lengthText } from "./format.js";
 import { markdown, safeLink } from "./markdown.js";
@@ -70,9 +70,9 @@ export function refNode(ref, ctx) {
     case "commit":
       return el("code", { title: ref.hash, text: ref.hash.slice(0, 9) });
     case "session":
-      return el("a", { class: "link", href: `#session/${enc(ref.session)}`, text: `session ${ref.session}` });
+      return el("a", { class: "link", href: sessionHash(ref.session, ctx.at), text: `session ${ref.session}` });
     case "event":
-      return el("a", { class: "link", href: `#session/${enc(ref.session)}`, text: `event ${ref.seq}` });
+      return el("a", { class: "link", href: sessionHash(ref.session, ctx.at), text: `event ${ref.seq}` });
     case "pile":
       return outputBlock({ pile: ref.pile, from: 0, len: 0, exit: null }, ctx, true);
     case "ask":
@@ -350,7 +350,12 @@ function outputBlock(block, ctx, open = false) {
 }
 
 function imageBlock({ pile, alt }, ctx) {
-  const image = el("img", { class: "shot", src: `/__cdeck/api${pilePath(ctx.session, pile)}`, alt, loading: "lazy" });
+  const image = el("img", {
+    class: "shot",
+    src: `${ctx.api?.base ?? API}${pilePath(ctx.session, pile)}`,
+    alt,
+    loading: "lazy",
+  });
   image.addEventListener("error", () => {
     image.replaceWith(el("p", { class: "muted", text: `image #${pile}: ${alt} (it cannot be shown here)` }));
   });

@@ -20,6 +20,7 @@ const hrefs = (node) => node.byTag("A").map((a) => a.getAttribute("href"));
 test("usage: the hash names days or a session, and the daemon is asked for just that", () => {
   assert.equal(statsPath(""), "/stats");
   assert.equal(statsPath("30"), "/stats?days=30");
+  assert.equal(statsPath("m2/s1"), "/at/m2/stats?session=s1", "counted where it works");
   // A session's name may be all digits; it is longer than any number of days.
   assert.equal(statsPath("01234567890123456789012345678901"), "/stats?session=01234567890123456789012345678901");
 });

@@ -74,7 +74,7 @@ test("whatever kind of change the daemon announces, the open page is re-read", a
   await after({ kind: "profiles", name: "work" }, "profile", ["/profiles", "/profiles/work", "/profiles/work/login"]);
 
   await store.open("sessions");
-  await after({ kind: "session" }, "sessions", ["/profiles", "/sessions", "/use"]);
+  await after({ kind: "session" }, "sessions", ["/machines", "/profiles", "/sessions", "/use"]);
 
   reads.length = 0;
   await store.open("router");

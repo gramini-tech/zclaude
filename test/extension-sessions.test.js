@@ -150,7 +150,7 @@ const NOW = Date.parse("2026-12-25T10:00:00Z");
 const MINUTE = 60_000;
 const HEX_ID = /^[0-9a-f]{32}$/u;
 
-/** A session as `GET sessions` lists it. */
+/** A session as `GET machines` lists it. */
 function row(
   id,
   { state = "idle", title = id, asks = [], at = NOW, cwd = `/work/${id}`, place = "terminal", parent = null } = {},
@@ -229,7 +229,8 @@ const frameOf = (panel) => /<iframe src="([^"]+)"/u.exec(panel.webview.html)[1];
 const policyOf = (panel) => /Content-Security-Policy" content="([^"]+)"/u.exec(panel.webview.html)[1];
 const noRoute = () => new ApiError("refused", "no such route", { status: 404 });
 /** A daemon that lists these teams. */
-const withTeams = (rows) => (state.daemon = fakeDaemon({ sessions: { teams: rows } }));
+const withTeams = (rows) =>
+  (state.daemon = fakeDaemon({ machines: { api: 1, machines: [{ me: true, is: { teams: rows } }, { is: null }] } }));
 
 beforeEach(() => {
   Object.assign(editor, {
@@ -414,7 +415,7 @@ describe("the Sessions list", () => {
   });
 
   it("a daemon without the list: a refresh hides the item, the command opens nothing and says nothing", async () => {
-    state.daemon = fakeDaemon({ sessions: noRoute() });
+    state.daemon = fakeDaemon({ machines: noRoute() });
     await refresh();
     assert.equal(state.teamsItem.shown, false);
     await sessions();
@@ -592,5 +593,33 @@ describe("the words of a question", () => {
     assert.equal(said("It failed.\n"), "Question from a: Which way?\n\nIt failed.");
     assert.equal(said("x".repeat(800)).length, "Question from a: Which way?\n\n".length + 701);
     assert.equal(said(undefined), "Question from a: Which way?", "a daemon that sends none");
+  });
+});
+
+describe("another machine's teams", () => {
+  const lab = (up = true) => ({ id: "m2", label: "lab", up, seen_ms: NOW - 120 * MINUTE });
+
+  it("are counted, named with their machine, opened and answered there", async () => {
+    const there = { ...row("a", { asks: [permit("p", NOW - MINUTE)], cwd: "/w/shop" }), at: lab() };
+    editor.answers.warning = (...items) => items[0];
+    withTeams([row("b", { state: "working" }), there]);
+    await refresh();
+    assert.equal(state.teamsItem.text, "$(question) 1");
+    assert.deepEqual(state.teamsItem.command.arguments, ["m2/a"]);
+    assert.equal(state.daemon.calls[0].path, "at/m2/sessions/a/orders");
+    const first = pickRows({ rows: [there], folder: "/w/shop", now: NOW }).find((one) => one.id);
+    assert.match(first.description, /^lab · shop/u);
+    const [question] = questionsOf([there]);
+    assert.match(questionOf(question).text, /^Question from lab · shop: Run the tests\?/u);
+    await sessions("m2/a");
+    assert.match(frameOf(editor.panels[0]), /#session\/m2\/a$/u);
+  });
+
+  it("wait for nobody while their machine is not reached, and say since when", () => {
+    const rows = [{ ...row("a", { state: "waiting", asks: [permit("p", NOW)] }), at: lab(false) }];
+    assert.equal(itemText(tallyOf(rows)), null);
+    assert.equal(questionsOf(rows).length, 0);
+    const first = pickRows({ rows, folder: null, now: NOW }).find((one) => one.id);
+    assert.match(first.description, /its machine is not reached, last seen 2 h ago/u);
   });
 });

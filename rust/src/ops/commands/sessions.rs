@@ -75,22 +75,35 @@ fn line(session: &Value, width: usize, now: f64, marks: &view::Marks) -> String 
     )
 }
 
-/// How many of the daemon's sessions are listed; `--json` has them all.
+/// How many of the deck's sessions are listed; `cdeck machines --json` has them all.
 const TEAMS: usize = 12;
 
-/// A session of the daemon's as a line: the start of its id, which `cdeck move` and
-/// `cdeck run --resume` take for it, what it does, and what it is about.
-fn team(team: &Value, now: f64, marks: &view::Marks) -> String {
+/// What the commands take for a session: the start of its id, after its machine when that is
+/// another one.
+fn name_of(team: &Value) -> String {
+    let field = |at: &str| team.pointer(at).and_then(Value::as_str);
+    let id: String = field("/opened/id")
+        .unwrap_or_default()
+        .chars()
+        .take(8)
+        .collect();
+    field("/at/label").map_or(id.clone(), |label| format!("{label}/{id}"))
+}
+
+/// A session of a daemon's as a line: its name, what it does, and what it is about.
+fn team(team: &Value, width: usize, now: f64, marks: &view::Marks) -> String {
     let field = |at: &str| team.pointer(at).and_then(Value::as_str).unwrap_or_default();
     let grey = |text: &str| style(text, Style::Grey);
     let state = field("/now/state");
+    let is_away = team.pointer("/at/up") == Some(&Value::Bool(false));
     let dot = match state {
+        // What it was doing when its machine was last reached.
+        _ if is_away => grey(&marks.dots.2.to_string()),
         "working" => style(&marks.dots.0.to_string(), Style::Green),
         "waiting" => style("?", Style::Yellow),
         "failed" => style("!", Style::Red),
         _ => grey(&marks.dots.1.to_string()),
     };
-    let id: String = field("/opened/id").chars().take(8).collect();
     let at = team.pointer("/now/at_ms").and_then(Value::as_f64);
     let title = match field("/now/title") {
         "" => "nothing said yet",
@@ -100,35 +113,42 @@ fn team(team: &Value, now: f64, marks: &view::Marks) -> String {
         "" => String::new(),
         name => format!(" as {name}"),
     };
+    let away = if is_away { ", not reached now" } else { "" };
     let place = format!(
-        "{}{account} in {}",
+        "{}{account} in {}{away}",
         field("/opened/harness"),
         field("/opened/cwd")
     );
     format!(
         "{dot} {}  {} {} {title} {}",
-        pad(&id, 8),
+        pad(&name_of(team), width),
         pad(state, 8),
         grey(&pad(&elapsed(at.unwrap_or(0.0), now), 9)),
         grey(&place)
     )
 }
 
-/// The daemon's sessions that are not over. Whether there was any.
-fn teams(overview: &Value) -> bool {
-    let all = overview.get("teams").and_then(Value::as_array);
-    let open: Vec<&Value> = all
+/// The sessions of every machine that are not over, the one active last first. Whether there was
+/// any.
+fn teams(deck: &Value) -> bool {
+    let machines = deck.get("machines").and_then(Value::as_array);
+    let mut open: Vec<&Value> = machines
         .into_iter()
+        .flatten()
+        .filter_map(|machine| machine.pointer("/is/teams")?.as_array())
         .flatten()
         .filter(|t| t.pointer("/now/state").and_then(Value::as_str) != Some("closed"))
         .collect();
+    open.sort_by_key(|t| std::cmp::Reverse(t.pointer("/now/at_ms").and_then(Value::as_i64)));
+    let shown = open.iter().take(TEAMS);
+    let width = shown.map(|t| name_of(t).chars().count()).max().unwrap_or(0);
     let (now, marks) = (crate::model::time::now_js(), view::Marks::for_stdout());
     for one in open.iter().take(TEAMS) {
-        cli::out(&team(one, now, &marks));
+        cli::out(&team(one, width, now, &marks));
     }
     if open.len() > TEAMS {
         cli::info(&format!(
-            "{} older ones: cdeck sessions --json",
+            "{} older ones: cdeck machines --json",
             open.len() - TEAMS
         ));
     }
@@ -136,7 +156,8 @@ fn teams(overview: &Value) -> bool {
 }
 
 pub fn sessions(parsed: &Parsed, env: &Env) -> Outcome {
-    let overview = connect(env)?.get("sessions")?;
+    let client = connect(env)?;
+    let overview = client.get("sessions")?;
     if parsed.flag("json") {
         cli::print_json(&overview);
         return Ok(exit::OK);
@@ -147,13 +168,13 @@ pub fn sessions(parsed: &Parsed, env: &Env) -> Outcome {
         .into_iter()
         .flatten()
         .collect();
-    let has_teams = teams(&overview);
+    let has_teams = teams(&client.get("machines")?);
     if list.is_empty() {
         if has_teams {
             return Ok(exit::OK);
         }
         cli::info("Nothing is running.");
-        cli::info("Sessions started by cdeck are tracked here; this machine only.");
+        cli::info("Sessions started by cdeck are tracked here, on every machine of the deck.");
         return Ok(exit::OK);
     }
     let width = list
@@ -226,10 +247,19 @@ mod tests {
         });
         let now = 1_000.0 + 3.0 * 3_600_000.0;
         assert_eq!(
-            team(&one, now, &view::UNICODE),
+            team(&one, 8, now, &view::UNICODE),
             "? 01234567  waiting  3h ago    Fix it native as work in /w"
         );
-        assert!(!teams(&json!({"teams": [{"now": {"state": "closed"}}]})));
+        let deck = |state: &str| json!({"machines": [{"is": null}, {"is": {"teams": [{"now": {"state": state}}]}}]});
+        assert!(!teams(&deck("closed")) && teams(&deck("idle")));
+
+        // On another machine it is named with it, and says when that cannot be reached.
+        let mut there = one;
+        there["at"] = json!({"id": "m2", "label": "lab", "up": false});
+        assert_eq!(
+            team(&there, 12, now, &view::UNICODE),
+            "· lab/01234567  waiting  3h ago    Fix it native as work in /w, not reached now"
+        );
     }
 
     #[test]

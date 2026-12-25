@@ -106,8 +106,10 @@ const READS = {
   profiles: readProfiles,
   usage: readUsage,
   use: () => optional("use"),
-  // Every team with what it is doing, beside the counts by account.
+  // The counts by account.
   sessions: () => optional("sessions", {}, { quiet: true }),
+  // Every machine with every team and what it is doing.
+  machines: () => optional("machines", null, { quiet: true }),
   router: readRouter,
   sync: readSync,
   roles: readRoles,
@@ -123,16 +125,16 @@ function view() {
 /**
  * Everything the bar and the menu draw from, up to date: `entries` is every account with its
  * usage, `chosen` what a session in this window's folder starts on, `busy` the sessions per row,
- * `teams` every team with what it is doing (null from a daemon without the list).
+ * `teams` every team of every machine with what it is doing (null from a daemon without the list).
  */
 async function readView() {
-  const { profiles, usage, use, sessions, router, sync, roles, mode } = await view().current();
+  const { profiles, usage, use, sessions, machines, router, sync, roles, mode } = await view().current();
   const entries = withUsage(profiles, usage);
   return {
     entries,
     chosen: use ? selection(use, folder()) : null,
     busy: busyByName(entries, sessions),
-    teams: Array.isArray(sessions?.teams) ? sessions.teams : null,
+    teams: Array.isArray(machines?.machines) ? machines.machines.flatMap((one) => one.is?.teams ?? []) : null,
     router,
     sync,
     roles,

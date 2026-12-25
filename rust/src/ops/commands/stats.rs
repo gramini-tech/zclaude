@@ -2,7 +2,7 @@
 
 use std::io::IsTerminal as _;
 
-use super::{connect, session_of};
+use super::{connect, session_at};
 use crate::model::api::query_value;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
@@ -16,13 +16,15 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         return Err(CliError::usage("Name one session.")
             .with_hint("cdeck stats [<session>] [--days <n>] [--json]"));
     }
-    let client = connect(env)?;
+    let mut client = connect(env)?;
     let mut query = Vec::new();
     if let Some(days) = parsed.value("days") {
         query.push(format!("days={}", query_value(days)));
     }
     if let Some(word) = parsed.arg(0) {
-        query.push(format!("session={}", session_of(&client, word)?));
+        let id;
+        (client, id) = session_at(client, word)?;
+        query.push(format!("session={id}"));
     }
     let said = client.get(&format!("stats?{}", query.join("&")))?;
     if parsed.flag("json") {

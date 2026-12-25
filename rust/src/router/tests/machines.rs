@@ -1,0 +1,412 @@
+//! Several machines and one deck: each with its own home, daemon and key, made known to each
+//! other by rounds of sync on one vault, and dialled through relays that a test can cut.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
+
+use super::deck_contract::{Machine, TOKEN, is, kinds, model};
+use crate::link::book::{Book, Here, exchange, names_of, path, was_removed};
+use crate::link::{Links, Pace};
+use crate::model::env::Env;
+use crate::model::paths::Home;
+use crate::model::router_state::{RouterState, hostname};
+use crate::sync::crypto::{create_device_key, encode_key, seal};
+use crate::sync::drive::Drive as _;
+use crate::sync::drive::memory::MemoryDrive;
+use crate::sync::error::SyncError;
+use crate::sync::ops;
+use crate::sync::secrets::{Secret, Secrets};
+use crate::sync::state;
+
+const KEY: [u8; 32] = [7; 32];
+const QUICK: Pace = Pace {
+    first_ms: 50,
+    most_ms: 200,
+    offer_ms: 150,
+    look_ms: 30,
+};
+
+/// A way to a daemon that can be cut and mended.
+struct Relay {
+    port: u16,
+    to: u16,
+    running: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl Relay {
+    fn over(listener: TcpListener, to: u16) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut carried = tokio::task::JoinSet::new();
+            loop {
+                let (mut from, _) = listener.accept().await.unwrap();
+                carried.spawn(async move {
+                    let mut there = TcpStream::connect(("127.0.0.1", to)).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut from, &mut there).await;
+                });
+            }
+        })
+    }
+
+    fn to(to: u16) -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let listener = TcpListener::from_std(listener).unwrap();
+        let running = Mutex::new(Some(Self::over(listener, to)));
+        Self { port, to, running }
+    }
+
+    async fn cut(&self) {
+        let running = self.running.lock().unwrap().take().unwrap();
+        running.abort();
+        let _ = running.await;
+    }
+
+    async fn mend(&self) {
+        let listener = TcpListener::bind(("127.0.0.1", self.port)).await.unwrap();
+        *self.running.lock().unwrap() = Some(Self::over(listener, self.to));
+    }
+}
+
+struct Joined {
+    machine: Machine,
+    relay: Relay,
+    home: Home,
+    env: Env,
+}
+
+impl Joined {
+    /// A machine that is in the vault; `is_reachable`: whether others can dial it.
+    async fn new(label: &str, is_reachable: bool) -> Self {
+        let mut made = None;
+        let machine = Machine::linked(model(), |home, port| {
+            let env = Env::from_pairs([
+                ("HOME", home.root().parent().unwrap().to_str().unwrap()),
+                ("CDECK_HOME", home.root().to_str().unwrap()),
+                ("CDECK_NO_KEYCHAIN", "1"),
+                ("USER", "tester"),
+            ]);
+            let relay = Relay::to(port);
+            std::fs::create_dir_all(home.root()).unwrap();
+            let settings = if is_reachable {
+                "CDECK_LISTEN_NAMES=127.0.0.1\n"
+            } else {
+                "CDECK_LISTEN=local\n"
+            };
+            std::fs::write(home.root().join("settings"), settings).unwrap();
+            RouterState {
+                pid: std::process::id(),
+                port: relay.port,
+                token: TOKEN.into(),
+                host: hostname(),
+                started_at_ms: 1,
+            }
+            .write(home)
+            .unwrap();
+            let secrets = Secrets { home, env: &env };
+            secrets.write(Secret::Vault, &encode_key(&KEY)).unwrap();
+            state::update(home, label, |s| s.fsm.state = state::FsmState::Idle).unwrap();
+            let links = Links::new(home.clone(), env.clone(), QUICK);
+            made = Some((relay, home.clone(), env));
+            Some(Arc::new(links))
+        })
+        .await;
+        let (relay, home, env) = made.unwrap();
+        Self {
+            machine,
+            relay,
+            home,
+            env,
+        }
+    }
+
+    fn round(&self, drive: &MemoryDrive) -> Result<(), SyncError> {
+        ops::round_on(drive, &self.home, &self.env).map(|_| ())
+    }
+
+    fn id(&self) -> String {
+        state::read(&self.home, "").unwrap().machine
+    }
+
+    /// The other machine's row in this one's list, once it is as `wanted`.
+    async fn sees(&self, other: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let (status, all) = self
+                .machine
+                .call("GET", "machines", TOKEN, &Value::Null)
+                .await;
+            assert_eq!(status, 200, "{all}");
+            let row = all["machines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == other);
+            if let Some(row) = row.filter(|row| wanted(row)) {
+                return row.clone();
+            }
+            assert!(Instant::now() < until, "{other} is not so in {all:#}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+fn is_up(row: &Value) -> bool {
+    row["up"] == true && !row["seen_ms"].is_null()
+}
+
+/// Two machines that know each other.
+async fn two(second_is_reachable: bool) -> (MemoryDrive, Joined, Joined) {
+    let drive = MemoryDrive::new();
+    let (a, b) = tokio::join!(
+        Joined::new("studio", true),
+        Joined::new("lab", second_is_reachable)
+    );
+    a.round(&drive).unwrap();
+    b.round(&drive).unwrap();
+    a.round(&drive).unwrap();
+    (drive, a, b)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_team_on_another_machine_is_led_from_here() {
+    let (_drive, a, b) = two(true).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    b.sees(&a.id(), is_up).await;
+    let at = |path: &str| format!("at/{there}/{path}");
+
+    let open = json!({"id": "t1", "cwd": b.machine.work(), "harness": "native"});
+    let (status, shown) = a.machine.call("POST", &at("sessions"), TOKEN, &open).await;
+    assert_eq!(status, 200, "{shown}");
+    let say = json!({"id": "p1", "at": "deck", "do": "say",
+        "content": [{"kind": "text", "text": "What is here?"}]});
+    let (status, said) = a
+        .machine
+        .call("POST", &at("sessions/t1/orders"), TOKEN, &say)
+        .await;
+    assert_eq!(status, 200, "{said}");
+    // The one log, read there and read from here, also from the middle.
+    let own = b.machine.read("t1", 0, is("ended")).await;
+    let from_here = a.machine.read_at(&at("sessions/t1"), 0, is("ended")).await;
+    assert_eq!(from_here, own);
+    let rest = a.machine.read_at(&at("sessions/t1"), 3, is("ended")).await;
+    assert_eq!(rest, own[3..]);
+    assert_eq!(kinds(&own).last(), Some(&"ended"));
+
+    // The deck here has the team, without asking for it.
+    let row = a
+        .sees(&there, |row| {
+            row["is"]["teams"][0]["now"]["state"] == "idle"
+        })
+        .await;
+    assert_eq!(row["label"], "lab");
+    assert_eq!(row["is"]["teams"][0]["opened"]["id"], "t1");
+    let where_it_is = &row["is"]["teams"][0]["at"];
+    assert_eq!(
+        (
+            &where_it_is["id"],
+            &where_it_is["label"],
+            &where_it_is["up"]
+        ),
+        (&json!(there), &json!("lab"), &json!(true))
+    );
+    assert_eq!(row["is"]["api"], crate::link::API);
+    let (_, here) = a.machine.call("GET", "sessions", TOKEN, &Value::Null).await;
+    assert_eq!(here["teams"], json!([]), "it lives there alone");
+    // This machine under its own name is the same as without one.
+    let own = format!("at/{}/sessions", a.id());
+    let (status, _) = a.machine.call("GET", &own, TOKEN, &Value::Null).await;
+    assert_eq!(status, 200);
+    let (status, _) = a
+        .machine
+        .call("GET", "at/lab/sessions/t1", TOKEN, &Value::Null)
+        .await;
+    assert_eq!(status, 200, "by its label too");
+
+    for (method, path) in [
+        ("GET", "profiles"),
+        ("GET", "overview"),
+        ("POST", "sync/off"),
+        ("POST", "sessions/t1/work"),
+        ("GET", "at/studio/sessions"),
+        ("GET", "machines"),
+    ] {
+        let (status, body) = a.machine.call(method, &at(path), TOKEN, &json!({})).await;
+        assert_eq!(status, 404, "{method} {path}: {body}");
+    }
+    let (status, _) = a
+        .machine
+        .call("GET", &at("sessions"), "zcr_wrong", &Value::Null)
+        .await;
+    assert_eq!(status, 401, "only who may ask this machine reaches another");
+    let (status, body) = a
+        .machine
+        .call("GET", "at/nobody/sessions", TOKEN, &Value::Null)
+        .await;
+    assert_eq!(status, 404, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_that_nobody_can_dial_is_led_over_a_line_that_it_dialled() {
+    let (_drive, a, b) = two(false).await;
+    let there = b.id();
+    let book = Book::read(&a.home).unwrap();
+    assert_eq!(book.peers[0].addresses, Vec::<String>::new());
+    a.sees(&there, is_up).await;
+    let open = json!({"id": "t1", "cwd": b.machine.work(), "harness": "native"});
+    let path = format!("at/{there}/sessions");
+    let (status, shown) = a.machine.call("POST", &path, TOKEN, &open).await;
+    assert_eq!(status, 200, "{shown}");
+    b.sees(&a.id(), is_up).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_that_is_cut_off_is_shown_with_its_age_and_comes_back() {
+    let (_drive, a, b) = two(true).await;
+    let there = b.id();
+    b.machine.open("t1", "native").await;
+    let has_team = |row: &Value| is_up(row) && row["is"]["teams"][0]["opened"]["id"] == "t1";
+    a.sees(&there, has_team).await;
+    b.sees(&a.id(), is_up).await;
+    tokio::join!(a.relay.cut(), b.relay.cut());
+    let gone = a
+        .sees(&there, |row| row["up"] == false && row["why"].is_string())
+        .await;
+    assert_eq!(gone["is"]["teams"][0]["opened"]["id"], "t1", "{gone}");
+    let seen = gone["seen_ms"].as_i64().unwrap();
+    let path = format!("at/{there}/sessions/t1");
+    let (status, why) = a.machine.call("GET", &path, TOKEN, &Value::Null).await;
+    assert!(status >= 500, "one reads on when it is back: {status}");
+    assert!(why["error"].as_str().unwrap().starts_with("lab"), "{why}");
+    tokio::join!(a.relay.mend(), b.relay.mend());
+    a.sees(&there, |row| {
+        is_up(row) && row["seen_ms"].as_i64() > Some(seen)
+    })
+    .await;
+    let (status, _) = a.machine.call("GET", &path, TOKEN, &Value::Null).await;
+    assert_eq!(status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_machine_is_cut_off_and_leaves_and_is_not_taken_back() {
+    let (drive, a, b) = two(true).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    b.sees(&a.id(), is_up).await;
+    let its_record = drive.text(&names_of(&there)[0]).unwrap();
+    let none = ops::remove_machine_with(&a.home, &drive, &KEY, "nobody").unwrap();
+    assert_eq!(none, None);
+    assert!(ops::remove_machine_with(&a.home, &drive, &KEY, "studio").is_err());
+    let removed = ops::remove_machine_with(&a.home, &drive, &KEY, "LAB").unwrap();
+    assert_eq!(removed.as_deref(), Some("lab"));
+    // It goes on asking with its key and gets no answer from here.
+    b.sees(&a.id(), |row| row["up"] == false).await;
+    let (_, all) = a.machine.call("GET", "machines", TOKEN, &Value::Null).await;
+    assert_eq!(all["machines"].as_array().unwrap().len(), 1, "{all}");
+    let (status, _) = a
+        .machine
+        .call("GET", "at/lab/sessions", TOKEN, &Value::Null)
+        .await;
+    assert_eq!(status, 404);
+
+    let round = b.round(&drive);
+    assert!(matches!(round, Err(SyncError::Removed)), "{round:?}");
+    let record = state::read(&b.home, "").unwrap();
+    assert!(!record.is_on() && record.machine != there);
+    assert!(!path(&b.home).exists());
+    let left: Vec<String> = drive.names();
+    assert!(
+        !left
+            .iter()
+            .any(|n| n.contains(&there) && !n.starts_with("journal")),
+        "{left:?}"
+    );
+
+    // Whoever kept its record and can write to the folder puts it back: its key stays out.
+    drive.plant(&names_of(&there)[0], &its_record);
+    a.round(&drive).unwrap();
+    assert_eq!(Book::read(&a.home).unwrap().peers, []);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_that_the_vault_does_not_name_gets_no_line_either_way() {
+    let (_drive, a, b) = two(true).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    // Another machine sits at the address of the one that is meant.
+    let stranger = Joined::new("stranger", true).await;
+    let mut book = Book::read(&a.home).unwrap();
+    book.peers[0].machine = "other".into();
+    book.peers[0].port = stranger.relay.port;
+    let write = |home: &Home, book: &Book| {
+        crate::model::store::write_json_atomic(&path(home), book, 0o600).unwrap();
+    };
+    write(&a.home, &book);
+    // And knows this one, which does not know it.
+    let drive = MemoryDrive::new();
+    stranger.round(&drive).unwrap();
+    let mut its = Book::read(&stranger.home).unwrap();
+    its.peers = vec![book.me.clone()];
+    write(&stranger.home, &its);
+    let not = |row: &Value| row["up"] == false && row["why"].is_string();
+    let row = a.sees("other", not).await;
+    assert_eq!(row["seen_ms"], Value::Null, "{row}");
+    let row = stranger.sees(&a.id(), not).await;
+    assert_eq!(row["seen_ms"], Value::Null, "{row}");
+}
+
+#[test]
+fn a_record_counts_only_when_this_vault_sealed_it_under_its_own_name() {
+    let drive = MemoryDrive::new();
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::at(dir.path());
+    let env = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
+    let device = create_device_key().unwrap();
+    let round = |machine: &str, key: &[u8; 32], home: &Home, device| {
+        let here = Here {
+            home,
+            env: &env,
+            machine,
+            label: machine,
+            device,
+            vault_key: key,
+        };
+        exchange(&drive, &drive.list().unwrap(), &here, &[]).unwrap();
+        Book::read(home).unwrap()
+    };
+    let (others, forger) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let two = create_device_key().unwrap();
+    round("two", &KEY, &Home::at(others.path()), &two);
+    round("forged", &[8; 32], &Home::at(forger.path()), &two);
+    let real = drive.text("link-two.json").unwrap();
+    drive.plant("link-three.json", &real);
+    drive.plant("link-four.json", "{}");
+    let book = round("one", &KEY, &home, &device);
+    let named: Vec<&str> = book.peers.iter().map(|p| p.machine.as_str()).collect();
+    assert_eq!(named, ["two"]);
+    // Each seal is another text, so one that is the same was not written again.
+    let written = drive.text("link-one.json");
+    assert_eq!(round("one", &KEY, &home, &device), book);
+    assert_eq!(drive.text("link-one.json"), written, "nothing changed");
+
+    // So does a removal: a plain file of that name removes nobody.
+    let gone = json!({"machine": "one", "key": null}).to_string();
+    let sealed = |name: &str, key: &[u8]| {
+        json!({"v": 1, "sealed": seal(key, gone.as_bytes(), name).unwrap().to_value()}).to_string()
+    };
+    for (text, counts) in [
+        (gone.clone(), false),
+        (sealed("gone-one.json", &[8; 32]), false),
+        (sealed("gone-two.json", &KEY), false),
+        (sealed("gone-one.json", &KEY), true),
+    ] {
+        let drive = MemoryDrive::new();
+        drive.plant("gone-one.json", &text);
+        let files = drive.list().unwrap();
+        assert_eq!(was_removed(&drive, &files, "one", &KEY), counts, "{text}");
+    }
+}

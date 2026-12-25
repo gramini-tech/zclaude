@@ -1,10 +1,12 @@
-// The deck for this machine: every open question, the longest wait first and
-// answerable where it stands, then one card per team, then a way to start one.
-// Read from `GET sessions`, whose `teams` are worked out from each log.
+// The deck: every open question of every machine, the longest wait first and
+// answerable where it stands, then how each machine is, one card per team, and
+// a way to start one. Read from `GET machines`, whose `teams` are worked out
+// from each log on the machine that keeps it.
 
-import { enc, newId, sendOrder } from "../api.js";
+import { newId, sendOrder, sessionHash } from "../api.js";
 import { button, el, inOrder, input, labelled, select, text } from "../dom.js";
 import { agoText, lengthText } from "../format.js";
+import { rowsOf } from "../state.js";
 import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
 import { project, STATES } from "./session.js";
 
@@ -25,16 +27,26 @@ export function teamsOf(rows) {
   );
 }
 
-/** Every open ask of every team, the longest wait first: each says (`at_ms`) since when it waits. */
+/** Whether what a row says is as old as the last sign of its machine. */
+const isAway = (row) => row.at?.up === false;
+
+/**
+ * Every open ask of every team that can be reached, the longest wait first: each says (`at_ms`)
+ * since when it waits. One on a machine that is away takes no answer now, and is counted there.
+ */
 export function inbox(teams) {
   const all = teams.flatMap(({ lead, members }) =>
     [lead, ...members].flatMap((row) =>
-      (row.now.asks ?? []).map((ask) => ({
-        key: `${row.opened.id}/${ask.id}`,
-        row,
-        ask,
-        from: `${project(row.opened.cwd)}${row === lead ? "" : " ↳ member"}`,
-      })),
+      isAway(row)
+        ? []
+        : (row.now.asks ?? []).map((ask) => ({
+            key: `${row.opened.id}/${ask.id}`,
+            row,
+            ask,
+            from: [row.at?.label, `${project(row.opened.cwd)}${row === lead ? "" : " ↳ member"}`]
+              .filter(Boolean)
+              .join(" · "),
+          })),
     ),
   );
   return all.toSorted((a, b) => (a.ask.at_ms ?? Infinity) - (b.ask.at_ms ?? Infinity));
@@ -63,11 +75,13 @@ export function cardBody(team, overview, now) {
   let doing = [lead.now.item, lead.now.last, lead.now.title].find(Boolean) || "no message yet";
   if (state === "failed") doing = lead.now.fault?.what ?? doing;
   else if (state === "waiting") doing = "waiting on you";
+  const away = isAway(lead);
   const facts = [
+    away ? `as it was ${agoText(lead.at.seen_ms, now)}` : "",
     total > 0 ? `${lead.now.closed}/${total} done` : "",
     members.length > 0 ? `${members.length} ${members.length === 1 ? "member" : "members"}` : "",
     opened.harness,
-    lead.now.at_ms ? agoText(lead.now.at_ms, now) : "",
+    !away && lead.now.at_ms ? agoText(lead.now.at_ms, now) : "",
   ].filter(Boolean);
   const mark = el("span", { class: `sym ${state}`, text: `${symbol} ` });
   const name = el("span", { class: "name" }, mark, text(project(opened.cwd)));
@@ -76,12 +90,43 @@ export function cardBody(team, overview, now) {
     el("span", { class: "card-head" }, name, el("span", { class: "plan", text: useText(opened, overview) })),
     title && title !== doing ? el("span", { class: "asked-for", title, text: title }) : null,
     el("span", { class: "doing" }, el("span", { class: "sr", text: `${word}: ` }), text(doing)),
-    el("span", { class: "card-foot", text: `${opened.machine} · ${facts.join(" · ")}` }),
+    el("span", { class: "card-foot", text: `${lead.at?.label ?? opened.machine} · ${facts.join(" · ")}` }),
   ].filter(Boolean);
 }
 
+const gigabytes = (bytes) => Math.round(bytes / 2 ** 30);
+
+/** What a machine has room for, in words; what is not known is left out. */
+export function roomText({ load, cores, memory } = {}) {
+  return [
+    load === null || load === undefined ? "" : `load ${load < 10 ? load.toFixed(1) : Math.round(load)}`,
+    cores ? `${cores} cores` : "",
+    memory ? `${gigabytes(memory.free)} of ${gigabytes(memory.total)} GB free` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** One machine in a line: whether it is reached, its room, or since when it is not and what waits there. */
+export function machineBody(one, api, now) {
+  const waiting = (one.is?.teams ?? []).reduce((count, row) => count + (row.now.asks?.length ?? 0), 0);
+  const says = one.up
+    ? [roomText(one.is ?? {}), (one.is?.api ?? api) < api ? `needs an update (it runs ${one.is.version})` : ""]
+    : [
+        one.seen_ms ? `last seen ${agoText(one.seen_ms, now)}` : "not reached yet",
+        waiting > 0 ? `${waiting} ${waiting === 1 ? "question waits" : "questions wait"} there` : "",
+      ];
+  const said = says.filter(Boolean).join(" · ");
+  return [
+    el("span", { class: `sym ${one.up ? "idle" : "closed"}`, text: one.up ? "● " : "○ " }),
+    el("b", { text: one.label }),
+    el("span", { class: "sr", text: one.up ? " reached" : " not reached" }),
+    el("span", { class: "muted", text: ` ${said || "reading…"}` }),
+  ];
+}
+
 /** The new-session form. The same intent keeps its ids, so a repeat after a lost reply opens one session. */
-function sessionForm(actions, cwds) {
+function sessionForm(actions, machines) {
   const draft = { id: "", sayId: "" };
   const fresh = () => {
     draft.id = newId();
@@ -89,8 +134,14 @@ function sessionForm(actions, cwds) {
   };
   fresh();
   const folder = input("", { placeholder: "/path/to/project", list: "folders", autocomplete: "off", required: true });
-  const known = cwds.map((cwd) => el("option", { value: cwd }));
-  const folders = el("datalist", { id: "folders" }, ...known);
+  const folders = el("datalist", { id: "folders" });
+  const reached = machines().filter((one) => one.up);
+  // This machine has no name of its own in a path: it is asked directly.
+  const where = select(
+    reached.map((one) => [one.me ? "" : one.id, [one.label, roomText(one.is ?? {})].filter(Boolean).join(": ")]),
+    "",
+  );
+  const apiThere = () => (where.value ? actions.api.at(where.value) : actions.api);
   const harness = select([["", "default"]], "");
   const words = el("textarea", {
     rows: 3,
@@ -102,6 +153,10 @@ function sessionForm(actions, cwds) {
   start.type = "submit";
   folder.addEventListener("input", fresh);
   harness.addEventListener("change", fresh);
+  where.addEventListener("change", () => {
+    fresh();
+    offer();
+  });
 
   async function submit(event) {
     event.preventDefault();
@@ -113,26 +168,33 @@ function sessionForm(actions, cwds) {
     start.disabled = true;
     note.textContent = "starting…";
     try {
-      await actions.api.post("/sessions", { id: draft.id, cwd, ...(harness.value && { harness: harness.value }) });
+      await apiThere().post("/sessions", { id: draft.id, cwd, ...(harness.value && { harness: harness.value }) });
       const prompt = words.value.trim();
       if (prompt) {
         const what = { do: "say", content: [{ kind: "text", text: prompt }] };
-        await sendOrder(actions.api, draft.id, what, draft.sayId);
+        await sendOrder(apiThere(), draft.id, what, draft.sayId);
       }
       const { id } = draft;
       words.value = "";
       note.textContent = "";
       fresh();
-      await actions.open("session", id);
+      await actions.open("session", where.value ? `${where.value}/${id}` : id);
     } catch (error) {
       note.textContent = error.message;
     }
     start.disabled = false;
   }
 
+  /** The folders and the harnesses of the machine that was chosen. */
   async function offer() {
+    const there = where.value;
+    const chosen = machines().find((one) => (one.me ? "" : one.id) === there);
+    const cwds = new Set((chosen?.is?.teams ?? []).map((row) => row.opened.cwd));
+    folders.replaceChildren(...[...cwds].map((cwd) => el("option", { value: cwd })));
     try {
-      const { harnesses = [] } = await actions.api.get("/harnesses");
+      const { harnesses = [] } = await apiThere().get("/harnesses");
+      // Another machine was chosen while this one answered.
+      if (where.value !== there) return;
       const options = harnesses.map((one) => {
         const fault = one.state?.fault;
         const option = el("option", { value: one.id, text: fault ? `${one.id}: ${fault.what}` : one.id });
@@ -150,6 +212,7 @@ function sessionForm(actions, cwds) {
   return el(
     "form",
     { class: "form new-session", on: { submit } },
+    reached.length > 1 ? labelled("Machine", where) : null,
     labelled("Folder", folder),
     folders,
     labelled("Harness", harness),
@@ -159,14 +222,14 @@ function sessionForm(actions, cwds) {
   );
 }
 
-/** A fold that makes the form when it is first opened. `cwds()` are the folders teams already work in. */
-function newSession(actions, cwds) {
+/** A fold that makes the form when it is first opened. `machines()` are those of the deck. */
+function newSession(actions, machines) {
   const node = el("details", { class: "fold start" }, el("summary", { text: "+ New session" }));
   let form = null;
   node.addEventListener("toggle", () => {
     if (!node.open) return;
     if (!form) {
-      form = sessionForm(actions, cwds());
+      form = sessionForm(actions, machines);
       node.append(form);
     }
     form.querySelector?.("input")?.focus();
@@ -180,9 +243,18 @@ export function createDeck(actions) {
   const teamNodes = new Map();
   const assumedNodes = new Map();
   const seqs = new Map();
-  const answerer = createAnswerer(actions.api, (session, ask) =>
-    answeredBy(session, ask, { after: seqs.get(session) }),
-  );
+  const apiOf = (row) => (row.at ? actions.api.at(row.at.id) : actions.api);
+  const answerers = new Map();
+  /** Answers go to the machine that asked; each keeps its own, so that a repeat is known as one. */
+  function answer(row, ask, value) {
+    const key = row.at?.id ?? "";
+    if (!answerers.has(key)) {
+      const api = apiOf(row);
+      const find = (session, id) => answeredBy(session, id, { after: seqs.get(session), base: api.base });
+      answerers.set(key, createAnswerer(api, find));
+    }
+    return answerers.get(key)(row.opened.id, ask, value);
+  }
   const banner = el("p", { class: "notice error", role: "status", hidden: true });
   const asks = el("div", { class: "asks" });
   const noAsks = el("p", { class: "empty", text: "Nothing waits for you." });
@@ -192,11 +264,8 @@ export function createDeck(actions) {
   const endedSummary = el("summary", { text: "ended" });
   const endedFold = el("details", { class: "fold", hidden: true }, endedSummary, ended);
   const alert = el("p", { class: "sr", role: "alert" });
-  const folders = () => {
-    const rows = last?.sessions?.teams ?? [];
-    return [...new Set(rows.map((row) => row.opened.cwd))];
-  };
-  const starter = newSession(actions, folders);
+  const machines = el("ul", { class: "machines", "aria-label": "Machines" });
+  const starter = newSession(actions, () => last?.machines?.machines ?? []);
   const node = el(
     "div",
     { class: "deck" },
@@ -205,6 +274,7 @@ export function createDeck(actions) {
     noAsks,
     asks,
     el("h2", { text: "Teams" }),
+    machines,
     starter,
     noTeams,
     list,
@@ -230,7 +300,7 @@ export function createDeck(actions) {
         card.node.remove();
         cards.delete(key);
       }
-      if (last) paintAsks(teamsOf(last.sessions?.teams), Date.now());
+      if (last) paintAsks(teamsOf(rowsOf(last.machines)), Date.now());
     } catch {
       // Asked again with the next question; the daemon refuses what a harness cannot take.
       harnesses = null;
@@ -252,11 +322,13 @@ export function createDeck(actions) {
         held.tick(now);
         continue;
       }
-      const ctx = { ...ctxOf(row.opened.id), goAsk: () => {} };
+      const ctx = { ...ctxOf(row), goAsk: () => {} };
       const elsewhere = harnesses?.get(row.opened.harness)?.asks === "only_there";
-      const card = askCard(ask, { ctx, from, now, elsewhere, answer: (value) => answerer(row.opened.id, ask, value) });
+      const card = askCard(ask, { ctx, from, now, elsewhere, answer: (value) => answer(row, ask, value) });
       card.harness = row.opened.harness;
-      card.node.append(el("a", { class: "link", href: `#session/${enc(row.opened.id)}`, text: "open the team →" }));
+      card.node.append(
+        el("a", { class: "link", href: sessionHash(row.opened.id, row.at?.id), text: "open the team →" }),
+      );
       cards.set(key, card);
       asks.append(card.node);
       alert.textContent = `Question from ${from}: ${ask.title}`;
@@ -266,9 +338,10 @@ export function createDeck(actions) {
     noAsks.hidden = open.length > 0;
   }
 
-  const ctxOf = (session) => ({
-    session,
-    api: actions.api,
+  const ctxOf = (row) => ({
+    session: row.opened.id,
+    at: row.at?.id,
+    api: apiOf(row),
     copy: (words) => navigator.clipboard?.writeText(words),
   });
 
@@ -282,7 +355,7 @@ export function createDeck(actions) {
       const key = `${id}/${entry.ask.id}`;
       present.add(key);
       if (assumedNodes.has(key)) continue;
-      const row = assumedRow(entry, { ctx: ctxOf(id), answer: (ask, value) => answerer(id, ask, value) });
+      const row = assumedRow(entry, { ctx: ctxOf(team.lead), answer: (ask, value) => answer(team.lead, ask, value) });
       assumedNodes.set(key, row);
       card.append(row);
     }
@@ -302,10 +375,12 @@ export function createDeck(actions) {
       let card = teamNodes.get(id);
       if (!card) {
         // A card with forms under it cannot itself be a link.
-        card = el("div", { class: "card team" }, el("a", { class: "team-main", href: `#session/${enc(id)}` }));
+        const href = sessionHash(id, team.lead.at?.id);
+        card = el("div", { class: "card team" }, el("a", { class: "team-main", href }));
         teamNodes.set(id, card);
       }
       if (card.parentNode !== home) home.append(card);
+      card.classList.toggle("away", isAway(team.lead));
       card.firstElementChild.replaceChildren(...cardBody(team, overview, now));
       paintAssumed(team);
     }
@@ -323,7 +398,7 @@ export function createDeck(actions) {
 
   /** While the daemon does not answer, everything shown is as old as the last read. */
   function paintBanner() {
-    const { lost, failure, sessionsAt } = last;
+    const { lost, failure, machinesAt } = last;
     const down = Boolean(lost) || Boolean(failure);
     banner.hidden = !down;
     node.classList?.toggle("stale", down);
@@ -333,7 +408,7 @@ export function createDeck(actions) {
       return;
     }
     const retry = lost ? ` retrying in ${lengthText(Math.max(0, lost.until - Date.now()))}.` : "";
-    const age = sessionsAt ? ` Shown as read ${agoText(sessionsAt)}.` : "";
+    const age = machinesAt ? ` Shown as read ${agoText(machinesAt)}.` : "";
     banner.textContent = `⚠ Not connected.${retry}${age}`;
     timer ??= setInterval(paintBanner, 1000);
   }
@@ -342,7 +417,9 @@ export function createDeck(actions) {
     node,
     update(data, now = Date.now()) {
       last = data;
-      const rows = data.sessions?.teams ?? [];
+      const rows = rowsOf(data.machines);
+      const all = data.machines?.machines ?? [];
+      machines.replaceChildren(...all.map((one) => el("li", {}, ...machineBody(one, data.machines.api, now))));
       for (const row of rows) seqs.set(row.opened.id, row.now.seq);
       const teams = teamsOf(rows);
       paintAsks(teams, now);

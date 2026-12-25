@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::{connect, session_of, text};
+use super::{connect, session_at, text};
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::session::ids::SessionId;
@@ -18,8 +18,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     if on.or(profile).or(tier).is_none() {
         return Err(usage("Say where to: --on a harness, --as an account."));
     }
-    let client = connect(env)?;
-    let from = session_of(&client, word)?;
+    let (client, from) = session_at(connect(env)?, word)?;
     let id = SessionId::fresh();
     let shown = client.post(
         &format!("sessions/{from}/move"),
@@ -41,7 +40,11 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "It goes on with what was broken off; the old session is stopped and stays readable."
             .to_owned()
     } else {
-        format!("Say what is next: cdeck run --resume {id} \"…\"")
+        // One of another machine is spoken to on the deck.
+        word.split_once('/').map_or_else(
+            || format!("Say what is next: cdeck run --resume {id} \"…\""),
+            |(machine, _)| format!("Say what is next: cdeck attach {machine}/{id}"),
+        )
     });
     Ok(exit::OK)
 }

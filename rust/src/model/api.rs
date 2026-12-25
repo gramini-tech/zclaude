@@ -283,6 +283,8 @@ pub fn announce(event: Value) {
 pub struct Client {
     address: SocketAddr,
     token: String,
+    /// What a path is put after: `at/<machine>/` where another machine is meant.
+    at: String,
     timeout: Duration,
 }
 
@@ -297,6 +299,7 @@ impl Client {
         Ok(Self {
             address: SocketAddr::from(([127, 0, 0, 1], state.port)),
             token: state.token,
+            at: String::new(),
             timeout: Duration::from_secs(30),
         })
     }
@@ -307,6 +310,7 @@ impl Client {
         Self {
             address,
             token: token.to_owned(),
+            at: String::new(),
             timeout: Duration::from_secs(30),
         }
     }
@@ -373,6 +377,14 @@ impl Client {
         )
     }
 
+    /// The same calls to another machine of the deck, by its id or its label: the daemon here
+    /// passes them on.
+    #[must_use]
+    pub fn on(mut self, machine: &str) -> Self {
+        self.at = format!("at/{}/", super::js::encode_uri_component(machine));
+        self
+    }
+
     /// The same client with a longer or shorter wait for the reply.
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
@@ -429,7 +441,8 @@ impl Client {
     ) -> Result<Vec<u8>, ApiError> {
         let mut stream = self.open()?;
         let head = format!(
-            "{method} /__cdeck/api/{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
+            "{method} /__cdeck/api/{}{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
+            self.at,
             path.trim_start_matches('/'),
             self.address.port(),
             self.token,
@@ -471,7 +484,8 @@ impl Client {
             .set_read_timeout(None)
             .map_err(|e| unreachable_daemon(&e))?;
         let head = format!(
-            "GET /__cdeck/api/{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n",
+            "GET /__cdeck/api/{}{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n",
+            self.at,
             path.trim_start_matches('/'),
             self.address.port(),
             self.token

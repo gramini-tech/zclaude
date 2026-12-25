@@ -85,7 +85,11 @@ pub fn round_on(drive: &dyn Drive, home: &Home, env: &Env) -> Result<Outcome> {
         now: &now,
         vault_key: None,
     };
-    sync_round(drive, &round, &mut Local::new(home, env))
+    let outcome = sync_round(drive, &round, &mut Local::new(home, env));
+    if matches!(outcome, Err(SyncError::Removed)) {
+        off_with(home, env, OffOptions::default(), Some(drive), &|| {})?;
+    }
+    outcome
 }
 
 /// Connect and run one round; what the service area's job runs.
@@ -273,6 +277,7 @@ pub fn off_with(
         let _ = secrets.remove(which);
     }
     let _ = std::fs::remove_file(own_journal_path(home));
+    crate::link::book::forget(home);
     let fresh = crate::sync::crypto::random_uuid()?;
     state::update(home, &label(), |s| s.reset(fresh))?;
     drop(lock);
@@ -361,6 +366,48 @@ pub fn approve_with(
 pub fn deny_request(home: &Home, env: &Env, machine: &str) -> Result<bool> {
     let (connection, _) = in_vault(home, env)?;
     deny(&connection.drive, machine)
+}
+
+/// Remove another machine, named by its label or id, from the vault: from this machine's next look
+/// on, and from every other one's next round, nobody talks to it, and it stops syncing itself.
+/// The label of what was removed, or `None` when there is no such machine.
+pub fn remove_machine(home: &Home, env: &Env, wanted: &str) -> Result<Option<String>> {
+    let (connection, vault_key) = in_vault(home, env)?;
+    remove_machine_with(home, &connection.drive, &vault_key, wanted)
+}
+
+pub fn remove_machine_with(
+    home: &Home,
+    drive: &dyn Drive,
+    vault_key: &Key,
+    wanted: &str,
+) -> Result<Option<String>> {
+    let _lock =
+        Lock::acquire(&state::lock_path(home), Policy::SYNC).map_err(|_| SyncError::Busy)?;
+    let me = state::read(home, &label())?.machine;
+    let files = drive.list()?;
+    let devices = list_devices(drive, Some(&files))?;
+    let called: Vec<_> = devices
+        .iter()
+        .filter(|d| d.machine == wanted || d.label.eq_ignore_ascii_case(wanted))
+        .collect();
+    let device = match called.as_slice() {
+        [] => return Ok(None),
+        [one] => one,
+        _ => {
+            return Err(SyncError::local(format!(
+                "More than one machine is called {wanted}; name it by its id (`cdeck machines --json`)."
+            )));
+        }
+    };
+    if device.machine == me {
+        return Err(SyncError::local(
+            "That is this machine. `cdeck sync off` takes it out of the vault.",
+        ));
+    }
+    crate::link::book::remove(drive, &files, home, vault_key, &device.machine)?;
+    tracing::info!(machine = %device.machine, "removed from the vault");
+    Ok(Some(device.label.clone()))
 }
 
 /// Every machine the vault records, for `sync login` to offer; and this machine's device key.

@@ -50,18 +50,25 @@ pub struct Me {
     pub public_key: String,
 }
 
+/// This machine's device key, if it has one.
+pub fn stored_key(secrets: &Secrets<'_>) -> Result<Option<DeviceKey>> {
+    let Some(stored) = secrets.read(Secret::Device)? else {
+        return Ok(None);
+    };
+    let value: Value = serde_json::from_str(&stored).unwrap_or_default();
+    let text = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
+    Ok(text("publicKey")
+        .zip(text("privateKey"))
+        .map(|(public_key, private_key)| DeviceKey {
+            public_key,
+            private_key,
+        }))
+}
+
 /// This machine's device key, made on first use and kept in its own secret store.
 pub fn device_key(secrets: &Secrets<'_>) -> Result<DeviceKey> {
-    if let Some(stored) = secrets.read(Secret::Device).ok().flatten()
-        && let Ok(value) = serde_json::from_str::<Value>(&stored)
-    {
-        let text = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
-        if let (Some(public_key), Some(private_key)) = (text("publicKey"), text("privateKey")) {
-            return Ok(DeviceKey {
-                public_key,
-                private_key,
-            });
-        }
+    if let Ok(Some(stored)) = stored_key(secrets) {
+        return Ok(stored);
     }
     let made = create_device_key()?;
     let text = json!({ "publicKey": made.public_key, "privateKey": made.private_key }).to_string();
@@ -355,6 +362,7 @@ pub fn leave_vault(
     if journal {
         names.push(crate::sync::journal::journal_name(machine));
     }
+    names.extend(crate::link::book::names_of(machine));
     let mine: Vec<_> = files.iter().filter(|f| names.contains(&f.name)).collect();
     for file in &mine {
         let _ = drive.remove(&file.id);

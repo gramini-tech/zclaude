@@ -42,9 +42,9 @@ function consoleHtml(link, nonce, hash = "") {
   ].join("\n");
 }
 
-/** The hash of a team's page in the console, as the page's shell reads it. */
-function sessionHash(id) {
-  return `#session/${encodeURIComponent(id)}`;
+/** The hash of a team's page in the console, as the page's shell reads it: `name` is the session's id, after its machine's when that is another one. */
+function sessionHash(name) {
+  return `#session/${name.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 /**

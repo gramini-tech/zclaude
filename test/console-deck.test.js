@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createDeck, inbox, teamsOf, useText } from "../rust/assets/app/pages/deck.js";
+import { createDeck, inbox, machineBody, teamsOf, useText } from "../rust/assets/app/pages/deck.js";
+import { createApi } from "../rust/assets/app/api.js";
 import { buttonNamed, read } from "./console-dom.js";
 import { installFakeDocument, NOW, settled } from "./console-world.js";
 
@@ -35,12 +36,19 @@ const row = (id, now = {}, opened = {}) => ({
     ...now,
   },
 });
-const data = (teams, extra = {}) => ({
-  sessions: { teams },
+const here = (teams) => ({ id: "m1", label: "studio", me: true, up: true, seen_ms: NOW, is: { api: 1, teams } });
+/** Another machine as `GET machines` lists it: each of its teams says where it is. */
+const there = (label, teams, extra = {}) => {
+  const one = { id: `id-${label}`, label, me: false, up: true, seen_ms: NOW, ...extra };
+  const at = { id: one.id, label, up: one.up, seen_ms: one.seen_ms };
+  return { ...one, is: { api: 1, version: "0.8.0", teams: teams.map((team) => ({ ...team, at })) } };
+};
+const data = (teams, extra = {}, others = []) => ({
+  machines: { api: 1, machines: [here(teams), ...others] },
   overview: null,
   lost: null,
   failure: null,
-  sessionsAt: NOW,
+  machinesAt: NOW,
   ...extra,
 });
 
@@ -48,6 +56,7 @@ const data = (teams, extra = {}) => ({
 function deckOf() {
   const sent = [];
   const api = {
+    at: () => api,
     get: async () => ({ harnesses: [] }),
     post: async (path, body) => {
       sent.push({ path, ...body });
@@ -168,11 +177,11 @@ test("deck: while the daemon does not answer, what is shown says how old it is",
   deck.update(data([row("web")]), NOW);
   const banner = () => deck.node.byClass("notice")[0];
   assert.equal(banner().hidden, true);
-  deck.update(data([row("web")], { failure: "no", sessionsAt: Date.now() - 120_000 }), NOW);
+  deck.update(data([row("web")], { failure: "no", machinesAt: Date.now() - 120_000 }), NOW);
   assert.equal(banner().hidden, false);
   assert.match(banner().textContent, /^⚠ Not connected\. Shown as read 2 m ago\.$/u);
   assert.match(deck.node.className, /\bstale\b/u);
-  deck.update(data([row("web")], { lost: { until: Date.now() + 5000 }, sessionsAt: Date.now() - 120_000 }), NOW);
+  deck.update(data([row("web")], { lost: { until: Date.now() + 5000 }, machinesAt: Date.now() - 120_000 }), NOW);
   assert.match(banner().textContent, /retrying in \d s\. Shown as read 2 m ago\./u);
   deck.update(data([row("web")]), NOW);
   assert.equal(banner().hidden, true);
@@ -185,4 +194,106 @@ test("deck: a team's plan line is the fullest window of its account", () => {
   assert.equal(useText({ profile: "work" }, overview), "work 41%");
   assert.equal(useText({ profile: "side", tier: "T2" }, overview), "side · T2");
   assert.equal(useText({}, null), "");
+});
+
+test("deck: a team of another machine is on it, and its question is answered there", async () => {
+  const calls = [];
+  const fetchFn = async (url, init) => {
+    const body = init.body ? JSON.parse(init.body) : {};
+    calls.push([init.method, url.split("/__cdeck/api", 2)[1], body.value]);
+    return { ok: true, status: 200, text: async () => '{"taken":true,"harnesses":[]}' };
+  };
+  const deck = createDeck({ api: createApi({ fetchFn, csrf: "c" }), open: async () => {} });
+  const fw = row("fw", { asks: [ask("older", 5000)], state: "waiting" });
+  const web = row("web", { asks: [ask("new", 1000)] });
+  deck.update(data([web], {}, [there("lab", [fw])]), NOW);
+  const cards = deck.node.byClass("ask");
+  assert.equal(cards.length, 2);
+  assert.match(read(cards[0]), /lab · fw/u);
+  const links = deck.node.byClass("team-main").map((link) => link.getAttribute("href"));
+  assert.deepEqual(links, ["#session/web", "#session/id-lab/fw"]);
+  for (const card of cards) {
+    card.byTag("TEXTAREA")[0].value = "yes";
+    card.byTag("FORM")[0].dispatch("submit");
+  }
+  await settled();
+  assert.deepEqual(
+    calls.filter(([method]) => method === "POST"),
+    [
+      ["POST", "/at/id-lab/sessions/fw/orders", "yes"],
+      ["POST", "/sessions/web/orders", "yes"],
+    ],
+  );
+});
+
+test("deck: a machine that is away keeps its teams with their age, and its questions are counted, not offered", () => {
+  const { deck } = deckOf();
+  const team = row("fw", { asks: [ask("q", 9_000_000)], state: "waiting" });
+  const away = there("lab", [team], { up: false, seen_ms: NOW - 7_200_000 });
+  deck.update(data([], {}, [away]), NOW);
+  assert.equal(deck.node.byClass("ask").length, 0);
+  assert.match(read(deck.node), /lab not reached last seen 2 h ago · 1 question waits there/u);
+  const [card] = deck.node.byClass("team");
+  assert.match(card.className, /\baway\b/u);
+  assert.match(read(card), /lab · as it was 2 h ago/u);
+  deck.update(data([], {}, [there("lab", [team])]), NOW);
+  assert.equal(deck.node.byClass("ask").length, 1, "once it is back it can be answered");
+  assert.doesNotMatch(card.className, /\baway\b/u);
+});
+
+test("deck: a machine says its room, that it is older, or that it was never reached; the unknown is left out", () => {
+  const says = (one, api = 1) =>
+    machineBody(one, api, NOW)
+      .map((node) => node.textContent)
+      .join("");
+  const memory = { total: 64 * 2 ** 30, free: 12 * 2 ** 30 };
+  const one = { ...there("lab", []), is: { api: 1, version: "0.8.0", load: 37.2, cores: 18, memory } };
+  assert.equal(says(one), "● lab reached load 37, 18 cores, 12 of 64 GB free");
+  assert.match(says(one, 2), /needs an update \(it runs 0\.8\.0\)$/u);
+  assert.equal(says({ ...one, is: { api: 1, load: null, memory: null } }), "● lab reached reading…");
+  assert.equal(says({ label: "new", up: false, seen_ms: null, is: null }), "○ new not reached not reached yet");
+});
+
+test("deck: a new session is started on the machine that is chosen, and its page is opened there", async () => {
+  const calls = [];
+  const fetchFn = async (url, init) => {
+    calls.push([init.method, url.split("/__cdeck/api", 2)[1]]);
+    return { ok: true, status: 200, text: async () => '{"harnesses":[{"id":"native"}]}' };
+  };
+  const opened = [];
+  const deck = createDeck({
+    api: createApi({ fetchFn, csrf: "c" }),
+    open: async (...page) => {
+      opened.push(page);
+    },
+  });
+  const others = [there("lab", [row("fw")]), there("gone", [], { up: false })];
+  deck.update(data([row("web")], {}, others), NOW);
+  const [fold] = deck.node.byClass("start");
+  fold.open = true;
+  fold.dispatch("toggle");
+  await settled();
+  const [where] = fold.byTag("SELECT");
+  assert.deepEqual(
+    where.byTag("OPTION").map((option) => option.getAttribute("value")),
+    ["", "id-lab"],
+    "one that is not reached cannot be chosen",
+  );
+  const folders = () =>
+    fold
+      .byTag("DATALIST")[0]
+      .byTag("OPTION")
+      .map((option) => option.getAttribute("value"));
+  assert.deepEqual(folders(), ["/w/web"]);
+  where.value = "id-lab";
+  where.dispatch("change");
+  await settled();
+  assert.deepEqual(folders(), ["/w/fw"], "the folders are that machine's");
+  fold.byTag("INPUT")[0].value = "/w/fw";
+  fold.byTag("FORM")[0].dispatch("submit");
+  await settled();
+  const [method, path] = calls.at(-1);
+  assert.deepEqual([method, path], ["POST", "/at/id-lab/sessions"]);
+  assert.equal(opened[0][0], "session");
+  assert.match(opened[0][1], /^id-lab\/[0-9a-f]{32}$/u);
 });

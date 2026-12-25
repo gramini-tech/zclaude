@@ -2,7 +2,7 @@
 // `followEvents` for the change feed behind api/events, and `followStream` for
 // a session's own events, read from a cursor and read on after every cut.
 
-const API = "/__cdeck/api";
+export const API = "/__cdeck/api";
 const CSRF_COOKIE = "cdeck_router_csrf";
 const FIRST_WAIT_MS = 1000;
 const MAX_WAIT_MS = 30_000;
@@ -45,15 +45,16 @@ function parsed(raw) {
 /**
  * `get(path)`, `send(method, path, body)` and `put`/`post`/`patch`/`remove`.
  * Every write carries the JSON content type and the CSRF header the daemon
- * checks (control.rs `admit`); the browser adds the Origin itself.
+ * checks (control.rs `admit`); the browser adds the Origin itself. `at(id)` is
+ * the same for another machine of the deck: this daemon passes its calls on.
  */
-export function createApi({ fetchFn = fetch, csrf = csrfFrom() } = {}) {
+export function createApi({ fetchFn = fetch, csrf = csrfFrom(), base = API } = {}) {
   async function call(method, path, body) {
     const json = { "content-type": "application/json", "x-cdeck-csrf": csrf };
     const headers = method === "GET" ? {} : json;
     let response;
     try {
-      response = await fetchFn(`${API}${path}`, {
+      response = await fetchFn(`${base}${path}`, {
         method,
         credentials: "same-origin",
         cache: "no-store",
@@ -72,6 +73,10 @@ export function createApi({ fetchFn = fetch, csrf = csrfFrom() } = {}) {
   }
 
   return {
+    /** What every path is put after. */
+    base,
+    at: (machine) => createApi({ fetchFn, csrf, base: `${API}/at/${enc(machine)}` }),
+
     /**
      * A part of a pile, as text: bytes `start..end` (`end` left out: up to the
      * end). `total` is how long the pile was when it was read, so a reader of a
@@ -81,7 +86,7 @@ export function createApi({ fetchFn = fetch, csrf = csrfFrom() } = {}) {
       const to = end === undefined ? "" : String(end - 1);
       let response;
       try {
-        response = await fetchFn(`${API}${path}`, {
+        response = await fetchFn(`${base}${path}`, {
           method: "GET",
           credentials: "same-origin",
           cache: "no-store",
@@ -112,6 +117,15 @@ export function createApi({ fetchFn = fetch, csrf = csrfFrom() } = {}) {
 /** A path segment that keeps a profile's or a folder's characters intact. */
 export function enc(value) {
   return encodeURIComponent(value);
+}
+
+/** The hash of a team's page; `at` is the id of its machine when that is another one. */
+export const sessionHash = (session, at) => `#session/${at ? `${enc(at)}/` : ""}${enc(session)}`;
+
+/** What such a hash names, decoded: `{at, id}`. */
+export function sessionNamed(name) {
+  const cut = name.indexOf("/");
+  return { at: name.slice(0, Math.max(cut, 0)), id: name.slice(cut + 1) };
 }
 
 /**
@@ -190,6 +204,7 @@ export function backoff({ firstWait = FIRST_WAIT_MS, maxWait = MAX_WAIT_MS } = {
  * `onEnd(status)`. `stop` ends it for good.
  */
 export function followStream({
+  base = API,
   path,
   query = () => ({}),
   fetchFn = fetch,
@@ -267,7 +282,7 @@ export function followStream({
     controller = new AbortController();
     const asked = new URLSearchParams(query()).toString();
     try {
-      const response = await fetchFn(`${API}${path}${asked ? `?${asked}` : ""}`, {
+      const response = await fetchFn(`${base}${path}${asked ? `?${asked}` : ""}`, {
         credentials: "same-origin",
         cache: "no-store",
         signal: controller.signal,

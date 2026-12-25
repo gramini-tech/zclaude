@@ -1,4 +1,4 @@
-// What every team on this machine is doing, from `GET sessions`: which wait for an answer and which
+// What every team of every machine is doing, from `GET machines`: which wait for an answer and which
 // work, what the third status bar item says of them, the rows of the Sessions list, and a question as
 // the editor asks it. A child counts for its root only; its questions count.
 //
@@ -20,11 +20,12 @@ const MARKS = Object.freeze({
   failed: "$(error)",
   idle: "$(blank)",
   closed: "$(archive)",
+  away: "$(debug-disconnect)",
 });
 
 /**
  * Teams by the session a person talks to: `{ lead, members }`. A member whose lead is not listed
- * stands for itself. `rows` is the `teams` of `GET sessions`.
+ * stands for itself. `rows` is the `teams` of each machine of `GET machines`, one after the other.
  * @param {Array<any> | null | undefined} rows
  * @returns {Array<{lead: any, members: Array<any>}>}
  */
@@ -44,6 +45,12 @@ function teamsOf(rows) {
   );
 }
 
+/** What a session is called: its id, after its machine's when that is another one. */
+const nameOf = (row) => (row.at ? `${row.at.id}/${row.opened?.id}` : row.opened?.id);
+
+/** Whether a team's machine cannot be reached now: nothing it says is current, and it takes no answer. */
+const isAway = (team) => team.lead.at?.up === false;
+
 /** A team's rows: the one a person talks to, then its members. */
 const rowsOf = (team) => [team.lead, ...team.members];
 
@@ -52,6 +59,7 @@ const rowsOf = (team) => [team.lead, ...team.members];
  * it: a member's question is answered on the member. A wait of unknown length is last.
  */
 function asksOf(team) {
+  if (isAway(team)) return [];
   return rowsOf(team)
     .flatMap((row) =>
       (Array.isArray(row.now?.asks) ? row.now.asks : []).map((ask) => ({
@@ -70,6 +78,7 @@ function lastOf(team) {
 
 /** What a team is doing: it waits while any of its rows has a question, works while any of them works. */
 function stateOf(team) {
+  if (isAway(team)) return "away";
   if (team.asks.length > 0) return "waiting";
   return rowsOf(team).some((row) => row.now?.state === "working") ? "working" : (team.lead.now?.state ?? "idle");
 }
@@ -78,6 +87,11 @@ function stateOf(team) {
 function projectOf(team) {
   const parts = String(team.lead.opened?.cwd ?? "").split(/[\\/]/u);
   return parts.findLast(Boolean) ?? "?";
+}
+
+/** The project, after the name of its machine when that is another one. */
+function placeOf(team) {
+  return [team.lead.at?.label, projectOf(team)].filter(Boolean).join(" · ");
 }
 
 /** The first line of a team's first prompt, or what it has instead. */
@@ -138,6 +152,8 @@ function doingOf(team, now) {
       return `working, ${last}`;
     case "failed":
       return `failed, ${last}`;
+    case "away":
+      return `its machine is not reached, last seen ${ago(team.lead.at.seen_ms, now) ?? "never"}`;
     case "closed":
       return `ended ${team.last ? ago(team.last, now) : ""}`.trim();
     default:
@@ -160,18 +176,18 @@ function pickRows({ rows, folder = null, now = Date.now() }) {
     ["Other sessions", tally.rest],
     ["Ended", tally.ended],
   ];
-  const here = (team) => team.lead.opened.cwd === folder;
+  const here = (team) => !team.lead.at && team.lead.opened.cwd === folder;
   const row = (team) => ({
     label: `${MARKS[team.state] ?? "$(blank)"} ${titleOf(team)}`,
     description: [
-      projectOf(team),
+      placeOf(team),
       team.members.length > 0 ? `${team.members.length} member${team.members.length === 1 ? "" : "s"}` : "",
       doingOf(team, now),
     ]
       .filter(Boolean)
       .join(" ".repeat(3)),
     detail: team.lead.opened?.cwd ?? "",
-    id: team.lead.opened?.id,
+    id: nameOf(team.lead),
   });
   const listed = sections.flatMap(([title, teams]) =>
     teams.length === 0
@@ -187,7 +203,7 @@ function pickRows({ rows, folder = null, now = Date.now() }) {
 
 /** The item's hover: the teams that wait and those that work, each by title and project. */
 function hoverOf({ waiting, working }) {
-  const line = (team) => `${escapeHtml(titleOf(team))} ${quiet(escapeHtml(projectOf(team)))}`;
+  const line = (team) => `${escapeHtml(titleOf(team))} ${quiet(escapeHtml(placeOf(team)))}`;
   const count = (teams, verb) =>
     `<b>${teams.length} team${teams.length === 1 ? "" : "s"} ${verb}</b><br>${teams.map(line).join("<br>")}`;
   const click = waiting.length > 0 ? "Click to open the team that has waited longest." : "Click to choose a team.";
@@ -200,7 +216,7 @@ function hoverOf({ waiting, working }) {
     .join("<br><br>");
 }
 
-/** Every question open on this machine, the longest wait first, each with its team and the row that asked it. */
+/** Every question open on a machine that is reached, the longest wait first, each with its team and the row that asked it. */
 function questionsOf(rows) {
   return (
     teamsOf(rows)
@@ -226,7 +242,7 @@ function wordsOf(ask) {
  */
 function questionOf({ team, row, ask }) {
   const member = row !== team.lead ? " (a member)" : "";
-  const text = [`Question from ${projectOf(team)}${member}: ${ask.title}`, wordsOf(ask)].filter(Boolean).join("\n\n");
+  const text = [`Question from ${placeOf(team)}${member}: ${ask.title}`, wordsOf(ask)].filter(Boolean).join("\n\n");
   const open = { title: "Open" };
   if (ask.want?.kind === "permit") {
     return {
@@ -255,4 +271,4 @@ function optionButtons(ask) {
   }));
 }
 
-module.exports = { hoverOf, itemText, pickRows, projectOf, questionOf, questionsOf, tallyOf, teamsOf };
+module.exports = { hoverOf, itemText, nameOf, pickRows, projectOf, questionOf, questionsOf, tallyOf, teamsOf };

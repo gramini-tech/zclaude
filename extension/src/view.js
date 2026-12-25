@@ -8,7 +8,7 @@
 "use strict";
 
 /** Every part of the view, by the name `READS` in calls.js gives its read. */
-const PARTS = Object.freeze(["profiles", "usage", "use", "sessions", "router", "sync", "roles", "mode"]);
+const PARTS = Object.freeze(["profiles", "usage", "use", "sessions", "machines", "router", "sync", "roles", "mode"]);
 
 /** What each kind of announcement can have changed. A kind not listed here may have changed anything. */
 const CHANGED_BY = new Map([
@@ -20,7 +20,9 @@ const CHANGED_BY = new Map([
   ["shims", ["use"]],
   ["mode", ["mode"]],
   // A session opened, moved or ended, or said to be in another state: the teams and their questions.
-  ["session", ["sessions"]],
+  ["session", ["sessions", "machines"]],
+  // Another machine came, went, or has a team that changed.
+  ["machine", ["machines"]],
   ["router", ["router"]],
   ["sync", ["sync"]],
   ["roles", ["roles", "profiles"]],

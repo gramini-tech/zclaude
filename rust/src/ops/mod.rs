@@ -21,7 +21,7 @@ use crate::model::env::Env;
 use serde_json::Value;
 
 use choice::base_dir;
-pub(crate) use commands::session_of;
+pub(crate) use commands::session_at;
 
 /// The API calls this area answers; `None` when the path is not this area's.
 #[must_use]

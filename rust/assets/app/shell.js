@@ -39,6 +39,7 @@ export function parseHash(hash) {
   const [page, ...rest] = String(hash ?? "")
     .replace(/^#\/?/u, "")
     .split("/");
+  // A session of another machine is `session/<machine>/<id>`.
   if ((page === "profile" || page === "session") && rest.length > 0) {
     return { page, name: decodeURIComponent(rest.join("/")) };
   }
@@ -49,7 +50,7 @@ export function parseHash(hash) {
 
 export function hashFor(page, name = "") {
   if (!NAMED.has(page)) return `#${page}`;
-  return name ? `#${page}/${encodeURIComponent(name)}` : `#${page}`;
+  return name ? `#${page}/${name.split("/").map(enc).join("/")}` : `#${page}`;
 }
 
 /** The mode whose switch asks first: nothing asks and nothing is checked. */
