@@ -122,7 +122,7 @@ impl Reader {
 
     /// The text of a file that was not told yet.
     fn fresh(&mut self, path: &Path) -> Option<String> {
-        let real = path.canonicalize().ok()?;
+        let real = crate::model::spelling::real(path).ok()?;
         let meta = std::fs::metadata(&real).ok()?;
         if !meta.is_file() || !self.seen.insert(real.clone()) {
             return None;

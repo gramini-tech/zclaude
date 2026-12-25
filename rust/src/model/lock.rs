@@ -132,9 +132,25 @@ fn age(dir: &Path) -> Option<Duration> {
 }
 
 fn touch(dir: &Path) {
-    if let Ok(handle) = fs::File::open(dir) {
-        let _ = handle.set_modified(SystemTime::now());
-    }
+    let _ = changed_at(dir, SystemTime::now());
+}
+
+/// Say when a folder last changed.
+fn changed_at(dir: &Path, when: SystemTime) -> io::Result<()> {
+    #[cfg(unix)]
+    let folder = fs::File::open(dir)?;
+    // Windows opens a folder only when it is told that one is meant, and changes its times only
+    // through what was opened for that.
+    #[cfg(windows)]
+    let folder = {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const WRITE_ATTRIBUTES: u32 = 0x0100;
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let mut options = fs::OpenOptions::new();
+        options.access_mode(WRITE_ATTRIBUTES);
+        options.custom_flags(BACKUP_SEMANTICS).open(dir)?
+    };
+    folder.set_modified(when)
 }
 
 #[cfg(test)]
@@ -170,7 +186,7 @@ mod tests {
         let lock = dir.path().join("credentials.lock");
         fs::create_dir(&lock).unwrap();
         let old = SystemTime::now() - Duration::from_secs(120);
-        fs::File::open(&lock).unwrap().set_modified(old).unwrap();
+        changed_at(&lock, old).unwrap();
         assert!(
             Lock::acquire(&lock, QUICK).is_ok(),
             "a dead holder's lock is taken over"
@@ -183,7 +199,7 @@ mod tests {
         let lock = dir.path().join("l");
         let _held = Lock::acquire(&lock, QUICK).unwrap();
         let old = SystemTime::now() - Duration::from_secs(30);
-        fs::File::open(&lock).unwrap().set_modified(old).unwrap();
+        changed_at(&lock, old).unwrap();
         thread::sleep(TOUCH + Duration::from_millis(400));
         assert!(
             age(&lock).unwrap() < Duration::from_secs(2),

@@ -649,12 +649,16 @@ impl Picker<'_> {
     }
 
     /// Local servers that answer the tier (the weakest that does first), then GLM per Z.ai profile.
+    /// A server that a session of our own was started on serves it with what it has.
     fn helpers(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
         let mut servers: Vec<&LocalServer> = self
             .snapshot
             .local
             .iter()
-            .filter(|s| s.serves.serves(ask.tier))
+            .filter(|s| {
+                let is_own = ask.native && ask.session_profile == Some(&*s.name);
+                is_own || s.serves.serves(ask.tier)
+            })
             .collect();
         servers.sort_by_key(|s| std::cmp::Reverse(s.serves));
         let mut out = Vec::new();
@@ -1112,6 +1116,30 @@ mod tests {
             .iter()
             .map(|t| format!("{}:{}", t.kind(), t.key()))
             .collect()
+    }
+
+    #[test]
+    fn a_session_started_on_a_model_server_is_served_by_it_whatever_its_tier() {
+        let served = |native, on| {
+            let ask = Ask {
+                native,
+                session_profile: Some(on),
+                ..ask(Tier::T2)
+            };
+            let table = table(AnthropicMode::Sticky);
+            let snapshot = snapshot();
+            let mut picker = Picker {
+                table: &table,
+                snapshot: &snapshot,
+                penalties: &mut Penalties::default(),
+                now_ms: 1,
+            };
+            keys(&picker.choose(&ask, &[], None))
+        };
+        assert_eq!(served(true, "big").first().unwrap(), "endpoint:big");
+        let is_big = |key: &String| key == "endpoint:big";
+        assert!(!served(true, "gramini").iter().any(is_big), "not chosen");
+        assert!(!served(false, "big").iter().any(is_big), "Claude Code's");
     }
 
     #[test]

@@ -635,13 +635,13 @@ mod tests {
     /// `keep` in shell, for a process that is not the program: the same three promises.
     pub(super) fn keeper(args: Vec<OsString>) -> Command {
         let script = r#"
-            [ "$1" = --alone ] && { echo "alone with ${2##*/}"; shift 2; }
+            [ "$1" = --alone ] && { echo "alone with ${2##*[/\\]}"; shift 2; }
             from=/dev/null; [ "$1" = --from ] && { from=$2; shift 2; }; shift
             exec 3<&0 4>&2; set -m
             "$@" <"$from" 2>&1 3<&- 4>&- & child=$!
             { cat <&3 >/dev/null; kill -TERM -- -$child; sleep 0.3; kill -KILL -- -$child; } >/dev/null 2>&1 4>&- &
             wait $child; echo "exit $?" >&4"#;
-        let mut command = Command::new("bash");
+        let mut command = Command::new(crate::native::shell_env::bash());
         command.args(["-c", script, "keep"]).args(args);
         command
     }
@@ -657,7 +657,9 @@ mod tests {
         let (how, text) = shell(&cx, &json!({"run": "echo out; echo err >&2; pwd"}));
         assert_eq!(how, RunEnd::Ok);
         assert!(text.contains("out\nerr\n"), "{text}");
-        assert!(text.contains(&*cx.cwd.to_string_lossy()), "{text}");
+        // Git's bash on Windows names the drive its own way.
+        let folder = cx.cwd.file_name().unwrap().to_string_lossy();
+        assert!(text.contains(&*folder), "{text}");
         assert!(text.ends_with("exit 0"), "{text}");
         let (how, _) = shell(&cx, &json!({"run": "false | cat"}));
         assert_eq!(
@@ -715,6 +717,8 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(3));
     }
 
+    /// Git's bash on Windows has no group for the stand-in to end; `keep` itself asks Windows.
+    #[cfg(unix)]
     #[test]
     fn stopping_the_turn_ends_the_command_and_its_children() {
         let (_dir, cx) = cx();

@@ -504,7 +504,7 @@ mod tests {
     fn a_folder_that_became_a_link_is_not_followed() {
         use std::os::unix::fs::{PermissionsExt as _, symlink};
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = crate::model::spelling::real(dir.path()).unwrap();
         let path = base.join("in/deep/a");
         write(&path, b"1").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();

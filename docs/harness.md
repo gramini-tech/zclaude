@@ -11,7 +11,8 @@ A session is the folder `<home>/sessions/<id>/`, where `<home>` is `CDECK_HOME` 
 | File           | What it is                                             |
 | -------------- | ------------------------------------------------------ |
 | `log.jsonl`    | one event a line, appended by the session's one worker |
-| `writer.lock`  | locked while a writer is alive; holds its process id   |
+| `writer.lock`  | locked while a writer is alive                         |
+| `writer.pid`   | that writer's process id                               |
 | `outside.lock` | locked by the process outside a session's container    |
 | `place`        | `"terminal"` or `"editor"` while a person sits at it   |
 | `wanted`       | somebody waits to sit at it: its idle worker lets go   |

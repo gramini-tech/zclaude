@@ -491,14 +491,15 @@ mod tests {
 
     #[test]
     fn the_folders_of_the_persons_own_fence_are_open_too() {
+        let there = |path| PathBuf::from(crate::model::spelling::whole(path));
         let at = scratch("");
         at.config(
             "claude-skills/ai-rules/hooks/write_fence.py",
-            "import json, sys\nprint(json.dumps({'write': ['/data/kept', 'relative']}) if sys.argv[1:] == ['--roots'] else '')\n",
+            &format!("import json, sys\nprint(json.dumps({{'write': ['{}', 'relative']}}) if sys.argv[1:] == ['--roots'] else '')\n", crate::model::spelling::worded(&there("/data/kept"))),
         );
         let fence = fence(&at.places, &Home::at(at.places.root.join("deck")));
-        assert!(fence.may_write(Path::new("/data/kept/a")));
-        assert!(!fence.may_write(Path::new("/data/other")));
+        assert!(fence.may_write(&there("/data/kept/a")));
+        assert!(!fence.may_write(&there("/data/other")));
     }
 
     /// The system itself, where this test does not run within a fence already.
@@ -509,7 +510,7 @@ mod tests {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = crate::model::spelling::real(dir.path()).unwrap();
         let (inside, outside, home) = (base.join("in"), base.join("out"), base.join("deck"));
         for folder in [&inside, &outside, &home] {
             std::fs::create_dir_all(folder).unwrap();

@@ -437,10 +437,7 @@ pub fn gather(
 }
 
 fn shown(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .display()
-        .to_string()
+    crate::model::spelling::worded(path.strip_prefix(root).unwrap_or(path))
 }
 
 /// The rules that name a file which is elsewhere now, corrected from the code.

@@ -20,7 +20,9 @@ pub struct Log {
 impl Log {
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let cwd = dir.path().canonicalize().unwrap().join("work");
+        let cwd = crate::model::spelling::real(dir.path())
+            .unwrap()
+            .join("work");
         std::fs::create_dir_all(&cwd).unwrap();
         let piles = Piles::of(&dir.path().join("session"));
         Self {

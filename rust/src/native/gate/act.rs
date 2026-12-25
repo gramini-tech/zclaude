@@ -9,7 +9,7 @@ use crate::model::proc::sh_quote;
 use crate::native::tools::{resolve, shown_path};
 
 /// Its name for the tool that runs commands.
-const RUN: &str = if cfg!(windows) { "PowerShell" } else { "Bash" };
+const RUN: &str = "Bash";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Act {
@@ -246,7 +246,7 @@ pub fn edits(input: &Value, cwd: &Path) -> Vec<Act> {
 /// Where a path leads when it goes through links; what does not exist yet stays as written.
 #[must_use]
 pub fn real(path: &Path) -> PathBuf {
-    if let Ok(real) = path.canonicalize() {
+    if let Ok(real) = crate::model::spelling::real(path) {
         return real;
     }
     match (path.parent(), path.file_name()) {
@@ -258,10 +258,11 @@ pub fn real(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::spelling::whole;
 
     #[test]
     fn each_operation_is_an_act_that_hooks_know() {
-        let cwd = Path::new("/work");
+        let cwd = &PathBuf::from(whole("/work"));
         let seen = |name: &str, input: Value| -> Vec<(String, Value)> {
             let tool = crate::native::tools::find(name).unwrap();
             let acts = tool.acts(&input, cwd).into_iter();
@@ -279,13 +280,16 @@ mod tests {
             [
                 (
                     "Read".to_owned(),
-                    json!({"file_path": "/work/a", "offset": 5, "limit": 5})
+                    json!({"file_path": whole("/work/a"), "offset": 5, "limit": 5})
                 ),
                 (
                     "Grep".to_owned(),
-                    json!({"path": "/work/src", "pattern": "x"})
+                    json!({"path": whole("/work/src"), "pattern": "x"})
                 ),
-                ("Glob".to_owned(), json!({"path": "/work", "pattern": "*"})),
+                (
+                    "Glob".to_owned(),
+                    json!({"path": whole("/work"), "pattern": "*"})
+                ),
             ]
         );
         let edits = seen(
@@ -293,7 +297,7 @@ mod tests {
             json!({"changes": [
                 {"path": "a", "old": "x", "new": "y"},
                 {"path": "it's", "delete": true},
-                {"path": "/tmp0/c", "create": "z"}
+                {"path": whole("/tmp0/c"), "create": "z"}
             ], "then": "make"}),
         );
         assert_eq!(
@@ -301,12 +305,12 @@ mod tests {
             [
                 (
                     "Edit".to_owned(),
-                    json!({"file_path": "/work/a", "old_string": "x", "new_string": "y"})
+                    json!({"file_path": whole("/work/a"), "old_string": "x", "new_string": "y"})
                 ),
                 ("Bash".to_owned(), json!({"command": "rm 'it'\\''s'"})),
                 (
                     "Write".to_owned(),
-                    json!({"file_path": "/tmp0/c", "content": "z"})
+                    json!({"file_path": whole("/tmp0/c"), "content": "z"})
                 ),
             ]
         );

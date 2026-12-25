@@ -372,12 +372,16 @@ mod tests {
         assert!(!probe(closed), "nothing listens there");
     }
 
+    /// On Windows `ensure` would install a task of the real account's.
+    #[cfg(unix)]
     #[test]
     fn routing_is_off_without_a_route_table_and_ensure_gives_up_quietly() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path());
+        let folder = dir.path().to_string_lossy();
+        let env = Env::from_pairs([("HOME", &*folder)]);
         assert!(!routing_on(&home));
         assert!(maybe_route(&home, &Vars::new(), dir.path(), false, "work").is_none());
-        assert!(ensure_router(&home, &Env::from_pairs([]), Duration::from_millis(10)).is_none());
+        assert!(ensure_router(&home, &env, Duration::from_millis(10)).is_none());
     }
 }

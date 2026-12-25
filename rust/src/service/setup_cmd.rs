@@ -19,6 +19,8 @@ use crate::service::router_cmd::ask;
 use crate::service::system::{self, Parts};
 use crate::service::wsl;
 
+/// How long the daemon may take to answer once its service has started it.
+const STARTS: std::time::Duration = std::time::Duration::from_secs(15);
 const PARTS: [&str; 4] = ["services", "renewal", "phone", "wsl"];
 
 fn grey(text: &str) -> String {
@@ -264,6 +266,12 @@ fn services(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
             "The {} service is {state} with {}{at}.",
             def.name, result.mechanism
         ));
+        // The next command is often one that asks it.
+        if def == &defs::ROUTER && !system::answers_within(home, STARTS) {
+            cli::warn(
+                "It does not answer yet. `cdeck router status` says when it does, or names the log that says why not.",
+            );
+        }
         if let Some(detail) = result.detail {
             cli::warn(&detail);
         }

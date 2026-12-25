@@ -129,7 +129,7 @@ impl Taught {
     pub fn index(&self, root: &Path) -> String {
         let line = |m: &Entry| {
             let at = m.path.strip_prefix(root).unwrap_or(&m.path);
-            format!("- {}: {}\n", at.display(), m.about)
+            format!("- {}: {}\n", crate::model::spelling::worded(at), m.about)
         };
         self.memory.iter().map(line).collect()
     }

@@ -299,6 +299,8 @@ mod tests {
         );
     }
 
+    /// Windows has no `ps`: there a process is known by its number alone.
+    #[cfg(unix)]
     #[test]
     fn checks_liveness_with_the_start_time_as_node_does() {
         let me = std::process::id();

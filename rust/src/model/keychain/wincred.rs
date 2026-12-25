@@ -87,7 +87,12 @@ mod tests {
         let store = Store;
         let service = "cdeck-test-wincred";
         let account = "lane-platforms";
-        assert_eq!(store.read(service, account).unwrap(), None);
+        let first = store.read(service, account);
+        if matches!(first, Err(KeychainError::ShutOut(_))) {
+            // Signed in over ssh, an account has no Credential Manager.
+            return;
+        }
+        assert_eq!(first.unwrap(), None);
         store.write(service, account, "{\"key\":\"x\"}").unwrap();
         assert_eq!(
             store.read(service, account).unwrap().as_deref(),

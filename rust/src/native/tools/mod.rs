@@ -223,7 +223,13 @@ pub fn resolve(cwd: &Path, path: &str) -> PathBuf {
     {
         return home.join(rest);
     }
-    cwd.join(path)
+    let whole = cwd.join(path);
+    if cfg!(windows) {
+        // One kind of separator: hooks and editors compare paths as words.
+        whole.components().collect()
+    } else {
+        whole
+    }
 }
 
 /// A path as it is shown: from the session's folder where it is inside it.
@@ -233,7 +239,7 @@ pub fn shown_path(cwd: &Path, path: &Path) -> String {
     if short.as_os_str().is_empty() {
         ".".to_owned()
     } else {
-        short.display().to_string()
+        crate::model::spelling::worded(short)
     }
 }
 
@@ -293,7 +299,9 @@ pub(crate) mod testkit {
     /// A scratch folder with a session in it.
     pub fn cx() -> (tempfile::TempDir, Cx) {
         let dir = tempfile::tempdir().unwrap();
-        let cwd = dir.path().canonicalize().unwrap().join("work");
+        let cwd = crate::model::spelling::real(dir.path())
+            .unwrap()
+            .join("work");
         std::fs::create_dir_all(&cwd).unwrap();
         let home = crate::model::paths::Home::at(dir.path().join("home"));
         let opened = crate::session::log::testkit::opened("s");

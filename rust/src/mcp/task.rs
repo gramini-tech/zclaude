@@ -351,6 +351,8 @@ impl Answer {
             }
             Body::Asked(ask) => did(format!("it waits for you in cdeck: {}", ask.title)),
             Body::Ended { said, how } if said.contains(&self.item) => self.end = Some(how),
+            // Ended from elsewhere: no word of the turn's end follows.
+            Body::Closed => self.end = Some(TurnEnd::Stopped),
             _ => {}
         }
     }
@@ -359,6 +361,17 @@ impl Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_ended_from_elsewhere_ends_the_wait() {
+        let mut answer = Answer {
+            item: "i".into(),
+            words: vec![],
+            end: None,
+        };
+        answer.take(Body::Closed, &mut |_| {});
+        assert_eq!(answer.end, Some(TurnEnd::Stopped));
+    }
 
     #[test]
     fn a_short_answer_is_whole_and_a_long_one_keeps_head_and_tail() {

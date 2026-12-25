@@ -63,7 +63,7 @@ pub struct Machine {
 
 pub fn machine() -> Machine {
     let root = tempfile::tempdir().unwrap();
-    let canonical = std::fs::canonicalize(root.path()).unwrap();
+    let canonical = crate::model::spelling::real(root.path()).unwrap();
     // Windows canonicalises to a verbatim `\\?\C:\...` path, which no cdeck path ever is.
     let base = PathBuf::from(
         canonical

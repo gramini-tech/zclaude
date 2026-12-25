@@ -28,7 +28,7 @@ pub fn slug_of(path: &str) -> String {
 #[must_use]
 pub fn find(home: &Home, env: &Env, cwd: &Path, uuid: &str) -> Option<PathBuf> {
     let (registry, _) = Registry::read(&home.registry(), cwd);
-    let real = cwd.canonicalize().unwrap_or_else(|_| cwd.to_owned());
+    let real = crate::model::spelling::real(cwd).unwrap_or_else(|_| cwd.to_owned());
     let slug = slug_of(&real.to_string_lossy());
     let name = format!("{uuid}.jsonl");
     let projects: Vec<PathBuf> =

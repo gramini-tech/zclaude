@@ -2,7 +2,7 @@
 //! The router renews logins, retries and changes accounts; what is left to handle here is a
 //! stream that breaks off, one that falls silent, and an answer that says no.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt as _;
 use serde_json::Value;
@@ -16,6 +16,9 @@ use crate::session::ids::{ItemId, RequestId};
 const SILENCE: Duration = Duration::from_secs(300);
 /// How often a broken stream is asked again.
 const TRIES: u32 = 3;
+/// How long a daemon may be away, and how often it is dialled meanwhile.
+const AWAY: Duration = Duration::from_mins(10);
+const REDIAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone)]
 pub struct Model {
@@ -66,6 +69,8 @@ pub enum NoReply {
 pub enum Broken {
     /// Worth asking again.
     Cut(String),
+    /// Nobody was there to ask.
+    Away(String),
     For(NoReply),
 }
 
@@ -107,6 +112,8 @@ impl Model {
     ) -> Result<Reply, NoReply> {
         let body = bytes::Bytes::from(body);
         let mut tried = 0;
+        // Nobody answers: that is no reply that broke off, and is waited for.
+        let mut away: Option<Instant> = None;
         loop {
             let mut reader = Reader {
                 // Reasoning that is billed and never mentioned looks the same: asked once more,
@@ -120,10 +127,29 @@ impl Model {
                     return Err(NoReply::Cancelled(reader.so_far()));
                 }
             };
-            match ended {
+            let wait = match ended {
                 Ok(reply) => return Ok(reply),
                 Err(Broken::For(why)) => return Err(why),
+                Err(Broken::Away(why)) => {
+                    let since = away.get_or_insert_with(|| {
+                        tracing::warn!(%why, "the daemon is away");
+                        live.send(Delta {
+                            item: item.clone(),
+                            of: DeltaOf::Again(why.clone()),
+                        });
+                        Instant::now()
+                    });
+                    if since.elapsed() > AWAY {
+                        return Err(NoReply::Failed(
+                            Fault::new(format!("The daemon stayed away: {why}")).with_next(
+                                "Start it with `cdeck router start`, then say anything to go on.",
+                            ),
+                        ));
+                    }
+                    REDIAL
+                }
                 Err(Broken::Cut(why)) => {
+                    away = None;
                     tried += 1;
                     tracing::warn!(%why, tried, "a model's reply broke off");
                     if tried == TRIES {
@@ -136,8 +162,12 @@ impl Model {
                         item: item.clone(),
                         of: DeltaOf::Again(why),
                     });
-                    tokio::time::sleep(Duration::from_millis(500 << tried)).await;
+                    Duration::from_millis(500 << tried)
                 }
+            };
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = cancel.cancelled() => return Err(NoReply::Cancelled(reader.so_far())),
             }
         }
     }
@@ -176,7 +206,14 @@ impl Model {
             .body(body)
             .send()
             .await
-            .map_err(|error| Broken::Cut(format!("the daemon did not answer: {error}")))?;
+            .map_err(|error| {
+                let why = format!("the daemon did not answer: {error}");
+                if error.is_connect() {
+                    Broken::Away(why)
+                } else {
+                    Broken::Cut(why)
+                }
+            })?;
         let status = response.status();
         let plan = response.headers().get("x-cdeck-program");
         if let Some(plan) = plan.and_then(|name| name.to_str().ok()) {
@@ -501,6 +538,8 @@ mod tests {
 
     use serde_json::json;
 
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
     use super::*;
     use crate::model::testkit::{Answer, http_server};
 
@@ -544,7 +583,7 @@ mod tests {
             match reader.take(&event) {
                 Ok(Step::End(reply)) => return reply,
                 Ok(_) => {}
-                Err(Broken::Cut(why)) => panic!("cut at {cut}: {why}"),
+                Err(Broken::Cut(why) | Broken::Away(why)) => panic!("cut at {cut}: {why}"),
                 Err(Broken::For(why)) => panic!("cut at {cut}: {why:?}"),
             }
         }
@@ -635,6 +674,56 @@ mod tests {
             again += usize::from(matches!(delta.of, DeltaOf::Again(_)));
         }
         assert_eq!(again, 1);
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_is_away_is_waited_for_and_said_once() {
+        // A port that nobody listens on, until the daemon is back on it.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = port.local_addr().unwrap();
+        drop(port);
+        let live = Live::default();
+        let mut deltas = live.follow();
+        // On its own, so that whoever gives up is not waited for.
+        tokio::spawn(async move {
+            tokio::time::sleep(REDIAL * 4).await;
+            let (server, _) = tokio::net::TcpListener::bind(at)
+                .await
+                .unwrap()
+                .accept()
+                .await
+                .unwrap();
+            let body = stream(&whole());
+            let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length";
+            let answer = format!("{head}: {}\r\n\r\n{body}", body.len());
+            let mut server = server;
+            let mut asked = [0; 4096];
+            let _ = server.read(&mut asked).await.unwrap();
+            server.write_all(answer.as_bytes()).await.unwrap();
+        });
+        let reply = ask_of(format!("http://{at}"), &Cancel::default(), &live).await;
+        assert_eq!(reply.unwrap().stop, Stop::Calls);
+        let mut again = 0;
+        while let Ok(delta) = deltas.try_recv() {
+            again += usize::from(matches!(delta.of, DeltaOf::Again(_)));
+        }
+        assert_eq!(again, 1);
+    }
+
+    #[tokio::test]
+    async fn stopping_ends_the_wait_for_a_daemon_that_is_away() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", port.local_addr().unwrap());
+        drop(port);
+        let (live, cancel) = (Live::default(), Cancel::default());
+        let stop = async {
+            tokio::time::sleep(REDIAL / 2).await;
+            cancel.cancel();
+        };
+        let start = Instant::now();
+        let (reply, ()) = tokio::join!(ask_of(base, &cancel, &live), stop);
+        assert!(matches!(reply, Err(NoReply::Cancelled(_))));
+        assert!(start.elapsed() < REDIAL * 3);
     }
 
     #[test]

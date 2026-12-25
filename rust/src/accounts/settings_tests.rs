@@ -49,7 +49,8 @@ fn the_fast_check_needs_no_parse_and_turns_false_when_either_file_moves() {
     assert!(settings_current(&paths));
     // The same bytes rewritten (Claude Code's temp file and rename) is a miss on
     // the fast check and a no-op plan.
-    std::fs::copy(&paths.global, paths.global.with_extension("tmp")).unwrap();
+    let same = std::fs::read(&paths.global).unwrap();
+    std::fs::write(paths.global.with_extension("tmp"), same).unwrap();
     std::fs::rename(paths.global.with_extension("tmp"), &paths.global).unwrap();
     assert!(!settings_current(&paths));
     let third = sync_settings(&paths, false, &lock).unwrap();

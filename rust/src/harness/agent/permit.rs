@@ -17,7 +17,7 @@ pub(super) const INTERNAL: i64 = -32603;
 /// Why a command of the agent's runs outside our fence: it has its own tools.
 const OUTSIDE: &str = "the agent runs it with its own tools, which our fence does not hold";
 /// The hooks and rules know a command as this tool.
-const RUN: &str = if cfg!(windows) { "PowerShell" } else { "Bash" };
+const RUN: &str = "Bash";
 
 /// What a permission request offers, by the kind of option to answer with. Only a once-only
 /// allow is ever chosen: one kept for longer would outlive what was asked of the person.

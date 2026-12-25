@@ -35,6 +35,22 @@ pub fn link(target: &Path, at: &Path) -> io::Result<()> {
     };
 }
 
+/// Take away a file or a link; Windows takes a link to a folder for a folder.
+///
+/// # Errors
+///
+/// When the system refuses.
+pub fn unlink(at: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt as _;
+        if fs::symlink_metadata(at)?.file_type().is_symlink_dir() {
+            return fs::remove_dir(at);
+        }
+    }
+    fs::remove_file(at)
+}
+
 /// The mode a file has, or `fallback` when it does not exist.
 #[must_use]
 pub fn mode_or(#[cfg_attr(not(unix), allow(unused_variables))] path: &Path, fallback: u32) -> u32 {

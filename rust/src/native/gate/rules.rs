@@ -181,7 +181,8 @@ impl Rule {
     fn covers(&self, spec: &str, path: &Path, cwd: &Path) -> bool {
         let home = std::env::home_dir().unwrap_or_default();
         let (base, pattern) = if let Some(rest) = spec.strip_prefix("//") {
-            (PathBuf::from("/"), format!("/{rest}"))
+            let (base, rest) = from_the_top(rest, path);
+            (base, format!("/{rest}"))
         } else if let Some(rest) = spec.strip_prefix("~/") {
             (home, format!("/{rest}"))
         } else if spec.starts_with('/') {
@@ -190,7 +191,7 @@ impl Rule {
             let spec = spec.strip_prefix("./").unwrap_or(spec);
             (cwd.to_owned(), spec.to_owned())
         };
-        let base = base.canonicalize().unwrap_or(base);
+        let base = crate::model::spelling::real(&base).unwrap_or(base);
         if !path.starts_with(&base) {
             return false;
         }
@@ -202,6 +203,19 @@ impl Rule {
             .build()
             .is_ok_and(|all| all.matched_path_or_any_parents(path, false).is_ignore())
     }
+}
+
+/// Where a `//` pattern begins, and what is left of it. On Windows it names the drive first, as
+/// Claude Code reads it (`//c/Users/**`), or means the drive that the file is on.
+fn from_the_top<'a>(rest: &'a str, path: &Path) -> (PathBuf, &'a str) {
+    if cfg!(windows) {
+        let (drive, below) = rest.split_once('/').unwrap_or((rest, ""));
+        if drive.len() == 1 && drive.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return (format!("{}:\\", drive.to_ascii_uppercase()).into(), below);
+        }
+    }
+    let top = path.ancestors().last().unwrap_or(path);
+    (top.to_owned(), rest)
 }
 
 /// A command without what only wraps it: a refusal must not be got round by `FOO=1` or `nohup`.
@@ -265,6 +279,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::model::spelling::whole;
     use crate::native::boot::settings::Layer;
 
     fn rules(trusted: bool, project: &Value, person: &Value) -> Rules {
@@ -280,9 +295,9 @@ mod tests {
         Rules::of(
             &settings,
             &Places {
-                cwd: "/work".into(),
-                root: "/work".into(),
-                config: "/me/.claude".into(),
+                cwd: whole("/work").into(),
+                root: whole("/work").into(),
+                config: whole("/me/.claude").into(),
                 login_file: PathBuf::new(),
                 home: PathBuf::new(),
             },
@@ -349,14 +364,19 @@ mod tests {
             }),
         );
         let is_denied = |act: &Act| matches!(rules.say(act), Says::Deny(_));
-        assert!(is_denied(&Act::read("/work/.env")));
-        assert!(is_denied(&Act::read("/work/deep/.env")));
-        assert!(is_denied(&Act::read("/etc/ssh/config")));
-        assert!(!is_denied(&Act::read("/work/env")));
-        assert!(!is_denied(&Act::write("/work/.env")));
-        assert!(is_denied(&Act::write("/me/.claude/skills/a/SKILL.md")));
-        assert_eq!(rules.say(&Act::write("/work/src/a.rs")), Says::Allow);
-        assert_eq!(rules.say(&Act::write("/work/b.rs")), Says::Nothing);
+        assert!(is_denied(&Act::read(&whole("/work/.env"))));
+        assert!(is_denied(&Act::read(&whole("/work/deep/.env"))));
+        assert!(is_denied(&Act::read(&whole("/etc/ssh/config"))));
+        assert!(!is_denied(&Act::read(&whole("/work/env"))));
+        assert!(!is_denied(&Act::write(&whole("/work/.env"))));
+        assert!(is_denied(&Act::write(&whole(
+            "/me/.claude/skills/a/SKILL.md"
+        ))));
+        assert_eq!(
+            rules.say(&Act::write(&whole("/work/src/a.rs"))),
+            Says::Allow
+        );
+        assert_eq!(rules.say(&Act::write(&whole("/work/b.rs"))), Says::Nothing);
     }
 
     #[test]

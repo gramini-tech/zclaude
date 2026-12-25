@@ -297,7 +297,7 @@ impl PlanProgram {
                             whole = Some(reply);
                         }
                         // It asks again by itself.
-                        Err(Broken::Cut(why)) => {
+                        Err(Broken::Cut(why) | Broken::Away(why)) => {
                             reader = Reader::default();
                             tell(DeltaOf::Again(why));
                         }

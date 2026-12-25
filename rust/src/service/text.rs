@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn service_units_equal_nodes() {
         let router_description =
-            "cdeck router: one router for every Claude Code session on this machine";
+            "cdeck router: leads this machine's sessions and shares its accounts out among them";
         assert_eq!(
             service_unit(router_description, &with(&["router", "serve"])),
             include_str!(concat!(

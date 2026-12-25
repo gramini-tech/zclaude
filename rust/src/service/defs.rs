@@ -20,7 +20,7 @@ pub const ROUTER: Def = Def {
     name: "router",
     label: "dev.cdeck.router",
     unit: "cdeck-router.service",
-    description: "cdeck router: one router for every Claude Code session on this machine",
+    description: "cdeck router: leads this machine's sessions and shares its accounts out among them",
     args: &["router", "serve"],
     log_name: "router.log",
 };

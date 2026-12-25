@@ -60,7 +60,9 @@ impl Held {
     pub fn body(&self, act: &Act, cwd: &Path) -> Body {
         let at = match &act.kind {
             Kind::Run { command, .. } => squeezed(command),
-            Kind::Write(path) => path.strip_prefix(cwd).unwrap_or(path).display().to_string(),
+            Kind::Write(path) => {
+                crate::model::spelling::worded(path.strip_prefix(cwd).unwrap_or(path))
+            }
             Kind::Read(_) | Kind::Reach(_) | Kind::Other => String::new(),
         };
         fired(self.rule, Wants::Leave, &[at], "")
@@ -243,7 +245,7 @@ fn frozen(root: &Path, path: &Path) -> Option<Held> {
     if !is_migration {
         return None;
     }
-    let shown = path.strip_prefix(root).ok()?.display().to_string();
+    let shown = crate::model::spelling::worded(path.strip_prefix(root).ok()?);
     let git = |args: &[&str]| {
         let mut command = std::process::Command::new("git");
         let command = command
@@ -266,8 +268,8 @@ fn frozen(root: &Path, path: &Path) -> Option<Held> {
 /// 01.20: what a running build or check reads is not edited under it. A server that runs in the
 /// background is meant to see the change.
 fn under_check(work: &Work<'_>, path: &Path) -> Option<Held> {
-    let shown = path.strip_prefix(work.cwd).unwrap_or(path);
-    if is_scratch(&shown.to_string_lossy()) {
+    let shown = crate::model::spelling::worded(path.strip_prefix(work.cwd).unwrap_or(path));
+    if is_scratch(&shown) {
         return None;
     }
     let command = work
@@ -278,15 +280,14 @@ fn under_check(work: &Work<'_>, path: &Path) -> Option<Held> {
     Some(Held::no(
         "01.20",
         format!(
-            "`{command}` still runs and may read {}: wait for it (`shell` with `job` and `wait`), or stop it first",
-            shown.display()
+            "`{command}` still runs and may read {shown}: wait for it (`shell` with `job` and `wait`), or stop it first"
         ),
     ))
 }
 
 /// 02.4: a file that is marked critical, or that others use, is not deleted without the person.
 fn deletion(work: &Work<'_>, root: &Path, path: &Path) -> Option<Held> {
-    let inside = path.strip_prefix(root).ok()?.display().to_string();
+    let inside = crate::model::spelling::worded(path.strip_prefix(root).ok()?);
     if is_scratch(&inside) || is_own(work, path) {
         return None;
     }
@@ -298,7 +299,10 @@ fn deletion(work: &Work<'_>, root: &Path, path: &Path) -> Option<Held> {
         let marked = marked.path().strip_prefix(root).unwrap_or(path);
         return Some(Held::ask(
             "02.4",
-            format!("{} is marked {MARK}", marked.display()),
+            format!(
+                "{} is marked {MARK}",
+                crate::model::spelling::worded(marked)
+            ),
         ));
     }
     if !path.is_file() {
@@ -387,7 +391,11 @@ pub fn references(root: &Path, path: &str, skip: &[&str]) -> Uses {
             if has_word(line, &name) || takes() {
                 uses.count += 1;
                 if uses.first.len() < SHOWN {
-                    uses.first.push(format!("{}:{}", inside.display(), n + 1));
+                    uses.first.push(format!(
+                        "{}:{}",
+                        crate::model::spelling::worded(inside),
+                        n + 1
+                    ));
                 }
             }
         }

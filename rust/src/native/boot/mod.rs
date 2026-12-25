@@ -300,7 +300,7 @@ pub(crate) mod testkit {
     /// A project with its session in `inner`, and an empty Claude Code folder.
     pub fn scratch(inner: &str) -> Scratch {
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = crate::model::spelling::real(dir.path()).unwrap();
         let root = base.join("work");
         let cwd = if inner.is_empty() {
             root.clone()

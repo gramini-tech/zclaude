@@ -156,7 +156,7 @@ pub fn of_the_person(at: &Places, person: Option<&Path>) -> Vec<PathBuf> {
         for path in entries(&at.config.join(folder)) {
             let Some(target) = path
                 .is_symlink()
-                .then(|| path.canonicalize().ok())
+                .then(|| crate::model::spelling::real(path).ok())
                 .flatten()
             else {
                 continue;
@@ -202,7 +202,7 @@ fn is_named(texts: &str, name: &str) -> bool {
 /// Whether a folder has the person's logins in it.
 #[must_use]
 pub fn holds_logins(folder: &Path, at: &Places, person: Option<&Path>) -> bool {
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let real = |path: &Path| crate::model::spelling::real(path).unwrap_or_else(|_| path.to_owned());
     let (folder, home) = (real(folder), real(&at.home));
     folder.starts_with(&home)
         || home.starts_with(&folder)
@@ -215,9 +215,9 @@ pub fn holds_logins(folder: &Path, at: &Places, person: Option<&Path>) -> bool {
 pub fn repository_of(root: &Path) -> Option<PathBuf> {
     let said = std::fs::read_to_string(root.join(".git")).ok()?;
     let at = root.join(said.trim().strip_prefix("gitdir:")?.trim());
-    let at = at.canonicalize().ok()?;
+    let at = crate::model::spelling::real(at).ok()?;
     let shared = std::fs::read_to_string(at.join("commondir")).ok();
-    let whole = shared.and_then(|to| at.join(to.trim()).canonicalize().ok());
+    let whole = shared.and_then(|to| crate::model::spelling::real(at.join(to.trim())).ok());
     let whole = whole.unwrap_or(at);
     (whole.join("HEAD").is_file() && !whole.starts_with(root)).then_some(whole)
 }
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn the_persons_ways_come_along_and_their_logins_do_not() {
         let dir = tempfile::tempdir().unwrap();
-        let person = dir.path().canonicalize().unwrap();
+        let person = crate::model::spelling::real(dir.path()).unwrap();
         let config = person.join(".claude");
         let make = |at: &str| {
             std::fs::create_dir_all(person.join(at).parent().unwrap()).unwrap();
@@ -349,7 +349,7 @@ mod tests {
     #[test]
     fn a_second_working_copy_brings_its_repository() {
         let dir = tempfile::tempdir().unwrap();
-        let at = dir.path().canonicalize().unwrap();
+        let at = crate::model::spelling::real(dir.path()).unwrap();
         let own = at.join("main/.git/worktrees/two");
         std::fs::create_dir_all(&own).unwrap();
         std::fs::create_dir_all(at.join("two")).unwrap();

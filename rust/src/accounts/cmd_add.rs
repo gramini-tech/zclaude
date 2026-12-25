@@ -319,15 +319,12 @@ fn add_local(
     }
     let body = json!({ "name": name, "provider": "local", "url": url, "model": model, "standIn": stand_in.map(crate::model::tiers::Tier::as_str) });
     // The tool probe of a slow server can take two minutes.
+    cli::info("Checking what it serves and whether it answers tool calls…");
     let slow = client::connect(env)?.with_timeout(std::time::Duration::from_secs(150));
     let made = slow.post("profiles", &body)?;
     let record = made.get("profile").cloned().unwrap_or(Value::Null);
     let server = record.get("server").cloned().unwrap_or(Value::Null);
-    let tools = server.get("tools") == Some(&Value::Bool(true));
-    cli::info(&format!(
-        "Checking whether {} answers tool calls…",
-        server.get("id").and_then(Value::as_str).unwrap_or_default()
-    ));
+    let tools = server.pointer("/model/tools") == Some(&Value::Bool(true));
     cli::success(&format!(
         "Added \"{}\": a {} model server.",
         client::text(&record, "name"),

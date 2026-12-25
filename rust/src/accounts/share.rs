@@ -211,7 +211,7 @@ pub fn apply_links(plan: &LinkPlan, now_ms: i64) -> io::Result<Applied> {
             }
             LinkAction::Relink { item } => {
                 ensure_source(item, &plan.global_dir)?;
-                fs::remove_file(plan.profile_dir.join(item))?;
+                crate::accounts::fsx::unlink(&plan.profile_dir.join(item))?;
                 symlink_item(item, &plan.global_dir, &plan.profile_dir)?;
                 done.note(item);
             }
@@ -473,7 +473,7 @@ pub fn apply_change(plan: &ChangePlan, now_ms: i64) -> io::Result<ChangeApplied>
             Start::Copy => copy_private(&source, &staged)?,
             Start::Empty => start_empty(item, &staged)?,
         }
-        fs::remove_file(&target)?;
+        crate::accounts::fsx::unlink(&target)?;
         if let Err(error) = fs::rename(&staged, &target) {
             let _ = fs::remove_dir_all(&staged);
             let _ = fs::remove_file(&staged);

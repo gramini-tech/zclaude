@@ -1,5 +1,5 @@
 [Unit]
-Description=cdeck router: one router for every Claude Code session on this machine
+Description=cdeck router: leads this machine's sessions and shares its accounts out among them
 
 [Service]
 ExecStart="/Users/u/My Apps & Co/cdeck" router serve

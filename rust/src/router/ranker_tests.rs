@@ -37,7 +37,7 @@ async fn next(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reading_and_a_reset_each_re_rank_without_a_poll() {
     let dir = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let base = crate::model::spelling::real(dir.path()).unwrap();
     let home = Home::at(base.join(".cdeck"));
     let config = home.root().join("profiles/work/home");
     std::fs::create_dir_all(&config).unwrap();

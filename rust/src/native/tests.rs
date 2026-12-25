@@ -113,7 +113,9 @@ impl Rig {
             std::fs::write(path, text.to_string()).unwrap();
         }
         let home = Home::at(dir.path().join("home"));
-        let work = dir.path().canonicalize().unwrap().join("work");
+        let work = crate::model::spelling::real(dir.path())
+            .unwrap()
+            .join("work");
         std::fs::create_dir_all(&work).unwrap();
         let mut opened = log::testkit::opened("s");
         opened.cwd.clone_from(&work);

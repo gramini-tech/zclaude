@@ -107,7 +107,7 @@ pub fn install_self(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Re
 /// Copy the running binary to `<home>/bin/cdeck` and make `cdeck` findable.
 fn place_binary(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result<Installed> {
     let binary = managed_binary(home);
-    let same = fs::canonicalize(exe).ok() == fs::canonicalize(&binary).ok();
+    let same = crate::model::spelling::real(exe).ok() == crate::model::spelling::real(&binary).ok();
     if !same {
         copy_atomic(exe, &binary)?;
     }

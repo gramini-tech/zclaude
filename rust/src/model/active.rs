@@ -44,7 +44,7 @@ pub fn real_folder(dir: &str, cwd: &Path) -> String {
         return dir.to_owned();
     };
     // Spelled as a configuration directory is (on Windows that drops the verbatim `\\?\`).
-    std::fs::canonicalize(&canonical)
+    crate::model::spelling::real(&canonical)
         .ok()
         .and_then(|real| {
             real.to_str()
@@ -264,7 +264,9 @@ mod tests {
         let done = set_pin(&home, &link.to_string_lossy(), Some("work"), dir.path()).unwrap();
         assert_eq!(
             done.dir,
-            std::fs::canonicalize(&real).unwrap().to_string_lossy()
+            crate::model::spelling::real(&real)
+                .unwrap()
+                .to_string_lossy()
         );
     }
 

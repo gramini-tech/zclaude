@@ -150,6 +150,7 @@ mod tests {
     use crate::model::env::Env;
 
     use super::*;
+    use crate::model::spelling::whole;
 
     const NODE_ACCOUNTS: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -163,6 +164,12 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/goldens/model/profiles.json"
     ));
+
+    /// Its folders as this system has them.
+    fn here(golden: &str) -> String {
+        let root = crate::model::spelling::worded(whole("/work").as_ref());
+        golden.replace("\"/work", &format!("\"{root}"))
+    }
 
     struct World {
         dir: tempfile::TempDir,
@@ -198,21 +205,22 @@ mod tests {
         let file = w.home.root().join("accounts.json");
         let at = "2026-12-20T09:00:00.000Z";
         active::set_active(&w.home, "gramini", at, &base_dir()).unwrap();
-        active::set_pin(&w.home, "/work/alpha", Some("gramini"), &base_dir()).unwrap();
-        active::set_pin(&w.home, "/work/beta", Some("claude"), &base_dir()).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), NODE_ACCOUNTS);
-        active::set_pin(&w.home, "/work/alpha", None, &base_dir()).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), NODE_CLEARED);
+        active::set_pin(&w.home, &whole("/work/alpha"), Some("gramini"), &base_dir()).unwrap();
+        active::set_pin(&w.home, &whole("/work/beta"), Some("claude"), &base_dir()).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), here(NODE_ACCOUNTS));
+        active::set_pin(&w.home, &whole("/work/alpha"), None, &base_dir()).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), here(NODE_CLEARED));
     }
 
     #[test]
     fn a_file_node_wrote_reads_back_and_the_api_keeps_its_pins() {
         let w = world();
-        std::fs::write(w.home.root().join("accounts.json"), NODE_ACCOUNTS).unwrap();
+        std::fs::write(w.home.root().join("accounts.json"), here(NODE_ACCOUNTS)).unwrap();
         let body = call(&w, "GET", "use", Value::Null).unwrap();
         assert_eq!(body.get("active"), Some(&json!("gramini")));
         assert_eq!(body.get("since"), Some(&json!("2026-12-20T09:00:00.000Z")));
-        assert_eq!(body.pointer("/pins/~1work~1beta"), Some(&json!("claude")));
+        let beta = crate::model::spelling::worded(whole("/work/beta").as_ref());
+        assert_eq!(body["pins"][&beta], json!("claude"));
     }
 
     #[test]

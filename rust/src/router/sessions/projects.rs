@@ -125,7 +125,7 @@ pub fn of(folder: &Path, env: &Env) -> Option<Project> {
     if !folder.is_dir() {
         return None;
     }
-    let real = |at: &Path| at.canonicalize().unwrap_or_else(|_| at.to_owned());
+    let real = |at: &Path| crate::model::spelling::real(at).unwrap_or_else(|_| at.to_owned());
     let home = person(env)
         .and_then(|person| Some(real(folder).strip_prefix(real(&person)).ok()?.to_owned()))
         .map(|rest| format!("~/{}", rest.to_string_lossy()));

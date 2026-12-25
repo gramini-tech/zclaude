@@ -19,9 +19,9 @@ impl World {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("cdeck"));
-        let cwd = dir.path().join("work").canonicalize().unwrap_or_else(|_| {
+        let cwd = crate::model::spelling::real(dir.path().join("work")).unwrap_or_else(|_| {
             std::fs::create_dir(dir.path().join("work")).unwrap();
-            dir.path().join("work").canonicalize().unwrap()
+            crate::model::spelling::real(dir.path().join("work")).unwrap()
         });
         testkit::program(dir.path(), &cwd, "s");
         let opened = Opened {

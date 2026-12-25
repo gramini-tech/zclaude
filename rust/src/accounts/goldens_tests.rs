@@ -25,9 +25,7 @@ const BUNDLE: &str = include_str!(concat!(
 
 /// The tree of this checkout: absolute paths land inside the files the writers name.
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .canonicalize()
+    crate::model::spelling::real(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
         .unwrap()
         .join("tmp/rust-spike/accounts-goldens/root")
 }
@@ -76,7 +74,7 @@ fn replay(step: &Value, root: &Path, env: &Env, now: Now) -> Result<(), String> 
         "detach" => {
             let profile = profile_of(&registry, text(step, "profile"))?;
             let link = Path::new(profile.dir().unwrap_or_default()).join(text(step, "item"));
-            std::fs::remove_file(&link).map_err(|e| e.to_string())?;
+            crate::accounts::fsx::unlink(&link).map_err(|e| e.to_string())?;
             std::fs::create_dir(&link).map_err(|e| e.to_string())
         }
         "createProfile" => {
@@ -296,7 +294,8 @@ fn compare(step: &Value, root: &Path, index: usize) -> Vec<String> {
         .flatten()
     {
         let found = std::fs::read_link(root.join(rel)).ok();
-        if found.as_ref().and_then(|p| p.to_str()) != expected.as_str() {
+        let worded = found.as_deref().map(crate::model::spelling::worded);
+        if worded.as_deref() != expected.as_str() {
             wrong.push(format!(
                 "step {index} ({}): link {rel} points at {found:?}, Node's at {expected}",
                 text(step, "op")
@@ -351,10 +350,12 @@ fn list(value: Option<&Value>) -> Vec<&str> {
 fn every_file_the_accounts_writers_write_is_what_node_wrote() {
     let root = root();
     let work = root.join("cdeck/profiles/work/home");
-    let bundle = BUNDLE.replace("<root>", &root.to_string_lossy()).replace(
-        "<tag of work>",
-        &crate::accounts::shadow::tag(&work.to_string_lossy()),
-    );
+    let bundle = BUNDLE
+        .replace("<root>", &crate::model::spelling::worded(&root))
+        .replace(
+            "<tag of work>",
+            &crate::accounts::shadow::tag(&crate::model::spelling::worded(&work)),
+        );
     let bundle: Value = serde_json::from_str(&bundle).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();

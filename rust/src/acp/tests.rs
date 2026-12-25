@@ -9,6 +9,7 @@ use super::asks::{self, Shape, answer, from_words, shape};
 use super::updates::View;
 use super::{asked_below, said, sessions};
 use crate::harness::Delta;
+use crate::model::spelling::whole;
 use crate::session::ask::{Ask, allow, deny};
 use crate::session::block::Block;
 use crate::session::event::Event;
@@ -148,21 +149,25 @@ fn only_an_answer_of_the_kind_asked_for_counts() {
 
 #[test]
 fn a_prompt_keeps_its_words_first_and_names_the_files_it_points_at() {
-    let cwd = Path::new("/w");
+    let cwd = &std::path::PathBuf::from(whole("/w"));
     let keep = |bytes: &[u8]| {
         assert_eq!(bytes, b"x");
         Ok("p1".into())
+    };
+    let of = |file: &str| {
+        let drive = if cfg!(windows) { "/C:" } else { "" };
+        format!("file://{drive}/w/{file}")
     };
     let link = |uri: &str| json!({ "type": "resource_link", "uri": uri, "name": "n" });
     let prompt = json!([
         { "type": "image", "data": "eA==", "mimeType": "image/png" },
         { "type": "text", "text": "Mend " },
-        link("file:///w/src/a.rs#L3:9"),
+        link(&of("src/a.rs#L3:9")),
         { "type": "text", "text": " like " },
-        link("file:///w/my%20notes.md"),
+        link(&of("my%20notes.md")),
         { "type": "text", "text": " and " },
         link("https://example.com/x"),
-        { "type": "resource", "resource": { "uri": "file:///w/b.rs", "text": "unsaved" } },
+        { "type": "resource", "resource": { "uri": of("b.rs"), "text": "unsaved" } },
     ]);
     let blocks = said::blocks(&prompt, cwd, &keep).unwrap();
     assert_eq!(
@@ -202,7 +207,7 @@ fn replied(text: &str) -> Value {
 
 #[test]
 fn what_was_streamed_is_not_said_again() {
-    let mut view = View::of(Path::new("/w"));
+    let mut view = View::of(Path::new(&whole("/w")));
     assert_eq!(delta(&mut view, "\n\n"), None, "no empty lines first");
     assert_eq!(delta(&mut view, "Hel").as_deref(), Some("Hel"));
     assert_eq!(delta(&mut view, "lo ").as_deref(), Some("lo "));
@@ -221,7 +226,7 @@ fn what_was_streamed_is_not_said_again() {
 
 #[test]
 fn a_change_is_a_diff_and_a_command_keeps_its_lines() {
-    let mut view = View::of(Path::new("/w"));
+    let mut view = View::of(Path::new(&whole("/w")));
     let called = |id: &str, name: &str, input: Value| {
         json!({ "event": "replied", "id": id, "upto": 1, "stop": "calls",
             "parts": [{ "type": "tool_use", "id": id, "name": name, "input": input }] })
@@ -229,7 +234,7 @@ fn a_change_is_a_diff_and_a_command_keeps_its_lines() {
     let edit = json!({ "changes": [{ "path": "a.rs", "old": "x", "new": "y" }] });
     let shown = take(&mut view, 1, &called("c1", "edit", edit));
     assert_eq!(shown[0]["kind"], "edit");
-    assert_eq!(shown[0]["locations"][0]["path"], "/w/a.rs");
+    assert_eq!(shown[0]["locations"][0]["path"], whole("/w/a.rs"));
     let diff = json!({ "kind": "diff", "file": { "to": "file", "path": "a.rs" },
         "before": "1", "after": "2", "added": 1, "removed": 1 });
     let ran = |call: &str, block: Value| json!({ "event": "ran", "call": call, "how": "ok", "shown": [block] });
@@ -244,7 +249,7 @@ fn a_change_is_a_diff_and_a_command_keeps_its_lines() {
         ),
         (
             &json!("diff"),
-            &json!("/w/a.rs"),
+            &json!(whole("/w/a.rs")),
             &json!("was 1"),
             &json!("was 2")
         )
@@ -262,7 +267,7 @@ fn a_change_is_a_diff_and_a_command_keeps_its_lines() {
 
 #[test]
 fn the_open_list_is_the_editor_s_plan() {
-    let mut view = View::of(Path::new("/w"));
+    let mut view = View::of(Path::new(&whole("/w")));
     let listed =
         |item: &str, change: Value| json!({ "event": "listed", "item": item, "change": change });
     let add = |text: &str| json!({ "do": "add", "text": text });

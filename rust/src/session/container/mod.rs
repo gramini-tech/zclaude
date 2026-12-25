@@ -456,7 +456,7 @@ mod tests {
 
     fn scratch() -> Scratch {
         let dir = tempfile::tempdir().unwrap();
-        let person = dir.path().canonicalize().unwrap();
+        let person = crate::model::spelling::real(dir.path()).unwrap();
         let root = person.join("work/shop");
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("api")).unwrap();
@@ -544,6 +544,8 @@ mod tests {
         assert!(words.iter().any(|word| word == "--memory=16g"));
     }
 
+    /// On Windows a box is its Linux's, where this holds as on Linux.
+    #[cfg(unix)]
     #[test]
     fn a_folder_with_logins_and_a_name_that_is_an_option_are_refused() {
         let at = scratch();

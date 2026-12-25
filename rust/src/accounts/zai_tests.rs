@@ -99,6 +99,8 @@ fn a_stale_handler_is_restored_only_when_it_was_someone_real_s() {
     assert_eq!(restore_target("com.real.app"), "com.real.app");
 }
 
+/// Only macOS has the app that such an entry is about.
+#[cfg(unix)]
 #[test]
 fn only_our_own_journal_entries_are_trusted() {
     let home = std::path::Path::new("/Users/u");

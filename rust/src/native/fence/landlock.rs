@@ -76,7 +76,7 @@ mod tests {
     #[test]
     fn a_thread_that_went_in_cannot_write_outside_or_read_what_is_hidden() {
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = crate::model::spelling::real(dir.path()).unwrap();
         let (inside, outside) = (base.join("in"), base.join("out"));
         std::fs::create_dir_all(&inside).unwrap();
         std::fs::create_dir_all(&outside).unwrap();

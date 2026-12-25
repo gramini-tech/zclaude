@@ -182,7 +182,7 @@ impl Machine {
     }
 
     pub fn work(&self) -> PathBuf {
-        self.dir.path().join("work").canonicalize().unwrap()
+        crate::model::spelling::real(self.dir.path().join("work")).unwrap()
     }
 
     pub fn request(&self, method: &str, path: &str, token: &str) -> reqwest::RequestBuilder {

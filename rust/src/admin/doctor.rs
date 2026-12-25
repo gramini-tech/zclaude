@@ -114,7 +114,9 @@ fn home_dir(home: &Home) -> Value {
 
 fn on_path(exe: &Path, env: &Env) -> Value {
     let found = env.program(layout::binary_name());
-    let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok();
+    let same = |a: &Path, b: &Path| {
+        crate::model::spelling::real(a).ok() == crate::model::spelling::real(b).ok()
+    };
     match found {
         Some(first) if same(&first, exe) => check(
             "path",

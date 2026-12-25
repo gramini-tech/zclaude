@@ -5,3 +5,8 @@ allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 # Names of companies and products, written as they write them.
 doc-valid-idents = ["ChatGPT", "DPoP", "OpenAI", "OpenCode", "SigV4", "SuperGrok", ".."]
+# A whole path is made in one place, which spells it as other programs know it on Windows too.
+disallowed-methods = [
+  { path = "std::path::Path::canonicalize", reason = "use model::spelling::real" },
+  { path = "std::fs::canonicalize", reason = "use model::spelling::real" },
+]

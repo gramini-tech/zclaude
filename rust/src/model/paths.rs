@@ -182,12 +182,27 @@ pub fn canonical_config_dir(raw: &str, cwd: &Path) -> Result<String, PathError> 
     while out.len() > 1 && out.ends_with('/') {
         out.pop();
     }
+    if cfg!(windows) && out.len() == 2 && out.ends_with(':') {
+        // Without it, a drive means the folder that was last open on it.
+        out.push('/');
+    }
     Ok(out)
 }
 
 /// Node's `path.posix.normalize` for an absolute path: `.` and empty segments
 /// go, `..` removes the segment before it and stops at the root.
 fn normalize_posix(path: &str) -> String {
+    // A Windows drive (`C:`) is the root: `C:/Users/u`, not `/C:/Users/u`.
+    let (drive, path) = match path.trim_start_matches('/').split_at_checked(2) {
+        Some((drive, rest))
+            if cfg!(windows)
+                && drive.ends_with(':')
+                && drive.starts_with(|c: char| c.is_ascii_alphabetic()) =>
+        {
+            (drive, rest)
+        }
+        _ => ("", path),
+    };
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
         match part {
@@ -198,16 +213,7 @@ fn normalize_posix(path: &str) -> String {
             other => parts.push(other),
         }
     }
-    // A Windows drive (`C:`) is the root: `C:/Users/u`, not `/C:/Users/u`.
-    if parts.first().is_some_and(|p| {
-        p.len() == 2
-            && p.ends_with(':')
-            && p.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-    }) && cfg!(windows)
-    {
-        return parts.join("/");
-    }
-    format!("/{}", parts.join("/"))
+    format!("{drive}/{}", parts.join("/"))
 }
 
 /// The Keychain service Claude Code keeps a config directory's login under:
@@ -375,6 +381,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn spells_one_directory_one_way() {
         let cwd = Path::new("/work");
@@ -403,6 +410,23 @@ mod tests {
             "NFC"
         );
         assert_eq!(canonical_config_dir("  ", cwd), Err(PathError::EmptyDir));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn spells_one_directory_one_way_on_windows() {
+        let cwd = Path::new(r"C:\work");
+        let spelled = |dir| canonical_config_dir(dir, cwd).unwrap();
+        for spelling in [
+            r"C:\zc\home",
+            r"C:\zc\x\..\home\",
+            "C:/zc//home",
+            r"\\?\C:\zc\home",
+        ] {
+            assert_eq!(spelled(spelling), "C:/zc/home", "{spelling}");
+        }
+        assert_eq!(spelled(r"rel\dir"), "C:/work/rel/dir");
+        assert_eq!(spelled(r"C:\a\..\.."), "C:/", "the drive is the root");
     }
 
     #[test]

@@ -341,11 +341,7 @@ fn keep(path: &Path, piles: &Piles) -> io::Result<Was> {
 
 fn touched(path: &Path, root: &Path, before: Was, after: Was) -> Touched {
     Touched {
-        path: path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .display()
-            .to_string(),
+        path: crate::model::spelling::worded(path.strip_prefix(root).unwrap_or(path)),
         before,
         after,
     }
@@ -430,7 +426,7 @@ pub fn is_markdown(path: &str) -> bool {
 fn real(folder: &Path) -> PathBuf {
     let there = folder.ancestors().find_map(|at| {
         let rest = folder.strip_prefix(at).ok()?;
-        Some(std::fs::canonicalize(at).ok()?.join(rest))
+        Some(crate::model::spelling::real(at).ok()?.join(rest))
     });
     there.unwrap_or_else(|| folder.to_owned())
 }
@@ -713,7 +709,7 @@ mod tests {
     #[test]
     fn files_are_kept_before_they_change_and_the_memory_folder_loses_no_note() {
         let dir = tempfile::tempdir().unwrap();
-        let root = &dir.path().canonicalize().unwrap();
+        let root = &crate::model::spelling::real(dir.path()).unwrap();
         let piles = Piles::of(root);
         let path = root.join(".cdeck/rules/x.md");
         let first = put(&path, "one", &piles, root).unwrap();

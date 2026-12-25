@@ -44,7 +44,7 @@ pub fn perform_update(home: &Home, env: &Env, force: bool) -> Result<Report, Api
     let exe = current_exe()?;
     let kind = layout::kind_of(&exe, home);
     update::updatable(kind).map_err(ApiError::from)?;
-    let target = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let target = crate::model::spelling::real(&exe).unwrap_or(exe);
     let asset = this_asset().map_err(UpdateError::from)?;
     tracing::info!(target: "update", version = VERSION, force, path = %target.display(), "self update");
     let report = update::update_binary(&Source::pick(env), &asset, &target, VERSION, force)?;

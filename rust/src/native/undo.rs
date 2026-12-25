@@ -360,7 +360,9 @@ mod tests {
     impl Rig {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let cwd = dir.path().canonicalize().unwrap().join("work");
+            let cwd = crate::model::spelling::real(dir.path())
+                .unwrap()
+                .join("work");
             std::fs::create_dir_all(cwd.join("sub")).unwrap();
             let rig = Self {
                 piles: Piles::of(&dir.path().join("session")),
@@ -374,7 +376,7 @@ mod tests {
         }
 
         fn sh(&self, run: &str) {
-            let ran = Command::new("bash")
+            let ran = Command::new(crate::native::shell_env::bash())
                 .args(["-c", run])
                 .current_dir(&self.cwd)
                 .env("HOME", self.dir.path())
@@ -407,7 +409,7 @@ mod tests {
         }
 
         fn all(&self) -> String {
-            let list = Command::new("bash")
+            let list = Command::new(crate::native::shell_env::bash())
                 .args(["-c", "for f in $(git ls-files -co --exclude-standard | tr ' ' '~' | sort); do f=${f//\\~/ }; [ -e \"$f\" ] && echo \"$f=$(cat \"$f\")\"; done; true"])
                 .current_dir(&self.cwd)
                 .output()

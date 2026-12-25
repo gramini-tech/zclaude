@@ -163,7 +163,7 @@ impl std::ops::BitOrAssign for Touched {
 }
 
 fn resolved(dir: &Path) -> PathBuf {
-    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned())
+    crate::model::spelling::real(dir).unwrap_or_else(|_| dir.to_owned())
 }
 
 impl Followed {
@@ -382,7 +382,7 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
-        std::fs::remove_file(&item).unwrap();
+        crate::accounts::fsx::unlink(&item).unwrap();
         std::fs::create_dir_all(&item).unwrap();
         settle(&home, &global);
         assert!(

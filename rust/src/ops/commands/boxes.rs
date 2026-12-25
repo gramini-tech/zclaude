@@ -14,7 +14,7 @@ use crate::session::event::Fault;
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     let home = super::home(env)?;
     let cwd = std::env::current_dir()
-        .and_then(|cwd| cwd.canonicalize())
+        .and_then(crate::model::spelling::real)
         .map_err(|error| CliError::internal(error.to_string()))?;
     let room = Room::of(&home, env, &cwd, None).map_err(CliError::usage)?;
     let vars = crate::native::shell_env::whole(env);

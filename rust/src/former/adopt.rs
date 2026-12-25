@@ -389,11 +389,7 @@ fn remove_link(at: &Path) -> io::Result<()> {
     if fs::symlink_metadata(at).is_err() {
         return Ok(());
     }
-    if cfg!(windows) {
-        fs::remove_dir(at)
-    } else {
-        fs::remove_file(at)
-    }
+    crate::accounts::fsx::unlink(at)
 }
 
 /// The variables' prefix, in the two files that hold variables.

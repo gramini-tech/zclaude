@@ -181,6 +181,7 @@ mod tests {
 
     /// The program run plainly passes its exit code through, and a signal as a shell does
     /// (128 plus it).
+    #[cfg(unix)]
     #[test]
     fn the_plain_run_passes_the_exit_code_and_a_signal_as_a_shell_does() {
         assert_eq!(

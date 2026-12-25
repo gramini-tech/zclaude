@@ -139,6 +139,10 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     match watch.end {
         Some(End::Turn(TurnEnd::Done)) | None => Ok(exit::OK),
         Some(End::Turn(TurnEnd::Stopped)) => Ok(exit::INTERRUPTED),
+        Some(End::Closed) => {
+            cli::warn("The session was ended before this was done.");
+            Ok(exit::INTERRUPTED)
+        }
         Some(End::Turn(TurnEnd::Failed(fault))) => Err(failed(fault)),
         Some(End::Turn(other)) => Err(CliError::internal(format!(
             "The turn ended: {}",
@@ -260,6 +264,8 @@ fn stop_on_ctrl_c(talk: Talk) {
 enum End {
     Turn(TurnEnd),
     Asked(String),
+    /// The session was ended under it.
+    Closed,
 }
 
 /// Reads the session's events and shows them as they come.
@@ -308,6 +314,8 @@ impl Watch {
                 let text = say_all(&shown);
                 cli::warn(text.lines().last().unwrap_or("it failed"));
             }
+            // Ended from elsewhere: no word of the turn's end follows.
+            Body::Closed => self.end = Some(End::Closed),
             _ => {}
         }
         self.end.is_none()
@@ -340,6 +348,24 @@ mod tests {
 
     fn args(all: &[&str]) -> Vec<String> {
         all.iter().map(|a| (*a).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_session_ended_from_elsewhere_ends_the_wait() {
+        let mut watch = Watch {
+            item: "i".into(),
+            json: false,
+            steps: false,
+            open: vec![],
+            end: None,
+        };
+        assert!(
+            watch.take(json!({ "event": "closed" })),
+            "words on their way"
+        );
+        let closed = json!({ "seq": 9, "at_ms": 1, "event": "closed" });
+        assert!(!watch.take(closed));
+        assert_eq!(watch.end, Some(End::Closed));
     }
 
     #[test]

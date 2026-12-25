@@ -27,6 +27,7 @@ pub mod route_table;
 pub mod router_state;
 pub mod sessions;
 pub mod settings;
+pub mod spelling;
 pub mod store;
 #[cfg(test)]
 pub mod testkit;

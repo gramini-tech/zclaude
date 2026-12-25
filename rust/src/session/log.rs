@@ -14,6 +14,8 @@ use crate::model::paths::Home;
 
 pub const LOG: &str = "log.jsonl";
 const LOCK: &str = "writer.lock";
+/// Its process id. Windows lets nobody read a file that somebody else has locked.
+const HOLDER: &str = "writer.pid";
 /// The lock of the process that started the writer's container.
 const OUTSIDE: &str = "outside.lock";
 /// Where the writer shows the session, when that is not a worker of its own.
@@ -84,20 +86,19 @@ impl Writer {
     }
 
     fn attach(dir: PathBuf, id: &SessionId) -> Result<Self, LogError> {
-        let mut lock = private(&dir.join(LOCK))?;
+        let lock = private(&dir.join(LOCK))?;
         if !locked(&lock) {
-            let mut pid = String::new();
-            let _ = lock.read_to_string(&mut pid);
             return Err(LogError::Held {
                 id: id.0.clone(),
-                pid: pid.trim().to_owned(),
+                pid: fs::read_to_string(dir.join(HOLDER)).unwrap_or_default(),
             });
         }
         // What the writer before this one left; it is gone when nobody sat there.
         let _ = fs::remove_file(dir.join(PLACE));
         let _ = fs::remove_file(dir.join(WANTED));
-        lock.set_len(0)?;
-        lock.write_all(std::process::id().to_string().as_bytes())?;
+        let holder = private(&dir.join(HOLDER))?;
+        holder.set_len(0)?;
+        (&holder).write_all(std::process::id().to_string().as_bytes())?;
         let mut file = private(&dir.join(LOG))?;
         let next = drop_torn_line(&mut file, id)? + 1;
         file.seek(SeekFrom::End(0))?;

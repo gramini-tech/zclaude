@@ -363,7 +363,7 @@ fn the_daemon_s_own_poll_refreshes_a_reading_no_client_asked_for() {
         home.registry(),
         format!(
             r#"{{"version":2,"profiles":{{"chinese":{{"name":"chinese","provider":"zai","login":{{"dir":"{}","share":{{"config":false,"history":false}},"account":null}}}}}}}}"#,
-            profile_dir.display()
+            crate::model::spelling::worded(&profile_dir)
         ),
     )
     .unwrap();

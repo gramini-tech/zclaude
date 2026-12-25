@@ -164,9 +164,7 @@ mod tests {
         }
         assert_eq!(size(&home), {
             let log = fs::metadata(writer.dir().join(log::LOG)).unwrap().len();
-            let lock = fs::metadata(writer.dir().join("writer.lock"))
-                .unwrap()
-                .len();
+            let lock = fs::metadata(writer.dir().join("writer.pid")).unwrap().len();
             log + lock + 15 + 3 * 7
         });
         assert_eq!(prune(&home, SystemTime::now()).outputs, 2);

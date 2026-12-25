@@ -280,6 +280,7 @@ fn changing_what_a_profile_shares_goes_through_the_patch() {
             .unwrap()
             .as_str()
             .unwrap()
+            .replace('\\', "/")
             .contains("private-archive/")
     );
     assert!(

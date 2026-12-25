@@ -97,6 +97,12 @@ The program, its folder, its variables, its services and its extension are calle
 - Windows itself has no such fence, because bash and Node cannot run in the only one that needs no administrator. Native asks
   there before each command that does more than read. It uses the bash that comes with Git for Windows.
 - On Windows, Sync says when it cannot make a link; it used to delete the file and report "linked".
+- On Windows a lock that was held for long could be taken by a second process, because its age was never renewed; locks
+  guard, among others, the renewal of a login. Rules such as `Bash(git push *)` and `//c/Users/**` apply there too now.
+- A session on a model server of your own that you name is served by it whatever tier it asks for, and
+  `cdeck account add` no longer warns that such a server takes no tools when it does.
+- A session waits up to ten minutes for a daemon that went away in the middle of a reply, where it gave up after five
+  seconds. `cdeck run` returns, with exit code 130, when its session is ended from elsewhere.
 - Native works on a Claude plan. The plan is spent by the Claude Code that you installed, which gets Native's own text and
   tools, passes the requests on and runs nothing itself. A session that you start on a Claude account asks it first; any
   other session asks it when no other account can take the request. A plan that is used up gives way to the next account

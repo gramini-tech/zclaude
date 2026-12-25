@@ -35,7 +35,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("cdeck"));
         std::fs::create_dir_all(dir.path().join("work").join(".git")).unwrap();
-        let cwd = dir.path().join("work").canonicalize().unwrap();
+        let cwd = crate::model::spelling::real(dir.path().join("work")).unwrap();
         fake::program(dir.path());
         let opened = Opened {
             cwd: cwd.clone(),

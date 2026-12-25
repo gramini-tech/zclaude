@@ -104,6 +104,12 @@ pub fn ensure_daemon(home: &Home, env: &Env, wait: Duration) -> bool {
         tracing::warn!(detail = ?installed.detail, "the daemon's service did not start");
         return false;
     }
+    answers_within(home, wait)
+}
+
+/// Whether the daemon answers before `wait` is over.
+#[must_use]
+pub fn answers_within(home: &Home, wait: Duration) -> bool {
     let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
         if Client::connect(home).is_ok() {
@@ -301,6 +307,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_update_restarts_the_running_services_before_the_daemon() {
         let fake = Fake::default();
