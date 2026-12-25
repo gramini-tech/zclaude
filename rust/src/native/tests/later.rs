@@ -116,9 +116,7 @@ async fn a_check_asks_no_model_until_it_succeeds() {
 #[tokio::test(flavor = "multi_thread")]
 async fn what_was_missed_comes_late_and_all_at_once() {
     let mut rig = Rig::new(vec![]);
-    rig.journal.append(overdue("w1", 10)).unwrap();
-    rig.journal.append(overdue("w2", 5)).unwrap();
-    rig.restart();
+    rig.restart_after(vec![overdue("w1", 10), overdue("w2", 5)]);
     woken(&rig, 2).await;
     assert_eq!(rig.requests().len(), 1, "one turn for both");
     let words = rig.last_words();

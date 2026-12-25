@@ -180,6 +180,11 @@ impl Rig {
 
     /// The worker ends and another one goes on.
     fn restart(&mut self) {
+        self.restart_after(vec![]);
+    }
+
+    /// Start again with what was logged while nothing ran.
+    fn restart_after(&mut self, logged: Vec<Body>) {
         self.running = None;
         let home = self.home.clone();
         self.journal = Arc::new(loop {
@@ -190,6 +195,9 @@ impl Rig {
             }
             std::thread::sleep(Duration::from_millis(5));
         });
+        for body in logged {
+            self.journal.append(body).unwrap();
+        }
         self.start();
     }
 
