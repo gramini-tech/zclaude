@@ -194,16 +194,10 @@ async fn work_that_no_account_had_room_for_goes_on_by_itself_and_only_once() {
     };
     assert!(fault.next.contains("goes on by itself at "), "{fault:?}");
     // The time comes, twice.
-    for id in ["room2", "room4"] {
+    for (id, results) in [("room2", 2), ("room4", 4)] {
         rig.journal.append(overdue(id, 0)).unwrap();
         rig.restart();
-        let woke = async {
-            while !results(&rig).iter().any(|(woke, _)| woke == id) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
-        let limit = Duration::from_secs(20);
-        tokio::time::timeout(limit, woke).await.expect(id);
+        woken(&rig, results).await;
     }
     assert_eq!(ends(&rig).last(), Some(&TurnEnd::Done));
     let wakes = rig.journal.events().unwrap();
