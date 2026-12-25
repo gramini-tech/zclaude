@@ -23,6 +23,7 @@ impl SignalGuard {
     }
 
     /// The child is running: nothing is passed on here.
+    #[expect(clippy::unused_self)] // as the one for Unix
     pub fn spawned(&self, _pid: u32) {}
 }
 

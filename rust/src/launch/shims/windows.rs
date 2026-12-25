@@ -132,6 +132,7 @@ pub(super) fn uninstall(home: &Home, vars: &Vars) -> io::Result<Removed> {
 }
 
 /// After the binary changed: link every shim that is there to it again.
+#[expect(clippy::unnecessary_wraps)] // as the one for Unix
 pub(super) fn refresh(dir: &Path, program: &Path) -> io::Result<Refreshed> {
     let mut done = Refreshed::default();
     if !program.is_file() {
@@ -221,7 +222,7 @@ fn edit_user_path(dir: &Path, add: bool) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    let text = current.as_ref().map(|v| decode(v));
+    let text = current.as_ref().map(decode);
     let next = if add {
         path_with_first(text.as_deref(), &dir, ';')
     } else {
@@ -319,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_copy_is_told_from_a_link() {
-        let (_dir, bin, binary) = installed(b"the binary");
+        let (_dir, bin, _binary) = installed(b"the binary");
         fs::write(bin.join(TERMINAL_SHIM), b"the binary").unwrap();
         assert_eq!(
             out_of_date(&bin),

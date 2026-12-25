@@ -2,7 +2,9 @@
 
 use std::cell::RefCell;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use super::{Kept, Windows, hold, ini, look, usb};
 use crate::model::cli::CliError;

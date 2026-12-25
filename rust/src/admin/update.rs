@@ -101,6 +101,7 @@ pub(crate) fn make_executable(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps)] // as the one for Unix
 pub(crate) fn make_executable(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }

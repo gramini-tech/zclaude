@@ -170,7 +170,7 @@ fn resolve(path: &Path) -> String {
     // by where the command ran from.
     #[cfg(windows)]
     if text.starts_with(['/', '\\']) && !path.is_absolute() {
-        return paths::canonical_config_dir(&text.replace('\\', "/"), &Path::new("/"))
+        return paths::canonical_config_dir(&text.replace('\\', "/"), Path::new("/"))
             .unwrap_or_else(|_| text.into_owned());
     }
     let cwd = std::env::current_dir().unwrap_or_default();

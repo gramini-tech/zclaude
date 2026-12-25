@@ -38,5 +38,7 @@ if [ -n "$staged_rust" ]; then
     rustfmt --edition 2024 --check $rs_files
   fi
   cargo clippy --manifest-path rust/Cargo.toml --all-targets --quiet -- -D warnings
+  # The same as Windows builds it: five features were written before one was compiled there (25 Dec 2026).
+  sh scripts/windows-check.sh
   sh scripts/one-test-binary.sh
 fi
