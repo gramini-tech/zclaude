@@ -91,7 +91,7 @@ impl Tool for List {
                 } },
                 "close": { "type": "object", "required": ["item", "evidence"], "properties": {
                     "item": { "type": "string" },
-                    "evidence": { "type": "string", "description": "The command as it was run, a call's id, or `answer`" },
+                    "evidence": { "type": "string", "description": "The command as it was run, the number of its output (#12), or `answer`" },
                     "level": { "type": "string", "enum": ["compiles", "checked", "ran", "observed", "released"] }
                 } },
                 "drop": { "type": "object", "required": ["item", "owner_words"], "properties": {
@@ -461,6 +461,16 @@ mod tests {
 
     /// A call and its result in the log.
     fn ran(cx: &Cx, id: &str, name: &str, input: Value, ok: bool, touched: &[&str]) {
+        ran_with(cx, (id, name, input), ok, touched, None);
+    }
+
+    fn ran_with(
+        cx: &Cx,
+        (id, name, input): (&str, &str, Value),
+        ok: bool,
+        touched: &[&str],
+        output: Option<&str>,
+    ) {
         cx.journal
             .append(Body::Replied {
                 id: ItemId::fresh(),
@@ -491,7 +501,15 @@ mod tests {
                 } else {
                     RunEnd::Failed { exit: Some(1) }
                 },
-                shown: vec![],
+                shown: output
+                    .map(|number| Block::Output {
+                        pile: number.into(),
+                        from: 0,
+                        len: 1,
+                        exit: Some(0),
+                    })
+                    .into_iter()
+                    .collect(),
                 full: None,
                 touched,
             })
@@ -550,6 +568,19 @@ mod tests {
             "{out}"
         );
         assert!(!close(&cx, "i1", "green").0, "closed already");
+        for (id, run, number) in [("a", "cargo test dates", "7"), ("b", "ls", "8")] {
+            ran_with(
+                &cx,
+                (id, "shell", json!({ "run": run })),
+                true,
+                &[],
+                Some(number),
+            );
+        }
+        assert!(close(&cx, "i2", "#8").1.contains("only reads"));
+        assert!(close(&cx, "i2", "#9").1.contains("No command"));
+        let (ok, out) = close(&cx, "i2", "#7");
+        assert!(ok && out.contains("Closed i2 as checked."), "{out}");
     }
 
     #[test]

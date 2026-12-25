@@ -1393,15 +1393,16 @@ profile in needs a browser and so a terminal.
 cdeck sits in the path of every request on a machine, so it is built to cost nothing
 you notice. `rust/bench/gate10.py` measures it against a fake Anthropic API that streams replies in
 chunks, comparing requests through the daemon with requests made directly. Measured on an
-Apple-silicon MacBook Pro, 20 Dec 2026:
+Apple-silicon MacBook Pro, 25 Dec 2026:
 
-| Measure                         | Result                                                 |
-| ------------------------------- | ------------------------------------------------------ |
-| Added latency to the first byte | 0.038 ms median, 0.446 ms at the 99th percentile       |
-| Resident memory                 | 8.8 MB idle, 12.4 MB with 20 replies streaming at once |
-| CPU while idle                  | 0.00 s in a 30 s window                                |
-| Start to listening              | 6.6 ms                                                 |
-| Release binary                  | 6.7 MB, one file                                       |
+| Measure                         | Result                                                  |
+| ------------------------------- | ------------------------------------------------------- |
+| Added latency to the first byte | 0.124 ms median, 1.577 ms at the 99th percentile        |
+| Resident memory                 | 11.4 MB idle, 15.3 MB with 20 replies streaming at once |
+| CPU while idle                  | 0.00 s in a 30 s window                                 |
+| Start to listening              | 7.0 ms                                                  |
+| Release binary                  | 11.6 MB, one file                                       |
+| A session's own process         | 32.5 ms to its first request, 13 MB                     |
 
 For comparison, the router this one replaced held about 155 MB resident.
 
@@ -1428,8 +1429,7 @@ What produces those numbers:
   150 ms of the last write.
 - **A small binary.** Fat link-time optimisation, one codegen unit, stripped symbols and size
   optimisation for cold dependencies, with the request path (hyper, h2, http, bytes, tokio, rustls,
-  serde_json) kept at full optimisation. That took the binary from 9.5 MB to 6.5 MB without moving
-  the latency figures above.
+  serde_json) kept at full optimisation.
 
 The budget each number is held to, and the gates every change passes, are in
 [docs/performance.md](docs/performance.md).

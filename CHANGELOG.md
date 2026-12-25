@@ -23,7 +23,8 @@ The program, its folder, its variables, its services and its extension are calle
   from its next request on. A session that moves to another harness keeps all three.
 - `cdeck run --in <image>` works in a podman container, which gets the project's folder and the session's own, and no
   login, token or other file of yours. On Linux it has no network either and reaches models through the daemon; on macOS
-  the network stays open. `containers/Containerfile` makes an image to start from.
+  the network stays open. `containers/Containerfile` makes an image to start from, and a second one with Claude Code in
+  it. Neither holds a login.
 - Native reads what Claude Code reads: `CLAUDE.md` files with their imports, rules, memory index, skills, commands,
   plugins, settings and MCP servers, plus `AGENTS.md` and a project's own `.cdeck/rules` and `.cdeck/memory`. What
   changes while a session is open is told to the model once and never rewrites what is cached.

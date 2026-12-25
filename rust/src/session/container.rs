@@ -123,7 +123,8 @@ fn arguments(home: &Home, opened: &Opened, image: &str, socket: Option<&Path>) -
     .map(Into::into)
     .to_vec();
     all.push(format!("--name=cdeck-{}", opened.id).into());
-    all.push(format!("--tmpfs={INSIDE_HOME}").into());
+    // Empty, and the session's to write in: an image may have a folder there with an owner of its own.
+    all.push(format!("--tmpfs={INSIDE_HOME}:mode=1777,notmpcopyup").into());
     all.push(format!("--env=HOME={INSIDE_HOME}").into());
     let mut at = OsString::from("--env=CDECK_HOME=");
     at.push(home.root());
@@ -206,6 +207,7 @@ mod tests {
             "nothing else of the machine is in it"
         );
         assert!(said.contains("--network=none"));
+        assert!(said.contains("--tmpfs=/home/cdeck:mode=1777,notmpcopyup "));
         assert!(said.ends_with("tools cdeck session s1 --inside"), "{said}");
         assert!(!words(None).contains("--network"));
     }

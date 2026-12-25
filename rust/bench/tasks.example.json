@@ -1,0 +1,193 @@
+{
+  "seed": 20261225,
+  "at_once": 4,
+  "repeats": 3,
+  "work": "../../tmp/bench/work",
+  "out": "../../tmp/bench/results.jsonl",
+  "checks_dir": "../../tmp/bench/checks",
+  "limits": {
+    "seconds": 3600,
+    "tokens": 8000000,
+    "total_tokens": 1200000000
+  },
+  "tasks": [
+    {
+      "id": "late-fees",
+      "repo": "../../tmp/bench/lending-library",
+      "commit": "0000000000000000000000000000000000000000",
+      "prompt": "Implement story 2.1 in docs/stories.md: a loan returned late carries a fee, shown on the member's page.",
+      "setup": ["python3 -m venv .venv && .venv/bin/pip install --quiet -r requirements.txt"],
+      "checks": [
+        {
+          "id": "fee-is-charged",
+          "run": ".venv/bin/python \"$CHECKS/late_fees.py\"",
+          "says": "a late return carries no fee"
+        },
+        {
+          "id": "types",
+          "kind": "regression",
+          "run": "sh \"$CHECKS/types.sh\""
+        }
+      ]
+    },
+    {
+      "id": "holds-queue",
+      "repo": "../../tmp/bench/lending-library",
+      "commit": "0000000000000000000000000000000000000000",
+      "prompt_file": "prompts/holds-queue.md",
+      "checks": [
+        {
+          "id": "queue-order",
+          "run": "python3 \"$CHECKS/holds_queue.py\""
+        }
+      ]
+    },
+    {
+      "id": "chain",
+      "kind": "chain",
+      "arms": ["B", "B-nohouse"],
+      "repeats": 2,
+      "repo": "../../tmp/bench/lending-library",
+      "commit": "0000000000000000000000000000000000000000",
+      "steps": [
+        {
+          "prompt": "Implement story 2.1.",
+          "checks": [
+            {
+              "id": "c1",
+              "run": "python3 \"$CHECKS/late_fees.py\"",
+              "mistake": "money-in-floats"
+            }
+          ]
+        },
+        {
+          "prompt": "Implement story 2.2.",
+          "checks": [
+            {
+              "id": "c2",
+              "run": "python3 \"$CHECKS/holds_queue.py\"",
+              "mistake": "money-in-floats"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "continue",
+      "kind": "long",
+      "arms": ["A", "B"],
+      "repeats": 1,
+      "repo": "../../tmp/bench/lending-library",
+      "commit": "0000000000000000000000000000000000000000",
+      "limits": {
+        "seconds": 14400,
+        "tokens": 200000000,
+        "kill_after": 5400
+      },
+      "prompt": "Continue the story sequence from phase 1.",
+      "checks": [
+        {
+          "id": "stories",
+          "run": "sh \"$CHECKS/stories.sh\""
+        }
+      ]
+    }
+  ],
+  "arms": {
+    "A": {
+      "note": "stock Claude Code, started through cdeck so that its requests reach the run's ledger; the container still needs a sign-in of its own",
+      "run": [
+        "cdeck",
+        "--",
+        "-p",
+        "{prompt}",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "bypassPermissions"
+      ],
+      "resume": ["cdeck", "--", "-p", "Go on.", "--continue", "--permission-mode", "bypassPermissions"],
+      "container": {
+        "image": "cdeck-tools-claude",
+        "args": ["--userns=keep-id", "--cap-drop=all"]
+      },
+      "env": {
+        "CDECK_HOME": "{run}/cdeck",
+        "CLAUDE_CONFIG_DIR": "{run}/claude"
+      },
+      "record": ["claude/projects/*/*.jsonl"],
+      "record_kind": "claude-code",
+      "ledger": "{run}/cdeck/router/ledger"
+    },
+    "B": {
+      "note": "native with all of it; between two stories the logs are made to look quiet, so that the daemon runs the house",
+      "setup": ["mkdir -p .cdeck && echo \"production = false\" >> .cdeck/project.toml"],
+      "run": ["cdeck", "run", "--json", "--on", "native", "--", "{prompt}"],
+      "env": {
+        "CDECK_HOME": "{run}/cdeck"
+      },
+      "record": ["stdout"],
+      "record_kind": "cdeck",
+      "ledger": "{run}/cdeck/router/ledger",
+      "container": {
+        "image": "cdeck-tools",
+        "args": ["--userns=keep-id", "--cap-drop=all"]
+      },
+      "between": [
+        "sh",
+        "-c",
+        "cdeck router serve >/dev/null 2>&1 & cd {run}/cdeck/sessions || exit 1; over() { cat house-*/log.jsonl 2>/dev/null | grep -c 'house run over'; }; n=$(over); touch -d '11 minutes ago' */log.jsonl; touch -d '12 minutes ago' house-*/log.jsonl 2>/dev/null; for i in $(seq 120); do sleep 2; [ \"$(over)\" -gt \"$n\" ] && exit 0; done; exit 1"
+      ]
+    },
+    "C": {
+      "note": "native without cdeck's own gates, checks and readers: the person's hooks and texts stay, as in arm A",
+      "setup": ["mkdir -p .cdeck && printf \"production = false\\nhouse = false\\n\" >> .cdeck/project.toml"],
+      "run": ["cdeck", "run", "--json", "--on", "native", "--", "{prompt}"],
+      "env": {
+        "CDECK_HOME": "{run}/cdeck",
+        "CDECK_OPINIONS": "off"
+      },
+      "record": ["stdout"],
+      "record_kind": "cdeck",
+      "ledger": "{run}/cdeck/router/ledger",
+      "container": {
+        "image": "cdeck-tools",
+        "args": ["--userns=keep-id", "--cap-drop=all"]
+      }
+    },
+    "B-nohouse": {
+      "note": "arm B without the house",
+      "setup": ["mkdir -p .cdeck && printf \"production = false\\nhouse = false\\n\" >> .cdeck/project.toml"],
+      "run": ["cdeck", "run", "--json", "--on", "native", "--", "{prompt}"],
+      "env": {
+        "CDECK_HOME": "{run}/cdeck"
+      },
+      "record": ["stdout"],
+      "record_kind": "cdeck",
+      "ledger": "{run}/cdeck/router/ledger",
+      "container": {
+        "image": "cdeck-tools",
+        "args": ["--userns=keep-id", "--cap-drop=all"]
+      }
+    }
+  },
+  "comparisons": [
+    {
+      "name": "stock against native",
+      "base": "A",
+      "treat": "B",
+      "split": "C"
+    },
+    {
+      "name": "the house",
+      "base": "B-nohouse",
+      "treat": "B"
+    }
+  ],
+  "pilot": {
+    "tasks": 2,
+    "arms": ["A", "B", "C"],
+    "repeats": 1
+  }
+}

@@ -7,17 +7,22 @@ page lists what was measured, what produces those numbers, and the checks that k
 
 `rust/bench/gate10.py` starts a fake Anthropic API that streams a reply in chunks, starts the release daemon on a
 scratch home pointed at it, and compares requests through the daemon with requests made directly. Measured on an
-Apple-silicon MacBook Pro, 20 Dec 2026:
+Apple-silicon MacBook Pro, 25 Dec 2026, with other work running on it:
 
-| Measure                                          | Budget     | Result           |
-| ------------------------------------------------ | ---------- | ---------------- |
-| Added latency to the first byte, median          | 1 ms       | 0.038 ms         |
-| Added latency to the first byte, 99th percentile | 5 ms       | 0.446 ms         |
-| Resident memory, idle                            | 15 MB      | 8.8 MB           |
-| Resident memory, 20 replies streaming at once    | 40 MB      | 12.4 MB          |
-| CPU while idle (30 s window)                     | about zero | 0.00 s           |
-| Start to listening                               | 50 ms      | 6.6 ms           |
-| Release binary                                   | 12 MB      | 8.4 MB, one file |
+| Measure                                                 | Budget     | Result            |
+| ------------------------------------------------------- | ---------- | ----------------- |
+| Added latency to the first byte, median                 | 1 ms       | 0.124 ms          |
+| Added latency to the first byte, 99th percentile        | 5 ms       | 1.577 ms          |
+| Resident memory, idle                                   | 15 MB      | 11.4 MB           |
+| Resident memory, 20 replies streaming at once           | 40 MB      | 15.3 MB           |
+| CPU while idle (30 s window)                            | about zero | 0.00 s            |
+| Start to listening                                      | 50 ms      | 7.0 ms            |
+| Release binary                                          | 12 MB      | 11.6 MB, one file |
+| A session's worker, from the order to its first request | 60 ms      | 32.5 ms           |
+| A session's worker, idle                                | 25 MB      | 12.9 MB           |
+| A session's worker, while a reply streams               | 40 MB      | 13.7 MB           |
+
+The worker is measured with empty settings: hooks of yours that run when a session starts add their own time.
 
 For comparison, the Node router cdeck replaced held about 155 MB resident.
 
@@ -44,8 +49,8 @@ For comparison, the Node router cdeck replaced held about 155 MB resident.
 - **A small binary.** The release profile uses fat link-time optimisation, one codegen unit, stripped symbols and
   size optimisation for cold dependencies, while the request path (hyper, h2, http, bytes, tokio, rustls,
   serde_json) stays at full optimisation. That took the binary from 9.5 MB to 6.5 MB without touching the latency
-  figures above. Sessions and Native's first tools added 1.7 MB on macOS (24 Dec 2026); the static Linux build is the
-  largest, at 10.5 MB. A search uses the plain `regex` engine with the tables that code needs: ripgrep's own crates
+  figures above. Sessions, Native, the providers and the surfaces brought it to 11.6 MB on macOS (25 Dec 2026); the static
+  Linux build is the largest, at 14.6 MB, which is over the budget. A search uses the plain `regex` engine with the tables that code needs: ripgrep's own crates
   cost another 0.5 MB.
 
 ## The gates

@@ -220,9 +220,15 @@ impl<'a> Work<'a> {
         &self.steps
     }
 
-    /// Where the call is that `name` names: by its id, or by its command (the last that ran so).
+    /// Where the call is that `name` names: by its id, by the number of its output (`#12`), or by
+    /// its command (the last that ran so).
     #[must_use]
     pub fn find(&self, name: &str) -> Option<usize> {
+        if let Some(number) = name.strip_prefix('#') {
+            let has =
+                |b: &Block| matches!(b, Block::Output { pile, .. } if pile.as_str() == number);
+            return self.steps.iter().rposition(|s| s.shown.iter().any(has));
+        }
         let key = squeezed(name);
         let by_id = self.steps.iter().position(|s| s.id.as_str() == name);
         by_id.or_else(|| {

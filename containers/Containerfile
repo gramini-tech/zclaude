@@ -1,11 +1,39 @@
 # Where a session works that is started with `cdeck run --in <image>`. Build it on a machine that has the
 # static cdeck for its architecture in the build folder:
 #
-#   podman build -t cdeck-tools -f containers/Containerfile <folder with cdeck>
+#   podman build --target tools  -t cdeck-tools        -f containers/Containerfile <folder with cdeck>
+#   podman build --target claude -t cdeck-tools-claude -f containers/Containerfile <folder with cdeck>
 #
-# Use it as it is, or start your own from it with what your project needs.
-FROM docker.io/library/debian:trixie-slim
+# Use it as it is, or start your own from it with what your project needs. `python3` is there for hooks.
+# The second image adds Claude Code. Neither holds a login: a plan used in a container needs a sign-in
+# made in that container's own volume.
+FROM docker.io/library/debian:trixie-slim AS tools
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates git python3 ripgrep \
   && rm -rf /var/lib/apt/lists/*
-COPY cdeck /usr/local/bin/cdeck
+COPY --chmod=0755 cdeck /usr/local/bin/cdeck
+# For a plain `podman run`. With `--userns=keep-id`, as a session is started, the process is your own user.
+RUN useradd --create-home --uid 1000 cdeck
+USER cdeck
+WORKDIR /home/cdeck
+
+FROM tools AS claude
+USER root
+# Anthropic's signed apt repository, so that the program is outside the home folder (a session's home is
+# empty memory) and is checked by apt. The key's fingerprint is the one its setup page gives.
+# `--build-arg CLAUDE_VERSION=<version>` pins one; without it the newest is taken.
+ARG CLAUDE_VERSION=
+ADD https://downloads.claude.ai/keys/claude-code.asc /etc/apt/keyrings/claude-code.asc
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends gnupg \
+  && test "$(gpg --show-keys --with-colons /etc/apt/keyrings/claude-code.asc | awk -F: '/^fpr:/ {print $10; exit}')" \
+     = 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE \
+  && chmod 0644 /etc/apt/keyrings/claude-code.asc \
+  && echo "deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/latest latest main" \
+     > /etc/apt/sources.list.d/claude-code.list \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends "claude-code${CLAUDE_VERSION:+=$CLAUDE_VERSION*}" \
+  && apt-get purge -y --auto-remove gnupg \
+  && rm -rf /var/lib/apt/lists/*
+ENV DISABLE_AUTOUPDATER=1
+USER cdeck
