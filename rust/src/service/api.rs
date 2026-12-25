@@ -80,17 +80,14 @@ fn router_off(ctx: &Ctx<'_>) -> Reply {
 }
 
 fn router_log(home: &Home, call: &Call) -> Value {
-    let summary = matches!(call.query("summary"), Some("1" | "true"));
     let wanted = call
         .query("n")
         .and_then(|n| n.parse::<usize>().ok())
         .filter(|n| *n > 0)
         .unwrap_or(50);
-    let limit = if summary { usize::MAX } else { wanted };
-    let entries = crate::router::ledger::read_recent(home.root(), limit);
-    if summary {
-        return routing::summarise(&entries.into_iter().rev().collect::<Vec<_>>());
-    }
+    let entries: Vec<Value> = crate::router::ledger::newest_first(home.root())
+        .take(wanted)
+        .collect();
     json!({ "entries": entries })
 }
 

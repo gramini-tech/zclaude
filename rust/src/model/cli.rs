@@ -23,12 +23,12 @@ pub mod exit {
 }
 
 /// Commands that collect their subcommands and names as `args` (cli.js `COMMAND_GROUPS`).
-const COMMAND_GROUPS: [&str; 17] = [
+const COMMAND_GROUPS: [&str; 18] = [
     "sessions", "attach", "account", "router", "sync", "setup", "self", "use", "pin", "help",
-    "api", "mode", "open", "move", "house", "remember", "rules",
+    "api", "mode", "open", "move", "house", "remember", "rules", "stats",
 ];
 
-const VALUE_FLAGS: [(&str, &str); 25] = [
+const VALUE_FLAGS: [(&str, &str); 26] = [
     ("--on", "on"),
     ("--harness", "harness"),
     ("--as", "as"),
@@ -52,11 +52,12 @@ const VALUE_FLAGS: [(&str, &str); 25] = [
     ("--dir", "dir"),
     ("--url", "url"),
     ("--for", "for"),
+    ("--days", "days"),
     ("--why", "why"),
     ("-n", "number"),
 ];
 
-const BOOL_FLAGS: [(&str, &str); 36] = [
+const BOOL_FLAGS: [(&str, &str); 35] = [
     ("--plain", "plain"),
     ("--editor", "editor"),
     ("--no-banner", "noBanner"),
@@ -85,7 +86,6 @@ const BOOL_FLAGS: [(&str, &str); 36] = [
     ("--remove", "remove"),
     ("--restart", "restart"),
     ("--init", "init"),
-    ("--summary", "summary"),
     ("--forget", "forget"),
     ("--erase", "erase"),
     ("--lan", "lan"),

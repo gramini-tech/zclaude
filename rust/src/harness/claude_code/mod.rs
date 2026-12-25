@@ -18,6 +18,7 @@ use tokio::time::Instant;
 use super::{
     Asks, Can, Delta, DeltaOf, GateBy, Harness, Live, Place, Ready, Rewind, Running, Start, Steer,
 };
+use crate::launch::SESSION;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::tiers::{Tier, Tiers};
@@ -533,7 +534,8 @@ impl Team {
             )
             .current_dir(&opened.cwd)
             .env_clear()
-            .envs(vars);
+            .envs(vars)
+            .env(SESSION, opened.id.as_str());
         let program = Program::start(&mut command)
             .map_err(|error| Fault::new(format!("Claude Code could not be started: {error}")))?;
         self.program = Some(program);

@@ -154,8 +154,8 @@ fn google_profile(name: &str, billing: Billing) -> ModelAccount {
         identity: format!("google:{name}-proj"),
         billing,
         models: vec![
-            ("gemini-4-neon".into(), Some(Tier::T2)),
             ("gemini-4-hydrogen".into(), Some(Tier::T3)),
+            ("gemini-4-neon".into(), Some(Tier::T2)),
         ],
     }
 }
@@ -213,11 +213,7 @@ struct Rig {
 
 impl Rig {
     fn ledger(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.home.path().join("router").join("ledger.jsonl"))
-            .unwrap_or_default()
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect()
+        crate::router::ledger::since(self.home.path(), 0, |_| true)
     }
 }
 

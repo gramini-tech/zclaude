@@ -105,7 +105,7 @@ fn rebuild(home: &Home, vars: &Vars, cwd: &Path, now_ms: u64) -> std::io::Result
     let own = router
         .as_ref()
         .filter(|r| !r.url.is_empty())
-        .map_or_else(route::Own::default, |_| route::own(vars, cwd));
+        .map_or_else(route::Own::default, |_| route::own(vars, cwd).lasting());
     let mut profiles = Vec::new();
     for record in anthropic_logins(home, cwd) {
         let inject = router

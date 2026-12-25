@@ -8,6 +8,7 @@
 //! the repository's address.
 
 pub mod adopt;
+pub mod ledger;
 
 use http::{HeaderName, Request, Uri};
 

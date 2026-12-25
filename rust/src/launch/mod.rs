@@ -37,7 +37,7 @@ mod table_build;
 mod test_support;
 
 pub use envs::{Vars, env_of, process_vars};
-pub use route::ensure_router;
+pub use route::{SESSION, WHY, ensure_router};
 pub use run::exit_code;
 #[cfg(windows)]
 pub use shims::{Shim, forward_as_shim, started_as_shim};

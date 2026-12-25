@@ -144,8 +144,8 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.command.as_str() {
         "launch" | "exec" => cdeck::launch::command(parsed, env),
         "account" => cdeck::accounts::command(parsed, env),
-        "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" | "run" | "move" | "house"
-        | "remember" | "rules" => cdeck::ops::command(parsed, env),
+        "use" | "pin" | "mode" | "off" | "on" | "usage" | "stats" | "sessions" | "run" | "move"
+        | "house" | "remember" | "rules" => cdeck::ops::command(parsed, env),
         "attach" => cdeck::deck::run::attach(parsed, env),
         "sync" => cdeck::sync::command(parsed, env),
         "setup" if parsed.arg(0) == Some("shims") => cdeck::launch::command(parsed, env),
@@ -394,6 +394,19 @@ fn sessions_of(home: &Home, router: &Router, port: u16) -> Result<Arc<Sessions>>
     Ok(sessions)
 }
 
+/// Where Anthropic requests go. `CDECK_UPSTREAM_ANTHROPIC` names another endpoint (gate 10's fake
+/// upstream, a recording proxy); unset, the real API.
+fn upstream() -> String {
+    let named = Env::process()
+        .pick("CDECK_UPSTREAM_ANTHROPIC")
+        .unwrap_or(ANTHROPIC_BASE)
+        .to_owned();
+    if named != ANTHROPIC_BASE {
+        tracing::warn!(upstream = %named, "Anthropic requests go to an override, not the real API");
+    }
+    named
+}
+
 async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     let settings = cdeck::model::settings::read(&home);
     let listen = server::Listen::from_setting(settings.get("CDECK_LISTEN"));
@@ -401,14 +414,9 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     let bound = listener.local_addr()?.port();
     let token =
         router_state::router_token(&home).context("could not read or make the router token")?;
-    // CDECK_UPSTREAM_ANTHROPIC points the daemon at another Anthropic endpoint (gate 10's
-    // fake upstream, a recording proxy); unset, the real API.
-    let upstream = Env::process()
-        .pick("CDECK_UPSTREAM_ANTHROPIC")
-        .unwrap_or(ANTHROPIC_BASE)
-        .to_owned();
-    if upstream != ANTHROPIC_BASE {
-        tracing::warn!(%upstream, "Anthropic requests go to an override, not the real API");
+    let upstream = upstream();
+    if let Err(error) = cdeck::former::ledger::take_in(home.root()) {
+        tracing::warn!(%error, "the old ledger was not taken over");
     }
     let mut router = Router::new(token.clone(), &upstream);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

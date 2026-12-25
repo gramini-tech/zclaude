@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::time::{Duration, SystemTime};
 
-use super::{HARNESS, House, IDLE_MS, Mind, Rig, budget_of, requests_of, sources};
+use super::{HARNESS, House, IDLE_MS, Mind, Rig, sources};
 use crate::harness::Place;
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -34,8 +34,6 @@ const LOOK: Duration = Duration::from_secs(60);
 const RECENT_MS: u64 = 2 * super::look::DAY;
 /// Read of a log's end, to know what its session does.
 const TAIL: u64 = 64 * 1024;
-/// Rows of the ledger that a budget is worked out from.
-const ROWS: usize = 100_000;
 
 fn clock() -> u64 {
     now_ms().unsigned_abs()
@@ -176,12 +174,12 @@ fn run(root: &Path, env: &Env) -> anyhow::Result<()> {
     };
     let house = House::new(places.clone(), home.clone());
     let sources = sources(&home, &places.root, env);
-    let rows = ledger::read_recent(home.root(), ROWS);
-    let requests = requests_of(sources.iter().flat_map(|s| &s.events));
+    // What was not spent is not saved up once all has been read.
     let since = house.last_run_ms()?;
-    let mut rig = Rig::here(Model::new(dial.models()), &places, env);
-    rig.budget =
-        budget_of(&rows, &requests, since, percent).saturating_sub(house.cost(&rows, since)?);
+    let teams = sources.iter().map(|source| source.id.as_str()).collect();
+    let used = ledger::used(home.root(), since, &teams);
+    let mut rig = Rig::here(Model::new(dial.models()).for_a("house"), &places, env);
+    rig.budget = (used.saturating_mul(percent) / 100).saturating_sub(house.cost(since));
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -306,7 +304,7 @@ fn report(house: &House) -> Result<String, crate::session::event::Fault> {
     let _ = write!(
         out,
         "\n{} weighted tokens so far. `house undo <id>` takes one back.",
-        house.cost(&ledger::read_recent(house.home.root(), ROWS), 0)?
+        house.cost(0)
     );
     Ok(out)
 }

@@ -51,15 +51,35 @@ pub fn routing_on(home: &Home) -> bool {
     RouteTable::load(&home.route_table()).table.enabled
 }
 
+/// Set by a worker that starts Claude Code: the session it does so for.
+pub const SESSION: &str = "CDECK_SESSION";
+/// And what it asks for, where that is no turn of the session's own.
+pub const WHY: &str = "CDECK_WHY";
+
 /// What the person sends and sets already, in the environment or their own user settings, that
 /// routing has to keep.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Own {
     /// Their custom headers.
     pub headers: Vec<String>,
+    /// The session whose worker starts it.
+    pub session: Option<String>,
+    pub why: Option<String>,
     /// With a proxy set, Claude Code sends all it has through it, also what goes to this machine:
     /// the hosts to except, theirs and then the router's.
     pub no_proxy: Option<String>,
+}
+
+impl Own {
+    /// What holds for every later start as well: whoever's worker this one is for is not theirs.
+    #[must_use]
+    pub fn lasting(self) -> Self {
+        Self {
+            session: None,
+            why: None,
+            ..self
+        }
+    }
 }
 
 #[must_use]
@@ -91,7 +111,12 @@ pub fn own(vars: &Vars, cwd: &Path) -> Own {
         hosts.push(HOST.to_owned());
         hosts.join(",")
     });
-    Own { headers, no_proxy }
+    Own {
+        headers,
+        session: vars.get(SESSION).cloned(),
+        why: vars.get(WHY).cloned(),
+        no_proxy,
+    }
 }
 
 /// The variables a session routed through `url` is started with. Any `x-cdeck-` line among the
@@ -102,12 +127,17 @@ pub fn routing_inject(url: &str, token: &str, profile: &str, own: &Own) -> Pairs
         format!("{TOKEN_HEADER}: {token}"),
         format!("x-cdeck-profile: {profile}"),
     ];
+    let session = own.session.as_ref();
+    let session = session.map(|id| format!("x-cdeck-session: {id}"));
+    let why = own.why.as_ref().map(|why| format!("x-cdeck-why: {why}"));
     let headers: Vec<String> = own
         .headers
         .iter()
         .filter(|line| !line.to_lowercase().starts_with("x-cdeck-"))
         .cloned()
         .chain(ours)
+        .chain(session)
+        .chain(why)
         .collect();
     let port = url.rsplit(':').next().unwrap_or_default();
     let mut pairs: Pairs = [
@@ -233,7 +263,7 @@ mod tests {
                 "x-cdeck-token: stale".to_owned(),
                 "x-cdeck-profile: old".to_owned(),
             ],
-            no_proxy: None,
+            ..Own::default()
         };
         let inject = routing_inject("http://127.0.0.1:34317", "zcr_t", "work", &own);
         assert_eq!(
@@ -257,6 +287,26 @@ mod tests {
             ],
             "Node's order"
         );
+    }
+
+    #[test]
+    fn a_worker_s_start_says_for_which_session_and_what_for_and_no_later_one_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_str().unwrap();
+        let vars: Vars = [("HOME", home), (SESSION, "s1"), (WHY, "claim check")]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .into();
+        let own = own(&vars, dir.path());
+        let headers = |own: &Own| {
+            let inject = routing_inject("http://127.0.0.1:1", "t", "work", own);
+            inject.get("ANTHROPIC_CUSTOM_HEADERS").unwrap().to_owned()
+        };
+        let said = headers(&own);
+        assert!(
+            said.ends_with("\nx-cdeck-session: s1\nx-cdeck-why: claim check"),
+            "{said}"
+        );
+        assert!(!headers(&own.lasting()).contains("s1"));
     }
 
     #[test]

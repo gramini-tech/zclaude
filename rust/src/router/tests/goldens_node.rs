@@ -94,6 +94,7 @@ fn row_from(entry: &Value) -> Row {
         agent: text("agent"),
         role: text("role"),
         request: text("request"),
+        ..Row::default()
     }
 }
 
@@ -108,7 +109,7 @@ fn writes_ledger_lines_as_node_does() {
     for entry in &entries {
         ledger::append(dir.path(), &row_from(entry));
     }
-    let ours = std::fs::read_to_string(ledger::ledger_path(dir.path())).unwrap();
+    let ours = std::fs::read_to_string(ledger::path_of(dir.path(), 1)).unwrap();
     assert_eq!(
         ours,
         include_str!(concat!(
@@ -116,7 +117,7 @@ fn writes_ledger_lines_as_node_does() {
             "/goldens/router/ledger.jsonl"
         ))
     );
-    let recent = ledger::read_recent(dir.path(), 2);
+    let recent: Vec<Value> = ledger::newest_first(dir.path()).take(2).collect();
     assert_eq!(
         recent
             .iter()

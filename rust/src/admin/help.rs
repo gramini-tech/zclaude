@@ -234,7 +234,9 @@ const USAGE: &str = r"See usage and what is running
   cdeck sessions stop <id>      end a session (--all: every one that runs); its history stays
   cdeck sessions rm <id>        remove a session's history and those of its children (--yes)
   cdeck sessions export <id>    its events as lines of JSON
-  cdeck router log --summary    where routed requests went, by tier, account and model
+  cdeck stats [<session>]       what was used and what it went on, by account, purpose and session;
+                                  what was read again though it was cached; how long questions
+                                  waited for you. --days <n> (7), at most 90; --json
 
   A session is kept for 90 days after its last event, and the whole of what its commands printed
   for 7. The files of your project are never part of it.
@@ -260,8 +262,7 @@ const ROUTER: &str = r#"Route requests across accounts and models
                                   to the default login
   cdeck router status [--json]  the mode, the alternates and whether each answers
   cdeck router open [--print]   the same link as `cdeck open`
-  cdeck router log [-n 50]      every routed request: tier, who answered, model, tokens;
-                                  --summary adds them up
+  cdeck router log [-n 50]      every routed request: tier, who answered, model, tokens
   cdeck router models [--force] what each provider publishes now
   cdeck router route <tier> [target...]   change where a tier goes (T1 to T5; the table is
                                   ~/.cdeck/router.json; `router config` prints it)

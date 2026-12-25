@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::model::tiers::Tier;
-use crate::providers::counted::{Counted, counted_windows};
+use crate::providers::counted::{Counted, Counter};
 use crate::providers::{Burst, COOLDOWN_CAP_MS, Credential, Penalty, PenaltyScope};
 
 /// 21 Dec 2026, 20:00 UTC: 12:00 PST, eight hours after Pacific midnight.
@@ -1079,7 +1079,8 @@ fn the_first_429_confirms_a_free_tier_from_its_quota_ids() {
 #[test]
 fn the_router_s_two_entry_points_are_the_drivers_own() {
     let dir = tempfile::tempdir().unwrap();
-    let ledger = dir.path().join("ledger.jsonl");
+    let ledger = crate::router::ledger::path_of(dir.path(), 1_797_883_200_000);
+    std::fs::create_dir_all(ledger.parent().unwrap()).unwrap();
     std::fs::write(
         &ledger,
         format!(
@@ -1093,7 +1094,7 @@ fn the_router_s_two_entry_points_are_the_drivers_own() {
         account: "g1",
     };
     let limits = Limits::from_declared(&json!({"requestsPerMinute": 4}), Plan::Free);
-    let windows = counted_windows(&ledger, of, limits, &prices::cost_usd, NOW);
+    let windows = Counter::default().windows(dir.path(), of, limits, &prices::cost_usd, NOW);
     assert_eq!(windows.len(), 1);
     assert!((windows[0].pct - 25.0).abs() < 1e-9);
     assert!(takes(

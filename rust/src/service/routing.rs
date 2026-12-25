@@ -4,8 +4,7 @@
 //! command line and the console print from these; neither re-derives them.
 
 use std::collections::BTreeMap;
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
-use std::path::Path;
+use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
 use crate::model::api::ApiError;
@@ -52,6 +51,8 @@ pub fn risk(balanced: bool) -> Vec<String> {
     }
 }
 
+/// Moves to another organisation are told for this long.
+const MOVES_WINDOW_MS: u64 = 48 * 3600 * 1000;
 pub const SERVING_WINDOW_MS: u64 = 300_000;
 
 pub fn anthropic_word(table: &RouteTable) -> &'static str {
@@ -282,52 +283,15 @@ pub fn init_config(home: &Home, force: bool) -> Result<(bool, Option<&'static st
 
 // ----------------------------------------------------------------- the ledger
 
-fn tail_of(path: &Path, bytes: u64) -> String {
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return String::new();
-    };
-    let size = file.metadata().map_or(0, |m| m.len());
-    let start = size.saturating_sub(bytes);
-    let mut buffer = Vec::new();
-    if file.seek(SeekFrom::Start(start)).is_err() || file.read_to_end(&mut buffer).is_err() {
-        return String::new();
-    }
-    let text = String::from_utf8_lossy(&buffer).into_owned();
-    if start == 0 {
-        text
-    } else {
-        text.split_once('\n')
-            .map(|(_, rest)| rest.to_owned())
-            .unwrap_or_default()
-    }
-}
-
-/// About a thousand entries, more than the busiest five minutes on record.
-const TAIL_BYTES: u64 = 262_144;
-
-/// Entries since `since_ms`, oldest first, from the end of the ledger (and its rotated copy when the current file is short).
+/// Entries since `since_ms`, oldest first. The ledger has them in the order in which they ended.
 #[must_use]
 pub fn recent_entries(home: &Home, since_ms: u64) -> Vec<Value> {
-    let path = ledger::ledger_path(home.root());
-    let mut rotated = path.clone().into_os_string();
-    rotated.push(".1");
-    let size = std::fs::metadata(&path).map_or(0, |m| m.len());
-    let older = if size < TAIL_BYTES {
-        tail_of(Path::new(&rotated), TAIL_BYTES)
-    } else {
-        String::new()
-    };
-    let mut entries: Vec<Value> = format!("{older}\n{}", tail_of(&path, TAIL_BYTES))
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|e| {
-            e.get("at")
-                .and_then(Value::as_u64)
-                .is_some_and(|at| at >= since_ms)
-        })
+    let ended = |e: &Value| ledger::at_of(e) + e.get("ms").and_then(Value::as_u64).unwrap_or(0);
+    let mut entries: Vec<Value> = ledger::newest_first(home.root())
+        .take_while(|e| ended(e) >= since_ms)
+        .filter(|e| ledger::at_of(e) >= since_ms)
         .collect();
-    entries.sort_by_key(|e| e.get("at").and_then(Value::as_u64).unwrap_or(0));
+    entries.sort_by_key(ledger::at_of);
     entries
 }
 
@@ -398,82 +362,6 @@ pub fn cross_org_moves(entries: &[Value]) -> Value {
         .collect();
     let failed = moved.iter().filter(|e| !answered(e)).count();
     json!({ "worked": moved.len() - failed, "failed": failed, "last": moved.last() })
-}
-
-/// Where the requests went, added up: per tier, per answerer, per model.
-#[must_use]
-pub fn summarise(entries: &[Value]) -> Value {
-    #[derive(Default)]
-    struct Row {
-        requests: u64,
-        failed: u64,
-        moved: u64,
-        input: u64,
-        output: u64,
-        cache_read: u64,
-        ms: u64,
-    }
-    let mut rows: Vec<((String, String, String), Row)> = Vec::new();
-    for entry in entries {
-        let by = text(entry, "via")
-            .or_else(|| text(entry, "target"))
-            .unwrap_or("(nobody)");
-        let key = (
-            text(entry, "tier").unwrap_or_default().to_owned(),
-            by.to_owned(),
-            text(entry, "model").unwrap_or_default().to_owned(),
-        );
-        let at = if let Some(at) = rows.iter().position(|(k, _)| *k == key) {
-            at
-        } else {
-            rows.push((key, Row::default()));
-            rows.len() - 1
-        };
-        let Some((_, row)) = rows.get_mut(at) else {
-            continue;
-        };
-        let count = |path: &str| entry.pointer(path).and_then(Value::as_u64).unwrap_or(0);
-        row.requests += 1;
-        row.failed += u64::from(!answered(entry));
-        row.moved += u64::from(entry.get("attempts").and_then(Value::as_u64).unwrap_or(1) > 1);
-        row.input += count("/usage/input");
-        row.output += count("/usage/output");
-        row.cache_read += count("/usage/cacheRead");
-        row.ms += entry.get("ms").and_then(Value::as_u64).unwrap_or(0);
-    }
-    let rank = |tier: &str| Tier::ALL.iter().position(|t| t.as_str() == tier);
-    rows.sort_by(|a, b| {
-        let key = |r: &((String, String, String), Row)| {
-            (
-                rank(&r.0.0).map_or(0, |i| i + 1),
-                std::cmp::Reverse(r.1.requests),
-            )
-        };
-        key(a).cmp(&key(b))
-    });
-    let mut answered_by: Vec<&str> = Vec::new();
-    for ((_, by, _), _) in &rows {
-        if !answered_by.contains(&by.as_str()) {
-            answered_by.push(by);
-        }
-    }
-    json!({
-        "requests": entries.len(),
-        "failed": rows.iter().map(|(_, r)| r.failed).sum::<u64>(),
-        "answeredBy": answered_by,
-        "rows": rows.iter().map(|((tier, by, model), r)| json!({
-            "tier": tier,
-            "answeredBy": by,
-            "model": if model.is_empty() { Value::Null } else { Value::from(model.as_str()) },
-            "requests": r.requests,
-            "failed": r.failed,
-            "moved": r.moved,
-            "input": r.input,
-            "output": r.output,
-            "cacheRead": r.cache_read,
-            "ms": r.ms,
-        })).collect::<Vec<_>>(),
-    })
 }
 
 // ---------------------------------------------------------------- the status
@@ -648,7 +536,9 @@ pub fn status(home: &Home) -> Value {
         .collect();
     let now = crate::model::time::now_ms().unsigned_abs();
     let recent = recent_entries(home, now.saturating_sub(SERVING_WINDOW_MS));
-    let moved = ledger::read_marked(home.root(), "moved");
+    let moved = ledger::since(home.root(), now.saturating_sub(MOVES_WINDOW_MS), |line| {
+        line.contains("\"moved\"")
+    });
     json!({
         "enabled": table.enabled,
         "anthropic": anthropic_word(table),

@@ -775,7 +775,12 @@ impl Loop {
         }
         let mut notes: Vec<_> = open.into_iter().collect();
         if let Some(request) = request {
-            match self.drive.asker().once(&request, cancel).await {
+            match self
+                .drive
+                .asker()
+                .once("claim check", &request, cancel)
+                .await
+            {
                 Ok(reply) => {
                     let reply = json!({ "content": reply.parts });
                     notes.extend(claims::claims_in(&reply).and_then(|c| claims::note(&c)));

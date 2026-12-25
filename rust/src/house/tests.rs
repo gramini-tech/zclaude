@@ -254,30 +254,6 @@ fn two_notes_at_once_are_both_kept_and_a_private_one_leaves_the_project() {
     );
 }
 
-#[test]
-fn the_budget_is_a_percent_of_what_was_used_since_the_last_run() {
-    let row = |at: u64, request: &str| {
-        json!({"at": at, "request": request,
-               "usage": {"input": 1000, "cacheRead": 10_000, "cacheCreation": 800, "output": 200}})
-    };
-    let rows = [row(5, "a"), row(15, "a"), row(15, "other")];
-    assert_eq!(weighted(&rows[0]), 4000);
-    let replied = source(
-        "s",
-        &[Body::Replied {
-            id: "r".into(),
-            upto: 0,
-            parts: vec![],
-            stop: Stop::Done,
-            request: Some("a".into()),
-            kept: None,
-        }],
-    );
-    let requests = requests_of(&replied.events);
-    assert_eq!(budget_of(&rows, &requests, 10, 1), 40);
-    assert_eq!(budget_of(&rows, &requests, 10, 0), 0);
-}
-
 #[tokio::test]
 async fn a_rule_follows_a_file_that_moved_and_a_dead_index_line_goes() {
     let (at, house, _home) = project();

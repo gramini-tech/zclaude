@@ -164,7 +164,7 @@ async fn a_subagents_requests_go_to_the_profile_holding_its_role() {
         "spare's room lapses soonest, but it codes: never given a researcher's work or the main agent's"
     );
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let rows = crate::router::ledger::read_recent(home.path(), 4);
+    let rows: Vec<serde_json::Value> = crate::router::ledger::newest_first(home.path()).collect();
     let roles: Vec<(Option<&str>, Option<&str>, Option<&str>)> = rows
         .iter()
         .rev()

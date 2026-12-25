@@ -1,18 +1,19 @@
-//! The ledger: one row per answered request, appended to
-//! `<home>/router/ledger.jsonl`, which `cdeck router status` and `log`, the
-//! ranking and VS Code read (Node's router/ledger.js and ledger-file.js, as
-//! of 0.6.6: the whitelist plus the move and auto-mode marks).
+//! The ledger: one row per answered request, in one file a day (UTC, by when the request
+//! started) under `<home>/router/ledger/`. What was used is read from here and nowhere else:
+//! `cdeck stats`, the router's status and log, the ranking, the house and VS Code.
 
-use std::io::Write as _;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-/// Past this the file is renamed to `.1`, each older one moving up, before the next append.
-const ROTATE_BYTES: u64 = 2 * 1024 * 1024;
-/// Rotated files kept, `.1` the newest: a busy machine fills one in under a day, and an incident is
-/// looked into days later. The readers take the current file and `.1` only.
-const ROTATED_KEPT: usize = 8;
+/// How long a day is kept.
+pub const DAYS_KEPT: u64 = 90;
+const DAY_MS: u64 = 24 * 3600 * 1000;
+/// Read from the end of a file at a time.
+const CHUNK: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Usage {
@@ -54,6 +55,10 @@ pub struct Row {
     pub role: Option<String>,
     /// The id a session's log knows this request by.
     pub request: Option<String>,
+    /// The session that asked: on the deck, the team.
+    pub team: Option<String>,
+    /// What it was for, where it was no turn of the session's own.
+    pub why: Option<String>,
 }
 
 impl Row {
@@ -105,6 +110,12 @@ impl Row {
         if let Some(request) = &self.request {
             out.insert("request".into(), request.clone().into());
         }
+        if let Some(team) = &self.team {
+            out.insert("team".into(), team.clone().into());
+        }
+        if let Some(why) = &self.why {
+            out.insert("why".into(), why.clone().into());
+        }
         Value::Object(out)
     }
 
@@ -139,78 +150,223 @@ pub fn error_summary(text: &str) -> Option<String> {
 }
 
 #[must_use]
-pub fn ledger_path(home: &Path) -> PathBuf {
-    home.join("router").join("ledger.jsonl")
+pub fn folder(home: &Path) -> PathBuf {
+    home.join("router").join("ledger")
 }
 
-/// The ledger's `at`th rotated file, `.1` the newest.
-fn rotated(path: &Path, at: usize) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(format!(".{at}"));
-    PathBuf::from(name)
+/// The name of the day that this instant is in.
+fn day_of(at_ms: u64) -> String {
+    let at = i64::try_from(at_ms).ok();
+    at.and_then(chrono::DateTime::from_timestamp_millis)
+        .unwrap_or_default()
+        .format("%Y-%m-%d")
+        .to_string()
 }
 
-/// Node's `appendLedgerEntry`: rotate past 2 MiB, append one line. Never fails
-/// the request it describes: errors are logged and dropped.
+/// The file of the day that this instant is in.
+#[must_use]
+pub fn path_of(home: &Path, at_ms: u64) -> PathBuf {
+    folder(home).join(day_of(at_ms) + ".jsonl")
+}
+
+/// The files there are, the oldest day first.
+fn days(home: &Path) -> Vec<PathBuf> {
+    let there = std::fs::read_dir(folder(home));
+    let mut all: Vec<PathBuf> = there
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|end| end == "jsonl"))
+        .collect();
+    all.sort();
+    all
+}
+
+/// Append one line. Never fails the request it describes: errors are logged and dropped.
 pub fn append(home: &Path, row: &Row) {
-    let path = ledger_path(home);
+    let path = path_of(home, row.at);
     let result = (|| -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            make_private_dir(dir)?;
+        let is_new = !path.exists();
+        if is_new {
+            make_private_dir(&folder(home))?;
         }
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > ROTATE_BYTES) {
-            for at in (1..ROTATED_KEPT).rev() {
-                let _ = std::fs::rename(rotated(&path, at), rotated(&path, at + 1));
-            }
-            let _ = std::fs::rename(&path, rotated(&path, 1));
-        }
-        let mut file = open_append(&path)?;
         // One write call per line, so concurrent routers interleave whole lines.
-        file.write_all(row.line().as_bytes())
+        open_append(&path)?.write_all(row.line().as_bytes())?;
+        if is_new {
+            forget_before(home, row.at.saturating_sub(DAYS_KEPT * DAY_MS))?;
+        }
+        Ok(())
     })();
     if let Err(error) = result {
         tracing::debug!(%error, "ledger entry not written");
     }
 }
 
-/// The kept rows that have the field `name`, oldest first. The files are megabytes and such rows a
-/// handful, so only a line with the name in it is parsed.
-#[must_use]
-pub fn read_marked(home: &Path, name: &str) -> Vec<Value> {
-    let path = ledger_path(home);
-    let key = format!("\"{name}\"");
-    [rotated(&path, 1), path]
-        .iter()
-        .flat_map(|p| {
-            std::fs::read_to_string(p)
-                .unwrap_or_default()
-                .lines()
-                .filter(|line| line.contains(&key))
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .filter(|row| row.get(name).is_some())
-                .collect::<Vec<_>>()
-        })
-        .collect()
+/// Remove the days that ended before this instant.
+fn forget_before(home: &Path, at_ms: u64) -> std::io::Result<()> {
+    let first = path_of(home, at_ms);
+    for day in days(home).into_iter().take_while(|day| *day < first) {
+        std::fs::remove_file(day)?;
+    }
+    Ok(())
 }
 
-/// Node's `readLedgerFile`: `.1` then the current file, torn lines skipped, the last `limit` newest first.
+/// Reads the rows from a time on, and on the next call only what came since.
+#[derive(Debug, Default)]
+pub struct Follower {
+    /// How far each file was read.
+    read: BTreeMap<PathBuf, u64>,
+}
+
+impl Follower {
+    /// The rows since `since_ms`, oldest day first. Only a line that is `wanted` is parsed.
+    pub fn rows(
+        &mut self,
+        home: &Path,
+        since_ms: u64,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Vec<Value> {
+        let first = path_of(home, since_ms);
+        let mut rows = Vec::new();
+        for day in days(home).into_iter().filter(|day| *day >= first) {
+            let from = self.read.entry(day.clone()).or_default();
+            let text = match text_from(&day, *from) {
+                Ok(text) => text,
+                Err(error) => {
+                    tracing::debug!(%error, "a day of the ledger could not be read");
+                    continue;
+                }
+            };
+            // A line that is being written is left for the next time.
+            let whole = text.rfind('\n').and_then(|end| text.get(..=end));
+            let whole = whole.unwrap_or_default();
+            *from += u64::try_from(whole.len()).unwrap_or(u64::MAX);
+            rows.extend(
+                whole
+                    .lines()
+                    .filter(|line| wanted(line))
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter(|row| at_of(row) >= since_ms),
+            );
+        }
+        rows
+    }
+}
+
+fn text_from(path: &Path, from: u64) -> std::io::Result<String> {
+    let mut file = File::open(path)?;
+    file.seek(SeekFrom::Start(from))?;
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// When a row's request started.
 #[must_use]
-pub fn read_recent(home: &Path, limit: usize) -> Vec<Value> {
-    let path = ledger_path(home);
-    let text: String = [rotated(&path, 1), path]
+pub fn at_of(row: &Value) -> u64 {
+    row.get("at").and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// The rows since `since_ms`, oldest day first. Only a line that is `wanted` is parsed.
+#[must_use]
+pub fn since(home: &Path, since_ms: u64, wanted: impl Fn(&str) -> bool) -> Vec<Value> {
+    Follower::default().rows(home, since_ms, wanted)
+}
+
+/// Weighted tokens of a row: input 1, cache read 0.1, cache write 1.25, output 5.
+#[must_use]
+pub fn weighted(row: &Value) -> u64 {
+    let n = |key: &str| {
+        let count = row.get("usage").and_then(|usage| usage.get(key));
+        count.and_then(Value::as_u64).unwrap_or(0)
+    };
+    n("input") + n("cacheRead") / 10 + n("cacheCreation") * 5 / 4 + n("output") * 5
+}
+
+/// The session a row's request came from.
+#[must_use]
+pub fn team_of(row: &Value) -> Option<&str> {
+    row.get("team").and_then(Value::as_str)
+}
+
+/// What these sessions used since then, in weighted tokens.
+#[must_use]
+pub fn used(home: &Path, since_ms: u64, teams: &BTreeSet<&str>) -> u64 {
+    since(home, since_ms, |line| line.contains("\"team\""))
         .iter()
-        .map(|p| std::fs::read_to_string(p).unwrap_or_default())
-        .collect();
-    let rows: Vec<Value> = text
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect();
-    rows.into_iter().rev().take(limit).collect()
+        .filter(|row| team_of(row).is_some_and(|team| teams.contains(team)))
+        .map(weighted)
+        .sum()
+}
+
+/// Every kept row, the last written first, read from the end as far as it is asked for.
+pub fn newest_first(home: &Path) -> impl Iterator<Item = Value> {
+    days(home)
+        .into_iter()
+        .rev()
+        .flat_map(|day| Backwards::of(&day))
+        .filter_map(|line| serde_json::from_slice(&line).ok())
+}
+
+/// The lines of a file, the last first.
+struct Backwards {
+    file: Option<File>,
+    /// Bytes before the ones that were read.
+    left: u64,
+    /// The start of what was read: the end of a line whose beginning was not.
+    cut: Vec<u8>,
+    lines: Vec<Vec<u8>>,
+}
+
+impl Backwards {
+    fn of(path: &Path) -> Self {
+        let file = File::open(path).ok();
+        let size = file.as_ref().and_then(|file| file.metadata().ok());
+        Self {
+            file,
+            left: size.map_or(0, |of| of.len()),
+            cut: Vec::new(),
+            lines: Vec::new(),
+        }
+    }
+
+    /// Read the piece before; `None` when there is none.
+    fn step(&mut self) -> Option<()> {
+        let take = self.left.min(CHUNK);
+        if take == 0 {
+            return None;
+        }
+        self.left -= take;
+        let file = self.file.as_mut()?;
+        file.seek(SeekFrom::Start(self.left)).ok()?;
+        let mut piece = Vec::new();
+        file.take(take).read_to_end(&mut piece).ok()?;
+        piece.append(&mut self.cut);
+        let mut lines: Vec<Vec<u8>> = piece.split(|b| *b == b'\n').map(<[u8]>::to_vec).collect();
+        if self.left > 0 && !lines.is_empty() {
+            self.cut = lines.remove(0);
+        }
+        self.lines = lines;
+        Some(())
+    }
+}
+
+impl Iterator for Backwards {
+    type Item = Vec<u8>;
+    fn next(&mut self) -> Option<Vec<u8>> {
+        loop {
+            match self.lines.pop() {
+                Some(line) if line.is_empty() => {}
+                Some(line) => return Some(line),
+                None => self.step()?,
+            }
+        }
+    }
 }
 
 #[cfg(unix)]
-fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     match std::fs::DirBuilder::new()
         .recursive(true)
@@ -223,12 +379,12 @@ fn make_private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
 #[cfg(unix)]
-fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .create(true)
@@ -238,7 +394,7 @@ fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 #[cfg(not(unix))]
-fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -249,58 +405,100 @@ fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn marked_rows_come_from_both_files_oldest_first_and_only_by_their_own_field() {
-        let home = tempfile::tempdir().unwrap();
-        let path = ledger_path(home.path());
-        make_private_dir(path.parent().unwrap()).unwrap();
-        std::fs::write(rotated(&path, 1), "{\"at\":1,\"moved\":true}\n{\"at\":2}\n").unwrap();
-        std::fs::write(
-            &path,
-            "{\"at\":3,\"error\":\"moved\"}\ntorn \"moved\"\n{\"at\":4,\"moved\":{\"to\":\"a\"}}\n",
-        )
-        .unwrap();
-        let at: Vec<u64> = read_marked(home.path(), "moved")
-            .iter()
-            .filter_map(|row| row["at"].as_u64())
-            .collect();
-        assert_eq!(at, [1, 4]);
+    const NOON: u64 = 1_798_200_000_000;
+
+    fn row(at: u64) -> Row {
+        Row {
+            at,
+            ..Row::default()
+        }
     }
 
-    /// A full ledger moves every older one up, the oldest going past the count, and the readers
-    /// still see the current file and the one before it.
+    fn ats(rows: impl IntoIterator<Item = Value>) -> Vec<u64> {
+        rows.into_iter().map(|row| at_of(&row)).collect()
+    }
+
     #[test]
-    fn a_full_ledger_rotates_through_every_kept_file() {
-        let home = tempfile::tempdir().unwrap();
-        let path = ledger_path(home.path());
-        make_private_dir(path.parent().unwrap()).unwrap();
-        let full = usize::try_from(ROTATE_BYTES).unwrap() + 1;
-        let rounds = u64::try_from(ROTATED_KEPT).unwrap() + 2;
-        for at in 1..=rounds {
+    fn a_day_has_its_file_and_goes_after_ninety() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        for day in [0, 1, 1, 89] {
+            append(home, &row(NOON + day * DAY_MS));
+        }
+        assert_eq!(days(home).len(), 3);
+        append(home, &row(NOON + 91 * DAY_MS));
+        assert_eq!(
+            ats(since(home, 0, |_| true)),
+            [1, 1, 89, 91].map(|day| NOON + day * DAY_MS),
+        );
+    }
+
+    #[test]
+    fn a_follower_reads_each_row_once_and_leaves_a_line_that_is_being_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut follower = Follower::default();
+        append(home, &row(NOON - DAY_MS));
+        append(home, &row(NOON));
+        assert_eq!(ats(follower.rows(home, NOON, |_| true)), [NOON]);
+        assert_eq!(ats(follower.rows(home, NOON, |_| true)), [0; 0]);
+        let path = path_of(home, NOON);
+        let half = |text: &str| {
+            let mut file = open_append(&path).unwrap();
+            file.write_all(text.as_bytes()).unwrap();
+        };
+        append(home, &row(NOON));
+        half(&format!("{{\"at\":{}", NOON + 1));
+        assert_eq!(ats(follower.rows(home, NOON, |_| true)), [NOON]);
+        assert_eq!(ats(follower.rows(home, NOON, |_| true)), [0; 0]);
+        half(",\"moved\":true}\ntorn\n");
+        append(home, &row(NOON + 2));
+        let marked = follower.rows(home, NOON, |line| line.contains("moved"));
+        assert_eq!(ats(marked), [NOON + 1]);
+    }
+
+    #[test]
+    fn what_a_session_used_is_weighted_and_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        for (at, team) in [(5, "a"), (15, "a"), (15, "other")] {
+            let usage = Usage {
+                input: 1000,
+                output: 200,
+                cache_read: 10_000,
+                cache_creation: 800,
+            };
+            let (usage, team) = (Some(usage), Some(team.to_owned()));
+            let at = NOON + at;
             append(
-                home.path(),
+                home,
                 &Row {
-                    at,
-                    ..Row::default()
+                    usage,
+                    team,
+                    ..row(at)
                 },
             );
-            // Filled with a line the readers skip, so the next append rotates it.
-            let mut file = open_append(&path).unwrap();
-            file.write_all(&vec![b' '; full]).unwrap();
-            file.write_all(b"\n").unwrap();
         }
-        let held = |file: &Path| {
-            let text = std::fs::read_to_string(file).unwrap();
-            let row: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
-            row["at"].as_u64().unwrap()
-        };
-        assert_eq!(held(&path), rounds);
-        for back in 1..=ROTATED_KEPT {
-            let at = rounds - u64::try_from(back).unwrap();
-            assert_eq!(held(&rotated(&path, back)), at, "file .{back}");
+        append(home, &row(NOON + 20));
+        let used = |since, teams: &[&str]| used(home, since, &teams.iter().copied().collect());
+        assert_eq!(used(NOON + 10, &["a"]), 4000);
+        assert_eq!(used(0, &["a", "other"]), 12_000);
+    }
+
+    #[test]
+    fn the_newest_come_first_over_days_and_pieces() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        assert_eq!(newest_first(home).count(), 0);
+        let long = "x".repeat(700);
+        let all: Vec<u64> = (0..2000).map(|n| NOON + n * DAY_MS / 1000).collect();
+        for at in &all {
+            let error = Some(long.clone());
+            append(home, &Row { error, ..row(*at) });
         }
-        assert!(!rotated(&path, ROTATED_KEPT + 1).exists());
-        assert_eq!(read_recent(home.path(), 10).len(), 2);
+        assert!(std::fs::metadata(&days(home)[1]).unwrap().len() > 2 * CHUNK);
+        let back: Vec<u64> = all.iter().rev().copied().collect();
+        assert_eq!(ats(newest_first(home)), back);
     }
 
     #[test]
@@ -324,6 +522,6 @@ mod tests {
         assert_eq!(value["role"], "researcher");
         let dir = tempfile::tempdir().unwrap();
         append(dir.path(), &sub);
-        assert_eq!(read_recent(dir.path(), 1)[0]["agent"], "Explore");
+        assert_eq!(newest_first(dir.path()).next().unwrap()["agent"], "Explore");
     }
 }

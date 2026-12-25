@@ -122,6 +122,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         env: Arc::clone(&env),
         cwd: opened.cwd.clone(),
         folder,
+        id: opened.id.clone(),
         home: start.journal.home().clone(),
     });
     let asker = Asker::new(model::Model::new(start.models.clone()), place);

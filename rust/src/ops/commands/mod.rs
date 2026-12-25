@@ -7,6 +7,7 @@ mod one_session;
 mod run;
 mod sessions;
 mod state;
+mod stats;
 mod usage;
 
 use crate::model::api::Client;
@@ -27,6 +28,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "sessions" if parsed.arg(0).is_some() => one_session::run(parsed, env),
         "sessions" => sessions::sessions(parsed, env),
         "usage" => usage::usage(parsed, env),
+        "stats" => stats::run(parsed, env),
         "run" => run::run(parsed, env),
         "move" => moving::run(parsed, env),
         "house" | "remember" | "rules" => house::run(parsed, env),

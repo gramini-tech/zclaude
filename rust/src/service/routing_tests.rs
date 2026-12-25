@@ -103,29 +103,6 @@ fn serving_reads_answered_requests_in_the_window_only() {
 }
 
 #[test]
-fn summarises_per_tier_answerer_and_model() {
-    let entries = vec![
-        at(
-            1,
-            &json!({"usage": {"input": 10, "output": 2, "cacheRead": 5}}),
-        ),
-        at(2, &json!({"status": 500, "attempts": 2})),
-        at(
-            3,
-            &json!({"tier": "T2", "via": null, "target": "session", "model": null}),
-        ),
-    ];
-    let summary = summarise(&entries);
-    assert_eq!(summary["requests"], 3);
-    assert_eq!(summary["failed"], 1);
-    assert_eq!(summary["rows"][0]["tier"], "T2", "tiers in order");
-    assert_eq!(summary["rows"][1]["requests"], 2);
-    assert_eq!(summary["rows"][1]["moved"], 1);
-    assert_eq!(summary["rows"][1]["cacheRead"], 5);
-    assert_eq!(summary["answeredBy"], json!(["session", "glm.a"]));
-}
-
-#[test]
 fn writes_refuse_a_bad_table_and_change_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let home = Home::at(dir.path());
@@ -186,11 +163,12 @@ fn groups_tiers_that_go_the_same_way() {
 fn reads_the_ledger_tail_in_time_order() {
     let dir = tempfile::tempdir().unwrap();
     let home = Home::at(dir.path());
-    let path = ledger::ledger_path(home.root());
+    let path = ledger::path_of(home.root(), 5);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let rows: Vec<String> = [5_u64, 1, 9]
         .iter()
-        .map(|n| at(*n, &json!({})).to_string())
+        // Each took a while, so the one that began first ended among them.
+        .map(|n| at(*n, &json!({"ms": 10})).to_string())
         .collect();
     std::fs::write(&path, format!("{}\n{{torn\n", rows.join("\n"))).unwrap();
     let ats: Vec<u64> = recent_entries(&home, 2)

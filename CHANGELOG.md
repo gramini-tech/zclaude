@@ -68,6 +68,10 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck sessions stop <id>` ends a session (`stop --all` every one), `rm <id>` removes it with its children and what it
   kept, and `export <id>` writes its record as JSON lines. A session goes by itself 90 days after its last event, and the
   full output of a command after 7 days; `cdeck self doctor` says how much room they take.
+- `cdeck stats` says what was used by account, model, session and purpose, how often a conversation was read again although
+  it had been in the cache and why, how long things waited for you, and which rules spoke up. It replaces
+  `cdeck router log --summary`. The ledger is now one file a day, kept for 90 days (before, the last 18 MB), and a line
+  names the session that asked. A monthly credit is counted over the whole month.
 - `cdeck use <account> --harness native` sets what the sessions that cdeck starts on an account run on; the console and
   the bar's menu set it too. Plain `claude` stays Claude Code. An account with a key, a subscription or a server of your
   own can now be started like any other, and a machine without Claude Code runs all of them on native.

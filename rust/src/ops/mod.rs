@@ -8,6 +8,7 @@ mod commands;
 mod live;
 mod mode;
 mod shims;
+mod stats;
 mod switch;
 pub(crate) mod table;
 pub(crate) mod text;
@@ -34,6 +35,7 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
         ("PUT", ["mode"]) => mode::put(ctx, call),
         ("POST", ["off"]) => switch::off(ctx, call),
         ("POST", ["on"]) => switch::on(ctx),
+        ("GET", ["stats"]) => stats::get(ctx.home, call),
         ("GET", ["usage"]) => Ok(usage::get(ctx, call)),
         ("GET", ["sessions"]) => Ok(sessions(ctx)),
         _ => return None,

@@ -506,6 +506,10 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
         (&opened["tier"], &opened["harness"]),
         (&json!("T4"), &json!("native"))
     );
+    // Each request is filed under the session that asked, by the ticket it came with.
+    let rows = crate::router::ledger::since(&machine.dir.path().join("cdeck"), 0, |_| true);
+    let teams: BTreeSet<&str> = rows.iter().filter_map(|r| r["team"].as_str()).collect();
+    assert_eq!(teams, BTreeSet::from(["a", child]), "{rows:?}");
     let theirs = machine.read(child, 0, is("ended")).await;
     assert_eq!(theirs[1]["key"], "brief");
     // It leads nobody, and only its own parent leads it.

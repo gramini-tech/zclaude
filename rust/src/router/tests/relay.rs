@@ -248,6 +248,9 @@ async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
     let streamed = client
         .post(format!("{router}/v1/messages"))
         .header("x-cdeck-profile", " gramini ")
+        .header("x-claude-code-session-id", "theirs")
+        .header("x-cdeck-session", "ours")
+        .header("x-cdeck-why", "claim check")
         .body(turn)
         .send()
         .await
@@ -257,6 +260,7 @@ async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
     streamed.bytes().await.unwrap();
     let refused = client
         .post(format!("{router}/v1/slow"))
+        .header("x-claude-code-session-id", "theirs")
         .body("not json")
         .send()
         .await
@@ -268,12 +272,20 @@ async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
     );
     // The stream's row is written when its body ends; give the server a moment.
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let rows = crate::router::ledger::read_recent(home.path(), 10);
+    let rows: Vec<serde_json::Value> = crate::router::ledger::newest_first(home.path()).collect();
     assert_eq!(rows.len(), 2, "{rows:?}");
     let (error, turn) = (&rows[0], &rows[1]);
     assert_eq!(turn["tier"], "T2");
     assert_eq!(turn["model"], "claude-opus-5", "the stream's own model id");
     assert_eq!(turn["session"], "gramini");
+    assert_eq!(
+        (&turn["team"], &error["team"]),
+        (&"ours".into(), &"theirs".into())
+    );
+    assert_eq!(
+        (&turn["why"], error.get("why")),
+        (&"claim check".into(), None)
+    );
     assert_eq!(turn["account"], "gramini");
     assert_eq!(turn["via"], "own login");
     assert_eq!(

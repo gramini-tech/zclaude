@@ -255,6 +255,7 @@ async fn search(query: &str, cx: &Cx) -> Result<Done, String> {
         .post(format!("{}/v1/messages", models.base))
         .header("anthropic-version", "2023-06-01")
         .header("x-cdeck-token", &models.ticket)
+        .header("x-cdeck-why", "search")
         .json(&body)
         .timeout(LIMIT * 2)
         .send()

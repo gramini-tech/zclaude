@@ -110,6 +110,7 @@ async fn send(router: &str) -> reqwest::Response {
         .header("authorization", "Bearer client")
         .header("x-cdeck-token", "zcr_test-token-0123456789abcdef")
         .header("x-cdeck-profile", "gramini")
+        .header("x-cdeck-session", "ours")
         .body(r#"{"model":"claude-opus-5","stream":true,"messages":[{"role":"user","content":"hi"}]}"#)
         .send()
         .await
@@ -144,7 +145,9 @@ async fn moves_a_spent_session_to_the_account_with_room_on_that_accounts_login()
         "the spent login once, then roomy's own"
     );
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let row = &crate::router::ledger::read_recent(home.path(), 1)[0];
+    let row = &crate::router::ledger::newest_first(home.path())
+        .next()
+        .unwrap();
     assert_eq!(
         (
             row["via"].as_str(),
@@ -243,7 +246,16 @@ impl Logins for Renewable {
 
 /// One account with room, `roomy`, on `logins`; the session's own has none.
 async fn only_roomy(base: &str, logins: Arc<dyn Logins>) -> (String, Arc<Router>) {
+    only_roomy_at(None, base, logins).await
+}
+
+async fn only_roomy_at(
+    home: Option<&std::path::Path>,
+    base: &str,
+    logins: Arc<dyn Logins>,
+) -> (String, Arc<Router>) {
     let mut router = Router::new("zcr_test-token-0123456789abcdef".into(), base);
+    router.home = home.map(ToOwned::to_owned);
     router.logins = logins;
     router.routing.lock().unwrap().snapshot = Snapshot {
         accounts: vec![
@@ -363,7 +375,9 @@ async fn a_request_waits_out_a_sit_out_that_ends_soon() {
 #[tokio::test]
 async fn a_request_nothing_can_take_in_time_fails_at_once() {
     let (base, seen) = fake(revoked).await;
-    let (url, router) = only_roomy(&base, Renewable::new("new", false)).await;
+    let home = tempfile::tempdir().unwrap();
+    let logins = Renewable::new("new", false);
+    let (url, router) = only_roomy_at(Some(home.path()), &base, logins).await;
     sit_out(&router, "roomy", 600_000);
     // Ends soon, but it is no target of an opus request: no reason to wait.
     sit_out(&router, "glm.chinese", 2_000);
@@ -377,6 +391,12 @@ async fn a_request_nothing_can_take_in_time_fails_at_once() {
         "{text}"
     );
     assert!(seen.lock().unwrap().is_empty());
+    let row = crate::router::ledger::newest_first(home.path()).next();
+    let row = row.unwrap();
+    assert_eq!(
+        (&row["status"], &row["team"]),
+        (&503.into(), &"ours".into())
+    );
 }
 
 /// Records which account each reply's quota was filed under, and says whose login it is.

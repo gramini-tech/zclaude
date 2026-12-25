@@ -37,6 +37,11 @@ pub struct Request {
     pub session_profile: Option<String>,
     /// `x-cdeck-request`: the id a session's log knows this request by.
     pub id: Option<String>,
+    /// The session that asks: `x-cdeck-session`, the one a worker's ticket is for, or Claude
+    /// Code's own id.
+    pub team: Option<String>,
+    /// `x-cdeck-why`: what it is for, where it is no turn of the session's own.
+    pub why: Option<String>,
     /// From our own harness (set by the server, which saw its ticket).
     pub native: bool,
     pub max_tokens: u64,
@@ -123,6 +128,11 @@ impl Request {
             needs_tools: shape.tools > 0,
             session_profile: ours("x-cdeck-profile"),
             id: ours("x-cdeck-request"),
+            team: ours("x-cdeck-session").or_else(|| {
+                let key = crate::providers::session_key(headers, "");
+                (!key.is_empty()).then(|| key.to_owned())
+            }),
+            why: ours("x-cdeck-why"),
             native: false,
             max_tokens: Some(shape.max_tokens)
                 .filter(|n| *n <= 9_007_199_254_740_991)

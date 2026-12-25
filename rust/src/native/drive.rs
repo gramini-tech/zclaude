@@ -33,6 +33,16 @@ pub struct Request<'a> {
     pub id: RequestId,
 }
 
+impl Request<'_> {
+    /// What the ledger says that it was for, when it is no turn.
+    const fn why(&self) -> Option<&'static str> {
+        match self.say {
+            Some(_) => Some("summary"),
+            None => None,
+        }
+    }
+}
+
 /// Whoever may ask a model something.
 #[derive(Debug, Clone)]
 pub struct Asker {
@@ -48,9 +58,15 @@ impl Asker {
     }
 
     /// One question that is no part of a conversation: a request as the router takes it.
-    pub async fn once(&self, body: &Value, cancel: &Cancel) -> Result<Reply, NoReply> {
+    /// `why` is what the ledger says that it was for.
+    pub async fn once(
+        &self,
+        why: &'static str,
+        body: &Value,
+        cancel: &Cancel,
+    ) -> Result<Reply, NoReply> {
         let (item, id, nobody) = (ItemId::fresh(), RequestId::fresh(), Live::default());
-        let model = &self.model;
+        let model = self.model.clone().for_a(why);
         let asked = model.ask(body.to_string(), &item, &id, &nobody, cancel);
         let plan = match asked.await {
             Err(NoReply::Program(plan)) => plan,
@@ -68,6 +84,7 @@ impl Asker {
                 system: part("system"),
                 tools: part("tools"),
                 from: None,
+                why: Some(why),
             })
             .await?;
         let said = body.pointer("/messages/0/content").cloned();
@@ -136,9 +153,13 @@ impl Drive {
             }
         }
         let mut refused: Vec<(String, Fault)> = Vec::new();
+        let mut model = self.asker.model.clone();
+        if let Some(why) = request.why() {
+            model = model.for_a(why);
+        }
         loop {
             let body = window.request_with(request.wish, request.limit, request.say);
-            let asked = (self.asker.model).ask(body, &request.item, &request.id, live, cancel);
+            let asked = model.ask(body, &request.item, &request.id, live, cancel);
             let plan = match asked.await {
                 Err(NoReply::Program(plan)) => plan,
                 told => return told,
@@ -174,6 +195,7 @@ impl Drive {
                 system: system.to_owned(),
                 tools: tools.to_owned(),
                 from: from.clone(),
+                why: request.why(),
             };
             let program = self.asker.start(wanted).await?;
             let content = match &from {

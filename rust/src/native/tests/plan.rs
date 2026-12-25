@@ -11,6 +11,7 @@ use crate::session::event::Kept;
 const FAKE: &str = r#"#!/bin/bash
 cd "${0%/*}"
 echo "$*" >>args
+echo "$CDECK_SESSION for $CDECK_WHY." >>asks
 waits=0
 while IFS= read -r line; do
   printf '%s\n' "$line" >>told
@@ -289,18 +290,25 @@ async fn a_question_of_the_harness_itself_goes_the_same_way() {
         env: Arc::new(env.into()),
         cwd: rig.work.clone(),
         folder: rig.dir.path().to_owned(),
+        id: "s".into(),
         home: rig.home.clone(),
     };
     let body = crate::router::safeguard::check_request("T4", &[], "nothing", None);
     let asker = drive::Asker::new(model, Some(place));
-    let reply = asker.once(&body, &Cancel::default()).await.unwrap();
+    let reply = asker
+        .once("claim check", &body, &Cancel::default())
+        .await
+        .unwrap();
     let called: Vec<_> = crate::session::event::calls(&reply.parts).collect();
     assert_eq!(called[0].name, "record_verdicts");
     assert_eq!(called[0].input, verdicts);
     assert!(lines(&rig, "args")[0].contains("--model haiku"));
+    assert_eq!(lines(&rig, "asks"), ["s for claim check."]);
     assert!(told(&rig)[0].contains("Tool calls to judge"));
     let alone = without_a_place();
-    let Err(model::NoReply::Failed(fault)) = alone.once(&body, &Cancel::default()).await else {
+    let Err(model::NoReply::Failed(fault)) =
+        alone.once("claim check", &body, &Cancel::default()).await
+    else {
         panic!("a container has no such program")
     };
     assert_ne!(fault.next, "");

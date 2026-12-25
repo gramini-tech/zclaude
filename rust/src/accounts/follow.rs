@@ -410,7 +410,7 @@ mod tests {
         assert!(wakes(profile.join(".credentials.json")));
         // Locks, the ledger, settings, transcripts and the global directory do not move it.
         assert!(!wakes(root.join("usage.json.lock")));
-        assert!(!wakes(root.join("router/ledger.jsonl")));
+        assert!(!wakes(root.join("router/ledger/2026-12-25.jsonl")));
         assert!(!wakes(profile.join("settings.json")));
         assert!(!wakes(profile.join("projects/x/1.jsonl")));
         assert!(!wakes(resolved(Path::new(&global)).join(".claude.json")));

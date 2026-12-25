@@ -453,7 +453,7 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         "Router off".to_owned()
     };
     let hint = format!(
-        "Log: `cdeck router log --summary` · page: `cdeck router open` · requests pass through a local proxy ({TERMS_URL})"
+        "Log: `cdeck router log` · used: `cdeck stats` · page: `cdeck router open` · requests pass through a local proxy ({TERMS_URL})"
     );
     view::print(Some(&title), &rows, &notes, Some(&hint));
     Ok(cli::exit::OK)

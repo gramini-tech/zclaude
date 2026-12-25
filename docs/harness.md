@@ -121,9 +121,10 @@ looked at (`{"seen","out","spent"}`), and `house.sorted` that it is done.
 | `since`       | the day it was written                                                                                                    |
 
 `thinking` and `signature` are opaque: they go back to the provider that wrote them exactly as they came. What a reply
-cost is not in the log. It is the row of `<home>/router/ledger.jsonl` whose `request` equals the reply's, with
-`usage` (`input`, `output`, `cacheRead`, `cacheCreation`), `attempts`, `status`, `ms`, `model`, `tier` and `role`.
-The ledger rotates to `.1` through `.8` at 2 MiB.
+cost is not in the log. It is the row in `<home>/router/ledger/` whose `request` equals the reply's, with `usage`
+(`input`, `output`, `cacheRead`, `cacheCreation`), `attempts`, `status`, `ms`, `model`, `tier` and `role`. `team` is the
+session that asked, and `why` says what for where it was no turn of its own: `summary`, `claim check`, `command check`,
+`search` or `house`. There is one file a day (`YYYY-MM-DD.jsonl`, in UTC, by when the request started), kept for 90 days.
 
 ### Reading it right
 
@@ -202,17 +203,18 @@ The daemon serves `/__cdeck/api/` on loopback. `<home>/router/router.json` holds
 `content-type: application/json` and `x-cdeck-csrf`. An error is `{"error","hint?"}` with 400, 401, 403, 404, 409, 500
 or 502.
 
-| Call                               | Body                                                                                                                         | Answers                                                                                                     |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `GET harnesses`                    |                                                                                                                              | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                                           |
-| `PUT profiles/{name}/harness`      | `harness`: a name, or null for the usual one                                                                                 | `name`, `harness`. `GET profiles/{name}` has `runs`: `on`, and what it `can` run on                         |
-| `POST sessions`                    | `id`, `cwd` (absolute), `harness?` (`native`), `profile?`, `tier?`, `image?`, `set?` (options, as an order `set` takes them) | as `show`. The same id twice is one session, and its options are then left as they are                      |
-| `GET sessions/{id}`                |                                                                                                                              | `opened`, `now`, `can`, `place`, `live`, `options` (with the value each has now)                            |
-| `DELETE sessions/{id}`             |                                                                                                                              | `removed`: the ids, its children with it. 409 while it works, waits or is open in a window                  |
-| `POST sessions/{id}/orders`        | `id`, `at`, `do` and its fields                                                                                              | `{"taken":true}`; `false` when nobody took it within 10 s and it still waits                                |
-| `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                   | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work |
-| `GET sessions/{id}/events?after=N` |                                                                                                                              | a stream, below                                                                                             |
-| `GET sessions/{id}/piles/{pile}`   |                                                                                                                              | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206                                |
+| Call                               | Body                                                                                                                         | Answers                                                                                                                                   |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET stats?days=N&session=id`      |                                                                                                                              | `since_ms` and `blocks`: what was used, by whom, what for, and who waited. `days` is 1 to 90 (7), `session` one session with its children |
+| `GET harnesses`                    |                                                                                                                              | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                                                                         |
+| `PUT profiles/{name}/harness`      | `harness`: a name, or null for the usual one                                                                                 | `name`, `harness`. `GET profiles/{name}` has `runs`: `on`, and what it `can` run on                                                       |
+| `POST sessions`                    | `id`, `cwd` (absolute), `harness?` (`native`), `profile?`, `tier?`, `image?`, `set?` (options, as an order `set` takes them) | as `show`. The same id twice is one session, and its options are then left as they are                                                    |
+| `GET sessions/{id}`                |                                                                                                                              | `opened`, `now`, `can`, `place`, `live`, `options` (with the value each has now)                                                          |
+| `DELETE sessions/{id}`             |                                                                                                                              | `removed`: the ids, its children with it. 409 while it works, waits or is open in a window                                                |
+| `POST sessions/{id}/orders`        | `id`, `at`, `do` and its fields                                                                                              | `{"taken":true}`; `false` when nobody took it within 10 s and it still waits                                                              |
+| `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                   | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work                               |
+| `GET sessions/{id}/events?after=N` |                                                                                                                              | a stream, below                                                                                                                           |
+| `GET sessions/{id}/piles/{pile}`   |                                                                                                                              | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206                                                              |
 
 `work`, `feed` and `children` under a session belong to its worker alone, which has a ticket for them and for model calls.
 

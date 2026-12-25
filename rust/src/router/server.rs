@@ -991,13 +991,11 @@ async fn relay(
             let (why, message) = nothing_to_give(router, request.tier, &refusals);
             router.record(&Row {
                 at: started_at,
-                tier: request.tier.as_str().into(),
                 status: 503,
                 ms: elapsed_ms(clock),
                 error: Some(why),
                 attempts: 1,
-                request: request.id.clone(),
-                ..subagent_row(subagent.as_ref())
+                ..request_row(&request, subagent.as_ref())
             });
             return fail(StatusCode::SERVICE_UNAVAILABLE, "api_error", &message);
         }
@@ -1213,35 +1211,23 @@ fn subagent_of(
     Some((agent, role))
 }
 
-fn subagent_row(subagent: Option<&(String, Role)>) -> Row {
+/// What a ledger row says about the request, whoever answers it.
+fn request_row(request: &Classified, subagent: Option<&(String, Role)>) -> Row {
     Row {
+        tier: request.tier.as_str().into(),
+        session: request.session_profile.clone(),
+        request: request.id.clone(),
+        team: request.team.clone(),
+        why: request.why.clone(),
+        command_check: request.command_check,
         agent: subagent.map(|(agent, _)| agent.clone()),
         role: subagent.map(|(_, role)| role.as_str().to_owned()),
         ..Row::default()
     }
 }
 
-/// What a ledger row says about the request and where it went. `account` is the account the
-/// answer is filed under: an Anthropic profile, a Google project's identity (its counted
-/// windows read the rows back by it), a harness login.
-fn request_row(
-    request: &Classified,
-    target: &Resolved,
-    account: Option<String>,
-    subagent: Option<&(String, Role)>,
-) -> Row {
-    Row {
-        tier: request.tier.as_str().into(),
-        kind: Some(target.kind().into()),
-        session: request.session_profile.clone(),
-        account,
-        request: request.id.clone(),
-        command_check: request.command_check,
-        ..subagent_row(subagent)
-    }
-}
-
-/// The account a target's answer is filed under in the ledger.
+/// The account a target's answer is filed under in the ledger: an Anthropic profile, a Google
+/// project's identity (its counted windows read the rows back by it), a harness login.
 fn ledger_account(router: &Router, request: &Classified, target: &Resolved) -> Option<String> {
     match target {
         Resolved::Session { .. } => request.session_profile.clone(),
@@ -1394,12 +1380,9 @@ async fn commit(router: &Router, upstream: Upstream, how: Committing<'_>) -> Res
         via: Some(via),
         attempts: attempt as u64,
         status: status.as_u16(),
-        ..request_row(
-            request,
-            target,
-            ledger_account(router, request, target),
-            subagent,
-        )
+        kind: Some(target.kind().into()),
+        account: ledger_account(router, request, target),
+        ..request_row(request, subagent)
     };
     match upstream {
         Upstream::Whole { body, .. } => {

@@ -30,6 +30,7 @@ use crate::native::cancel::Cancel;
 use crate::native::gate::{mark, trust};
 use crate::native::model::Model;
 use crate::native::undo;
+use crate::router::ledger;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{
     Author, Body, Event, FORMAT, Fault, ListChange, Opened, Part, RunEnd, Stop, Was,
@@ -296,48 +297,6 @@ fn changes_in(events: &[Event]) -> Vec<Change> {
 pub fn day(now_ms: u64) -> String {
     let iso = crate::model::time::iso(i64::try_from(now_ms).unwrap_or(i64::MAX));
     iso.chars().take(10).collect()
-}
-
-/// Weighted tokens of a ledger row: input 1, cache read 0.1, cache write 1.25, output 5.
-#[must_use]
-pub fn weighted(row: &Value) -> u64 {
-    let n = |key: &str| {
-        row.get("usage")
-            .and_then(|u| u.get(key))
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-    };
-    n("input") + n("cacheRead") / 10 + n("cacheCreation") * 5 / 4 + n("output") * 5
-}
-
-/// The ids under which the ledger knows what these events' replies cost.
-#[must_use]
-pub fn requests_of<'a>(events: impl IntoIterator<Item = &'a Event>) -> BTreeSet<String> {
-    events
-        .into_iter()
-        .filter_map(|e| match &e.body {
-            Body::Replied { request, .. } => request.as_ref().map(|r| r.0.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn is_of(row: &Value, requests: &BTreeSet<String>) -> bool {
-    let id = row.get("request").and_then(Value::as_str);
-    id.is_some_and(|id| requests.contains(id))
-}
-
-/// The budget of a run: `percent` of what these requests of the project's sessions used since
-/// `since_ms`. What was not spent is not saved up once all has been read.
-#[must_use]
-pub fn budget_of(rows: &[Value], requests: &BTreeSet<String>, since_ms: u64, percent: u64) -> u64 {
-    let used: u64 = rows
-        .iter()
-        .filter(|r| r.get("at").and_then(Value::as_u64).unwrap_or(0) > since_ms)
-        .filter(|r| is_of(r, requests))
-        .map(weighted)
-        .sum();
-    used.saturating_mul(percent) / 100
 }
 
 /// The logs of the sessions that worked in this project, the ones written last, with what another
@@ -667,14 +626,13 @@ impl House {
         })
     }
 
-    /// What the house cost this project since then, in weighted tokens, by the ledger's rows of
-    /// its own requests.
-    pub fn cost(&self, rows: &[Value], since_ms: u64) -> Result<u64, Fault> {
-        Ok(budget_of(
-            rows,
-            &requests_of(&self.log_events()?),
+    /// What the house cost this project since then, in weighted tokens.
+    #[must_use]
+    pub fn cost(&self, since_ms: u64) -> u64 {
+        ledger::used(
+            self.home.root(),
             since_ms,
-            100,
-        ))
+            &BTreeSet::from([self.id.as_str()]),
+        )
     }
 }

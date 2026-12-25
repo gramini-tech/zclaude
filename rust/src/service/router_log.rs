@@ -1,4 +1,4 @@
-//! `cdeck router log [--summary] [--json] [-n N]`: the ledger's recent rows, or where the requests went added up.
+//! `cdeck router log [--json] [-n N]`: the ledger's recent rows.
 
 use crate::model::cli::{self, Outcome, Parsed, Stream, Style, paint};
 use crate::model::env::Env;
@@ -17,21 +17,11 @@ pub(crate) fn run(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         .and_then(|n| n.parse::<usize>().ok())
         .filter(|n| *n > 0)
         .unwrap_or(50);
-    let summary = parsed.flag("summary");
     let count = wanted.to_string();
-    let query = [
-        ("n", count.as_str()),
-        ("summary", if summary { "1" } else { "0" }),
-    ];
+    let query = [("n", count.as_str())];
     let reply = ask(home, env, "GET", "router/log", &query, &Value::Null)?;
     if parsed.flag("json") {
         cli::print_json(reply.get("entries").unwrap_or(&reply));
-        return Ok(cli::exit::OK);
-    }
-    if summary {
-        for line in summary_lines(&reply) {
-            cli::out(&line);
-        }
         return Ok(cli::exit::OK);
     }
     let entries = reply
@@ -104,76 +94,6 @@ fn log_line(entry: &Value) -> String {
     )
 }
 
-fn summary_lines(summary: &Value) -> Vec<String> {
-    let requests = summary.get("requests").and_then(Value::as_u64).unwrap_or(0);
-    if requests == 0 {
-        return vec!["Nothing routed yet.".to_owned()];
-    }
-    let rows = summary
-        .get("rows")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let by: Vec<&str> = summary
-        .get("answeredBy")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let failed = summary.get("failed").and_then(Value::as_u64).unwrap_or(0);
-    let mut lines = vec![format!(
-        "{requests} request{}, answered by {}{}:",
-        if requests == 1 { "" } else { "s" },
-        by.join(", "),
-        if failed > 0 {
-            format!("; {failed} failed")
-        } else {
-            String::new()
-        }
-    )];
-    let width = rows
-        .iter()
-        .filter_map(|r| r.get("answeredBy").and_then(Value::as_str))
-        .map(|s| s.chars().count())
-        .max()
-        .unwrap_or(0)
-        .max(8);
-    for row in &rows {
-        let n = |k: &str| row.get(k).and_then(Value::as_u64).unwrap_or(0);
-        let cached = if n("cacheRead") > 0 {
-            format!(" / {} cached", n("cacheRead"))
-        } else {
-            String::new()
-        };
-        let notes: Vec<String> = [
-            (n("failed") > 0).then(|| format!("{} failed", n("failed"))),
-            (n("moved") > 0).then(|| format!("{} moved on", n("moved"))),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let notes = if notes.is_empty() {
-            String::new()
-        } else {
-            format!("  ({})", notes.join(", "))
-        };
-        lines.push(format!(
-            "  {:<4} {:<width$}  {:<24} {:>5}×  {} in / {} out{cached}  {}s{notes}",
-            row.get("tier").and_then(Value::as_str).unwrap_or_default(),
-            row.get("answeredBy")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            row.get("model").and_then(Value::as_str).unwrap_or("-"),
-            n("requests"),
-            n("input"),
-            n("output"),
-            (n("ms") + 500) / 1000,
-        ));
-    }
-    lines
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -189,23 +109,5 @@ mod tests {
         let bare = log_line(&json!({"at": 0, "tier": "T2", "status": 502, "ms": 5}));
         assert!(bare.contains("—"), "{bare}");
         assert!(bare.contains("T2"), "{bare}");
-    }
-
-    #[test]
-    fn the_summary_prints_one_line_per_row() {
-        let summary = json!({
-            "requests": 3, "failed": 1, "answeredBy": ["glm.a"],
-            "rows": [{"tier": "T3", "answeredBy": "glm.a", "model": "glm-x", "requests": 3, "failed": 1, "moved": 1, "input": 30, "output": 9, "cacheRead": 4, "ms": 2400}],
-        });
-        let lines = summary_lines(&summary);
-        assert_eq!(lines[0], "3 requests, answered by glm.a; 1 failed:");
-        assert_eq!(
-            lines[1],
-            "  T3   glm.a     glm-x                        3×  30 in / 9 out / 4 cached  2s  (1 failed, 1 moved on)"
-        );
-        assert_eq!(
-            summary_lines(&json!({"requests": 0})),
-            ["Nothing routed yet."]
-        );
     }
 }

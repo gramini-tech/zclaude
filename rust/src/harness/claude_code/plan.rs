@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use super::program::{self, Program};
 use super::{text, word_of};
 use crate::harness::{Delta, DeltaOf, Live};
+use crate::launch::{SESSION, WHY};
 use crate::model::paths::{Home, hex};
 use crate::native::cancel::Cancel;
 use crate::native::drive::Wish;
@@ -22,7 +23,7 @@ use crate::native::model::{Broken, NoReply, Reader, Reply, Step, words_only};
 use crate::native::shell_env;
 use crate::native::tools::shell::ShellEnv;
 use crate::session::event::{Fault, Kept, Part, Stop, calls};
-use crate::session::ids::ItemId;
+use crate::session::ids::{ItemId, SessionId};
 
 /// Without a word for this long, the program is given up.
 const SILENCE: Duration = Duration::from_secs(300);
@@ -58,6 +59,8 @@ pub struct Place {
     pub cwd: PathBuf,
     /// The session's own folder.
     pub folder: PathBuf,
+    /// The session it works for.
+    pub id: SessionId,
     pub home: Home,
 }
 
@@ -71,6 +74,8 @@ pub struct Wanted {
     pub tools: String,
     /// Go on from this reply.
     pub from: Option<Kept>,
+    /// What it asks for, where that is no turn of the session's own.
+    pub why: Option<&'static str>,
 }
 
 /// The program at work.
@@ -136,6 +141,8 @@ impl PlanProgram {
             .env_clear()
             .envs(vars.iter().map(|(name, value)| (name, value)))
             .envs(SET)
+            .env(SESSION, place.id.as_str())
+            .envs(wanted.why.map(|why| (WHY, why)))
             .env("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH", "100000");
         let program = Program::start(&mut command).map_err(|error| not(error.to_string()))?;
         program.say(&json!({

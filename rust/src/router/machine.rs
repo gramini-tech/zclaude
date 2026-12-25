@@ -17,7 +17,7 @@ use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
 use crate::model::tiers::{Tier, Tiers};
 use crate::model::usage::{Observed, ObservedWindow, UsageCache};
-use crate::providers::counted::{Counted, counted_windows};
+use crate::providers::counted::{Counted, Counter};
 use crate::providers::keyed;
 use crate::providers::limits::{Limits as Declared, Plan};
 use crate::providers::{
@@ -316,6 +316,8 @@ pub struct Machine {
     refused: Mutex<HashSet<String>>,
     /// Each account's learned five-hour windows per week (`router/pace.json`).
     pace: Mutex<crate::router::pace::Pace>,
+    /// What the accounts that are counted here have used.
+    counter: Mutex<Counter>,
 }
 
 /// A token this close to its expiry is read afresh (the renewal may have replaced it).
@@ -350,6 +352,7 @@ impl Machine {
             observed: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
             refused: Mutex::new(HashSet::new()),
+            counter: Mutex::default(),
             pace: Mutex::new(crate::router::pace::Pace::load(&crate::router::pace::file(
                 &home,
             ))),
@@ -482,7 +485,6 @@ impl Machine {
         let mut windows = windows_of(entry);
         let (billing, serves) = if profile.is_model_account() {
             let limits = declared(profile);
-            let ledger = crate::router::ledger::ledger_path(self.home.root());
             let account = usage_key_of(profile);
             let of = Counted {
                 provider: profile.provider,
@@ -491,7 +493,11 @@ impl Machine {
             let price = |model: &str, input, cached, output| {
                 priced(&self.home, profile.provider, model, (input, cached, output))
             };
-            windows.extend(counted_windows(&ledger, of, limits, &price, now));
+            let mut counter = self
+                .counter
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            windows.extend(counter.windows(self.home.root(), of, limits, &price, now));
             // Its strongest model's tier: the account takes that tier and weaker. No model known
             // yet: it takes nothing until the catalogue is read.
             let models = self.models_of(&profile.name);

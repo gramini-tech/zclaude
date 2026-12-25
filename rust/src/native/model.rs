@@ -22,6 +22,8 @@ pub struct Model {
     client: reqwest::Client,
     at: Models,
     silence: Duration,
+    /// What it is asked for, where that is no turn of the session's own.
+    why: Option<&'static str>,
 }
 
 /// A model's whole reply.
@@ -72,7 +74,15 @@ impl Model {
             client: at.client(),
             at,
             silence: SILENCE,
+            why: None,
         }
+    }
+
+    /// The same, for something that is no turn of the session: the ledger says what for.
+    #[must_use]
+    pub fn for_a(mut self, why: &'static str) -> Self {
+        self.why = Some(why);
+        self
     }
 
     /// Ask, showing the words on `live` as they come.
@@ -121,12 +131,12 @@ impl Model {
         }
     }
 
-    /// The account the session was started on, as the daemon reads it.
+    /// The account the session was started on, and what it asks for, as the daemon reads it.
     fn on(&self) -> reqwest::header::HeaderMap {
-        let named = self.at.profile.as_ref();
-        named
-            .and_then(|name| Some(("x-cdeck-profile".parse().ok()?, name.parse().ok()?)))
+        let named = self.at.profile.as_deref();
+        [("x-cdeck-profile", named), ("x-cdeck-why", self.why)]
             .into_iter()
+            .filter_map(|(name, said)| Some((name.parse().ok()?, said?.parse().ok()?)))
             .collect()
     }
 

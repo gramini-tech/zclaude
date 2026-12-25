@@ -453,7 +453,8 @@ stopped it, and nothing for an account that never turned it on.
 cdeck router on                 # sticky: each conversation stays on its account while nothing is lapsing
 cdeck router on --balanced      # balanced: every turn takes the first account in the order
 cdeck router status [--json]    # the mode, the order, the alternates and whether each answers
-cdeck router log [-n 50] [--summary]   # every routed request; --summary adds them up
+cdeck router log [-n 50]        # every routed request
+cdeck stats [<session>] [--days 7] [--json]   # what was used, by whom and what for
 cdeck router route sonnet glm   # change where a class goes
 cdeck router config [--init]    # the route table and its file (~/.cdeck/router.json)
 cdeck router models [--force]   # what each provider publishes now
@@ -680,9 +681,14 @@ has answered, so there is no failover mid-stream. Every subscription response's
 `anthropic-ratelimit-unified-*` headers are filed under the account that answered, in the same cache
 the menu and `cdeck usage` read, so balancing decides on numbers seconds old.
 
-Every request is recorded in one file, `~/.cdeck/router/ledger.jsonl` (rotated at 2 MB, the last eight kept): class,
-target, the account or model that answered, model id, status, duration and token counts. No prompts
-and no responses, not behind a flag.
+Every request is a line in `~/.cdeck/router/ledger/`, one file a day, kept for 90 days: class, target, the account or
+model that answered, model id, status, duration, token counts, which session asked and what for. No prompts and no
+responses, not behind a flag.
+
+`cdeck stats` adds that up: what each account, model and session used, what it went on (turns, children, checks,
+summaries, the house), how often a conversation was read again although it had been in the cache and why, how long
+questions and finished turns waited for you, and which rules spoke up. Tokens are weighted the way they are priced: input
+1, from the cache 0.1, kept in it 1.25, output 5.
 
 `cdeck open` opens the console, a management page the daemon serves itself (it is embedded in the
 binary): accounts with their windows, sessions, the route table, the live log, the modes, sync,

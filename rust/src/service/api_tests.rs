@@ -131,9 +131,9 @@ fn a_bad_route_is_refused_with_every_problem_and_changes_nothing() {
 }
 
 #[test]
-fn the_log_is_the_ledger_newest_first_or_summed() {
+fn the_log_is_the_ledger_newest_first() {
     let scratch = Scratch::new(&[]);
-    let path = crate::router::ledger::ledger_path(scratch.home.root());
+    let path = crate::router::ledger::path_of(scratch.home.root(), 1);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let rows: Vec<String> = (1..=3)
         .map(|n| json!({"at": n, "klass": "haiku", "target": "alternates", "via": "glm.a", "status": 200, "ms": 10, "model": "m"}).to_string())
@@ -142,17 +142,6 @@ fn the_log_is_the_ledger_newest_first_or_summed() {
     let (log, _) = call(&scratch, "GET", "router/log", Value::Null);
     let log = log.unwrap().unwrap();
     assert_eq!(log["entries"][0]["at"], 3);
-    let mut summary_call = Call::new("GET", "router/log", Value::Null);
-    summary_call.query = vec![("summary".into(), "1".into())];
-    let env = Env::default();
-    let ctx = Ctx {
-        home: &scratch.home,
-        env: &env,
-        emit: &|_| {},
-    };
-    let summary = api(&ctx, &summary_call).unwrap().unwrap();
-    assert_eq!(summary["requests"], 3);
-    assert_eq!(summary["rows"][0]["answeredBy"], "glm.a");
 }
 
 #[test]
