@@ -93,6 +93,14 @@ HOSTS = (
         r"\.\d{1,3}\.\d{1,3}(?![\d./])"
     ),
 )
+# What the owner said or ruled on a day: a record of the private repository, also when a line break is inside it.
+DATED = re.compile(
+    r"\bowner(?:'s)?(?:[\s#*:>]+(?:ruling|rule|word|[A-Z]\d+))?,?[\s#*:>]+(?:\d{1,2} )?"
+    r"(?:20\d\d-\d\d|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* 20\d\d)",
+    re.IGNORECASE,
+)
+# Its made-up records are the examples that its own check is tried on.
+DATED_EXAMPLES = {"patent-builder/bin/check.py"}
 PUBLIC_HOSTS = {"host.docker.internal", "metadata.google.internal"}
 
 
@@ -163,6 +171,13 @@ def private(line, names):
                 yield "a host of somebody's network", match.group(0)
 
 
+def dated(lines):
+    """Where the text quotes or cites the owner with a day, as (line, words)."""
+    text = "\n".join(line for _, line in lines)
+    for match in DATED.finditer(text):
+        yield lines[text.count("\n", 0, match.start())][0], " ".join(match.group(0).split())
+
+
 def names_in(path):
     """The private names, each as a whole word in any case."""
     words = [line.split("#")[0].strip() for line in path.read_text(encoding="utf-8").splitlines()]
@@ -215,6 +230,8 @@ def gather(source, names):
             lines = [(number, line.replace(old, new)) for number, line in lines]
         for number, line in [(0, name), *lines]:
             stops.extend(f"{name}:{number}: {kind}: {words}" for kind, words in private(line, names))
+        if name not in DATED_EXAMPLES:
+            stops.extend(f"{name}:{number}: a dated word of the owner: {words}" for number, words in dated(lines))
         is_program = data.startswith(b"#!")
         entries.append((name, is_program, "\n".join(line for _, line in lines).encode("utf-8")))
     stops.extend(too_new(files))
@@ -313,7 +330,15 @@ def self_test():
         except Stop as stop:
             lines = sorted({int(line.split(":")[1]) for line in stop.lines if line.startswith("plan/template.md")})
             expect(f"each private line is named: {stop.lines}", lines == [1, 2, 3, 4, 5, 6, 7])
+        put("plan/template.md", "one\n(owner\n  # 2026-10-31)\nOwner, 3 Dec 2026: no\nowner ruling 2026-10-17\n")
+        try:
+            gather(source, words)
+            expect("a dated word of the owner stops the pack", False)
+        except Stop as stop:
+            lines = sorted(int(line.split(":")[1]) for line in stop.lines)
+            expect(f"each dated word is named: {stop.lines}", lines == [2, 4, 5])
         fine = (
+            "the owner says so; 3 Dec 2026 is a date; for the owner and counsel, written 2026-12-16\n"
             "git@github.com x@example.com /Users/me/x threading.local() settings.local.json\n"
             "host.docker.internal 100.64.0.0/10 zebras 127.0.0.1\n"
         )

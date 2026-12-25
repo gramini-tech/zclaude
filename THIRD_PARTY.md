@@ -30,3 +30,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Quotations in the built-in skills
+
+The review skill quotes public mailing-list posts and talks (`arch-review/references/torvalds.md` in the pack), each
+with its author and source. The words belong to their authors and are not under this project's licence.

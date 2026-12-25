@@ -249,18 +249,20 @@ fn a_section_names_its_files() {
 }
 
 #[test]
-fn the_playbook_of_finish_can_be_followed() {
+fn the_playbooks_that_ship_can_be_followed() {
     let (dir, cx) = cx();
     builtin::install(dir.path()).unwrap();
-    let skill = Skill {
-        name: "finish".into(),
-        about: String::new(),
-        path: dir.path().join(builtin::FOLDER).join("finish/SKILL.md"),
-        offered: true,
-    };
-    let first = open(&skill, Some(""), &cx).unwrap().unwrap();
-    assert!(
-        first.contains("## Considerations") && !first.contains("## Checklist"),
-        "{first}"
-    );
+    for (name, this, next) in [
+        ("finish", "## Considerations", "## Checklist"),
+        ("plan", "## Phase 0", "## Phase 1"),
+    ] {
+        let skill = Skill {
+            name: name.into(),
+            about: String::new(),
+            path: (dir.path().join(builtin::FOLDER).join(name)).join("SKILL.md"),
+            offered: true,
+        };
+        let first = open(&skill, Some(""), &cx).unwrap().unwrap();
+        assert!(first.contains(this) && !first.contains(next), "{first}");
+    }
 }

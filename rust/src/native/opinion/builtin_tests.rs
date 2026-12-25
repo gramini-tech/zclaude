@@ -1,4 +1,5 @@
 use super::*;
+use crate::native::opinion::rules::Area;
 
 fn packed(files: &[(&str, &str)]) -> Vec<u8> {
     let mut payload = Vec::new();
@@ -50,13 +51,46 @@ fn the_shipped_pack_unpacks_and_every_text_of_ours_is_in_it() {
             assert_eq!(text(&dir.join(name).join("SKILL.md")), ours);
         }
     }
-    for rule in std::fs::read_dir(dir.join(RULES)).into_iter().flatten() {
-        let path = rule.unwrap().path();
-        assert!(
-            path.is_dir() || !text(&path).contains("\n  Why:"),
-            "{path:?}"
-        );
+    let rules = dir.join(RULES);
+    let files = [rules.clone(), rules.join("packs")].map(|d| std::fs::read_dir(d).unwrap());
+    let mut areas = 0;
+    for path in files.into_iter().flatten().map(|file| file.unwrap().path()) {
+        if path.is_dir() {
+            continue;
+        }
+        let rule = text(&path);
+        assert!(!rule.contains("\n  Why:"), "{path:?}");
+        let area = Area::read("x.md", &rule);
+        assert!(area.when.is_some() && !area.rules.is_empty(), "{path:?}");
+        areas += 1;
     }
+    assert!(areas >= 15, "{areas}");
+}
+
+#[test]
+fn every_command_and_guard_that_ships_has_its_files() {
+    let home = tempfile::tempdir().unwrap();
+    install(home.path()).unwrap();
+    let dir = home.path().join(FOLDER);
+    for (name, made) in COMMANDS {
+        let skill = match made {
+            Made::Alias(of) => of,
+            Made::Packed | Made::Ours(_) => name,
+            Made::Code => continue,
+        };
+        let head = text(&dir.join(skill).join("SKILL.md"));
+        assert!(head.starts_with("---\n") && head.contains("\ndescription:"));
+    }
+    let ours = hooks(&dir, &[], || Some("/py".into())).unwrap().unwrap();
+    let mut guards = 0;
+    for (event, _, hook) in each_hook(&ours) {
+        for script in hook["args"].as_array().unwrap() {
+            let script = script.as_str().unwrap();
+            assert!(!script.contains("__"), "{event}: {script}");
+            guards += usize::from(Path::new(script).is_file());
+        }
+    }
+    assert!(guards >= 6, "{guards}: {ours}");
 }
 
 #[cfg(unix)]

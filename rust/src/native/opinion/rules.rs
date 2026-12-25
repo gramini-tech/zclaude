@@ -166,12 +166,13 @@ impl Area {
     }
 }
 
-/// `03.9 ...` at the start of a line.
+/// `03.9 ...` or `HW.9 ...` at the start of a line.
 fn id_of(line: &str) -> Option<&str> {
     let (id, _) = line.split_once(' ')?;
     let (area, number) = id.split_once('.')?;
     let is_number = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
-    (area.len() == 2 && is_number(area) && is_number(number)).then_some(id)
+    let is_pack = (2..=4).contains(&area.len()) && area.bytes().all(|b| b.is_ascii_uppercase());
+    (is_number(number) && (is_pack || area.len() == 2 && is_number(area))).then_some(id)
 }
 
 /// The rules in force.
