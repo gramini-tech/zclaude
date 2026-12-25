@@ -304,3 +304,62 @@ async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
         serde_json::json!({"input": 0, "output": 0, "cacheRead": 0, "cacheCreation": 0})
     );
 }
+
+/// A provider that streams a start and then `pieces` of eight letters, one every 60 ms, and then
+/// either ends as it should or says nothing more.
+async fn slow_anthropic(pieces: usize, ends: bool) -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut asked = [0; 4096];
+        let _ = stream.read(&mut asked).await;
+        let head =
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.write_all(STREAM[0].as_bytes()).await.unwrap();
+        for _ in 0..pieces {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            let piece = "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"thinking\"}}\n\n";
+            let _ = stream.write_all(piece.as_bytes()).await;
+        }
+        if ends {
+            stream.write_all(STREAM[2].as_bytes()).await.unwrap();
+        } else {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        }
+    });
+    base
+}
+
+#[tokio::test]
+async fn a_reply_may_take_long_and_only_a_silent_one_is_ended_and_is_counted_by_its_text() {
+    const SILENCE: Duration = Duration::from_millis(400);
+    for (pieces, ends, output) in [(12, true, 2), (6, false, 12)] {
+        let base = slow_anthropic(pieces, ends).await;
+        let home = tempfile::tempdir().unwrap();
+        let mut router = Router::new("t".to_owned(), &base);
+        router.home = Some(home.path().to_owned());
+        router.allow_silence(SILENCE);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(server::serve(listener, Arc::new(router)));
+        let begun = std::time::Instant::now();
+        let reply = reqwest::Client::new()
+            .post(format!("{at}/v1/messages"))
+            .body(r#"{"model":"claude-opus-5","stream":true,"messages":[]}"#)
+            .send()
+            .await
+            .unwrap();
+        let whole = tokio::time::timeout(Duration::from_secs(10), reply.bytes()).await;
+        assert_eq!(whole.expect("a silent reply ends").is_ok(), ends);
+        assert!(begun.elapsed() > SILENCE, "it took longer than one silence");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let row = crate::router::ledger::newest_first(home.path())
+            .next()
+            .unwrap();
+        assert_eq!(row["usage"]["output"], output, "{row}");
+        assert_eq!(row["error"].is_null(), ends, "{row}");
+    }
+}

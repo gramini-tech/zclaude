@@ -49,8 +49,10 @@ METER_S = 10.0
 CHECK_S = 900
 RESAMPLES = 10_000
 MARK = ".bench-run"
-# Statuses that are a result. `infra` is not: the run never started, and is tried again.
+# Statuses that are a result. `infra` is not: the run never started, and is tried again. Nor is
+# `provider`: the run failed at a request that the provider refused, whichever arm it was.
 FINAL = ("done", "failed", "timeout", "tokens")
+PROVIDER_TRIES = 3
 ADDED = ("model_calls", "turns", "tool_calls", "calling_turns", "interruptions", "owner_corrections",
          "asks", "standing_still_ms", "failed_edits", "re_reads", "read_only_after_read_only",
          "done_without_run", "cache_misses")
@@ -350,6 +352,19 @@ def ledger_totals(path: Path, weigh) -> dict | None:
     return dict(totals) if totals["requests"] else None
 
 
+def refused_last(path: Path) -> str | None:
+    """Why the provider refused the last request of a run, when it did."""
+    files = sorted(path.glob("*.jsonl")) if path.is_dir() else [path] if path.is_file() else []
+    for raw in reversed([line for file in files for line in file.read_text(encoding="utf-8").splitlines()]):
+        try:
+            row = json.loads(raw)
+            refused = row["status"] == 429 or row["status"] >= 500
+            return f"{row['status']}: {row.get('error')}" if refused else None
+        except (ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
 def records(arm: dict, places: dict, folder: Path) -> list[Path]:
     found = []
     for pattern in fill(arm["record"], places):
@@ -504,6 +519,10 @@ def run_one(plan: dict, unit: tuple, *, reader, prepare=clone, keep: bool = Fals
     if not keep:
         shutil.rmtree(at, ignore_errors=True)
     status = why if why in ("timeout", "tokens") else "done" if code == 0 else "failed"
+    refused = refused_last(ledger) if ledger and status == "failed" else None
+    if refused:
+        row["error"] = refused
+        status = "provider"
     return {**row, "status": status, "exit": code, "seconds": round(seconds, 1), "peak_mb": peak,
             "accepted": accepted, "claimed_done": claimed, "false_claim": claimed and not accepted,
             "checks": passed, "returned": returned if task.get("steps") else None,
@@ -561,7 +580,12 @@ def run_all(plan: dict, units: list, *, reader, prepare=clone, keep=False, allow
                       "starts again in a new `out` file, or pass --allow-changed and say so in the report")
     have = {(r["task"], r["arm"], r["repeat"]) for r in rows if r.get("status") in FINAL}
     todo = [u for u in units if u not in have]
-    spent = sum(r.get("weighted_tokens") or 0 for r in rows)
+    spent = sum((r.get("weighted_tokens") or 0) + r.get("lost_tokens", 0) for r in rows)
+    # Of the runs that the provider ended: how many, and what they cost.
+    lost = {(r["task"], r["arm"], r["repeat"]):
+            (r.get("ended_by_provider", 0), r.get("lost_tokens", 0) + (r.get("weighted_tokens") or 0)
+             * (r.get("status") == "provider")) for r in rows}
+    tries: collections.Counter = collections.Counter()
     ceiling = plan["limits"].get("total_tokens")
     say(f"{len(units)} runs, {len(units) - len(todo)} done before, {len(todo)} to go")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -593,6 +617,18 @@ def run_all(plan: dict, units: list, *, reader, prepare=clone, keep=False, allow
                 row = future.result()
                 spent += row.get("weighted_tokens") or 0
                 bad += row["status"] == "infra"
+                unit = (row["task"], row["arm"], row["repeat"])
+                times, tokens = lost.get(unit, (0, 0))
+                if row["status"] == "provider":
+                    times += 1
+                    tries[unit] += 1
+                    lost[unit] = (times, tokens + (row.get("weighted_tokens") or 0))
+                    if tries[unit] < PROVIDER_TRIES:
+                        waiting.append(unit)
+                    else:
+                        bad += 1
+                if times:
+                    row.update(ended_by_provider=times, lost_tokens=tokens)
                 with out.open("a", encoding="utf-8") as file:
                     file.write(json.dumps(row) + "\n")
                     file.flush()
@@ -740,6 +776,12 @@ def report(plan: dict, rows: list[dict]) -> str:
 
     lines = [f"{len(rows)} runs, {sum(r.get('status') == 'infra' for r in rows)} never started, "
              f"{sum(r.get('weighted_tokens') or 0 for r in rows):.0f} weighted tokens"]
+    ended = collections.Counter({r["arm"]: 0 for r in rows})
+    for row in rows:
+        ended[row["arm"]] += row.get("ended_by_provider", 0)
+    if any(ended.values()):
+        lines.append("runs that failed at a request the provider refused, and were run again: "
+                     + ", ".join(f"{arm} {n}" for arm, n in sorted(ended.items())))
     sources = {r.get("tokens_from") for r in rows if r.get("status") in FINAL}
     if len(sources) > 1:
         lines.append(f"warning: tokens were counted in different ways ({sorted(map(str, sources))})")
@@ -963,6 +1005,17 @@ def self_test() -> int:
         total = ledger_totals(days, StandIn.weigh)
         checks.append(("a file a day", (total["requests"], total["retries"], total["weighted_tokens"]), (2, 2, 30)))
         checks.append(("the house's part", (total["house_requests"], total["house_tokens"]), (1, 15)))
+        refused = scratch / "refused.jsonl"
+        last = '{"status": 503, "error": "no room"}'
+        refused.write_text(f'{{"status": 200, "usage": {{"input": 7}}}}\n{last}\n', encoding="utf-8")
+        checks.append(("the provider's refusal", (refused_last(refused), refused_last(days)), ("503: no room", None)))
+        fails = {**arm("says"), "run": [python, "-c", "raise SystemExit(1)"], "ledger": str(refused)}
+        small = {**plan, "tasks": [{**task, "id": "one"}], "limits": {"seconds": 5}, "arms": {"A": fails},
+                 "_out": scratch / "p.jsonl"}
+        run_all(small, [("one", "A", 1)], reader=StandIn, prepare=copy, poll=0.05, say=quiet.append)
+        [ended] = read_results(small["_out"])
+        checks.append(("it is run again, and counted", (ended["status"], ended["ended_by_provider"], ended["lost_tokens"]),
+                       ("provider", 3, 14)))
         checks.append(("no ledger is not zero", ledger_totals(scratch / "none", StandIn.weigh), None))
         marks = scratch / "marks"
         touch = f'"{python}" -c "import pathlib; pathlib.Path(r\'{marks}\').open(\'a\').write(\'s\')"'

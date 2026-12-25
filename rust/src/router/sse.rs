@@ -47,6 +47,11 @@ pub struct Seen {
     /// Whether any event carried a `usage` object. A stream without one is
     /// unknown cost, never zero.
     pub usage_seen: bool,
+    /// Whether the count of its output came, which is only at a reply's end: before that the
+    /// start's is there, a zero or a one.
+    pub is_counted: bool,
+    /// The bytes of text, reasoning and input that it streamed.
+    pub said: u64,
     pub stop_reason: Option<String>,
     /// The `error` event's `error.type` and `error.message`, if one came.
     pub error: Option<(String, String)>,
@@ -56,6 +61,16 @@ pub struct Seen {
     pub safeguard_results: bool,
     /// Events whose data was not JSON: a new upstream format shows here.
     pub unreadable: u64,
+}
+
+impl Seen {
+    /// The output of a reply that broke off, by its text: it was paid for, and nobody says how much
+    /// it was. `None` when the reply said so itself, or streamed nothing.
+    #[must_use]
+    pub fn output_of_a_part(&self) -> Option<u64> {
+        let is_part = !self.is_counted && self.said > 0;
+        is_part.then(|| self.usage.output_tokens.max(self.said.div_ceil(4)))
+    }
 }
 
 /// Longest line kept while waiting for its end; a longer one is skipped, not buffered without bound.
@@ -168,6 +183,7 @@ impl Tap {
                     self.seen.stop_reason = Some(reason.to_owned());
                 }
                 self.usage(value.get("usage"));
+                self.seen.is_counted |= value.pointer("/usage/output_tokens").is_some();
                 if value.get("safeguard_results").is_some()
                     || value.pointer("/delta/safeguard_results").is_some()
                 {
@@ -175,6 +191,9 @@ impl Tap {
                 }
             }
             "content_block_start" | "content_block_delta" | "content_block_stop" => {
+                let kinds = ["/delta/text", "/delta/thinking", "/delta/partial_json"];
+                let texts = kinds.iter().filter_map(|k| value.pointer(k)?.as_str());
+                self.seen.said += texts.map(|t| t.len() as u64).sum::<u64>();
                 self.agent_event(&kind, &value);
             }
             "error" => {

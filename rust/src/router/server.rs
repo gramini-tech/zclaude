@@ -46,7 +46,6 @@ pub struct Router {
     pub body_cap: usize,
     /// Where `session` and `anthropic` targets go: the API, or a test's fake.
     pub anthropic_base: String,
-    pub upstream_timeout: Duration,
     /// cdeck's home, for the ledger; `None` keeps no ledger (tests that do not look at it).
     pub home: Option<std::path::PathBuf>,
     /// The tier table: what a request's model id is routed as.
@@ -78,24 +77,31 @@ pub struct Router {
     last_served_at: AtomicU64,
 }
 
+/// How long a provider may send nothing, unless the route table says otherwise.
+const SILENCE: Duration = Duration::from_mins(10);
+
+fn client(silence: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .pool_idle_timeout(Duration::from_secs(120))
+        .read_timeout(silence)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        // Local models need no certificates, and every other call then says what is missing.
+        .or_else(|error| {
+            tracing::error!(%error, "no provider can be reached from this system");
+            crate::harness::to_the_daemon().build()
+        })
+        .unwrap_or_default()
+}
+
 impl Router {
     #[must_use]
     pub fn new(token: String, anthropic_base: &str) -> Self {
-        let client = reqwest::Client::builder()
-            .pool_idle_timeout(Duration::from_secs(120))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            // Local models need no certificates, and every other call then says what is missing.
-            .or_else(|error| {
-                tracing::error!(%error, "no provider can be reached from this system");
-                crate::harness::to_the_daemon().build()
-            })
-            .unwrap_or_default();
+        let client = client(SILENCE);
         Self {
             token,
             body_cap: DEFAULT_BODY_CAP,
             anthropic_base: anthropic_base.trim_end_matches('/').to_owned(),
-            upstream_timeout: Duration::from_secs(600),
             home: None,
             tiers: Tiers::built_in(),
             routing: std::sync::Mutex::new(Routing::default()),
@@ -117,6 +123,12 @@ impl Router {
             served: AtomicU64::new(0),
             last_served_at: AtomicU64::new(0),
         }
+    }
+
+    /// How long a provider may send nothing. A reply that goes on arriving has no limit: a model may
+    /// think for longer than any that would end a dead line in time.
+    pub fn allow_silence(&mut self, silence: Duration) {
+        self.client = client(silence);
     }
 
     fn port(&self) -> u16 {
@@ -1085,7 +1097,6 @@ async fn relay(
     let attempts = Attempts {
         client: &router.client,
         anthropic_base: &router.anthropic_base,
-        timeout: router.upstream_timeout,
         logins: router.logins.as_ref(),
         burst,
         method: parts.method.clone(),
@@ -1629,6 +1640,8 @@ impl hyper::body::Body for Empty {
     }
 }
 
+const BROKE_OFF: &str = "the reply broke off; its output is counted by its text";
+
 /// The upstream's bytes, unchanged, read by the tap on the way past. When the
 /// stream ends or the client goes away (dropped), the tap's reading is final.
 struct Tapped {
@@ -1678,10 +1691,11 @@ impl Tapped {
         row.ms = elapsed_ms(clock);
         row.model = seen.model.clone().or(Some(normalized));
         // A stream that answered and never said what it cost is unknown, never zero.
+        let part = seen.output_of_a_part();
         if seen.usage_seen || row.status >= 300 {
             row.usage = Some(Usage {
                 input: seen.usage.input_tokens,
-                output: seen.usage.output_tokens,
+                output: part.unwrap_or(seen.usage.output_tokens),
                 cache_read: seen.usage.cache_read_input_tokens,
                 cache_creation: seen.usage.cache_creation_input_tokens,
             });
@@ -1692,7 +1706,8 @@ impl Tapped {
         // Node's errorDetail: the error event's message, else its type.
         row.error = seen
             .error
-            .map(|(kind, message)| if message.is_empty() { kind } else { message });
+            .map(|(kind, message)| if message.is_empty() { kind } else { message })
+            .or_else(|| part.map(|_| BROKE_OFF.to_owned()));
         self.control.remember(row.to_value());
         ledger::append(&home, &row);
     }

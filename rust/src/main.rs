@@ -425,8 +425,8 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     {
         router.body_cap = table.body_bytes as usize;
-        router.upstream_timeout =
-            std::time::Duration::from_millis(table.upstream_timeout_ms as u64);
+        let silence = std::time::Duration::from_millis(table.upstream_timeout_ms as u64);
+        router.allow_silence(silence);
     }
     router.home = Some(home.root().to_owned());
     router.tiers = cdeck::model::tiers::Tiers::load(&home);

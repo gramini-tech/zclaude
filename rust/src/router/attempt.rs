@@ -200,7 +200,6 @@ struct Sent<'a> {
 pub struct Attempts<'a> {
     pub client: &'a reqwest::Client,
     pub anthropic_base: &'a str,
-    pub timeout: Duration,
     pub logins: &'a dyn Logins,
     pub burst: Burst,
     pub method: Method,
@@ -368,8 +367,7 @@ impl Attempts<'_> {
         let mut call = self
             .client
             .request(prepared.method, &prepared.url)
-            .headers(prepared.headers)
-            .timeout(self.timeout);
+            .headers(prepared.headers);
         if !(quiet && prepared.body.is_empty()) {
             call = call.body(prepared.body);
         }
