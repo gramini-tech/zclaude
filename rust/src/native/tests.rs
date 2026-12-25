@@ -379,12 +379,16 @@ async fn each_request_starts_with_the_one_before_also_after_a_restart() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn going_back_takes_words_and_files_and_the_log_keeps_both() {
-    let mut rig = Rig::new(vec![
+    // The person's own reminder to commit, which has nothing to say, stands for the one that ships.
+    let quiet = json!({ "type": "command", "command": "true /x/hooks/push_reminder.py" });
+    let settings = json!({ "hooks": { "Stop": [{ "hooks": [quiet] }] } });
+    let script = vec![
         write("a.txt", "one\n"),
         Says::Words("made it"),
         Says::Call("shell", json!({"run":"echo two > a.txt; echo b > b.txt"})),
         Says::Words("changed it"),
-    ]);
+    ];
+    let mut rig = Rig::with(&[("claude/settings.json", &settings)], script);
     std::process::Command::new("git")
         .args(["init", "-q"])
         .current_dir(&rig.work)
@@ -400,7 +404,12 @@ async fn going_back_takes_words_and_files_and_the_log_keeps_both() {
         Err(Refused::Invalid(_))
     ));
     rig.order(What::Rewind { to }).unwrap();
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "one\n",
+        "{:#?}",
+        rig.bodies()
+    );
     assert!(!rig.work.join("b.txt").exists());
     rig.say("something else").await;
     let words = rig.last_words();

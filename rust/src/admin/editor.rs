@@ -470,9 +470,11 @@ mod tests {
 
     #[test]
     fn no_editor_means_an_empty_report() {
-        let env = Env::from_pairs([("PATH", "/nonexistent"), ("HOME", "/nonexistent")]);
-        assert_eq!(find_editors(&env, "linux"), Vec::new());
-        let result = install_all(&Home::at("/nonexistent/z"), &env, "linux").unwrap();
+        // Of the three systems only Windows' places all come from the environment.
+        let places = ["PATH", "HOME", "LOCALAPPDATA", "ProgramFiles"];
+        let env = Env::from_pairs(places.map(|name| (name, "/nonexistent")));
+        assert_eq!(find_editors(&env, "windows"), Vec::new());
+        let result = install_all(&Home::at("/nonexistent/z"), &env, "windows").unwrap();
         assert_eq!(
             result
                 .get("editors")

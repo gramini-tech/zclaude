@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crate::model::active::{self, AUTO_ACCOUNT, Accounts, DEFAULT_ACCOUNT};
 use crate::model::api::{ApiError, Call, Ctx, Reply};
-use crate::model::paths::{Home, folds_case};
+use crate::model::paths::Home;
 use crate::model::registry::Registry;
 use crate::providers::ProviderId;
 use serde_json::{Value, json};
@@ -37,13 +37,9 @@ fn require_account(home: &Home, name: &str, what: &str) -> Result<String, ApiErr
     registered.sort_by(|a, b| locale_compare(a, b));
     ids.extend(registered);
     let found = ids.iter().copied().find(|id| *id == name).or_else(|| {
-        folds_case()
-            .then(|| {
-                ids.iter()
-                    .copied()
-                    .find(|id| id.to_lowercase() == name.to_lowercase())
-            })
-            .flatten()
+        ids.iter()
+            .copied()
+            .find(|id| id.to_lowercase() == name.to_lowercase())
     });
     let Some(found) = found else {
         let usable: Vec<&str> = ids

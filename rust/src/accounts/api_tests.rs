@@ -160,7 +160,7 @@ fn add_refuses_a_reserved_or_taken_name_and_a_bad_provider() {
     );
     assert!(
         reply.unwrap_err().message == "A profile named \"work\" already exists.",
-        "case folds on this filesystem"
+        "a name is one name on every machine that shares it"
     );
 }
 

@@ -7,6 +7,8 @@
 //! Re-record with `ZC_RECORD=1`.
 
 use super::routing_golden::{REQUESTS, class_named, machine};
+use crate::accounts::store::{credentials_file, key_home};
+use crate::model::registry::Registry;
 use crate::model::roles::{Role, Settings};
 use crate::model::route_table::{AnthropicMode, RouteTable};
 use crate::model::tiers::Tier;
@@ -34,6 +36,13 @@ fn research_machine(dir: &std::path::Path, agy_room: bool) -> Machine {
         "identity": "google:paid-proj-1", "roles": ["researcher"],
         "limits": { "plan": "metered", "dailyBudgetUsd": 5, "requestsPerDay": 1000 } });
     std::fs::write(home.registry(), registry.to_string()).unwrap();
+    // Without its key an account counts as signed out.
+    let (registry, _) = Registry::read(&home.registry(), std::path::Path::new("/"));
+    for name in ["gfree", "gpaid"] {
+        let at = credentials_file(&key_home(&home, &registry, name).0);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, r#"{"apiKey":"k"}"#).unwrap();
+    }
     std::fs::create_dir_all(dir.join("harness")).unwrap();
     std::fs::write(
         dir.join("harness").join("logins.json"),

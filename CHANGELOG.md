@@ -125,6 +125,8 @@ The program, its folder, its variables, its services and its extension are calle
   and OpenAI, the Claude API, Bedrock, Vertex, Azure, Databricks and others by a key or their own command. They serve
   models through the router; a key says what may be spent on it. `cdeck account providers` lists them, and the wizard and
   the console find one by its name, its address or a key of yours.
+- A profile's name is written in small letters on Linux too, as it was on macOS and Windows, because machines share it. A
+  name that already has capitals stays, and any spelling of it finds the profile.
 - Renaming a Gemini profile keeps its key, which it used to lose; signing a Z.ai profile out in the console removes its
   key, which it used to leave.
 - Any agent that speaks the Agent Client Protocol is a harness of its own: a row in `rust/assets/agents.json`.

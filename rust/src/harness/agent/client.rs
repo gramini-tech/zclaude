@@ -36,6 +36,8 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 
 /// Malformed lines in a row before the stream is judged not to be ACP at all.
 const MAX_MALFORMED_RUN: usize = 50;
+/// How long a child that ended is waited for to finish its last words.
+const LAST_WORDS: Duration = Duration::from_millis(500);
 /// How much of the child's stderr is kept for an error message.
 const STDERR_KEEP: usize = 2048;
 /// How long a call has that any well-behaved agent answers at once.
@@ -293,12 +295,16 @@ impl Transport {
             child.stderr.take().ok_or_else(broken)?,
         );
         let (in_tx, in_rx) = unbounded_channel::<Option<String>>();
+        let (complained, complaints) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if in_tx.send(Some(line)).is_err() {
                     return;
                 }
             }
+            // What it said on its errors as it died is read by another thread: that one ends first,
+            // unless something the child started holds the pipe.
+            let _ = complaints.recv_timeout(LAST_WORDS);
             let _ = in_tx.send(None);
         });
         let (out_tx, mut out_rx) = unbounded_channel::<String>();
@@ -317,6 +323,8 @@ impl Transport {
         let tail: Arc<Mutex<String>> = Arc::default();
         let keep = Arc::clone(&tail);
         std::thread::spawn(move || {
+            // Dropped at the end, which is what the reader of the answers waits for.
+            let _complained = complained;
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if let Ok(mut held) = keep.lock() {
                     held.push_str(&line);

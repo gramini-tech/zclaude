@@ -96,11 +96,7 @@ pub fn create_profile(
     now: Now,
 ) -> Result<(Profile, Applied), CreateError> {
     let taken = registry.names();
-    let validated = validate_profile_name(
-        &asked.name,
-        taken.iter().map(String::as_str),
-        crate::model::paths::folds_case(),
-    )?;
+    let validated = validate_profile_name(&asked.name, taken.iter().map(String::as_str))?;
     let config_dir = free_config_dir(&validated, registry, home)?;
     let config_dir = config_dir.to_string_lossy().into_owned();
     mkdir_private(Path::new(&config_dir))?;

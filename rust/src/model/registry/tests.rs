@@ -468,7 +468,7 @@ fn put_patch_remove_and_rename() {
             )
             .unwrap_err(),
         PutError::Invalid(
-            "\"srv\": \"vllm\" is not a provider. Use anthropic, zai, local, google, openai, xai."
+            "\"srv\": \"vllm\" is not a provider. Use anthropic, zai, local, google, or one `cdeck account providers` lists."
                 .into()
         ),
         "the old spelling is refused outside the converter"

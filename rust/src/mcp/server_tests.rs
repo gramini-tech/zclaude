@@ -12,6 +12,7 @@ use tokio::task::LocalSet;
 use super::server::{TOOL, VERSIONS, serve};
 use super::task::{ANSWER_LIMIT, Backend};
 use crate::harness::agent::fake::{Agy, login};
+use crate::link::{Links, Pace};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::router_state::{RouterState, hostname};
@@ -47,6 +48,7 @@ fn daemon(dir: &std::path::Path) {
             let program = crate::native::tools::testkit::program(&person);
             let url = format!("http://127.0.0.1:{port}");
             let mut router = Router::new(TOKEN.into(), "http://127.0.0.1:9");
+            router.links = Some(Arc::new(Links::new(home.clone(), env.clone(), Pace::USUAL)));
             router.sessions = Some(on_threads(home.clone(), url, env, program, TOKEN, |_| {}));
             router.home = Some(person);
             let state = RouterState {
@@ -174,7 +176,7 @@ fn a_call_streams_progress_and_returns_the_answer_with_its_transcript() {
         let mut rig = Rig::new(true, true);
         rig.call(7, &json!({"prompt": "how many files?"}), Some("tok-1"));
         let (progress, answer) = rig.until_answer(7).await;
-        assert_ne!(progress.len(), 0);
+        assert_ne!(progress.len(), 0, "{answer}");
         let mut last = 0;
         for note in &progress {
             assert_eq!(note["method"], "notifications/progress");
@@ -292,7 +294,7 @@ fn no_login_and_a_signed_out_login_say_what_to_do() {
         out.call(2, &json!({"prompt": "q"}), None);
         let (_, answer) = out.until_answer(2).await;
         assert_eq!(answer["result"]["isError"], true);
-        assert!(text_of(&answer).contains("needs a sign-in"));
+        assert!(text_of(&answer).contains("needs a sign-in"), "{answer}");
     });
 }
 

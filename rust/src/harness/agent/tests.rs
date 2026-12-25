@@ -782,7 +782,11 @@ async fn a_session_on_a_login_that_is_gone_is_not_opened() {
     let journal = Arc::new(Journal::resume(&world.home, &"login".into()).unwrap());
     let fault = world.agent().open(world.start(&journal)).err().unwrap();
     assert!(fault.what.contains("login work"), "{}", fault.what);
-    assert!(fault.next.contains("fake-agent login"), "{}", fault.next);
+    assert!(
+        fault.next.contains("cdeck account agent fake work"),
+        "{}",
+        fault.next
+    );
 }
 
 #[tokio::test]

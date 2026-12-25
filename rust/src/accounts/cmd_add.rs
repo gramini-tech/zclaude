@@ -5,7 +5,7 @@
 use crate::model::api::Client;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
-use crate::model::paths::{Home, PathError, folds_case, validate_profile_name};
+use crate::model::paths::{Home, PathError, validate_profile_name};
 use serde_json::{Value, json};
 
 use crate::accounts::client;
@@ -129,8 +129,7 @@ pub fn add(parsed: &Parsed, env: &Env) -> Outcome {
     let client = client::connect(env)?;
     let taken = client::names(&client)?;
     let check = |raw: &str| {
-        validate_profile_name(raw, taken.iter().map(String::as_str), folds_case())
-            .map_err(|e| name_error(&e))
+        validate_profile_name(raw, taken.iter().map(String::as_str)).map_err(|e| name_error(&e))
     };
     let name = match given {
         Some(given) => check(given)?,

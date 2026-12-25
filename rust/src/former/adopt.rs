@@ -187,7 +187,7 @@ pub fn adopt<K: Keychain>(home: &Home, machine: &Machine<'_, K>) -> io::Result<M
     clear_traces(&OLD, home, machine, &mut moved);
     put_back(home)?;
     let secrets = move_secrets(home, machine.env, machine.keychain, &OLD, &NEW);
-    settle_secrets(home, machine.env, &secrets);
+    settle_secrets(home, machine.keychain.is_there(machine.env), &secrets);
     moved.secrets = secrets.moved;
     moved.left.extend(secrets.left);
     Ok(moved)
@@ -233,13 +233,13 @@ pub fn finish_secrets(home: &Home, env: &Env, keychain: &impl Keychain) -> bool 
     for what in &done.left {
         tracing::warn!(what, "a secret is still under the old name");
     }
-    settle_secrets(home, env, &done);
+    settle_secrets(home, keychain.is_there(env), &done);
     done.left.is_empty()
 }
 
 /// Drop the note that secrets are left once none is.
-fn settle_secrets(home: &Home, env: &Env, done: &Secrets) {
-    if done.left.is_empty() && keychain::available(env) {
+fn settle_secrets(home: &Home, has_store: bool, done: &Secrets) {
+    if done.left.is_empty() && has_store {
         let _ = fs::remove_file(home.root().join(SECRETS_LEFT));
     }
 }
@@ -554,7 +554,7 @@ fn move_secrets(
     to: &Name,
 ) -> Secrets {
     let mut done = Secrets::default();
-    if !keychain::available(env) {
+    if !keychain.is_there(env) {
         return done;
     }
     for (suffix, account) in items(home, env) {

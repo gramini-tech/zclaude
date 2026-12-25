@@ -260,6 +260,39 @@ async fn a_wake_called_off_while_its_check_runs_does_not_come() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_wake_that_going_back_sets_again_comes() {
+    let mut rig = Rig::new(vec![Says::Words("noted")]);
+    let due_ms = wake::now_ms() + 2_000;
+    rig.journal
+        .append(Body::Later(Later {
+            id: "w1".into(),
+            due_ms,
+            prompt: "deploy it".into(),
+            check: None,
+            every_ms: None,
+        }))
+        .unwrap();
+    rig.say("never mind the wake").await;
+    let to = rig.seq_of("never mind the wake");
+    rig.journal
+        .append(Body::Woke {
+            later: "w1".into(),
+            late_ms: 0,
+            result: WakeResult::Dropped,
+        })
+        .unwrap();
+    // The loop finds that there is nothing to wait for.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        wake::now_ms() < due_ms,
+        "this machine is too slow for the test"
+    );
+    rig.order(What::Rewind { to }).unwrap();
+    woken(&rig, 2).await;
+    assert!(rig.requests().last().unwrap().contains("deploy it"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_check_ends_with_its_session() {
     let mut rig = Rig::new(vec![]);
     rig.journal

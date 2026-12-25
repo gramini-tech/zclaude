@@ -142,6 +142,7 @@ fn a_guard_that_the_person_already_runs_is_not_run_again() {
         "PreToolUse": [
             group("Bash|PowerShell", "__AI_RULES__/hooks/scope_guard.py"),
             group("Bash|WebFetch", "__SKILLS__/patent-builder/hooks/confidential_guard.py"),
+            group("Agent|Task", "__AI_RULES__/hooks/agent_cap.py"),
         ],
         "Stop": [{ "hooks": [{ "type": "command", "command": "python3", "args": ["__AI_RULES__/hooks/push_reminder.py"] }] }],
     }});

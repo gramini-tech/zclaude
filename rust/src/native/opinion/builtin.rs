@@ -318,7 +318,11 @@ fn each_hook(file: &Value) -> impl Iterator<Item = (&str, &Value, &Value)> {
     })
 }
 
-/// The guards that ship, as a settings file, without those that `theirs` (settings and plugin
+/// Guards of the pack that Native holds by itself: `task` takes no ninth child and none without
+/// its outcome, evidence and tier.
+const HELD: &[&str] = &["agent_cap.py"];
+
+/// The guards that ship, as a settings file, without [`HELD`] and those that `theirs` (settings and plugin
 /// files) run already at the same moment; `None` when none is left. `dir` is the unpacked folder.
 /// Their command is `python3`, for which the caller puts the one that [`python`] finds.
 #[must_use]
@@ -332,7 +336,12 @@ pub fn hooks(dir: &Path, theirs: &[&Value]) -> Option<Value> {
         all.any(|(at, _, hook)| at == event && guards_of(hook).contains(&guard))
     };
     let left: Vec<_> = each_hook(&snippet)
-        .filter(|(event, _, hook)| !guards_of(hook).iter().any(|g| is_theirs(event, g)))
+        .filter(|(event, _, hook)| {
+            let guards = guards_of(hook);
+            !guards
+                .iter()
+                .any(|g| HELD.contains(g) || is_theirs(event, g))
+        })
         .collect();
     if left.is_empty() {
         return None;

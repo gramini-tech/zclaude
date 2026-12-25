@@ -47,6 +47,10 @@ pub trait Keychain: Send + Sync {
     fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), KeychainError>;
     /// Remove an item; whether there was one (a missing item is not an error).
     fn remove(&self, service: &str, account: &str) -> Result<bool, KeychainError>;
+    /// Whether this machine keeps secrets in it.
+    fn is_there(&self, env: &Env) -> bool {
+        available(env)
+    }
 }
 
 /// The real store of this machine, never one from a test's script.
@@ -278,6 +282,7 @@ pub(crate) mod fake {
     use std::sync::Mutex;
 
     use super::{Keychain, KeychainError};
+    use crate::model::env::Env;
 
     /// A store in memory that every test can drive: items by (service, account), a switch that
     /// makes every call refuse, one that loses writes, and the log of what was asked.
@@ -297,6 +302,10 @@ pub(crate) mod fake {
     }
 
     impl Keychain for Memory {
+        fn is_there(&self, env: &Env) -> bool {
+            !env.flag("CDECK_NO_KEYCHAIN")
+        }
+
         fn read(&self, service: &str, account: &str) -> Result<Option<String>, KeychainError> {
             self.calls
                 .lock()
@@ -467,9 +476,9 @@ mod tests {
         let mut files = Vec::new();
         walk(&src, &mut files);
         let verbs = [
-            "add-generic-password",
-            "delete-generic-password",
-            "add-internet-password",
+            "\"add-generic-password\"",
+            "\"delete-generic-password\"",
+            "\"add-internet-password\"",
         ];
         let inside = |f: &std::path::PathBuf| {
             f.strip_prefix(&src).is_ok_and(|r| {

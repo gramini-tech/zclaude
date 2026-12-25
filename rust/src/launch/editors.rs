@@ -56,7 +56,7 @@ pub struct EditorResult {
 }
 
 /// An editor's user settings file, where its machine-scoped settings live.
-fn settings_path(vars: &Vars, data_dir: &str) -> PathBuf {
+pub(crate) fn settings_path(vars: &Vars, data_dir: &str) -> PathBuf {
     let home = vars
         .get("HOME")
         .filter(|h| !h.is_empty())

@@ -8,7 +8,7 @@
 //! directory and login (Anthropic or Z.ai), or an account that serves models (a key, a
 //! subscription, a server of the owner's own), which only cdeck's own harness works on.
 
-use crate::model::paths::{Home, folds_case};
+use crate::model::paths::Home;
 use crate::model::registry::Registry;
 use crate::model::store::{self, Read};
 use crate::providers::ProviderId;
@@ -151,21 +151,16 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
     (choices, warnings)
 }
 
-/// A profile by the name someone typed. Case is folded on filesystems that fold
-/// it, because that is how the name was stored when the profile was made.
+/// A profile by the name someone typed, in whatever case.
 #[must_use]
 pub fn find_profile<'a>(choices: &'a [Choice], id: &str) -> Option<&'a Choice> {
     if id.is_empty() {
         return None;
     }
     choices.iter().find(|c| c.id == id).or_else(|| {
-        folds_case()
-            .then(|| {
-                choices
-                    .iter()
-                    .find(|c| c.id.to_lowercase() == id.to_lowercase())
-            })
-            .flatten()
+        choices
+            .iter()
+            .find(|c| c.id.to_lowercase() == id.to_lowercase())
     })
 }
 

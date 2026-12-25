@@ -16,7 +16,7 @@ use crate::accounts::google;
 use crate::accounts::store::{self, GivenKey};
 use crate::model::env::Env;
 use crate::model::keychain::Keychain;
-use crate::model::paths::{Home, PathError, folds_case, validate_profile_name};
+use crate::model::paths::{Home, PathError, validate_profile_name};
 use crate::model::registry::{Profile, Registry};
 use crate::model::roles::Role;
 use crate::providers::limits::{Limits, Plan};
@@ -145,7 +145,7 @@ pub fn add(
     now: Now,
 ) -> Result<Added, AddError> {
     let taken = registry.names();
-    let name = validate_profile_name(&asked.name, taken.iter().map(String::as_str), folds_case())?;
+    let name = validate_profile_name(&asked.name, taken.iter().map(String::as_str))?;
     let way = way_of(asked.provider, asked.way)?;
     let row = keyed::row(asked.provider.as_str());
     let limits = limits_of(asked, way)?;

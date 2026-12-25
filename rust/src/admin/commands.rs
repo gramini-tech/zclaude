@@ -910,7 +910,7 @@ mod tests {
             std::fs::write(scratch.path("home/.zshrc"), "alias a=b\n").unwrap();
             crate::launch::shims::install_shims(&scratch.home, &vars, Path::new("/z/cdeck"))
                 .unwrap();
-            let settings = scratch.path("home/Library/Application Support/Code/User/settings.json");
+            let settings = crate::launch::editors::settings_path(&vars, "Code");
             std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
             let _ = crate::launch::editors::point_editors_at(
                 Some(&crate::launch::shims::wrapper_path(&scratch.home)),

@@ -246,7 +246,8 @@ async fn nine_children_are_too_many() {
     rig.tell("go");
     rig.waiting(10).await;
     assert_eq!(rig.journal.now().children, 8);
-    assert!(rig.results()[8].contains("the most there may be"));
+    let results = rig.results();
+    assert!(results[8].contains("the most there may be"), "{results:#?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

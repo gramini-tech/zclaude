@@ -62,16 +62,28 @@ impl Wakes {
 
     /// Returns once there is one to look at.
     pub async fn due(&self) {
+        // Followed before the first look: a wake that is set while nothing is waited for, as going
+        // back does it, is seen as well.
+        let mut grew = self.cx.journal.follow();
         loop {
             let laters = self.cx.journal.laters();
-            let Some(next) = laters.iter().map(|later| self.at_ms(later)).min() else {
-                return std::future::pending().await;
-            };
-            let left = Duration::from_millis(next.saturating_sub(now_ms()));
-            if left.is_zero() {
+            let next = laters.iter().map(|later| self.at_ms(later)).min();
+            let left = next.map(|at| Duration::from_millis(at.saturating_sub(now_ms())));
+            if left.is_some_and(|left| left.is_zero()) {
                 return;
             }
-            tokio::time::sleep(left.min(LOOK)).await;
+            let time = async {
+                match left {
+                    Some(left) => tokio::time::sleep(left.min(LOOK)).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = time => {}
+                changed = grew.changed() => if changed.is_err() {
+                    return std::future::pending().await;
+                },
+            }
         }
     }
 

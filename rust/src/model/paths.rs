@@ -49,12 +49,6 @@ pub fn cdeck_home(env: &Env) -> Result<PathBuf, PathError> {
     Ok(home.join(".cdeck"))
 }
 
-/// Whether the machine's filesystem folds case, where "Work" and "work" are one directory.
-#[must_use]
-pub const fn folds_case() -> bool {
-    cfg!(any(target_os = "macos", windows))
-}
-
 pub const MAX_NAME_LENGTH: usize = 64;
 
 /// Claude Code's own subcommands: `cdeck <word>` must not shadow them.
@@ -114,17 +108,12 @@ pub fn is_reserved(name: &str) -> bool {
 pub fn validate_profile_name<'a>(
     raw: &str,
     taken: impl IntoIterator<Item = &'a str>,
-    fold: bool,
 ) -> Result<String, PathError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(PathError::EmptyName);
     }
-    let name = if fold {
-        trimmed.to_lowercase()
-    } else {
-        trimmed.to_owned()
-    };
+    let name = trimmed.to_lowercase();
     // Node counts UTF-16 units; past the next check every character is ASCII, so
     // a count of chars agrees with it wherever the answer matters.
     if name.chars().count() > MAX_NAME_LENGTH {
@@ -141,13 +130,10 @@ pub fn validate_profile_name<'a>(
     if is_reserved(&name) {
         return Err(PathError::Reserved(name));
     }
-    if let Some(existing) = taken.into_iter().find(|existing| {
-        if fold {
-            existing.to_lowercase() == name
-        } else {
-            *existing == name
-        }
-    }) {
+    if let Some(existing) = taken
+        .into_iter()
+        .find(|existing| existing.to_lowercase() == name)
+    {
         return Err(PathError::Taken(existing.to_owned()));
     }
     Ok(name)
@@ -421,47 +407,39 @@ mod tests {
 
     #[test]
     fn checks_profile_names_as_node_does() {
-        assert_eq!(validate_profile_name(" Work ", [], true).unwrap(), "work");
-        assert_eq!(validate_profile_name("Work", [], false).unwrap(), "Work");
+        assert_eq!(validate_profile_name(" Work ", []).unwrap(), "work");
         assert_eq!(
-            validate_profile_name("gramini-max.2_x", [], true).unwrap(),
+            validate_profile_name("gramini-max.2_x", []).unwrap(),
             "gramini-max.2_x"
         );
+        assert_eq!(validate_profile_name("", []), Err(PathError::EmptyName));
         assert_eq!(
-            validate_profile_name("", [], true),
-            Err(PathError::EmptyName)
-        );
-        assert_eq!(
-            validate_profile_name(&"a".repeat(65), [], true),
+            validate_profile_name(&"a".repeat(65), []),
             Err(PathError::TooLong)
         );
         assert!(matches!(
-            validate_profile_name("-x", [], true),
+            validate_profile_name("-x", []),
             Err(PathError::BadName(_))
         ));
         assert!(matches!(
-            validate_profile_name("a/b", [], true),
+            validate_profile_name("a/b", []),
             Err(PathError::BadName(_))
         ));
         assert!(matches!(
-            validate_profile_name("caf\u{e9}", [], true),
+            validate_profile_name("caf\u{e9}", []),
             Err(PathError::BadCharacters(_))
         ));
         assert_eq!(
-            validate_profile_name("Router", [], true),
+            validate_profile_name("Router", []),
             Err(PathError::Reserved("router".into()))
         );
         assert_eq!(
-            validate_profile_name("resume", [], true),
+            validate_profile_name("resume", []),
             Err(PathError::Reserved("resume".into()))
         );
         assert_eq!(
-            validate_profile_name("max", ["Max"], true),
+            validate_profile_name("max", ["Max"]),
             Err(PathError::Taken("Max".into()))
-        );
-        assert!(
-            validate_profile_name("max", ["Max"], false).is_ok(),
-            "no fold, no clash"
         );
     }
 

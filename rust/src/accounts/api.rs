@@ -466,12 +466,8 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
         .into_iter()
         .filter(|one| *one != record.name)
         .collect();
-    let name = validate_profile_name(
-        to,
-        taken.iter().map(String::as_str),
-        crate::model::paths::folds_case(),
-    )
-    .map_err(|e| path_error(&e))?;
+    let name =
+        validate_profile_name(to, taken.iter().map(String::as_str)).map_err(|e| path_error(&e))?;
     let routes = routes_naming(ctx.home, &record.name);
     if name == record.name {
         return Ok(

@@ -36,7 +36,7 @@ use crate::native::team::Brief;
 use crate::native::tools::look::media_type;
 use crate::session::container::{self, Room};
 use crate::session::event::{Author, Body, FORMAT, Fault, Opened, TurnEnd};
-use crate::session::ids::{AskId, OrderId, PileId, SessionId};
+use crate::session::ids::{AskId, ItemId, OrderId, PileId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError, Tail, Writer};
 use crate::session::options;
@@ -665,6 +665,7 @@ impl Sessions {
             log: Some((tail, Seen::of(opened, self.home.clone(), self.env.clone()))),
             grew: line.grew.subscribe(),
             words: line.words.subscribe(),
+            over: VecDeque::new(),
             _line: line,
         })
     }
@@ -721,7 +722,30 @@ pub struct Following {
     log: Option<(Tail, Seen)>,
     grew: watch::Receiver<u64>,
     words: broadcast::Receiver<Delta>,
+    /// The replies that were last given whole: words of theirs that come after are late.
+    over: VecDeque<ItemId>,
     _line: Arc<Line>,
+}
+
+/// How many replies [`Following`] remembers; more than can be waited for at once.
+const OVER: usize = 32;
+
+/// The reply that a line of the log holds whole.
+fn reply_in(line: &[u8]) -> Option<ItemId> {
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        id: ItemId,
+    }
+    const EVENT: &[u8] = b"\"event\":\"replied\"";
+    // The kind stands among the first fields, so that a long line is not searched.
+    let start = line.get(..160).unwrap_or(line);
+    start
+        .windows(EVENT.len())
+        .any(|at| at == EVENT)
+        .then_some(())?;
+    serde_json::from_slice::<Reply>(line)
+        .ok()
+        .map(|reply| reply.id)
 }
 
 /// Events in one piece of the stream.
@@ -784,12 +808,18 @@ impl Following {
             .ok()?;
             self.log = log;
             if !lines.is_empty() {
+                self.over
+                    .extend(lines.iter().filter_map(|(_, line)| reply_in(line)));
+                let many = self.over.len().saturating_sub(OVER);
+                self.over.drain(..many);
                 return Some(Piece::Events(lines));
             }
             self.log.as_ref()?;
             tokio::select! {
                 changed = self.grew.changed() => changed.ok()?,
                 word = self.words.recv() => match word {
+                    // The log is read first, so a reply may be out before its last words are.
+                    Ok(word) if self.over.contains(&word.item) => {}
                     Ok(word) => return Some(Piece::Word(word)),
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => return None,
@@ -877,3 +907,7 @@ pub fn ends<'a>(body: &'a Body, item: &str) -> Option<&'a TurnEnd> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "follow_tests.rs"]
+mod follow_tests;
