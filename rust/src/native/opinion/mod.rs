@@ -495,6 +495,8 @@ pub fn shows(part: &str) -> Shows {
         },
         "pytest" | "jest" | "vitest" | "mocha" | "rspec" | "ctest" | "phpunit" => Shows::Test,
         "python" | "python3" if has("-m") && (sub == "pytest" || sub == "unittest") => Shows::Test,
+        "node" if has("--test") => Shows::Test,
+        "deno" if sub == "test" => Shows::Test,
         "go" => match sub {
             "test" => Shows::Test,
             "vet" => Shows::Lint,
@@ -590,6 +592,8 @@ mod tests {
             ("FOO=1 timeout 60 cargo clippy -- -D warnings", Shows::Lint),
             ("cd a && go test ./...", Shows::Test),
             ("npm run test:unit", Shows::Test),
+            ("node --test test/a.test.js > log 2>&1", Shows::Test),
+            ("node src/cli.js", Shows::Run),
             ("cargo build && ./target/debug/app", Shows::Run),
             ("git push origin main", Shows::Release),
             ("./run.sh", Shows::Run),

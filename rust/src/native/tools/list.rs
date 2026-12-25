@@ -327,11 +327,14 @@ fn shown_by(
     claimed: Option<Level>,
 ) -> Result<(CallId, Level), String> {
     let steps = work.steps();
-    // `#21: the tests, exit 0` names output 21.
+    // `#21: the tests, exit 0; red before in #4` names two outputs, and the newest is what shows it.
     let numbered = || {
-        let digits = evidence.strip_prefix('#')?;
-        let end = digits.find(|c: char| !c.is_ascii_digit())?;
-        work.find(evidence.get(..=end)?)
+        let named = evidence.split('#').skip(1).filter_map(|rest| {
+            let end = rest.find(|c: char| !c.is_ascii_digit());
+            let digits = rest.get(..end.unwrap_or(rest.len()))?;
+            work.find(&format!("#{digits}"))
+        });
+        named.max()
     };
     let Some(at) = work.find(evidence).or_else(numbered) else {
         let last: Vec<String> = steps
@@ -647,6 +650,20 @@ mod tests {
         assert!(!ok && out.contains("No command"), "{out}");
         let (ok, out) = close(&cx, "i1", "#21, and #5 before it");
         assert!(ok && out.contains("Closed i1"), "it asks nothing: {out}");
+        list(
+            &cx,
+            &json!({"add": ["a test that bites", "nothing else moved"]}),
+        );
+        for (id, ok, number) in [("red", false, "22"), ("green", true, "23")] {
+            let run = json!({ "run": "npm test" });
+            ran_with(&cx, (id, "shell", run), ok, &[], Some(number));
+        }
+        let (ok, out) = close(&cx, "i3", "#22 shows it red, #23 green");
+        assert!(ok && out.contains("Closed i3 as checked."), "{out}");
+        let (ok, out) = close(&cx, "i4", "npm test in #23: all of it");
+        assert!(ok && out.contains("Closed i4 as checked."), "{out}");
+        let (ok, out) = close(&cx, "i1", "npm test in #22");
+        assert!(!ok, "{out}");
     }
 
     #[test]

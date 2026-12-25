@@ -54,6 +54,8 @@ The program, its folder, its variables, its services and its extension are calle
 - `/plan`, `/review`, `/finish`, `/incident`, `/retro`, `/handover`, `/patent` and `/where` are built in, with 342 working
   rules, four rule packs and the guards that hold them. A rule is told when its subject comes up. A skill of the same
   name in your folder or the project takes its place, and a guard that your settings already run is not run twice.
+- A search that finds nothing at the end of a command is an answer: `grep "^not ok" log` ends with 1 when all is well, and
+  no longer counts as a failure that has to be repaired. The code is still shown.
 - A model that runs off into blanks in the middle of a call is stopped after a thousand of them, and arguments that cannot
   be read are not carried along whole.
 - Native reads what Claude Code reads: `CLAUDE.md` files with their imports, rules, memory index, skills, commands,

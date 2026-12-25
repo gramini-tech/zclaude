@@ -72,10 +72,55 @@ const GIT_READS: [&str; 11] = [
     "status",
 ];
 
+/// What looks for something and ends with 1 when it is not there.
+const SEARCHES: [&str; 4] = ["egrep", "fgrep", "grep", "rg"];
+/// What only passes on or reshapes what it is given, as those of a search's pipe do.
+const FILTERS: [&str; 4] = ["awk", "column", "sed", "uniq"];
+/// What only reads, and whose end is the whole of what it says.
+const JUDGES: [&str; 5] = ["[", "cmp", "diff", "false", "test"];
+/// The end of a program that wrote to one that had read enough, as `head` has.
+const CLOSED: i32 = 141;
+
 /// The commands that a line is made of, those inside `$(..)` and brackets too.
 #[must_use]
 pub fn parts(command: &str) -> Vec<String> {
-    scan(command).0
+    scan(command).0.concat()
+}
+
+/// Whether a line that ended with `exit` has only answered: the search at its end found nothing, or
+/// was read no further. `grep "^not ok" log` ends with 1 when all is well. A search that is told to
+/// be quiet is asked for nothing but its end, so there it counts; and so does the end of every other
+/// program that this one may be.
+#[must_use]
+pub fn only_answers(command: &str, exit: i32) -> bool {
+    let statements = scan(command).0;
+    let word = |part: &String| part.split_whitespace().next().map(str::to_owned);
+    let ends_early =
+        |part: &String| word(part).is_some_and(|w| ["exit", "set", "trap"].contains(&w.as_str()));
+    let Some(last) = statements.last() else {
+        return false;
+    };
+    if statements.iter().flatten().any(ends_early) {
+        return false;
+    }
+    let is_quiet = |a: &str| {
+        a == "--quiet"
+            || a == "--silent"
+            || (a.starts_with('-') && !a.starts_with("--") && a.contains('q'))
+    };
+    let is_search = |part: &String| word(part).is_some_and(|w| SEARCHES.contains(&w.as_str()));
+    let is_harmless = |part: &String| {
+        let judges = word(part).is_some_and(|w| JUDGES.contains(&w.as_str()))
+            || (is_search(part) && part.split_whitespace().any(is_quiet));
+        let filters = word(part).is_some_and(|w| FILTERS.contains(&w.as_str()));
+        !judges && (filters || is_search(part) || reads(part))
+    };
+    last.iter().all(is_harmless)
+        && match exit {
+            1 => last.iter().any(is_search),
+            CLOSED => last.len() > 1,
+            _ => false,
+        }
 }
 
 /// Whether a line is only commands side by side: nothing substituted, nothing written to a file.
@@ -91,7 +136,9 @@ enum In {
     Double,
 }
 
-fn scan(command: &str) -> (Vec<String>, bool) {
+/// The parts of each statement, without empty ones, and whether the line is plain.
+fn scan(command: &str) -> (Vec<Vec<String>>, bool) {
+    let mut statements = Vec::new();
     let mut parts = Vec::new();
     let mut part = String::new();
     let mut is_plain = true;
@@ -147,7 +194,11 @@ fn scan(command: &str) -> (Vec<String>, bool) {
             }
             // `2>&1` and `&>file` are no separators.
             ('&', In::Code) if last == '>' || chars.peek() == Some(&'>') => part.push(c),
-            ('&' | '|' | ';' | '\n', In::Code) => cut(&mut part),
+            ('&' | '|', In::Code) => cut(&mut part),
+            (';' | '\n', In::Code) => {
+                cut(&mut part);
+                statements.push(std::mem::take(&mut parts));
+            }
             ('>', In::Code) => {
                 let rest: String = chars.clone().take(16).collect();
                 let rest = rest.trim_start_matches('>').trim_start();
@@ -163,8 +214,15 @@ fn scan(command: &str) -> (Vec<String>, bool) {
         last = c;
     }
     parts.push(part);
-    let parts = parts.iter().map(|p| p.trim()).filter(|p| !p.is_empty());
-    (parts.map(str::to_owned).collect(), is_plain)
+    statements.push(parts);
+    for parts in &mut statements {
+        parts.retain_mut(|part| {
+            *part = part.trim().to_owned();
+            !part.is_empty()
+        });
+    }
+    statements.retain(|parts| !parts.is_empty());
+    (statements, is_plain)
 }
 
 fn is_nowhere(rest: &str) -> bool {
@@ -234,6 +292,38 @@ mod tests {
         ] {
             assert_eq!(parts(line), expected, "{line}");
             assert_eq!(plain(line), is_plain, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_search_that_finds_nothing_has_answered_and_no_other_end_is_taken_for_that() {
+        let not_ok = "node --test > log 2>&1; echo \"exit $?\"; grep -E \"^not ok|^\\s+not ok\" log | head -20";
+        for (line, exit) in [
+            (not_ok, 1),
+            ("grep -rn foo src", 1),
+            ("cd a && rg foo 2>/dev/null | sort | uniq -c\n", 1),
+            ("ls -R / | head -3", 141),
+            ("git log | grep x | head -1;", 141),
+        ] {
+            assert!(only_answers(line, exit), "{line}");
+        }
+        for (line, exit) in [
+            ("", 1),
+            ("grep foo a", 2),
+            ("grep foo a", 141),
+            ("ls missing", 1),
+            ("node --test | grep 'not ok'", 1),
+            ("node --test && grep -c ok log", 1),
+            ("grep x a; node --test", 1),
+            ("node --test | head -3", 141),
+            ("grep -qE '^# fail 0' log", 1),
+            ("grep --quiet x log", 1),
+            ("grep x a | diff - b", 1),
+            ("set -e; node --test; grep x a", 1),
+            ("node --test || exit 1; grep x a", 1),
+            ("for f in a; do node $f; grep x $f; done", 1),
+        ] {
+            assert!(!only_answers(line, exit), "{line}");
         }
     }
 

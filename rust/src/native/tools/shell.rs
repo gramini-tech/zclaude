@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Cx, Done, Tool, Touch};
-use crate::native::command::only_reads;
+use crate::native::command::{only_answers, only_reads};
 use crate::native::fence;
 use crate::native::gate::act::Act;
 use crate::native::heavy;
@@ -252,6 +252,8 @@ fn finished(job: &Job, cx: &Cx) -> Done {
             (RunEnd::Ok, None)
         }
         Some(End::Exit(0)) => (RunEnd::Ok, Some(0)),
+        // The code is shown, and is no failure.
+        Some(End::Exit(code)) if only_answers(&job.command, code) => (RunEnd::Ok, Some(code)),
         Some(End::Exit(code)) => (RunEnd::Failed { exit: Some(code) }, Some(code)),
         Some(End::Lost(why)) => {
             shown.push(Block::text(why));
@@ -670,6 +672,12 @@ mod tests {
             RunEnd::Failed { exit: Some(1) },
             "a pipe hides nothing"
         );
+        let (how, text) = shell(
+            &cx,
+            &json!({"run": "echo ok > log; grep 'not ok' log | head"}),
+        );
+        assert_eq!(how, RunEnd::Ok, "a search that finds nothing did not fail");
+        assert!(text.ends_with("exit 1"), "{text}");
     }
 
     #[test]
