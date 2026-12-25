@@ -195,6 +195,8 @@ The program, its folder, its variables, its services and its extension are calle
   model.
 - The console's Overview lists every ranked account under Accounts, whoever its provider is.
 - [docs/harness.md](docs/harness.md) says what is in a session's log and what the daemon's session API takes.
+- Inside the write fence, tools reach the caches that your environment names (`UV_CACHE_DIR`, `npm_config_cache`,
+  `CARGO_TARGET_DIR` and others), and on Linux `npm`, `cargo`, `go` and `uv` work on a machine where they never ran before.
 - A second daemon no longer takes the port of one that runs: macOS lets it listen on this machine's own address beside one
   that listens on all, and the running one then got no more calls from here.
 - A routed session no longer sends its requests for this machine's daemon through your proxy: with `HTTPS_PROXY` or its

@@ -60,6 +60,41 @@ const CACHES: [&str; 20] = [
     "Library/Developer/Xcode/DerivedData",
 ];
 
+/// Variables by which the person says where a tool keeps what it can fetch or build again.
+const NAMED_CACHES: [&str; 10] = [
+    "XDG_CACHE_HOME",
+    "UV_CACHE_DIR",
+    "PIP_CACHE_DIR",
+    "npm_config_cache",
+    "YARN_CACHE_FOLDER",
+    "GOCACHE",
+    "GOMODCACHE",
+    "CARGO_TARGET_DIR",
+    "CCACHE_DIR",
+    "SCCACHE_DIR",
+];
+/// Folders that a tool makes at its first run. Landlock opens only what is there already.
+#[cfg(any(target_os = "linux", test))]
+const FIRST_FOLDERS: [(&str, &str); 10] = [
+    ("sh", ".cache"),
+    ("npm", ".npm"),
+    ("yarn", ".yarn"),
+    ("pnpm", ".local/share/pnpm"),
+    ("uv", ".local/share/uv"),
+    ("cargo", ".cargo/registry"),
+    ("cargo", ".cargo/git"),
+    ("go", "go/pkg"),
+    ("gradle", ".gradle"),
+    ("mvn", ".m2"),
+];
+/// And files; cargo takes empty ones.
+#[cfg(any(target_os = "linux", test))]
+const FIRST_FILES: [(&str, &str); 3] = [
+    ("cargo", ".cargo/.package-cache"),
+    ("cargo", ".cargo/.package-cache-mutate"),
+    ("cargo", ".cargo/.global-cache"),
+];
+
 /// Tried in December 2026 on Windows 11 with the one means that needs no administrator, a
 /// write-restricted token: Windows lets only the person's own account write to the pipes that a
 /// program makes for its children, and such a token cannot tell those from the person's files. Git
@@ -162,6 +197,8 @@ impl Fence {
         let mut quiet: Vec<PathBuf> = temporary();
         quiet.extend(STATE.iter().map(|name| places.config.join(name)));
         quiet.extend(CACHES.iter().map(|name| own.join(name)));
+        let kept = [own.as_path(), home.root()];
+        quiet.extend(named_caches(env, &kept));
         let mut hidden = logins(home, places);
         let denied = settings.names("/sandbox/filesystem/denyRead").into_iter();
         hidden.extend(denied.map(|p| user(&p)));
@@ -178,6 +215,10 @@ impl Fence {
         } else {
             found()
         };
+        #[cfg(target_os = "linux")]
+        if how == How::Own {
+            make_first(&own, env, &kept);
+        }
         Self {
             how,
             program: program.to_owned(),
@@ -322,6 +363,39 @@ fn temporary() -> Vec<PathBuf> {
         all.push("/private/var/folders".into());
     }
     all
+}
+
+/// The caches that the person's variables name. One that would open all of a folder in `kept` is
+/// not a cache.
+fn named_caches(env: &Env, kept: &[&Path]) -> Vec<PathBuf> {
+    let named = NAMED_CACHES.iter().filter_map(|name| env.get(name));
+    let named = named.map(PathBuf::from).filter(|p| p.is_absolute());
+    named
+        .filter(|path| !kept.iter().any(|kept| real(kept).starts_with(real(path))))
+        .collect()
+}
+
+/// Make what the tools of this machine would make at their first run, and could not within the
+/// fence. What cannot be made is as it was: the tool says so.
+#[cfg(any(target_os = "linux", test))]
+fn make_first(own: &Path, env: &Env, kept: &[&Path]) {
+    let is_missing = |tool: &str, path: &Path| !path.exists() && env.program(tool).is_some();
+    let folders = FIRST_FOLDERS
+        .iter()
+        .map(|(tool, name)| (*tool, own.join(name)));
+    let folders = folders.filter(|(tool, path)| is_missing(tool, path));
+    for path in folders.map(|(_, path)| path).chain(named_caches(env, kept)) {
+        let _ = std::fs::create_dir_all(path);
+    }
+    for (tool, name) in FIRST_FILES {
+        let path = own.join(name);
+        if is_missing(tool, &path) {
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path);
+        }
+    }
 }
 
 /// Where cdeck and Claude Code keep logins, and what opens the router.
@@ -500,6 +574,50 @@ mod tests {
         let fence = fence(&at.places, &Home::at(at.places.root.join("deck")));
         assert!(fence.may_write(&there("/data/kept/a")));
         assert!(!fence.may_write(&there("/data/other")));
+    }
+
+    #[test]
+    fn a_cache_that_the_environment_names_is_open_and_a_whole_home_is_not() {
+        let at = scratch("");
+        let base = at.places.config.parent().unwrap().to_owned();
+        let named = |value: &Path| {
+            let env = Env::from_pairs([("UV_CACHE_DIR", value.to_str().unwrap())]);
+            named_caches(&env, &[&base.join("me"), &base.join("deck")])
+        };
+        assert_eq!(named(&base.join("cache")), [base.join("cache")]);
+        assert_eq!(named(&base.join("me/cache")), [base.join("me/cache")]);
+        for wrong in [&base, &base.join("me"), Path::new("cache")] {
+            assert_eq!(named(wrong), Vec::<PathBuf>::new(), "{}", wrong.display());
+        }
+    }
+
+    /// Landlock opens only what is there: `npm` could not make its folder on a new machine.
+    #[cfg(unix)]
+    #[test]
+    fn what_a_tool_makes_at_its_first_run_is_there_before() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let (own, bin) = (dir.path().join("me"), dir.path().join("bin"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(own.join(".cargo/bin")).unwrap();
+        for tool in ["npm", "cargo"] {
+            std::fs::write(bin.join(tool), "").unwrap();
+            let may = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(bin.join(tool), may).unwrap();
+        }
+        std::fs::write(own.join(".cargo/.global-cache"), "kept").unwrap();
+        let uv = dir.path().join("uv");
+        let env = Env::from_pairs([
+            ("PATH", bin.to_str().unwrap()),
+            ("UV_CACHE_DIR", uv.to_str().unwrap()),
+        ]);
+        make_first(&own, &env, &[&own]);
+        assert!(own.join(".npm").is_dir() && uv.is_dir());
+        assert!(own.join(".cargo/registry").is_dir());
+        assert!(own.join(".cargo/.package-cache").is_file());
+        let kept = std::fs::read_to_string(own.join(".cargo/.global-cache"));
+        assert_eq!(kept.unwrap(), "kept");
+        assert!(!own.join("go").exists(), "no tool of this machine");
     }
 
     /// The system itself, where this test does not run within a fence already.
