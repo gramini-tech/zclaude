@@ -587,6 +587,7 @@ function stubVscode(world) {
   const disposable = () => ({ dispose() {} });
   const account = statusItem("account");
   const mode = statusItem("mode");
+  const items = [account, mode, statusItem("teams")];
   let made = 0;
   const vscode = {
     StatusBarAlignment: { Left: 1, Right: 2 },
@@ -617,7 +618,7 @@ function stubVscode(world) {
       }),
     },
     window: {
-      createStatusBarItem: () => (made++ === 0 ? account : mode),
+      createStatusBarItem: () => items[Math.min(made++, items.length - 1)],
       createOutputChannel: () => ({
         appendLine: (line) => {
           recorded.logs.push(line);

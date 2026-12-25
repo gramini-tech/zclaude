@@ -1,0 +1,596 @@
+// The sessions of this machine in the editor, without a daemon or an editor: what the third item
+// says of the teams that wait or work, the order of the Sessions list and where each row goes, a
+// question asked once and only from the window in front, what each of its buttons sends, and a
+// daemon without the list.
+//
+//   node --test test/extension-sessions.test.js
+
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import Module, { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeEach, describe, it } from "node:test";
+
+const require = createRequire(import.meta.url);
+const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const scratch = resolve(root, "tmp", "work", "editor", "no-daemon");
+
+/** What the stub editor was asked, and what its prompts answer next. */
+const editor = {
+  items: [],
+  picks: [],
+  inputs: [],
+  warnings: [],
+  infos: [],
+  errors: [],
+  panels: [],
+  folders: [],
+  settings: {},
+  answers: {},
+  link: "http://127.0.0.1:34317/__cdeck/app?ticket=abc_DEF-123",
+};
+const disposable = () => ({ dispose() {} });
+
+/** A status bar item as the extension uses it, counting each redraw. */
+function statusItem(alignment, priority) {
+  let text = "";
+  let tooltip = null;
+  const item = {
+    alignment,
+    priority,
+    name: "",
+    writes: 0,
+    shown: false,
+    backgroundColor: undefined,
+    command: undefined,
+    get text() {
+      return text;
+    },
+    set text(value) {
+      item.writes += 1;
+      text = value;
+    },
+    get tooltip() {
+      return tooltip;
+    },
+    set tooltip(value) {
+      item.writes += 1;
+      tooltip = value;
+    },
+    show() {
+      item.writes += 1;
+      item.shown = true;
+    },
+    hide() {
+      item.writes += 1;
+      item.shown = false;
+    },
+    dispose() {},
+  };
+  editor.items.push(item);
+  return item;
+}
+
+const vscode = {
+  StatusBarAlignment: { Left: 1, Right: 2 },
+  ViewColumn: { Active: -1 },
+  extensions: { getExtension: () => null },
+  MarkdownString: class {
+    constructor(value) {
+      this.value = value;
+    }
+  },
+  ThemeColor: class {
+    constructor(id) {
+      this.id = id;
+    }
+  },
+  Uri: { parse: (value) => ({ toString: () => value }) },
+  workspace: {
+    get workspaceFolders() {
+      return editor.folders.map((path) => ({ name: path, uri: { fsPath: path } }));
+    },
+    onDidChangeConfiguration: () => disposable(),
+    getConfiguration: () => ({ get: (key, fallback) => editor.settings[key] ?? fallback, inspect: () => ({}) }),
+  },
+  commands: { registerCommand: () => disposable(), executeCommand: async () => {} },
+  window: {
+    state: { focused: true },
+    onDidChangeWindowState: () => disposable(),
+    createStatusBarItem: statusItem,
+    createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
+    showQuickPick: async (choices, options) => {
+      editor.picks.push({ choices, options });
+      return editor.answers.pick?.(choices, options) ?? null;
+    },
+    showInputBox: async (options) => {
+      editor.inputs.push(options);
+      return editor.answers.input ?? null;
+    },
+    showWarningMessage: async (text, options, ...items) => {
+      editor.warnings.push({ text, options, items });
+      return editor.answers.warning?.(...items) ?? null;
+    },
+    showInformationMessage: async (text, ...items) => {
+      editor.infos.push({ text, items });
+      return editor.answers.info?.(...items) ?? null;
+    },
+    showErrorMessage: async (text) => {
+      editor.errors.push(text);
+      return null;
+    },
+    createWebviewPanel: (type, title, column, options) => {
+      const panel = {
+        type,
+        title,
+        column,
+        options,
+        webview: { html: "" },
+        reveal() {},
+        onDidDispose: () => disposable(),
+        dispose() {},
+      };
+      editor.panels.push(panel);
+      return panel;
+    },
+  },
+};
+
+const original = Module._load;
+Module._load = (request, parent, isMain) => (request === "vscode" ? vscode : original(request, parent, isMain));
+
+const { ApiError } = require("../extension/src/api.js");
+const { paintTeams, refresh } = require("../extension/src/bar.js");
+const { state } = require("../extension/src/host.js");
+const { askQuestions, sessions } = require("../extension/src/sessions.js");
+const { hoverOf, itemText, pickRows, questionOf, questionsOf, tallyOf } = require("../extension/src/teams.js");
+
+const NOW = Date.parse("2026-12-25T10:00:00Z");
+const MINUTE = 60_000;
+const HEX_ID = /^[0-9a-f]{32}$/u;
+
+/** A session as `GET sessions` lists it. */
+function row(
+  id,
+  { state = "idle", title = id, asks = [], at = NOW, cwd = `/work/${id}`, place = "terminal", parent = null } = {},
+) {
+  return {
+    opened: { id, root: parent ?? id, parent, cwd, harness: "a-harness", profile: null, tier: null },
+    now: { state, title, asks, last: "", at_ms: at, children: 0, open: 0, closed: 0 },
+    live: state !== "closed",
+    place,
+  };
+}
+
+/** A permission, waiting since \`at\`. */
+function permit(id, at, labels = ["Allow once", "Allow for this session"]) {
+  return {
+    id,
+    from: "s",
+    title: "Run the tests?",
+    why: [{ kind: "code", text: "cargo test", lang: "sh" }],
+    words: "```sh\ncargo test\n```",
+    want: { kind: "permit", grants: labels.map((label) => ({ label, what: "cargo test", scope: "once" })) },
+    recommended: { allow: 0 },
+    undoable: true,
+    stops: "all",
+    at_ms: at,
+  };
+}
+
+/** A form of one choice field. */
+function form(id, options, { many = false, free = false, recommended } = {}) {
+  return {
+    id,
+    from: "s",
+    title: "Which way?",
+    why: [],
+    words: "",
+    want: {
+      kind: "form",
+      fields: [{ key: "way", label: "Way", is: { kind: "choice", options, many, free }, required: true }],
+    },
+    recommended: recommended === undefined ? {} : { way: recommended },
+    undoable: true,
+    stops: "all",
+    at_ms: NOW - MINUTE,
+  };
+}
+
+const OPTIONS = [
+  { value: "a", label: "Option A" },
+  { value: "b", label: "Option B" },
+];
+
+/** A daemon that answers from a table and records each call. */
+function fakeDaemon(answers = {}) {
+  const calls = [];
+  const answer = (key) => {
+    const reply = answers[key];
+    if (reply instanceof Error) throw reply;
+    return reply;
+  };
+  const call = async (method, path, body) => {
+    calls.push({ method, path, body });
+    return answer(`${method} ${path}`) ?? { taken: true };
+  };
+  return {
+    calls,
+    lacksApi: async () => false,
+    get: async (path) => answer(path) ?? (path === "profiles" ? [] : {}),
+    call,
+    post: (path, body) => call("POST", path, body),
+    mintLink: async () => editor.link,
+  };
+}
+
+const frameOf = (panel) => /<iframe src="([^"]+)"/u.exec(panel.webview.html)[1];
+const policyOf = (panel) => /Content-Security-Policy" content="([^"]+)"/u.exec(panel.webview.html)[1];
+const noRoute = () => new ApiError("refused", "no such route", { status: 404 });
+/** A daemon that lists these teams. */
+const withTeams = (rows) => (state.daemon = fakeDaemon({ sessions: { teams: rows } }));
+
+beforeEach(() => {
+  Object.assign(editor, {
+    items: [],
+    picks: [],
+    inputs: [],
+    warnings: [],
+    infos: [],
+    errors: [],
+    panels: [],
+    folders: ["/work/w2"],
+    settings: {},
+    answers: {},
+  });
+  vscode.window.state.focused = true;
+  // The account item too: a refresh that has none does nothing, so a test run alone would pass for nothing.
+  Object.assign(state, {
+    item: statusItem(1, 100),
+    view: null,
+    asked: new Map(),
+    teams: null,
+    dialog: false,
+    panel: undefined,
+    outageSaid: false,
+    teamsItem: statusItem(1, 98),
+  });
+  state.daemon = fakeDaemon();
+});
+
+describe("the third item", () => {
+  const asks = [
+    row("a", { asks: [permit("a1", NOW - 9 * MINUTE)] }),
+    row("b", { parent: "c", asks: [permit("b1", NOW - 2 * MINUTE)] }),
+    row("c", { title: "the lead" }),
+    row("e"),
+    row("f", { state: "closed" }),
+  ];
+  const works = [row("d", { state: "working", at: NOW - MINUTE }), row("g", { state: "working" })];
+
+  it("counts the teams that wait, a member for its root, and says so in the error colour; else those that work; nothing while neither does", () => {
+    const item = state.teamsItem;
+    paintTeams(asks);
+    assert.equal(item.text, "$(question) 2", "a, and the lead of b");
+    assert.equal(item.backgroundColor?.id, "statusBarItem.errorBackground");
+    assert.equal(item.shown, true);
+    const hover = item.tooltip.value;
+    assert.match(
+      hover,
+      /<b>2 teams wait for an answer<\/b><br>a <small><span style="color:var\(--vscode-descriptionForeground\);">a<\/span><\/small><br>the lead <small>/u,
+    );
+    assert.match(hover, /Click to open the team that has waited longest\./u);
+    const { command, arguments: opens } = item.command;
+    assert.deepEqual([command, opens], ["cdeck.sessions", ["a"]], "one click opens the longest wait");
+    const { writes } = item;
+    paintTeams(asks);
+    assert.equal(item.writes, writes, "an unchanged refresh redraws nothing");
+
+    paintTeams(works);
+    assert.equal(item.text, "$(sync~spin) 2");
+    assert.equal(item.backgroundColor, undefined);
+    assert.equal(item.command, "cdeck.sessions", "no wait: the list");
+    assert.match(item.tooltip.value, /<b>2 teams work<\/b><br>g <small>[^]*<br>d <small>/u, "the last active first");
+    assert.doesNotMatch(item.tooltip.value, /Click to open the team that has waited longest/u);
+    paintTeams([...works, ...asks]);
+    assert.equal(item.text, "$(question) 2", "a wait comes before work");
+
+    paintTeams([row("e")]);
+    assert.equal(item.shown, false);
+    paintTeams([]);
+    assert.equal(item.shown, false);
+    paintTeams(null);
+    assert.equal(item.shown, false, "a daemon without the list");
+    assert.equal(itemText(tallyOf(null)), null);
+  });
+
+  it("is made at activation off screen, behind the account and mode items, and the Sessions command is registered", () => {
+    const saved = process.env.CDECK_HOME;
+    // No daemon record is there, so the follower says the daemon is down and waits; nothing else is asked.
+    mkdirSync(scratch, { recursive: true });
+    process.env.CDECK_HOME = scratch;
+    let extension;
+    try {
+      extension = require("../extension/src/extension.js");
+      extension.activate({ subscriptions: [] });
+    } finally {
+      process.env.CDECK_HOME = saved;
+    }
+    try {
+      // The last three: the refresh tests' own item may be there already.
+      const last = editor.items.slice(-3);
+      const [account, mode, teams] = last;
+      assert.deepEqual([account.priority, mode.priority, teams.priority], [100, 99, 98]);
+      assert.equal(teams.name, "cdeck sessions");
+      assert.equal(teams.shown, false, "nothing waits or works");
+      assert.equal(account.shown, true, "the account item is on screen whatever happens");
+    } finally {
+      extension.deactivate();
+    }
+  });
+});
+
+describe("the Sessions list", () => {
+  const rows = [
+    row("w1", { cwd: "/elsewhere/w1", asks: [permit("w1a", NOW - 5 * MINUTE)] }),
+    row("w2", { asks: [permit("w2a", NOW - MINUTE)] }),
+    row("k1", { state: "working", cwd: "/elsewhere/k1", at: NOW - MINUTE }),
+    row("k2", { state: "working", cwd: "/work/w2", at: NOW - 10 * MINUTE }),
+    row("i1", { cwd: "/work/w2", at: NOW - 120 * MINUTE }),
+    row("i2", { cwd: "/elsewhere/i2", at: NOW - 60 * MINUTE }),
+    row("f", { state: "failed", cwd: "/elsewhere/f", at: NOW - 30 * MINUTE }),
+    row("c", { state: "closed", cwd: "/elsewhere/c", at: NOW - 180 * MINUTE }),
+  ];
+  const ids = (items) => items.filter((one) => one.kind !== -1).map((one) => one.id ?? one.action);
+
+  it("lists the teams that wait first, then those that work, then the rest and the ended by last activity, this folder first in each, then a new session", () => {
+    const items = pickRows({ rows, folder: "/work/w2", now: NOW });
+    assert.deepEqual(ids(items), ["w2", "w1", "k2", "k1", "i1", "f", "i2", "c", "new"]);
+    assert.deepEqual(
+      items.filter((one) => one.kind === -1).map((one) => one.label),
+      ["Waiting for an answer (2)", "Working (2)", "Other sessions (3)", "Ended (1)"],
+    );
+    const [w2, w1, k2, , i1] = items.filter((one) => one.id);
+    assert.equal(w2.label, "$(question) w2");
+    assert.equal(w2.description, "w2   waiting for 1 min");
+    assert.equal(w1.description, "w1   waiting for 5 min");
+    assert.equal(k2.description, "w2   working, 10 min ago");
+    assert.equal(i1.label, "$(blank) i1");
+    assert.equal(i1.description, "w2   idle, 2 h ago", "the project, not the session");
+    assert.equal(w1.detail, "/elsewhere/w1");
+    assert.equal(items.at(-1).label, "$(add) New session in this folder");
+    assert.equal(items.at(-1).description, "this folder");
+    assert.deepEqual(
+      ids(pickRows({ rows, folder: "/elsewhere/k1", now: NOW })),
+      ["w1", "w2", "k1", "k2", "f", "i2", "i1", "c", "new"],
+      "another folder's teams come first in each section",
+    );
+  });
+
+  it("opens the chosen team's page in the console, on a link that carries the hash under the same policy", async () => {
+    withTeams(rows);
+    editor.answers.pick = (items) => items.find((one) => one.id === "w1");
+    await sessions();
+    const [panel] = editor.panels;
+    assert.match(editor.picks[0].options.placeHolder, /Open a team/u);
+    assert.equal(frameOf(panel), `${editor.link}#session/w1`);
+    const policy = policyOf(panel);
+    assert.equal(
+      policy,
+      `default-src 'none'; frame-src http://127.0.0.1:34317; style-src 'nonce-${/nonce-([^']+)/u.exec(policy)[1]}'`,
+    );
+    assert.doesNotMatch(panel.webview.html, /<script/u);
+    editor.answers.pick = () => null;
+    await sessions("c");
+    assert.equal(editor.picks.length, 1, "the item's click opens the team with no list");
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/c`, "the same panel, on a fresh link");
+  });
+
+  it("starts a session with a fresh id in the folder chosen, then opens its page", async () => {
+    withTeams([]);
+    editor.folders = ["/work/one", "/work/two"];
+    editor.answers.pick = (items) =>
+      items.some((one) => one.action) ? items.find((one) => one.action === "new") : items[1];
+    await sessions();
+    assert.equal(editor.picks[1].options.placeHolder, "Which folder does the new session work in?");
+    assert.equal(editor.picks[1].choices[1].label, "two");
+    const [{ method, path, body }] = state.daemon.calls;
+    assert.deepEqual([method, path], ["POST", "sessions"]);
+    assert.deepEqual([HEX_ID.test(body.id), body.cwd, Object.keys(body).length], [true, "/work/two", 2]);
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/${body.id}`);
+    editor.answers.pick = () => null;
+    await sessions();
+    assert.equal(state.daemon.calls.length, 1, "a cancel at the list sends nothing");
+  });
+
+  it("asks for a path when no folder is open", async () => {
+    withTeams([]);
+    editor.folders = [];
+    editor.answers.pick = (items) => items.find((one) => one.action === "new");
+    editor.answers.input = "/somewhere/else";
+    await sessions();
+    assert.equal(state.daemon.calls[0].body.cwd, "/somewhere/else");
+  });
+
+  it("a daemon without the list: a refresh hides the item, the command opens nothing and says nothing", async () => {
+    state.daemon = fakeDaemon({ sessions: noRoute() });
+    await refresh();
+    assert.equal(state.teamsItem.shown, false);
+    await sessions();
+    assert.deepEqual(
+      [editor.picks, editor.infos, editor.warnings, editor.errors, editor.panels, state.daemon.calls],
+      [[], [], [], [], [], []],
+    );
+  });
+});
+
+describe("a question in the editor", () => {
+  const asked = (rows) => questionsOf(rows).map((one) => one.ask.id);
+
+  it("is asked once for each ask, the longest wait first, and only from the window in front", async () => {
+    const rows = [
+      row("a", { asks: [permit("a1", NOW - 2 * MINUTE)] }),
+      row("b", { asks: [permit("b1", NOW - 5 * MINUTE), permit("b2", NOW - MINUTE)] }),
+    ];
+    assert.deepEqual(asked(rows), ["b1", "a1", "b2"]);
+    vscode.window.state.focused = false;
+    await askQuestions(rows);
+    assert.deepEqual(editor.warnings, [], "a window behind says nothing");
+    vscode.window.state.focused = true;
+    await askQuestions(rows);
+    await askQuestions(rows);
+    assert.equal(editor.warnings.length, 3, "each once");
+    const [first] = editor.warnings;
+    assert.equal(first.options.modal, true);
+    assert.equal(first.text, "Question from b: Run the tests?\n\n```sh\ncargo test\n```");
+    assert.deepEqual(
+      first.items.map((one) => one.title),
+      ["Allow once", "Allow for this session", "Deny", "Open"],
+    );
+    // A listing that leaves a question out for a moment (a long log still being read) does not get it asked again.
+    editor.warnings.length = 0;
+    await askQuestions([rows[0], row("b")]);
+    await askQuestions(rows);
+    assert.deepEqual(editor.warnings, []);
+    await askQuestions([row("a", { asks: [permit("a2", NOW)] }), rows[1]]);
+    assert.deepEqual(
+      editor.warnings.map((one) => one.text),
+      ["Question from a: Run the tests?\n\n```sh\ncargo test\n```"],
+      "a new ask on a team still listed; nothing more for b's, which left a listing and came back",
+    );
+    await askQuestions([]);
+    editor.warnings.length = 0;
+    await askQuestions(rows);
+    assert.equal(editor.warnings.length, 3, "a team gone from the list is forgotten with its asks");
+  });
+
+  it("is not asked here for a session opened in an editor, which asks in its own window there", () => {
+    const inEditor = row("a", { place: "editor", asks: [permit("a1", NOW)] });
+    const inTerminal = row("b", { asks: [permit("b1", NOW)] });
+    assert.deepEqual(asked([inEditor, inTerminal]), ["b1"]);
+    assert.match(hoverOf(tallyOf([])), /Click to choose a team\./u);
+  });
+
+  it("shows one dialog at a time, lets a plain message pass it, and drops what was answered meanwhile", async () => {
+    let close = null;
+    // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- the oldest Node 22 lacks it
+    const up = new Promise((resolve) => {
+      close = resolve;
+    });
+    editor.answers.warning = () => up;
+    const first = row("a", { asks: [permit("a1", NOW - 3 * MINUTE)] });
+    const second = row("b", { asks: [permit("b1", NOW - 2 * MINUTE)] });
+    const plain = row("c", { asks: [form("c1", OPTIONS)] });
+    // None is awaited before the dialog closes: a second dialog would wait for it too, and hang the test.
+    const running = [askQuestions([first, second]), askQuestions([first, second, plain])];
+    assert.equal(editor.warnings.length, 1, "no second dialog over the first");
+    assert.equal(editor.infos.length, 1, "a message does not wait for a dialog");
+    // b was answered at another place while the dialog was up.
+    running.push(askQuestions([first, row("b"), plain]));
+    close();
+    await Promise.all(running);
+    assert.equal(editor.warnings.length, 1, "what is gone is not asked");
+  });
+
+  it("sends nothing when it is dismissed, and the question is not asked again", async () => {
+    await askQuestions([row("a", { asks: [permit("a1", NOW)] })]);
+    assert.equal(editor.warnings.length, 1);
+    assert.deepEqual(state.daemon.calls, []);
+  });
+
+  it("sends exactly the index of the grant chosen, as an order from the editor; Deny a refusal; Open nothing", async () => {
+    const rows = [row("a", { asks: [permit("a1", NOW, ["Same", "Same"])] })];
+    // The second button, though both read alike: a button comes back as the object that was given.
+    editor.answers.warning = (...items) => items[1];
+    await askQuestions(rows);
+    assert.deepEqual(
+      editor.warnings[0].items.map((one) => one.title),
+      ["Same", "Same", "Deny", "Open"],
+    );
+    const [{ method, path, body }] = state.daemon.calls;
+    assert.deepEqual([method, path], ["POST", "sessions/a/orders"]);
+    assert.deepEqual(
+      [body, HEX_ID.test(body.id)],
+      [{ id: body.id, at: "editor", ask: "a1", do: "answer", value: { allow: 1 } }, true],
+    );
+    editor.answers.warning = (...items) => items[2];
+    await askQuestions([row("b", { asks: [permit("b1", NOW)] })]);
+    assert.deepEqual(state.daemon.calls[1].body.value, { deny: "" });
+    editor.answers.warning = (...items) => items[3];
+    await askQuestions([row("c", { asks: [permit("c1", NOW)] })]);
+    assert.equal(state.daemon.calls.length, 2, "Open sends nothing");
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/c`);
+  });
+
+  it("answers a member's question on the member, and opens its root's page", async () => {
+    editor.answers.warning = (...items) => items[3];
+    await askQuestions([row("lead"), row("kid", { parent: "lead", asks: [permit("k1", NOW)] })]);
+    assert.equal(editor.warnings[0].text, "Question from lead (a member): Run the tests?\n\n```sh\ncargo test\n```");
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/lead`);
+    editor.answers.warning = (...items) => items[0];
+    await askQuestions([row("lead"), row("kid", { parent: "lead", asks: [permit("k2", NOW)] })]);
+    assert.equal(state.daemon.calls[0].path, "sessions/kid/orders");
+  });
+
+  it("offers the options of a form that is one choice among a few, the recommended one marked; any other question only Open", async () => {
+    const four = [...OPTIONS, { value: "c", label: "Option C" }, { value: "d", label: "Option D" }];
+    const rows = [
+      row("one", { asks: [form("f1", OPTIONS, { recommended: "b" })] }),
+      row("many", { asks: [form("f2", OPTIONS, { many: true })] }),
+      row("free", { asks: [form("f3", OPTIONS, { free: true })] }),
+      row("four", { asks: [form("f4", four)] }),
+      row("text", { asks: [{ ...permit("f5", NOW), want: { kind: "text" }, recommended: "because" }] }),
+    ];
+    editor.answers.info = (...items) => items[0];
+    await askQuestions(rows);
+    assert.deepEqual(
+      editor.infos.map((one) => one.items.map((item) => item.title)),
+      [["Option A", "Option B (recommended)", "Open"], ["Open"], ["Open"], ["Open"], ["Open"]],
+    );
+    assert.equal(editor.infos[0].text, "Question from one: Which way?");
+    assert.deepEqual(
+      state.daemon.calls.map((one) => [one.path, one.body.value]),
+      [["sessions/one/orders", { way: "a" }]],
+    );
+  });
+
+  it("is turned off by cdeck.askInEditor; the item still counts the teams", async () => {
+    editor.settings.askInEditor = false;
+    await askQuestions([row("a", { asks: [permit("a1", NOW)] })]);
+    assert.deepEqual(editor.warnings, []);
+    paintTeams([row("a", { asks: [permit("a1", NOW)] })]);
+    assert.equal(state.teamsItem.text, "$(question) 1");
+    editor.settings = {};
+    await askQuestions([row("a", { asks: [permit("a1", NOW)] })]);
+    assert.equal(editor.warnings.length, 1, "back on, it is asked");
+  });
+
+  it("says quietly when the daemon says the answer was already given, or the question is gone", async () => {
+    const answered = Object.assign(new ApiError("refused", "a1 was already answered", { status: 409 }), {});
+    state.daemon = fakeDaemon({ "POST sessions/a/orders": answered });
+    editor.answers.warning = (...items) => items[0];
+    await askQuestions([row("a", { asks: [permit("a1", NOW)] })]);
+    await askQuestions([row("b", { asks: [permit("b1", NOW)] })]);
+    assert.deepEqual(
+      editor.infos.map((one) => one.text),
+      ['cdeck: "Run the tests?": a1 was already answered.'],
+    );
+    assert.deepEqual(editor.errors, []);
+    state.daemon = fakeDaemon({
+      "POST sessions/c/orders": new ApiError("refused", "this harness cannot be answered there", { status: 400 }),
+    });
+    await askQuestions([row("c", { asks: [permit("c1", NOW)] })]);
+    assert.match(editor.errors.at(-1), /Could not answer "Run the tests\?": this harness cannot be answered there/u);
+  });
+});
+
+describe("the words of a question", () => {
+  it("are the daemon's, cut to what one message holds", () => {
+    const team = { lead: row("a"), members: [] };
+    const said = (words) => questionOf({ team, row: team.lead, ask: { ...form("q", OPTIONS), words } }).text;
+    assert.equal(said("It failed.\n"), "Question from a: Which way?\n\nIt failed.");
+    assert.equal(said("x".repeat(800)).length, "Question from a: Which way?\n\n".length + 701);
+    assert.equal(said(undefined), "Question from a: Which way?", "a daemon that sends none");
+  });
+});

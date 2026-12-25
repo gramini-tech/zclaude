@@ -6,7 +6,7 @@
     "name": "Gramini Labs",
     "url": "https://gramini.com"
   },
-  "version": "0.19.0",
+  "version": "0.20.0",
   "icon": "icon.png",
   "publisher": "gramini-labs",
   "license": "MIT",
@@ -28,7 +28,8 @@
   ],
   "main": "./src/extension.js",
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onCommand:cdeck.sessions"
   ],
   "contributes": {
     "commands": [
@@ -117,6 +118,10 @@
         "title": "cdeck: Open the console"
       },
       {
+        "command": "cdeck.sessions",
+        "title": "cdeck: Sessions"
+      },
+      {
         "command": "cdeck.setRoles",
         "title": "cdeck: Set a profile's roles"
       },
@@ -137,6 +142,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show each account's 5-hour, weekly and per-model usage, and when each resets, in the hover."
+        },
+        "cdeck.askInEditor": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask each question a session waits for, once, in the focused window. The status bar item counts them either way."
         }
       }
     }

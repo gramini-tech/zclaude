@@ -15,6 +15,8 @@ const state = {
   item: undefined,
   /** The second item: the permission mode new sessions start in, which a click cycles. */
   modeItem: undefined,
+  /** The third item: how many teams wait for an answer or work, on screen while any does. */
+  teamsItem: undefined,
   /** cdeck's binary, found when a command needs to run it. */
   binary: null,
   /** The cdeck output channel, made on the first line logged. */
@@ -25,6 +27,12 @@ const state = {
   daemon: null,
   /** What the items show, as last read (view.js). */
   view: null,
+  /** The questions already asked in this window, by ask id and the session that asked (sessions.js). */
+  asked: new Map(),
+  /** The teams as last read, which the next question is chosen from. */
+  teams: null,
+  /** Whether a permission's dialog is on screen: there is one at a time. */
+  dialog: false,
   /** The follower of `api/events`; stopped when the window goes. */
   events: null,
   /** Whether the current outage has been said already (once per outage). */

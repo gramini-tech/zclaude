@@ -4,8 +4,10 @@
 // marked for a frame), and the webview holds nothing but an iframe on that link. The
 // webview's own policy lets the frame reach the daemon's origin and nothing else, runs
 // no script and styles the frame with one nonce'd rule; the page inside is the daemon's
-// and talks to the daemon only. One panel at a time: the command again mints a fresh
-// link and reloads it, which is also how a daemon that restarted is picked up.
+// and talks to the daemon only. The link may end in the page's own hash (`#session/<id>`), which
+// the browser carries through the ticket's redirect: the page then opens on that team. One panel
+// at a time: the command again mints a fresh link and reloads it, which is also how a daemon that
+// restarted is picked up.
 
 "use strict";
 
@@ -26,8 +28,9 @@ function originOf(link) {
  * the one style rule; `nonce` ties that rule to this page.
  * @param {string} link the daemon's one-time link
  * @param {string} nonce
+ * @param {string} [hash] the page's hash: the team it opens on
  */
-function consoleHtml(link, nonce) {
+function consoleHtml(link, nonce, hash = "") {
   const policy = `default-src 'none'; frame-src ${originOf(link)}; style-src 'nonce-${nonce}'`;
   const fill = "html, body, iframe { margin: 0; padding: 0; width: 100%; height: 100%; border: 0; overflow: hidden; }";
   return [
@@ -35,12 +38,21 @@ function consoleHtml(link, nonce) {
     '<html lang="en"><head><meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${policy}">`,
     `<style nonce="${nonce}">${fill}</style></head>`,
-    `<body><iframe src="${escapeHtml(link)}" title="cdeck console"></iframe></body></html>`,
+    `<body><iframe src="${escapeHtml(link)}${escapeHtml(hash)}" title="cdeck console"></iframe></body></html>`,
   ].join("\n");
 }
 
-/** Show the console, in the panel already open or a new one, on a fresh link. */
-async function openConsole() {
+/** The hash of a team's page in the console, as the page's shell reads it. */
+function sessionHash(id) {
+  return `#session/${encodeURIComponent(id)}`;
+}
+
+/**
+ * Show the console, in the panel already open or a new one, on a fresh link; `hash` is the page
+ * it opens on.
+ * @param {{hash?: string}} [options]
+ */
+async function openConsole({ hash = "" } = {}) {
   let link;
   try {
     link = await state.daemon.mintLink();
@@ -58,8 +70,8 @@ async function openConsole() {
       state.panel = undefined;
     });
   }
-  state.panel.webview.html = consoleHtml(link, randomBytes(16).toString("base64"));
+  state.panel.webview.html = consoleHtml(link, randomBytes(16).toString("base64"), hash);
   state.panel.reveal(vscode.ViewColumn.Active);
 }
 
-module.exports = { consoleHtml, openConsole, originOf };
+module.exports = { consoleHtml, openConsole, originOf, sessionHash };

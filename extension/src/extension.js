@@ -1,5 +1,7 @@
 // A status bar item that shows each account's usage and switches the account
-// Claude Code sessions start on, on the whole machine or for one folder.
+// Claude Code sessions start on, on the whole machine or for one folder, a second
+// for the permission mode, and a third that counts the teams that wait for an
+// answer or work and asks each question once.
 //
 // Everything it knows comes from the cdeck daemon's API (api.js), and every
 // choice is made by the daemon (`use`, `pin`). The daemon announces each
@@ -11,7 +13,7 @@
 // so nothing here needs a reload. No login is ever touched, and nothing names
 // a profile in settings.
 //
-// This is the entry: it makes the two items, registers the commands and starts
+// This is the entry: it makes the items, registers the commands and starts
 // following the daemon. bar.js refreshes; the other modules are the commands.
 
 "use strict";
@@ -37,6 +39,7 @@ const { signInTerminal } = require("./terminal.js");
 const { killSwitchOff, killSwitchOn, routerOff, routerOn } = require("./router.js");
 const { syncLogin, syncNow, syncOff, syncOn } = require("./sync.js");
 const { readView, view } = require("./calls.js");
+const { sessions } = require("./sessions.js");
 
 /** Claude Code's setting that starts each session through cdeck; `setup shims` writes it. */
 const WRAPPER_SETTING = "claudeCode.claudeProcessWrapper";
@@ -53,11 +56,16 @@ function activate(context) {
   state.modeItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
   state.modeItem.command = "cdeck.cycleMode";
   state.modeItem.name = "cdeck permission mode";
+  state.teamsItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98);
+  state.teamsItem.name = "cdeck sessions";
+  // Off screen until a team waits or works (bar.js).
   state.daemon = new Daemon();
   context.subscriptions.push(
     state.item,
     state.modeItem,
+    state.teamsItem,
     command("cdeck.cycleMode", () => cycleMode()),
+    command("cdeck.sessions", (id) => sessions(id)),
     command("cdeck.pick", () => pick()),
     command("cdeck.refresh", () => refreshAll({ force: true })),
     command("cdeck.use", (name) => use(name)),
@@ -91,6 +99,8 @@ function activate(context) {
     command("cdeck.openConsole", () => openConsole()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration(WRAPPER_SETTING) || event.affectsConfiguration("cdeck.showUsage")) refreshAll();
+      // From memory: a question turned back on is asked for.
+      if (event.affectsConfiguration("cdeck.askInEditor")) refresh();
     }),
     vscode.window.onDidChangeWindowState((window) => {
       // Redraws from memory, so the reset times are right for now; it reads only what is stale.
@@ -128,6 +138,8 @@ function stop() {
 function deactivate() {
   stop();
   state.item?.dispose();
+  state.modeItem?.dispose();
+  state.teamsItem?.dispose();
   state.output?.dispose();
 }
 

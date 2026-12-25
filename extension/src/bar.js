@@ -1,5 +1,5 @@
-// The status bar: the account item and the mode item, the refresh that fills them from
-// the daemon, and how each way the daemon can fail is shown and said.
+// The status bar: the account item, the mode item and the sessions item, the refresh that fills
+// them from the daemon, and how each way the daemon can fail is shown and said.
 //
 // The account item is on screen before anything is asked of the daemon and stays there
 // whatever happens: a badge that says something is wrong beats one that is not there.
@@ -11,6 +11,8 @@ const { CLAUDE_CODE_EXTENSION, DEFAULT_LOGIN, claudeMissing, signInAlarms } = re
 const { PROBLEMS, hoverPanel, statusBarText } = require("./hover.js");
 const { change, isDown, readMode, readView, view } = require("./calls.js");
 const { announceMoves, askSignIns, offerJoins } = require("./notices.js");
+const { askQuestions } = require("./sessions.js");
+const { hoverOf, itemText, tallyOf } = require("./teams.js");
 const { reportTooOld, signInTerminal } = require("./terminal.js");
 const { state, sayOutage, log, tell } = require("./host.js");
 
@@ -26,6 +28,32 @@ function paintMode(mode) {
   const hover = [`**Permission mode: ${mode.mode}**`, mode.text, `Click to switch to **${mode.next}**.`].join("\n\n");
   paint(state.modeItem, `${MODE_ICONS[mode.mode] ?? ""} ${mode.mode}`.trim(), hover);
   reveal(state.modeItem);
+}
+
+/**
+ * Show how many teams wait for an answer or work on the third item, coloured as an error while
+ * one waits, and hide it while none does. One click opens the team that has waited longest, or the
+ * list when none waits. A daemon without the list (`null`) shows nothing.
+ * @param {Array<any> | null} rows the teams of `GET sessions`
+ */
+function paintTeams(rows) {
+  const item = state.teamsItem;
+  if (!item) return;
+  const tally = tallyOf(rows);
+  const text = itemText(tally);
+  if (!text) {
+    conceal(item);
+    return;
+  }
+  const first = tally.waiting[0];
+  const click = first
+    ? { command: "cdeck.sessions", title: "Open the team", arguments: [first.lead.opened.id] }
+    : "cdeck.sessions";
+  // The click is set only when the team it opens changes: an assignment redraws the item.
+  if (JSON.stringify(item.command) !== JSON.stringify(click)) item.command = click;
+  paint(item, text, hoverOf(tally));
+  raise(item, tally.waiting.length > 0);
+  reveal(item);
 }
 
 /**
@@ -118,11 +146,12 @@ function showProblem(problem, error = null) {
   // The colour belongs to a login that needs someone, which nothing can say now.
   raise(state.item, false);
   if (state.modeItem) conceal(state.modeItem);
+  if (state.teamsItem) conceal(state.teamsItem);
   if (problem === PROBLEMS.down) sayOutage(error);
 }
 
 /**
- * Bring both items up to date, reading only what is stale. The account item is on screen by
+ * Bring the items up to date, reading only what is stale. The account item is on screen by
  * the time this runs and stays there whatever happens here: a badge that says something is
  * wrong beats one that is not there.
  */
@@ -134,12 +163,14 @@ async function refresh() {
       showProblem(PROBLEMS.update);
       return;
     }
-    const { mode, ...accounts } = await readView();
+    const { mode, teams, ...accounts } = await readView();
     const editorClaude = Boolean(vscode.extensions.getExtension(CLAUDE_CODE_EXTENSION));
     paint(state.item, statusBarText(accounts), hoverPanel({ ...accounts, editorClaude }));
     raise(state.item, signInAlarms(accounts.entries, accounts.chosen?.account ?? DEFAULT_LOGIN).length > 0);
     askSignIns(accounts, signInTerminal).catch((error) => log(`sign-in notice: ${error.message}`));
     paintMode(mode);
+    paintTeams(teams);
+    askQuestions(teams).catch((error) => log(`question: ${error.message}`));
     offerJoins(accounts.sync).catch((error) => log(`join request: ${error.message}`));
     announceMoves(accounts.router);
   } catch (error) {
@@ -189,4 +220,14 @@ function command(name, run) {
   return vscode.commands.registerCommand(name, (...args) => Promise.resolve(run(...args)).catch(report));
 }
 
-module.exports = { command, cycleMode, problemOf, refresh, refreshAll, refreshSoon, report, showProblem };
+module.exports = {
+  command,
+  cycleMode,
+  paintTeams,
+  problemOf,
+  refresh,
+  refreshAll,
+  refreshSoon,
+  report,
+  showProblem,
+};

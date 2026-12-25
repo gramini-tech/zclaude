@@ -67,6 +67,25 @@ Claude Code session, here and in every terminal, starts on your default login as
 installed, and the sessions open here move at their next turn boundary. **cdeck: Turn cdeck back
 on** restores the shims and routing as they were.
 
+## Teams and their questions
+
+A third item counts the sessions on this machine that cdeck follows, which it calls teams:
+`$(question) 2` in the error colour while 2 wait for an answer, `$(sync~spin) 2` while 2 work, and
+nothing on screen while none does. Its hover lists them by title and project. One click opens the team
+that has waited longest; when none waits, the list opens. A session another one started counts for the
+one you talk to, and its questions count too.
+
+**cdeck: Sessions** lists the teams: those that wait first, then those that work, then the rest by last
+activity, this folder's first in each, and **New session in this folder**, which asks for the folder when
+the window has several. A team opens in the console tab, on its own page.
+
+Each question is asked once, in the window in front. A permission is a dialog with what was asked and
+the command in its own words, one button per grant, **Deny** and **Open**. A question that is one choice
+of up to three options offers them as buttons, the recommended one marked. Any other question offers
+**Open**. Dismissing sends nothing, and the team goes on waiting; only a grant button allows. An answer
+given somewhere else first is said once, quietly. A session opened in an editor is asked in its own
+window there. `cdeck.askInEditor` turns the messages off; the item stays.
+
 ## How the editor reaches the account
 
 Every cdeck profile is its own `CLAUDE_CONFIG_DIR` with its own login. `cdeck setup shims`
@@ -112,10 +131,11 @@ needs no binary, only the daemon.
 
 ## Settings
 
-| Setting           | Default | What it does                                                                             |
-| ----------------- | ------- | ---------------------------------------------------------------------------------------- |
-| `cdeck.path`      | `""`    | Where the `cdeck` command is. Empty means search `PATH` and the usual install locations. |
-| `cdeck.showUsage` | `true`  | Show each account's usage reading in the hover. The daemon caches each reading.          |
+| Setting             | Default | What it does                                                                                         |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `cdeck.path`        | `""`    | Where the `cdeck` command is. Empty means search `PATH` and the usual install locations.             |
+| `cdeck.showUsage`   | `true`  | Show each account's usage reading in the hover. The daemon caches each reading.                      |
+| `cdeck.askInEditor` | `true`  | Ask each question a session waits for, once, in the focused window. The item counts them either way. |
 
 ## Notes
 

@@ -1,7 +1,7 @@
-// What the two items show, kept in memory: the last answer of each read, and which of them
-// an announcement has made stale. A refresh asks the daemon for the stale ones only, since
-// listing the profiles costs it a Keychain read per account, and the common announcement (a
-// new ranking) moves nothing but the numbers.
+// What the items show, kept in memory: the last answer of each read, and which of them an
+// announcement has made stale. A refresh asks the daemon for the stale ones only, since listing
+// the profiles costs it a Keychain read per account, and the common announcement (a new ranking)
+// moves nothing but the numbers and the count of sessions per account.
 //
 // Pure: no VS Code. The reads are handed in.
 
@@ -19,6 +19,8 @@ const CHANGED_BY = new Map([
   ["pin", ["use"]],
   ["shims", ["use"]],
   ["mode", ["mode"]],
+  // A session opened, moved or ended, or said to be in another state: the teams and their questions.
+  ["session", ["sessions"]],
   ["router", ["router"]],
   ["sync", ["sync"]],
   ["roles", ["roles", "profiles"]],

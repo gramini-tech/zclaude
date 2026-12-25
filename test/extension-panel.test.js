@@ -212,6 +212,11 @@ describe("the view in memory", () => {
     };
     assert.equal(await after({ kind: "request" }), null);
     assert.deepEqual(await after({ kind: "use" }), ["use"]);
+    // The teams and their questions are read again when a session is said to have changed.
+    assert.deepEqual(await after({ kind: "session", id: "s" }), ["sessions"]);
+    // The first ranking also sets what the profiles are compared with, so that read is left out here.
+    const ranked = (await after({ kind: "ranking" })).filter((part) => part !== "profiles");
+    assert.deepEqual(ranked, ["router", "sessions", "usage"]);
     assert.deepEqual(await after({ kind: "files" }), sorted(PARTS), "a state file may have changed anything");
     assert.deepEqual(await after({ kind: "something-new" }), sorted(PARTS));
   });

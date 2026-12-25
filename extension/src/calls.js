@@ -17,15 +17,16 @@ function settings() {
  * A read the bar can do without (`router`, `sync`, `sessions`, `best`, `use`):
  * its value, or the fallback when this daemon cannot give it (an area it
  * lacks, a read it refused). No daemon answering is still an error, since then
- * nothing else will answer either.
+ * nothing else will answer either. A daemon without the route (404) is said
+ * nowhere when `quiet` is set: that is its version, not a fault.
  */
-async function optional(path, fallback = null) {
+async function optional(path, fallback = null, { quiet = false } = {}) {
   try {
     const value = await state.daemon.get(path);
     return value && typeof value === "object" && !Array.isArray(value) ? value : fallback;
   } catch (error) {
     if (error.kind !== "refused") throw error;
-    log(`cdeck ${path}: ${error.message}`);
+    if (!(quiet && error.status === 404)) log(`cdeck ${path}: ${error.message}`);
     return fallback;
   }
 }
@@ -105,7 +106,8 @@ const READS = {
   profiles: readProfiles,
   usage: readUsage,
   use: () => optional("use"),
-  sessions: () => optional("sessions", {}),
+  // Every team with what it is doing, beside the counts by account.
+  sessions: () => optional("sessions", {}, { quiet: true }),
   router: readRouter,
   sync: readSync,
   roles: readRoles,
@@ -120,7 +122,8 @@ function view() {
 
 /**
  * Everything the bar and the menu draw from, up to date: `entries` is every account with its
- * usage, `chosen` what a session in this window's folder starts on, `busy` the sessions per row.
+ * usage, `chosen` what a session in this window's folder starts on, `busy` the sessions per row,
+ * `teams` every team with what it is doing (null from a daemon without the list).
  */
 async function readView() {
   const { profiles, usage, use, sessions, router, sync, roles, mode } = await view().current();
@@ -129,6 +132,7 @@ async function readView() {
     entries,
     chosen: use ? selection(use, folder()) : null,
     busy: busyByName(entries, sessions),
+    teams: Array.isArray(sessions?.teams) ? sessions.teams : null,
     router,
     sync,
     roles,
