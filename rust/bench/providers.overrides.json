@@ -64,7 +64,8 @@
       "base": "https://{resource}.openai.azure.com/openai/v1",
       "dialect": "chat",
       "how": ["key", "env", "command"],
-      "env": ["AZURE_OPENAI_API_KEY"],
+      "env": ["AZURE_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_COGNITIVE_SERVICES_API_KEY"],
+      "fill": { "AZURE_RESOURCE_NAME": "resource", "AZURE_COGNITIVE_SERVICES_RESOURCE_NAME": "resource" },
       "key_header": "api-key",
       "bearer_when": "eyJ",
       "command": "az account get-access-token --resource https://ai.azure.com",
@@ -146,6 +147,13 @@
         { "api": "chat", "models": ["workers-ai/"], "model": "strip" }
       ],
       "note": "OpenCode packages/ai/src/providers/cloudflare-ai-gateway.ts: a model id names its upstream. anthropic/ goes to the gateway's provider-native Anthropic endpoint with its id stripped and its dots as dashes; openai/ to the native OpenAI endpoint through Responses; everything else through the REST API's Chat Completions with cf-aig-gateway-id. The native endpoints take cf-aig-authorization, the REST API a bearer. OpenCode also sends cf-aig-* cache and log headers from settings; cdeck sends none."
+    },
+    "merge-gateway": {
+      "name": "Merge Gateway",
+      "base": "https://api-gateway.merge.dev/v1",
+      "dialect": "chat",
+      "how": ["key", "env"],
+      "note": "docs.merge.dev/merge-gateway/api-overview (25 Dec 2026): POST /v1/chat/completions and GET /v1/models at api-gateway.merge.dev, the key as a bearer. models.dev gives the address of their own SDK's format."
     },
     "databricks": {
       "name": "Databricks",

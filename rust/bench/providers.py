@@ -13,7 +13,9 @@ the models.dev file the daemon keeps (providers/keyed/models.rs).
     python3 rust/bench/providers.py --self-test       the rules, on a small made-up source
 
 A provider gets a row when its adapter says which dialect it speaks (ADAPTERS), or its base URL has
-the shape of an OpenAI-compatible API. The rest get their row by hand in providers.overrides.json,
+the shape of an OpenAI-compatible API. A model that the source has on another dialect than its provider's
+becomes a rule by the start of its id, so that a newer model of the same family goes the same way; a
+rule never leads to another host than the provider's. The rest get their row by hand in providers.overrides.json,
 each with the note of where it was checked. A provider that gets neither is listed in the report with
 the reason and gets no row. A row that is malformed (no dialect, no way in, a field the table does not
 read) keeps the whole table from being written and the script exits non-zero.
@@ -37,8 +39,14 @@ OVERRIDES = ROOT / "providers.overrides.json"
 TABLE = ROOT.parent / "assets" / "providers.json"
 USER_AGENT = "cdeck"
 
+# Rows of the source that are another way to a provider which has its row.
+SAME = {"google-vertex-anthropic": "google-vertex", "azure-cognitive-services": "azure"}
+
 # Providers a built-in driver serves: dropped, so an account has one path.
 BUILT_IN = {"anthropic", "zai-coding-plan", "google", "local"}
+
+# What the source calls by the name of a built-in driver, and is another account: its key pays by the token.
+RENAMED = {"zai": ("zai-api", "Z.AI API")}
 
 DIALECTS = ("messages", "chat", "responses", "listed")
 WAYS = ("key", "env", "command", "sigv4", "exchange", "device", "browser")
@@ -47,11 +55,10 @@ WAYS = ("key", "env", "command", "sigv4", "exchange", "device", "browser")
 # the shape of its base URL.
 ADAPTERS = {
     "@ai-sdk/anthropic": "messages",
-    "@ai-sdk/openai": "chat",
+    "@ai-sdk/openai": "responses",
     "@ai-sdk/openai-compatible": "chat",
     "@openrouter/ai-sdk-provider": "chat",
     "@ai-sdk/gateway": "chat",
-    "@ai-sdk/google": "chat",
     "@ai-sdk/groq": "chat",
     "@ai-sdk/cerebras": "chat",
     "@ai-sdk/deepinfra": "chat",
@@ -60,6 +67,24 @@ ADAPTERS = {
     "@ai-sdk/perplexity": "chat",
     "@ai-sdk/togetherai": "chat",
     "@ai-sdk/xai": "chat",
+    "@ai-sdk/alibaba": "chat",
+}
+# What a model's `shape` says of its dialect, over its adapter.
+SHAPES = {"responses": "responses", "completions": "chat"}
+# The addresses that the adapters hold themselves, so that the source gives none (read on 25 Dec 2026 in
+# vercel/ai packages/*/src/*-provider.ts, OpenCode packages/ai/src/providers/venice.ts and the README of
+# saladtechnologies/ai-sdk-provider; Vercel's and AIHubMix's as the source has them at some models).
+ADDRESSES = {
+    "@ai-sdk/cerebras": "https://api.cerebras.ai/v1",
+    "@ai-sdk/deepinfra": "https://api.deepinfra.com/v1/openai",
+    "@ai-sdk/gateway": "https://ai-gateway.vercel.sh/v1",
+    "@ai-sdk/groq": "https://api.groq.com/openai/v1",
+    "@ai-sdk/mistral": "https://api.mistral.ai/v1",
+    "@ai-sdk/perplexity": "https://api.perplexity.ai",
+    "@ai-sdk/togetherai": "https://api.together.xyz/v1",
+    "@aihubmix/ai-sdk-provider": "https://aihubmix.com/v1",
+    "@saladtechnologies-oss/ai-sdk-provider": "https://ai.salad.cloud/v1",
+    "venice-ai-sdk-provider": "https://api.venice.ai/api/v1",
 }
 
 # The path an OpenAI-compatible API is served under.
@@ -67,7 +92,7 @@ OPENAI_SHAPE = re.compile(
     r"(/v\d+[a-z0-9]*|/openai(/v\d+)?|/v\d+/openai|/compatible(/v\d+)?|/compatibility(/v\d+)?"
     r"|/api/paas/v\d+|/inference|/serving-endpoints*)$"
 )
-LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "[::1]", "host.docker.internal", ""}
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "[::1]", "host.docker.internal"}
 ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 # Upper-case, a digit allowed first (models.dev names one `302AI_API_KEY`).
@@ -113,6 +138,80 @@ def base_url(value):
     return re.sub(r"\$([A-Za-z_][A-Za-z0-9_]*)", r"{\1}", url).rstrip("/")
 
 
+def address(provider):
+    """A provider's base URL: the source's, else the one its adapter holds."""
+    return base_url(provider.get("api")) or ADDRESSES.get(provider.get("npm") or "", "")
+
+
+def asked(provider_id, base, env):
+    """The base with its variables as what an account is asked for, and which variable fills which."""
+    own = provider_id.upper().replace("-", "_") + "_"
+    fill = OrderedDict()
+    for name in re.findall(r"\{([A-Z][A-Z0-9_]*)\}", base):
+        field = (name[len(own):] if name.startswith(own) else name).lower()
+        base = base.replace("{" + name + "}", "{" + field + "}")
+        fill[name] = field
+    return base, fill, [name for name in env if name not in fill]
+
+
+def way_of(model, provider):
+    """How one model is reached, where that is not its provider's way: (dialect, base or None)."""
+    says = model.get("provider") or {}
+    dialect = SHAPES.get(says.get("shape") or "") or ADAPTERS.get(says.get("npm") or "")
+    if not dialect:
+        return None
+    base, own = base_url(says.get("api")), address(provider)
+    if base and host_of(base) != host_of(own):
+        return None  # A key goes to its provider's host and to no other.
+    return dialect, (base if base != own else "") or None
+
+
+def rules_of(provider, dialect):
+    """The rules by the start of a model's id, from every model of the source that can work with tools."""
+    default, ways = (dialect, None), {}
+    for model_id, model in (provider.get("models") or {}).items():
+        if model.get("tool_call") is not False:
+            ways[model_id] = way_of(model, provider) or default
+    found = OrderedDict()
+
+    def walk(start, ids, inherited):
+        here = {ways[one] for one in ids}
+        if len(here) > 1 and start in ids and ways[start] != inherited:
+            # An id that others go on from: theirs are the longer starts, which win.
+            inherited = ways[start]
+            found.setdefault(inherited, []).append(start)
+        elif len(here) == 1:
+            if (only := here.pop()) != inherited:
+                found.setdefault(only, []).append(start)
+            return
+        parts = OrderedDict()
+        for one in ids:
+            if one != start:
+                piece = re.match(r"[-/:.]?[^-/:.]*", one[len(start):]).group(0)
+                parts.setdefault(start + piece, []).append(one)
+        for longer, group in parts.items():
+            walk(longer, group, inherited)
+
+    if any(way != default for way in ways.values()):
+        walk("", sorted(ways), default)
+    rules = []
+    for (api, base), starts in found.items():
+        rule = OrderedDict(api=api, models=starts)
+        if base:
+            rule["base"] = asked(provider["id"], base, [])[0]
+        if api == "messages":
+            rule["key_header"] = "x-api-key"
+        rules.append(rule)
+    if rules and dialect != "chat" and default not in found:
+        rules.append(OrderedDict(api=dialect, models=[""]))
+    for one, way in ways.items():
+        start, sent = max(((s, (r["api"], r.get("base"))) for r in rules for s in r["models"] if one.startswith(s)),
+                          key=lambda pair: len(pair[0]), default=("", default))
+        if sent[0] != way[0]:
+            raise Refused("{}: {} would go by {}, and it speaks {}".format(provider["id"], one, sent[0], way[0]))
+    return rules
+
+
 def host_of(url):
     match = re.match(r"^[a-z]+://([^/?#]+)", url)
     return match.group(1).lower() if match else ""
@@ -120,7 +219,7 @@ def host_of(url):
 
 def is_local(url):
     """A server on this machine: its host is a loopback name."""
-    return host_of(url) in LOCAL_HOSTS
+    return re.sub(r":\d+$", "", host_of(url)) in LOCAL_HOSTS
 
 
 def dialect_of(provider):
@@ -128,11 +227,9 @@ def dialect_of(provider):
     adapter = provider.get("npm") or ""
     if adapter in ADAPTERS:
         return ADAPTERS[adapter], "adapter"
-    url = base_url(provider.get("api"))
+    url = address(provider)
     path = re.sub(r"\{[^}]*\}", "x", url).split("://", 1)[-1]
     path = path[path.index("/"):] if "/" in path else ""
-    if "anthropic" in adapter:
-        return "messages", "adapter name"
     if path and OPENAI_SHAPE.search(path):
         return "chat", "base URL shape"
     return None, "adapter `{}` and base URL `{}` say no dialect; add a row to {}".format(
@@ -206,15 +303,21 @@ def merge(source, override):
     """The source's provider with the override over it; `false` in the override removes a field."""
     row = OrderedDict(id=source["id"])
     row["name"] = text(source.get("name")) or source["id"]
-    row["base"] = base_url(source.get("api"))
+    env = [e for e in (source.get("env") or []) if isinstance(e, str)]
+    row["base"], row["fill"], row["env"] = asked(source["id"], address(source), env)
     row["dialect"], _ = dialect_of(source)
-    row["env"] = [e for e in (source.get("env") or []) if isinstance(e, str)]
     row["how"] = ["key", "env"] if row["env"] else []
-    for field in ("command", "token", "device", "browser", "key_header", "headers", "path", "stream_path",
-                  "query", "models", "drop", "set", "limit_field", "bearer_when", "fill", "defaults",
-                  "aws", "claude", "catalogue", "listed", "note"):
-        if field in source and source[field] not in (None, "", [], {}):
-            row[field] = source[field]
+    if not override:
+        rules = rules_of(source, row["dialect"])
+        if len(rules) == 1 and rules[0]["models"] == [""] and "base" not in rules[0]:
+            row["dialect"], rules = rules[0]["api"], []
+        if rules:
+            row["dialect"], row["listed"] = "listed", rules
+            row["claude"] = any(r["api"] == "messages" and any("claude" in m for m in r["models"]) for r in rules)
+        elif row["dialect"] == "messages":
+            row["key_header"] = "x-api-key"
+    elif "base" in override:
+        row["fill"] = {}
     for field, value in override.items():
         if value is False:
             row.pop(field, None)
@@ -241,12 +344,18 @@ def make_table(source, overrides, fetched, origin=SOURCE_URL):
         if provider_id in BUILT_IN and not override:
             skipped.append((provider_id, "a built-in driver serves it, so an account has one path"))
             continue
+        if provider_id in SAME:
+            skipped.append((provider_id, "the row of {} serves it".format(SAME[provider_id])))
+            continue
         if not isinstance(provider, dict):
             skipped.append((provider_id, "not an object in the source"))
             continue
         if not override:
-            if is_local(base_url(provider.get("api"))):
+            if is_local(address(provider)):
                 skipped.append((provider_id, "a server of your own: the local driver"))
+                continue
+            if not address(provider):
+                skipped.append((provider_id, "neither the source nor ADDRESSES has its address"))
                 continue
             dialect, why = dialect_of(provider)
             if not dialect:
@@ -255,7 +364,10 @@ def make_table(source, overrides, fetched, origin=SOURCE_URL):
             if not provider.get("env"):
                 skipped.append((provider_id, "the source names no environment variable for a key; add a row to " + OVERRIDES.name))
                 continue
-        rows[provider_id] = merge(provider, override)
+        row = rows[provider_id] = merge(provider, override)
+        if provider_id in RENAMED:
+            row["id"], row["name"] = RENAMED[provider_id]
+            row["catalogue"] = provider_id
     for key, override in hand.items():
         provider_ids = key.split("|")
         if any(provider_id in rows for provider_id in provider_ids):
@@ -329,8 +441,22 @@ def self_test():
     source = {
         "anthropic": {"id": "anthropic", "name": "Anthropic", "env": ["ANTHROPIC_API_KEY"], "npm": "@ai-sdk/anthropic", "api": "https://api.anthropic.com/v1"},
         "groq": {"id": "groq", "name": "Groq", "env": ["GROQ_API_KEY"], "npm": "@ai-sdk/groq", "api": "https://api.groq.com/openai/v1"},
-        "lmstudio": {"id": "lmstudio", "name": "LM Studio", "env": [], "npm": "@ai-sdk/openai-compatible", "api": "http://localhost:1234/v1"},
+        "lmstudio": {"id": "lmstudio", "name": "LM Studio", "env": ["LM_KEY"], "npm": "@ai-sdk/openai-compatible", "api": "http://localhost:1234/v1"},
         "odd": {"id": "odd", "name": {"en": "Odd"}, "env": ["ODD_KEY"], "npm": "@some/adapter", "api": "https://$REGION.api.odd.test/v1"},
+        "mistral": {"id": "mistral", "name": "Mistral", "env": ["MISTRAL_API_KEY"], "npm": "@ai-sdk/mistral"},
+        "minimax": {"id": "minimax", "name": "MiniMax", "env": ["M_KEY"], "npm": "@ai-sdk/anthropic", "api": "https://m.test/v1"},
+        "gate-way": {"id": "gate-way", "name": "Gateway", "env": ["GATE_WAY_PLACE", "GATE_WAY_KEY"],
+                     "npm": "@ai-sdk/openai-compatible", "api": "https://${GATE_WAY_PLACE}.gate.test/v1", "models": {
+            "claude-a-1": {"provider": {"npm": "@ai-sdk/anthropic", "api": "https://${GATE_WAY_PLACE}.gate.test/a/v1"}},
+            "claude-b-2": {"provider": {"npm": "@ai-sdk/anthropic", "api": "https://${GATE_WAY_PLACE}.gate.test/a/v1"}},
+            "gpt-5": {"provider": {"npm": "@ai-sdk/openai"}},
+            "gpt-5-open": {}, "gpt-5-pro": {"provider": {"shape": "responses"}},
+            "far": {"provider": {"npm": "@ai-sdk/anthropic", "api": "https://elsewhere.test/v1"}},
+            "gpt-draw": {"provider": {"npm": "@ai-sdk/anthropic"}, "tool_call": False},
+            "glm": {}}},
+        "all-one": {"id": "all-one", "name": "One", "env": ["ONE_KEY"], "npm": "@ai-sdk/openai-compatible", "api": "https://one.test/v1",
+                    "models": {"a": {"provider": {"shape": "responses"}}, "b": {"provider": {"shape": "responses"}}}},
+        "zai": {"id": "zai", "name": "Z", "env": ["Z_KEY"], "npm": "@ai-sdk/openai-compatible", "api": "https://z.test/v1"},
         "nowhere": {"id": "nowhere", "name": "Nowhere", "env": [], "npm": None, "api": None},
         "hand": {"id": "hand", "name": "Hand", "env": [], "npm": "@x/y", "api": "https://api.hand.test/ml/v1"},
     }
@@ -342,9 +468,22 @@ def self_test():
     }}
     table, skipped = make_table(source, overrides, today)
     ids = [r["id"] for r in table["rows"]]
-    assert ids == ["groq", "odd", "hand", "unheard", "digit"], ids
+    assert ids == ["groq", "odd", "mistral", "minimax", "gate-way", "all-one", "zai-api", "hand", "unheard", "digit"], ids
     assert table["rows"][0]["base"] == "https://api.groq.com/openai/v1"
-    assert table["rows"][1]["name"] == "Odd" and table["rows"][1]["base"] == "https://{REGION}.api.odd.test/v1"
+    assert table["rows"][1]["name"] == "Odd" and table["rows"][1]["base"] == "https://{region}.api.odd.test/v1"
+    row = {r["id"]: r for r in table["rows"]}
+    assert row["mistral"]["base"] == "https://api.mistral.ai/v1", row["mistral"]
+    assert (row["minimax"]["dialect"], row["minimax"]["key_header"]) == ("messages", "x-api-key")
+    assert row["zai-api"]["catalogue"] == "zai", "a built-in driver has the name"
+    assert row["all-one"]["dialect"] == "responses" and "listed" not in row["all-one"], row["all-one"]
+    gate = row["gate-way"]
+    assert (gate["base"], gate["fill"], gate["env"]) == ("https://{place}.gate.test/v1", {"GATE_WAY_PLACE": "place"}, ["GATE_WAY_KEY"])
+    assert "models" not in gate and gate["claude"] and gate["dialect"] == "listed", gate
+    assert gate["listed"] == [
+        {"api": "messages", "models": ["claude"], "base": "https://{place}.gate.test/a/v1", "key_header": "x-api-key"},
+        {"api": "responses", "models": ["gpt-5"]},
+        {"api": "chat", "models": ["gpt-5-open"]},
+    ], gate["listed"]
     reasons = dict(skipped)
     assert "anthropic" in reasons and "lmstudio" in reasons and "nowhere" in reasons, reasons
     assert "half" in reasons and "complete it" in reasons["half"], reasons

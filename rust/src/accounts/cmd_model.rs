@@ -496,13 +496,12 @@ mod tests {
         assert_eq!(id("https://api.x.ai/v1"), Ok("xai"));
         let several = id("cloudflare").unwrap_err();
         assert!(several.hint.unwrap().contains("cloudflare-workers-ai"));
-        assert!(
-            id("no-such-company")
-                .unwrap_err()
-                .message
-                .contains("no-such-company")
-        );
-        let secret = id("gsk_not-a-real-key-000").unwrap_err();
+        let unheard = id("no-such-one").unwrap_err().message;
+        assert!(unheard.contains("no-such-one"), "{unheard}");
+        assert_eq!(id("gsk_not-a-real-key-000"), Ok("groq"));
+        let several = id("https://api.minimax.io/anthropic/v1").unwrap_err();
+        assert!(several.hint.unwrap().contains("minimax-coding-plan"));
+        let secret = id("sk-not-a-real-key-000").unwrap_err();
         assert!(
             !format!("{secret:?}").contains("not-a-real"),
             "a key is never said back: {secret:?}"

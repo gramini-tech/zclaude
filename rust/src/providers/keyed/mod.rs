@@ -898,34 +898,22 @@ fn listed(listing: &Value) -> Vec<ModelEntry> {
 /// and a stream is remembered by the session the request named.
 struct Listed {
     responses: OpenAiResponses,
-    rules: Vec<(Vec<String>, Dialect)>,
+    row: &'static Row,
     speaking: Mutex<HashMap<String, Vec<bool>>>,
 }
 
 impl Listed {
-    fn of(row: &Row) -> Self {
+    fn of(row: &'static Row) -> Self {
         Self {
             responses: responses_of(row),
-            rules: row
-                .quirks
-                .listed
-                .iter()
-                .map(|rule| (rule.models.clone(), rule.api))
-                .collect(),
+            row,
             speaking: Mutex::new(HashMap::new()),
         }
     }
 
     /// Whether a model speaks Responses here (Messages is never translated, so it reads as Chat).
     fn is_responses(&self, model: &str) -> bool {
-        self.rules
-            .iter()
-            .find(|(prefixes, _)| {
-                prefixes
-                    .iter()
-                    .any(|prefix| model.starts_with(prefix.as_str()))
-            })
-            .is_some_and(|(_, api)| *api == Dialect::Responses)
+        self.row.dialect_for(model).0 == Dialect::Responses
     }
 
     fn said(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<bool>>> {

@@ -1454,11 +1454,15 @@ mod tests {
         let home = Home::at(dir.path());
         let registry = serde_json::json!({ "version": 2, "profiles": {
             "work": { "name": "work", "provider": "anthropic", "login": { "dir": dir.path().join("w").to_str() } },
-            "glm": { "name": "glm", "provider": "zai", "login": { "dir": dir.path().join("g").to_str() } },
+            "glm": { "name": "glm", "provider": "zai", "login": { "dir": dir.path().join("g/home").to_str() } },
             "ml": { "name": "ml", "provider": "local",
                     "server": { "url": "http://ml:1", "model": { "id": "qwen4-35b-a3b" }, "standIn": "T4" } },
         } });
         std::fs::write(home.registry(), registry.to_string()).unwrap();
+        // One that has no key is signed out, and ranks nowhere.
+        std::fs::create_dir(dir.path().join("g")).unwrap();
+        let key = serde_json::json!({ "apiKey": "zai-key" }).to_string();
+        std::fs::write(dir.path().join("g/zai-credentials.json"), key).unwrap();
         let ahead = crate::model::time::iso_js(crate::model::time::now_js() + 3_600_000.0);
         let usage = serde_json::json!({ "version": 2, "backoffUntil": 0, "buckets": {}, "claims": {},
             "accounts": {

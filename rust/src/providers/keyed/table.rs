@@ -197,19 +197,22 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// The longest of its starts that this model's id has.
+    fn start_of(&self, model: &str) -> Option<&str> {
+        let starts = self.models.iter().map(String::as_str);
+        starts
+            .filter(|start| model.starts_with(start))
+            .max_by_key(|start| start.len())
+    }
+
     /// The model this rule sends.
     #[must_use]
     pub fn model_id(&self, model: &str) -> String {
         if self.model == ModelId::Keep {
             return model.to_owned();
         }
-        let rest = self
-            .models
-            .iter()
-            .find(|prefix| model.starts_with(prefix.as_str()))
-            .map_or(model, |prefix| {
-                model.strip_prefix(prefix.as_str()).unwrap_or(model)
-            });
+        let start = self.start_of(model).unwrap_or_default();
+        let rest = model.strip_prefix(start).unwrap_or(model);
         if self.model == ModelId::Dash {
             rest.replace('.', "-")
         } else {
@@ -376,14 +379,14 @@ pub fn build(text: &str) -> Result<Vec<Row>, String> {
 }
 
 impl Row {
-    /// The call's dialect for a model: a listed row's rule by the model's id, else the row's.
+    /// The call's dialect for a model: a listed row's rule whose start of an id fits the most of
+    /// this one, else the row's.
     #[must_use]
     pub fn dialect_for(&self, model: &str) -> (Dialect, Option<&Rule>) {
-        let rule = self.quirks.listed.iter().find(|rule| {
-            rule.models
-                .iter()
-                .any(|prefix| model.starts_with(prefix.as_str()))
-        });
+        let rule = (self.quirks.listed.iter())
+            .filter_map(|rule| Some((rule.start_of(model)?, rule)))
+            .max_by_key(|(start, _)| start.len())
+            .map(|(_, rule)| rule);
         match (self.dialect, rule) {
             (Dialect::Listed, Some(rule)) => (rule.api, Some(rule)),
             (Dialect::Listed, None) => (Dialect::Chat, None),
@@ -742,6 +745,12 @@ pub fn find<'a>(table: &'a [Row], text: &str) -> Found<'a> {
             }
         }
         found.sort_by_key(|row| row.base.len());
+        // A row whose whole host is the person's own fits every address, so one that is named
+        // by its host goes before it.
+        let is_named = |row: &&Row| !row.base.starts_with('{');
+        if found.iter().any(is_named) {
+            found.retain(is_named);
+        }
         return Found {
             kind: "url",
             rows: found,
@@ -772,8 +781,10 @@ pub fn find<'a>(table: &'a [Row], text: &str) -> Found<'a> {
                 .filter(|row| name_has(row, false) && !name_has(row, true)),
         );
     }
+    // Nobody's name is that long in one piece: a key whose start no row is known by.
+    let is_key = found.is_empty() && text.len() >= 16 && !text.contains(char::is_whitespace);
     Found {
-        kind: "name",
+        kind: if is_key { "key" } else { "name" },
         rows: found,
     }
 }
@@ -1282,6 +1293,25 @@ mod tests {
         );
         let chat = row("azure").expect("in the table");
         assert_eq!(chat.dialect_for("gpt-4o"), (Dialect::Chat, None));
+        // The longest start decides, whichever rule stands first.
+        let rule = |api, start: &str| Rule {
+            api,
+            models: vec![start.to_owned()],
+            base: None,
+            path: None,
+            model: ModelId::Keep,
+            key_header: None,
+        };
+        let mut mixed = copilot.clone();
+        mixed.quirks.listed = vec![
+            rule(Dialect::Responses, ""),
+            rule(Dialect::Messages, "m-2"),
+            rule(Dialect::Chat, "m-2.1"),
+        ];
+        let speaks = |model| mixed.dialect_for(model).0;
+        assert_eq!(speaks("m-2.1-free"), Dialect::Chat);
+        assert_eq!(speaks("m-2"), Dialect::Messages);
+        assert_eq!(speaks("other"), Dialect::Responses);
     }
 
     #[test]
