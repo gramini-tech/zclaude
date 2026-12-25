@@ -5,6 +5,7 @@
 mod children;
 pub mod http;
 mod moving;
+pub mod removal;
 pub mod shelf;
 #[cfg(unix)]
 #[cfg(test)]
@@ -68,6 +69,8 @@ pub struct Sessions {
     live: Mutex<HashMap<SessionId, Arc<Line>>>,
     /// The children that went first on a model.
     first: Mutex<Vec<children::First>>,
+    /// When old ones were last looked for.
+    tidied: Mutex<Option<Instant>>,
     /// Told when a session changed, for lists of them.
     changed: Box<dyn Fn(Value) + Send + Sync>,
 }
@@ -233,6 +236,7 @@ impl Sessions {
             spawn,
             live: Mutex::default(),
             first: Mutex::default(),
+            tidied: Mutex::default(),
             changed,
         }
     }
@@ -284,6 +288,7 @@ impl Sessions {
                 return Err(ApiError::invalid(why));
             }
         }
+        self.tidy();
         let parent = open.born.map(|(parent, _)| parent);
         // A child starts none, so this is all there is above it.
         let root = parent.clone().unwrap_or_else(|| open.id.clone());
@@ -361,9 +366,11 @@ impl Sessions {
         let harness = crate::harness::find(&opened.harness);
         let can = harness.as_ref().map(|h| h.can(place));
         let options = harness.map(|h| h.options(place)).unwrap_or_default();
-        let now = now_of(&glance, &dir, log::is_live(&dir));
+        let is_live = log::is_live(&dir);
+        let now = now_of(&glance, &dir, is_live);
         Ok(json!({
-            "opened": opened, "now": now, "can": can, "options": options, "place": place,
+            "opened": opened, "now": now, "live": is_live, "can": can, "options": options,
+            "place": place,
         }))
     }
 
@@ -477,6 +484,7 @@ impl Sessions {
     /// After the daemon started: sessions that were in the middle of something go on. Workers of
     /// the daemon before this one are still at work; those are looked after until they end.
     pub fn resume(self: &Arc<Self>) {
+        self.tidy();
         let mut others = Vec::new();
         let Ok(dirs) = std::fs::read_dir(self.home.sessions()) else {
             return;
@@ -519,6 +527,7 @@ impl Sessions {
     /// A worker asks for orders and says what became of those it had.
     pub async fn work(&self, id: &SessionId, work: Work) -> Orders {
         let line = self.line(id);
+        let has_news = !work.done.is_empty();
         for Settled { n, refused } in work.done {
             let mut queue = locked(&line.queue);
             if let Some(at) = queue.waiting.iter().position(|w| w.queued.n == n)
@@ -535,7 +544,11 @@ impl Sessions {
                 .iter()
                 .map(|w| w.queued.clone())
                 .collect();
-            if !orders.is_empty() || tokio::time::timeout_at(until, has_orders).await.is_err() {
+            // Told what became of some, it asks anew: a call that carries news cannot be broken off.
+            if has_news
+                || !orders.is_empty()
+                || tokio::time::timeout_at(until, has_orders).await.is_err()
+            {
                 return Orders { orders };
             }
         }
@@ -622,7 +635,8 @@ impl Sessions {
 }
 
 fn no_pile(pile: &PileId) -> ApiError {
-    ApiError::not_found(format!("There is no output #{pile}."))
+    ApiError::not_found(format!("There is no output #{pile} any more."))
+        .with_hint("The whole of an output is kept for 7 days.")
 }
 
 /// What a session is doing. A turn that nobody works on was interrupted, and so was one that
@@ -733,10 +747,11 @@ pub const PILE_PIECE: usize = 64 * INLINE_MAX;
 
 /// `Range: bytes=a-b`, `a-` or `-n` of a pile of `len` bytes, as where to start and how much.
 #[must_use]
-pub fn range(header: Option<&str>, len: u64) -> (u64, usize) {
+pub fn range(header: &str, len: u64) -> (u64, usize) {
     let whole = (0, PILE_PIECE);
     let Some((from, to)) = header
-        .and_then(|h| h.trim().strip_prefix("bytes="))
+        .trim()
+        .strip_prefix("bytes=")
         .and_then(|r| r.split_once('-'))
     else {
         return whole;

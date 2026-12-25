@@ -2,7 +2,7 @@
 //! then on only where it grew; what was read is kept in memory alone, and can be thrown away. A
 //! long log that was never read is shown by its end until it has been.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -131,6 +131,21 @@ fn catch_up(home: &Home, dirs: Vec<PathBuf>) {
     });
 }
 
+/// Without those that went on as another, unless something still happens in them.
+fn without_moved(all: Vec<Value>) -> Vec<Value> {
+    let moved: HashSet<String> = all
+        .iter()
+        .filter_map(|row| row.pointer("/opened/moved_from")?.as_str())
+        .map(str::to_owned)
+        .collect();
+    let is_over = |row: &Value| {
+        let id = row.pointer("/opened/id").and_then(Value::as_str);
+        let state = row.pointer("/now/state").and_then(Value::as_str);
+        id.is_some_and(|id| moved.contains(id)) && !matches!(state, Some("working" | "waiting"))
+    };
+    all.into_iter().filter(|row| !is_over(row)).collect()
+}
+
 /// Every session of this machine, the ones active last first.
 #[must_use]
 pub fn list(home: &Home) -> Vec<Value> {
@@ -154,7 +169,8 @@ pub fn list(home: &Home) -> Vec<Value> {
         .retain(|dir, _| dir.parent() != Some(&home.sessions()) || dirs.contains(dir));
     catch_up(home, long);
     all.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    all.into_iter().map(|(_, row)| row).collect()
+    let all = all.into_iter().map(|(_, row)| row).collect();
+    without_moved(all)
 }
 
 #[cfg(test)]
@@ -228,6 +244,23 @@ mod tests {
             assert!(Instant::now() < until, "it was never read");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn a_session_that_went_on_as_another_is_left_out_unless_it_works() {
+        let row = |id: &str, from: Option<&str>, state: &str| json!({"opened": {"id": id, "moved_from": from}, "now": {"state": state}});
+        let all = vec![
+            row("new", Some("old"), "idle"),
+            row("old", Some("older"), "idle"),
+            row("older", None, "working"),
+            row("other", None, "idle"),
+        ];
+        let left = without_moved(all);
+        let ids: Vec<&str> = left
+            .iter()
+            .filter_map(|r| r["opened"]["id"].as_str())
+            .collect();
+        assert_eq!(ids, ["new", "older", "other"]);
     }
 
     #[test]

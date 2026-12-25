@@ -23,9 +23,9 @@ pub mod exit {
 }
 
 /// Commands that collect their subcommands and names as `args` (cli.js `COMMAND_GROUPS`).
-const COMMAND_GROUPS: [&str; 16] = [
-    "attach", "account", "router", "sync", "setup", "self", "use", "pin", "help", "api", "mode",
-    "open", "move", "house", "remember", "rules",
+const COMMAND_GROUPS: [&str; 17] = [
+    "sessions", "attach", "account", "router", "sync", "setup", "self", "use", "pin", "help",
+    "api", "mode", "open", "move", "house", "remember", "rules",
 ];
 
 const VALUE_FLAGS: [(&str, &str); 25] = [
@@ -56,7 +56,7 @@ const VALUE_FLAGS: [(&str, &str); 25] = [
     ("-n", "number"),
 ];
 
-const BOOL_FLAGS: [(&str, &str); 35] = [
+const BOOL_FLAGS: [(&str, &str); 36] = [
     ("--plain", "plain"),
     ("--editor", "editor"),
     ("--no-banner", "noBanner"),
@@ -92,6 +92,7 @@ const BOOL_FLAGS: [(&str, &str); 35] = [
     ("--sticky", "sticky"),
     ("--acp", "acp"),
     ("--default", "default"),
+    ("--all", "all"),
 ];
 
 /// A parsed command line.
@@ -453,6 +454,19 @@ mod tests {
             ("attach", Some("cd4f"))
         );
         assert!(parsed.flag("plain"));
+    }
+
+    #[test]
+    fn sessions_takes_its_verb_its_session_and_its_flags() {
+        let stop = parse(&argv("sessions stop --all")).unwrap();
+        assert_eq!(
+            (stop.command.as_str(), stop.arg(0)),
+            ("sessions", Some("stop"))
+        );
+        assert!(stop.flag("all"));
+        let gone = parse(&argv("sessions rm cd4f --yes")).unwrap();
+        assert_eq!((gone.arg(0), gone.arg(1)), (Some("rm"), Some("cd4f")));
+        assert!(gone.flag("yes") && !gone.flag("all"));
     }
 
     #[test]

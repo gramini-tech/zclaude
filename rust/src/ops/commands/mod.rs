@@ -3,6 +3,7 @@
 mod accounts;
 mod house;
 mod moving;
+mod one_session;
 mod run;
 mod sessions;
 mod state;
@@ -23,6 +24,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "mode" => state::mode(parsed, env),
         "off" => state::off(parsed, env),
         "on" => state::on(parsed, env),
+        "sessions" if parsed.arg(0).is_some() => one_session::run(parsed, env),
         "sessions" => sessions::sessions(parsed, env),
         "usage" => usage::usage(parsed, env),
         "run" => run::run(parsed, env),
@@ -69,7 +71,11 @@ pub(crate) fn session_of(client: &Client, word: &str) -> Result<SessionId, CliEr
         (Some(_), Some(_)) => Err(CliError::usage(format!(
             "More than one session starts with {word}."
         ))),
-        (None, _) => Err(CliError::usage(format!("There is no session {word}."))
-            .with_hint("`cdeck sessions` lists them.")),
+        // One that went on as another is not listed, and is there under its whole name.
+        (None, _) => match SessionId::from(word) {
+            id if id.is_safe() && client.get(&format!("sessions/{id}")).is_ok() => Ok(id),
+            _ => Err(CliError::usage(format!("There is no session {word}."))
+                .with_hint("`cdeck sessions` lists them.")),
+        },
     }
 }

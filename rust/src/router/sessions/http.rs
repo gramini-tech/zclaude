@@ -27,6 +27,7 @@ pub enum Asked {
     Show(SessionId),
     Order(SessionId),
     Move(SessionId),
+    Remove(SessionId),
     Events(SessionId),
     Pile(SessionId, PileId),
     Work(SessionId),
@@ -49,6 +50,7 @@ impl Asked {
             ("GET", ["sessions", id]) => Self::Show((*id).into()),
             ("POST", ["sessions", id, "orders"]) => Self::Order((*id).into()),
             ("POST", ["sessions", id, "move"]) => Self::Move((*id).into()),
+            ("DELETE", ["sessions", id]) => Self::Remove((*id).into()),
             ("GET", ["sessions", id, "events"]) => Self::Events((*id).into()),
             ("GET", ["sessions", id, "piles", pile]) => Self::Pile((*id).into(), (*pile).into()),
             ("POST", ["sessions", id, "work"]) => Self::Work((*id).into()),
@@ -105,6 +107,7 @@ pub async fn answer(
             let sessions = Arc::clone(sessions);
             said(off(move || sessions.show(&id)).await)
         }
+        Asked::Remove(id) => said(sessions.remove(&id).await),
         Asked::Events(id) => {
             // A browser that reconnects by itself says how far it was.
             let last = request
@@ -122,10 +125,13 @@ pub async fn answer(
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned);
             let sessions = Arc::clone(sessions);
+            let Some(range) = range else {
+                return whole(sessions, id, pile).await;
+            };
             piece(
                 off(move || {
                     let len = sessions.pile_len(&id, &pile)?;
-                    let (from, max) = super::range(range.as_deref(), len);
+                    let (from, max) = super::range(&range, len);
                     let bytes = sessions.pile(&id, &pile, from, max)?;
                     Ok((from, bytes, len))
                 })
@@ -213,6 +219,51 @@ fn events(sessions: &Sessions, id: &SessionId, after: u64) -> Response<Body> {
     response
 }
 
+/// All of a pile, read as it is taken: what it grows by meanwhile is asked for by its range.
+async fn whole(sessions: Arc<Sessions>, id: SessionId, pile: PileId) -> Response<Body> {
+    let (of, name) = (Arc::clone(&sessions), (id.clone(), pile.clone()));
+    let len = match off(move || of.pile_len(&name.0, &name.1)).await {
+        Ok(len) => len,
+        Err(error) => return said(Err(error)),
+    };
+    let pieces = futures_util::stream::try_unfold(0_u64, move |at| {
+        let (sessions, id, pile) = (Arc::clone(&sessions), id.clone(), pile.clone());
+        async move {
+            let left = usize::try_from(len - at).unwrap_or(usize::MAX);
+            if left == 0 {
+                return Ok(None);
+            }
+            let max = left.min(super::PILE_PIECE);
+            let bytes = off(move || sessions.pile(&id, &pile, at, max))
+                .await
+                .map_err(|error| std::io::Error::other(error.message))?;
+            if bytes.is_empty() {
+                return Err(std::io::Error::other("the output became shorter"));
+            }
+            let next = at + bytes.len() as u64;
+            Ok(Some((Frame::data(Bytes::from(bytes)), next)))
+        }
+    });
+    let mut response = Response::new(StreamBody::new(pieces).boxed_unsync());
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+    as_bytes(headers);
+    response
+}
+
+/// Whatever a command printed is shown as text and never run as a page.
+fn as_bytes(headers: &mut HeaderMap) {
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+}
+
 fn piece(read: Result<(u64, Vec<u8>, u64), ApiError>) -> Response<Body> {
     let (from, bytes, len) = match read {
         Ok(read) => read,
@@ -233,16 +284,7 @@ fn piece(read: Result<(u64, Vec<u8>, u64), ApiError>) -> Response<Body> {
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
     }
     let headers = response.headers_mut();
-    // Whatever a command printed is shown as text and never run as a page.
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    as_bytes(headers);
     if let Ok(value) = HeaderValue::from_str(&shown) {
         headers.insert(header::CONTENT_RANGE, value);
     }

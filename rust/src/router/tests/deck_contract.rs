@@ -22,6 +22,7 @@ use crate::router::select::{LocalServer, Snapshot};
 use crate::router::server::{self, Router};
 use crate::router::sessions::Sessions;
 use crate::router::sessions::testkit::on_threads;
+use crate::session::pile::Piles;
 
 pub const TOKEN: &str = "zcr_test-token-0123456789abcdef";
 
@@ -625,4 +626,77 @@ async fn a_workers_ticket_opens_its_own_session_and_nothing_else() {
         "{place} {:?}",
         Place::Headless
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_is_removed_with_its_children_and_never_while_it_works() {
+    let machine = Machine::new().await;
+    testkit::program(machine.dir.path(), &machine.work(), "t3");
+    machine.open("t3", "claude-code").await;
+    assert_eq!(machine.say("t3", "p1", "hang").await, 200);
+    machine.read("t3", 0, is("replied")).await;
+    let remove = async |machine: &Machine, id: &str| {
+        let path = format!("sessions/{id}");
+        machine.call("DELETE", &path, TOKEN, &Value::Null).await
+    };
+    let (status, why) = remove(&machine, "t3").await;
+    assert_eq!(
+        (status, &why["error"]),
+        (409, &json!("The session is at work."))
+    );
+    assert_eq!(machine.order("t3", "s1", json!({"do":"stop"})).await.0, 200);
+    machine.read("t3", 0, is("ended")).await;
+    let ticket = machine.sessions.ticket(&"t3".into());
+    let (status, _) = machine
+        .call("DELETE", "sessions/t3", &ticket, &Value::Null)
+        .await;
+    assert!(
+        status == 401 || status == 403,
+        "no worker removes: {status}"
+    );
+    let (status, gone) = remove(&machine, "t3").await;
+    assert_eq!((status, &gone["removed"]), (200, &json!(["t3"])), "{gone}");
+    assert!(!machine.dir.path().join("cdeck/sessions/t3").exists());
+    assert!(machine.work().join("a.txt").exists());
+    assert_eq!(remove(&machine, "t3").await.0, 404);
+
+    let machine = Machine::with(leading_model()).await;
+    machine.open("a", "native").await;
+    assert_eq!(machine.say("a", "p", "have it looked at").await, 200);
+    machine.read("a", 0, is("ended")).await;
+    let (status, gone) = remove(&machine, "a").await;
+    assert_eq!(status, 200, "{gone}");
+    assert_eq!(gone["removed"].as_array().unwrap().len(), 2, "{gone}");
+    let left = std::fs::read_dir(machine.dir.path().join("cdeck/sessions")).unwrap();
+    assert_eq!(left.count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_output_comes_whole_or_by_its_range() {
+    let machine = Machine::new().await;
+    machine.open("p", "native").await;
+    let folder = machine.dir.path().join("cdeck/sessions/p");
+    let (pile, mut file) = Piles::of(&folder).grow().unwrap();
+    let all: Vec<u8> = (0..3_000_000_u32).map(|n| n.to_le_bytes()[0]).collect();
+    std::io::Write::write_all(&mut file, &all).unwrap();
+    let path = format!("sessions/p/piles/{pile}");
+    let whole = machine.request("GET", &path, TOKEN).send().await.unwrap();
+    assert_eq!(whole.status(), 200);
+    assert_eq!(whole.content_length(), Some(3_000_000));
+    assert_eq!(whole.headers()["content-type"], "application/octet-stream");
+    assert_eq!(whole.bytes().await.unwrap(), all);
+    let some = machine
+        .request("GET", &path, TOKEN)
+        .header("range", "bytes=-5");
+    let some = some.send().await.unwrap();
+    assert_eq!(some.status(), 206);
+    assert_eq!(
+        some.headers()["content-range"],
+        "bytes 2999995-2999999/3000000"
+    );
+    assert_eq!(some.bytes().await.unwrap(), all[2_999_995..]);
+    let (status, why) = machine
+        .call("GET", "sessions/p/piles/9", TOKEN, &Value::Null)
+        .await;
+    assert_eq!(status, 404, "{why}");
 }

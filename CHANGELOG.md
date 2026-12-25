@@ -65,6 +65,9 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck <account> --on native` opens a session of cdeck's own harness on this terminal, and `cdeck attach <session>`
   shows one that is open: what was said and done, in the terminal's own history, with the question, the running work and
   the line you type in under it. Leaving it leaves the session at work. `--plain` writes lines only.
+- `cdeck sessions stop <id>` ends a session (`stop --all` every one), `rm <id>` removes it with its children and what it
+  kept, and `export <id>` writes its record as JSON lines. A session goes by itself 90 days after its last event, and the
+  full output of a command after 7 days; `cdeck self doctor` says how much room they take.
 - `cdeck use <account> --harness native` sets what the sessions that cdeck starts on an account run on; the console and
   the bar's menu set it too. Plain `claude` stays Claude Code. An account with a key, a subscription or a server of your
   own can now be started like any other, and a machine without Claude Code runs all of them on native.

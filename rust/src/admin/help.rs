@@ -231,7 +231,13 @@ const USAGE: &str = r"See usage and what is running
                                   one-minute cache
   cdeck sessions [--json]       the sessions of `cdeck run`, and every Claude Code running here:
                                   what each is on, and whether it is working or idle
+  cdeck sessions stop <id>      end a session (--all: every one that runs); its history stays
+  cdeck sessions rm <id>        remove a session's history and those of its children (--yes)
+  cdeck sessions export <id>    its events as lines of JSON
   cdeck router log --summary    where routed requests went, by tier, account and model
+
+  A session is kept for 90 days after its last event, and the whole of what its commands printed
+  for 7. The files of your project are never part of it.
 
   Numbers are filed by account, never by profile name: if your default login is signed in to
   another account outside cdeck, the new account starts from its own numbers.

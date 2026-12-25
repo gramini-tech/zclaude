@@ -16,6 +16,9 @@ use super::ids::PileId;
 /// Content longer than this is a pile, and a range of one is read in pieces of it.
 pub const INLINE_MAX: usize = 16 * 1024;
 
+/// The highest number that was given, once an output was removed.
+const LAST: &str = ".last";
+
 /// The piles of one session.
 #[derive(Debug, Clone)]
 pub struct Piles {
@@ -58,12 +61,11 @@ impl Piles {
     /// A new pile that something will write into, and the file to give it.
     pub fn grow(&self) -> io::Result<(PileId, File)> {
         fs::create_dir_all(&self.dir)?;
-        let mut next = fs::read_dir(&self.dir)?
-            .flatten()
-            .filter_map(|e| e.file_name().to_str()?.parse::<u64>().ok())
-            .max()
-            .unwrap_or(0)
-            + 1;
+        let last = fs::read_to_string(self.dir.join(LAST))
+            .ok()
+            .and_then(|text| text.trim().parse().ok());
+        let there = self.numbers()?.into_iter().map(|(number, _)| number).max();
+        let mut next = there.max(last).unwrap_or(0) + 1;
         loop {
             match private(&self.dir.join(next.to_string())) {
                 Ok(file) => return Ok((PileId(next.to_string()), file)),
@@ -72,6 +74,41 @@ impl Piles {
                 Err(error) => return Err(error),
             }
         }
+    }
+
+    /// The outputs there are, by number.
+    fn numbers(&self) -> io::Result<Vec<(u64, PathBuf)>> {
+        let all = match fs::read_dir(&self.dir) {
+            Ok(all) => all,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let numbered = all.flatten().filter_map(|entry| {
+            let number = super::retain::number(&entry.file_name())?;
+            Some((number, entry.path()))
+        });
+        Ok(numbered.collect())
+    }
+
+    /// Remove the outputs that are `old`; how many went. The log goes on naming them, so their
+    /// numbers are never given again.
+    pub fn forget_outputs(&self, old: impl Fn(&Path) -> bool) -> io::Result<usize> {
+        let all = self.numbers()?;
+        let gone: Vec<&PathBuf> = all
+            .iter()
+            .filter_map(|(_, path)| old(path).then_some(path))
+            .collect();
+        if gone.is_empty() {
+            return Ok(0);
+        }
+        let known = fs::read_to_string(self.dir.join(LAST)).ok();
+        let known = known.and_then(|text| text.trim().parse::<u64>().ok());
+        let last = all.iter().map(|(number, _)| *number).max().max(known);
+        fs::write(self.dir.join(LAST), last.unwrap_or(0).to_string())?;
+        for path in &gone {
+            fs::remove_file(path)?;
+        }
+        Ok(gone.len())
     }
 
     pub fn len(&self, pile: &PileId) -> io::Result<u64> {

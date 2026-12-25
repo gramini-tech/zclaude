@@ -231,6 +231,35 @@ fn logs(env: &Env) -> Value {
     }
 }
 
+/// What the histories of sessions take on the disk.
+fn sessions(env: &Env) -> Value {
+    const GB: u64 = 1_000_000_000;
+    /// Three months of heavy use are under half of this.
+    const MANY: u64 = 10 * GB;
+    let Ok(home) = Home::from_env(env) else {
+        return check(
+            "sessions",
+            "warn",
+            "no home directory to keep them in",
+            None,
+        );
+    };
+    let size = crate::session::retain::size(&home);
+    let took = if size < GB {
+        format!("{} MB", size / 1_000_000)
+    } else {
+        format!("{}.{} GB", size / GB, size % GB / (GB / 10))
+    };
+    let text = format!("{took} in {}", home.sessions().display());
+    if size > MANY {
+        let hint =
+            "`cdeck sessions rm <id>` removes one; the rest goes 90 days after its last event";
+        check("sessions", "warn", text, Some(hint))
+    } else {
+        check("sessions", "ok", text, None)
+    }
+}
+
 fn editors(env: &Env) -> Value {
     let found = editor::find_editors(env, std::env::consts::OS);
     if found.is_empty() {
@@ -576,6 +605,7 @@ pub fn run_with(home: &Home, env: &Env, exe: &Path, version: &str, probe: &Probe
         claude_code(env, home),
         secrets(env, home),
         logs(env),
+        sessions(env),
         editors(env),
         extension(probe),
         newer_release(home, env, version),

@@ -20,5 +20,6 @@ pub mod options;
 pub mod order;
 pub mod pile;
 pub mod reading;
+pub mod retain;
 pub mod talk;
 pub mod worker;

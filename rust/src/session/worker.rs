@@ -35,6 +35,8 @@ const BROKEN: Duration = Duration::from_secs(1);
 const HELD: Duration = Duration::from_secs(5);
 /// How long the daemon holds a request for orders that has none to give.
 pub const HOLD: Duration = Duration::from_secs(20);
+/// How often a worker looks whether somebody else waits for its session.
+const LOOKS_UP: Duration = Duration::from_secs(1);
 
 /// Who the worker dials, given on its standard input: neither is ever in a variable or an
 /// argument, where the commands it runs could read them.
@@ -262,6 +264,16 @@ impl Attended {
     }
 }
 
+/// Until somebody waits to have the session.
+async fn wanted(journal: &Journal) {
+    loop {
+        tokio::time::sleep(LOOKS_UP).await;
+        if journal.is_wanted() {
+            return;
+        }
+    }
+}
+
 /// Take orders until the session is over or has been idle.
 async fn serve(
     link: &Link,
@@ -277,6 +289,7 @@ async fn serve(
         let orders = tokio::select! {
             orders = link.work(&work) => orders,
             () = tokio::time::sleep(idle.min(HOLD)), if !has_news => Orders::default(),
+            () = wanted(journal), if !has_news => Orders::default(),
         };
         work.done.clear();
         for Queued { n, order } in orders.orders {

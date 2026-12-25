@@ -191,6 +191,10 @@ A pile whose content was known whole is named `h` and 32 hex characters of its S
 runs is named by a number (`#12` in what the model sees). Text over 16 KiB that is said to a session is kept as a pile
 and cut in the log.
 
+Numbers are never used twice in a session. An output (a numbered pile) goes 7 days after it was last written, and a
+session goes with everything it holds 90 days after its last event. The records of the house stay. The daemon looks
+when a session opens, at most every six hours; a session whose writer is alive is never taken.
+
 ## The API
 
 The daemon serves `/__cdeck/api/` on loopback. `<home>/router/router.json` holds its `port` and `token`; send
@@ -203,11 +207,12 @@ or 502.
 | `GET harnesses`                    |                                                                                                                              | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                                           |
 | `PUT profiles/{name}/harness`      | `harness`: a name, or null for the usual one                                                                                 | `name`, `harness`. `GET profiles/{name}` has `runs`: `on`, and what it `can` run on                         |
 | `POST sessions`                    | `id`, `cwd` (absolute), `harness?` (`native`), `profile?`, `tier?`, `image?`, `set?` (options, as an order `set` takes them) | as `show`. The same id twice is one session, and its options are then left as they are                      |
-| `GET sessions/{id}`                |                                                                                                                              | `opened`, `now`, `can`, `place`                                                                             |
+| `GET sessions/{id}`                |                                                                                                                              | `opened`, `now`, `can`, `place`, `live`, `options` (with the value each has now)                            |
+| `DELETE sessions/{id}`             |                                                                                                                              | `removed`: the ids, its children with it. 409 while it works, waits or is open in a window                  |
 | `POST sessions/{id}/orders`        | `id`, `at`, `do` and its fields                                                                                              | `{"taken":true}`; `false` when nobody took it within 10 s and it still waits                                |
 | `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                   | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work |
 | `GET sessions/{id}/events?after=N` |                                                                                                                              | a stream, below                                                                                             |
-| `GET sessions/{id}/piles/{pile}`   |                                                                                                                              | bytes; `Range: bytes=a-b`, `a-` or `-n` gives 206                                                           |
+| `GET sessions/{id}/piles/{pile}`   |                                                                                                                              | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206                                |
 
 `work`, `feed` and `children` under a session belong to its worker alone, which has a ticket for them and for model calls.
 
@@ -258,7 +263,7 @@ beside every other. Its id is Claude Code's own. The process that started it rea
 - `stop` is Esc or the protocol's interrupt. `compact` is `/compact`. Model, effort, rewind and `end` are the window's:
   typed there, a model or an effort would become the person's own default.
 - A session in which nothing was said leaves nothing behind. When the window closes, the next order starts a worker that
-  goes on in the same Claude Code session; when the window opens again, that worker lets go within 25 seconds.
+  goes on in the same Claude Code session; when the window opens again, that worker lets go within a second or two.
 - Not on the deck: the dialogs at Claude Code's start, those of its sandbox's network, and sessions of its agent teams.
 
 ## `cdeck run`
