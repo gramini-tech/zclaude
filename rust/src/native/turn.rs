@@ -124,7 +124,8 @@ pub struct Loop {
 #[derive(Default)]
 struct Mind {
     went_on: u32,
-    was_empty: bool,
+    /// The last reply was none: empty, or its calls were written as text.
+    was_none: bool,
     /// The notes that a turn gets once: `promise`, `short`.
     once: BTreeSet<&'static str>,
     /// How often a hook did not let the turn end.
@@ -678,25 +679,38 @@ impl Loop {
             Err(NoReply::Failed(fault)) => return Ok(Some(TurnEnd::Failed(fault))),
         };
         self.served = Some(served);
-        if stop == Stop::Empty {
-            // It is not kept: there is nothing in it, and a reply of only reasoning cannot be sent
-            // back.
-            return Ok(if std::mem::replace(&mut mind.was_empty, true) {
-                Some(TurnEnd::Failed(
-                    Fault::new("The model answered twice with nothing.")
-                        .with_next("Say it in other words, or choose another model."),
-                ))
-            } else {
-                None
-            });
+        if matches!(stop, Stop::Empty | Stop::Written) {
+            return self.no_reply(&stop, mind);
         }
         if stop == Stop::TooLong {
             return self.too_long(cancel, mind).await;
         }
-        (mind.was_empty, mind.has_rolled) = (false, false);
+        (mind.was_none, mind.has_rolled) = (false, false);
         self.journal
             .append_timed(replied(parts.clone(), stop.clone(), kept), Some(ms))?;
         self.after(&parts, &stop, mind, cancel).await
+    }
+
+    /// A reply that is none is not kept, and is asked for once more: only reasoning cannot be sent
+    /// back, and calls written as text would teach the model to write the next ones so too.
+    fn no_reply(&mut self, stop: &Stop, mind: &mut Mind) -> Result<Option<TurnEnd>, LogError> {
+        let is_written = *stop == Stop::Written;
+        if std::mem::replace(&mut mind.was_none, true) {
+            let why = if is_written {
+                "The model wrote its tool calls as text, twice: nothing of them ran."
+            } else {
+                "The model answered twice with nothing."
+            };
+            let next = "Say it in other words, or choose another model.";
+            return Ok(Some(TurnEnd::Failed(Fault::new(why).with_next(next))));
+        }
+        if is_written {
+            self.tell(
+                "written",
+                "Your last reply wrote its tool calls out as text, so none of them ran, and it was left out here. Make them again as real tool calls.",
+            )?;
+        }
+        Ok(None)
     }
 
     /// What a reply asks for.

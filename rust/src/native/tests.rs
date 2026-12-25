@@ -587,6 +587,27 @@ async fn a_promise_that_nothing_will_keep_is_answered_once() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn calls_that_were_written_as_text_are_asked_for_again_once() {
+    let written = "<invoke name=\"shell\">\n<parameter name=\"run\">ls</parameter>\n</invoke>";
+    let mut rig = Rig::new(vec![
+        Says::Words(written),
+        Says::Words("There is nothing in it."),
+        Says::Words(written),
+        Says::Words(written),
+    ]);
+    rig.say("what is here?").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    assert_eq!(rig.requests().len(), 2);
+    assert!(rig.last_words().contains("as real tool calls"));
+    let sent = rig.requests()[1].clone();
+    assert!(!sent.contains("</invoke>"), "the model would copy it");
+
+    rig.say("and now?").await;
+    assert!(matches!(rig.end(), TurnEnd::Failed(why) if why.what.contains("as text, twice")));
+    assert_eq!(rig.requests().len(), 4);
+}
+
 /// Three and a half letters are a token in this text, near enough.
 #[test]
 fn what_every_session_starts_with_stays_small() {

@@ -384,6 +384,15 @@ impl Tokens {
 
 /// A reply billed for this many tokens more than its words can be was cut on its way.
 const MISSING: u64 = 1000;
+/// The tags in which models are taught to write a call.
+const CALL_TAGS: [&str; 6] = [
+    "invoke",
+    "tool_call",
+    "tool_calls",
+    "function",
+    "function_call",
+    "function_calls",
+];
 
 /// A part, and the text of a call's arguments, which are parsed once, at its end.
 #[derive(Debug)]
@@ -537,6 +546,15 @@ impl Reader {
             _ if !speaks => Stop::Empty,
             // By what is there: some servers say `end_turn` after a call.
             _ if has_calls => Stop::Calls,
+            Some(_)
+                if parts
+                    .iter()
+                    .rev()
+                    .find_map(words)
+                    .is_some_and(ends_in_a_call) =>
+            {
+                Stop::Written
+            }
             Some(_) => Stop::Done,
             None => return Err(Broken::Cut("the reply has no end marker".to_owned())),
         };
@@ -586,6 +604,27 @@ fn with_arguments(mut call: Call, arguments: &str) -> Call {
         call.input = Value::Object(serde_json::Map::new());
     }
     call
+}
+
+/// What a part says, when it is text with something in it.
+fn words(part: &Part) -> Option<&str> {
+    match part {
+        Part::Text { text } if !text.trim().is_empty() => Some(text),
+        _ => None,
+    }
+}
+
+/// Whether a text ends in a call that was written out and not made. Seen from GLM on a first turn.
+/// One that is shown to a reader stands in a sentence or a fence and does not end the text.
+fn ends_in_a_call(text: &str) -> bool {
+    let Some(rest) = text.trim_end().strip_suffix('>') else {
+        return false;
+    };
+    let Some((before, tag)) = rest.rsplit_once("</") else {
+        return false;
+    };
+    let name = tag.rsplit_once(':').map_or(tag, |(_, name)| name);
+    CALL_TAGS.contains(&name) && before.contains(&format!("<{tag}"))
 }
 
 #[cfg(test)]
@@ -675,6 +714,34 @@ mod tests {
         };
         for cut in 0..bytes.len() {
             assert_eq!(read(&bytes, cut), want, "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_ends_in_a_call_is_no_answer_and_one_that_shows_a_call_is() {
+        for (text, want) in [
+            (
+                "<invoke name=\"shell\">\n<parameter name=\"run\">ls</parameter>\n</invoke>\n",
+                true,
+            ),
+            (
+                "I look first.\n<tool_call>shell\n<arg_key>run</arg_key></tool_call>",
+                true,
+            ),
+            (
+                "<a:function_calls><a:invoke name=\"x\"></a:invoke></a:function_calls>",
+                true,
+            ),
+            (
+                "It is written so:\n```\n<invoke name=\"shell\"></invoke>\n```",
+                false,
+            ),
+            ("The tag </invoke> closes it.", false),
+            ("<svg><path/></svg>", false),
+            ("no opening tag </invoke>", false),
+            ("Done.", false),
+        ] {
+            assert_eq!(ends_in_a_call(text), want, "{text}");
         }
     }
 

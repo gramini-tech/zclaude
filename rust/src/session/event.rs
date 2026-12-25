@@ -257,6 +257,8 @@ pub enum Stop {
     Refused,
     /// Nothing but reasoning, or nothing at all.
     Empty,
+    /// Calls written out as text: nothing of them ran.
+    Written,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
