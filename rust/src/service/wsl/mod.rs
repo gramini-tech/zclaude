@@ -106,6 +106,10 @@ pub(super) fn run(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
             Ok(cli::exit::OK)
         }
         wanted => {
+            // Said before minutes go into the distribution.
+            if let Some(why) = system::missing(home, env) {
+                return Err(CliError::usage("cdeck itself is not installed yet.").with_hint(why));
+            }
             let folder = env
                 .get("USERPROFILE")
                 .map(PathBuf::from)

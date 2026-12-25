@@ -99,6 +99,7 @@ The program, its folder, its variables, its services and its extension are calle
 - On Windows, Sync says when it cannot make a link; it used to delete the file and report "linked".
 - On Windows a lock that was held for long could be taken by a second process, because its age was never renewed; locks
   guard, among others, the renewal of a login. Rules such as `Bash(git push *)` and `//c/Users/**` apply there too now.
+- cdeck's services on Windows have no window. Each opened a console on the desktop, and closing it ended the service.
 - On Windows a command or hook with a doubled backslash reached Git's bash with a single one. It arrives as written now.
 - A session on a model server of your own that you name is served by it whatever tier it asks for, and
   `cdeck account add` no longer warns that such a server takes no tools when it does.

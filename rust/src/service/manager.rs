@@ -143,26 +143,32 @@ impl Manager<'_> {
 
     /// The command a service runs: the installed binary, then its arguments. For a home with
     /// a pinned environment the binary is run through `env` (unix) or `cmd.exe` (Windows),
-    /// which sets it first.
+    /// which sets it first. On Windows all of it gets a console without a window: a task runs on
+    /// the person's desktop, and whoever closed its window would end the service.
     #[must_use]
     pub fn command(&self, args: &[&str]) -> Vec<String> {
         let binary = self.binary.to_string_lossy().into_owned();
         let plain = || std::iter::once(binary.clone()).chain(args.iter().map(|a| (*a).to_owned()));
-        if self.pin.is_empty() {
-            return plain().collect();
-        }
         if self.platform == Platform::Windows {
+            let head = ["conhost.exe", "--headless"].map(str::to_owned);
+            if self.pin.is_empty() {
+                return head.into_iter().chain(plain()).collect();
+            }
+            // `&&` stands right after a value, or the value would end in a blank.
             let sets = self.pin.iter().fold(String::new(), |sets, (name, value)| {
-                sets + "set \"" + name + "=" + value + "\" && "
+                sets + "set " + name + "=" + &text::cmd_word(value) + "&& "
             });
-            let words: Vec<String> = plain().map(|p| text::windows_arg(&p)).collect();
+            let words: Vec<String> = plain().map(|p| text::cmd_word(&p)).collect();
             // `cmd /s` takes off the outer quotes of the last argument and runs what is inside.
             let inner = format!("\"{sets}{}\"", words.join(" "));
-            return ["cmd.exe", "/d", "/s", "/c"]
+            return head
                 .into_iter()
-                .map(str::to_owned)
+                .chain(["cmd.exe", "/d", "/s", "/c"].map(str::to_owned))
                 .chain(std::iter::once(inner))
                 .collect();
+        }
+        if self.pin.is_empty() {
+            return plain().collect();
         }
         std::iter::once("/usr/bin/env".to_owned())
             .chain(

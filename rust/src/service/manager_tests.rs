@@ -369,11 +369,11 @@ fn a_windows_service_is_a_task_for_this_account_started_at_sign_in() {
     );
     assert!(xml.contains("<UserId>S-1-5-21-1-2-3-4</UserId>"), "{xml}");
     assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"), "{xml}");
+    assert!(xml.contains("<Command>conhost.exe</Command>"), "{xml}");
     assert!(
-        xml.contains("<Command>/Users/u/.cdeck/bin/cdeck</Command>"),
+        xml.contains("<Arguments>--headless /Users/u/.cdeck/bin/cdeck router serve</Arguments>"),
         "{xml}"
     );
-    assert!(xml.contains("<Arguments>router serve</Arguments>"), "{xml}");
     assert!(
         xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"),
         "{xml}"
@@ -598,7 +598,7 @@ fn the_renewal_is_an_hourly_task_on_windows() {
     assert_eq!(scheduled.mechanism, "task scheduler");
     assert!(
         bed.fake.log().iter().any(|l| l.starts_with(
-            "schtasks /create /tn cdeck-renew /tr /Users/u/.cdeck/bin/cdeck self renew /sc hourly /mo 1"
+            "schtasks /create /tn cdeck-renew /tr conhost.exe --headless /Users/u/.cdeck/bin/cdeck self renew /sc hourly /mo 1"
         )),
         "{:?}",
         bed.fake.log()
@@ -668,18 +668,21 @@ fn a_service_of_a_scratch_home_runs_with_that_home_and_the_account_own_home_need
         "without it the unit would run on the live home"
     );
     manager.platform = Platform::Windows;
-    manager.pin = vec![("CDECK_HOME".to_owned(), "C:\\Users\\u\\zh".to_owned())];
+    manager.pin = vec![("CDECK_HOME".to_owned(), "C:\\Users\\u v\\zh".to_owned())];
     let parts = manager.command(&["router", "serve"]);
-    assert_eq!(&parts[..4], ["cmd.exe", "/d", "/s", "/c"]);
     assert_eq!(
-        parts[4],
-        "\"set \"CDECK_HOME=C:\\Users\\u\\zh\" && /Users/u/.cdeck/bin/cdeck router serve\""
+        &parts[..6],
+        ["conhost.exe", "--headless", "cmd.exe", "/d", "/s", "/c"]
+    );
+    assert_eq!(
+        parts[6],
+        "\"set CDECK_HOME=C:\\Users\\u^ v\\zh&& /Users/u/.cdeck/bin/cdeck router serve\""
     );
     let xml = crate::service::text::service_task("d", &parts, None);
-    assert!(xml.contains("<Command>cmd.exe</Command>"), "{xml}");
+    assert!(xml.contains("<Command>conhost.exe</Command>"), "{xml}");
     assert!(
         xml.contains(
-            "<Arguments>/d /s /c \"set \"CDECK_HOME=C:\\Users\\u\\zh\" &amp;&amp; /Users/u/.cdeck/bin/cdeck router serve\"</Arguments>"
+            "<Arguments>--headless cmd.exe /d /s /c \"set CDECK_HOME=C:\\Users\\u^ v\\zh&amp;&amp; /Users/u/.cdeck/bin/cdeck router serve\"</Arguments>"
         ),
         "{xml}"
     );

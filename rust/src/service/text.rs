@@ -130,6 +130,16 @@ pub(crate) fn windows_arg(part: &str) -> String {
     }
 }
 
+/// A word as `cmd` reads it back outside quotes: `conhost` hands a command on with its inner
+/// quotes changed, so none are used.
+#[must_use]
+pub(crate) fn cmd_word(word: &str) -> String {
+    word.chars()
+        .flat_map(|c| [" &|<>^()".contains(c).then_some('^'), Some(c)])
+        .flatten()
+        .collect()
+}
+
 /// The command line after the program: every part but the first, Windows-quoted.
 #[must_use]
 pub(crate) fn windows_arguments(parts: &[String]) -> String {

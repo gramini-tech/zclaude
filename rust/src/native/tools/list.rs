@@ -78,7 +78,7 @@ impl Tool for List {
     }
 
     fn about(&self) -> &'static str {
-        "The list of what was asked and is open. `add` every ask of a message as it arrives, a question with `question: true`: only an answer closes it. `close` an item with `evidence`, the command that showed it works, as you ran it (or the word `answer` for a question you have answered in your reply); it must have succeeded after the last change to the files, and the item gets the level that it shows: compiles, checked, ran, observed, released. `drop` needs `owner_words`, what the user wrote that drops it. `note` keeps something to remember, with `when` it matters."
+        "The list of what was asked and is open. `add` every ask of a message as it arrives, a question with `question: true`: only an answer closes it. `close` an item with `evidence`, the command that showed it works, as you ran it (or the word `answer` for a question, in the reply that answers it); it must have succeeded after the last change to the files, and the item gets the level that it shows: compiles, checked, ran, observed, released. `drop` needs `owner_words`, what the user wrote that drops it. `note` keeps something to remember, with `when` it matters."
     }
 
     fn input(&self) -> Value {
@@ -240,12 +240,9 @@ fn closed(close: &Close, cx: &Cx) -> Result<String, String> {
             "{id} stays open: give `evidence`, the command that showed it works."
         ));
     }
-    let (evidence, level) = if item.question && evidence == "answer" {
+    let is_answered = evidence == "answer" || item.text.contains('?');
+    let (evidence, level) = if item.question && is_answered {
         judged(cx, |work| answered(work, &id))?
-    } else if item.question && item.text.contains('?') {
-        return Err(format!(
-            "{id} is a question: only an answer closes it. Answer it in your reply, then close it with `evidence: \"answer\"`."
-        ));
     } else {
         judged(cx, |work| shown_by(work, evidence, close.level))?
     };
@@ -289,7 +286,7 @@ fn answered(work: &Work<'_>, id: &ItemId) -> Result<(CallId, Level), String> {
         Ok((CallId("answer".to_owned()), Level::Observed))
     } else {
         Err(format!(
-            "{id} stays open: no reply since it was asked says anything. Write the answer first."
+            "{id} is a question and stays open: only an answer closes it. Close it in the reply that has your answer."
         ))
     }
 }
@@ -660,7 +657,10 @@ mod tests {
         let (ok, out) = close(&cx, "i1", "t");
         assert!(!ok && out.contains("only an answer"), "{out}");
         let (ok, out) = close(&cx, "i1", "answer");
-        assert!(!ok && out.contains("Write the answer first"), "{out}");
+        assert!(
+            !ok && out.contains("the reply that has your answer"),
+            "{out}"
+        );
         cx.journal
             .append(Body::Replied {
                 id: ItemId::fresh(),
@@ -674,6 +674,21 @@ mod tests {
             })
             .unwrap();
         assert!(close(&cx, "i1", "answer").0);
+        // Whatever is given beside an answer, it is the answer that closes.
+        list(&cx, &json!({"add": "and is it safe?"}));
+        let words = Body::Replied {
+            id: ItemId::fresh(),
+            upto: 0,
+            parts: vec![Part::Text {
+                text: "Yes.".into(),
+            }],
+            stop: Stop::Done,
+            request: None,
+            kept: None,
+        };
+        cx.journal.append(words).unwrap();
+        let (ok, out) = close(&cx, "i2", "#39 git log: be36fae");
+        assert!(ok, "{out}");
         assert_eq!(cx.journal.now().open, 0);
     }
 

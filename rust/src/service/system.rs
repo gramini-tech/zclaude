@@ -67,23 +67,32 @@ impl Parts {
     }
 }
 
+/// What keeps every service from being installed, in words: they run the installed program.
+#[must_use]
+pub fn missing(home: &Home, env: &Env) -> Option<String> {
+    let parts = Parts::new(home, env);
+    let binary = parts.binary();
+    (!binary.is_file()).then(|| {
+        format!(
+            "the cdeck binary is not installed at {}; run `cdeck self install` first",
+            binary.display()
+        )
+    })
+}
+
 /// Install one service and start it (the daemon's own service is installed from the command line, never from the daemon).
 #[must_use]
 pub fn install(home: &Home, env: &Env, def: &Def) -> Installed {
-    let parts = Parts::new(home, env);
-    if !parts.binary().is_file() {
+    if let Some(detail) = missing(home, env) {
         return Installed {
             installed: false,
             mechanism: "none",
             path: None,
-            detail: Some(format!(
-                "the cdeck binary is not installed at {}; run `cdeck self install` first",
-                parts.binary().display()
-            )),
+            detail: Some(detail),
             unchanged: false,
         };
     }
-    parts.manager(&SystemRun).install(def)
+    Parts::new(home, env).manager(&SystemRun).install(def)
 }
 
 /// Put the renewal schedule in place.
