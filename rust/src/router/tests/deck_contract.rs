@@ -135,7 +135,7 @@ impl Machine {
             env: Env::from_pairs([]),
         };
         let program = dir.path().join("fake");
-        let control = Arc::new(Control::with_app(Arc::new(areas)));
+        let control = Arc::new(Control::with_app(Arc::new(areas), &home));
         let feed = Arc::clone(&control);
         let changed = move |event| feed.events.emit(event);
         let sessions = on_threads(home, url.clone(), env, program, TOKEN, changed);
@@ -170,6 +170,10 @@ impl Machine {
             router,
             http: reqwest::Client::new(),
         }
+    }
+
+    pub fn router(&self) -> &Arc<Router> {
+        &self.router
     }
 
     /// What it announces from now on, as a page that is open hears it.

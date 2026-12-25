@@ -943,6 +943,27 @@ changed and `cdeck house undo <id>` takes it back; `house = false` in `.cdeck/pr
 [docs/harness.md](docs/harness.md) describes a session's log and the API; [docs/deck.md](docs/deck.md) says where this
 is going.
 
+### On a phone
+
+```sh
+cdeck setup phone                         # through Tailscale; or: cdeck setup phone https://deck.example.net
+cdeck setup phone "iPhone" --remove       # sign one device out; without a name, all, and the address goes too
+```
+
+It shows an address and a code. Open the address on the phone, type the code, and the same deck is there at the phone's
+width; the phone stays signed in until it has not been seen for 90 days. On an iPhone or iPad add the page to the Home
+Screen first and type the code there. Under Settings, "Phones and notices", you turn on being told, also while the page
+is closed: when a question has waited for half a minute, when a team failed and, if you want, when one has finished and
+stood still for ten minutes. A tap opens that team, on whichever machine it is.
+
+A browser takes notices only over `https`. `cdeck setup phone` has
+[Tailscale](https://tailscale.com/docs/reference/tailscale-cli/serve) pass the console on with a certificate, inside your
+own network; the phone needs Tailscale too. Certificates have to be turned on once in your network's admin page, and the
+names of the machines that use one become public in the certificate logs. A proxy of your own serves as well: give its
+address, and have it pass on `/__cdeck` with the `Host` header as it came. Notices go through the service of the
+browser's maker (Apple, Google, Mozilla), encrypted for that one browser: it sees that something came and when, and no
+word of it.
+
 ### A Windows machine
 
 Windows itself can neither keep a session's commands inside their project nor run a box. Its Linux subsystem (WSL 2) can
@@ -1435,6 +1456,10 @@ profile in needs a browser and so a terminal.
   over an encrypted VPN (Tailscale, WireGuard). The proxied paths ignore cookies entirely, so a
   hostile page in your browser cannot make the browser spend your quota; the console takes a cookie
   those paths never accept.
+- **Through the address of `cdeck setup phone` only the console and its API are reached**, never the routes to a model.
+  Who comes that way is a stranger until a code is typed: eight letters, for one device and ten minutes, and twenty wrong
+  tries end every open code. The cookie is kept only as a digest in `~/.cdeck/devices.json`, beside the key that signs
+  notices.
 - **The router's request log is metadata only**: class, target, account, model id, status, duration,
   token counts, session and purpose. No prompts and no responses, not behind a flag, and no setting turns it on. It is
   kept for 90 days.

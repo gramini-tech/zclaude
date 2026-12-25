@@ -170,7 +170,7 @@ test("an ended session is said and nothing more is read", async () => {
   await app.start();
   world.ended = true;
   await app.store.handle({ kind: "files" });
-  assert.match(read(main), /This page's session has ended: open it again with `cdeck open`\./u);
+  assert.match(read(main), /This page's session has ended: open it again with `cdeck open`, or load it/u);
   const reads = world.reads().length;
   await app.followHash("#router");
   assert.equal(world.reads().length, reads);

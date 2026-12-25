@@ -14,11 +14,12 @@ use serde_json::Value;
 
 use crate::service::defs::{self, Def};
 use crate::service::manager::SystemRun;
+use crate::service::phone;
 use crate::service::router_cmd::ask;
 use crate::service::system::{self, Parts};
 use crate::service::wsl;
 
-const PARTS: [&str; 3] = ["services", "renewal", "wsl"];
+const PARTS: [&str; 4] = ["services", "renewal", "phone", "wsl"];
 
 fn grey(text: &str) -> String {
     paint(text, Style::Grey, Stream::Stdout)
@@ -35,6 +36,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         None => status(&home, env),
         Some("services") => services(&home, env, parsed),
         Some("renewal") => renewal(&home, env, parsed),
+        Some("phone") => phone::run(&home, &SystemRun, parsed),
         Some("wsl") => wsl::run(&home, env, parsed),
         Some(other) => Err(
             CliError::usage(format!("`cdeck setup {other}` is not a part."))
@@ -73,6 +75,18 @@ fn other_area(home: &Home, env: &Env, name: &str, path: &str) -> Option<String> 
     ))
 }
 
+/// How a phone reaches the deck, and how many are signed in.
+fn phones(home: &Home, env: &Env) -> Option<String> {
+    let is = ask(home, env, "GET", "devices", &[], &Value::Null).ok()?;
+    let many = is.get("devices")?.as_array()?.len();
+    let front = is.get("front").and_then(Value::as_str);
+    Some(format!(
+        "{:<9}{}, {many} signed in",
+        "phone",
+        front.unwrap_or("no https address")
+    ))
+}
+
 fn status(home: &Home, env: &Env) -> Outcome {
     let all = ask(home, env, "GET", "setup", &[], &Value::Null)?;
     for (name, path) in [("shims", "setup/shims"), ("editor", "setup/editor")] {
@@ -107,6 +121,9 @@ fn status(home: &Home, env: &Env) -> Outcome {
     }
     cli::out(&format!("{:<9}{}", "renewal", grey("cdeck setup renewal")));
     print_renewal(all.get("renewal").unwrap_or(&Value::Null));
+    if let Some(line) = phones(home, env) {
+        cli::out(&format!("{line}  {}", grey("cdeck setup phone")));
+    }
     cli::info(
         "Routing is switched with `cdeck router on` and `off`; `cdeck router status` shows it.",
     );

@@ -21,7 +21,7 @@ const PAGE_READS = {
   router: ["router", "overview", "mode", "state", "log"],
   roles: ["roles"],
   sync: ["sync"],
-  settings: ["overview", "mode", "setup", "shims", "listen"],
+  settings: ["overview", "mode", "devices", "setup", "shims", "listen"],
   updates: ["self"],
 };
 
@@ -69,6 +69,7 @@ export const EVERYTHING = [
   "shims",
   "editor",
   "listen",
+  "devices",
   "sync",
   "self",
   "doctor",
@@ -118,6 +119,8 @@ export function createStore(api) {
     shims: null,
     editor: null,
     listen: null,
+    /** `GET devices`: which are signed in to stay, which of them is this one, and the key that notices come from. */
+    devices: null,
     /** `GET sync`, with the join requests under `requests` when sync is on (`requestsError` when they could not be read). */
     sync: null,
     /** `GET self`: the version, the latest release and how this daemon was installed. */
@@ -196,6 +199,9 @@ export function createStore(api) {
     },
     listen: async () => {
       data.listen = await api.get("/setup/listen");
+    },
+    devices: async () => {
+      data.devices = await api.get("/devices");
     },
     sync: async () => {
       const record = await api.get("/sync");

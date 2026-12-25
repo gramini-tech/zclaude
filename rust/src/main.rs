@@ -401,6 +401,7 @@ fn with_links(mut router: Router, home: &Home) -> Arc<Router> {
     router.links = Some(Arc::clone(&links));
     let router = Arc::new(router);
     tokio::spawn(cdeck::link::keeper::keep(links, Arc::clone(&router)));
+    tokio::spawn(cdeck::phone::watch(Arc::clone(&router)));
     router
 }
 
@@ -434,13 +435,14 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         std::env::current_dir().unwrap_or_default(),
     ));
     router.logins = Arc::<Machine>::clone(&machine);
-    router.control = Arc::new(cdeck::router::control::Control::with_app(Arc::new(
-        Daemon {
+    router.control = Arc::new(cdeck::router::control::Control::with_app(
+        Arc::new(Daemon {
             machine: Arc::clone(&machine),
             home: home.clone(),
             env: Env::process(),
-        },
-    )));
+        }),
+        &home,
+    ));
     let feed = Arc::clone(&router.control);
     cdeck::model::api::set_announcer(move |event| feed.events.emit(event));
     let sessions = sessions_of(&home, &router, bound)?;

@@ -372,6 +372,11 @@ const SETUP: &str = r"Connect cdeck to this machine
                                   --restart also restarts a running service onto the binary
                                   installed now (after `self install` from a new binary)
   cdeck setup renewal           a job that keeps rarely used logins from expiring
+  cdeck setup phone [<address>] the deck on a phone, over https: Tailscale passes it on, or a proxy
+                                  of your own that you name. Shows the address and a code for one
+                                  device; the page there can tell you when a team needs you.
+                                  `cdeck setup phone <device> --remove` signs one out, without a
+                                  name all of them
   cdeck setup wsl [<name>]      Windows: this machine's sessions work in its Linux subsystem, where
                                   they are kept inside their project and may have a box. Makes the
                                   distribution fit (systemd, podman, cdeck) and keeps it up from

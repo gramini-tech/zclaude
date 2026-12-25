@@ -151,7 +151,7 @@ pub fn http_server(handler: impl Fn(&Seen) -> Answer + Send + 'static) -> (Strin
                 method,
                 target,
                 headers,
-                body: String::from_utf8(body).unwrap(),
+                body: String::from_utf8_lossy(&body).into_owned(),
             };
             let answer = handler(&request);
             log.lock().unwrap().push(request);

@@ -14,6 +14,7 @@ pub(crate) mod lineage;
 pub(crate) mod manager;
 pub mod models;
 pub(crate) mod names;
+mod phone;
 pub(crate) mod renew;
 mod router_cmd;
 mod router_log;
@@ -22,6 +23,7 @@ mod schedule;
 pub(crate) mod setup;
 mod setup_cmd;
 pub mod system;
+pub(crate) mod tailscale;
 mod text;
 mod wsl;
 

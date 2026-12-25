@@ -135,7 +135,7 @@ async fn fetch(at: &str, cx: &Cx) -> Result<Done, String> {
         .header("accept", "text/markdown, text/html;q=0.9, */*;q=0.5")
         .send()
         .await
-        .map_err(|error| format!("{at}: {}", reason(&error)))?;
+        .map_err(|error| format!("{at}: {}", crate::model::api::reason(&error)))?;
     let status = response.status();
     let landed = response.url().to_string();
     let kind = response
@@ -148,7 +148,7 @@ async fn fetch(at: &str, cx: &Cx) -> Result<Done, String> {
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|error| format!("{at}: {}", reason(&error)))?
+        .map_err(|error| format!("{at}: {}", crate::model::api::reason(&error)))?
     {
         bytes.extend_from_slice(&chunk);
         if bytes.len() > PAGE_MAX {
@@ -190,18 +190,6 @@ async fn fetch(at: &str, cx: &Cx) -> Result<Done, String> {
             .insert(0, Block::text(format!("It answered {status}.")));
     }
     Ok(done)
-}
-
-/// An error without the address, which may hold more than the words around it need.
-fn reason(error: &reqwest::Error) -> String {
-    if error.is_timeout() {
-        return "it took too long".to_owned();
-    }
-    let mut inner: &dyn std::error::Error = error;
-    while let Some(source) = inner.source() {
-        inner = source;
-    }
-    inner.to_string()
 }
 
 /// The words of a page: of its main part, when it says which that is.

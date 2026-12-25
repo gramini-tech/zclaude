@@ -31,6 +31,10 @@ The program, its folder, its variables, its services and its extension are calle
   or where there is the most room. A missing project is cloned from its remote, and what was not pushed is named. A
   machine takes one team for every 4 GB of memory and starts two at a time; the rest are queued and keep what they were
   told. `cdeck run --resume <machine>/<session>` goes on with one from here.
+- **The deck on a phone.** `cdeck setup phone` gives it an address with `https`, through Tailscale or a proxy of yours,
+  and shows a code that signs one device in. It installs like an app and tells you, also while it is closed, when a
+  question waits, a team failed or, if you want, one has finished. Notices are encrypted for that one browser. Settings
+  lists the devices and signs them out.
 - Whole test suites and full builds of Native sessions run one at a time on a machine; `heavy = ["..."]` in
   `.cdeck/project.toml` adds commands.
 - A project's sessions work in a podman container when its `.cdeck/project.toml` has a `[box]`: built from the project's

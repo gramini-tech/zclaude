@@ -9,6 +9,8 @@ use std::time::Duration;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::providers::SignIn;
+use crate::service::manager::SystemRun;
+use crate::service::tailscale::Tailscale;
 
 use crate::model::time::now_ms;
 use crate::sync::devices::Device;
@@ -88,34 +90,11 @@ pub struct LoginReport {
     pub failed: Vec<(String, String)>,
 }
 
-/// This machine's name on the VPN (tailscale's `MagicDNS`), or `None`.
-fn vpn_name() -> Option<String> {
-    [
-        "tailscale",
-        "/opt/homebrew/bin/tailscale",
-        "/usr/local/bin/tailscale",
-        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-    ]
-    .into_iter()
-    .find_map(|command| {
-        let out = std::process::Command::new(command)
-            .args(["status", "--json"])
-            .output()
-            .ok()?;
-        let value: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-        let name = value
-            .pointer("/Self/DNSName")?
-            .as_str()?
-            .trim_end_matches('.')
-            .to_owned();
-        (!name.is_empty()).then_some(name)
-    })
-}
-
 /// Every name another device may reach this machine by: its VPN name first, then its host name and addresses.
 fn lan_hosts(addresses: &[String]) -> Vec<String> {
     let mut hosts: Vec<String> = Vec::new();
-    for host in vpn_name()
+    for host in Tailscale::find(&SystemRun)
+        .and_then(|vpn| vpn.name())
         .into_iter()
         .chain(std::iter::once(crate::model::router_state::hostname()))
         .chain(addresses.iter().cloned())

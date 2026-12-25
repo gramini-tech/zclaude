@@ -279,6 +279,19 @@ pub fn announce(event: Value) {
     }
 }
 
+/// Why a request failed, without its address: that may hold more than the words around it need.
+#[must_use]
+pub fn reason(error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        return "it took too long".to_owned();
+    }
+    let mut inner: &dyn std::error::Error = error;
+    while let Some(source) = inner.source() {
+        inner = source;
+    }
+    inner.to_string()
+}
+
 /// The command line's connection to the running daemon.
 pub struct Client {
     address: SocketAddr,

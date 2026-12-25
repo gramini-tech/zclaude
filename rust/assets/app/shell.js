@@ -113,6 +113,13 @@ function createActions(api, store, confirm, open) {
     api,
     confirm,
     changed: store.touch,
+    readDevices: () => store.reload(["devices"]),
+    signOut: (name) =>
+      write(
+        () => api.remove(`/devices/${enc(name)}`),
+        ["devices"],
+        () => `${name} is signed out.`,
+      ),
     /** Show another page (`profile` names the one); a write that moved a profile follows it. */
     open: (page, name = "") => open(page, name),
     check: async (name) => {
@@ -392,7 +399,8 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
 
   function drawMain(data) {
     const { message } = data;
-    const ended = "This page's session has ended: open it again with `cdeck open`.";
+    const ended =
+      "This page's session has ended: open it again with `cdeck open`, or load it again and type a code from `cdeck setup phone`.";
     const lines = [
       data.ended ? notice(ended, "error") : null,
       data.failure ? notice(data.failure, "error") : null,

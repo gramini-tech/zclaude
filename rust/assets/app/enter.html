@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cdeck</title>
+    <link rel="icon" href="/__cdeck/app/favicon.svg" />
+    <link rel="apple-touch-icon" href="/__cdeck/app/icon-192.png" />
+    <link rel="manifest" href="/__cdeck/app/manifest.webmanifest" />
+    <link rel="stylesheet" href="/__cdeck/app/app.css" />
+    <script type="module" src="/__cdeck/app/enter.js"></script>
+  </head>
+  <body class="enter">
+    <main>
+      <h1>cdeck</h1>
+      <p id="first" class="notice" hidden>
+        On an iPhone or iPad, first add this page to the Home Screen (Share, then Add to Home Screen), open cdeck there,
+        and type the code there: only then can it tell you when a team needs you.
+      </p>
+      <form id="form" class="form">
+        <label class="field"
+          ><span>The code that <code>cdeck setup phone</code> shows</span>
+          <input
+            id="code"
+            name="code"
+            autocomplete="one-time-code"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+            required
+          />
+        </label>
+        <div class="actions"><button class="btn primary" type="submit">Sign in</button></div>
+        <p id="note" role="status"></p>
+      </form>
+      <p class="muted">On the machine itself, <code>cdeck open</code> needs no code.</p>
+    </main>
+  </body>
+</html>

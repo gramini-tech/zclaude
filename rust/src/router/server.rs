@@ -71,7 +71,7 @@ pub struct Router {
     pub sessions: Option<Arc<crate::router::sessions::Sessions>>,
     /// The other machines; `None` where there are none to be had (tests of the router alone).
     pub links: Option<Arc<crate::link::Links>>,
-    client: reqwest::Client,
+    pub(crate) client: reqwest::Client,
     started: Instant,
     port: AtomicU64,
     served: AtomicU64,
@@ -404,6 +404,86 @@ fn tokio_stream_of(
     })
 }
 
+/// One request to the control plane: from a page, the command line or a session's `worker`.
+async fn control(
+    router: &Arc<Router>,
+    request: Request<Incoming>,
+    path: &str,
+    worker: Option<crate::session::ids::SessionId>,
+    is_front: bool,
+) -> Response<Body> {
+    let about_sessions = router.sessions.as_ref().and_then(|sessions| {
+        Some((
+            sessions,
+            crate::router::sessions::http::Asked::of(request.method(), path)?,
+        ))
+    });
+    if let Some((sessions, asked)) = &about_sessions
+        && let Some(own) = asked.worker_of()
+    {
+        if worker.as_ref() != Some(own) {
+            return crate::router::control::send(
+                StatusCode::UNAUTHORIZED,
+                &json!({ "error": "only that session's worker may ask this" }),
+            );
+        }
+        return crate::router::sessions::http::answer(sessions, asked.clone(), request).await;
+    }
+    let own = crate::router::control::OWN_API
+        .iter()
+        .any(|p| path.strip_prefix("/__cdeck") == Some(p));
+    let to_app = path.starts_with("/__cdeck/api/") && !own;
+    // Answered here, or admitted to the app; nothing borrowed from the request outlives this block.
+    let (admitted, origin) = {
+        let state = || state_of(router);
+        let asked = crate::router::control::Asked {
+            method: request.method(),
+            path,
+            query: request.uri().query(),
+            headers: request.headers(),
+        };
+        let context = crate::router::control::Context {
+            token: &router.token,
+            port: router.port(),
+            host: request
+                .headers()
+                .get(http::header::HOST)
+                .and_then(|h| h.to_str().ok())
+                .unwrap_or("127.0.0.1"),
+            is_front,
+            now_ms: crate::model::time::now_ms().unsigned_abs(),
+            state: &state,
+        };
+        let is_code = path == "/__cdeck/app/enter" && request.method() == http::Method::POST;
+        let admitted = if to_app {
+            router.control.admit(&asked, &context).map(Some)
+        } else if is_code {
+            Ok(None)
+        } else {
+            Err(router.control.handle(&asked, &context))
+        };
+        (admitted, context.origin())
+    };
+    let who = match admitted {
+        Ok(Some(who)) => who,
+        Ok(None) => {
+            return crate::phone::enter(&router.control.devices, request, &origin).await;
+        }
+        Err(response) => return response,
+    };
+    if let Some(rest) = path.strip_prefix("/__cdeck/api/devices")
+        && let Some(rest) = rest
+            .strip_prefix('/')
+            .or(Some(rest).filter(|r| r.is_empty()))
+    {
+        return crate::phone::answer(router, &who, request, rest, is_front).await;
+    }
+    if let Some((sessions, asked)) = about_sessions {
+        return crate::router::sessions::http::answer(sessions, asked, request).await;
+    }
+    return beyond(router, request, path).await;
+}
+
 /// One request. A loopback peer is this machine and is treated as before; a peer
 /// from the network (LAN, VPN) must name this machine by an IP address or one of
 /// its own names (so a rebinding page cannot reach it), and its data-plane
@@ -422,9 +502,15 @@ async fn handle(
         Peer::Address(peer) => Some(peer.ip().is_loopback()),
         Peer::Socket => None,
     };
-    let local = from == Some(true);
     let host = request.headers().get(http::header::HOST);
+    // Through the address with `https`: a proxy on this machine or another passes it on, so the
+    // peer says nothing about who asks. It leads to the page and to nothing else.
+    let is_front = host
+        .and_then(|host| host.to_str().ok())
+        .is_some_and(|host| router.control.devices.is_front(host));
+    let local = from == Some(true);
     let named = match from {
+        _ if is_front => path.starts_with("/__cdeck/app") || path.starts_with("/__cdeck/api/"),
         Some(true) => loopback_host(host, router.port()),
         Some(false) => network_host(host, router.port(), &router.names),
         None => false,
@@ -443,56 +529,7 @@ async fn handle(
     }
     // The control plane is not counted as served (Node counts the data plane only).
     if path.starts_with("/__cdeck/") {
-        let about_sessions = router.sessions.as_ref().and_then(|sessions| {
-            Some((
-                sessions,
-                crate::router::sessions::http::Asked::of(request.method(), &path)?,
-            ))
-        });
-        if let Some((sessions, asked)) = &about_sessions
-            && let Some(own) = asked.worker_of()
-        {
-            if worker.as_ref() != Some(own) {
-                return crate::router::control::send(
-                    StatusCode::UNAUTHORIZED,
-                    &json!({ "error": "only that session's worker may ask this" }),
-                );
-            }
-            return crate::router::sessions::http::answer(sessions, asked.clone(), request).await;
-        }
-        let own = crate::router::control::OWN_API
-            .iter()
-            .any(|p| path.strip_prefix("/__cdeck") == Some(p));
-        let to_app = path.starts_with("/__cdeck/api/") && !own;
-        // Answered here, or admitted to the app; nothing borrowed from the request outlives this block.
-        let refused = {
-            let state = || state_of(router);
-            let asked = crate::router::control::Asked {
-                method: request.method(),
-                path: &path,
-                query: request.uri().query(),
-                headers: request.headers(),
-            };
-            let context = crate::router::control::Context {
-                token: &router.token,
-                port: router.port(),
-                host: host.and_then(|h| h.to_str().ok()).unwrap_or("127.0.0.1"),
-                now_ms: crate::model::time::now_ms().unsigned_abs(),
-                state: &state,
-            };
-            if to_app {
-                router.control.admit(&asked, &context).err()
-            } else {
-                Some(router.control.handle(&asked, &context))
-            }
-        };
-        if let Some(response) = refused {
-            return response;
-        }
-        if let Some((sessions, asked)) = about_sessions {
-            return crate::router::sessions::http::answer(sessions, asked, request).await;
-        }
-        return beyond(router, request, &path).await;
+        return control(router, request, &path, worker, is_front).await;
     }
     if worker.is_some() && path != "/v1/messages" {
         return fail(

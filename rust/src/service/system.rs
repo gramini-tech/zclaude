@@ -238,6 +238,12 @@ pub fn remove_all(home: &Home, env: &Env, run: &dyn Run) -> Removal {
     if manager.renewal_status().installed {
         removal.remaining.push("renewal".to_owned());
     }
+    // Asked only where a phone was set up: Tailscale is not this program's.
+    if crate::phone::devices::Devices::of(home).front().is_some()
+        && super::phone::take_back(run).is_some()
+    {
+        removal.removed.push("phone".to_owned());
+    }
     removal
 }
 

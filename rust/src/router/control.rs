@@ -18,11 +18,11 @@ type Body = UnsyncBoxBody<Bytes, std::io::Error>;
 const TICKET_MS: u64 = 60_000;
 const SESSION_MS: u64 = 12 * 60 * 60 * 1000;
 const RECENT_CAP: usize = 500;
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
 /// The app's own page may be framed by the editor's webview (and the workbench that hosts it, which
 /// frame-ancestors checks too) and by nothing else. A frame is
 /// cross-site, so only a session minted for it (`ticket?embed=1`) has cookies a frame can send.
-const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; frame-ancestors vscode-webview: vscode-file:; base-uri 'none'";
+const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; form-action 'none'; frame-ancestors vscode-webview: vscode-file:; base-uri 'none'";
 
 /// Who is asking.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +61,8 @@ pub const OWN_API: [&str; 3] = ["/api/state", "/api/overview", "/api/log"];
 pub struct Control {
     /// Ticket to (expiry, whether the page it opens is framed by the editor).
     tickets: Mutex<HashMap<String, (u64, bool)>>,
+    /// The phones and browsers that are signed in to stay.
+    pub devices: std::sync::Arc<crate::phone::devices::Devices>,
     /// Session id to (expiry, CSRF value).
     sessions: Mutex<HashMap<String, (u64, String)>>,
     /// The ledger rows this router recorded, newest last (Node's in-memory ring).
@@ -160,6 +162,7 @@ macro_rules! module {
 
 const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
+const PNG: &str = "image/png";
 const HTML: &str = "text/html; charset=utf-8";
 
 /// The pages, compiled into the binary from this crate's own assets: no Node,
@@ -179,6 +182,23 @@ const PAGE: &[(&str, &str, &[u8])] = &[
         "image/svg+xml",
         include_bytes!("../../assets/favicon.svg"),
     ),
+    (
+        "/app/manifest.webmanifest",
+        "application/manifest+json",
+        include_bytes!("../../assets/app/manifest.webmanifest"),
+    ),
+    (
+        "/app/icon-192.png",
+        PNG,
+        include_bytes!("../../assets/app/icon-192.png"),
+    ),
+    (
+        "/app/icon-512.png",
+        PNG,
+        include_bytes!("../../assets/app/icon-512.png"),
+    ),
+    module!("worker.js"),
+    module!("enter.js"),
     module!("api.js"),
     module!("app.js"),
     module!("asks.js"),
@@ -186,6 +206,7 @@ const PAGE: &[(&str, &str, &[u8])] = &[
     module!("dom.js"),
     module!("format.js"),
     module!("markdown.js"),
+    module!("notices.js"),
     module!("reading.js"),
     module!("shell.js"),
     module!("state.js"),
@@ -193,6 +214,7 @@ const PAGE: &[(&str, &str, &[u8])] = &[
     module!("pages/add.js"),
     module!("pages/composer.js"),
     module!("pages/deck.js"),
+    module!("pages/devices.js"),
     module!("pages/lock.js"),
     module!("pages/login-panel.js"),
     module!("pages/overview.js"),
@@ -210,6 +232,45 @@ const PAGE: &[(&str, &str, &[u8])] = &[
     module!("pages/team-log.js"),
     module!("pages/updates.js"),
 ];
+
+/// What a browser gets that is not signed in: the page that takes a code, and what makes it an app
+/// of its own. A phone reads the last two without a cookie.
+const ENTER: &[u8] = include_bytes!("../../assets/app/enter.html");
+const FOR_ANYBODY: [&str; 6] = [
+    "/app/app.css",
+    "/app/favicon.svg",
+    "/app/icon-192.png",
+    "/app/icon-512.png",
+    "/app/manifest.webmanifest",
+    "/app/enter.js",
+];
+/// The cookie that a page shows, and the one that it reads and repeats with each write.
+const PAGE_COOKIE: &str = "cdeck_router_ui";
+const CSRF_COOKIE: &str = "cdeck_router_csrf";
+
+fn page_of(path: &str) -> Option<Response<Body>> {
+    let (_, kind, bytes) = PAGE.iter().find(|(served, ..)| *served == path)?;
+    Some(reply(StatusCode::OK, kind, Bytes::from_static(bytes)))
+}
+
+/// The page's session, as its cookie names it.
+#[must_use]
+pub fn page_id(headers: &HeaderMap) -> Option<&str> {
+    cookie(headers, PAGE_COOKIE)
+}
+
+/// Sign the page in that gets this answer.
+pub fn cookies(headers: &mut HeaderMap, (id, csrf): (&str, &str), site: &str, lasts_ms: u64) {
+    let age = lasts_ms / 1000;
+    for cookie in [
+        format!("{PAGE_COOKIE}={id}; Path=/__cdeck/; HttpOnly; {site}; Max-Age={age}"),
+        format!("{CSRF_COOKIE}={csrf}; Path=/__cdeck/; {site}; Max-Age={age}"),
+    ] {
+        if let Ok(value) = HeaderValue::from_str(&cookie) {
+            headers.append("set-cookie", value);
+        }
+    }
+}
 
 fn random_id() -> String {
     let mut bytes = [0u8; 24];
@@ -297,17 +358,30 @@ pub struct Context<'a> {
     pub port: u16,
     /// The `Host` the caller named (already checked), so a link minted over the LAN opens over the LAN.
     pub host: &'a str,
+    /// It came by the address with `https` that `cdeck setup phone` was given.
+    pub is_front: bool,
     pub now_ms: u64,
     /// `/api/state`'s body, built by the router (table, accounts, sitting out).
     pub state: &'a dyn Fn() -> Value,
 }
 
-impl Control {
-    /// A control plane whose page reads `app`.
+impl Context<'_> {
+    /// Where the page that is asked for lives, as a browser names it.
     #[must_use]
-    pub fn with_app(app: std::sync::Arc<dyn App>) -> Self {
+    pub fn origin(&self) -> String {
+        let scheme = if self.is_front { "https" } else { "http" };
+        format!("{scheme}://{}", self.host)
+    }
+}
+
+impl Control {
+    /// A control plane whose page reads `app`, and that keeps who is signed in under `home`.
+    #[must_use]
+    pub fn with_app(app: std::sync::Arc<dyn App>, home: &crate::model::paths::Home) -> Self {
+        let devices = crate::phone::devices::Devices::of(home);
         Self {
             app: Some(app),
+            devices: std::sync::Arc::new(devices),
             ..Self::default()
         }
     }
@@ -334,13 +408,17 @@ impl Control {
         if bearer.is_some_and(|b| same(b.trim(), token)) {
             return Some(Principal::Cli);
         }
-        let id = cookie(headers, "cdeck_router_ui")?;
-        let sessions = self
+        let id = page_id(headers)?;
+        let session = self
             .sessions
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (until, csrf) = sessions.get(id)?;
-        (*until > now).then(|| Principal::Ui { csrf: csrf.clone() })
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .filter(|(until, _)| *until > now)
+            .map(|(_, csrf)| csrf.clone());
+        session
+            .or_else(|| self.devices.known(id, now).map(|(_, csrf)| csrf))
+            .map(|csrf| Principal::Ui { csrf })
     }
 
     /// The app the API calls go to.
@@ -378,7 +456,7 @@ impl Control {
                 .unwrap_or_default()
         };
         let origin = header("origin");
-        if !origin.is_empty() && origin != format!("http://{}", context.host) {
+        if !origin.is_empty() && origin != context.origin() {
             return Err(error(
                 StatusCode::FORBIDDEN,
                 "that origin is not this daemon",
@@ -413,7 +491,16 @@ impl Control {
         {
             return self.open_page(ticket, now);
         }
+        if route.0 == "GET"
+            && FOR_ANYBODY.contains(&route.1)
+            && let Some(served) = page_of(route.1)
+        {
+            return served;
+        }
         let Some(principal) = self.principal(asked.headers, context.token, now) else {
+            if let ("GET", "/app") = route {
+                return reply(StatusCode::UNAUTHORIZED, HTML, Bytes::from_static(ENTER));
+            }
             return error(
                 StatusCode::UNAUTHORIZED,
                 "open this page with `cdeck router open`",
@@ -435,21 +522,26 @@ impl Control {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .insert(ticket.clone(), (now + TICKET_MS, embed));
-                let url = format!("http://{}/__cdeck/app?ticket={ticket}", context.host);
+                let url = format!("{}/__cdeck/app?ticket={ticket}", context.origin());
                 send(
                     StatusCode::OK,
                     &json!({ "ticket": ticket, "url": url, "expiresInMs": TICKET_MS }),
                 )
             }
             ("GET", page) if PAGE.iter().any(|(path, ..)| *path == page) => {
-                let Some((_, kind, bytes)) = PAGE.iter().find(|(path, ..)| *path == page) else {
+                let Some(mut served) = page_of(page) else {
                     return error(StatusCode::NOT_FOUND, "no such endpoint");
                 };
-                let mut served = reply(StatusCode::OK, kind, Bytes::from_static(bytes));
-                if page == "/app"
-                    && let Ok(csp) = HeaderValue::from_str(APP_CSP)
-                {
-                    served.headers_mut().insert("content-security-policy", csp);
+                match page {
+                    "/app" => self.open(&mut served, asked, context),
+                    // The worker answers for the page above its own folder too.
+                    "/app/worker.js" => {
+                        served.headers_mut().insert(
+                            "service-worker-allowed",
+                            HeaderValue::from_static("/__cdeck/app"),
+                        );
+                    }
+                    _ => {}
                 }
                 served
             }
@@ -477,26 +569,42 @@ impl Control {
                 }
                 send(StatusCode::OK, &overview)
             }
-            ("GET", "/api/log") => {
-                let asked_n = asked
-                    .query
-                    .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("n=")))
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .filter(|n| *n > 0)
-                    .unwrap_or(50);
-                let recent = self
-                    .recent
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let entries: Vec<Value> = recent
-                    .iter()
-                    .rev()
-                    .take(asked_n.min(RECENT_CAP))
-                    .cloned()
-                    .collect();
-                send(StatusCode::OK, &json!({ "entries": entries }))
-            }
+            ("GET", "/api/log") => self.log(asked),
             _ => error(StatusCode::NOT_FOUND, "no such endpoint"),
+        }
+    }
+
+    /// The newest requests, 50 of them where it is not said how many.
+    fn log(&self, asked: &Asked<'_>) -> Response<Body> {
+        let wanted = asked
+            .query
+            .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("n=")))
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(50);
+        let recent = self
+            .recent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let newest = recent.iter().rev().take(wanted.min(RECENT_CAP));
+        let entries: Vec<Value> = newest.cloned().collect();
+        send(StatusCode::OK, &json!({ "entries": entries }))
+    }
+
+    /// The app's own page: it may be framed by the editor, and a device that is signed in to stay
+    /// stays for as long again from now.
+    fn open(&self, served: &mut Response<Body>, asked: &Asked<'_>, context: &Context<'_>) {
+        let headers = served.headers_mut();
+        headers.insert("content-security-policy", HeaderValue::from_static(APP_CSP));
+        if let Some(id) = page_id(asked.headers)
+            && let Some((_, csrf)) = self.devices.known(id, context.now_ms)
+        {
+            let site = if context.is_front {
+                "SameSite=Strict; Secure"
+            } else {
+                "SameSite=Strict"
+            };
+            cookies(headers, (id, &csrf), site, crate::phone::devices::STAYS_MS);
         }
     }
 
@@ -524,7 +632,6 @@ impl Control {
             "text/plain; charset=utf-8",
             Bytes::new(),
         );
-        let age = SESSION_MS / 1000;
         // Framed by the editor: a cross-site context, where only a partitioned cookie is sent back.
         let site = if embed {
             "SameSite=None; Secure; Partitioned"
@@ -533,14 +640,7 @@ impl Control {
         };
         let headers = response.headers_mut();
         headers.insert("location", HeaderValue::from_static("/__cdeck/app"));
-        for cookie in [
-            format!("cdeck_router_ui={id}; Path=/__cdeck/; HttpOnly; {site}; Max-Age={age}"),
-            format!("cdeck_router_csrf={csrf}; Path=/__cdeck/; {site}; Max-Age={age}"),
-        ] {
-            if let Ok(value) = HeaderValue::from_str(&cookie) {
-                headers.append("set-cookie", value);
-            }
-        }
+        cookies(headers, (&id, &csrf), site, SESSION_MS);
         response
     }
 }
@@ -611,6 +711,7 @@ mod tests {
             token: TOKEN,
             port: 34_317,
             host: "127.0.0.1:34317",
+            is_front: false,
             now_ms: 1_000,
             state: &state,
         };
@@ -665,6 +766,7 @@ mod tests {
             token: TOKEN,
             port: 34_317,
             host: "127.0.0.1:34317",
+            is_front: false,
             now_ms: 1_000,
             state: &state,
         };
@@ -753,6 +855,7 @@ mod tests {
             token: TOKEN,
             port: 34_317,
             host: "127.0.0.1:34317",
+            is_front: false,
             now_ms: 1_000,
             state: &state,
         };
@@ -831,6 +934,7 @@ mod tests {
             token: TOKEN,
             port: 1,
             host: "127.0.0.1:1",
+            is_front: false,
             now_ms: 1,
             state: &state,
         };

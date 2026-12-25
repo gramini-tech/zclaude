@@ -55,6 +55,7 @@ export function daemon() {
           detail: "an hour old",
         },
       },
+      devices: { devices: [], key: "BEtFWQ", front: null },
       profiles: [WORK],
       "profiles/work": { ...WORK, binding: { state: "unbound" } },
       // `GET providers`: seven of what `cdeck account providers --json` prints.

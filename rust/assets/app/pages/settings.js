@@ -5,6 +5,7 @@
 import { button, el, facts, labelled, select, table } from "../dom.js";
 import { dateTime } from "../format.js";
 import { buttonRow, head, link, notice, pill, section } from "../ui.js";
+import { createDevices } from "./devices.js";
 import { killSwitch, modeForm } from "./router.js";
 
 export const SHIMS_OFF_QUESTION =
@@ -131,8 +132,9 @@ function listenBlock(data, actions, draft) {
 
 export function createSettingsPage(actions) {
   const draft = {};
+  const devices = createDevices(actions);
   return {
-    render(data) {
+    render(data, { now } = {}) {
       const routerLink = el(
         "p",
         { class: "muted" },
@@ -146,6 +148,7 @@ export function createSettingsPage(actions) {
         head("Settings"),
         modeForm(data.mode, actions),
         killSwitch(data.overview, actions),
+        devices.render(data.devices, now),
         renewalBlock(data, actions),
         shimsBlock(data, actions),
         editorBlock(data, actions),

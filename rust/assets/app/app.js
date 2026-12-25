@@ -2,12 +2,14 @@
 // only starts the shell: the pages, the store and the writes live in shell.js.
 
 import { followEvents, createApi } from "./api.js";
+import { keepUp } from "./notices.js";
 import { createApp } from "./shell.js";
 
 const TICK_MS = 30_000;
 
+const api = createApi();
 const app = createApp({
-  api: createApi(),
+  api,
   confirm: (question) => confirm(question),
 });
 app.mount({
@@ -22,6 +24,9 @@ setInterval(() => {
 }, TICK_MS);
 addEventListener("hashchange", () => app.followHash(location.hash));
 await app.start();
+keepUp(api, (hash) => {
+  location.hash = hash;
+});
 
 // Every write the daemon makes is announced here; the open page re-reads its
 // own data on each one, and again whenever the feed reconnects.

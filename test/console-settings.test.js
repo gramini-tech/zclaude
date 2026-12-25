@@ -44,7 +44,15 @@ test("settings reads the mode, the kill switch, the schedule, the shims, the lis
   const { app, main } = boot(world, { hash: "#settings" });
   await app.start();
   await settled();
-  assert.deepEqual(reads(world), ["/mode", "/overview", "/setup", "/setup/editor", "/setup/listen", "/setup/shims"]);
+  assert.deepEqual(reads(world), [
+    "/devices",
+    "/mode",
+    "/overview",
+    "/setup",
+    "/setup/editor",
+    "/setup/listen",
+    "/setup/shims",
+  ]);
   const text = read(main);
   assert.match(text, /^Settings Permission mode/u);
   assert.match(text, /Kill switch/u);

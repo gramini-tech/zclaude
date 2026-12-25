@@ -15,6 +15,7 @@ pub mod kill_switch;
 pub mod launch;
 pub mod lock;
 pub mod logger;
+pub mod p256;
 pub mod pairs;
 pub mod paths;
 pub mod proc;

@@ -16,6 +16,7 @@ pub mod mcp;
 pub mod model;
 pub mod native;
 pub mod ops;
+pub mod phone;
 pub mod providers;
 pub mod router;
 pub mod service;
