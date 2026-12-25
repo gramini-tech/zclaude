@@ -8,6 +8,7 @@ use serde_json::json;
 use super::http::off;
 use super::{Reply, Sessions, locked};
 use crate::model::api::ApiError;
+use crate::session::container::Room;
 use crate::session::ids::SessionId;
 use crate::session::log;
 use crate::session::reading::{Glance, State, live};
@@ -54,6 +55,7 @@ impl Sessions {
             for id in &ids {
                 std::fs::remove_dir_all(log::dir_of(&home, id)?)
                     .map_err(|error| ApiError::internal(error.to_string()))?;
+                Room::forget(&home, id);
             }
             Ok(())
         })

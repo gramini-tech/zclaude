@@ -56,6 +56,18 @@ pub fn is_agreed(at: &Places) -> bool {
     record(at).is_some_and(|r| r.yes)
 }
 
+/// What the person agreed to here holds in the project's container too, whose cdeck keeps its own
+/// folder at `inside`.
+pub fn carry(at: &Places, inside: &Path) {
+    let there = Places {
+        home: inside.to_owned(),
+        ..at.clone()
+    };
+    if at.is_trusted() && record(&there).is_none() {
+        keep(&there, mark_of(&at.root), true);
+    }
+}
+
 /// cdeck is about to make the project's `.cdeck/` itself. Where the project brings nothing else
 /// along, what is in there is no stranger's, so nobody is asked about it.
 pub fn is_ours(at: &Places) {

@@ -394,7 +394,12 @@ impl Fact for Leave {
             .flatten()
             .filter_map(Value::as_str)
             .collect();
+        let is_boxed = here.cx.journal.opened().image.is_some();
         let fence = match now.get("missing").and_then(Value::as_str) {
+            _ if is_boxed => format!(
+                "You work in a container: {}, your home folder, which stays from one session to the next, and temporary folders can be written, and nothing else. A program that is missing goes into the home folder, or for good into what the project's `[box]` in .cdeck/project.toml is built from.",
+                writes.join(", ")
+            ),
             Some(why) => format!(
                 "Nothing holds commands back on this machine ({why}): write only in {} and in temporary folders.",
                 writes.join(", ")

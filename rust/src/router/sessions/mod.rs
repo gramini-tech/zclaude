@@ -31,6 +31,7 @@ use crate::model::paths::Home;
 use crate::model::registry::Registry;
 use crate::native::team::Brief;
 use crate::native::tools::look::media_type;
+use crate::session::container::{self, Room};
 use crate::session::event::{Author, Body, FORMAT, Fault, Opened, TurnEnd};
 use crate::session::ids::{AskId, OrderId, PileId, SessionId};
 use crate::session::journal::Journal;
@@ -188,8 +189,11 @@ pub struct Open {
     pub harness: Option<String>,
     pub profile: Option<String>,
     pub tier: Option<String>,
-    /// The container image to work in.
+    /// The container image to work in, or `none`; without it, what the project says.
     pub image: Option<String>,
+    /// The container of the session that this one comes from: its own is the same.
+    #[serde(skip)]
+    pub room: Option<Room>,
     /// What the harness is set to from the start, such as its `mode`.
     #[serde(default)]
     pub set: BTreeMap<String, Value>,
@@ -280,13 +284,16 @@ impl Sessions {
             )));
         }
         self.check_account(known.id(), open.profile.as_deref(), &open.cwd)?;
-        if let Some(image) = &open.image {
-            let person = self.env.get("HOME").map(std::path::PathBuf::from);
-            if let Some(why) =
-                crate::session::container::refusal(&self.home, person.as_deref(), &open.cwd, image)
-            {
-                return Err(ApiError::invalid(why));
-            }
+        let works_in = match open.room {
+            Some(room) => Some(room),
+            None => Room::of(&self.home, &self.env, &open.cwd, open.image.as_deref())
+                .map_err(ApiError::invalid)?,
+        };
+        if let Some(why) = works_in
+            .as_ref()
+            .and_then(|room| container::refusal(&self.home, &self.env, room))
+        {
+            return Err(ApiError::invalid(why));
         }
         self.tidy();
         let parent = open.born.map(|(parent, _)| parent);
@@ -304,11 +311,15 @@ impl Sessions {
             harness: known.id().to_owned(),
             profile: open.profile,
             tier: open.tier,
-            image: open.image,
+            image: works_in.as_ref().map(|room| room.image.clone()),
         };
         match Writer::open(&self.home, opened) {
             // Only the first time: opened again, it is the same session, as it is by now.
             Ok(mut writer) if writer.last() == 1 => {
+                if let Some(room) = &works_in {
+                    room.keep(&self.home, &open.id)
+                        .map_err(|error| ApiError::internal(error.to_string()))?;
+                }
                 for body in first {
                     writer.append(body)?;
                 }

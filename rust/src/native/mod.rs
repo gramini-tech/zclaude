@@ -15,6 +15,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::ask::{Ask, Field};
 use crate::session::block::Block;
+use crate::session::container::wire;
 use crate::session::event::{Author, Body, Event, Fault, Later, RunEnd, TurnEnd};
 use crate::session::ids::{CallId, PileId};
 use crate::session::journal::Journal;
@@ -138,15 +139,20 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
     let env = shell_env::find(&start.env, boot.settings.env());
     let folder = start.journal.home().sessions().join(&opened.id.0);
     let is_contained = opened.image.is_some();
-    let place = (!is_contained).then(|| plan::Place {
-        cdeck: start.program.clone(),
-        env: Arc::clone(&env),
-        cwd: opened.cwd.clone(),
-        folder,
-        id: opened.id.clone(),
-        home: start.journal.home().clone(),
-    });
-    let asker = Asker::new(model::Model::new(start.models.clone()), place);
+    let reach = if is_contained {
+        let home = start.journal.home().clone();
+        wire::outside().map(|wire| plan::Reach::Outside(wire, home))
+    } else {
+        Some(plan::Reach::Here(plan::Place {
+            cdeck: start.program.clone(),
+            env: Arc::clone(&env),
+            cwd: opened.cwd.clone(),
+            folder,
+            id: opened.id.clone(),
+            home: start.journal.home().clone(),
+        }))
+    };
+    let asker = Asker::new(model::Model::new(start.models.clone()), reach);
     let events = start.journal.events().map_err(fault)?;
     let gate = Arc::new(Gate::new(
         gate::Parts {

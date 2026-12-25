@@ -227,7 +227,15 @@ function createTeam(id, actions, draft) {
     const { opened } = view;
     if (!opened) return;
     const count = view.open + view.closed > 0 ? `${view.closed}/${view.open + view.closed} done` : "";
-    facts.textContent = [project(opened.cwd), opened.machine, opened.harness, opened.profile, opened.tier, count]
+    facts.textContent = [
+      project(opened.cwd),
+      opened.machine,
+      opened.image && "in a box",
+      opened.harness,
+      opened.profile,
+      opened.tier,
+      count,
+    ]
       .filter(Boolean)
       .join(" · ");
   }

@@ -8,6 +8,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::time::Instant;
@@ -22,6 +23,7 @@ use crate::native::drive::Wish;
 use crate::native::model::{Broken, NoReply, Reader, Reply, Step, words_only};
 use crate::native::shell_env;
 use crate::native::tools::shell::ShellEnv;
+use crate::session::container::wire::Wire;
 use crate::session::event::{Fault, Kept, Part, Stop, calls};
 use crate::session::ids::{ItemId, SessionId};
 
@@ -64,8 +66,26 @@ pub struct Place {
     pub home: Home,
 }
 
-/// What a program is started for.
+/// Who starts them: this process, or the one outside the container that it is in.
 #[derive(Debug, Clone)]
+pub enum Reach {
+    Here(Place),
+    /// With cdeck's folder as it is in here.
+    Outside(Arc<Wire>, Home),
+}
+
+impl Reach {
+    #[must_use]
+    pub const fn home(&self) -> &Home {
+        match self {
+            Self::Here(place) => &place.home,
+            Self::Outside(_, home) => home,
+        }
+    }
+}
+
+/// What a program is started for.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Wanted {
     pub plan: String,
     pub wish: Wish,
@@ -75,7 +95,7 @@ pub struct Wanted {
     /// Go on from this reply.
     pub from: Option<Kept>,
     /// What it asks for, where that is no turn of the session's own.
-    pub why: Option<&'static str>,
+    pub why: Option<String>,
 }
 
 /// The program at work.
@@ -98,53 +118,65 @@ pub struct PlanProgram {
     has_spoken: bool,
 }
 
+/// What starts it. `session`: its own name for the conversation.
+pub(crate) fn command_for(
+    place: &Place,
+    session: &str,
+    wanted: &Wanted,
+) -> Result<Command, String> {
+    let vars = shell_env::wait(&place.env).ok_or("the shell does not say its variables")?;
+    let text = joined(&wanted.system);
+    let name: String = hex(&Sha256::digest(&text)).chars().take(16).collect();
+    let system = place.folder.join(format!("system-{name}.txt"));
+    std::fs::write(&system, text).map_err(|e| e.to_string())?;
+    let model = word_of(&place.home, &wanted.wish.tier);
+    let mut command = Command::new(&place.cdeck);
+    command
+        .args(program::through(&place.cdeck, Some(&wanted.plan)))
+        .args(program::STREAMS)
+        .arg("--system-prompt-file")
+        .arg(&system)
+        .args(["--tools", "", "--strict-mcp-config", "--mcp-config"])
+        .arg(json!({ "mcpServers": { SERVER: { "type": "sdk", "name": SERVER } } }).to_string())
+        .args(["--allowedTools", "mcp__cdeck", "--setting-sources", ""])
+        .args(model.map_or(vec![], |w| vec!["--model".into(), w]))
+        .args(
+            wanted
+                .wish
+                .effort
+                .iter()
+                .flat_map(|effort| ["--effort", effort]),
+        );
+    match &wanted.from {
+        Some(kept) => command.args(["--resume", session, "--resume-session-at", &kept.at]),
+        None => command.args(["--session-id", session]),
+    };
+    command
+        .current_dir(&place.cwd)
+        .env_clear()
+        .envs(vars.iter().map(|(name, value)| (name, value)))
+        .envs(SET)
+        .env(SESSION, place.id.as_str())
+        .envs(wanted.why.iter().map(|why| (WHY, why)))
+        .env("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH", "100000");
+    Ok(command)
+}
+
 impl PlanProgram {
     /// Start it. This waits for the person's shell to say its variables.
-    pub fn start(place: &Place, wanted: Wanted) -> Result<Self, Fault> {
+    pub fn start(reach: &Reach, wanted: Wanted) -> Result<Self, Fault> {
         let not = |why: String| Fault::new(format!("Claude Code could not be started: {why}"));
-        let vars = shell_env::wait(&place.env)
-            .ok_or_else(|| not("the shell does not say its variables".to_owned()))?;
-        let text = joined(&wanted.system);
-        let name: String = hex(&Sha256::digest(&text)).chars().take(16).collect();
-        let system = place.folder.join(format!("system-{name}.txt"));
-        std::fs::write(&system, text).map_err(|e| not(e.to_string()))?;
-        let (session, at) = match wanted.from {
-            Some(kept) => (kept.session, Some(kept.at)),
+        let (session, at) = match &wanted.from {
+            Some(kept) => (kept.session.clone(), Some(kept.at.clone())),
             None => (super::uuid_of(ItemId::fresh().as_str()), None),
         };
-        let mut command = Command::new(&place.cdeck);
-        command
-            .args(program::through(&place.cdeck, Some(&wanted.plan)))
-            .args(program::STREAMS)
-            .arg("--system-prompt-file")
-            .arg(&system)
-            .args(["--tools", "", "--strict-mcp-config", "--mcp-config"])
-            .arg(json!({ "mcpServers": { SERVER: { "type": "sdk", "name": SERVER } } }).to_string())
-            .args(["--allowedTools", "mcp__cdeck", "--setting-sources", ""])
-            .args(
-                word_of(&place.home, &wanted.wish.tier)
-                    .map_or(vec![], |w| vec!["--model".into(), w]),
-            )
-            .args(
-                wanted
-                    .wish
-                    .effort
-                    .iter()
-                    .flat_map(|effort| ["--effort", effort]),
-            );
-        match &at {
-            Some(at) => command.args(["--resume", &session, "--resume-session-at", at]),
-            None => command.args(["--session-id", &session]),
+        let program = match reach {
+            Reach::Here(place) => {
+                Program::start(&mut command_for(place, &session, &wanted).map_err(not)?)
+                    .map_err(|error| not(error.to_string()))?
+            }
+            Reach::Outside(wire, _) => wire.start(&session, &wanted),
         };
-        command
-            .current_dir(&place.cwd)
-            .env_clear()
-            .envs(vars.iter().map(|(name, value)| (name, value)))
-            .envs(SET)
-            .env(SESSION, place.id.as_str())
-            .envs(wanted.why.map(|why| (WHY, why)))
-            .env("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH", "100000");
-        let program = Program::start(&mut command).map_err(|error| not(error.to_string()))?;
         program.say(&json!({
             "type": "control_request",
             "request_id": "start",

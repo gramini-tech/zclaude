@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use super::{Given, Open, Sessions, answer_of, locked};
 use crate::model::api::{ApiError, Reply};
 use crate::native::team::{self, Start};
+use crate::session::container::{NONE, Room};
 use crate::session::event::{Author, Body, Event, Opened};
 use crate::session::ids::{OrderId, SessionId};
 use crate::session::log;
@@ -51,7 +52,9 @@ impl Sessions {
                 harness: Some(from.harness),
                 profile: from.profile,
                 tier: Some(start.tier),
-                image: from.image,
+                room: Room::read(&sessions.home, &from.id),
+                // Never one of its own where the parent has none.
+                image: Some(from.image.unwrap_or_else(|| NONE.to_owned())),
                 set: start.set.into_iter().collect(),
                 born: Some((from.id, start.brief)),
             })

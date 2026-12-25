@@ -15,14 +15,52 @@ use super::Harness;
 /// Lines of its standard error that a fault may quote.
 const LAST_WORDS: usize = 10;
 
+/// The last lines of its standard error.
+pub type LastWords = Arc<Mutex<VecDeque<String>>>;
+
 /// The running program: lines in, lines out.
 pub struct Program {
     say: std::sync::mpsc::Sender<String>,
     pub heard: mpsc::UnboundedReceiver<String>,
-    last_words: Arc<Mutex<VecDeque<String>>>,
+    last_words: LastWords,
 }
 
 impl Program {
+    /// One that runs elsewhere.
+    pub(crate) const fn of(
+        say: std::sync::mpsc::Sender<String>,
+        heard: mpsc::UnboundedReceiver<String>,
+        last_words: LastWords,
+    ) -> Self {
+        Self {
+            say,
+            heard,
+            last_words,
+        }
+    }
+
+    /// Give `to` each line that it says, and its last words when it has ended. It ends when what is
+    /// given back is dropped.
+    pub(crate) fn said_by(
+        mut self,
+        mut to: impl FnMut(Result<String, String>) + Send + 'static,
+    ) -> std::sync::mpsc::Sender<String> {
+        let say = self.say.clone();
+        std::thread::spawn(move || {
+            // Only the one given back keeps it alive.
+            let words = Arc::clone(&self.last_words);
+            drop(std::mem::replace(
+                &mut self.say,
+                std::sync::mpsc::channel().0,
+            ));
+            while let Some(line) = self.heard.blocking_recv() {
+                to(Ok(line));
+            }
+            to(Err(said(&words)));
+        });
+        say
+    }
+
     pub fn start(command: &mut Command) -> std::io::Result<Self> {
         let mut child = command
             .stdin(Stdio::piped())
@@ -31,7 +69,7 @@ impl Program {
             .spawn()?;
         let (say, to_say) = std::sync::mpsc::channel::<String>();
         let (hear, heard) = mpsc::unbounded_channel();
-        let last_words = Arc::new(Mutex::new(VecDeque::new()));
+        let last_words = LastWords::default();
         let (stdin, stdout, stderr) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take());
         // Of its own, so that a program that is slow to read holds up nothing that it says.
@@ -89,17 +127,16 @@ impl Program {
     }
 
     pub fn last_words(&self) -> String {
-        let words = self
-            .last_words
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        words
-            .iter()
-            .filter(|line| !line.starts_with("exit ") && !line.trim().is_empty())
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n")
+        said(&self.last_words)
     }
+}
+
+fn said(last_words: &LastWords) -> String {
+    let words = last_words.lock().unwrap_or_else(PoisonError::into_inner);
+    let words = words
+        .iter()
+        .filter(|line| !line.starts_with("exit ") && !line.trim().is_empty());
+    words.cloned().collect::<Vec<_>>().join("\n")
 }
 
 fn reap(mut child: Child) {

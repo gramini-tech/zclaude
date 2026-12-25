@@ -17,6 +17,10 @@ A session is the folder `<home>/sessions/<id>/`, where `<home>` is `CDECK_HOME` 
 | `wanted`       | somebody waits to sit at it: its idle worker lets go   |
 | `piles/`       | large bytes by name; an event carries the name only    |
 
+A session in a container has a second folder, `<home>/boxes/.rooms/<id>/`, which the container never gets: `room.json`
+says what it was given when it was opened, and that counts, whatever the log or the project says later. What a project's
+containers keep (their home folder and their cdeck's) is in `<home>/boxes/<the project's path with dashes>/`.
+
 An id (session or pile) is 1 to 80 letters, digits, `-` or `_`. Ids that cdeck makes are 32 hex characters.
 
 The writer is the session's worker, which the daemon starts, or the program that put Claude Code into a person's window.

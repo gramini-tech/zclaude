@@ -11,7 +11,7 @@ pub(crate) mod install;
 pub(crate) mod layout;
 mod logger_view;
 mod ops;
-mod release;
+pub(crate) mod release;
 mod routes;
 mod update;
 

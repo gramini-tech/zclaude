@@ -98,14 +98,20 @@ const RUN: &str = r#"Give a prompt to a session of its own
       --resume <session>        go on with a session instead of opening one; the start of its id
                                   will do, as `cdeck sessions` shows it
       --on <harness>            what does the work: native, cdeck's own, or claude-code
-      --in <image>              work in a container of this image, which podman has and which has
-                                  cdeck in it. The container gets this folder and no login
+      --in <image>              work in a container of this image, which podman has; `none` is this
+                                  machine itself. Without it, the project's box where it has one
       --profile <name>          the account it is to use first
       --tier T                  how strong a model it works with (T1 to T5; default T2)
       --effort E                how hard the model thinks: low, medium, high, xhigh or max. Without
                                   it, the `effortLevel` of your Claude Code settings
       --mode M                  how much it may do unasked: plan, ask, edits, auto or bypass
       --json                    every event of the session as a line of JSON
+
+  cdeck box                     what the sessions of the project here work in, and whether it starts
+  cdeck box sh [-- <command>]   a shell in it, or one command
+                                  A project has a box when .cdeck/project.toml has a [box]. It can hold
+                                  image = "..." or file = "<Containerfile>", gpu, usb and network (true
+                                  or false), devices = ["/dev/..."], memory = "32g" and cpus = 8
 
   cdeck attach <session> [--plain]
                                 the session on this terminal: all that was said and done, and what
@@ -408,7 +414,7 @@ fn topic_of(word: &str) -> &str {
     match word {
         "use" | "pin" => "switch",
         "sessions" => "usage",
-        "attach" | "acp" | "move" | "house" | "remember" | "rules" => "run",
+        "attach" | "acp" | "move" | "box" | "house" | "remember" | "rules" => "run",
         "launch" => "start",
         "open" => "router",
         other => other,

@@ -22,6 +22,7 @@ pub mod seen;
 
 /// Accounts that only their maker's own program may use, spent by a session of our own.
 pub use claude_code::plan;
+pub(crate) use claude_code::program;
 /// Sessions that a person runs in a window of their own.
 pub use claude_code::seat;
 #[cfg(unix)]

@@ -1005,7 +1005,8 @@ async fn relay(
         request: &request,
         harness: router.harness.as_deref(),
     };
-    let hold = Hold::of(router, started_at);
+    let is_side = request.why.as_deref() == Some(crate::native::opinion::claims::WHY);
+    let hold = Hold::of(router, started_at, !is_side);
     let answer = match answered(router, &attempts, &mut selector, &ask, &hold).await {
         Ok(answer) => answer,
         Err(plan) => return ask_the_program(&plan),
@@ -1071,13 +1072,13 @@ const AGAIN_WITHIN_MS: u64 = 7 * 86_400_000;
 
 impl Hold {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the table's bounds are small and positive
-    fn of(router: &Router, arrived_ms: u64) -> Self {
+    fn of(router: &Router, arrived_ms: u64, may_wait: bool) -> Self {
         let routing = router
             .routing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let table = &routing.table;
-        let ceiling = if table.hold_enabled {
+        let ceiling = if may_wait && table.hold_enabled {
             table.hold_ceiling_ms as u64
         } else {
             0

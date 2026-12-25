@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use super::container::Room;
 use super::log;
 use super::pile::Piles;
 use crate::model::paths::Home;
@@ -54,7 +55,11 @@ pub fn prune(home: &Home, now: SystemTime) -> Gone {
         let is_old = age(&dir.join(log::LOG), now).is_some_and(|age| age > LOGS);
         if is_old && !log::is_live(&dir) && !is_house(&dir) {
             match fs::remove_dir_all(&dir) {
-                Ok(()) => gone.sessions += 1,
+                Ok(()) => {
+                    gone.sessions += 1;
+                    let id = dir.file_name().unwrap_or_default().to_string_lossy();
+                    Room::forget(home, &id.as_ref().into());
+                }
                 Err(error) => tracing::warn!(%error, "an old session could not be removed"),
             }
             continue;

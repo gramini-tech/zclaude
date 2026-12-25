@@ -872,13 +872,37 @@ cdeck work --on native                   # Native on this terminal, on that acco
 cdeck use work --harness native          # ... every time cdeck starts that account
 cdeck run "fix the failing test"         # one piece of work without a screen; exit code 0, 1, or 3 when it asks
 cdeck run --on claude-code "..."         # the same, done by your installed Claude Code
-cdeck run --in cdeck-tools "..."         # ... in a podman container that gets the project and no login
+cdeck box                                # what this project's sessions work in, tried out; "cdeck box sh" opens it
+cdeck run --in none "..."                # ... on the machine itself, where the project has a box
 cdeck sessions                           # what is open, and the ids; the start of an id is enough
 cdeck attach 3f2a                        # see a session and talk to it here; Ctrl-C twice leaves it at work
 cdeck move 3f2a --as personal            # another account or harness goes on with its work
 cdeck open                               # the deck in a browser
 cdeck acp                                # what an editor starts (Zed, JetBrains): cdeck setup editor --acp
 ```
+
+**A project says what its sessions work in.** With a `[box]` in `.cdeck/project.toml`, every Native session there,
+from whichever surface it is opened, works in a podman container with the project's own tools and the machine's own
+hardware. No login goes in: models are reached through the daemon, and the program that a Claude plan needs runs
+outside.
+
+```toml
+[box]
+file = ".cdeck/Containerfile"    # built here when it changes; or image = "..."; neither: Debian with a compiler and git
+gpu = true                       # Nvidia, AMD and Intel cards, and Nvidia through WSL 2
+usb = true                       # every device that you may open, also those plugged in later
+devices = ["/dev/ttyUSB0"]       # or single ones
+memory = "32g"                   # without these two, all that the machine has
+cpus = 8
+network = true                   # the default; false leaves models reachable and nothing else, on Linux
+```
+
+A machine adds to this, or says otherwise, in a file of its own that `cdeck box` names: the same words without `[box]`,
+`off = true` for none, and `mounts = ["~/datasets", "~/out:write"]` for folders outside the project, which a project
+cannot ask for. The home folder in a box stays from one session to the next, so what a session installs there is there
+for the next one. Your instructions, skills and hooks come along to read. It needs podman, and `crun` for devices that
+are open to a group. On a Mac, containers run in a virtual machine that has no USB; work that needs that, Metal or
+Xcode stays on the machine itself.
 
 **The deck** is the console's Sessions page. Open questions stand at the top, the longest wait first, then a card for
 each session, of Claude Code as of Native. A session opens with its whole history and its live turn, and takes what you
@@ -1379,8 +1403,7 @@ profile in needs a browser and so a terminal.
   now.
 - **What a Native session can touch.** On macOS and Linux the system keeps its commands from writing outside the project
   and from reading where logins are kept; on Windows it asks before each command that does more than read. The network
-  is open to commands everywhere, so a command can send what it can read. `cdeck run --in <image>` on Linux closes that
-  too.
+  is open to commands everywhere, so a command can send what it can read. A project's box with `network = false` closes that on Linux, and `cdeck run --in <image>` does.
 - **A project's `.cdeck/` folder is committed**, so nothing goes into it that holds a secret, a name, a mail address or a
   path of yours. What fails that check stays on the machine.
 - **Sync** keeps its secrets (the Google sign-in, the vault key, the device key) in your credential

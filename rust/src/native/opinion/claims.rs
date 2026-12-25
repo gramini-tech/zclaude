@@ -128,6 +128,10 @@ pub struct Claim {
     pub missing: String,
 }
 
+/// What the ledger says that it is for. The turn's end waits for the check, so the router does not
+/// hold it for an account that comes back later.
+pub const WHY: &str = "claim check";
+
 /// Have a [`request`] answered within `limit`. A check that gives nothing holds nothing up.
 pub async fn check(
     asker: &Asker,
@@ -135,7 +139,7 @@ pub async fn check(
     limit: Duration,
     cancel: &Cancel,
 ) -> Option<Note> {
-    let looks = asker.once("claim check", request, cancel);
+    let looks = asker.once(WHY, request, cancel);
     let why = match tokio::time::timeout(limit, looks).await {
         Ok(Ok(reply)) => {
             let reply = json!({ "content": reply.parts });

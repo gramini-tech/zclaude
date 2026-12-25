@@ -294,7 +294,7 @@ async fn a_question_of_the_harness_itself_goes_the_same_way() {
         home: rig.home.clone(),
     };
     let body = crate::router::safeguard::check_request("T4", &[], "nothing", None);
-    let asker = drive::Asker::new(model, Some(place));
+    let asker = drive::Asker::new(model, Some(crate::harness::plan::Reach::Here(place)));
     let reply = asker
         .once("claim check", &body, &Cancel::default())
         .await

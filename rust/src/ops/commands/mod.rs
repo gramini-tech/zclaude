@@ -1,6 +1,7 @@
 //! The commands: each parses its arguments, calls the daemon's API and prints.
 
 mod accounts;
+mod boxes;
 mod house;
 mod moving;
 mod one_session;
@@ -30,6 +31,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "usage" => usage::usage(parsed, env),
         "stats" => stats::run(parsed, env),
         "run" => run::run(parsed, env),
+        "box" => boxes::run(parsed, env),
         "move" => moving::run(parsed, env),
         "house" | "remember" | "rules" => house::run(parsed, env),
         other => Err(CliError::internal(format!(

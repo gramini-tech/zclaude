@@ -3,18 +3,19 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::cancel::Cancel;
 use super::model::{Model, NoReply, Reply};
 use super::window::{Message, Role, Window, fact};
-use crate::harness::plan::{Place, PlanProgram, Wanted};
+use crate::harness::plan::{PlanProgram, Reach, Wanted};
 use crate::harness::{Delta, DeltaOf, Live};
 use crate::session::event::{Fault, Kept};
 use crate::session::ids::{CallId, ItemId, RequestId};
 
 /// Who is to answer.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wish {
     pub tier: String,
     /// How hard it is to think, where that is not left to it.
@@ -47,14 +48,14 @@ impl Request<'_> {
 #[derive(Debug, Clone)]
 pub struct Asker {
     model: Model,
-    /// Where a plan's program would run. A container has none, and no login for it.
-    place: Option<Place>,
+    /// Who starts a plan's program.
+    reach: Option<Reach>,
 }
 
 impl Asker {
     #[must_use]
-    pub const fn new(model: Model, place: Option<Place>) -> Self {
-        Self { model, place }
+    pub const fn new(model: Model, reach: Option<Reach>) -> Self {
+        Self { model, reach }
     }
 
     /// One question that is no part of a conversation: a request as the router takes it.
@@ -84,7 +85,7 @@ impl Asker {
                 system: part("system"),
                 tools: part("tools"),
                 from: None,
-                why: Some(why),
+                why: Some(why.to_owned()),
             })
             .await?;
         let said = body.pointer("/messages/0/content").cloned();
@@ -97,15 +98,15 @@ impl Asker {
     }
 
     async fn start(&self, wanted: Wanted) -> Result<PlanProgram, NoReply> {
-        let Some(place) = self.place.clone() else {
+        let Some(reach) = self.reach.clone() else {
             let why = format!(
-                "{} can only be used through its maker's own program, which a container does not have.",
+                "There is nobody here to start the program of {}.",
                 wanted.plan
             );
             let fault = Fault::new(why).with_next("Start the session on another account.");
             return Err(NoReply::Failed(fault));
         };
-        tokio::task::spawn_blocking(move || PlanProgram::start(&place, wanted))
+        tokio::task::spawn_blocking(move || PlanProgram::start(&reach, wanted))
             .await
             .unwrap_or_else(|error| Err(Fault::new(error.to_string())))
             .map_err(NoReply::Failed)
@@ -195,7 +196,7 @@ impl Drive {
                 system: system.to_owned(),
                 tools: tools.to_owned(),
                 from: from.clone(),
-                why: request.why(),
+                why: request.why().map(str::to_owned),
             };
             let program = self.asker.start(wanted).await?;
             let content = match &from {
@@ -222,8 +223,8 @@ impl Drive {
         program.say(content);
         match program.reply(&request.item, live, cancel).await {
             Ok(mut reply) => {
-                if let Some(place) = &self.asker.place {
-                    let limits = crate::service::models::limits(&place.home, &reply.served.model);
+                if let Some(reach) = &self.asker.reach {
+                    let limits = crate::service::models::limits(reach.home(), &reply.served.model);
                     (reply.served.window, reply.served.output) = (limits.window, limits.output);
                 }
                 self.program = Some(program);

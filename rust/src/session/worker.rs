@@ -17,7 +17,7 @@ use tokio::task::JoinSet;
 
 use super::ask::Field;
 use super::container;
-use super::event::{Fault, TurnEnd};
+use super::event::{Body, Fault, TurnEnd};
 use super::ids::{AskId, SessionId};
 use super::journal::{Journal, Taken};
 use super::log::{self, LogError};
@@ -146,22 +146,29 @@ pub fn main(id: &str, inside: bool, env: &Env) -> ExitCode {
 
 fn start(id: &str, inside: bool, env: &Env) -> anyhow::Result<()> {
     let mut said = String::new();
-    std::io::stdin().read_to_string(&mut said)?;
+    if inside {
+        // What comes after it is the other side's.
+        std::io::stdin().read_line(&mut said)?;
+    } else {
+        std::io::stdin().read_to_string(&mut said)?;
+    }
     let dial: Dial = serde_json::from_str(&said)?;
     let home = Home::from_env(env)?;
     let program = std::env::current_exe()?;
     let id = id.into();
     let fault = if inside {
-        container::say_it_runs()?;
+        container::wire::begin();
         None
     } else {
         let (opened, _) = log::ends(&log::dir_of(&home, &id)?, 0)?;
-        match opened.image.as_deref() {
-            None => None,
-            Some(image) => match container::lead(&home, &opened, image, &dial, env)? {
+        if opened.image.is_some() {
+            let tell = |text: &str| tell_ahead(&home, &id, &dial, text);
+            match container::lead(&home, &opened, &dial, env, &tell)? {
                 None => return Ok(()),
                 fault => fault,
-            },
+            }
+        } else {
+            None
         }
     };
     tokio::runtime::Builder::new_multi_thread()
@@ -169,6 +176,28 @@ fn start(id: &str, inside: bool, env: &Env) -> anyhow::Result<()> {
         .enable_all()
         .build()?
         .block_on(work(&home, &id, env.clone(), dial, program, fault))
+}
+
+/// Say something in the session before its worker runs: only whoever holds the log can.
+fn tell_ahead(home: &Home, id: &SessionId, dial: &Dial, text: &str) {
+    let said = async {
+        let journal = open(home, id).await?;
+        let told = Body::Told {
+            key: "box".to_owned(),
+            value: serde_json::Value::Null,
+            text: text.to_owned(),
+            quoted: None,
+        };
+        journal.append(told)?;
+        Link::new(id, dial).say_last(&journal).await;
+        anyhow::Ok(())
+    };
+    let ran = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    if let Err(error) = ran.map_err(Into::into).and_then(|run| run.block_on(said)) {
+        tracing::warn!(%error, "the session was not told what takes long");
+    }
 }
 
 /// Open the log, waiting for a worker that is just ending.

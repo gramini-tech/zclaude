@@ -216,7 +216,8 @@ impl Host {
             profile: Some(login.profile.clone()),
             tier: None,
             born: None,
-            image: None,
+            image: Some(crate::session::container::NONE.to_owned()),
+            room: None,
             // It reads; a change or a command is refused without asking anyone.
             set: [(MODE.to_owned(), json!("plan"))].into(),
         };

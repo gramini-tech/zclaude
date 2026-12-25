@@ -22,6 +22,7 @@ use crate::router::select::{LocalServer, Snapshot};
 use crate::router::server::{self, Router};
 use crate::router::sessions::Sessions;
 use crate::router::sessions::testkit::on_threads;
+use crate::session::container::Room;
 use crate::session::pile::Piles;
 
 pub const TOKEN: &str = "zcr_test-token-0123456789abcdef";
@@ -547,6 +548,58 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
     tokio::time::sleep(Duration::from_millis(800)).await;
     let (_, shown) = machine.call("GET", "sessions/a", TOKEN, &Value::Null).await;
     assert_eq!(shown["now"]["seq"].as_u64(), Some(seq), "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_projects_box_is_where_its_sessions_work_and_what_comes_of_them() {
+    let machine = Machine::with(leading_model()).await;
+    let says = |image: &str, gpu: bool| {
+        let folder = machine.work().join(".cdeck");
+        std::fs::create_dir_all(&folder).unwrap();
+        let text = format!("[box]\nimage = {image:?}\ngpu = {gpu}\n");
+        std::fs::write(folder.join("project.toml"), text).unwrap();
+    };
+    says("first", false);
+    let home = Home::at(machine.dir.path().join("cdeck"));
+    let room = |id: &str| Room::read(&home, &id.into()).map(|room| room.image);
+    let whole = |id: &str| json!(Room::read(&home, &id.into()));
+    machine.open("a", "native").await;
+    let body = json!({"id": "b", "cwd": machine.work(), "harness": "native", "image": "none"});
+    let (_, shown) = machine.call("POST", "sessions", TOKEN, &body).await;
+    assert_eq!((&shown["opened"]["image"], room("b")), (&Value::Null, None));
+    // What the project says from now on is for the sessions that start from now on.
+    says("second", true);
+    for (lead, image) in [("a", Some("first")), ("b", None)] {
+        assert_eq!(room(lead).as_deref(), image);
+        assert_eq!(machine.say(lead, "p", "have it looked at").await, 200);
+        let events = machine.read(lead, 0, is("ended")).await;
+        let mut by = events.iter().filter_map(|e| e["by"]["session"].as_str());
+        let child = by.next().unwrap();
+        assert_eq!(room(child).as_deref(), image, "the child of {lead}");
+        assert_eq!(whole(child), whole(lead), "with what it was given");
+        let path = format!("sessions/{child}");
+        let (_, shown) = machine.call("GET", &path, TOKEN, &Value::Null).await;
+        assert_eq!(shown["opened"]["image"].as_str(), image);
+    }
+    let body = json!({"id": "c", "at": "deck", "tier": "T4", "harness": "native"});
+    let (status, shown) = machine.call("POST", "sessions/a/move", TOKEN, &body).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(room("c").as_deref(), Some("first"));
+    let (status, gone) = machine
+        .call("DELETE", "sessions/c", TOKEN, &Value::Null)
+        .await;
+    assert_eq!((status, room("c")), (200, None), "{gone}");
+    machine.open("d", "native").await;
+    assert_eq!(room("d").as_deref(), Some("second"));
+    // A name that podman would read as an option opens nothing.
+    says("--privileged", true);
+    let body = json!({"id": "e", "cwd": machine.work(), "harness": "native"});
+    let (status, said) = machine.call("POST", "sessions", TOKEN, &body).await;
+    assert!(
+        status == 400 && said.to_string().contains("privileged"),
+        "{said}"
+    );
+    assert_eq!(room("e"), None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

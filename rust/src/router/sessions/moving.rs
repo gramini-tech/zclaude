@@ -13,6 +13,7 @@ use crate::harness::seen::Seen;
 use crate::harness::{self, Place};
 use crate::model::api::{ApiError, Reply};
 use crate::session::block::Block;
+use crate::session::container::Room;
 use crate::session::event::{Author, Body, Event, FORMAT, Opened};
 use crate::session::handoff;
 use crate::session::ids::{ItemId, OrderId, SessionId};
@@ -189,6 +190,10 @@ impl Sessions {
                 by: Author::Harness,
                 content: vec![Block::text(GO_ON)],
             });
+        }
+        if let Some(room) = Room::read(&self.home, &from.id) {
+            room.keep(&self.home, &id)
+                .map_err(|error| ApiError::internal(error.to_string()))?;
         }
         for body in first.into_iter().skip(there.len().saturating_sub(1)) {
             writer.append(body)?;

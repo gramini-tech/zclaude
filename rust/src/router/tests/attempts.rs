@@ -105,6 +105,10 @@ async fn router_with(base: &str, home: &std::path::Path) -> String {
 }
 
 async fn send(router: &str) -> reqwest::Response {
+    to(router).send().await.unwrap()
+}
+
+fn to(router: &str) -> reqwest::RequestBuilder {
     reqwest::Client::new()
         .post(format!("{router}/v1/messages"))
         .header("authorization", "Bearer client")
@@ -112,9 +116,6 @@ async fn send(router: &str) -> reqwest::Response {
         .header("x-cdeck-profile", "gramini")
         .header("x-cdeck-session", "ours")
         .body(r#"{"model":"claude-opus-5","stream":true,"messages":[{"role":"user","content":"hi"}]}"#)
-        .send()
-        .await
-        .unwrap()
 }
 
 #[tokio::test]
@@ -374,6 +375,17 @@ async fn a_request_waits_out_a_sit_out_that_ends_soon() {
     assert_eq!(reply.status(), 200);
     let waited = started.elapsed().as_millis();
     assert!((600..3_000).contains(&waited), "to its end: {waited} ms");
+}
+
+#[tokio::test]
+async fn the_check_at_a_turns_end_waits_for_no_account() {
+    let (base, _) = fake(revoked).await;
+    let (url, router) = only_roomy(&base, Renewable::new("new", false)).await;
+    sit_out(&router, "roomy", 2_000);
+    let started = std::time::Instant::now();
+    let reply = to(&url).header("x-cdeck-why", "claim check").send().await;
+    assert_eq!(reply.unwrap().status(), 503);
+    assert!(started.elapsed().as_millis() < 1_000, "said at once");
 }
 
 #[tokio::test]

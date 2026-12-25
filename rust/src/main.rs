@@ -144,8 +144,8 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.command.as_str() {
         "launch" | "exec" => cdeck::launch::command(parsed, env),
         "account" => cdeck::accounts::command(parsed, env),
-        "use" | "pin" | "mode" | "off" | "on" | "usage" | "stats" | "sessions" | "run" | "move"
-        | "house" | "remember" | "rules" => cdeck::ops::command(parsed, env),
+        "use" | "pin" | "mode" | "off" | "on" | "usage" | "stats" | "sessions" | "run" | "box"
+        | "move" | "house" | "remember" | "rules" => cdeck::ops::command(parsed, env),
         "attach" => cdeck::deck::run::attach(parsed, env),
         "acp" => cdeck::acp::command(parsed, env),
         "sync" => cdeck::sync::command(parsed, env),

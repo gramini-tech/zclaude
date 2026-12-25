@@ -21,10 +21,14 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck run --effort low|medium|high|xhigh|max` and `--mode plan|ask|edits|auto|bypass` set how hard the model thinks and
   what it may do unasked. With `--resume`, they and `--tier` change a session that is open, on Native as on Claude Code,
   from its next request on. A session that moves to another harness keeps all three.
-- `cdeck run --in <image>` works in a podman container, which gets the project's folder and the session's own, and no
-  login, token or other file of yours. On Linux it has no network either and reaches models through the daemon; on macOS
-  the network stays open. `containers/Containerfile` makes an image to start from, and a second one with Claude Code in
-  it. Neither holds a login.
+- A project's sessions work in a podman container when its `.cdeck/project.toml` has a `[box]`: built from the project's
+  own recipe, with the machine's GPU, USB and other devices, all of its memory and processors or a part of them, and a
+  home folder that stays. A machine adds to it in a file of its own. `cdeck box` says what a project's sessions get and
+  tries it out, `cdeck box sh` opens it, and `--in none` works without it. No login or token goes in; a Claude plan is
+  used through Anthropic's program outside.
+- `cdeck run --in <image>` works in a container of that image. On Linux it has no network and reaches models through the
+  daemon; on macOS the network stays open. `containers/Containerfile` makes an image that also runs on its own, and a
+  second one with Claude Code in it. Neither holds a login.
 - Native reads what Claude Code reads: `CLAUDE.md` files with their imports, rules, memory index, skills, commands,
   plugins, settings and MCP servers, plus `AGENTS.md` and a project's own `.cdeck/rules` and `.cdeck/memory`. What
   changes while a session is open is told to the model once and never rewrites what is cached.

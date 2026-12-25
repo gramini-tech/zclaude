@@ -532,6 +532,40 @@ pub fn fetch_verified(
     Ok(())
 }
 
+/// This version's program for Linux on this processor, put at `dest`, for containers on a machine
+/// that is no Linux. Those of other versions beside it go.
+pub fn fetch_for_linux(env: &Env, dest: &Path) -> Result<(), ReleaseError> {
+    let arch = std::env::consts::ARCH;
+    let asset = asset_name("linux", arch).ok_or_else(|| ReleaseError::UnsupportedPlatform {
+        os: "linux".to_owned(),
+        arch: arch.to_owned(),
+    })?;
+    let source = Source::pick(env);
+    let release = source.latest()?;
+    if release.version() != env!("CARGO_PKG_VERSION") {
+        return Err(ReleaseError::NoRelease);
+    }
+    let folder = dest.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(folder)?;
+    let staged = dest.with_extension(format!("{}.tmp", std::process::id()));
+    fetch_verified(&source, &release, &asset, &staged)?;
+    crate::admin::update::make_executable(&staged)?;
+    std::fs::rename(&staged, dest)?;
+    let name = |path: &Path| {
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    for entry in std::fs::read_dir(folder)?.flatten() {
+        let is_other = name(&entry.path()).starts_with("cdeck-linux-") && entry.path() != dest;
+        if is_other {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
