@@ -115,12 +115,18 @@ pub fn news(told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
         .collect();
     nested(told, here, &mut news);
     let cwd = &here.cx.cwd;
-    for (path, lines) in here.cx.files.news() {
+    for one in here.cx.files.news() {
+        let (path, lines) = (one.path, one.lines);
         let name = shown_path(cwd, &path);
-        let text = if path.exists() {
-            format!("Somebody else has changed {name} since you read it.")
+        let who = if one.is_ours {
+            "A command of yours"
         } else {
-            format!("Somebody else has removed {name}.")
+            "Somebody else"
+        };
+        let text = if path.exists() {
+            format!("{who} has changed {name} since you read it.")
+        } else {
+            format!("{who} has removed {name}.")
         };
         news.push(tell(
             "file",

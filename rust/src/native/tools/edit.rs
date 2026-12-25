@@ -136,13 +136,16 @@ fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<String>), Str
         })
         .filter(|one| one.was != one.now)
         .collect();
-    if changed.is_empty() {
+    // A command that was to follow is still wanted.
+    let follows = input.then.as_deref().is_some_and(|t| !t.trim().is_empty());
+    if changed.is_empty() && !follows {
         return Err("The file already is as you want it.\nNothing was changed.".to_owned());
     }
     Ok((changed, input.then))
 }
 
-/// The input with its changes in a list, also when the model sent just one.
+/// The input with its changes in a list, also when the model sent just one, and each with its path:
+/// one without it is in the file of the change before it.
 fn listed(input: &Value) -> Value {
     let mut input = input.clone();
     if input.get("changes").is_none() && input.get("path").is_some() {
@@ -158,6 +161,15 @@ fn listed(input: &Value) -> Value {
             }
         }
         _ => {}
+    }
+    let mut last: Option<Value> = None;
+    let changes = input.get_mut("changes").and_then(Value::as_array_mut);
+    for change in changes.into_iter().flatten() {
+        if let Some(path) = change.get("path") {
+            last = Some(path.clone());
+        } else if let (Some(path), Some(change)) = (&last, change.as_object_mut()) {
+            change.insert("path".to_owned(), path.clone());
+        }
     }
     input
 }
@@ -591,6 +603,23 @@ mod tests {
             (text(&cx, "a").as_str(), text(&cx, "d").as_str()),
             ("-", "1\n2\n")
         );
+    }
+
+    #[test]
+    fn a_change_without_a_path_is_in_the_file_before_it_and_a_check_runs_without_a_change() {
+        let (_dir, cx) = cx();
+        std::fs::write(cx.cwd.join("a"), "one two\n").unwrap();
+        cx.files.saw(&cx.cwd.join("a"));
+        let input = json!({ "changes": [
+            { "path": "a", "old": "one", "new": "1" }, { "old": "two", "new": "2" },
+        ] });
+        assert_eq!(Edit.acts(&input, &cx.cwd).len(), 2, "the gate sees both");
+        let (how, out) = edit(&cx, &input);
+        assert_eq!(how, RunEnd::Ok, "{out}");
+        assert_eq!(text(&cx, "a"), "1 2\n");
+        let (how, out) = edit(&cx, &json!({ "changes": [], "then": "echo checked" }));
+        assert_eq!(how, RunEnd::Ok, "{out}");
+        assert!(out.contains("checked"), "{out}");
     }
 
     #[test]

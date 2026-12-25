@@ -116,12 +116,13 @@ impl Tool for Look {
     }
 
     fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let ops = match ops_of(input) {
-            Ok(ops) => ops,
-            Err(why) => return Done::failed(why),
-        };
+        let ops = listed(input);
+        if ops.is_empty() {
+            return Done::failed("`ops` is empty");
+        }
         let count = ops.len();
-        let results = crate::model::proc::side_by_side(ops, |op| match op {
+        // One that cannot be read leaves the others their answers.
+        let results = crate::model::proc::side_by_side(ops, |op| match op_of(op)? {
             Op::Read(op) => read(&op, cx),
             Op::Find(op) => find(&op, cx),
             Op::List(op) => list(&op, cx),
@@ -141,25 +142,31 @@ impl Tool for Look {
     }
 }
 
-/// The operations, also when the model sent just one, or left out the list.
+/// The operations, each with its one key: what the gate judges is what runs. Models leave out the
+/// list, put two operations into one entry, or add a key of their own beside it.
 fn listed(input: &Value) -> Vec<Value> {
-    match input.get("ops") {
+    let ops = match input.get("ops") {
         Some(Value::Array(ops)) => ops.clone(),
         Some(one) => vec![one.clone()],
         None => vec![input.clone()],
-    }
+    };
+    ops.into_iter().flat_map(apart).collect()
 }
 
-fn ops_of(input: &Value) -> Result<Vec<Op>, String> {
-    let ops = listed(input).into_iter();
-    let ops: Result<Vec<Op>, _> = ops.map(serde_json::from_value).collect();
-    match ops {
-        Ok(ops) if !ops.is_empty() => Ok(ops),
-        Ok(_) => Err("`ops` is empty".to_owned()),
-        Err(error) => Err(format!(
-            "each entry of `ops` is {{read: ..}}, {{find: ..}} or {{list: ..}}: {error}"
-        )),
-    }
+fn apart(op: Value) -> Vec<Value> {
+    let named = ["read", "find", "list"];
+    let ops: Vec<Value> = named
+        .iter()
+        .filter_map(|kind| Some((kind, op.get(kind).filter(|v| v.is_object())?)))
+        .map(|(kind, one)| json!({ *kind: one }))
+        .collect();
+    if ops.is_empty() { vec![op] } else { ops }
+}
+
+fn op_of(op: Value) -> Result<Op, String> {
+    serde_json::from_value(op).map_err(|error| {
+        format!("each entry of `ops` is {{read: ..}}, {{find: ..}} or {{list: ..}}: {error}")
+    })
 }
 
 /// Take a block's text out of what is left of the call's room.
@@ -702,6 +709,28 @@ mod tests {
     fn look(cx: &Cx, ops: &Value) -> (RunEnd, String) {
         let done = Look.run(&json!({ "ops": ops }), cx);
         (done.how, say_all(&done.shown))
+    }
+
+    #[test]
+    fn an_entry_with_two_operations_or_a_key_too_many_is_understood() {
+        let (_dir, cx) = cx();
+        fs::write(cx.cwd.join("a"), "alpha\n").unwrap();
+        fs::write(cx.cwd.join("b"), "beta\n").unwrap();
+        let ops = json!([
+            { "read": { "path": "a" }, "find": { "pattern": "bet", "in": "b" } },
+            { "read": { "path": "b" }, "around": 0 },
+            { "open": { "path": "a" } },
+        ]);
+        let (how, out) = look(&cx, &ops);
+        assert_eq!(how, RunEnd::Ok, "{out}");
+        assert!(out.contains("alpha") && out.contains("beta"), "{out}");
+        assert!(out.contains("each entry of `ops` is"), "{out}");
+        // The gate sees each of them, and can take one out.
+        let input = json!({ "ops": ops });
+        let acts = Look.acts(&input, &cx.cwd);
+        assert_eq!(acts.len(), 4);
+        let left = Look.without(&input, &[0, 1, 3]).unwrap();
+        assert_eq!(left, json!({ "ops": [{ "read": { "path": "b" } }] }));
     }
 
     #[test]

@@ -126,6 +126,7 @@ impl Tool for Shell {
         let before = (!input.background && !only_reads(run))
             .then(|| cx.undo.state(&cx.cwd, &cx.piles))
             .flatten();
+        let start = std::time::SystemTime::now();
         let job = match cx.jobs.start(run, from, input.outside.is_none(), true, cx) {
             Ok(job) => job,
             Err(error) => return Done::failed(format!("The command did not start: {error}")),
@@ -149,6 +150,7 @@ impl Tool for Shell {
         if let Some(before) = before {
             done.touched = cx.undo.since(&before, &cx.cwd, &cx.piles);
         }
+        cx.files.ran_since(start);
         done
     }
 }

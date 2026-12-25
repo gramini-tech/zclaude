@@ -209,11 +209,21 @@ fn added(add: &Add, cx: &Cx) -> Result<String, String> {
 fn item_of(cx: &Cx, name: &str) -> Result<(ItemId, Item), String> {
     let name = name.trim();
     let list = cx.journal.list();
-    let found = list
+    let exact = list
         .iter()
         .find(|(id, item)| id.0 == name || item.text == name);
-    let Some((id, item)) = found else {
-        return Err(format!("There is no item {name:?} on the list."));
+    // By a part of its words too, when only one that is open has them.
+    let part = || {
+        let mut with = list
+            .iter()
+            .filter(|(_, item)| item.end.is_none() && item.text.contains(name));
+        with.next().filter(|_| with.next().is_none())
+    };
+    let Some((id, item)) = exact.or_else(part) else {
+        return Err(format!(
+            "There is no item {name:?} on the list. {}",
+            open_items(cx)
+        ));
     };
     match &item.end {
         None => Ok((id.clone(), item.clone())),
@@ -232,7 +242,7 @@ fn closed(close: &Close, cx: &Cx) -> Result<String, String> {
     }
     let (evidence, level) = if item.question && evidence == "answer" {
         judged(cx, |work| answered(work, &id))?
-    } else if item.question {
+    } else if item.question && item.text.contains('?') {
         return Err(format!(
             "{id} is a question: only an answer closes it. Answer it in your reply, then close it with `evidence: \"answer\"`."
         ));
@@ -320,7 +330,13 @@ fn shown_by(
     claimed: Option<Level>,
 ) -> Result<(CallId, Level), String> {
     let steps = work.steps();
-    let Some(at) = work.find(evidence) else {
+    // `#21: the tests, exit 0` names output 21.
+    let numbered = || {
+        let digits = evidence.strip_prefix('#')?;
+        let end = digits.find(|c: char| !c.is_ascii_digit())?;
+        work.find(evidence.get(..=end)?)
+    };
+    let Some(at) = work.find(evidence).or_else(numbered) else {
         let last: Vec<String> = steps
             .iter()
             .rev()
@@ -612,6 +628,28 @@ mod tests {
             ok && out.contains("as checked"),
             "a lower claim is taken: {out}"
         );
+    }
+
+    #[test]
+    fn an_item_is_found_by_a_part_of_its_words_and_a_call_by_its_output_with_words_after_it() {
+        let (_dir, cx) = cx();
+        list(
+            &cx,
+            &json!({"add": [{"text": "keep the reason", "question": true}, "`npm test` fails: make it pass."]}),
+        );
+        let run = json!({ "run": "npm test" });
+        ran_with(&cx, ("t", "shell", run), true, &[], Some("21"));
+        let (ok, out) = close(&cx, "e", "#21");
+        assert!(
+            !ok && out.contains("- i2: `npm test`"),
+            "both have it: {out}"
+        );
+        let (ok, out) = close(&cx, "`npm test` fails", "#21: this command, exit 0");
+        assert!(ok && out.contains("Closed i2 as checked."), "{out}");
+        let (ok, out) = close(&cx, "i1", "#2: another");
+        assert!(!ok && out.contains("No command"), "{out}");
+        let (ok, out) = close(&cx, "i1", "#21, and #5 before it");
+        assert!(ok && out.contains("Closed i1"), "it asks nothing: {out}");
     }
 
     #[test]

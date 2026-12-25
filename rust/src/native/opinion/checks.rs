@@ -479,14 +479,15 @@ pub fn red_behind(work: &Work<'_>) -> Vec<Body> {
         .filter(|check| !is_listed(check))
         .enumerate()
         .flat_map(|(n, check)| {
+            let id = format!("i{}", list.len() + 1 + n);
+            let said = format!("`{check}` still fails, so it is on the list as {id}.");
             let add = Body::Listed {
-                item: ItemId(format!("i{}", list.len() + 1 + n)),
+                item: ItemId(id),
                 change: ListChange::Add {
                     text: format!("`{check}` fails: make it pass."),
                     question: false,
                 },
             };
-            let said = format!("`{check}` still fails, so it is on the list.");
             [add, fired("00.1", Wants::Change, &[check], &said)]
         })
         .collect()

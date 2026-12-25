@@ -63,6 +63,18 @@ pub struct Files {
     missed: Mutex<BTreeSet<PathBuf>>,
     /// Those that were read since somebody last asked.
     fresh: Mutex<BTreeSet<PathBuf>>,
+    /// Those that a command of the session wrote to since they were seen.
+    ours: Mutex<BTreeSet<PathBuf>>,
+}
+
+/// A file that changed since the model saw it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct News {
+    pub path: PathBuf,
+    /// The changed lines, when what was seen is still known.
+    pub lines: Option<String>,
+    /// Whether a command of the session did it.
+    pub is_ours: bool,
 }
 
 /// How a file that was seen stands now.
@@ -151,9 +163,27 @@ impl Files {
         Since::Changed(Some(changed_lines(&before, &after)))
     }
 
+    /// A command of the session ran since `start`: what is different from what was seen, and was
+    /// written in that time or is gone, is its work.
+    pub fn ran_since(&self, start: SystemTime) {
+        // Linux stamps a file with the time of the last clock tick.
+        let start = start - Duration::from_millis(20);
+        let seen = self.lock();
+        let changed = seen.iter().filter(|(path, seen)| {
+            let now = Stamp::of(path);
+            now != seen.stamp && now.is_none_or(|n| n.at.is_none_or(|at| at >= start))
+        });
+        let changed = changed.map(|(path, _)| path.clone());
+        self.ours
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(changed);
+    }
+
     /// The files that changed since the model saw them, each with its changed lines. It knows
     /// them from here on.
-    pub fn news(&self) -> Vec<(PathBuf, Option<String>)> {
+    pub fn news(&self) -> Vec<News> {
+        let ours = std::mem::take(&mut *self.ours.lock().unwrap_or_else(PoisonError::into_inner));
         let paths: Vec<PathBuf> = self.lock().keys().cloned().collect();
         let mut news = Vec::new();
         for path in paths {
@@ -163,7 +193,12 @@ impl Files {
                 } else {
                     self.lock().remove(&path);
                 }
-                news.push((path, lines));
+                let is_ours = ours.contains(&path);
+                news.push(News {
+                    path,
+                    lines,
+                    is_ours,
+                });
             }
         }
         news
@@ -432,9 +467,21 @@ mod tests {
         assert_eq!(files.since(&path), Since::Same);
         assert_eq!(files.news(), vec![]);
         std::fs::write(&path, "one\n2\nthree\nfour\n").unwrap();
-        let lines = "2- two\n2+ 2\n4+ four\n".to_owned();
-        assert_eq!(files.news(), vec![(path.clone(), Some(lines))]);
+        let lines = "2- two\n2+ 2\n4+ four\n";
+        let told = |lines: &str, is_ours| News {
+            path: path.clone(),
+            lines: Some(lines.to_owned()),
+            is_ours,
+        };
+        assert_eq!(files.news(), vec![told(lines, false)]);
         assert_eq!(files.news(), vec![]);
+        let start = SystemTime::now();
+        std::fs::write(&path, "one\n2\nthree\n").unwrap();
+        files.ran_since(start + Duration::from_secs(9));
+        assert_eq!(files.news(), vec![told("4- four\n", false)]);
+        std::fs::write(&path, "one\n2\n").unwrap();
+        files.ran_since(start - Duration::from_secs(9));
+        assert_eq!(files.news(), vec![told("3- three\n", true)]);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(files.news().len(), 1);
         assert_eq!(files.news(), vec![]);
