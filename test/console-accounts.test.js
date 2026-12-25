@@ -546,3 +546,27 @@ test("a subscription is signed in to by the daemon: the page shows the address, 
   assert.equal(main.byTag("form").length, 0, "nothing is pasted back");
   assert.ok(buttonNamed(main, "Cancel the sign-in"));
 });
+
+test("what an account's sessions run on is chosen on its page, and not asked where only one thing can", async () => {
+  const world = daemon();
+  world.answers["profiles/work"] = { ...WORK, runs: { on: "claude-code", can: ["claude-code", "native"] } };
+  world.answers["PUT profiles/work/harness"] = { name: "work", harness: "native" };
+  const { app, main } = boot(world, { hash: "#profile/work" });
+  await app.start();
+  await settled();
+  const choice = main.byTag("select").find((one) => read(one).includes("native"));
+  assert.equal(choice.value, "claude-code");
+  choice.value = "native";
+  choice.dispatch("change");
+  await settled();
+  const sent = world.writes()[0];
+  assert.equal(sent.path, "profiles/work/harness");
+  assert.deepEqual(sent.body, { harness: "native" });
+
+  const alone = daemon();
+  alone.answers["profiles/work"] = { ...WORK, runs: { on: "native", can: ["native"] } };
+  const page = boot(alone, { hash: "#profile/work" });
+  await page.app.start();
+  await settled();
+  assert.doesNotMatch(read(page.main), /Runs on/u);
+});

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 
-use super::{Given, LIST_TAIL, Open, Sessions, answer_of, locked};
+use super::{Given, Open, Sessions, answer_of, locked};
 use crate::model::api::{ApiError, Reply};
 use crate::native::team::{self, Start};
 use crate::session::event::{Author, Body, Event, Opened};
@@ -33,7 +33,7 @@ pub(super) struct First {
 
 impl Sessions {
     fn opened(&self, id: &SessionId) -> Result<Opened, ApiError> {
-        Ok(log::ends(&log::dir_of(&self.home, id)?, LIST_TAIL)?.0)
+        Ok(log::ends(&log::dir_of(&self.home, id)?, 0)?.0)
     }
 
     /// Open a child of `parent`, on the word of the parent's worker.

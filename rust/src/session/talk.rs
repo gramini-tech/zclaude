@@ -12,7 +12,9 @@ use crate::model::paths::Home;
 
 /// How long a daemon that went away in the middle may take to come back.
 const AWAY: Duration = Duration::from_mins(10);
+/// The first wait before the daemon is dialled again, and the longest.
 const AGAIN: Duration = Duration::from_millis(300);
+const LONGEST: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct Talk {
@@ -80,37 +82,85 @@ impl Talk {
     /// Everything that happens from here on, as the API gives it, until `take` has enough. A
     /// daemon that is replaced meanwhile is waited for, and read on where this was.
     pub fn follow(&mut self, take: &mut dyn FnMut(Value) -> bool) -> Result<(), ApiError> {
+        let (home, id) = (&self.home, &self.id);
         let mut away: Option<Instant> = None;
-        loop {
-            let path = format!("sessions/{}/events?after={}", self.id, self.seq);
-            let (before, mut enough) = (self.seq, false);
-            let followed = Client::connect(&self.home).and_then(|client| {
-                client.follow(&path, |value| {
-                    if let Some(seq) = value.get("seq").and_then(Value::as_u64) {
-                        self.seq = seq;
-                    }
-                    enough = !take(value);
-                    !enough
-                })
-            });
-            if enough {
+        let mut lost = false;
+        listen(
+            &|| Client::connect(home),
+            id,
+            &mut self.seq,
+            &mut |heard| match heard {
+                Heard::Here(_) => {
+                    away = None;
+                    true
+                }
+                Heard::Said(value) => take(value),
+                Heard::Away => {
+                    lost = away.get_or_insert_with(Instant::now).elapsed() > AWAY;
+                    !lost
+                }
+            },
+        )?;
+        if lost {
+            return Err(
+                ApiError::new(ErrorKind::Upstream, "The cdeck daemon went away.")
+                    .with_hint(format!("The session is {}.", self.id)),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// What reaches whoever follows a session.
+pub enum Heard {
+    /// The daemon answers; the session as it is now.
+    Here(Value),
+    /// An event, or words on their way.
+    Said(Value),
+    /// The daemon went away. It is dialled again.
+    Away,
+}
+
+/// Follow session `id` after event `seq`, and from the last event heard after any cut, until
+/// `take` has enough. An error is one that dialling again would not mend.
+pub fn listen(
+    dial: &dyn Fn() -> Result<Client, ApiError>,
+    id: &SessionId,
+    seq: &mut u64,
+    take: &mut dyn FnMut(Heard) -> bool,
+) -> Result<(), ApiError> {
+    let mut wait = AGAIN;
+    loop {
+        let (before, mut goes_on) = (*seq, true);
+        let followed = dial().and_then(|client| {
+            let shown = client.get(&format!("sessions/{id}"))?;
+            goes_on = take(Heard::Here(shown));
+            if !goes_on {
                 return Ok(());
             }
-            if let Err(error) = followed
-                && error.kind != ErrorKind::Upstream
-            {
-                return Err(error);
-            }
-            if self.seq > before {
-                away = None;
-            }
-            if away.get_or_insert_with(Instant::now).elapsed() > AWAY {
-                return Err(
-                    ApiError::new(ErrorKind::Upstream, "The cdeck daemon went away.")
-                        .with_hint(format!("The session is {}.", self.id)),
-                );
-            }
-            std::thread::sleep(AGAIN);
+            client.follow(&format!("sessions/{id}/events?after={seq}"), |value| {
+                if let Some(at) = value.get("seq").and_then(Value::as_u64) {
+                    *seq = at;
+                }
+                goes_on = take(Heard::Said(value));
+                goes_on
+            })
+        });
+        if !goes_on {
+            return Ok(());
         }
+        if let Err(error) = followed
+            && error.kind != ErrorKind::Upstream
+        {
+            return Err(error);
+        }
+        if !take(Heard::Away) {
+            return Ok(());
+        }
+        if *seq > before {
+            wait = AGAIN;
+        }
+        std::thread::sleep(wait);
+        wait = (wait * 2).min(LONGEST);
     }
 }

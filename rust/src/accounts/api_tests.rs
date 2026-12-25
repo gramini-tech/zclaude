@@ -703,3 +703,62 @@ fn a_key_account_says_how_it_is_paid_for_before_anything_is_kept() {
         "the key is never said back: {made}"
     );
 }
+
+#[test]
+fn a_harness_is_set_shown_and_refused_where_it_could_not_run() {
+    let scratch = roles_scratch();
+    let shown = |name: &str| {
+        let (reply, _) = call(&scratch, "GET", &format!("profiles/{name}"), json!(null));
+        reply.unwrap()["runs"].clone()
+    };
+    let (set, events) = call(
+        &scratch,
+        "PUT",
+        "profiles/main/harness",
+        json!({ "harness": "native" }),
+    );
+    assert_eq!(set.unwrap(), json!({ "name": "main", "harness": "native" }));
+    assert_eq!(events, [json!({ "kind": "profiles", "name": "main" })]);
+    assert_eq!(
+        shown("main"),
+        json!({ "on": "native", "can": ["claude-code", "native"] })
+    );
+    let (rows, _) = call(&scratch, "GET", "profiles", json!(null));
+    let rows = rows.unwrap().as_array().unwrap().clone();
+    assert_eq!(row_of(&rows, "main")["harness"], "native");
+    assert_eq!(
+        row_of(&rows, "scout").get("harness"),
+        None,
+        "none was chosen"
+    );
+    // It outlives what else is changed of the account.
+    let (patched, _) = call(
+        &scratch,
+        "PATCH",
+        "profiles/main",
+        json!({ "roles": ["coding"] }),
+    );
+    patched.unwrap();
+    assert_eq!(shown("main")["on"], "native");
+
+    assert_eq!(shown("spark"), json!({ "on": "native", "can": ["native"] }));
+    for (name, harness) in [
+        ("spark", "claude-code"),
+        ("main", "nothing-like-it"),
+        ("main", "agy"),
+    ] {
+        let path = format!("profiles/{name}/harness");
+        let (refused, events) = call(&scratch, "PUT", &path, json!({ "harness": harness }));
+        assert!(refused.is_err(), "{name} on {harness}");
+        assert_eq!(events, Vec::<Value>::new());
+    }
+    let (cleared, _) = call(
+        &scratch,
+        "PUT",
+        "profiles/main/harness",
+        json!({ "harness": null }),
+    );
+    cleared.unwrap();
+    assert_eq!(shown("main")["on"], "claude-code");
+    assert_eq!(registry(&scratch).get("main").unwrap().harness, None);
+}

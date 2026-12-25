@@ -20,6 +20,7 @@ pub mod envs;
 mod exec;
 mod layered;
 mod modes;
+mod on;
 mod prepare;
 pub(crate) mod profiles;
 mod prompt;

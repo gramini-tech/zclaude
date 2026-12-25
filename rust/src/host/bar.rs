@@ -76,7 +76,7 @@ pub struct Segment {
 
 impl Segment {
     /// One thing said one way, kept as long as its rank says.
-    fn said(rank: u16, text: String) -> Self {
+    pub(crate) fn said(rank: u16, text: String) -> Self {
         Self {
             forms: vec![Form::new(rank, text)],
         }
@@ -200,6 +200,14 @@ struct Fit {
 }
 
 impl Bar {
+    /// Without a word on the router, for a session that always goes through it.
+    #[must_use]
+    pub fn routed(mut self) -> Self {
+        let about = |s: &Segment| s.forms.first().is_some_and(|f| f.rank == rank::ROUTER);
+        self.segments.retain(|s| !about(s));
+        self
+    }
+
     /// The bar for a session on `profile`: its account and plan, the five-hour and weekly
     /// windows with their resets, the models' windows, the router and who ranks next, a
     /// lock, the kill switch, the daemon, an action's result, and the menu key.
@@ -565,6 +573,14 @@ mod tests {
             off.contains("│  router off  │") && !off.contains("next:"),
             "{off:?}"
         );
+        for routing in [true, false] {
+            let mut state = recorded();
+            state["router"]["enabled"] = routing.into();
+            let state = Live::read(&state, false);
+            let bar = Bar::for_session(&state, "side", None, Colour::None, NOW).routed();
+            let line = shown(&bar.line(200, Colour::None));
+            assert!(!line.contains("router"), "{line:?}");
+        }
     }
 
     #[test]

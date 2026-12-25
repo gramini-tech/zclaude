@@ -100,6 +100,10 @@ impl Harness for ClaudeCode {
         }
     }
 
+    fn has_window(&self) -> bool {
+        true
+    }
+
     /// Typed in a window, a model or an effort would become the person's own default.
     fn options(&self, at: Place) -> Vec<Field> {
         match at {

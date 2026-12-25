@@ -83,7 +83,7 @@ impl Rig {
                         id: OrderId(format!("a{n}")),
                         by: Author::Owner { at: "test".into() },
                         what: What::Answer {
-                            ask: ask.id,
+                            ask: ask.id.clone(),
                             value: value.clone(),
                         },
                     };

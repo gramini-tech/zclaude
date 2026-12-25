@@ -62,6 +62,12 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck move <session> --on <harness> --as <account>` lets the work go on elsewhere when an account is full, a provider
   is down or a model will not do it. The new session starts with every word you said, the open list and how it went last;
   no model is asked for that. `cdeck sessions` lists the daemon's sessions too, and the start of an id names one.
+- `cdeck <account> --on native` opens a session of cdeck's own harness on this terminal, and `cdeck attach <session>`
+  shows one that is open: what was said and done, in the terminal's own history, with the question, the running work and
+  the line you type in under it. Leaving it leaves the session at work. `--plain` writes lines only.
+- `cdeck use <account> --harness native` sets what the sessions that cdeck starts on an account run on; the console and
+  the bar's menu set it too. Plain `claude` stays Claude Code. An account with a key, a subscription or a server of your
+  own can now be started like any other, and a machine without Claude Code runs all of them on native.
 - An account can be of nearly any provider: ChatGPT, GitHub Copilot, SuperGrok and GitLab Duo by their subscriptions,
   and OpenAI, the Claude API, Bedrock, Vertex, Azure, Databricks and others by a key or their own command. They serve
   models through the router; a key says what may be spent on it. `cdeck account providers` lists them, and the wizard and

@@ -23,13 +23,14 @@ pub mod exit {
 }
 
 /// Commands that collect their subcommands and names as `args` (cli.js `COMMAND_GROUPS`).
-const COMMAND_GROUPS: [&str; 15] = [
-    "account", "router", "sync", "setup", "self", "use", "pin", "help", "api", "mode", "open",
-    "move", "house", "remember", "rules",
+const COMMAND_GROUPS: [&str; 16] = [
+    "attach", "account", "router", "sync", "setup", "self", "use", "pin", "help", "api", "mode",
+    "open", "move", "house", "remember", "rules",
 ];
 
-const VALUE_FLAGS: [(&str, &str); 24] = [
+const VALUE_FLAGS: [(&str, &str); 25] = [
     ("--on", "on"),
+    ("--harness", "harness"),
     ("--as", "as"),
     ("--callback-port", "callbackPort"),
     ("--account", "profile"),
@@ -55,7 +56,8 @@ const VALUE_FLAGS: [(&str, &str); 24] = [
     ("-n", "number"),
 ];
 
-const BOOL_FLAGS: [(&str, &str); 34] = [
+const BOOL_FLAGS: [(&str, &str); 35] = [
+    ("--plain", "plain"),
     ("--editor", "editor"),
     ("--no-banner", "noBanner"),
     ("--reconfigure", "reconfigure"),
@@ -440,6 +442,17 @@ mod tests {
 
     fn argv(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_session_to_attach_to_is_named_and_shown_plainly_on_request() {
+        let argv = ["attach", "cd4f", "--plain"].map(str::to_owned);
+        let parsed = parse(&argv).unwrap();
+        assert_eq!(
+            (parsed.command.as_str(), parsed.arg(0)),
+            ("attach", Some("cd4f"))
+        );
+        assert!(parsed.flag("plain"));
     }
 
     #[test]

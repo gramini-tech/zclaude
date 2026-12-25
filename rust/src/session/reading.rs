@@ -8,12 +8,17 @@ use serde::Serialize;
 
 use super::ask::Ask;
 use super::block::say_all;
-use super::event::{Author, Body, Event, Fault, Later, Level, ListChange, Opened, TurnEnd, calls};
+use super::event::{
+    Author, Body, Event, Fault, Later, Level, ListChange, Opened, Part, TurnEnd, calls,
+};
 use super::ids::{AskId, CallId, ItemId, SessionId};
 
 /// Before the id of a child, in the key of the fact that says what became of it: its outcome while
 /// it is at work, `false` once it was called off.
 pub const CHILD: &str = "child.";
+
+/// The key of the fact that says how full the window is, in percent.
+pub const ROOM: &str = "room";
 
 /// Something read from a session, one event at a time.
 pub trait Reading: Default {
@@ -90,6 +95,28 @@ impl State {
     }
 }
 
+/// An ask that nobody has answered, and since when it waits.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Open {
+    #[serde(flatten)]
+    pub ask: Ask,
+    pub at_ms: u64,
+}
+
+impl std::ops::Deref for Open {
+    type Target = Ask;
+    fn deref(&self) -> &Ask {
+        &self.ask
+    }
+}
+
+/// What the team chose without you: the ask, and its own answer to it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Assumed {
+    pub ask: Ask,
+    pub value: serde_json::Value,
+}
+
 /// A session at a glance: what its card on the deck shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Now {
@@ -97,13 +124,17 @@ pub struct Now {
     pub state: State,
     /// The first line of its first prompt.
     pub title: String,
-    pub asks: Vec<Ask>,
+    pub asks: Vec<Open>,
     pub open: usize,
     pub closed: usize,
     /// The open item that was touched last.
     pub item: Option<String>,
     /// What the team chose without you, newest last.
-    pub assumed: Vec<AskId>,
+    pub assumed: Vec<Assumed>,
+    /// The first line of its last reply.
+    pub last: String,
+    /// How full the model's window is, in percent, as far as the session has said.
+    pub room: Option<u64>,
     /// When the next wake is due.
     pub wakes_ms: Option<u64>,
     /// How many of its children are at work.
@@ -124,9 +155,11 @@ pub struct Glance {
     /// The event of the last thing said.
     said_at: u64,
     running: BTreeMap<CallId, String>,
-    asks: BTreeMap<AskId, Ask>,
+    asks: BTreeMap<AskId, Open>,
     order: Vec<AskId>,
-    assumed: Vec<AskId>,
+    assumed: Vec<Assumed>,
+    last: String,
+    room: Option<u64>,
     list: BTreeMap<ItemId, Item>,
     touched: Option<ItemId>,
     laters: BTreeMap<ItemId, Later>,
@@ -225,7 +258,7 @@ impl Glance {
 
     #[must_use]
     pub fn ask(&self, id: &AskId) -> Option<&Ask> {
-        self.asks.get(id)
+        self.asks.get(id).map(|open| &open.ask)
     }
 
     #[must_use]
@@ -261,6 +294,19 @@ impl Glance {
             self.children.insert(id, child);
         } else if let Some(child) = self.children.get_mut(&id) {
             child.at_work = false;
+        }
+    }
+
+    fn answered(&mut self, id: &AskId, value: &serde_json::Value, assumed: bool) {
+        let open = self.asks.remove(id).map(|open| open.ask);
+        self.order.retain(|o| o != id);
+        let before = self.assumed.iter().position(|a| a.ask.id == *id);
+        let before = before.map(|at| self.assumed.remove(at).ask);
+        if assumed && let Some(ask) = open.or(before) {
+            self.assumed.push(Assumed {
+                ask,
+                value: value.clone(),
+            });
         }
     }
 
@@ -350,6 +396,8 @@ impl Reading for Glance {
                 let title = value.get("title").and_then(serde_json::Value::as_str);
                 title.unwrap_or_default().clone_into(&mut self.title);
             }
+            Body::Told { key, value, .. } if key == ROOM => self.room = value.as_u64(),
+            Body::Window { .. } | Body::Folded { .. } => self.room = None,
             Body::Told { key, value, .. } => {
                 if let Some(id) = key.strip_prefix(CHILD) {
                     self.take_child(id, value);
@@ -358,23 +406,32 @@ impl Reading for Glance {
             Body::Replied { parts, .. } => {
                 self.running
                     .extend(calls(parts).map(|c| (c.id.clone(), c.name.clone())));
+                let words = parts.iter().rev().find_map(|part| match part {
+                    Part::Text { text } if !text.trim().is_empty() => Some(text),
+                    _ => None,
+                });
+                if let Some(words) = words {
+                    self.last = title_of(words);
+                }
             }
             Body::Ran { call, .. } => {
                 self.running.remove(call);
             }
             Body::Asked(ask) => {
-                if self.asks.insert(ask.id.clone(), ask.clone()).is_none() {
+                let open = Open {
+                    ask: ask.clone(),
+                    at_ms: event.at_ms,
+                };
+                if self.asks.insert(ask.id.clone(), open).is_none() {
                     self.order.push(ask.id.clone());
                 }
             }
-            Body::Answered { ask, assumed, .. } => {
-                self.asks.remove(ask);
-                self.order.retain(|id| id != ask);
-                self.assumed.retain(|id| id != ask);
-                if *assumed {
-                    self.assumed.push(ask.clone());
-                }
-            }
+            Body::Answered {
+                ask,
+                value,
+                assumed,
+                ..
+            } => self.answered(ask, value, *assumed),
             Body::Listed { item, change } => self.list_change(item, change),
             Body::Later(later) => {
                 self.laters.insert(later.id.clone(), later.clone());
@@ -420,6 +477,8 @@ impl Reading for Glance {
                 .or_else(|| self.list.values().find(|i| i.end.is_none()))
                 .map(|i| i.text.clone()),
             assumed: self.assumed.clone(),
+            last: self.last.clone(),
+            room: self.room,
             wakes_ms: self.laters.values().map(|later| later.due_ms).min(),
             children: self.children.values().filter(|c| c.at_work).count(),
             at_ms: self.at_ms,
@@ -441,7 +500,7 @@ mod tests {
     use super::*;
     use crate::session::ask::{Ask, Stops, Want};
     use crate::session::block::Block;
-    use crate::session::event::{Call, Part, RunEnd, Stop};
+    use crate::session::event::{Call, RunEnd, Stop};
 
     struct Log(Vec<Event>);
 

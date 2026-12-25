@@ -5,8 +5,8 @@
 //! real profile at launch. `claude` is the default Claude Code login, launched
 //! with nothing changed (cdeck never sets `CLAUDE_CONFIG_DIR` for it and never
 //! writes its login). Every other entry is a registered profile: its own config
-//! directory and login (Anthropic or Z.ai), or a server of the owner's own, which is
-//! listed so `cdeck` can say what it is but is never launched.
+//! directory and login (Anthropic or Z.ai), or an account that serves models (a key, a
+//! subscription, a server of the owner's own), which only cdeck's own harness works on.
 
 use crate::model::paths::{Home, folds_case};
 use crate::model::registry::Registry;
@@ -23,7 +23,11 @@ pub enum ChoiceKind {
     Auto,
     DefaultLogin,
     Login(LoginRecord),
-    Local { stand_in: crate::model::tiers::Tier },
+    /// It serves models and holds no login that a program could run on; its numbers are filed
+    /// under `key`.
+    Served {
+        key: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +35,8 @@ pub struct Choice {
     pub id: String,
     pub description: String,
     pub kind: ChoiceKind,
+    /// The harness its sessions are set to run on.
+    pub harness: Option<String>,
 }
 
 impl Choice {
@@ -39,10 +45,10 @@ impl Choice {
         matches!(&self.kind, ChoiceKind::Login(record) if record.provider == ProviderId::Zai)
     }
 
-    /// A local model server: listed, never launched.
+    /// Whether it holds a login that a program of its own could run on.
     #[must_use]
-    pub const fn launchable(&self) -> bool {
-        !matches!(self.kind, ChoiceKind::Local { .. })
+    pub const fn has_login(&self) -> bool {
+        !matches!(self.kind, ChoiceKind::Served { .. })
     }
 
     #[must_use]
@@ -79,6 +85,7 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
             id: "auto".to_owned(),
             description: AUTO_DESCRIPTION.to_owned(),
             kind: ChoiceKind::Auto,
+            harness: None,
         },
         Choice {
             id: "claude".to_owned(),
@@ -87,24 +94,32 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
                 |a| format!("{a} (your default login)"),
             ),
             kind: ChoiceKind::DefaultLogin,
+            harness: None,
         },
     ];
-    choices.extend(registry.profiles.iter().filter_map(|profile| {
-        // A server of the owner's own is listed so `cdeck` can say what it is, never launched;
-        // a profile with neither a server nor a login (a key provider) has nothing to launch.
-        if let Some(server) = &profile.server {
-            return Some(Choice {
+    choices.extend(registry.profiles.iter().map(|profile| {
+        let Some(login) = &profile.login else {
+            return Choice {
                 id: profile.name.clone(),
-                description: format!(
-                    "model server {} · {} (stands in for {})",
-                    server.url, server.model.id, server.stand_in
+                description: profile.server.as_ref().map_or_else(
+                    || {
+                        crate::providers::driver(profile.provider)
+                            .label()
+                            .to_owned()
+                    },
+                    |server| {
+                        format!(
+                            "model server {} · {} (stands in for {})",
+                            server.url, server.model.id, server.stand_in
+                        )
+                    },
                 ),
-                kind: ChoiceKind::Local {
-                    stand_in: server.stand_in,
+                kind: ChoiceKind::Served {
+                    key: crate::accounts::list::usage_key_of(profile),
                 },
-            });
-        }
-        let login = profile.login.as_ref()?;
+                harness: profile.harness.clone(),
+            };
+        };
         let account = login.account.as_ref();
         let description = if profile.provider == ProviderId::Zai {
             "Z.ai GLM Coding Plan".to_owned()
@@ -121,7 +136,7 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
                 })
                 .unwrap_or_else(|| "Anthropic account, not signed in".to_owned())
         };
-        Some(Choice {
+        Choice {
             id: profile.name.clone(),
             description,
             kind: ChoiceKind::Login(LoginRecord {
@@ -130,7 +145,8 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
                 dir: login.dir.clone(),
                 bound: account.cloned(),
             }),
-        })
+            harness: profile.harness.clone(),
+        }
     }));
     (choices, warnings)
 }

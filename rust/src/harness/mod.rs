@@ -52,6 +52,18 @@ pub trait Harness: Send + Sync {
     /// Start working on the session of `start`; what happens goes into its journal.
     fn open(&self, start: Start) -> Result<Box<dyn Running>, Fault>;
 
+    /// Whether it is a program with a screen of its own: in a terminal it is started with the
+    /// account's login, and nothing of ours is drawn but the bar.
+    fn has_window(&self) -> bool {
+        false
+    }
+
+    /// Whether it signs in by itself: it works on logins of its own and never on an account of
+    /// ours.
+    fn signs_in(&self) -> bool {
+        false
+    }
+
     /// Where it keeps a record of its own of a session, whose lines the log then points into
     /// ([`Body::Seen`]) and does not copy.
     fn transcript(&self, _: &Opened, _: &Home, _: &Env) -> Option<PathBuf> {
@@ -228,6 +240,13 @@ pub fn all() -> &'static [&'static dyn Harness] {
         let agents = agent::harnesses().iter().copied();
         OWN.iter().copied().chain(agents).collect()
     })
+}
+
+/// The names of those that work on an account of ours.
+#[must_use]
+pub fn for_accounts() -> Vec<&'static str> {
+    let ours = OWN.iter().filter(|h| !h.signs_in());
+    ours.map(|h| h.id()).collect()
 }
 
 /// The harness of that name, offered or not: a session may have been opened on it.

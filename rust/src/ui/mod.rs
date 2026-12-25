@@ -7,9 +7,11 @@
 
 pub mod ansi;
 pub mod banner;
+pub mod blocks;
 pub mod browser;
 pub mod input;
 pub mod keys;
+pub mod markdown;
 pub mod menu;
 pub mod prompt;
 pub mod screen;

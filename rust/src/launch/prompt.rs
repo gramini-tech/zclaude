@@ -293,6 +293,7 @@ mod tests {
             id: id.to_owned(),
             description: format!("about {id}"),
             kind,
+            harness: None,
         }
     }
 

@@ -364,6 +364,15 @@ impl Client {
         self.delete(&format!("profiles/{name}/lock"))
     }
 
+    /// `PUT profiles/{name}/harness`: `None` is the usual one of such an account.
+    pub fn run_on(&self, name: &str, harness: Option<&str>) -> Reply {
+        self.call(
+            "PUT",
+            &format!("profiles/{name}/harness"),
+            Some(&serde_json::json!({ "harness": harness })),
+        )
+    }
+
     /// The same client with a longer or shorter wait for the reply.
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
@@ -393,10 +402,28 @@ impl Client {
 
     /// One call to `/__cdeck/api/<path>` (`path` may carry a query string).
     pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Reply {
+        let raw = self.exchange(method, path, "", body)?;
+        Ok(serde_json::from_slice(&raw).unwrap_or(Value::Null))
+    }
+
+    /// The first `max` bytes of what `path` names, as they are.
+    pub fn bytes(&self, path: &str, max: usize) -> Result<Vec<u8>, ApiError> {
+        let range = format!("Range: bytes=0-{}\r\n", max.saturating_sub(1));
+        self.exchange("GET", path, &range, None)
+    }
+
+    /// One call and its reply's body. `headers` are whole lines, each with its end.
+    fn exchange(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &str,
+        body: Option<&Value>,
+    ) -> Result<Vec<u8>, ApiError> {
         let mut stream = self.open()?;
         let payload = body.map(Value::to_string).unwrap_or_default();
         let head = format!(
-            "{method} /__cdeck/api/{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "{method} /__cdeck/api/{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
             path.trim_start_matches('/'),
             self.address.port(),
             self.token,
@@ -417,10 +444,10 @@ impl Client {
             None => reader.read_to_end(&mut raw).map(|_| ()),
         }
         .map_err(|e| unreachable_daemon(&e))?;
-        let value: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
         if (200..300).contains(&status) {
-            return Ok(value);
+            return Ok(raw);
         }
+        let value: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
         let message = value
             .get("error")
             .and_then(Value::as_str)

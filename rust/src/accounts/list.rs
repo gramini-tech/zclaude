@@ -333,6 +333,15 @@ pub fn summary(row: &Row, shared: &Shared, renew: &RenewState) -> Value {
             out.insert(key.clone(), value.clone());
         }
     }
+    with_harness(out, profile)
+}
+
+/// `out` with the harness its sessions run on, where one is set.
+#[must_use]
+pub fn with_harness(mut out: Value, profile: &Profile) -> Value {
+    if let (Some(harness), Some(out)) = (&profile.harness, out.as_object_mut()) {
+        out.insert("harness".to_owned(), harness.clone().into());
+    }
     out
 }
 

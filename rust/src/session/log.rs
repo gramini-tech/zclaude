@@ -249,7 +249,7 @@ pub fn read(home: &Home, id: &SessionId, after: u64) -> Result<Vec<Event>, LogEr
 }
 
 fn read_file(path: &Path, after: u64) -> Result<Vec<Event>, LogError> {
-    let mut tail = Tail::at(path.to_owned(), after)?;
+    let mut tail = Tail::after(path.to_owned(), after)?;
     let mut events = Vec::new();
     while let Some(event) = tail.event()? {
         events.push(event);
@@ -273,13 +273,13 @@ impl Tail {
     pub fn of(home: &Home, id: &SessionId, after: u64) -> Result<Self, LogError> {
         let path = dir_of(home, id)?.join(LOG);
         if path.is_file() {
-            Self::at(path, after)
+            Self::after(path, after)
         } else {
             Err(LogError::Missing(id.0.clone()))
         }
     }
 
-    fn at(path: PathBuf, after: u64) -> Result<Self, LogError> {
+    fn after(path: PathBuf, after: u64) -> Result<Self, LogError> {
         let reader = BufReader::with_capacity(256 * 1024, File::open(&path)?);
         let mut tail = Self {
             path,
@@ -290,6 +290,24 @@ impl Tail {
         // Line n is event n, so what the caller has already is passed over without being parsed.
         while tail.seq < after && tail.line()?.is_some() {}
         Ok(tail)
+    }
+
+    /// The lines after the first `seq`, which take `at` bytes.
+    pub fn from(path: &Path, seq: u64, at: u64) -> Result<Self, LogError> {
+        let mut reader = BufReader::with_capacity(256 * 1024, File::open(path)?);
+        reader.seek(SeekFrom::Start(at))?;
+        Ok(Self {
+            path: path.to_owned(),
+            reader,
+            seq,
+            at,
+        })
+    }
+
+    /// Where the next line starts.
+    #[must_use]
+    pub const fn at(&self) -> u64 {
+        self.at
     }
 
     /// The last event taken.

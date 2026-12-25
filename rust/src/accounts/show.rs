@@ -27,7 +27,7 @@ pub fn payload(
 ) -> serde_json::Value {
     use serde_json::json;
     if let Some(fields) = server_fields(profile) {
-        return json!({
+        let out = json!({
             "name": profile.name,
             "provider": profile.provider,
             "primary": false,
@@ -45,6 +45,7 @@ pub fn payload(
                 home,
             ),
         });
+        return crate::accounts::list::with_harness(out, profile);
     }
     let probed = probe(profile, home, env, security, kc);
     let dir = profile.dir().unwrap_or_default();
@@ -91,7 +92,7 @@ pub fn payload(
             out.insert("auth".to_owned(), way.as_str().into());
         }
     }
-    out
+    crate::accounts::list::with_harness(out, profile)
 }
 
 /// The text form: one labelled line per fact.
@@ -128,7 +129,7 @@ fn local_lines(payload: &serde_json::Value) -> Vec<String> {
         format!(
             "{}local model server {}",
             label("provider"),
-            grey("(load balancing only: never a session's account)")
+            grey("(for the router, and for sessions on cdeck's own harness)")
         ),
         format!("{}{}", label("url"), text(payload, "url")),
         format!(
@@ -200,6 +201,7 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
     }
     let identity = payload.get("identity");
     lines.push(roles_line(payload, &text(payload, "provider")));
+    lines.extend(harness_line(payload));
     if id == "anthropic" {
         lines.extend(anthropic_login_lines(payload, identity));
     }
@@ -283,6 +285,12 @@ fn model_account_lines(payload: &serde_json::Value) -> Vec<String> {
         lines.push(format!("{}{}", label("limits"), said.join(", ")));
     }
     lines
+}
+
+/// What its sessions run on, where that was chosen.
+fn harness_line(payload: &serde_json::Value) -> Option<String> {
+    let harness = text(payload, "harness");
+    (!harness.is_empty()).then(|| format!("{}{harness}", label("runs on")))
 }
 
 /// What the router may give it.

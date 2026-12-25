@@ -267,9 +267,9 @@ fn exec_on_account(exec: &Exec<'_>, on_spawn: impl FnOnce()) -> Outcome {
     launch_profile(&ctx, request, RoutingPlan::Given(routing), on_spawn)
 }
 
-/// The profile an account name stands for; a missing or unlaunchable one falls back to the default login.
+/// The profile an account name stands for; one that is missing or holds no login falls back to the default login.
 fn pick_account(exec: &Exec<'_>, choices: &[Choice], account: &str, source: Source) -> Choice {
-    let found = find_profile(choices, account).filter(|c| c.launchable());
+    let found = find_profile(choices, account).filter(|c| c.has_login());
     let default_login = || {
         choices
             .iter()
@@ -279,6 +279,7 @@ fn pick_account(exec: &Exec<'_>, choices: &[Choice], account: &str, source: Sour
                 id: DEFAULT_ACCOUNT.to_owned(),
                 description: String::new(),
                 kind: ChoiceKind::DefaultLogin,
+                harness: None,
             })
     };
     let Some(found) = found else {

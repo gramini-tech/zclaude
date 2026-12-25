@@ -19,6 +19,8 @@ pub enum Action {
     On,
     /// `POST use {name}`: the account new sessions start on.
     Use { name: String },
+    /// `PUT profiles/{name}/harness`: what its sessions run on from now on.
+    RunOn { name: String, harness: String },
     /// Open the console in the browser.
     Console,
     /// `POST profiles/{name}/lock`: out of contention until unlocked, or for a while.
@@ -45,6 +47,10 @@ impl Action {
             Self::Use { name } => (
                 client.use_account(name),
                 format!("new sessions start on {name}"),
+            ),
+            Self::RunOn { name, harness } => (
+                client.run_on(name, Some(harness)),
+                format!("sessions started on {name} run on {harness}"),
             ),
             Self::Lock { name, for_ms } => (
                 client.lock(name, *for_ms, Some(LOCK_WHY)),

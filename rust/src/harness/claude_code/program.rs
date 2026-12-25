@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
+use super::Harness;
+
 /// Lines of its standard error that a fault may quote.
 const LAST_WORDS: usize = 10;
 
@@ -123,7 +125,20 @@ pub fn through(cdeck: &Path, profile: Option<&str>) -> Vec<OsString> {
     let mut all: Vec<OsString> = vec!["keep".into(), "--talk".into(), "--".into(), cdeck.into()];
     match profile {
         Some(profile) => {
-            all.extend(["--quiet", "--no-banner", "--account", profile, "--"].map(Into::into));
+            // Whatever the account is set to run on: this is that program's own start.
+            let on = Harness::id(&super::ClaudeCode);
+            all.extend(
+                [
+                    "--quiet",
+                    "--no-banner",
+                    "--on",
+                    on,
+                    "--account",
+                    profile,
+                    "--",
+                ]
+                .map(Into::into),
+            );
         }
         None => all.extend(["exec", "--"].map(Into::into)),
     }

@@ -20,6 +20,7 @@ use crate::model::env::Env;
 use serde_json::Value;
 
 use choice::base_dir;
+pub(crate) use commands::session_of;
 
 /// The API calls this area answers; `None` when the path is not this area's.
 #[must_use]
@@ -50,7 +51,7 @@ fn sessions(ctx: &Ctx<'_>) -> Value {
     if let Some(fields) = all.as_object_mut() {
         fields.insert(
             "teams".to_owned(),
-            crate::router::sessions::list(ctx.home).into(),
+            crate::router::sessions::shelf::list(ctx.home).into(),
         );
     }
     all

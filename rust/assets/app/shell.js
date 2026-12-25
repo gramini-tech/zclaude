@@ -174,6 +174,12 @@ function createActions(api, store, confirm, open) {
         store.pageKeys(),
         () => `Unlocked ${name}.`,
       ),
+    runOn: (name, harness) =>
+      write(
+        () => api.put(`/profiles/${enc(name)}/harness`, { harness }),
+        ["profile", "profiles"],
+        () => `Sessions started on ${name} run on ${harness}.`,
+      ),
     /** Any of `mode`, `agents`, `chain` and `profiles` of `PUT roles`; the refusal comes back for the page to show beside what was edited. */
     setRoles: (body, line) => form(() => api.put("/roles", body), store.pageKeys(), line),
     setListen: (listen) =>

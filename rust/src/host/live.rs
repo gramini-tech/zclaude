@@ -29,6 +29,9 @@ pub struct Account {
     pub sessions: u64,
     /// Locked out of contention (by hand, for an auth failure, a penalty or quarantine).
     pub locked: Option<Lock>,
+    /// The harness its sessions run on, and the others they could.
+    pub runs_on: Option<String>,
+    pub could_run_on: Vec<String>,
 }
 
 /// An account's lock, as `locked` in an account row carries it.
@@ -121,6 +124,19 @@ impl Live {
                         why: l.get("why").and_then(Value::as_str).map(str::to_owned),
                         source: text(l.get("source")),
                     }),
+                    runs_on: row
+                        .pointer("/runs/on")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    could_run_on: row
+                        .pointer("/runs/can")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .filter(|id| row.pointer("/runs/on").and_then(Value::as_str) != Some(id))
+                        .map(str::to_owned)
+                        .collect(),
                     sessions: row.get("sessions").and_then(Value::as_u64).unwrap_or(0),
                     reading: Reading {
                         state: "ok".to_owned(),

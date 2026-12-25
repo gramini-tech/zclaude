@@ -1,0 +1,244 @@
+//! What every session of this machine is doing, for lists of them. A log is read once and from
+//! then on only where it grew; what was read is kept in memory alone, and can be thrown away. A
+//! long log that was never read is shown by its end until it has been.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+use serde_json::{Value, json};
+
+use super::now_of;
+use crate::harness::seen::Seen;
+use crate::model::env::Env;
+use crate::model::paths::Home;
+use crate::session::event::{Body, Event};
+use crate::session::log::{self, LogError, Tail};
+use crate::session::reading::{Glance, Reading as _, live};
+
+/// The most of a log that is read while somebody waits for the list; also the end of a longer one
+/// that is shown meanwhile.
+const AT_ONCE: u64 = 256 * 1024;
+
+/// A session as far as its log was read.
+#[derive(Default)]
+struct Kept {
+    glance: Glance,
+    /// Events read, and the bytes they take.
+    seq: u64,
+    at: u64,
+}
+
+/// What was read so far, by the session's folder.
+static SHELF: LazyLock<Mutex<HashMap<PathBuf, Kept>>> = LazyLock::new(Mutex::default);
+/// A thread reads the long ones.
+static CATCHING_UP: AtomicBool = AtomicBool::new(false);
+
+/// Read on where `kept` stopped. A rewind takes back what was read, so all of it is read again.
+fn read_on(home: &Home, dir: &Path, kept: &mut Kept) -> Result<(), LogError> {
+    let mut tail = Tail::from(&dir.join(log::LOG), kept.seq, kept.at)?;
+    let mut new = Vec::new();
+    while let Some(event) = tail.event()? {
+        new.push(event);
+    }
+    if new.is_empty() {
+        return Ok(());
+    }
+    if new
+        .iter()
+        .any(|event| matches!(event.body, Body::Rewound { .. }))
+        && kept.seq > 0
+    {
+        *kept = Kept::default();
+        return read_on(home, dir, kept);
+    }
+    let opened = kept.glance.opened().cloned().or_else(|| {
+        new.first().and_then(|event| match &event.body {
+            Body::Opened(opened) => Some(opened.clone()),
+            _ => None,
+        })
+    });
+    if let Some(opened) = opened {
+        let mut seen = Seen::of(opened, home.clone(), Env::process());
+        new = new.into_iter().map(|event| seen.event(event)).collect();
+    }
+    for event in live(&new) {
+        kept.glance.take(event);
+    }
+    (kept.seq, kept.at) = (tail.seq(), tail.at());
+    Ok(())
+}
+
+/// A session's row, and whether its log is still to be read.
+fn row(home: &Home, dir: &Path) -> Option<(u64, Value, bool)> {
+    let size = std::fs::metadata(dir.join(log::LOG)).ok()?.len();
+    let mut shelf = SHELF.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = shelf.get(dir).map_or(0, |kept| kept.at);
+    let short;
+    let (glance, is_part) = if size.saturating_sub(known) <= AT_ONCE {
+        let kept = shelf.entry(dir.to_owned()).or_default();
+        if kept.at > size {
+            // Another session of the same name.
+            *kept = Kept::default();
+        }
+        if kept.at < size
+            && let Err(error) = read_on(home, dir, kept)
+        {
+            tracing::warn!(%error, "a session's log could not be read");
+        }
+        (&kept.glance, false)
+    } else {
+        let (opened, tail) = log::ends(dir, AT_ONCE).ok()?;
+        let first = Event {
+            seq: 1,
+            at_ms: 0,
+            ms: None,
+            body: Body::Opened(opened),
+        };
+        short = Glance::of(std::iter::once(&first).chain(live(&tail)));
+        (&short, true)
+    };
+    let opened = glance.opened()?;
+    // The house works for the teams and is none.
+    if opened.harness == crate::house::HARNESS {
+        return None;
+    }
+    let is_live = log::is_live(dir);
+    let now = now_of(glance, dir, is_live);
+    let place = log::place_of(dir);
+    let row = json!({ "opened": opened, "now": now, "live": is_live, "place": place });
+    Some((now.at_ms, row, is_part))
+}
+
+/// Read the long ones to their end, one after another, off the way of whoever asks.
+fn catch_up(home: &Home, dirs: Vec<PathBuf>) {
+    if dirs.is_empty() || CATCHING_UP.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let home = home.clone();
+    std::thread::spawn(move || {
+        for dir in dirs {
+            let mut kept = Kept::default();
+            if read_on(&home, &dir, &mut kept).is_ok() {
+                SHELF
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(dir, kept);
+            }
+        }
+        CATCHING_UP.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Every session of this machine, the ones active last first.
+#[must_use]
+pub fn list(home: &Home) -> Vec<Value> {
+    let Ok(dirs) = std::fs::read_dir(home.sessions()) else {
+        return Vec::new();
+    };
+    let dirs: Vec<PathBuf> = dirs.flatten().map(|dir| dir.path()).collect();
+    let mut long = Vec::new();
+    let mut all = Vec::new();
+    for dir in &dirs {
+        if let Some((at_ms, row, is_part)) = row(home, dir) {
+            all.push((at_ms, row));
+            if is_part {
+                long.push(dir.clone());
+            }
+        }
+    }
+    SHELF
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|dir, _| dir.parent() != Some(&home.sessions()) || dirs.contains(dir));
+    catch_up(home, long);
+    all.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    all.into_iter().map(|(_, row)| row).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::session::block::Block;
+    use crate::session::event::{Author, Opened};
+    use crate::session::log::Writer;
+
+    fn said(id: &str, text: &str) -> Body {
+        Body::Said {
+            id: id.into(),
+            by: Author::Owner {
+                at: "terminal".into(),
+            },
+            content: vec![Block::text(text)],
+        }
+    }
+
+    fn opened(dir: &Path) -> (Home, Writer) {
+        let home = Home::at(dir);
+        let opened: Opened = serde_json::from_value(json!({
+            "format": 1, "version": "1", "id": "s", "root": "s", "machine": "here",
+            "cwd": "/work", "harness": "native",
+        }))
+        .unwrap();
+        let writer = Writer::open(&home, opened).unwrap();
+        (home, writer)
+    }
+
+    fn title(home: &Home) -> String {
+        let rows = list(home);
+        assert_eq!(rows.len(), 1);
+        rows[0]["now"]["title"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_log_is_read_on_where_it_grew_and_again_after_a_rewind() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, mut writer) = opened(dir.path());
+        writer.append(said("a", "first")).unwrap();
+        assert_eq!(title(&home), "first");
+        writer.append(said("b", "second")).unwrap();
+        assert_eq!(list(&home)[0]["now"]["seq"], 3);
+        writer
+            .append(Body::Rewound {
+                to: 2,
+                touched: vec![],
+                left: vec![],
+            })
+            .unwrap();
+        writer.append(said("c", "third")).unwrap();
+        assert_eq!(title(&home), "third", "what was taken back is not shown");
+    }
+
+    #[test]
+    fn a_long_log_keeps_its_title_and_shows_its_end_until_it_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, mut writer) = opened(dir.path());
+        writer.append(said("a", "the beginning")).unwrap();
+        for n in 0..40 {
+            writer
+                .append(said(&format!("p{n}"), &"x".repeat(10_000)))
+                .unwrap();
+        }
+        assert!(title(&home).starts_with("xxx"), "its end, at once");
+        let until = Instant::now() + Duration::from_secs(10);
+        while title(&home) != "the beginning" {
+            assert!(Instant::now() < until, "it was never read");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_session_that_is_gone_leaves_the_shelf() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, writer) = opened(dir.path());
+        assert_eq!(list(&home).len(), 1);
+        drop(writer);
+        std::fs::remove_dir_all(home.sessions().join("s")).unwrap();
+        assert_eq!(list(&home), Vec::<Value>::new());
+        let shelf = SHELF.lock().unwrap();
+        assert!(!shelf.contains_key(&home.sessions().join("s")));
+    }
+}

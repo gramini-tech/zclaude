@@ -146,6 +146,7 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
         "account" => cdeck::accounts::command(parsed, env),
         "use" | "pin" | "mode" | "off" | "on" | "usage" | "sessions" | "run" | "move" | "house"
         | "remember" | "rules" => cdeck::ops::command(parsed, env),
+        "attach" => cdeck::deck::run::attach(parsed, env),
         "sync" => cdeck::sync::command(parsed, env),
         "setup" if parsed.arg(0) == Some("shims") => cdeck::launch::command(parsed, env),
         "setup" if parsed.arg(0) == Some("mcp") => cdeck::mcp::command(parsed, env),

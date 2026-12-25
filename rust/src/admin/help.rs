@@ -6,10 +6,12 @@ const OVERVIEW: &str = r#"cdeck {version}: several Claude Code accounts on one m
 Start Claude Code                                                  cdeck help start
   cdeck                         choose an account from a menu, then start claude
   cdeck <account> [args]        start claude on that account (a profile, auto, or claude)
+  cdeck <account> --on native   start a session on cdeck's own harness instead
   claude                          with the shims: the same account, started directly
 
 Give a prompt to a session of its own                              cdeck help run
   cdeck run "<prompt>"          the answer on standard output; the session can be gone on with
+  cdeck attach <session>        see it and talk to it in this terminal
   cdeck move <session>          its work goes on, on another harness or account
   cdeck remember|rules|house    what this project has taught, kept for the next session
 
@@ -47,7 +49,7 @@ Any other word goes to claude unchanged: `cdeck mcp list` is `claude mcp list`, 
 -h, --help prints this (or a command's page); -V, --version prints cdeck's and claude's versions.
 "#;
 
-const START: &str = r"Start Claude Code
+const START: &str = r#"Start Claude Code
 
   cdeck                         a menu of your accounts with what each has left; pick one
   cdeck <account> [args...]     start claude on that account; the rest goes to claude
@@ -61,6 +63,14 @@ const START: &str = r"Start Claude Code
   hooks, plugins and history unless you said otherwise, so a conversation continues on any of
   them: `cdeck work -c`.
 
+  cdeck <account> --on <harness> ["<prompt>"]
+                                what does the work: claude-code, your installed Claude Code in its
+                                  own window, or native, cdeck's own, on the screen that
+                                  `cdeck help run` describes. `cdeck use <account> --harness`
+                                  sets it for an account. An account with a key, a subscription
+                                  or a server of your own runs on native without being told, and
+                                  so does every account where Claude Code is not installed
+
   With the shims in place (the installer puts them in; `cdeck setup shims` does it by hand) a plain `claude` starts the same way. The
   shim reads the account from a small table cdeck rewrites whenever the active account, a
   pin, a profile or the routing changes, and runs claude itself: cdeck starts only for a session
@@ -69,6 +79,7 @@ const START: &str = r"Start Claude Code
 
   Options cdeck takes before the account or --:
     --model <id>       the model for this session
+    --tier T           on native: how strong a model it works with (T1 to T5; default T2)
     --no-banner        skip the splash
     --verbose, --quiet more, or only warnings and errors, on the terminal
 
@@ -76,7 +87,7 @@ const START: &str = r"Start Claude Code
     --model <id>, --subagent-model <id>, --fast-model <id>
                        the GLM model for the main agent, for subagents, and for quick helpers
     --reconfigure      choose those models again
-";
+"#;
 
 const RUN: &str = r#"Give a prompt to a session of its own
 
@@ -95,6 +106,14 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   it, the `effortLevel` of your Claude Code settings
       --mode M                  how much it may do unasked: plan, ask, edits, auto or bypass
       --json                    every event of the session as a line of JSON
+
+  cdeck attach <session> [--plain]
+                                the session on this terminal: all that was said and done, and what
+                                  it does now. Enter says something, also in the middle of a turn;
+                                  Esc twice stops it; 1 to 9 answer a question; Ctrl-] is the
+                                  account menu. /show 12 prints the whole of output #12, and
+                                  /help lists the rest. Leaving it with Ctrl-C twice leaves the
+                                  session at work. --plain writes lines only, for a screen reader
 
   cdeck move <session> [--on <harness>] [--as <account>] [--tier T]
                                 a new session goes on with its work: with all you said, the open
@@ -132,6 +151,10 @@ const SWITCH: &str = r"Switch accounts for every session
                                   continues with `claude -c`
   cdeck use auto                each new session on the Anthropic account the router ranks first
   cdeck use claude              back to your default login
+  cdeck use [account] --harness <name>
+                                what the sessions that cdeck starts on it run on: claude-code or
+                                  native; `usual` takes the setting back. Plain `claude` is
+                                  always Claude Code
 
   cdeck pin <account> [--dir d] sessions started in this folder (or --dir) use this account
   cdeck pin --clear [--dir d]   the folder follows `cdeck use` again
@@ -151,7 +174,7 @@ const ACCOUNT: &str = r#"Manage accounts
                                   --provider local --url <base> [--model id] [--stand-in T]: a model
                                   server of your own (vLLM, a DGX Spark) that answers tier T
                                   (T4 haiku, T3 sonnet, T2 opus, T1 fable) and below through the router;
-                                  never a session's account, and no usage limits.
+                                  native's sessions run on it too. It has no usage limits.
                                   Any other provider serves models through the router: --way
                                   key|subscription|command where it has several, --set
                                   region=eu-west-1,... for what it asks, --limits <json> for how it
@@ -366,7 +389,7 @@ fn topic_of(word: &str) -> &str {
     match word {
         "use" | "pin" => "switch",
         "sessions" => "usage",
-        "move" | "house" | "remember" | "rules" => "run",
+        "attach" | "move" | "house" | "remember" | "rules" => "run",
         "launch" => "start",
         "open" => "router",
         other => other,

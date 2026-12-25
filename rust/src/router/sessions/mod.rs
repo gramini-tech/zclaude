@@ -5,6 +5,7 @@
 mod children;
 pub mod http;
 mod moving;
+pub mod shelf;
 #[cfg(unix)]
 #[cfg(test)]
 pub mod testkit;
@@ -51,8 +52,6 @@ const BEAT: Duration = Duration::from_secs(15);
 const STARTS: u32 = 3;
 /// A child has answered: it is kept a moment, for a word that corrects it.
 const CHILD_IDLE_MS: u64 = 30_000;
-/// Read of a log's end to list it.
-const LIST_TAIL: u64 = 64 * 1024;
 /// After a restart, sessions that were at work this long ago still go on.
 const GOES_ON: Duration = Duration::from_hours(7 * 24);
 
@@ -325,10 +324,7 @@ impl Sessions {
         cwd: &std::path::Path,
     ) -> Result<(), ApiError> {
         let Some(name) = name else { return Ok(()) };
-        if crate::harness::agent::all()
-            .iter()
-            .any(|agent| agent.row().id == harness)
-        {
+        if crate::harness::find(harness).is_some_and(crate::harness::Harness::signs_in) {
             let machine = crate::model::router_state::hostname();
             let logins = crate::mcp::logins::read(&self.home, &machine);
             return if logins
@@ -362,9 +358,13 @@ impl Sessions {
             .ok_or_else(|| ApiError::internal("the log does not open the session"))?;
         let dir = log::dir_of(&self.home, id)?;
         let place = log::place_of(&dir);
-        let can = crate::harness::find(&opened.harness).map(|h| h.can(place));
+        let harness = crate::harness::find(&opened.harness);
+        let can = harness.as_ref().map(|h| h.can(place));
+        let options = harness.map(|h| h.options(place)).unwrap_or_default();
         let now = now_of(&glance, &dir, log::is_live(&dir));
-        Ok(json!({ "opened": opened, "now": now, "can": can, "place": place }))
+        Ok(json!({
+            "opened": opened, "now": now, "can": can, "options": options, "place": place,
+        }))
     }
 
     /// Give an order, and hear what became of it. `None`: nobody took it in time; it still waits.
@@ -623,33 +623,6 @@ impl Sessions {
 
 fn no_pile(pile: &PileId) -> ApiError {
     ApiError::not_found(format!("There is no output #{pile}."))
-}
-
-/// Every session of this machine, the ones active last first.
-#[must_use]
-pub fn list(home: &Home) -> Vec<Value> {
-    let Ok(dirs) = std::fs::read_dir(home.sessions()) else {
-        return Vec::new();
-    };
-    let mut all: Vec<(u64, Value)> = dirs
-        .flatten()
-        .filter_map(|dir| {
-            let (opened, tail) = log::ends(&dir.path(), LIST_TAIL).ok()?;
-            // The house works for the teams and is none.
-            if opened.harness == crate::house::HARNESS {
-                return None;
-            }
-            let glance = Glance::of(live(&tail));
-            let live = log::is_live(&dir.path());
-            let now = now_of(&glance, &dir.path(), live);
-            Some((
-                now.at_ms,
-                json!({ "opened": opened, "now": now, "live": live, "place": log::place_of(&dir.path()) }),
-            ))
-        })
-        .collect();
-    all.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    all.into_iter().map(|(_, row)| row).collect()
 }
 
 /// What a session is doing. A turn that nobody works on was interrupted, and so was one that

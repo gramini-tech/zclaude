@@ -217,7 +217,7 @@ mod tests {
         );
         assert!(say_all(&done.shown).starts_with("Go on with: UTC."));
         let now = cx.journal.now();
-        let ask = now.assumed[0].clone();
+        let ask = now.assumed[0].ask.id.clone();
         assert!(now.asks.is_empty() && cx.journal.unanswered().is_empty());
         cx.journal
             .take(&answer(&ask, json!({"answer": "local"})))

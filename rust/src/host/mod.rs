@@ -7,12 +7,12 @@
 //! Without a terminal on both ends the program runs directly, untouched.
 
 mod actions;
-mod bar;
+pub(crate) mod bar;
 mod console;
 mod filter;
-mod keys;
-mod live;
-mod menu;
+pub(crate) mod keys;
+pub(crate) mod live;
+pub(crate) mod menu;
 pub(crate) mod session;
 
 use std::io::IsTerminal;

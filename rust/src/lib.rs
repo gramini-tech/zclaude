@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod admin;
+pub mod deck;
 pub mod former;
 pub mod harness;
 pub mod host;

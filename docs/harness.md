@@ -201,6 +201,7 @@ or 502.
 | Call                               | Body                                                                                                                         | Answers                                                                                                     |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `GET harnesses`                    |                                                                                                                              | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                                           |
+| `PUT profiles/{name}/harness`      | `harness`: a name, or null for the usual one                                                                                 | `name`, `harness`. `GET profiles/{name}` has `runs`: `on`, and what it `can` run on                         |
 | `POST sessions`                    | `id`, `cwd` (absolute), `harness?` (`native`), `profile?`, `tier?`, `image?`, `set?` (options, as an order `set` takes them) | as `show`. The same id twice is one session, and its options are then left as they are                      |
 | `GET sessions/{id}`                |                                                                                                                              | `opened`, `now`, `can`, `place`                                                                             |
 | `POST sessions/{id}/orders`        | `id`, `at`, `do` and its fields                                                                                              | `{"taken":true}`; `false` when nobody took it within 10 s and it still waits                                |
@@ -275,3 +276,15 @@ started at (event 1 for a new session); without it, the model's text.
 | 3    | it waits for an answer; `cdeck open` answers it                      |
 | 6    | the daemon could not be reached, or was away for 10 minutes          |
 | 130  | stopped, by Ctrl-C or an order                                       |
+
+## On the terminal
+
+`cdeck attach <session>` shows any session of the daemon, and `cdeck <account> --on native` opens one and shows it.
+What is finished is printed once into the terminal's own history; under it stand the question, the running work, the
+line you type in and the account. The screen keeps nothing of its own: it reads `events` from the start and sends
+orders, so it can be left and opened again, twice at once and on a session that another surface leads. `--plain`, a
+`dumb` terminal, `CDECK_PLAIN` and an output that is no terminal give lines only.
+
+What a session runs on is decided in this order: `--on`; the account's own setting (`cdeck use <account> --harness`, the
+console, the bar's menu); Claude Code in its own window where it is installed and the account holds a login for it; else
+`native`. An account that holds only a key, a subscription or a server never runs in that window.

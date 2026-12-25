@@ -14,11 +14,13 @@ use crate::model::router_state::hostname;
 use crate::model::sessions::{read_sessions, running};
 use crate::model::settings::permission_mode;
 
-use crate::launch::claude_bin::require_claude;
+use crate::harness::Harness;
+use crate::launch::claude_bin::{find_claude, require_claude};
 use crate::launch::conflicts::{self, Found};
 use crate::launch::envs::{Vars, overriding_auth_vars, process_vars};
 use crate::launch::layered::{self, Layered, ModelFlags};
 use crate::launch::modes::with_permission_mode;
+use crate::launch::on::{self, On};
 use crate::launch::prepare::{Prepared, prepare_launch};
 use crate::launch::profiles::{
     Choice, ChoiceKind, find_profile, last_profile, list_profiles, take_profile_argument,
@@ -87,7 +89,10 @@ pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
     let home = Home::from_env(env).map_err(ctx_error)?;
     let cwd = std::env::current_dir()?;
     let interactive = cli::interactive();
-    let bin = require_claude(&crate::launch::envs::env_of(&vars), &home)?;
+    let said = on::said(&parsed.passthrough)?;
+    let asked = said.on.as_deref().or_else(|| parsed.value("on"));
+    let asked = asked.map(on::named).transpose()?;
+    let tier = said.tier.as_deref().or_else(|| parsed.value("tier"));
     let layered = layered::load(&cwd, &home);
     for file in [&layered.project, &layered.user] {
         for warning in &file.warnings {
@@ -104,11 +109,10 @@ pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
     }
     // `cdeck work` is `cdeck --account work`; anything that is not a profile
     // name is left alone and reaches claude as before.
-    let (named, claude_input) = match parsed.value("profile") {
-        Some(_) => (None, parsed.passthrough.clone()),
-        None => take_profile_argument(&parsed.passthrough, &choices),
+    let (named, rest) = match parsed.value("profile") {
+        Some(_) => (None, said.rest),
+        None => take_profile_argument(&said.rest, &choices),
     };
-    let claude_input = without_injected_settings(&claude_input);
     let ctx = Ctx {
         home: &home,
         vars: &vars,
@@ -117,11 +121,27 @@ pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
         interactive,
     };
     let wanted = named.as_deref().or_else(|| parsed.value("profile"));
-    let profile = select_profile(&ctx, wanted, &layered, &choices)?;
+    // One that signs in by itself has no use for an account of ours.
+    if let Some(own) = asked.filter(|h| h.signs_in()) {
+        return open_ours(&ctx, parsed, own, wanted, tier, &rest);
+    }
+    let vars_env = crate::launch::envs::env_of(&vars);
+    let installed = find_claude(&vars_env, &home).is_some();
+    let mut profile = select_profile(&ctx, wanted, &layered, &choices)?;
+    // `auto` is a choice among logins; a session of ours leaves the account to the router.
+    if matches!(profile.kind, ChoiceKind::Auto) && asked.is_none_or(Harness::has_window) {
+        profile = resolve_auto(&home, interactive, &choices);
+    }
+    if let On::Ours(ours, why) = on::choose(asked, &profile, installed)? {
+        if let Some(why) = why {
+            cli::info(why);
+        }
+        return open_ours(&ctx, parsed, ours, Some(&profile.id), tier, &rest);
+    }
     let request = Request {
-        bin,
+        bin: require_claude(&vars_env, &home)?,
         profile: &profile,
-        claude_input,
+        claude_input: without_injected_settings(&rest),
         models: flags_of(parsed),
         layered: &layered,
         lenient: false,
@@ -130,6 +150,43 @@ pub fn cmd_launch(parsed: &Parsed, env: &Env) -> Outcome {
         host: true,
     };
     launch_profile(&ctx, request, RoutingPlan::Decide, || {})
+}
+
+/// A session of ours on the terminal's screen, in this folder.
+fn open_ours(
+    ctx: &Ctx<'_>,
+    parsed: &Parsed,
+    on: &dyn Harness,
+    profile: Option<&str>,
+    tier: Option<&str>,
+    rest: &[String],
+) -> Outcome {
+    if let Some(flag) = [
+        ("model", "--model"),
+        ("subagentModel", "--subagent-model"),
+        ("fastModel", "--fast-model"),
+    ]
+    .iter()
+    .find(|(key, _)| parsed.value(key).is_some())
+    {
+        return Err(CliError::usage(format!(
+            "{} names a model of the account that runs it.",
+            flag.1
+        ))
+        .with_hint("This session's models are chosen by tier: --tier T2, or /model in it."));
+    }
+    let prompt = on::prompt(rest)?;
+    on::check_ready(on, ctx.env)?;
+    crate::deck::run::open(
+        ctx.env,
+        &crate::deck::run::Start {
+            harness: Some(on.id().to_owned()),
+            profile: profile.map(str::to_owned),
+            tier: tier.map(str::to_owned),
+            prompt,
+            plain: parsed.flag("plain"),
+        },
+    )
 }
 
 /// The profile this launch is for: named, configured, or asked for.
@@ -181,16 +238,6 @@ fn select_profile(
         return Err(CliError::usage(format!("Unknown profile \"{id}\"."))
             .with_hint(format!("Available: {}", available.join(", "))));
     };
-    if let ChoiceKind::Local { stand_in } = &found.kind {
-        return Err(crate::accounts::local::not_primary(
-            &found.id,
-            "run a session",
-            Some(*stand_in),
-        ));
-    }
-    if matches!(found.kind, ChoiceKind::Auto) {
-        return Ok(resolve_auto(ctx.home, ctx.interactive, choices));
-    }
     Ok(found.clone())
 }
 
@@ -203,8 +250,7 @@ fn ask_which(ctx: &Ctx<'_>, choices: &[Choice]) -> Result<(String, Option<Vec<Ch
                 .with_hint("Name one (`cdeck work`), pass --account, or set CDECK_PROFILE."),
         );
     }
-    // A local model server is not something to launch, so the menu offers only what a session can run on.
-    let rows: Vec<&Choice> = choices.iter().filter(|c| c.launchable()).collect();
+    let rows: Vec<&Choice> = choices.iter().collect();
     let busy = if ctx.env.flag("CDECK_NO_SESSIONS") {
         std::collections::BTreeMap::default()
     } else {
@@ -260,7 +306,7 @@ pub fn resolve_auto(home: &Home, interactive: bool, choices: &[Choice]) -> Choic
         .as_ref()
         .ok()
         .and_then(|(target, _)| find_profile(choices, target))
-        .filter(|c| c.launchable());
+        .filter(|c| c.has_login());
     match (real, picked) {
         (Some(choice), Ok((_, reason))) => {
             if interactive {
@@ -280,6 +326,7 @@ pub fn resolve_auto(home: &Home, interactive: bool, choices: &[Choice]) -> Choic
                 id: "claude".into(),
                 description: String::new(),
                 kind: ChoiceKind::DefaultLogin,
+                harness: None,
             })
         }
     }
@@ -291,7 +338,7 @@ pub fn usage_key(choice: &Choice, vars: &Vars) -> Option<String> {
     let from_file = crate::accounts::identity::account_key_in;
     match &choice.kind {
         ChoiceKind::Auto => None,
-        ChoiceKind::Local { .. } => Some(format!("local:{}", choice.id)),
+        ChoiceKind::Served { key } => Some(key.clone()),
         ChoiceKind::DefaultLogin => Some(
             from_file(&crate::accounts::paths::config_file_path(
                 &crate::launch::envs::env_of(vars),

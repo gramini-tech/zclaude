@@ -439,7 +439,7 @@ struct Room;
 
 impl Fact for Room {
     fn key(&self) -> &'static str {
-        "room"
+        crate::session::reading::ROOM
     }
 
     fn read(&self, here: &Here<'_>) -> Option<Value> {

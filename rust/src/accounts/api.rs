@@ -54,6 +54,11 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
             ctx,
             name.unwrap_or_default(),
         )),
+        ("PUT", ["profiles", _, "harness"]) => Some(crate::accounts::api_harness::set(
+            ctx,
+            call,
+            name.unwrap_or_default(),
+        )),
         ("POST", ["profiles", _, "check"]) => Some(check(ctx, call, name.unwrap_or_default())),
         ("POST", ["profiles", _, "prepare"]) => Some(prepare(ctx, call, name.unwrap_or_default())),
         ("POST", ["profiles", _, "settle"]) => Some(settle_call(ctx, name.unwrap_or_default())),
@@ -160,14 +165,12 @@ fn show_call(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
         None
     };
     let _ = call;
-    Ok(show::payload(
-        &profile,
-        ctx.home,
-        ctx.env,
-        &security,
-        &kc,
-        auth.as_ref(),
-    ))
+    let mut shown = show::payload(&profile, ctx.home, ctx.env, &security, &kc, auth.as_ref());
+    if let Some(shown) = shown.as_object_mut() {
+        let runs = crate::accounts::api_harness::runs(&profile);
+        shown.insert("runs".to_owned(), runs);
+    }
+    Ok(shown)
 }
 
 /// `POST profiles`: add a profile. The body is what the command line collected:

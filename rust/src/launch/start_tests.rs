@@ -242,22 +242,14 @@ fn the_exit_code_of_claude_is_the_launchers() {
 }
 
 #[test]
-fn a_local_model_server_cannot_run_a_session_and_the_error_names_the_tiers_it_answers() {
-    use crate::accounts::local::not_primary;
-    use crate::model::tiers::Tier;
-    let error = not_primary("ml", "run a session", Some(Tier::T3));
-    assert_eq!(error.code, exit::USAGE);
-    assert!(error.hint.unwrap().contains("T3 (sonnet) work and below"));
-    assert!(
-        not_primary("ml", "run a session", Some(Tier::T2))
-            .hint
-            .unwrap()
-            .contains("T2 (opus) work and below")
-    );
-    assert!(
-        not_primary("ml", "run a session", Some(Tier::T4))
-            .hint
-            .unwrap()
-            .contains("T4 (haiku) work and below")
-    );
+fn an_account_that_serves_models_is_offered_and_holds_no_login() {
+    let w = world();
+    let server = "\"ml\":{\"name\":\"ml\",\"provider\":\"local\",\"harness\":\"native\",\"server\":{\"url\":\"http://ml.lan:8000\",\"model\":{\"id\":\"q\"}}}";
+    registry(&w, &[login(&w, "work", "anthropic"), server.to_owned()]);
+    let (choices, warnings) = list_profiles(&w.home, &w.vars);
+    assert_eq!(warnings, Vec::<String>::new());
+    let ml = find_profile(&choices, "ml").unwrap();
+    assert!(!ml.has_login() && find_profile(&choices, "work").unwrap().has_login());
+    assert_eq!(ml.harness.as_deref(), Some("native"));
+    assert_eq!(usage_key(ml, &w.vars).as_deref(), Some("local:ml"));
 }

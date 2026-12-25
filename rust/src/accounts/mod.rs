@@ -6,6 +6,7 @@
 
 pub mod access;
 pub mod api;
+pub(crate) mod api_harness;
 mod api_lock;
 mod api_login;
 pub mod best;

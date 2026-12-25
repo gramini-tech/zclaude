@@ -43,12 +43,18 @@ fn since_text(iso: &str) -> Option<String> {
     )
 }
 
+/// The word that takes the setting back.
+const USUAL: &str = "usual";
+
 /// `cdeck use [account]`: show or set the account every new claude starts on.
 pub fn use_command(parsed: &Parsed, env: &Env) -> Outcome {
     if parsed.args.len() > 1 {
         return Err(CliError::usage("`cdeck use` takes one account."));
     }
     let client = connect(env)?;
+    if let Some(harness) = parsed.value("harness") {
+        return run_on(&client, parsed, harness);
+    }
     let Some(name) = parsed.arg(0) else {
         let state = client.get("use")?;
         if parsed.flag("json") {
@@ -87,6 +93,34 @@ pub fn use_command(parsed: &Parsed, env: &Env) -> Outcome {
     if next.pointer("/shims/installed") != Some(&Value::Bool(true)) {
         cli::info("  `cdeck setup shims` makes plain `claude` and editors follow this.");
     }
+    Ok(exit::OK)
+}
+
+/// `cdeck use [account] --harness <name|usual>`: what sessions on an account run on. Which
+/// account new sessions start on stays as it is.
+fn run_on(client: &Client, parsed: &Parsed, harness: &str) -> Outcome {
+    let state = client.get("use")?;
+    let active = text(&state, "active");
+    let name = parsed.arg(0).unwrap_or(active);
+    if [AUTO_ACCOUNT, DEFAULT_ACCOUNT].contains(&name) {
+        return Err(CliError::usage(format!(
+            "A harness is set for an account you added, and {} is none.",
+            title_of(name)
+        ))
+        .with_hint(format!(
+            "Name one: cdeck use <account> --harness {harness}. For one session: cdeck {name} --on {harness}"
+        )));
+    }
+    let done = client.run_on(name, (harness != USUAL).then_some(harness))?;
+    if parsed.flag("json") {
+        cli::print_json(&done);
+        return Ok(exit::OK);
+    }
+    cli::success(&match done.get("harness").and_then(Value::as_str) {
+        Some(harness) => format!("Sessions that cdeck starts on {name} run on {harness}."),
+        None => format!("Sessions that cdeck starts on {name} run on what is usual for it."),
+    });
+    cli::info("  Open ones stay where they are; `cdeck move <session> --on <harness>` moves one.");
     Ok(exit::OK)
 }
 

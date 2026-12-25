@@ -189,6 +189,7 @@ fn deadlines_of(
 /// the moment their perishable room must start being spent; every account's windows.
 fn standing(
     home: &Home,
+    registry: &Registry,
     states: &[AccountState],
     ranked: &HashMap<Tier, Vec<String>>,
     deadlines: &HashMap<Tier, HashMap<String, u64>>,
@@ -231,6 +232,7 @@ fn standing(
                 "signIn": a.facts_on(home).sign_in(a.own.as_deref()),
                 "weight": a.weight(),
                 "sessions": a.sessions,
+                "runs": registry.get(&a.name).map(crate::accounts::api_harness::runs),
                 "windows": a.windows.iter().map(window_view).collect::<Vec<_>>(),
                 "windowsPerWeek": a.windows_per_week,
             })
@@ -695,7 +697,7 @@ impl Machine {
             })
             .collect();
         let deadlines = deadlines_of(&states, demand, now);
-        let standing = standing(&self.home, &states, &ranked, &deadlines, now);
+        let standing = standing(&self.home, &registry, &states, &ranked, &deadlines, now);
         let roles = self.role_view(&registry);
         // A lock on a Z.ai or local profile ends at a moment the alternates change at too.
         let lock_ends = held

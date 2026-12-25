@@ -50,7 +50,7 @@ fn text<'a>(value: &'a Value, field: &str) -> &'a str {
 }
 
 /// The session a person means: its id, or as much of the start of it as fits no other.
-fn session_of(client: &Client, word: &str) -> Result<SessionId, CliError> {
+pub(crate) fn session_of(client: &Client, word: &str) -> Result<SessionId, CliError> {
     let word = word.trim();
     let all = client.get("sessions")?;
     let teams = all.get("teams").and_then(Value::as_array);

@@ -144,6 +144,10 @@ impl Harness for Agent {
         }
     }
 
+    fn signs_in(&self) -> bool {
+        true
+    }
+
     /// Nothing before a session is open: what the agent offers (its models, its modes) is
     /// read when its session opens, and is then in the log under [`FACTS`].
     fn options(&self, _: Place) -> Vec<Field> {

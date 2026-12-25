@@ -446,7 +446,10 @@ impl Gate {
                     (None, Some(missing)) => {
                         format!("nothing holds commands inside the project: {missing}")
                     }
-                    (Some(why), _) => format!("it has to run outside the fence: {why}"),
+                    (Some(why), _) => {
+                        let why = why.trim_end().trim_end_matches('.');
+                        format!("it has to run outside the fence: {why}")
+                    }
                 }
             }
             Kind::Write(path) => {

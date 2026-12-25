@@ -511,6 +511,19 @@ fn actions_page(name: &str, live: &Live, consented: bool, now: u64) -> PageView 
             ),
         }
     }
+    let on = account.and_then(|a| a.runs_on.as_deref());
+    for other in account.into_iter().flat_map(|a| &a.could_run_on) {
+        add(
+            &mut items,
+            &mut choices,
+            &format!("Run its sessions on {other}"),
+            on.map(|on| format!("now on {on}")).as_deref(),
+            Choice::Run(Action::RunOn {
+                name: name.to_owned(),
+                harness: other.clone(),
+            }),
+        );
+    }
     items.push(Item::Separator);
     machine_actions(&mut items, &mut choices, live, consented);
     PageView {
@@ -859,6 +872,19 @@ mod tests {
             }),
             "a locked account opens"
         );
+        let mut two = live.clone();
+        two.accounts[1].runs_on = Some("claude-code".into());
+        two.accounts[1].could_run_on = vec!["native".into()];
+        let page = shown(&mut menu, &two, "side", 120);
+        assert!(page.contains("Run its sessions on native"), "{page}");
+        assert_eq!(
+            keys(&mut menu, b"3", &two),
+            Picked::Run(Action::RunOn {
+                name: "side".into(),
+                harness: "native".into()
+            })
+        );
+        menu.page = Page::Actions("side".into());
         let mut open = live.clone();
         open.accounts[1].locked = None;
         let _ = shown(&mut menu, &open, "side", 120);

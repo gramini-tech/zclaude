@@ -312,26 +312,10 @@ impl Watch {
     }
 }
 
-/// A call in one line: the tool, and the first words of what it was given.
+/// A call as one line.
 fn step(name: &str, input: &Value) -> String {
-    let said = [
-        "run",
-        "command",
-        "path",
-        "file_path",
-        "pattern",
-        "url",
-        "query",
-        "outcome",
-        "question",
-        "description",
-    ]
-    .iter()
-    .find_map(|key| input.get(key).and_then(Value::as_str))
-    .map_or_else(|| input.to_string(), str::to_owned);
-    let line = said.lines().next().unwrap_or_default();
-    let cut: String = line.chars().take(100).collect();
-    format!("{name} {cut}")
+    let here = std::env::current_dir().unwrap_or_default();
+    format!("{name} {}", crate::ui::blocks::summary(input, &here))
 }
 
 #[cfg(test)]

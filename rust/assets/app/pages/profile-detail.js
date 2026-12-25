@@ -1,7 +1,7 @@
 // One profile in detail: what it is, where it lives, what it shares and how it
 // signs in; with a check, a rename and a removal.
 
-import { button, el, facts, input, labelled, shown } from "../dom.js";
+import { button, el, facts, input, labelled, select, shown } from "../dom.js";
 import { dateTime } from "../format.js";
 import { buttonRow, head, link, notice, section } from "../ui.js";
 import { createLockUi } from "./lock.js";
@@ -122,6 +122,22 @@ export function createProfileDetailPage(actions) {
     return section("Login", el("p", { class: "muted", text: status }), panel, signedIn ? buttonRow(out) : null);
   }
 
+  /** What its sessions run on; nothing to choose where only one thing can. */
+  function harnessBlock(profile) {
+    const { on = "", can = [] } = profile.runs ?? {};
+    if (can.length < 2) return null;
+    const choice = select(
+      can.map((id) => [id, id]),
+      on,
+    );
+    choice.addEventListener("change", () => actions.runOn(profile.name, choice.value));
+    return section(
+      "Runs on",
+      el("p", { class: "muted", text: "What does the work of the sessions that cdeck starts on this account." }),
+      el("form", { class: "form" }, labelled("Harness", choice)),
+    );
+  }
+
   function pinBlock(name) {
     const folder = input(view.pinFolder, { placeholder: "/absolute/path/to/project", required: true });
     folder.addEventListener("input", () => {
@@ -183,6 +199,7 @@ export function createProfileDetailPage(actions) {
         buttonRow(...buttons),
         view.renaming ? renameForm(name) : null,
         managed ? loginBlock(profile, data) : null,
+        harnessBlock(profile),
         profile.dir ? pinBlock(name) : null,
       );
     },

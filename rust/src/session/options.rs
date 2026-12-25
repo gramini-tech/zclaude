@@ -129,6 +129,24 @@ impl Chosen {
     }
 }
 
+impl Chosen {
+    /// `fields` with what they are set to.
+    #[must_use]
+    pub fn told_in(&self, mut fields: Vec<Field>) -> Vec<Field> {
+        let set = [
+            (TIER, &self.tier),
+            (EFFORT, &self.effort),
+            (MODE, &self.mode),
+        ];
+        for field in &mut fields {
+            if let Some((_, Some(word))) = set.iter().find(|(key, _)| field.key == **key) {
+                field.now = Some(json!(word));
+            }
+        }
+        fields
+    }
+}
+
 impl Reading for Chosen {
     type Out = Self;
 

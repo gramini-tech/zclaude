@@ -299,6 +299,10 @@ pub struct Profile {
     pub roles: Vec<Role>,
     #[serde(default, deserialize_with = "deserialize_lock")]
     pub lock: Option<Lock>,
+    /// The harness its sessions run on; none is the usual one for such an account. A choice of
+    /// this machine, where a harness is installed or not: it does not sync.
+    #[serde(default)]
+    pub harness: Option<String>,
 }
 
 /// Names to texts as the record writes them.
@@ -344,6 +348,7 @@ impl Default for Profile {
             headers: BTreeMap::new(),
             roles: Vec::new(),
             lock: None,
+            harness: None,
         }
     }
 }
@@ -423,6 +428,9 @@ impl Profile {
         }
         if let Some(lock) = &self.lock {
             out.insert("lock".into(), lock.to_value());
+        }
+        if let Some(harness) = &self.harness {
+            out.insert("harness".into(), harness.clone().into());
         }
         Value::Object(out)
     }
@@ -698,6 +706,7 @@ impl Registry {
                 Some(given) => Lock::from_value(given),
                 None => existing.and_then(|p| p.lock.clone()),
             },
+            harness: existing.and_then(|p| p.harness.clone()),
         };
         profile.check().map_err(PutError::Invalid)?;
         self.replace(profile.clone());
@@ -743,6 +752,14 @@ impl Registry {
     pub fn set_lock(&mut self, name: &str, lock: Option<Lock>) -> Option<Profile> {
         let slot = self.profiles.iter_mut().find(|p| p.name == name)?;
         slot.lock = lock;
+        Some(slot.clone())
+    }
+
+    /// Set the harness its sessions run on (or, with `None`, the usual one): the one writer of
+    /// the field. `None` when there is no such profile.
+    pub fn set_harness(&mut self, name: &str, harness: Option<String>) -> Option<Profile> {
+        let slot = self.profiles.iter_mut().find(|p| p.name == name)?;
+        slot.harness = harness;
         Some(slot.clone())
     }
 
