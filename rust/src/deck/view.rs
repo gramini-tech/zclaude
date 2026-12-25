@@ -476,6 +476,8 @@ impl View {
     fn other(&mut self, event: &Event, look: Look) -> Vec<String> {
         let dot = look.mark("·", "-");
         match &event.body {
+            Body::Folding { off: false } => note(look, dot, "folding the conversation up", DIM),
+            Body::Folding { off: true } => note(look, dot, "nothing was folded up", DIM),
             Body::Folded { .. } => note(look, dot, "the conversation so far was folded up", DIM),
             Body::Told {
                 key, value, text, ..

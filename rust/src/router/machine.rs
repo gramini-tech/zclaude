@@ -113,11 +113,11 @@ impl crate::router::control::App for Machine {
             .iter()
             .filter_map(|p| match &p.server {
                 Some(server) => Some(serde_json::json!({
-                    "name": p.name, "kind": "local", "url": server.url, "locked": locked(p) })),
+                    "name": p.name, "label": crate::providers::driver(p.provider).label(), "url": server.url, "locked": locked(p) })),
                 // The alternates: everything but the Anthropic accounts ranked above.
                 None if p.provider == ProviderId::Anthropic => None,
                 None => Some(serde_json::json!({
-                    "name": p.name, "kind": p.provider.as_str(), "locked": locked(p) })),
+                    "name": p.name, "label": crate::providers::driver(p.provider).label(), "locked": locked(p) })),
             })
             .collect();
         serde_json::json!({

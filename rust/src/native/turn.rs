@@ -321,6 +321,8 @@ impl Loop {
         self.catch_up()?;
         if self.window.messages().len() > 1 {
             self.roll(cancel, "manual").await?;
+        } else {
+            self.journal.append(Body::Folding { off: true })?;
         }
         self.wished.store(false, Ordering::SeqCst);
         Ok(())
@@ -402,6 +404,7 @@ impl Loop {
 
     /// Fold the conversation up. `false`: it was stopped, and nothing has changed.
     async fn roll(&mut self, cancel: &Cancel, by: &str) -> Result<bool, LogError> {
+        self.journal.append(Body::Folding { off: false })?;
         let _ = self
             .moment(hooks::COMPACT, by, json!({ "trigger": by }))
             .await;
@@ -427,7 +430,10 @@ impl Loop {
                         break;
                     }
                 }
-                Err(NoReply::Cancelled(_)) => return Ok(false),
+                Err(NoReply::Cancelled(_)) => {
+                    self.journal.append(Body::Folding { off: true })?;
+                    return Ok(false);
+                }
                 Err(NoReply::TooLong | NoReply::Program(_)) => break,
                 Err(NoReply::Failed(fault)) => {
                     tracing::warn!(%fault, "no summary of the conversation");
@@ -775,18 +781,8 @@ impl Loop {
         }
         let mut notes: Vec<_> = open.into_iter().collect();
         if let Some(request) = request {
-            match self
-                .drive
-                .asker()
-                .once("claim check", &request, cancel)
-                .await
-            {
-                Ok(reply) => {
-                    let reply = json!({ "content": reply.parts });
-                    notes.extend(claims::claims_in(&reply).and_then(|c| claims::note(&c)));
-                }
-                Err(no) => tracing::warn!(?no, "what the message claims was not checked"),
-            }
+            let asker = self.drive.asker();
+            notes.extend(claims::check(asker, &request, claims::LIMIT, cancel).await);
         }
         for note in &notes {
             self.journal.append(note.told())?;

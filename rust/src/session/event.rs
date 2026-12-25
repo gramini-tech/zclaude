@@ -47,6 +47,11 @@ pub enum Body {
     Folded {
         summary: String,
     },
+    /// The conversation is being folded up, until the next window. `off`: nothing came of it.
+    Folding {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        off: bool,
+    },
     Said {
         id: ItemId,
         by: Author,
@@ -508,6 +513,8 @@ mod tests {
                 touched: vec![],
                 left: vec!["a: changed since".into()],
             },
+            Body::Folding { off: false },
+            Body::Folding { off: true },
             Body::Told {
                 key: "date".into(),
                 value: json!("2026-12-24"),

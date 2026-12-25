@@ -54,13 +54,8 @@ impl Talk {
         })
     }
 
-    fn order(&self, id: &OrderId, mut what: Value) -> Result<(), ApiError> {
-        if let Some(what) = what.as_object_mut() {
-            what.insert("id".to_owned(), json!(id));
-            what.insert("at".to_owned(), json!(self.at));
-        }
-        let path = format!("sessions/{}/orders", self.id);
-        Client::connect(&self.home)?.post(&path, &what).map(|_| ())
+    fn order(&self, id: &OrderId, what: Value) -> Result<(), ApiError> {
+        order(&Client::connect(&self.home)?, self.at, &self.id, id, what)
     }
 
     /// Say something; what comes of it carries the name returned.
@@ -109,6 +104,23 @@ impl Talk {
         }
         Ok(())
     }
+}
+
+/// Give `what` to session `to`, from the surface `at`. The same `id` twice is one order.
+pub fn order(
+    client: &Client,
+    at: &str,
+    to: &SessionId,
+    id: &OrderId,
+    mut what: Value,
+) -> Result<(), ApiError> {
+    if let Some(what) = what.as_object_mut() {
+        what.insert("id".to_owned(), json!(id));
+        what.insert("at".to_owned(), json!(at));
+    }
+    client
+        .post(&format!("sessions/{to}/orders"), &what)
+        .map(|_| ())
 }
 
 /// What reaches whoever follows a session.

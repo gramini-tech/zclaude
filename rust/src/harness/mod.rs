@@ -2,7 +2,7 @@
 //! outside this folder nothing names one. Launching, the bar, the session page, the deck, asks,
 //! stopping and moving are written once, against this interface.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,14 @@ pub use claude_code::seat;
 pub use claude_code::testkit;
 pub use claude_code::transcript::slug_of;
 
+/// Something written down that a person calls up by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Command {
+    pub name: String,
+    /// When to use it.
+    pub about: String,
+}
+
 /// Where a session's harness shows itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -48,6 +56,11 @@ pub trait Harness: Send + Sync {
 
     /// What can be set for a session, as a form like any other.
     fn options(&self, at: Place) -> Vec<Field>;
+
+    /// What a person can call up in a session in this folder as `/name`.
+    fn commands(&self, _cwd: &Path, _: &Home, _: &Env) -> Vec<Command> {
+        vec![]
+    }
 
     /// Start working on the session of `start`; what happens goes into its journal.
     fn open(&self, start: Start) -> Result<Box<dyn Running>, Fault>;

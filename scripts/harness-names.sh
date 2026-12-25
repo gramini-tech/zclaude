@@ -17,11 +17,11 @@ if [ "$root" = --self-test ]; then
 fi
 cd "$root"
 ids=$(sed -n 's/^ *"id": "\(.*\)",$/\1/p' rust/assets/agents.json | tr '\n' '|')
-# accounts/zai/callback.rs has a word of Z.ai's own that reads the same. mcp/acp_editor.rs writes the entry of one agent into editors, until `cdeck acp` is what they are given.
+# accounts/zai/callback.rs has a word of Z.ai's own that reads the same.
 # It is awk that reads the dollars.
 # shellcheck disable=SC2016
 found=$(find rust/src rust/assets/app extension/src -type f \( -name '*.rs' -o -name '*.js' \) 2>/dev/null |
-  grep -vE '^rust/src/(harness|native)/|/tests/|tests?\.rs$|testkit\.rs$|^rust/src/(mcp/acp_editor|accounts/zai/callback)\.rs$' |
+  grep -vE '^rust/src/(harness|native)/|/tests/|tests?\.rs$|testkit\.rs$|^rust/src/accounts/zai/callback\.rs$' |
   xargs awk -v agents="${ids%|}" -v ours="claude-code|native" '
     FNR == 1 { tests = 0 }
     /^(pub\(crate\) |pub )?mod (tests|testkit) \{/ { tests = 1 }

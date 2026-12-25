@@ -3,6 +3,7 @@
 //! command areas, each answering its API paths and its commands.
 
 pub mod accounts;
+pub mod acp;
 pub mod admin;
 pub mod deck;
 pub mod former;

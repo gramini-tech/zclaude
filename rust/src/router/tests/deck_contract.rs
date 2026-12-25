@@ -47,7 +47,7 @@ fn sse(events: &[Value]) -> String {
     })
 }
 
-fn reply(block: &Value, delta: &Value, stop: &str) -> String {
+pub fn reply(block: &Value, delta: &Value, stop: &str) -> String {
     sse(&[
         json!({"type":"message_start","message":{"id":"m","usage":{"input_tokens":3}}}),
         json!({"type":"content_block_start","index":0,"content_block":block}),
@@ -106,7 +106,7 @@ impl Machine {
     }
 
     /// One whose model is at `model`.
-    async fn with(model: String) -> Self {
+    pub async fn with(model: String) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("work")).unwrap();
         std::fs::write(dir.path().join("work/a.txt"), "x").unwrap();
@@ -156,7 +156,7 @@ impl Machine {
         self.dir.path().join("work").canonicalize().unwrap()
     }
 
-    fn request(&self, method: &str, path: &str, token: &str) -> reqwest::RequestBuilder {
+    pub fn request(&self, method: &str, path: &str, token: &str) -> reqwest::RequestBuilder {
         self.http
             .request(
                 method.parse().unwrap(),
@@ -175,7 +175,7 @@ impl Machine {
         (status, response.json().await.unwrap_or(Value::Null))
     }
 
-    async fn open(&self, id: &str, harness: &str) {
+    pub async fn open(&self, id: &str, harness: &str) {
         let body = json!({"id": id, "cwd": self.work(), "harness": harness});
         let (status, shown) = self.call("POST", "sessions", TOKEN, &body).await;
         assert_eq!(status, 200, "{shown}");

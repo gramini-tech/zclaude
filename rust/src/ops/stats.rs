@@ -550,8 +550,13 @@ fn waited(waited: &Waited) -> Option<Block> {
     }
     if waited.assumed > 0 {
         blocks.push(Block::text(format!(
-            "{} choices were made without you; you changed {}.",
-            waited.assumed, waited.overturned
+            "{} made without you; you changed {}.",
+            if waited.assumed == 1 {
+                "1 choice was".to_owned()
+            } else {
+                format!("{} choices were", waited.assumed)
+            },
+            waited.overturned
         )));
     }
     (!blocks.is_empty()).then(|| group("Waited for you", blocks))

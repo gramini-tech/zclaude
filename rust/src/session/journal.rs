@@ -375,6 +375,11 @@ impl Journal {
         self.lock().glance.unanswered().to_vec()
     }
 
+    #[must_use]
+    pub fn is_folding(&self) -> bool {
+        self.lock().glance.is_folding()
+    }
+
     /// The calls that have no result.
     #[must_use]
     pub fn running(&self) -> Vec<super::ids::CallId> {

@@ -101,6 +101,8 @@ pub struct Open {
     #[serde(flatten)]
     pub ask: Ask,
     pub at_ms: u64,
+    /// What led to it in plain words, for a surface that draws no blocks.
+    pub words: String,
 }
 
 impl std::ops::Deref for Open {
@@ -168,6 +170,8 @@ pub struct Glance {
     /// The children it has started, by what each is to bring about.
     children: BTreeMap<SessionId, Child>,
     fault: Option<Fault>,
+    /// Its conversation is being folded up.
+    folding: bool,
     closed: bool,
     at_ms: u64,
     seq: u64,
@@ -195,6 +199,9 @@ pub enum ItemEnd {
     Closed { evidence: CallId, level: Level },
     Dropped { owner_words: String },
 }
+
+/// What a member's brief opens with, ahead of what is to come out of its work.
+pub const OUTCOME: &str = "Outcome: ";
 
 /// The first line, at most 80 characters of it.
 fn title_of(text: &str) -> String {
@@ -310,6 +317,11 @@ impl Glance {
         }
     }
 
+    #[must_use]
+    pub const fn is_folding(&self) -> bool {
+        self.folding
+    }
+
     fn state(&self) -> State {
         if self.closed {
             return State::Closed;
@@ -321,9 +333,10 @@ impl Glance {
         {
             return State::Waiting;
         }
-        if !self.said.is_empty() {
+        if self.folding || !self.said.is_empty() {
+            let folding = self.folding.then(|| "compact".to_owned());
             return State::Working {
-                calls: self.running.values().cloned().collect(),
+                calls: self.running.values().cloned().chain(folding).collect(),
             };
         }
         match &self.fault {
@@ -376,8 +389,11 @@ impl Reading for Glance {
         match &event.body {
             Body::Opened(opened) => self.opened = Some(opened.clone()),
             Body::Said { id, by, content } => {
-                if self.title.is_empty() && matches!(by, Author::Owner { .. }) {
-                    self.title = title_of(&say_all(content));
+                let member = self.opened.as_ref().is_some_and(|o| o.parent.is_some());
+                if self.title.is_empty() && (member || matches!(by, Author::Owner { .. })) {
+                    // A member's brief opens with what is to come out of it.
+                    let said = say_all(content);
+                    self.title = title_of(said.strip_prefix(OUTCOME).unwrap_or(&said));
                 }
                 self.fault = None;
                 if let Some(later) = self.laters.remove(id) {
@@ -397,7 +413,12 @@ impl Reading for Glance {
                 title.unwrap_or_default().clone_into(&mut self.title);
             }
             Body::Told { key, value, .. } if key == ROOM => self.room = value.as_u64(),
-            Body::Window { .. } | Body::Folded { .. } => self.room = None,
+            Body::Folding { off } => self.folding = !off,
+            Body::Window { .. } => {
+                self.room = None;
+                self.folding = false;
+            }
+            Body::Folded { .. } => self.room = None,
             Body::Told { key, value, .. } => {
                 if let Some(id) = key.strip_prefix(CHILD) {
                     self.take_child(id, value);
@@ -421,6 +442,7 @@ impl Reading for Glance {
                 let open = Open {
                     ask: ask.clone(),
                     at_ms: event.at_ms,
+                    words: say_all(&ask.why),
                 };
                 if self.asks.insert(ask.id.clone(), open).is_none() {
                     self.order.push(ask.id.clone());
@@ -501,6 +523,7 @@ mod tests {
     use crate::session::ask::{Ask, Stops, Want};
     use crate::session::block::Block;
     use crate::session::event::{Call, RunEnd, Stop};
+    use crate::session::log::testkit::opened;
 
     struct Log(Vec<Event>);
 
@@ -540,7 +563,7 @@ mod tests {
             from: "s".into(),
             about: None,
             title: "t".into(),
-            why: vec![],
+            why: vec![Block::text("It failed."), Block::text("Twice.")],
             want: Want::Text,
             recommended: None,
             undoable: false,
@@ -555,6 +578,52 @@ mod tests {
             by: Author::Harness,
             value: json!("x"),
             assumed,
+        }
+    }
+
+    #[test]
+    fn a_member_is_named_by_what_it_is_to_bring_and_a_lead_by_what_its_owner_said() {
+        let told = |n: &str| Body::Said {
+            id: n.into(),
+            by: Author::Session {
+                session: "lead".into(),
+            },
+            content: vec![Block::text(
+                "Outcome: NOTES.md says it\nEvidence: read back",
+            )],
+        };
+        let open = |parent: Option<&str>| {
+            Body::Opened(Opened {
+                parent: parent.map(Into::into),
+                ..opened("s")
+            })
+        };
+        let mut member = Log(vec![]);
+        member.push(open(Some("lead")));
+        assert_eq!(member.push(told("a")).title, "NOTES.md says it");
+        let mut lead = Log(vec![]);
+        lead.push(open(None));
+        assert_eq!(lead.push(told("a")).title, "");
+        assert_eq!(lead.push(said("b", "fix it")).title, "fix it");
+    }
+
+    #[test]
+    fn a_conversation_that_is_folded_up_is_work_until_its_window_or_its_end() {
+        let work = State::Working {
+            calls: vec!["compact".into()],
+        };
+        for end in [
+            Body::Folding { off: true },
+            Body::Window {
+                system: "a".into(),
+                tools: "b".into(),
+                carried: None,
+                upto: 0,
+            },
+        ] {
+            let mut log = Log(vec![]);
+            assert_eq!(log.push(Body::Folding { off: false }).state, work);
+            assert_eq!(log.push(end).state, State::Idle);
         }
     }
 
@@ -607,6 +676,7 @@ mod tests {
         let now = log.push(asked("a", Stops::Item("i".into())));
         assert!(matches!(now.state, State::Working { .. }));
         assert_eq!(now.asks.len(), 1);
+        assert_eq!(now.asks[0].words, "It failed.\nTwice.");
         assert_eq!(log.push(asked("b", Stops::All)).state, State::Waiting);
         let now = log.push(answered("b", false));
         assert!(matches!(now.state, State::Working { .. }));

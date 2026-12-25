@@ -222,4 +222,24 @@ mod tests {
         sessions.feed(&"a".into(), feed);
         assert!(goes(start("d", "T4")).await);
     }
+
+    #[test]
+    fn lists_are_told_of_another_question_and_not_of_the_same_one_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let told = Arc::new(std::sync::Mutex::new(0));
+        let count = Arc::clone(&told);
+        let sessions = Arc::new(Sessions::new(
+            Home::at(dir.path()),
+            Env::from_pairs([]),
+            "key".into(),
+            Box::new(|_: &SessionId, _: &super::super::Dial| Ok(())),
+            Box::new(move |_| *count.lock().unwrap() += 1),
+        ));
+        let one = ["q1"].as_slice();
+        for (asks, times) in [(one, 1), (one, 1), (&["q1", "q2"], 2), (&[], 3)] {
+            let feed = serde_json::json!({ "seq": 1, "state": "working", "asks": asks });
+            sessions.feed(&"a".into(), serde_json::from_value(feed).unwrap());
+            assert_eq!(*told.lock().unwrap(), times, "{asks:?}");
+        }
+    }
 }

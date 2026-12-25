@@ -18,11 +18,12 @@ use tokio::task::JoinSet;
 use super::ask::Field;
 use super::container;
 use super::event::{Fault, TurnEnd};
-use super::ids::SessionId;
+use super::ids::{AskId, SessionId};
 use super::journal::{Journal, Taken};
 use super::log::{self, LogError};
 use super::options;
 use super::order::{Order, Refused, What};
+use super::reading::Now;
 use crate::harness::{self, Delta, Live, Models, Place, Running, Start};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -118,8 +119,18 @@ pub struct Feed {
     /// What the session is doing, when the log grew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// The questions that are open, told with the state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<AskId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub live: Vec<Delta>,
+}
+
+impl Feed {
+    fn tell(&mut self, now: &Now) {
+        self.state = Some(now.state.word().to_owned());
+        self.asks = now.asks.iter().map(|open| open.ask.id.clone()).collect();
+    }
 }
 
 /// `inside`: in the container that the session has, started by the process outside it.
@@ -373,7 +384,7 @@ async fn feed(link: Link, journal: Arc<Journal>, live: Live) {
         }
         feed.seq = *grew.borrow_and_update();
         if feed.seq > last {
-            feed.state = Some(journal.now().state.word().to_owned());
+            feed.tell(&journal.now());
         }
         if feed.seq > last || !feed.live.is_empty() {
             last = feed.seq;
@@ -432,12 +443,12 @@ impl Link {
 
     async fn say_last(&self, journal: &Journal) {
         let now = journal.now();
-        self.feed(&Feed {
+        let mut feed = Feed {
             seq: now.seq,
-            state: Some(now.state.word().to_owned()),
-            live: vec![],
-        })
-        .await;
+            ..Feed::default()
+        };
+        feed.tell(&now);
+        self.feed(&feed).await;
     }
 
     /// Not repeated: the next one says more, and what was missed is in the log.

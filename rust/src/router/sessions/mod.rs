@@ -31,8 +31,9 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
 use crate::native::team::Brief;
+use crate::native::tools::look::media_type;
 use crate::session::event::{Author, Body, FORMAT, Fault, Opened, TurnEnd};
-use crate::session::ids::{OrderId, PileId, SessionId};
+use crate::session::ids::{AskId, OrderId, PileId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError, Tail, Writer};
 use crate::session::options;
@@ -84,8 +85,8 @@ struct Line {
     /// Whether a word of any reply has come.
     spoke: watch::Sender<bool>,
     starts: Mutex<Starts>,
-    /// The state it was announced in.
-    state: Mutex<String>,
+    /// The state it was announced in, and the questions that were open then.
+    told: Mutex<(String, Vec<AskId>)>,
 }
 
 struct Queue {
@@ -127,7 +128,7 @@ impl Default for Line {
             words: broadcast::channel(1024).0,
             spoke: watch::Sender::new(false),
             starts: Mutex::default(),
-            state: Mutex::default(),
+            told: Mutex::default(),
         }
     }
 }
@@ -374,6 +375,31 @@ impl Sessions {
         }))
     }
 
+    /// What a person can call up in a session as `/name`.
+    pub fn commands(&self, id: &SessionId) -> Reply {
+        let (opened, _) = log::ends(&log::dir_of(&self.home, id)?, 0)?;
+        let harness = crate::harness::find(&opened.harness);
+        let all = harness.map(|h| h.commands(&opened.cwd, &self.home, &self.env));
+        Ok(json!({ "commands": all.unwrap_or_default() }))
+    }
+
+    /// Keep an image for what is said next.
+    pub fn keep_image(&self, id: &SessionId, bytes: &[u8]) -> Reply {
+        let dir = log::dir_of(&self.home, id)?;
+        if !dir.is_dir() {
+            return Err(LogError::Missing(id.0.clone()).into());
+        }
+        if media_type(bytes).is_none() {
+            return Err(ApiError::invalid(
+                "That is no image a model takes: PNG, JPEG, GIF or WebP.",
+            ));
+        }
+        let pile = Piles::of(&dir)
+            .keep(bytes)
+            .map_err(|error| ApiError::internal(format!("The image was not kept: {error}")))?;
+        Ok(json!({ "pile": pile }))
+    }
+
     /// Give an order, and hear what became of it. `None`: nobody took it in time; it still waits.
     pub async fn order(
         self: &Arc<Self>,
@@ -568,16 +594,15 @@ impl Sessions {
             *seq = feed.seq.max(*seq);
             more
         });
-        // Lists are told of a new state, not of each event.
+        // Lists are told of a new state and of another question, not of each event.
         if let Some(state) = feed.state {
-            let mut last = locked(&line.state);
-            if *last != state {
-                last.clone_from(&state);
-                drop(last);
+            let now = (state.clone(), feed.asks);
+            let last = std::mem::replace(&mut *locked(&line.told), now.clone());
+            if last != now {
                 (self.changed)(json!({ "kind": "session", "id": id, "state": state }));
-                if state != "working" {
-                    self.report_soon(id);
-                }
+            }
+            if last.0 != state && state != "working" {
+                self.report_soon(id);
             }
         }
     }

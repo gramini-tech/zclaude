@@ -115,6 +115,16 @@ The program, its folder, its variables, its services and its extension are calle
   from those sessions too.
 - Dropping a data store, reading another program's stored login and starting a heavy build on a machine the project does
   not name for it wait for your word.
+- `cdeck acp` leads a session from inside Zed, a JetBrains IDE or any editor that speaks the Agent Client Protocol, with
+  the editor's own dialogs for permissions and questions, images, `/` commands and the list of sessions. `cdeck setup
+  editor --acp` writes it into the editors, in place of the `agy acp` entry that it used to write.
+- The console's Sessions page is the deck of this machine: every open question at the top, the longest wait first, then a
+  card for each team, of Claude Code as of Native. A team opens on a page with its whole history and its live turn, where
+  you type, steer, answer, stop, rewind, fold up and set model, effort and mode. A Usage page shows `cdeck stats`. All of
+  it works at phone width, with the keyboard alone and in both themes.
+- While a conversation is being folded up, every surface shows it as work. It used to look idle, for minutes with a slow
+  model.
+- The console's Overview lists every ranked account under Accounts, whoever its provider is.
 - [docs/harness.md](docs/harness.md) says what is in a session's log and what the daemon's session API takes.
 - A routed session no longer sends its requests for this machine's daemon through your proxy: with `HTTPS_PROXY` or its
   like set, in the environment or in Claude Code's settings, the daemon's address is excepted.
@@ -168,6 +178,17 @@ setting or a login.
 - Measured on an Apple-silicon MacBook Pro: +0.038 ms to the first byte (median), 8.8 MB resident idle, 6.6 ms to
   start ([docs/performance.md](docs/performance.md)).
 - The installer downloads the release binary and checks it against `SHA256SUMS`; Node is no longer needed.
+
+## VS Code extension 0.20.0
+
+- A third status bar item counts the teams that wait for an answer (`$(question) 2`, in red) or work
+  (`$(sync~spin) 2`), and is hidden while none does. Its hover lists them by title and project; one click opens
+  the team that has waited longest, else the list.
+- `cdeck.sessions` (Sessions) lists the teams, waiting first, and opens one in the console on its page;
+  **New session in this folder** starts one there and opens it.
+- Each question a team asks is asked once in the focused window: a permission as a dialog with one button per
+  grant, Deny and Open; a choice of up to three options as buttons, the recommended one marked. An answer given
+  elsewhere first is said quietly. `cdeck.askInEditor` turns the messages off; the item stays.
 
 ## VS Code extension 0.19.0
 

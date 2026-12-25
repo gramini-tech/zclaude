@@ -52,6 +52,7 @@ format number.
 | `opened`   | `format` (1), `version`, `id`, `parent?`, `root`, `moved_from?`, `machine`, `cwd`, `harness`, `profile?`, `tier?`, `image?` | always line 1, and only there. `root` is the session a person talks to                                                                                                                                                                                  |
 | `window`   | `system`, `tools` (piles), `carried?` (pile), `upto`                                                                        | a frozen prefix: every request until the next one starts with it. `carried` holds the messages taken over, up to event `upto`                                                                                                                           |
 | `folded`   | `summary`                                                                                                                   | the conversation up to here was folded up, and the harness goes on with this in its place                                                                                                                                                               |
+| `folding`  | `off?`                                                                                                                      | the conversation is being folded up, until the next `window`; `off`: nothing came of it                                                                                                                                                                 |
 | `said`     | `id`, `by`, `content` (blocks)                                                                                              | something said to the model                                                                                                                                                                                                                             |
 | `replied`  | `id`, `upto`, `parts`, `stop`, `request?`                                                                                   | a model's whole reply, logged before any of its calls starts. `upto` is the last event its request held                                                                                                                                                 |
 | `ran`      | `call`, `how`, `shown` (blocks), `full?` (pile), `touched?`                                                                 | a call's end. `shown` is what the model saw; `full` has all of it when that is a part                                                                                                                                                                   |
@@ -215,6 +216,8 @@ or 502.
 | `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                   | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work                               |
 | `GET sessions/{id}/events?after=N` |                                                                                                                              | a stream, below                                                                                                                           |
 | `GET sessions/{id}/piles/{pile}`   |                                                                                                                              | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206                                                              |
+| `POST sessions/{id}/piles`         | the bytes of a PNG, JPEG, GIF or WebP image, 3.7 MB at most                                                                  | `pile`: name it in an `image` block of what is said next                                                                                  |
+| `GET sessions/{id}/commands`       |                                                                                                                              | what can be called up in it as `/name`: `name`, `about`                                                                                   |
 
 `work`, `feed` and `children` under a session belong to its worker alone, which has a ticket for them and for model calls.
 
@@ -233,7 +236,8 @@ repository. Rewinding the parent undoes what its children changed since then.
 not work.
 
 `now` is worked out from the log on each call: `state` (`idle`, `working` with `calls`, `waiting`, `failed` with
-`fault`, `closed`), `title`, `asks` (open ones), `open`, `closed`, `item`, `assumed` (ask ids), `wakes_ms`, `at_ms` and
+`fault`, `closed`; a conversation that is being folded up is `working` with the call `compact`), `title`, `asks` (open
+ones, each with `at_ms` and `words`, its `why` as plain text), `open`, `closed`, `item`, `assumed` (ask ids), `wakes_ms`, `at_ms` and
 `seq`.
 
 ### Orders
@@ -295,3 +299,23 @@ orders, so it can be left and opened again, twice at once and on a session that 
 What a session runs on is decided in this order: `--on`; the account's own setting (`cdeck use <account> --harness`, the
 console, the bar's menu); Claude Code in its own window where it is installed and the account holds a login for it; else
 `native`. An account that holds only a key, a subscription or a server never runs in that window.
+
+## In an editor: `cdeck acp`
+
+`cdeck acp [--on <harness>] [--account <name>] [--tier T]` speaks version 1 of the Agent Client Protocol on standard
+input and output, one JSON-RPC message a line. An editor starts it (`cdeck setup editor --acp` puts it into Zed and the
+JetBrains IDEs). It holds nothing: each session is the daemon's, so it is on the deck too, and closing the editor leaves
+it at work.
+
+| The editor asks                      | What happens                                                                          |
+| ------------------------------------ | ------------------------------------------------------------------------------------- |
+| `session/new`, `load`, `resume`      | a session is opened, or followed again; `load` first sends all that was said and done |
+| `session/list`, `close`, `delete`    | the sessions of the folder, without children; `close` stops the turn at hand          |
+| `session/prompt`                     | `say`; it is answered when the turn ends. Files the editor points at go in as `@path` |
+| `session/cancel`, `$/cancel_request` | `stop`                                                                                |
+| `session/set_config_option`          | `set`; the options are those of the harness                                           |
+
+A permission is the editor's own dialog, with each grant as an option. A question is a form where the editor has forms;
+elsewhere it is written into the conversation and the next prompt answers it. `/compact` folds the conversation up and is
+answered when that is over. The MCP servers that an editor offers are not used: a session has those of the project and
+the account.

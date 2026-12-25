@@ -363,6 +363,9 @@ async fn a_window_is_rolled_when_asked_and_what_was_said_stays_word_for_word() {
     rig.say("Never use tabs in this project.").await;
     rig.order(What::Compact).unwrap();
     rig.quiet(2).await;
+    let folding = |b: &&Body| matches!(b, Body::Folding { .. });
+    assert_eq!(rig.bodies().iter().filter(folding).count(), 1);
+    assert!(!rig.journal.is_folding(), "the next window ends it");
     let windows = |rig: &Rig| {
         rig.bodies()
             .iter()
@@ -382,6 +385,24 @@ async fn a_window_is_rolled_when_asked_and_what_was_said_stays_word_for_word() {
     let requests = rig.requests();
     let tools = |r: &str| r[r.find("\"tools\"").unwrap()..].to_owned();
     assert!(tools(&requests[1]).starts_with(tools(&requests[0]).strip_suffix("]}]}").unwrap()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folding_up_that_comes_to_nothing_is_over_and_said_to_be() {
+    let mut rig = Rig::new(vec![]);
+    let folds = |rig: &Rig| -> Vec<Body> {
+        let all = rig.bodies().into_iter();
+        all.filter(|b| matches!(b, Body::Folding { .. })).collect()
+    };
+    // Nothing has been said yet.
+    rig.order(What::Compact).unwrap();
+    rig.quiet(0).await;
+    assert_eq!(folds(&rig), [Body::Folding { off: true }]);
+    // The worker went away in the middle of it.
+    rig.journal.append(Body::Folding { off: false }).unwrap();
+    rig.restart();
+    rig.quiet(0).await;
+    assert!(!rig.journal.is_folding(), "{:?}", folds(&rig));
 }
 
 #[tokio::test(flavor = "multi_thread")]

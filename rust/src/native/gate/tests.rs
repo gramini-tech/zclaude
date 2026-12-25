@@ -128,6 +128,7 @@ async fn a_change_is_asked_for_once_and_a_grant_covers_the_folder_and_no_more() 
         _ => None,
     });
     let asked = asked.unwrap();
+    assert_eq!(asked.title, "Change a?");
     let diff = |b: &Block| {
         matches!(
             b,

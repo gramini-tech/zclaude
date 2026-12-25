@@ -115,6 +115,11 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   /help lists the rest. Leaving it with Ctrl-C twice leaves the
                                   session at work. --plain writes lines only, for a screen reader
 
+  cdeck acp [--on <harness>] [--account <name>] [--tier T]
+                                sessions inside an editor that speaks the Agent Client Protocol,
+                                  such as Zed or a JetBrains IDE, which starts this itself:
+                                  `cdeck setup editor --acp` puts it there
+
   cdeck move <session> [--on <harness>] [--as <account>] [--tier T]
                                 a new session goes on with its work: with all you said, the open
                                   list and how it went last. The old one is stopped if it was at
@@ -334,6 +339,8 @@ const SETUP: &str = r"Connect cdeck to this machine
   cdeck setup editor            the cdeck item in VS Code, VS Code Insiders, Cursor,
                                   Windsurf and VSCodium; `setup editor status [--json]` says
                                   which have it and at what version; --remove takes it out
+  cdeck setup editor --acp      `cdeck acp` in the agent panel of Zed and the JetBrains IDEs, so
+                                  that a session can be led from there; --remove takes it out
   cdeck setup services [name|all]
                                   the daemon (and sync, keys) kept running by launchd or systemd;
                                   installing again rewrites a unit that is out of date;
@@ -396,7 +403,7 @@ fn topic_of(word: &str) -> &str {
     match word {
         "use" | "pin" => "switch",
         "sessions" => "usage",
-        "attach" | "move" | "house" | "remember" | "rules" => "run",
+        "attach" | "acp" | "move" | "house" | "remember" | "rules" => "run",
         "launch" => "start",
         "open" => "router",
         other => other,

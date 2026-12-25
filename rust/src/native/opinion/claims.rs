@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,11 +14,15 @@ use serde_json::{Value, json};
 use super::checks::Note;
 use super::rules::Book;
 use super::{Wants, Work, is_scratch};
+use crate::native::cancel::Cancel;
+use crate::native::drive::Asker;
 use crate::session::block::say_all;
 use crate::session::event::{Author, Body, ListChange, RunEnd, Was};
 
 /// The smallest tier: the question is small.
 pub const TIER: &str = "T4";
+/// How long the turn waits for the answer: the work is done, and the check is not worth more.
+pub const LIMIT: Duration = Duration::from_secs(30);
 /// The rules a reader judges by: those that no function over the log can.
 pub const READER_RULES: [&str; 11] = [
     "00.3", "00.4", "00.5", "02.2", "02.7", "02.10", "02.18", "02.27", "02.30", "09.10", "14.4",
@@ -121,6 +126,26 @@ pub struct Claim {
     pub claim: String,
     #[serde(default)]
     pub missing: String,
+}
+
+/// Have a [`request`] answered within `limit`. A check that gives nothing holds nothing up.
+pub async fn check(
+    asker: &Asker,
+    request: &Value,
+    limit: Duration,
+    cancel: &Cancel,
+) -> Option<Note> {
+    let looks = asker.once("claim check", request, cancel);
+    let why = match tokio::time::timeout(limit, looks).await {
+        Ok(Ok(reply)) => {
+            let reply = json!({ "content": reply.parts });
+            return claims_in(&reply).and_then(|claims| note(&claims));
+        }
+        Ok(Err(no)) => format!("{no:?}"),
+        Err(_) => "it took too long".to_owned(),
+    };
+    tracing::warn!(why, "what the message claims was not checked");
+    None
 }
 
 /// The claims in a reply `{content: [..]}`; `None` when it holds no answer at all.

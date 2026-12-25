@@ -6,18 +6,22 @@ use std::sync::Arc;
 use bytes::Bytes;
 use futures_util::StreamExt as _;
 use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, header};
-use http_body_util::{BodyExt as _, Full, StreamBody};
+use http_body_util::{BodyExt as _, Full, Limited, StreamBody};
 use hyper::body::{Frame, Incoming};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{Given, Open, Sessions, answer_of};
 use crate::harness::{self, Place};
-use crate::model::api::ApiError;
+use crate::model::api::{ApiError, Reply};
 use crate::model::env::Env;
 use crate::router::server::{Body, json_body, said};
 use crate::session::event::Author;
 use crate::session::ids::{PileId, SessionId};
+
+/// The largest image a session takes: providers refuse 5 MB of base64, and an image that is
+/// refused once is refused with every later request.
+const IMAGE_MAX: usize = 3_700_000;
 
 /// Which call it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +34,10 @@ pub enum Asked {
     Remove(SessionId),
     Events(SessionId),
     Pile(SessionId, PileId),
+    /// An image for the session, to be named in what is said next.
+    Image(SessionId),
+    /// What can be called up in it by name.
+    Commands(SessionId),
     Work(SessionId),
     Feed(SessionId),
     /// A session starts a child.
@@ -53,6 +61,8 @@ impl Asked {
             ("DELETE", ["sessions", id]) => Self::Remove((*id).into()),
             ("GET", ["sessions", id, "events"]) => Self::Events((*id).into()),
             ("GET", ["sessions", id, "piles", pile]) => Self::Pile((*id).into(), (*pile).into()),
+            ("POST", ["sessions", id, "piles"]) => Self::Image((*id).into()),
+            ("GET", ["sessions", id, "commands"]) => Self::Commands((*id).into()),
             ("POST", ["sessions", id, "work"]) => Self::Work((*id).into()),
             ("POST", ["sessions", id, "feed"]) => Self::Feed((*id).into()),
             ("POST", ["sessions", id, "children"]) => Self::Child((*id).into()),
@@ -108,6 +118,11 @@ pub async fn answer(
             said(off(move || sessions.show(&id)).await)
         }
         Asked::Remove(id) => said(sessions.remove(&id).await),
+        Asked::Commands(id) => {
+            let sessions = Arc::clone(sessions);
+            said(off(move || sessions.commands(&id)).await)
+        }
+        Asked::Image(id) => said(image(sessions, id, request).await),
         Asked::Events(id) => {
             // A browser that reconnects by itself says how far it was.
             let last = request
@@ -143,6 +158,23 @@ pub async fn answer(
             Err(refused) => refused,
         },
     }
+}
+
+/// Take an image into the session's piles; the answer names it.
+async fn image(sessions: &Arc<Sessions>, id: SessionId, request: Request<Incoming>) -> Reply {
+    let bytes = Limited::new(request.into_body(), IMAGE_MAX)
+        .collect()
+        .await
+        .map_err(|_| {
+            ApiError::invalid(format!(
+                "The image is larger than {} MB.",
+                IMAGE_MAX / 1_000_000
+            ))
+            .with_hint("Make it smaller, or name its file in the prompt.")
+        })?
+        .to_bytes();
+    let sessions = Arc::clone(sessions);
+    off(move || sessions.keep_image(&id, &bytes)).await
 }
 
 async fn write(sessions: &Arc<Sessions>, asked: Asked, body: Value) -> Result<Value, ApiError> {

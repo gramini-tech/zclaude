@@ -691,8 +691,8 @@ questions and finished turns waited for you, and which rules spoke up. Tokens ar
 1, from the cache 0.1, kept in it 1.25, output 5.
 
 `cdeck open` opens the console, a management page the daemon serves itself (it is embedded in the
-binary): accounts with their windows, sessions, the route table, the live log, the modes, sync,
-settings and updates. Every action on it is the same API call the CLI command makes, so the page and
+binary): accounts with their windows, the teams on this machine with their questions and whole
+history, usage, the route table, the live log, the modes, sync, settings and updates. Every action on it is the same API call the CLI command makes, so the page and
 the CLI cannot disagree. The command mints a single-use link valid for sixty seconds (`--print`
 prints it instead of opening the browser), and the browser's session is a cookie the proxy path never
 accepts, so a hostile page cannot make your browser spend your quota. The daemon listens on every
@@ -883,6 +883,10 @@ boundary, with no reload, as [above](#switching-every-claude-at-once). When sync
 machine asks to join, a notification shows the machine's label and code with **Allow** and **Deny**
 (`cdeck sync approve` and `cdeck sync deny`). Commands also turn the router on and off and start,
 run and stop sync.
+
+A third item counts the teams that wait for an answer or work, and one click opens the one that has
+waited longest in the console. Each question a team asks is asked once in the window in front, a
+permission with one button per grant; `cdeck.askInEditor` turns that off.
 
 The editor reaches the account through Claude Code's `claudeCode.claudeProcessWrapper` user setting,
 which `cdeck setup shims` writes, pointing at `~/.cdeck/bin/claude-vscode-wrapper`, editing the

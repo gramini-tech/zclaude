@@ -45,6 +45,30 @@ async fn a_message_that_claims_more_than_the_commands_show_gets_one_note() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_check_of_claims_that_does_not_answer_holds_nothing_up() {
+    use crate::native::opinion::claims::check;
+    let (base, _) = http_server(|_| {
+        std::thread::sleep(Duration::from_millis(400));
+        stream(&claims("all tests pass", ""))
+    });
+    let asker = drive::Asker::new(
+        model::Model::new(Models {
+            base,
+            ..Models::default()
+        }),
+        None,
+    );
+    let within = async |ms| {
+        let body = json!({ "model": "T4", "messages": [] });
+        check(&asker, &body, Duration::from_millis(ms), &Cancel::default()).await
+    };
+    let from = std::time::Instant::now();
+    assert_eq!(within(50).await, None);
+    assert!(from.elapsed() < Duration::from_millis(350));
+    assert!(within(20_000).await.is_some(), "one in time is read");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn whether_it_is_production_is_asked_once_and_assumed() {
     let mut rig = Rig::new(vec![
         Says::Call("shell", json!({ "run": "cat a.txt" })),

@@ -1,9 +1,7 @@
 //! `cdeck mcp`: a stdio MCP server with one tool, `antigravity_task`, that hands a whole
 //! research task to an agent in a session of its own; `cdeck setup mcp`, which registers it (and a subagent
-//! that uses it) in Claude Code's config; and `cdeck setup editor --acp`, which points Zed
-//! and `JetBrains` at `agy acp`.
+//! that uses it) in Claude Code's config.
 
-mod acp_editor;
 pub mod logins;
 pub(crate) mod register;
 mod server;
@@ -14,7 +12,6 @@ use std::rc::Rc;
 
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::model::cli::{CliError, Outcome, Parsed};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 
@@ -72,14 +69,8 @@ pub fn serve_stdio(env: &Env) -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
-/// `cdeck setup mcp` and `cdeck setup editor --acp`.
-pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
-    match parsed.arg(0) {
-        Some("mcp") => register::command(parsed, env),
-        Some("editor") => acp_editor::command(parsed, env),
-        _ => Err(CliError::usage("not an mcp command")),
-    }
-}
+/// `cdeck setup mcp`.
+pub use register::command;
 
 #[cfg(test)]
 mod server_tests;

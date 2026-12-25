@@ -1,14 +1,18 @@
 //! Native: the harness made here. The loop, its tools and what the model is told; the model
 //! itself is reached through the daemon's router, whichever account that chooses.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::Notify;
 
 use crate::harness::plan;
-use crate::harness::{Asks, Can, GateBy, Harness, Place, Ready, Rewind, Running, Start, Steer};
+use crate::harness::{
+    Asks, Can, Command, GateBy, Harness, Place, Ready, Rewind, Running, Start, Steer,
+};
 use crate::model::env::Env;
+use crate::model::paths::Home;
 use crate::session::ask::Field;
 use crate::session::block::Block;
 use crate::session::event::{Author, Body, Event, Fault, Later, RunEnd, TurnEnd};
@@ -43,6 +47,7 @@ pub mod window;
 pub mod z;
 
 use boot::Boot;
+use boot::settings::Settings;
 use cancel::Cancel;
 use drive::{Asker, Drive};
 use gate::mode::Mode;
@@ -59,6 +64,9 @@ pub const SYSTEM: &str = include_str!("../../assets/prompt/system.md");
 
 /// Starts in a row that ended inside a command before the turn is given up.
 const CRASHES: usize = 3;
+
+/// The most that is said of a command where they are listed.
+const ABOUT_MAX: usize = 200;
 
 pub struct Native;
 
@@ -88,6 +96,19 @@ impl Harness for Native {
 
     fn options(&self, _: Place) -> Vec<Field> {
         options::fields()
+    }
+
+    fn commands(&self, cwd: &Path, home: &Home, env: &Env) -> Vec<Command> {
+        let places = boot::Places::of(cwd, home, env);
+        let settings = Settings::read(&places).unwrap_or_default();
+        let plugins = boot::skills::plugins(&places, &settings);
+        boot::skills::read(&places, &plugins)
+            .into_iter()
+            .map(|skill| Command {
+                about: boot::skills::first_sentence(&skill.about, ABOUT_MAX),
+                name: skill.name,
+            })
+            .collect()
     }
 
     fn open(&self, start: Start) -> Result<Box<dyn Running>, Fault> {
@@ -286,6 +307,9 @@ async fn work(
 fn recover(journal: &Journal) -> Result<bool, LogError> {
     // Whoever waited for an answer is gone.
     journal.void_all()?;
+    if journal.is_folding() {
+        journal.append(Body::Folding { off: true })?;
+    }
     for pile in in_background(&live(&journal.events()?)) {
         let text = format!(
             "The background command #{pile} was ended together with the session, before it was done. What it had printed is kept."

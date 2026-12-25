@@ -16,7 +16,7 @@ use super::fence::Fence;
 use super::opinion::signs::Signs;
 use super::opinion::{Wants, Work, fired, gates};
 use super::tools::shell::ShellEnv;
-use super::tools::{Answer, Cleared, Cx, Done, Tool, Touch};
+use super::tools::{Answer, Cleared, Cx, Done, Tool, Touch, shown_path};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::proc::side_by_side;
@@ -342,7 +342,7 @@ impl Gate {
             let Word::No(why) = &one.word else {
                 return true;
             };
-            refused.push(format!("{}: {why}", said_of(&one.act)));
+            refused.push(format!("{}: {why}", said_of(&one.act, &cx.cwd)));
             parts.push(one.act.part);
             false
         });
@@ -588,7 +588,10 @@ impl Gate {
                 .all(|(one, _)| matches!(one.word, Word::Leave { .. }));
         let mut why: Vec<Block> = Vec::new();
         for (one, reason) in open {
-            why.push(Block::text(format!("{}: {reason}.", said_of(&one.act))));
+            why.push(Block::text(format!(
+                "{}: {reason}.",
+                said_of(&one.act, &cx.cwd)
+            )));
             match &one.act.kind {
                 Kind::Run { command, .. } => why.push(Block::Code {
                     text: command.clone(),
@@ -605,7 +608,7 @@ impl Gate {
         }
         why.extend(shown);
         let title = match open {
-            [(one, _)] => format!("{}?", said_of(&one.act)),
+            [(one, _)] => format!("{}?", said_of(&one.act, &cx.cwd)),
             many => format!("Do these {} things?", many.len()),
         };
         Ask {
@@ -749,10 +752,10 @@ fn denied(why: String) -> Done {
 }
 
 /// An act in a few words.
-fn said_of(act: &Act) -> String {
+fn said_of(act: &Act, cwd: &Path) -> String {
     match &act.kind {
-        Kind::Read(path) => format!("Read {}", path.display()),
-        Kind::Write(path) => format!("Change {}", path.display()),
+        Kind::Read(path) => format!("Read {}", shown_path(cwd, path)),
+        Kind::Write(path) => format!("Change {}", shown_path(cwd, path)),
         Kind::Run { command, .. } => {
             let line = command.lines().next().unwrap_or_default();
             let cut: String = line.chars().take(80).collect();

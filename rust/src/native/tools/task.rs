@@ -15,6 +15,7 @@ use crate::native::team::{self, Brief, MOST, READER, Start};
 use crate::session::block::Block;
 use crate::session::ids::SessionId;
 use crate::session::options::MODE;
+use crate::session::reading::OUTCOME;
 
 pub struct Task;
 
@@ -40,7 +41,7 @@ impl Child {
     /// What it is told first, in the lines that a guard of the person's may look for.
     fn words(&self) -> String {
         format!(
-            "Outcome: {}\nEvidence: {}\n\n{}",
+            "{OUTCOME}{}\nEvidence: {}\n\n{}",
             self.outcome.trim(),
             self.evidence.trim(),
             self.brief.trim()
