@@ -47,7 +47,7 @@ pub struct Room {
     pub cwd: PathBuf,
     /// The project, which it gets whole.
     pub root: PathBuf,
-    /// An image that is here, or the name of the one that is built.
+    /// An image by its name, or the name of the one that is built.
     pub image: String,
     #[serde(default)]
     pub built: bool,

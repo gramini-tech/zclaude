@@ -897,7 +897,7 @@ outside.
 
 ```toml
 [box]
-file = ".cdeck/Containerfile"    # built here when it changes; or image = "..."; neither: Debian with a compiler and git
+file = ".cdeck/Containerfile"    # built here when it changes; or image = "...", fetched once; neither: Debian with a compiler and git
 gpu = true                       # Nvidia, AMD and Intel cards, and Nvidia through WSL 2
 usb = true                       # every device that you may open, also those plugged in later
 devices = ["/dev/ttyUSB0"]       # or single ones
