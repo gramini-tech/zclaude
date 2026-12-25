@@ -235,8 +235,17 @@ impl Listen {
     }
 }
 
-/// Bind as `listen` says (port 0 for an ephemeral one).
+/// How long whoever has a port already may take to answer on it.
+const TAKEN: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Bind as `listen` says (port 0 for an ephemeral one). macOS gives out a port on this machine's
+/// own address while another program has it on every address, and the first gets no call from here
+/// any more; so a port that somebody answers on is in use.
 pub async fn bind(port: u16, listen: Listen) -> std::io::Result<TcpListener> {
+    let here = tokio::net::TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], port)));
+    if port != 0 && matches!(tokio::time::timeout(TAKEN, here).await, Ok(Ok(_))) {
+        return Err(std::io::ErrorKind::AddrInUse.into());
+    }
     let ip = match listen {
         Listen::All => [0, 0, 0, 0],
         Listen::Local => [127, 0, 0, 1],
@@ -1845,6 +1854,16 @@ mod tests {
             "a rebinding name"
         );
         assert!(!loopback_host(None, 34317));
+    }
+
+    #[tokio::test]
+    async fn a_port_that_somebody_answers_on_is_not_taken_from_them() {
+        let first = bind(0, Listen::Local).await.unwrap();
+        let port = first.local_addr().unwrap().port();
+        let second = bind(port, Listen::All).await;
+        assert_eq!(second.unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
+        drop(first);
+        assert!(bind(port, Listen::Local).await.is_ok(), "it is free again");
     }
 
     #[test]
