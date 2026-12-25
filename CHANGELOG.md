@@ -59,6 +59,9 @@ The program, its folder, its variables, its services and its extension are calle
 - A reply may take as long as it takes: the router's limit of ten minutes is now for a provider that sends nothing
   (`limits.upstreamTimeoutMs`). Until now it ended every reply after ten minutes, also one that was still arriving. A reply
   that breaks off is counted by its text, where it was written down as nothing.
+- A model reads code as it is: names such as `applicationContext.getBeanFactory` and the `Bearer first-account` of a test
+  were taken for tokens and shown as stars, which it then wrote back. Real tokens stay hidden, and stars that stand for one
+  are never written into its file.
 - A model that runs off into blanks in the middle of a call is stopped after a thousand of them, and arguments that cannot
   be read are not carried along whole.
 - Native reads what Claude Code reads: `CLAUDE.md` files with their imports, rules, memory index, skills, commands,

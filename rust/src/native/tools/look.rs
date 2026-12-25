@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{BufRead as _, BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -422,6 +422,23 @@ fn walk(root: &Path, glob: Option<&str>, cx: &Cx) -> Result<WalkBuilder, String>
         walk.overrides(only.build().map_err(|e| format!("the glob: {e}"))?);
     }
     Ok(walk)
+}
+
+/// The one file of the project that has `text` in it, when that is long enough to be of one place.
+pub(super) fn only_with(text: &str, cx: &Cx) -> Option<PathBuf> {
+    const TELLING: usize = 20;
+    const LARGEST: u64 = 256 * 1024;
+    const FILES: usize = 20_000;
+    if text.trim().len() < TELLING {
+        return None;
+    }
+    let has = |path: &PathBuf| {
+        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= LARGEST)
+            && std::fs::read_to_string(path).is_ok_and(|all| all.contains(text))
+    };
+    let all = walk(&cx.cwd, None, cx).ok()?.build().flatten();
+    let mut with = all.take(FILES).map(ignore::DirEntry::into_path).filter(has);
+    with.next().filter(|_| with.next().is_none())
 }
 
 fn find(op: &FindOp, cx: &Cx) -> Result<Block, String> {

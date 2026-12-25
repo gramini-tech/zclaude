@@ -283,7 +283,7 @@ fn finished(job: &Job, cx: &Cx) -> Done {
 fn excerpt(piles: &Piles, pile: &PileId, len: u64) -> String {
     let text = |from: u64, max: usize| {
         let bytes = piles.read(pile, from, max).unwrap_or_default();
-        crate::model::logger::redact(&clean(&String::from_utf8_lossy(&bytes)))
+        crate::model::logger::redact_shown(&clean(&String::from_utf8_lossy(&bytes)))
     };
     if len <= WHOLE {
         return text(0, HEAD + TAIL);

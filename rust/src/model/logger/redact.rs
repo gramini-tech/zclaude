@@ -1,8 +1,16 @@
 //! Secret redaction shared by the console, the run log and HTTP errors
 //! (Node's redact.js): registered values show their last four characters,
 //! a `Bearer` token shows nothing, and a dotted token shows its first four.
+//! What a model reads is masked by [`redact_shown`]: it writes back what it saw, and stars in place
+//! of a test's `Bearer first-account` would end up in the file.
 
 use std::sync::Mutex;
+
+/// What stands in the place of a secret.
+pub const MASK: &str = "****";
+/// A run of letters and digits this long, with two numbers in it, is no word of a text or a program:
+/// those have one at most, as `base64EncodedString` has.
+const RANDOM: usize = 16;
 
 /// Values that must never appear in output, in the order they were registered.
 static SECRETS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -38,13 +46,32 @@ fn last_four(secret: &str) -> String {
 /// `text` with every secret, bearer token and dotted token hidden.
 #[must_use]
 pub fn redact(text: &str) -> String {
+    hide_dotted(&hide_bearer(&hide_known(text), |_| true))
+}
+
+/// `text` with every secret hidden, and those tokens that look like one.
+#[must_use]
+pub fn redact_shown(text: &str) -> String {
+    hide_dotted(&hide_bearer(&hide_known(text), |token| {
+        token.split(|b| !b.is_ascii_alphanumeric()).any(is_random)
+    }))
+}
+
+fn is_random(run: &[u8]) -> bool {
+    let numbers = run.chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit());
+    run.len() >= RANDOM
+        && run.iter().any(u8::is_ascii_alphabetic)
+        && numbers.filter(|n| n.iter().all(u8::is_ascii_digit)).count() >= 2
+}
+
+fn hide_known(text: &str) -> String {
     let mut out = text.to_owned();
     for secret in secrets().iter() {
         if out.contains(secret.as_str()) {
             out = out.replace(secret.as_str(), &format!("****{}", last_four(secret)));
         }
     }
-    hide_dotted(&hide_bearer(&out))
+    out
 }
 
 fn is_token_char(byte: u8) -> bool {
@@ -56,7 +83,7 @@ fn is_word(byte: u8) -> bool {
 }
 
 /// `Bearer <8 or more token characters>` becomes `Bearer ****`, any case.
-fn hide_bearer(text: &str) -> String {
+fn hide_bearer(text: &str, is_secret: fn(&[u8]) -> bool) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
@@ -75,7 +102,8 @@ fn hide_bearer(text: &str) -> String {
         while bytes.get(end).is_some_and(|b| is_token_char(*b)) {
             end += 1;
         }
-        if token > at + 6 && end - token >= 8 {
+        let is_token = token > at + 6 && end - token >= 8;
+        if is_token && is_secret(bytes.get(token..end).unwrap_or_default()) {
             out.push_str(text.get(copied..token).unwrap_or_default());
             out.push_str("****");
             copied = end;
@@ -101,8 +129,9 @@ fn run_end(bytes: &[u8], from: usize) -> usize {
     end
 }
 
-/// `<16+ alphanumerics>.<12+ alphanumerics>` on word boundaries becomes its
-/// first four characters and `****` (an identifier-shaped token with a secret half).
+/// `<16+ letters and digits>.<12+ alphanumerics>` on word boundaries becomes its
+/// first four characters and `****` (an identifier-shaped token with a secret half). Without
+/// numbers it is a name and its method: `applicationContext.getBeanFactory`.
 fn hide_dotted(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -118,7 +147,7 @@ fn hide_dotted(text: &str) -> String {
         let first_end = run_end(bytes, at);
         let second_start = first_end + 1;
         let second_end = run_end(bytes, second_start);
-        let matched = first_end - at >= 16
+        let matched = is_random(bytes.get(at..first_end).unwrap_or_default())
             && bytes.get(first_end) == Some(&b'.')
             && second_end - second_start >= 12
             && !bytes.get(second_end).is_some_and(|b| is_word(*b));
@@ -174,6 +203,33 @@ mod tests {
         assert_eq!(
             redact("0123456789abcdef0123.ABCDEFGHIJKLMNOP_x"),
             "0123456789abcdef0123.ABCDEFGHIJKLMNOP_x"
+        );
+    }
+
+    #[test]
+    fn a_model_reads_code_as_it_is_and_no_token() {
+        for code in [
+            "auth === \"Bearer first-account-login\"",
+            "Bearer sk-ant-oat-the-clients-own-login",
+            "applicationContext.getBeanFactoryNow()",
+            "profileRepository2.findByAccountIdentifier",
+            "base64EncodedString.decodedAsUtf8Text",
+        ] {
+            assert_eq!(redact_shown(code), code);
+        }
+        for token in [
+            "sk-ant-oat01-aB3dE5gH7jK9mN1pQ3",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOjF9",
+        ] {
+            assert_eq!(redact_shown(&format!("Bearer {token}\"")), "Bearer ****\"");
+        }
+        register_secret("a known one");
+        assert_eq!(redact_shown("x a known one"), "x **** one");
+        let key = "0123456789abcdef0123.ABCDEFGHIJKLMNOP";
+        assert_eq!(redact_shown(key), "0123****");
+        assert_eq!(
+            redact("applicationContext.getBeanFactoryNow"),
+            "applicationContext.getBeanFactoryNow"
         );
     }
 

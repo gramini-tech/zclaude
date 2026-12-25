@@ -251,7 +251,7 @@ pub fn shown_path(cwd: &Path, path: &Path) -> String {
 /// and the number of the pile that has the rest.
 fn kept(cx: &Cx, text: &str, max: usize) -> (String, Option<PileId>) {
     use std::io::Write as _;
-    let masked = crate::model::logger::redact(text);
+    let masked = crate::model::logger::redact_shown(text);
     if masked.len() <= max {
         return (masked, None);
     }

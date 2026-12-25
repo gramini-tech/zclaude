@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Cx, Done, Tool, Touch, resolve, shell, shown_path};
+use super::{Cx, Done, Tool, Touch, look, resolve, shell, shown_path};
+use crate::model::logger::{MASK, redact_shown};
 use crate::native::files::{self, LARGE, Since, Text};
 use crate::native::gate::act::{self, Act, real};
 use crate::session::block::{Block, Ref};
@@ -74,10 +75,15 @@ impl Tool for Edit {
         }
     }
 
-    /// A change that names no file is in the one file that was read and has its `old`.
+    /// A change that names no file is in the one that was read and has its `old`, or in the one of
+    /// the project: a command may have shown it. One that holds nothing at all is left out.
     fn whole(&self, input: &Value, cx: &Cx) -> Value {
         let mut input = listed(input);
-        let changes = input.get_mut("changes").and_then(Value::as_array_mut);
+        let mut changes = input.get_mut("changes").and_then(Value::as_array_mut);
+        if let Some(changes) = &mut changes {
+            let is_blank = |v: &Value| v.as_str().is_some_and(|text| text.trim().is_empty());
+            changes.retain(|c| !c.as_object().is_some_and(|c| c.values().all(is_blank)));
+        }
         for change in changes
             .into_iter()
             .flatten()
@@ -85,7 +91,7 @@ impl Tool for Edit {
         {
             if !change.contains_key("path")
                 && let Some(old) = change.get("old").and_then(Value::as_str)
-                && let Some(path) = cx.files.only_with(old)
+                && let Some(path) = cx.files.only_with(old).or_else(|| look::only_with(old, cx))
             {
                 change.insert("path".to_owned(), json!(path.to_string_lossy()));
             }
@@ -256,6 +262,16 @@ impl Draft {
         }
         let seen = cx.files.since(&path);
         let file = self.open(&path, &name, cx)?;
+        let written = change.create.iter().chain(&change.old).chain(&change.new);
+        if let Some(there) = &file.now
+            && written.into_iter().any(|text| text.contains(MASK))
+            && !there.text.contains(MASK)
+            && redact_shown(&there.text) != there.text
+        {
+            return Err(format!(
+                "{name}: `{MASK}` stands for a secret in it that is not shown, and would be written as stars. Change the lines around it alone, or change it with a command."
+            ));
+        }
         if let Some(text) = &change.create {
             if let Some(there) = &mut file.now {
                 match (&file.news, seen) {
@@ -660,6 +676,45 @@ mod tests {
         let refused = (0, RunEnd::Failed { exit: None });
         assert_eq!(change("two"), refused, "it is in both");
         assert_eq!(change("four"), refused, "this one was never read");
+        let line = "a line that a command has shown\n";
+        std::fs::write(cx.cwd.join("c"), line).unwrap();
+        assert_eq!(change(line.trim()), (1, RunEnd::Ok), "it is in no other");
+        let line = "a line of two files that nobody read\n";
+        for name in ["d", "e"] {
+            std::fs::write(cx.cwd.join(name), line).unwrap();
+        }
+        assert_eq!(change(line.trim()), refused, "it is in two");
+        let with_a_blank =
+            json!({ "changes": [{ "new": " " }, { "path": "a", "old": "two", "new": "2" }] });
+        let (how, said) = edit(&cx, &Edit.whole(&with_a_blank, &cx));
+        assert_eq!(how, RunEnd::Ok, "{said}");
+    }
+
+    #[test]
+    fn stars_that_stand_for_a_secret_are_not_written_into_its_file() {
+        let (_dir, cx) = cx();
+        let all = "key: Bearer aB3dE5gH7jK9mN1pQ3\nport: 1\n";
+        for (name, all) in [("a", all), ("b", "pin: ****\n")] {
+            std::fs::write(cx.cwd.join(name), all).unwrap();
+            cx.files.saw(&cx.cwd.join(name));
+        }
+        let shown = "key: Bearer ****\nport: 1";
+        for change in [
+            json!({ "path": "a", "old": shown, "new": "port: 2" }),
+            json!({ "path": "a", "old": "port: 1", "new": "port: 1\nold: Bearer ****" }),
+            json!({ "path": "a", "create": shown }),
+        ] {
+            let (how, said) = edit(&cx, &json!({ "changes": [change] }));
+            assert_eq!(how, RunEnd::Failed { exit: None });
+            assert!(said.contains("stands for a secret"), "{said}");
+        }
+        assert_eq!(text(&cx, "a"), all);
+        for change in [
+            json!({ "path": "a", "old": "port: 1", "new": "port: 2" }),
+            json!({ "path": "b", "old": "pin: ****", "new": "pin: *****" }),
+        ] {
+            assert_eq!(edit(&cx, &json!({ "changes": [change] })).0, RunEnd::Ok);
+        }
     }
 
     #[test]
