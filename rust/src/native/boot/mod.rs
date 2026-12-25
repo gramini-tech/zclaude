@@ -26,7 +26,7 @@ pub mod taught;
 use instructions::Instructions;
 use roles::Role;
 use settings::Settings;
-use skills::Skill;
+use skills::{Opens, Skill};
 use taught::Taught;
 
 /// As much of the memory's index as Claude Code loads.
@@ -188,7 +188,7 @@ impl Boot {
     #[must_use]
     pub fn system(&self, left_out: &BTreeSet<String>) -> Value {
         let ours = self.taught.applied(super::SYSTEM, left_out);
-        let theirs = self.theirs();
+        let theirs = self.theirs(Opens::ByTool);
         let block = |text: &str| json!({ "type": "text", "text": text.trim_end() });
         if theirs.is_empty() {
             json!([block(&ours)])
@@ -197,7 +197,8 @@ impl Boot {
         }
     }
 
-    pub(crate) fn theirs(&self) -> String {
+    /// What the person and the project taught, for a reader that opens a skill like this.
+    pub(crate) fn theirs(&self, opens: Opens) -> String {
         use std::fmt::Write as _;
         let mut out = String::new();
         if !self.instructions.always.is_empty() {
@@ -219,9 +220,16 @@ impl Boot {
                 );
             }
         }
-        let skills = skills::listed(&self.skills);
+        let skills = skills::listed(&self.skills, opens);
         if !skills.is_empty() {
-            out.push_str("\n# Skills\n\nWritten instructions for a kind of work. Before work that one of them is for, open it: `more` with `skill`.\n\n");
+            let open = match opens {
+                Opens::ByTool => "open it: `more` with `skill`",
+                Opens::ByFile => "read its file",
+            };
+            let _ = write!(
+                out,
+                "\n# Skills\n\nWritten instructions for a kind of work. Before work that one of them is for, {open}.\n\n"
+            );
             out.push_str(&skills);
         }
         out.trim_start().to_owned()

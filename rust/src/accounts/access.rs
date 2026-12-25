@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use crate::accounts::clock::Now;
-use crate::accounts::oauth::login::{Login, RefreshLocks, Refused, refresh};
+use crate::accounts::oauth::login::{Login, RefreshLocks, Refused, refresh, revoke};
 use crate::accounts::oauth::store as logins;
 use crate::accounts::store::{GivenKey, delete_key, key_at, key_home, load_key, save_key};
 use crate::accounts::support;
@@ -214,8 +214,21 @@ impl Keeper<'_> {
         Ok(place)
     }
 
-    /// Take the account's credential off this machine. Answers where a copy was.
+    /// End the account's sign-in: at its company, where that takes it, and on this machine.
+    /// Answers where a copy was.
+    #[must_use]
     pub fn sign_out(&self, registry: &Registry, profile: &Profile) -> Vec<String> {
+        if profile.scheme().map(|scheme| scheme.kind) == Some(AuthKind::SubscriptionOAuth) {
+            let root = key_home(self.home, registry, &profile.name).0;
+            if let Ok(Some(login)) = logins::load(&root, self.env, &support::keychain()) {
+                revoke(&login);
+            }
+        }
+        self.drop_credential(registry, profile)
+    }
+
+    /// Take the account's credential off this machine. Answers where a copy was.
+    fn drop_credential(&self, registry: &Registry, profile: &Profile) -> Vec<String> {
         let root = key_home(self.home, registry, &profile.name).0;
         let kc = support::keychain();
         match profile.scheme().map(|scheme| scheme.kind) {
@@ -262,7 +275,7 @@ impl Keeper<'_> {
                 };
                 save_key(self.home, registry, to, &given, self.env, &kc, Now::real())
                     .map_err(|e| e.to_string())?;
-                self.sign_out(registry, profile);
+                self.drop_credential(registry, profile);
             }
             Some(AuthKind::SubscriptionOAuth) => {
                 // No refresh may run between the read and the removal: it would be lost.
@@ -273,7 +286,7 @@ impl Keeper<'_> {
                 };
                 self.signed_in(&key_home(self.home, registry, to).0, &login)?;
                 drop(turn);
-                self.sign_out(registry, profile);
+                self.drop_credential(registry, profile);
             }
             _ => forget(&from),
         }

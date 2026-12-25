@@ -11,7 +11,7 @@ use crate::model::roles::{Mode, Role, Settings};
 use crate::model::route_table::{AnthropicMode, RouteTable, Target};
 use crate::model::tiers::Tier;
 use crate::providers::body::Body;
-use crate::providers::{Billing, ProviderId};
+use crate::providers::{Billing, ProviderId, driver};
 
 /// Where a request can go, resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -759,8 +759,8 @@ impl Picker<'_> {
     }
 
     /// The model accounts `allow` lets take this request, in ranking order: with room at the
-    /// tier, a model whose tier serves it, and, for Google, a billing the data rule allows (a
-    /// free key takes no repository content). The account a session of our own was started on
+    /// tier, a model whose tier serves it, and nothing that the data rule keeps from it
+    /// ([`Self::may_read`]). The account a session of our own was started on
     /// comes first and serves it with what it has.
     fn model_targets(
         &mut self,
@@ -803,7 +803,7 @@ impl Picker<'_> {
             let Some(model) = model else {
                 continue;
             };
-            if account.provider == ProviderId::Google && !self.google_takes(ask, account) {
+            if !self.may_read(ask, account, own == Some(name.as_str())) {
                 continue;
             }
             out.push(Resolved::Account {
@@ -817,12 +817,18 @@ impl Picker<'_> {
         out
     }
 
-    /// Google's data rule, a skip logged once a session.
-    fn google_takes(&mut self, ask: &Ask<'_>, account: &ModelAccount) -> bool {
-        let takes = ask
-            .body
-            .and_then(Body::tree)
-            .is_some_and(|body| crate::providers::google::takes(body, &account.billing));
+    /// The data rule: a company that learns from what an account is sent is sent no repository
+    /// content, a skip logged once a session. A request of our own harness always has some: the
+    /// project's instructions. `is_own`: the session was started on this account.
+    fn may_read(&mut self, ask: &Ask<'_>, account: &ModelAccount, is_own: bool) -> bool {
+        if driver(account.provider).takes_code(&account.billing, is_own) {
+            return true;
+        }
+        let takes = (is_own || !ask.native)
+            && ask
+                .body
+                .and_then(Body::tree)
+                .is_some_and(|body| !crate::providers::google::carries_repository(body));
         let said = format!(
             "{}\0{}",
             account.key(),
@@ -831,7 +837,7 @@ impl Picker<'_> {
         if !takes && self.penalties.first_note(&said) {
             tracing::info!(
                 profile = %account.name,
-                "a free Google key takes no repository content: skipped for this session"
+                "its company learns from what it is sent, so it takes no repository content: skipped for this session"
             );
         }
         takes
@@ -2188,6 +2194,49 @@ mod research_tests {
             .contains(&"google:google.gem".to_owned()),
             "a billing-enabled key may see repository content"
         );
+    }
+
+    #[test]
+    fn a_plan_whose_company_learns_takes_code_only_from_a_session_started_on_it() {
+        let mut snapshot = research_snapshot(Billing::Subscription { weight: 1.0 });
+        let provider = ProviderId::Keyed("google-ai-plan");
+        snapshot.models[0].provider = provider;
+        snapshot.accounts[2].provider = provider;
+        let gem = format!("{provider}:{}", snapshot.models[0].key());
+        let (plain, repo) = (plain_question(), repository_work());
+        let sent = |snapshot: &Snapshot, body, native, session_profile| {
+            let ask = Ask {
+                native,
+                session_profile: Some(session_profile),
+                ..research(Tier::T3, Some(body))
+            };
+            research_order(snapshot, &ask, &mut Penalties::default()).contains(&gem)
+        };
+        assert!(
+            sent(&snapshot, &repo, true, "gem"),
+            "agreed to at its sign-in"
+        );
+        assert!(!sent(&snapshot, &repo, true, "main"), "another's work");
+        assert!(!sent(&snapshot, &repo, false, "main"));
+        assert!(
+            !sent(&snapshot, &plain, true, "main"),
+            "our own harness always sends the project's instructions"
+        );
+        assert!(
+            sent(&snapshot, &plain, false, "main"),
+            "a question of the web"
+        );
+        for provider in [ProviderId::Keyed("openai"), ProviderId::Google] {
+            snapshot.models[0].provider = provider;
+            snapshot.accounts[2].provider = provider;
+            let gem = format!("{provider}:{}", snapshot.models[0].key());
+            let order = research_order(
+                &snapshot,
+                &research(Tier::T3, Some(&repo)),
+                &mut Penalties::default(),
+            );
+            assert!(order.contains(&gem), "paid for, so nobody learns from it");
+        }
     }
 
     #[test]

@@ -90,6 +90,8 @@ pub fn login(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
                 "service": probed.service,
                 "key": probed.key.as_ref().map(|k| json!({ "source": k.source, "email": k.email })),
                 "binding": crate::accounts::list::binding_summary(&profile, probed.identity.as_ref()),
+                // What the person agrees to with a first sign-in.
+                "notice": crate::accounts::oauth_flow::notice(ctx, &profile),
                 "flow": crate::accounts::login_flow::view(&profile.name),
             }))
         }

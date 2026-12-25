@@ -93,16 +93,19 @@ function startForm({ profile, login, actions, view, label }) {
   });
   const go = async (event) => {
     event.preventDefault();
-    const options = claude ? { email: view.email.trim(), sso: view.sso } : {};
+    const plain = login?.notice ? { agreed: true } : {};
+    const options = claude ? { email: view.email.trim(), sso: view.sso } : plain;
     const reply = await actions.startLogin(profile.name, options);
     if (reply) view.flowStarted = reply.startedAtMs;
     actions.changed();
   };
-  const submit = button(label, null, "primary");
+  // What the sign-in brings with it stands above the button that agrees to it.
+  const submit = button(login?.notice ? `I agree: ${label.toLowerCase()}` : label, null, "primary");
   submit.type = "submit";
   return el(
     "form",
     { class: "form", on: { submit: go } },
+    login?.notice ? notice(login.notice, "warn") : null,
     claude ? labelled("Email", email) : null,
     claude ? el("label", { class: "field check" }, sso, " Sign in with SSO") : null,
     buttonRow(submit),

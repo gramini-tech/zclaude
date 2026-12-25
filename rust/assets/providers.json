@@ -319,5 +319,6 @@
 {"id":"paraloncloud","name":"ParalonCloud","base":"https://paraloncloud.com/v1","dialect":"chat","how":["key","env"],"env":["PARALONCLOUD_API_KEY"]},
 {"id":"xai","name":"xAI","base":"https://api.x.ai/v1","dialect":"chat","how":["key","env","device"],"env":["XAI_API_KEY"],"device":"xai","headers":{"x-grok-conv-id":"{session}"}},
 {"id":"graphn","name":"GraphN","base":"https://model.graphn.ai/v1","dialect":"chat","how":["key","env"],"env":["GRAPHN_API_KEY"]},
-{"id":"claude-api","name":"Claude API","base":"https://api.anthropic.com/v1","dialect":"messages","how":["key","env"],"env":["ANTHROPIC_API_KEY"],"key_header":"x-api-key","headers":{"anthropic-version":"2023-06-01"},"models":"https://api.anthropic.com/v1/models?limit=1000","claude":true,"catalogue":"anthropic"}
+{"id":"claude-api","name":"Claude API","base":"https://api.anthropic.com/v1","dialect":"messages","how":["key","env"],"env":["ANTHROPIC_API_KEY"],"key_header":"x-api-key","headers":{"anthropic-version":"2023-06-01"},"models":"https://api.anthropic.com/v1/models?limit=1000","claude":true,"catalogue":"anthropic"},
+{"id":"google-ai-plan","name":"Google AI Ultra","base":"https://generativelanguage.googleapis.com/v1beta","dialect":"interactions","how":["browser"],"browser":"google","path":"/interactions:createPerUserQuota","models":"none","offers":["gemini-helium","gemini-4-hydrogen","gemini-4-neon","gemini-4-carbon","gemini-3.5-flash-lite","gemini-flash-lite-latest"],"catalogue":"google"}
 ]}

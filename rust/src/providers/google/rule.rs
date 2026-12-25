@@ -3,8 +3,8 @@
 //! repository work goes to Google only on a billing-enabled key (Credits or Metered), whose
 //! traffic Google does not train on, and which has a declared budget.
 //!
-//! The router calls [`takes`] with the request it is about to route and the candidate profile's
-//! billing, and skips a Google profile that does not take it.
+//! The router asks a driver whether an account may be sent such content
+//! ([`takes_code`] for this one), and whether a request has any ([`carries_repository`]).
 //!
 //! What marks a request as carrying repository content:
 //! - any `tool_result` block (a file, a grep, a command's output came from the working tree);
@@ -96,22 +96,21 @@ pub fn carries_repository(body: &Value) -> bool {
     })
 }
 
-/// Whether a profile of this billing takes this request.
+/// Whether a profile of this billing may be sent repository content.
 #[must_use]
-pub fn takes(body: &Value, billing: &Billing) -> bool {
-    match billing {
-        Billing::Free => !carries_repository(body),
-        Billing::Metered { .. }
-        | Billing::Credits { .. }
-        | Billing::Subscription { .. }
-        | Billing::Unmetered => true,
-    }
+pub const fn takes_code(billing: &Billing) -> bool {
+    !matches!(billing, Billing::Free)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Whether a profile of this billing takes this request.
+    fn takes(body: &Value, billing: &Billing) -> bool {
+        takes_code(billing) || !carries_repository(body)
+    }
 
     const FREE: Billing = Billing::Free;
     const METERED: Billing = Billing::Metered {

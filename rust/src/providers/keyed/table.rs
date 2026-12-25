@@ -64,6 +64,8 @@ pub enum Dialect {
     Chat,
     /// `OpenAI` Responses.
     Responses,
+    /// Google's Interactions, as a plan is served by it.
+    Interactions,
     /// Each model names its own ([`Row::dialect_for`]).
     Listed,
 }
@@ -76,6 +78,7 @@ impl Dialect {
             Self::Messages => "messages",
             Self::Chat => "chat",
             Self::Responses => "responses",
+            Self::Interactions => "interactions",
             Self::Listed => "listed",
         }
     }
@@ -86,6 +89,7 @@ impl Dialect {
         match self {
             Self::Messages => "/messages",
             Self::Chat => "/chat/completions",
+            Self::Interactions => "/interactions",
             // A rule is never `listed` itself; the arm keeps the match whole.
             Self::Responses | Self::Listed => "/responses",
         }
@@ -239,6 +243,8 @@ pub struct Quirks {
     pub query: Option<String>,
     /// Where the model list is; [`NO_MODELS`]: the provider has none.
     pub models: Option<String>,
+    /// The ids offered of the models that models.dev has; empty: all of them.
+    pub offers: Vec<String>,
     /// Request fields the server refuses.
     pub drop: Vec<String>,
     /// Request fields set to a value.
@@ -591,6 +597,7 @@ impl Row {
             stream_path: wire.stream_path,
             query: wire.query,
             models: wire.models,
+            offers: wire.offers,
             drop: wire.drop,
             set: wire.set.into_iter().collect(),
             limit_field: wire.limit_field,
@@ -838,7 +845,9 @@ fn describe(name: &str, base: &str, how: &[How]) -> (String, String) {
         .find_map(How::flow)
         .and_then(crate::accounts::oauth::row)
         .map(|row| row.label);
+    let by_key = how.iter().any(|way| matches!(way, How::Key | How::Env));
     let what = match subscription {
+        Some(_) if !by_key => format!("{name}, by its subscription"),
         Some(plan) if name.contains(plan) => format!("{name}, by its subscription or an API key"),
         Some(plan) => format!("{plan}, or {name} by an API key"),
         None => format!("{name}, by an API key"),
@@ -852,7 +861,9 @@ fn describe(name: &str, base: &str, how: &[How]) -> (String, String) {
     } else {
         format!("models through {host}")
     };
-    how_text.push_str("; a key says how it is paid for");
+    if by_key {
+        how_text.push_str("; a key says how it is paid for");
+    }
     if let Some(command) = how.iter().find_map(|way| {
         let words = way.argv();
         (words.len() > 1).then(|| words.into_iter().take(2).collect::<Vec<_>>().join(" "))
@@ -909,6 +920,8 @@ struct FileRow {
     query: Option<String>,
     #[serde(default)]
     models: Option<String>,
+    #[serde(default)]
+    offers: Vec<String>,
     #[serde(default)]
     drop: Vec<String>,
     #[serde(default)]
@@ -1019,8 +1032,9 @@ impl FileRow {
                 if rule.models.is_empty() {
                     return Err(format!("{id}: a listed rule names no model prefix"));
                 }
-                if rule.api == Dialect::Listed {
-                    return Err(format!("{id}: a listed rule cannot be `listed`"));
+                if matches!(rule.api, Dialect::Listed | Dialect::Interactions) {
+                    let word = rule.api.word();
+                    return Err(format!("{id}: a listed rule cannot be `{word}`"));
                 }
                 Ok(Rule {
                     api: rule.api,
@@ -1098,6 +1112,17 @@ mod tests {
         let text = from.replace(old, new);
         assert_ne!(text, from, "the planted change must land");
         text
+    }
+
+    #[test]
+    fn a_row_with_a_sign_in_and_no_key_never_speaks_of_one() {
+        let (what, how) = row("google-ai-plan").unwrap().describe();
+        assert_eq!(what, "Google AI Ultra, by its subscription");
+        assert!(
+            how.contains("signed in to in your browser") && !how.contains("key"),
+            "{how}"
+        );
+        assert_eq!(row("google-ai-plan").unwrap().auth.len(), 1);
     }
 
     #[test]

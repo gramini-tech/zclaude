@@ -258,7 +258,7 @@ fn add_model_account(ctx: &Ctx<'_>, call: &Call, name: &str, provider: ProviderI
             home: ctx.home,
             env: ctx.env,
         };
-        keeper.sign_out(&registry, &added.profile);
+        let _ = keeper.sign_out(&registry, &added.profile);
         delete_profile(ctx.home, &mut registry, &added.profile).map_err(|e| io_error(&e))?;
         return Err(refused);
     }

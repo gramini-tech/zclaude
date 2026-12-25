@@ -210,13 +210,28 @@ pub fn first_sentence(text: &str, max: usize) -> String {
     format!("{}…", sentence.get(..cut).unwrap_or_default().trim_end())
 }
 
+/// How the reader of the list opens one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opens {
+    /// Native: with its tool `more`.
+    ByTool,
+    /// Another agent, which has only the file.
+    ByFile,
+}
+
 /// The list the model starts with: all names, and as much of each first sentence as fits.
 #[must_use]
-pub fn listed(skills: &[Skill]) -> String {
+pub fn listed(skills: &[Skill], opens: Opens) -> String {
     let offered: Vec<&Skill> = skills.iter().filter(|s| s.offered).collect();
-    let line = |s: &Skill, max: usize| match max {
-        0 => format!("- {}\n", s.name),
-        max => format!("- {}: {}\n", s.name, first_sentence(&s.about, max)),
+    let line = |s: &Skill, max: usize| {
+        let at = match opens {
+            Opens::ByTool => String::new(),
+            Opens::ByFile => format!(" ({})", s.path.display()),
+        };
+        match max {
+            0 => format!("- {}{at}\n", s.name),
+            max => format!("- {}{at}: {}\n", s.name, first_sentence(&s.about, max)),
+        }
     };
     let mut max = 300;
     loop {
@@ -270,9 +285,13 @@ mod tests {
             ]
         );
         assert_eq!(
-            listed(&skills),
+            listed(&skills, Opens::ByTool),
             "- db:up: Migrate $1 now.\n- kit:go: Goes.\n- plan: mine\n"
         );
+        let for_an_agent = listed(&skills, Opens::ByFile);
+        let up = at.places.root.join(".claude/commands/db/up.md");
+        let up = format!("- db:up ({}): Migrate $1 now.", up.display());
+        assert_eq!(for_an_agent.lines().next(), Some(&*up));
         let text = skills.first().unwrap().text("users fast").unwrap();
         assert!(text.ends_with("Migrate users now."), "{text}");
         let text = skills.get(2).unwrap().text("a b").unwrap();
@@ -297,7 +316,7 @@ mod tests {
                 offered: true,
             })
             .collect();
-        let text = listed(&skills);
+        let text = listed(&skills, Opens::ByTool);
         assert!(text.len() <= LISTED, "{}", text.len());
         assert_eq!(text.lines().count(), 200);
     }

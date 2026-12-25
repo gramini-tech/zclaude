@@ -20,7 +20,7 @@ pub mod prices;
 mod request;
 pub mod rule;
 pub mod signatures;
-mod verdict;
+pub mod verdict;
 
 #[cfg(test)]
 mod tests;
@@ -30,7 +30,7 @@ use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
-pub use rule::takes;
+pub use rule::carries_repository;
 
 use super::limits::{Limits, Plan};
 use super::translate::gemini::{Gemini, MemorySignatures};
@@ -182,6 +182,10 @@ impl Driver for Google {
     /// From the profile's declared `limits`; a declaration that is absent or incomplete is Free.
     fn billing(&self, declared: &Value) -> Billing {
         Limits::from_declared(declared, Plan::Free).billing()
+    }
+
+    fn takes_code(&self, billing: &Billing, _is_own: bool) -> bool {
+        rule::takes_code(billing)
     }
 
     fn caps(&self, model: &ModelEntry) -> Caps {

@@ -225,6 +225,25 @@
       ],
       "note": "OpenCode packages/core/src/plugin/provider/github-copilot.ts: the token is COPILOT_GITHUB_TOKEN or a device sign-in (never GITHUB_TOKEN, which git usually sets without Copilot access), and that token itself is the bearer on api.githubcopilot.com (copilotToken, lines 220 and 400; no exchange for a Copilot token). A request carries X-GitHub-Api-Version 2026-08-01, Openai-Intent conversation-edits, x-initiator agent. Each model names its API: Claude speaks Messages, the GPT-5 and o-series Responses, the rest Chat Completions (OpenCode reads the live list's supported_api; this row goes by the model id, as OpenCode does without the live list). GitHub Enterprise's hosts (api.<domain>, copilot-api.<domain>) are given as the endpoint."
     },
+    "google-ai-plan": {
+      "name": "Google AI Ultra",
+      "base": "https://generativelanguage.googleapis.com/v1beta",
+      "dialect": "interactions",
+      "how": ["browser"],
+      "browser": "google",
+      "path": "/interactions:createPerUserQuota",
+      "catalogue": "google",
+      "models": "none",
+      "offers": [
+        "gemini-helium",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest"
+      ],
+      "note": "OpenCode packages/core/src/plugin/provider/google-ai-plan.ts, read 25 Dec 2026: a Google sign-in with the scope generative-language.peruserquota, the access token as a bearer, one endpoint and the six models that Google names for its pilot (aistudio.google.com/docs/google-ai-plan-in-other-apps; it ends 9 Jan 2027). Other models are refused there. Needs a client id of cdeck's own."
+    },
     "xai": {
       "name": "xAI",
       "base": "https://api.x.ai/v1",

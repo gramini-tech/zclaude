@@ -317,16 +317,8 @@ fn reasoning(body: &Value, backend: &Backend, out: &mut Map<String, Value>) {
     }
     let thinking = body.get("thinking").unwrap_or(&Value::Null);
     let kind = s(thinking, "type");
-    let wanted = body
-        .get("output_config")
-        .and_then(|c| s(c, "effort"))
-        .or(match kind {
-            Some("disabled") => Some("none"),
-            Some("enabled") => n(thinking, "budget_tokens").map(thinking_level),
-            _ => None,
-        });
     let mut reasoning = Map::new();
-    if let Some(effort) = wanted.and_then(|w| nearest_effort(w, backend.efforts)) {
+    if let Some(effort) = wanted_effort(body).and_then(|w| nearest_effort(w, backend.efforts)) {
         reasoning.insert("effort".to_owned(), json!(effort));
     }
     if matches!(kind, Some("enabled" | "adaptive")) && s(thinking, "display") != Some("omitted") {
@@ -338,8 +330,20 @@ fn reasoning(body: &Value, backend: &Backend, out: &mut Map<String, Value>) {
     out.insert("include".to_owned(), json!(["reasoning.encrypted_content"]));
 }
 
+/// The effort a request asks for, in words or by its budget; `none` where thinking is off.
+pub(super) fn wanted_effort(body: &Value) -> Option<&str> {
+    let thinking = body.get("thinking").unwrap_or(&Value::Null);
+    body.get("output_config")
+        .and_then(|c| s(c, "effort"))
+        .or(match s(thinking, "type") {
+            Some("disabled") => Some("none"),
+            Some("enabled") => n(thinking, "budget_tokens").map(thinking_level),
+            _ => None,
+        })
+}
+
 /// The strongest offered effort that is not above the wanted one, else the weakest offered.
-fn nearest_effort(wanted: &str, offered: &[&'static str]) -> Option<&'static str> {
+pub(super) fn nearest_effort(wanted: &str, offered: &[&'static str]) -> Option<&'static str> {
     let rank = |word: &str| RANKS.iter().position(|r| *r == word);
     let top = rank(wanted)?;
     offered
@@ -1416,45 +1420,6 @@ mod tests {
         }
     }
 
-    /// The content blocks and the `message_delta` a client would put together.
-    fn assembled(frames: &[Bytes]) -> (Vec<Value>, Value) {
-        let mut content: Vec<Value> = Vec::new();
-        let mut arguments: Vec<String> = Vec::new();
-        let mut end = Value::Null;
-        for (name, data) in testkit::events(frames) {
-            match name.as_str() {
-                "content_block_start" => {
-                    content.push(data["content_block"].clone());
-                    arguments.push(String::new());
-                }
-                "content_block_delta" => {
-                    let at = usize::try_from(data["index"].as_u64().unwrap()).unwrap();
-                    let delta = &data["delta"];
-                    for (from, to) in [
-                        ("text", "text"),
-                        ("thinking", "thinking"),
-                        ("signature", "signature"),
-                    ] {
-                        if let Some(more) = delta[from].as_str() {
-                            let all =
-                                format!("{}{more}", content[at][to].as_str().unwrap_or_default());
-                            content[at][to] = json!(all);
-                        }
-                    }
-                    arguments[at].push_str(delta["partial_json"].as_str().unwrap_or_default());
-                }
-                "message_delta" => end = data,
-                _ => {}
-            }
-        }
-        for (block, text) in content.iter_mut().zip(arguments) {
-            if !text.is_empty() {
-                block["input"] = serde_json::from_str(&text).unwrap();
-            }
-        }
-        (content, end)
-    }
-
     fn edit_tool() -> Value {
         json!({"name": "edit", "description": "d", "input_schema": {"type": "object", "properties": {"changes": {"type": "array"}}}})
     }
@@ -1464,7 +1429,7 @@ mod tests {
         let wire = sse(&exchange());
         let (frames, failed) = streamed(&wire, 0);
         assert_eq!(failed, None);
-        let (content, end) = assembled(&frames);
+        let (content, end) = testkit::assembled(&frames);
         let kinds: Vec<&str> = content
             .iter()
             .map(|b| b["type"].as_str().unwrap())
@@ -1492,7 +1457,7 @@ mod tests {
 
     #[test]
     fn reasoning_goes_back_byte_for_byte_before_the_calls_that_followed_it() {
-        let (content, _) = assembled(&streamed(&sse(&exchange()), 0).0);
+        let (content, _) = testkit::assembled(&streamed(&sse(&exchange()), 0).0);
         let claude = json!({"type": "thinking", "thinking": "x", "signature": "A".repeat(90)});
         let mut blocks = vec![claude, json!({"type": "redacted_thinking", "data": "d"})];
         blocks.extend(content);
@@ -1677,7 +1642,7 @@ mod tests {
         let call = json!({"type": "response.output_item.done", "output_index": 0,
             "item": {"type": "custom_tool_call", "id": "ctc_1", "call_id": "call_p", "name": "edit", "input": PATCH}});
         let done = json!({"type": "response.completed", "response": {"status": "completed"}});
-        let (content, _) = assembled(&streamed(&sse(&[call, done]), 0).0);
+        let (content, _) = testkit::assembled(&streamed(&sse(&[call, done]), 0).0);
         let by_claude = json!({"type": "tool_use", "id": "toolu_1", "name": "edit", "input": {"changes": [{"path": "a", "old": "x", "new": "y"}]}});
         let body = json!({"tools": [edit_tool()], "tool_choice": {"type": "tool", "name": "edit"}, "messages": [
             {"role": "user", "content": "go"},
@@ -1719,7 +1684,7 @@ mod tests {
             json!({"type": "response.output_item.done", "output_index": 0, "item": {"type": "message", "id": "m", "content": [{"type": "refusal", "refusal": "I will not."}]}}),
             json!({"type": "response.completed", "response": {"status": "completed"}}),
         ];
-        let (content, end) = assembled(&streamed(&sse(&events), 0).0);
+        let (content, end) = testkit::assembled(&streamed(&sse(&events), 0).0);
         assert_eq!(content, [json!({"type": "text", "text": "I will not."})]);
         assert_eq!(end["delta"]["stop_reason"], "refusal");
     }
@@ -1734,11 +1699,11 @@ mod tests {
         ];
         let (frames, failed) = streamed(&sse(&events), 0);
         assert_eq!(failed, None);
-        let (content, end) = assembled(&frames);
+        let (content, end) = testkit::assembled(&frames);
         assert_eq!(content.len(), 1);
         assert_eq!(end["delta"]["stop_reason"], "max_tokens");
         let filtered = json!({"type": "response.incomplete", "response": {"incomplete_details": {"reason": "content_filter"}}});
-        let (_, end) = assembled(&streamed(&sse(&[filtered]), 0).0);
+        let (_, end) = testkit::assembled(&streamed(&sse(&[filtered]), 0).0);
         assert_eq!(end["delta"]["stop_reason"], "refusal");
         let odd = json!({"type": "response.incomplete", "response": {"incomplete_details": {"reason": "new_reason"}}});
         assert!(streamed(&sse(&[odd]), 0).1.unwrap().contains("new_reason"));
@@ -1788,7 +1753,7 @@ mod tests {
         let done = json!({"type": "response.completed", "response": {"status": "completed", "output": [
             reasoning_item(),
             {"type": "message", "id": "m", "content": [{"type": "output_text", "text": "Hi"}]}]}});
-        let (content, end) = assembled(&streamed(&sse(&[done]), 0).0);
+        let (content, end) = testkit::assembled(&streamed(&sse(&[done]), 0).0);
         assert_eq!(content[0]["thinking"], "Look first.\n\nThen é.");
         assert_eq!(content[1]["text"], "Hi");
         assert_eq!(end["delta"]["stop_reason"], "end_turn");
@@ -1805,7 +1770,7 @@ mod tests {
         assert_eq!(message["stop_reason"], "tool_use");
         assert_eq!(
             message["content"],
-            json!(assembled(&streamed(&sse(&events), 0).0).0)
+            json!(testkit::assembled(&streamed(&sse(&events), 0).0).0)
         );
         let mut bare = events.clone();
         bare.last_mut().unwrap()["response"]["output"] = json!([]);

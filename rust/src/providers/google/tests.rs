@@ -1097,8 +1097,4 @@ fn the_router_s_two_entry_points_are_the_drivers_own() {
     let windows = Counter::default().windows(dir.path(), of, limits, &prices::cost_usd, NOW);
     assert_eq!(windows.len(), 1);
     assert!((windows[0].pct - 25.0).abs() < 1e-9);
-    assert!(takes(
-        &json!({"messages": [{"role": "user", "content": "hi"}]}),
-        &Billing::Free
-    ));
 }

@@ -883,7 +883,7 @@ impl Machine {
             };
             if let Some(row) = row {
                 if models.is_empty() {
-                    models = keyed::models::listing(&self.home, row.catalogue_id());
+                    models = keyed::models::offered(&self.home, row);
                 }
                 keyed::models::fill_in(&self.home, row.catalogue_id(), &mut models);
             }

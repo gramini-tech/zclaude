@@ -547,6 +547,36 @@ test("a subscription is signed in to by the daemon: the page shows the address, 
   assert.ok(buttonNamed(main, "Cancel the sign-in"));
 });
 
+test("a plan that begins with a notice is signed in to only by the button under it, which says so to the daemon", async () => {
+  const world = daemon();
+  world.answers.profiles = [
+    WORK,
+    { name: "ultra", provider: "google-ai-plan", account: "signed out", signedIn: false, dir: null },
+  ];
+  world.answers["profiles/ultra"] = { name: "ultra", provider: "google-ai-plan", signedIn: false };
+  world.answers["profiles/ultra/login"] = {
+    name: "ultra",
+    signedIn: false,
+    holds: "subscription",
+    provider: "Google AI Ultra",
+    flow: null,
+    notice: "People may read it.",
+  };
+  world.answers["POST profiles/ultra/login"] = { state: "waiting", startedAtMs: 9 };
+  const { app, main } = boot(world, { hash: "#profile/ultra" });
+  await app.start();
+  await settled();
+  assert.match(read(main), /People may read it\./u);
+  const agree = main.byTag("button").find((one) => one.textContent.startsWith("I agree"));
+  assert.ok(agree, "the button says what it does");
+  main
+    .byTag("form")
+    .find((one) => one.byTag("button").includes(agree))
+    .dispatch("submit");
+  await settled();
+  assert.deepEqual(world.writes().at(-1).body, { step: "start", agreed: true });
+});
+
 test("what an account's sessions run on is chosen on its page, and not asked where only one thing can", async () => {
   const world = daemon();
   world.answers["profiles/work"] = { ...WORK, runs: { on: "claude-code", can: ["claude-code", "native"] } };

@@ -1,5 +1,5 @@
 //! A sign-in to a subscription that cdeck itself runs (`accounts::oauth`): ChatGPT, Copilot,
-//! `SuperGrok`, GitLab. The daemon runs it, whoever asked, because the daemon is the one that
+//! `SuperGrok`, GitLab, Google AI Ultra. The daemon runs it, whoever asked, because the daemon is the one that
 //! keeps the login and refreshes it. The steps, the states and the words of a page are those of
 //! Claude Code's own sign-in (`accounts::login_flow`); what differs is that the person may be shown
 //! a short code to type instead of an address.
@@ -14,10 +14,10 @@ use crate::accounts::api::io_error;
 use crate::accounts::create::save_registry;
 use crate::accounts::login_flow::{self, Running, ended};
 use crate::accounts::oauth::login::{Login, Step, sign_in};
-use crate::accounts::oauth::{ClientId, Fault, Options, Row, row, store as logins};
+use crate::accounts::oauth::{App, ClientId, Fault, Options, Row, row, store as logins};
 use crate::accounts::store::{key_home, patch_state, read_state};
 use crate::accounts::support;
-use crate::model::api::{ApiError, Call, Ctx, Reply};
+use crate::model::api::{ApiError, Call, Ctx, ErrorKind, Reply};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Profile;
@@ -44,31 +44,51 @@ fn fault(why: &Fault) -> ApiError {
     ApiError::invalid(why.to_string())
 }
 
-/// The client a sign-in names. An id given with the call is kept for the next one (the daemon does
-/// not see the shell's environment); a client the company issued to this account before is named
-/// again, so its consent screen shows one app.
-fn client_id(
+/// The client a sign-in names, and its secret where it has one. What is given with the call is
+/// kept for the next one (the daemon does not see the shell's environment); a client the company
+/// issued to this account before is named again, so its consent screen shows one app.
+fn client(
     ctx: &Ctx<'_>,
     call: &Call,
     row: &Row,
     held: Option<&Login>,
-) -> Result<String, ApiError> {
-    if let ClientId::Setting { env: name, .. } = row.client
-        && let Some(given) = call
-            .field("clientId")
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-    {
-        patch_state(ctx.home, &json!({ name: given })).map_err(|e| io_error(&e))?;
+) -> Result<(String, Option<String>), ApiError> {
+    if let ClientId::Setting { env, secret, .. } = row.client {
+        for (name, field) in [(Some(env), "clientId"), (secret, "clientSecret")] {
+            let given = call.field(field).map(str::trim).filter(|v| !v.is_empty());
+            if let (Some(name), Some(given)) = (name, given) {
+                patch_state(ctx.home, &json!({ name: given })).map_err(|e| io_error(&e))?;
+            }
+        }
     }
     if let ClientId::IssuedAtSignIn { .. } = row.client
         && let Some(login) = held
     {
-        return Ok(login.client_id.clone());
+        return Ok((login.client_id.clone(), None));
     }
     let state = read_state(ctx.home);
     let stored = |name: &str| state.get(name).and_then(Value::as_str).map(str::to_owned);
-    row.client.resolve(ctx.env, &stored).map_err(|e| fault(&e))
+    let id = row
+        .client
+        .resolve(ctx.env, &stored)
+        .map_err(|e| fault(&e))?;
+    let secret = row.client.secret(ctx.env, &stored).map_err(|e| fault(&e))?;
+    Ok((id, secret))
+}
+
+/// The login a profile holds, in date or not.
+fn held(ctx: &Ctx<'_>, profile: &Profile) -> Option<Login> {
+    let root = key_home(ctx.home, &support::registry(ctx.home), &profile.name).0;
+    let login = logins::load(&root, ctx.env, &support::keychain());
+    login.ok().flatten()
+}
+
+/// What the person has to agree to before this profile's first sign-in. Signing it in again is
+/// more of what they agreed to.
+#[must_use]
+pub fn notice(ctx: &Ctx<'_>, profile: &Profile) -> Option<&'static str> {
+    let notice = flow_of(profile).ok()?.notice?;
+    held(ctx, profile).is_none().then_some(notice)
 }
 
 /// The host a person signs in to instead of the company's own.
@@ -83,15 +103,17 @@ fn site(profile: &Profile) -> Option<String> {
     })
 }
 
-/// `POST profiles/{name}/login {step: "start", clientId?}`.
+/// `POST profiles/{name}/login {step: "start", clientId?, clientSecret?, agreed?}`.
 pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Reply {
     let row = flow_of(profile)?;
-    let registry = support::registry(ctx.home);
-    let root = key_home(ctx.home, &registry, &profile.name).0;
-    let held = logins::load(&root, ctx.env, &support::keychain())
-        .ok()
-        .flatten();
-    let client = client_id(ctx, call, row, held.as_ref())?;
+    let held = held(ctx, profile);
+    if let Some(notice) = row.notice.filter(|_| held.is_none())
+        && !call.flag("agreed")
+    {
+        return Err(ApiError::new(ErrorKind::Conflict, notice)
+            .with_hint("Nothing is sent there until you agree to this."));
+    }
+    let (client, secret) = client(ctx, call, row, held.as_ref())?;
     let host = matches!(row.client, ClientId::IssuedAtSignIn { .. })
         .then(|| logins::host_id(ctx.home))
         .transpose()
@@ -118,8 +140,11 @@ pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Reply {
         let signed = sign_in(
             row,
             &urls,
-            &client,
-            host.as_deref(),
+            &App {
+                id: &client,
+                secret: secret.as_deref(),
+                host: host.as_deref(),
+            },
             &options,
             &cancelled,
             &show,
@@ -252,6 +277,39 @@ mod tests {
         assert_eq!(of("grok")["signedIn"], true);
         assert_eq!(of("other")["signedIn"], false);
         assert_eq!(of("other")["signIn"]["why"], "signedOut");
+    }
+
+    #[test]
+    fn a_plan_whose_company_reads_what_it_is_sent_is_signed_in_to_only_by_a_yes() {
+        let scratch = Scratch::new();
+        let body = json!({ "name": "ultra", "provider": "google-ai-plan", "way": "subscription" });
+        call(&scratch, "POST", "profiles", body).0.unwrap();
+        let path = "profiles/ultra/login";
+        let shown = || call(&scratch, "GET", path, Value::Null).0.unwrap()["notice"].clone();
+        let notice = shown();
+        assert!(notice.as_str().unwrap().contains("people may read it"));
+        let start = |body: Value| call(&scratch, "POST", path, body).0.unwrap_err();
+        let refused = start(json!({ "step": "start", "clientId": "c-1" }));
+        assert_eq!(
+            json!(refused.message),
+            notice,
+            "nothing starts, nothing is kept"
+        );
+        assert_eq!(
+            read_state(&scratch.home).get("CDECK_GOOGLE_AI_CLIENT_ID"),
+            None
+        );
+        let needs = start(json!({ "step": "start", "clientId": "c-1", "agreed": true }));
+        assert!(
+            needs.message.contains("CDECK_GOOGLE_AI_CLIENT_SECRET"),
+            "{needs}"
+        );
+        let mut signed = login("me@example.com");
+        signed.company = "google".to_owned();
+        keep(&scratch.home, &scratch.env, "ultra", &signed).unwrap();
+        assert_eq!(shown(), Value::Null, "they said yes once");
+        let again = start(json!({ "step": "start" }));
+        assert!(again.message.contains("CDECK_GOOGLE_AI_CLIENT_SECRET"));
     }
 
     #[test]

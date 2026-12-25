@@ -193,6 +193,23 @@ pub fn listing(home: &Home, provider: &str) -> Vec<ModelEntry> {
         .collect()
 }
 
+/// The models of a row that lists none itself: the file's, of which a row can offer some. Those are
+/// known by name before the file has come.
+#[must_use]
+pub fn offered(home: &Home, row: &super::Row) -> Vec<ModelEntry> {
+    let offers = &row.quirks.offers;
+    let mut models = listing(home, row.catalogue_id());
+    if !offers.is_empty() {
+        models.retain(|model| offers.contains(&model.id));
+        for id in offers {
+            if !models.iter().any(|model| model.id == *id) {
+                models.push(crate::providers::catalog::entry(id, None));
+            }
+        }
+    }
+    models
+}
+
 /// The provider's own list first: each model's window and output limit come from the file only
 /// where the list has none.
 pub fn fill_in(home: &Home, provider: &str, models: &mut [ModelEntry]) {
@@ -369,6 +386,35 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path());
         (dir, home)
+    }
+
+    #[test]
+    fn a_row_that_offers_some_models_offers_no_others_and_knows_them_before_the_file_has_come() {
+        let (_dir, home) = temp();
+        let row = super::super::row("google-ai-plan").unwrap();
+        let ids = |models: Vec<ModelEntry>| -> Vec<String> {
+            let mut ids: Vec<_> = models.into_iter().map(|model| model.id).collect();
+            ids.sort();
+            ids
+        };
+        let mut offers = row.quirks.offers.clone();
+        offers.sort();
+        assert_eq!(offers.len(), 6);
+        assert_eq!(ids(offered(&home, row)), offers);
+        let file = format!(
+            r#"{{"google":{{"id":"google","models":{{"{}":{{"limit":{{"context":7000}}}},"other":{{"limit":{{"context":9}}}}}}}}}}"#,
+            offers[0]
+        );
+        let (base, _) = http_server(move |_| Answer::status(200, &file));
+        refresh(&home, &format!("{base}/api.json"), 1_000.0).unwrap();
+        let models = offered(&home, row);
+        let first = models.iter().find(|model| model.id == offers[0]).unwrap();
+        assert_eq!(
+            first.context_window,
+            Some(7000),
+            "with what the file says of it"
+        );
+        assert_eq!(ids(models), offers);
     }
 
     #[test]

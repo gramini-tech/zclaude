@@ -40,7 +40,7 @@ pub enum Fault {
     /// changes nothing; try later.
     #[error("{0}")]
     Later(String),
-    /// Something has to be set up first: a client id, a signer.
+    /// Something has to be set up first: a client id.
     #[error("{0}")]
     Needs(String),
     #[error("The sign-in was cancelled.")]
@@ -69,6 +69,9 @@ pub enum ClientId {
     /// The person sets it: this environment variable, or the same key in `~/.cdeck/settings`.
     Setting {
         env: &'static str,
+        /// Where the company wants a secret with the id: the name it is set under. It is printed
+        /// in every copy of such an app, so it protects nothing (RFC 8252, 8.5).
+        secret: Option<&'static str>,
         /// What works until it is set, in one sentence.
         until_set: &'static str,
     },
@@ -87,16 +90,34 @@ impl ClientId {
             Self::Setting {
                 env: name,
                 until_set,
-            } => env
-                .pick(name)
-                .map(str::to_owned)
-                .or_else(|| stored(name).filter(|v| !v.trim().is_empty()))
-                .ok_or_else(|| {
-                    Fault::Needs(format!(
-                        "Set {name} to this application's client id. {until_set}"
-                    ))
-                }),
+                ..
+            } => setting(name, env, stored).ok_or_else(|| {
+                Fault::Needs(format!(
+                    "Set {name} to this application's client id. {until_set}"
+                ))
+            }),
         }
+    }
+
+    /// The secret sent with the id, where the company wants one.
+    pub fn secret(
+        &self,
+        env: &Env,
+        stored: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Option<String>, Fault> {
+        let Self::Setting {
+            secret: Some(name),
+            until_set,
+            ..
+        } = self
+        else {
+            return Ok(None);
+        };
+        setting(name, env, stored).map(Some).ok_or_else(|| {
+            Fault::Needs(format!(
+                "Set {name} to this application's client secret. {until_set}"
+            ))
+        })
     }
 
     /// Where the id comes from, for the console and the docs.
@@ -126,6 +147,22 @@ impl ClientId {
             Self::Printed(_) | Self::Setting { .. } => None,
         }
     }
+}
+
+/// A setting from the environment, else the one kept.
+fn setting(name: &str, env: &Env, stored: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    env.pick(name)
+        .map(str::to_owned)
+        .or_else(|| stored(name).filter(|v| !v.trim().is_empty()))
+}
+
+/// The app a sign-in is made as.
+#[derive(Clone, Copy)]
+pub struct App<'a> {
+    pub id: &'a str,
+    pub secret: Option<&'a str>,
+    /// This machine's id at `OpenAI`.
+    pub host: Option<&'a str>,
 }
 
 /// Whether the browser redirect needs one fixed port.
@@ -185,6 +222,10 @@ pub struct Row {
     endpoints: Endpoints,
     pub refresh: Refresh,
     pub wants: Wants,
+    /// What the person agrees to with this sign-in, said before it starts.
+    pub notice: Option<&'static str>,
+    /// Where a sign-out is told to the company, beside its token endpoint.
+    pub revoke: Option<&'static str>,
     /// Extra parameters every authorization request carries.
     extra: &'static [(&'static str, &'static str)],
 }
@@ -205,6 +246,8 @@ const CHATGPT: Row = Row {
     endpoints: chatgpt_urls,
     refresh: Refresh::Resource,
     wants: Wants::AgentHost,
+    notice: None,
+    revoke: None,
     extra: &[("resource", "https://api.openai.com/v1")],
 };
 
@@ -215,6 +258,7 @@ const COPILOT: Row = Row {
     scope: "read:user",
     client: ClientId::Setting {
         env: "CDECK_GITHUB_CLIENT_ID",
+        secret: None,
         until_set: "Until then set COPILOT_GITHUB_TOKEN, or run `copilot --acp`.",
     },
     port: Port::Free,
@@ -224,6 +268,8 @@ const COPILOT: Row = Row {
     endpoints: copilot_urls,
     refresh: Refresh::None,
     wants: Wants::Plain,
+    notice: None,
+    revoke: None,
     extra: &[],
 };
 
@@ -240,6 +286,8 @@ const SUPERGROK: Row = Row {
     endpoints: supergrok_urls,
     refresh: Refresh::ClientId,
     wants: Wants::Plain,
+    notice: None,
+    revoke: None,
     extra: &[("referrer", "cdeck")],
 };
 
@@ -250,6 +298,7 @@ const GITLAB: Row = Row {
     scope: "api",
     client: ClientId::Setting {
         env: "CDECK_GITLAB_CLIENT_ID",
+        secret: None,
         until_set: "Until then set GITLAB_TOKEN to a personal access token.",
     },
     port: Port::Fixed(8080),
@@ -259,6 +308,8 @@ const GITLAB: Row = Row {
     endpoints: gitlab_urls,
     refresh: Refresh::Redirect,
     wants: Wants::Plain,
+    notice: None,
+    revoke: None,
     extra: &[],
 };
 
@@ -268,7 +319,8 @@ const GOOGLE: Row = Row {
     kind: RowKind::Browser,
     scope: "openid email profile https://www.googleapis.com/auth/generative-language.peruserquota",
     client: ClientId::Setting {
-        env: "CDECK_GOOGLE_CLIENT_ID",
+        env: "CDECK_GOOGLE_AI_CLIENT_ID",
+        secret: Some("CDECK_GOOGLE_AI_CLIENT_SECRET"),
         until_set: "Until then run `agy acp`, which serves the same subscription.",
     },
     port: Port::Free,
@@ -278,6 +330,13 @@ const GOOGLE: Row = Row {
     endpoints: google_urls,
     refresh: Refresh::Dpop,
     wants: Wants::Nonce,
+    notice: Some(
+        "Google keeps what this account is sent (your prompts, your code and the replies), may use \
+         it to improve its models, and people may read it. Google also names the apps that may use \
+         this plan, and cdeck is not on that list: it may take the plan's use in other apps away \
+         from your account for good.",
+    ),
+    revoke: Some("/revoke"),
     extra: &[("access_type", "offline")],
 };
 

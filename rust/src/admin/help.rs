@@ -196,6 +196,8 @@ const ACCOUNT: &str = r#"Manage accounts
                                   region=eu-west-1,... for what it asks, --limits <json> for how it
                                   is paid ({"plan":"metered","dailyBudgetUsd":5}, credits,
                                   subscription or free), --client-id <id> to sign in as your own app
+                                  (and --client-secret <secret> where it has one), --yes to agree
+                                  beforehand to what a sign-in says first
   cdeck account providers [text]
                                   every provider an account can have, and how it is let in
   cdeck account list [--usage]  your default login, then every profile, with the account each

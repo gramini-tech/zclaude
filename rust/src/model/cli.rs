@@ -28,7 +28,7 @@ const COMMAND_GROUPS: [&str; 21] = [
     "api", "mode", "open", "move", "house", "remember", "rules", "stats", "acp", "box", "machines",
 ];
 
-const VALUE_FLAGS: [(&str, &str); 26] = [
+const VALUE_FLAGS: [(&str, &str); 27] = [
     ("--on", "on"),
     ("--harness", "harness"),
     ("--as", "as"),
@@ -42,6 +42,7 @@ const VALUE_FLAGS: [(&str, &str); 26] = [
     ("--way", "way"),
     ("--set", "set"),
     ("--client-id", "client-id"),
+    ("--client-secret", "client-secret"),
     ("--log-level", "logLevel"),
     ("--stand-in", "stand-in"),
     ("--tier", "tier"),

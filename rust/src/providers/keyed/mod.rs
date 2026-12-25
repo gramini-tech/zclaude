@@ -1,5 +1,5 @@
 //! One driver for every row of the provider table ([`table`]): an `OpenAI` Chat Completions, an
-//! `OpenAI` Responses or an Anthropic Messages upstream, reached with a key, a token or a
+//! `OpenAI` Responses, an Anthropic Messages or a Google Interactions upstream, reached with a key, a token or a
 //! signature, with the row's quirks as data (a header of its own, a path of its own, a field it
 //! refuses). The xAI driver folded into it: a 429 is judged by the words of the body for every
 //! row, as it was there.
@@ -14,6 +14,7 @@
 
 mod command;
 pub mod models;
+mod plan_limits;
 mod quota;
 mod sigv4;
 pub mod table;
@@ -28,6 +29,7 @@ use serde_json::{Map, Value};
 
 use super::body::Body;
 use super::limits::{Limits, Plan};
+use super::translate::google_interactions::Interactions;
 use super::translate::openai_chat::OpenAiChat;
 use super::translate::openai_responses::{Backend, OpenAiResponses, cache_key};
 use super::{
@@ -250,11 +252,11 @@ impl Keyed {
                     false,
                 ),
             },
-            Dialect::Chat => (
+            Dialect::Chat | Dialect::Interactions => (
                 table::fill(
                     rule.and_then(|rule| rule.path.as_deref())
                         .or(self.row.quirks.path.as_deref())
-                        .unwrap_or(Dialect::Chat.path()),
+                        .unwrap_or(dialect.path()),
                     &with_model,
                 )
                 .map_err(needs)?,
@@ -339,14 +341,14 @@ impl Keyed {
         Ok(auth)
     }
 
-    /// A Chat Completions or a Responses call.
+    /// A Chat Completions, a Responses or an Interactions call.
     fn translated(
         &self,
         out: &Outbound<'_>,
         rule: Option<&table::Rule>,
         place: &Place,
         translator: &dyn Translator,
-        chat_completions: bool,
+        dialect: Dialect,
     ) -> Result<Upstream, Unsupported> {
         let path = out.path_and_query.split('?').next().unwrap_or_default();
         if path != "/v1/messages" {
@@ -372,7 +374,7 @@ impl Keyed {
             .limit_field
             .as_deref()
             .unwrap_or("max_completion_tokens");
-        let mut body = if chat_completions {
+        let mut body = if dialect == Dialect::Chat {
             chat_body(fields, parsed, &place.model, limit)
         } else {
             fields.clone()
@@ -382,7 +384,7 @@ impl Keyed {
         let stream = body.get("stream").and_then(Value::as_bool) == Some(true);
         let bytes = Bytes::from(Value::Object(body).to_string());
         let (mut headers, auth) = self.headers(out, rule, place, stream, bytes.len())?;
-        if !chat_completions {
+        if dialect == Dialect::Responses {
             put(&mut headers, "session-id", &cache_key(session));
         }
         if let Auth::Signed(keys) = &auth {
@@ -580,10 +582,11 @@ impl Driver for Keyed {
             .is_some_and(|body| body.get("stream").and_then(Value::as_bool) == Some(true));
         let place = self.place(out, rule, dialect, stream)?;
         match dialect {
-            Dialect::Chat => self.translated(out, rule, &place, &OpenAiChat, true),
+            Dialect::Chat => self.translated(out, rule, &place, &OpenAiChat, dialect),
             Dialect::Responses => {
-                self.translated(out, rule, &place, &self.responses_for(out), false)
+                self.translated(out, rule, &place, &self.responses_for(out), dialect)
             }
+            Dialect::Interactions => self.translated(out, rule, &place, &Interactions, dialect),
             Dialect::Messages => self.messages(out, rule, &place),
             Dialect::Listed => Err(Unsupported(format!(
                 "{} has no rule for the dialect of {}",
@@ -596,7 +599,11 @@ impl Driver for Keyed {
         if let Some(listed) = &self.listed {
             return Some(listed);
         }
-        (self.row.dialect == Dialect::Responses).then_some(&self.responses as &dyn Translator)
+        match self.row.dialect {
+            Dialect::Responses => Some(&self.responses),
+            Dialect::Interactions => Some(&Interactions),
+            _ => None,
+        }
     }
 
     /// What is left of a plan's windows and of the minute, where the reply says.
@@ -614,6 +621,11 @@ impl Driver for Keyed {
             // The token grew old between two requests: have it again before the account sits out.
             return Verdict::Reauth;
         }
+        if self.row.dialect == Dialect::Interactions
+            && let Some(verdict) = plan_limits::classify(reply)
+        {
+            return verdict;
+        }
         chat::common(reply).unwrap_or_else(|| self.throttled(reply))
     }
 
@@ -621,6 +633,13 @@ impl Driver for Keyed {
     /// spent.
     fn billing(&self, declared: &Value) -> Billing {
         Limits::from_declared(declared, UNSTATED).billing()
+    }
+
+    /// A sign-in that begins with a notice is to a plan whose company learns from what it is sent.
+    /// Who agreed to that did so for the sessions they start on it, and for no other.
+    fn takes_code(&self, _billing: &Billing, is_own: bool) -> bool {
+        let row = self.row.flow().and_then(crate::accounts::oauth::row);
+        is_own || row.is_none_or(|row| row.notice.is_none())
     }
 
     fn caps(&self, model: &ModelEntry) -> Caps {
@@ -1628,6 +1647,44 @@ mod tests {
             Verdict::Next { why, .. } => why.clone(),
             _ => String::new(),
         }
+    }
+
+    #[test]
+    fn a_google_plan_is_asked_at_its_one_endpoint_with_the_token_and_no_key_header() {
+        let mut body = request();
+        body["stream"] = Value::Bool(false);
+        let token = key("ga-1");
+        let up = prepare_body(
+            "google-ai-plan",
+            None,
+            &token,
+            "gemini-x",
+            &[],
+            &body,
+            "/v1/messages",
+        );
+        let up = up.unwrap();
+        assert_eq!(
+            up.url,
+            "https://generativelanguage.googleapis.com/v1beta/interactions:createPerUserQuota"
+        );
+        assert_eq!(up.headers["authorization"], "Bearer ga-1");
+        assert_eq!(up.headers["accept"], "text/event-stream", "it only streams");
+        for name in ["x-goog-api-key", "session-id", "x-claude-code-session-id"] {
+            assert!(!up.headers.contains_key(name), "{name}");
+        }
+        let sent: Value = serde_json::from_slice(&up.body).unwrap();
+        assert_eq!(sent["model"], "gemini-x");
+        assert_eq!(
+            (&sent["stream"], &sent["store"]),
+            (&Value::Bool(true), &Value::Bool(false))
+        );
+        assert_eq!(sent["system_instruction"], "You are Claude Code");
+        let translator = driver("google-ai-plan").unwrap().translator().unwrap();
+        assert!(
+            translator.gathered(b"").unwrap().is_err(),
+            "Interactions reads it"
+        );
     }
 
     #[test]

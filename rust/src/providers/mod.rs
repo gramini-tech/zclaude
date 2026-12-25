@@ -798,6 +798,12 @@ pub trait Driver: Send + Sync {
     /// How an account of this provider is paid for, given what its profile declares.
     fn billing(&self, declared: &Value) -> Billing;
 
+    /// Whether an account paid for like this may be sent repository content. `is_own`: by a session
+    /// that was started on it.
+    fn takes_code(&self, _billing: &Billing, _is_own: bool) -> bool {
+        true
+    }
+
     /// What a model of this provider can take.
     fn caps(&self, model: &ModelEntry) -> Caps;
 

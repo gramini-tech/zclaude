@@ -45,8 +45,11 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck run --in <image>` works in a container of that image. On Linux it has no network and reaches models through the
   daemon; on macOS the network stays open. `containers/Containerfile` makes an image that also runs on its own, and a
   second one with Claude Code in it. Neither holds a login.
-- An account of any of 321 providers: the table is made from models.dev, and where a gateway has its models on different
+- An account of any of 322 providers: the table is made from models.dev, and where a gateway has its models on different
   APIs each goes to its own. An address that is pasted finds the provider it names, and a pasted key is never said back.
+- A Google AI Ultra plan serves native sessions, under a client id of your own (`CDECK_GOOGLE_AI_CLIENT_ID`). Google reads
+  what it is sent there, so the first sign-in asks for a yes, and another account's sessions never send it code. Signing
+  out tells Google too.
 - `/plan`, `/review`, `/finish`, `/incident`, `/retro`, `/handover`, `/patent` and `/where` are built in, with 342 working
   rules, four rule packs and the guards that hold them. A rule is told when its subject comes up. A skill of the same
   name in your folder or the project takes its place, and a guard that your settings already run is not run twice.

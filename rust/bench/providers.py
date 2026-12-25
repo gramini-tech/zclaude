@@ -48,7 +48,7 @@ BUILT_IN = {"anthropic", "zai-coding-plan", "google", "local"}
 # What the source calls by the name of a built-in driver, and is another account: its key pays by the token.
 RENAMED = {"zai": ("zai-api", "Z.AI API")}
 
-DIALECTS = ("messages", "chat", "responses", "listed")
+DIALECTS = ("messages", "chat", "responses", "interactions", "listed")
 WAYS = ("key", "env", "command", "sigv4", "exchange", "device", "browser")
 
 # models.dev's adapter (`npm`) to the dialect it speaks. An adapter that is not here is judged by
@@ -103,7 +103,7 @@ TOKEN_STYLES = ("bearer", "body", "basic-json")
 
 ROW_FIELDS = (
     "id", "name", "base", "dialect", "how", "env", "command", "token", "device", "browser",
-    "key_header", "bearer_when", "headers", "path", "stream_path", "query", "models", "drop",
+    "key_header", "bearer_when", "headers", "path", "stream_path", "query", "models", "offers", "drop",
     "set", "limit_field", "fill", "defaults", "aws", "claude",
     "catalogue", "listed", "note",
 )

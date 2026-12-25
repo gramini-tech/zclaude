@@ -14,6 +14,7 @@
 //! failing, which the driver answers with [`stream_error`].
 
 pub mod gemini;
+pub mod google_interactions;
 pub mod openai_chat;
 pub mod openai_responses;
 
@@ -484,7 +485,7 @@ pub fn stable_id(prefix: &str, session: &str, parts: &[&str]) -> String {
 #[cfg(test)]
 pub(super) mod testkit {
     use bytes::Bytes;
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     /// A fixture's JSON (`include_str!` is written at the call: the path is relative to
     /// the file that holds the test).
@@ -498,6 +499,45 @@ pub(super) mod testkit {
             .iter()
             .map(|f| String::from_utf8_lossy(f).into_owned())
             .collect()
+    }
+
+    /// The content blocks and the `message_delta` a client would put together.
+    pub fn assembled(frames: &[Bytes]) -> (Vec<Value>, Value) {
+        let mut content: Vec<Value> = Vec::new();
+        let mut arguments: Vec<String> = Vec::new();
+        let mut end = Value::Null;
+        for (name, data) in events(frames) {
+            match name.as_str() {
+                "content_block_start" => {
+                    content.push(data["content_block"].clone());
+                    arguments.push(String::new());
+                }
+                "content_block_delta" => {
+                    let at = usize::try_from(data["index"].as_u64().unwrap()).unwrap();
+                    let delta = &data["delta"];
+                    for (from, to) in [
+                        ("text", "text"),
+                        ("thinking", "thinking"),
+                        ("signature", "signature"),
+                    ] {
+                        if let Some(more) = delta[from].as_str() {
+                            let all =
+                                format!("{}{more}", content[at][to].as_str().unwrap_or_default());
+                            content[at][to] = json!(all);
+                        }
+                    }
+                    arguments[at].push_str(delta["partial_json"].as_str().unwrap_or_default());
+                }
+                "message_delta" => end = data,
+                _ => {}
+            }
+        }
+        for (block, text) in content.iter_mut().zip(arguments) {
+            if !text.is_empty() {
+                block["input"] = serde_json::from_str(&text).unwrap();
+            }
+        }
+        (content, end)
     }
 
     /// `(event, data)` of every frame.

@@ -650,6 +650,12 @@ code. There are three ways in, and a provider has one or more of them:
 - **A subscription**, signed in to in your browser: ChatGPT, GitHub Copilot, SuperGrok and GitLab Duo. cdeck signs in
   under its own name. Copilot and GitLab need an app registered with them first: put its id in `CDECK_GITHUB_CLIENT_ID` or
   `CDECK_GITLAB_CLIENT_ID` (or `--client-id`). Until then a token of yours works as the key.
+- **Google AI Ultra** works the same way once you have a desktop client of your own at Google: put it in
+  `CDECK_GOOGLE_AI_CLIENT_ID` and `CDECK_GOOGLE_AI_CLIENT_SECRET` (or `--client-id` and `--client-secret`). Google keeps what
+  the plan is sent, may use it to improve its models and lets people read it. It also names the apps that may use the plan,
+  and cdeck is not among them: Google may take the plan's use in other apps away from you for good. So cdeck
+  shows this and asks before the first sign-in, and sends code there only from sessions that you start on that account.
+  `agy` over ACP serves the same plan under Google's own client.
 - **A command of the vendor** (`aws`, `gcloud`, `az`) that prints a short-lived token. cdeck runs it when it needs one and
   keeps the token in memory only.
 
@@ -1329,6 +1335,7 @@ and the shims `~/.cdeck/bin`.
 | `CDECK_LISTEN_NAMES`                                                                                                                               | comma-separated names a network peer may call this machine by (its host name and `<host>.local` are always allowed; add a Tailscale MagicDNS name, say) |
 | `CDECK_RELEASES_URL`                                                                                                                               | where `self update` looks for releases (a mirror or a test server; default the GitHub API)                                                              |
 | `CDECK_ROUTER`                                                                                                                                     | set on a routed session's child process, to the router's port; you never set this yourself                                                              |
+| `CDECK_GOOGLE_AI_CLIENT_ID`, `CDECK_GOOGLE_AI_CLIENT_SECRET`                                                                                       | the desktop client that a Google AI Ultra account signs in under                                                                                        |
 | `CDECK_GOOGLE_CLIENT_ID`, `CDECK_GOOGLE_CLIENT_SECRET`                                                                                             | sync: an OAuth client of your own instead of Gramini's published one                                                                                    |
 | `CDECK_GOOGLE_CLIENT_URL`                                                                                                                          | sync: where the OAuth client is read from (default `https://gramini.com/zclaude/google-oauth.json`)                                                     |
 | `CDECK_LOGIN_TIMEOUT`                                                                                                                              | seconds to wait for the browser (default 300)                                                                                                           |

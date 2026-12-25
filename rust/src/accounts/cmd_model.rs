@@ -380,13 +380,44 @@ pub(crate) fn sign_in_key(
     Ok(exit::OK)
 }
 
+/// The person's yes to what a sign-in brings with it; `--yes` is one given beforehand.
+fn agreed(notice: &str, parsed: &Parsed) -> Result<(), CliError> {
+    if notice.is_empty() {
+        return Ok(());
+    }
+    cli::warn(notice);
+    if parsed.flag("yes") {
+        return Ok(());
+    }
+    if !cli::interactive() {
+        return Err(CliError::usage("This sign-in needs your yes to that.")
+            .with_hint("Add --yes to agree to it."));
+    }
+    let answer = wizard::choose(
+        "Sign in, and let it be sent your code?",
+        &[("No", "no"), ("Yes, sign in", "yes")],
+        "no",
+    )?;
+    if answer != "yes" {
+        return Err(CliError::new(exit::INTERRUPTED, "Nothing was signed in."));
+    }
+    Ok(())
+}
+
 /// `account login` of an account signed in to a subscription: the daemon runs the sign-in, the
 /// person opens the page here.
 pub(crate) fn sign_in_subscription(name: &str, parsed: &Parsed, client: &Client) -> Outcome {
     let path = format!("profiles/{name}/login");
+    let notice = client::text(&client.get(&path)?, "notice");
+    agreed(&notice, parsed)?;
     client.post(
         &path,
-        &json!({ "step": "start", "clientId": parsed.value("client-id") }),
+        &json!({
+            "step": "start",
+            "clientId": parsed.value("client-id"),
+            "clientSecret": parsed.value("client-secret"),
+            "agreed": true,
+        }),
     )?;
     let mut told = false;
     loop {

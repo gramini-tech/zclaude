@@ -4,8 +4,9 @@
 //! [`RefreshLocks`] holds every caller of one login to that request. Nothing here starts a
 //! thread, and nothing reads another program's credential file.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +16,7 @@ use super::device::{self, Code};
 use super::dpop::{self, Key};
 use super::http::{self, Body, CALL, Reply, Request};
 use super::pkce;
-use super::{Fault, Options, Refresh, Row, RowKind, Urls, Wants, row};
+use super::{App, Fault, Options, Refresh, Row, RowKind, Urls, Wants, row};
 
 /// How long an access token lives when the company does not say.
 const DEFAULT_TOKEN_SECS: u64 = 3600;
@@ -25,6 +26,12 @@ pub const SOON_MS: i64 = 5 * 60_000;
 const TOKEN_SHARING: &str = "chatgpt.tokens.use.direct";
 /// Where OpenAI's id token carries the account.
 const OPENAI_AUTH_CLAIM: &str = "https://api.openai.com/auth";
+/// Google's scope for the plan: a sign-in that ends without it cannot use it.
+const PER_USER_QUOTA: &str = "https://www.googleapis.com/auth/generative-language.peruserquota";
+/// How far this machine's clock may be ahead of the one that wrote an id token, in seconds.
+const LEEWAY_SECS: i64 = 60;
+/// How long a company is told of a sign-out.
+const REVOKE: Duration = Duration::from_secs(5);
 /// Finished refreshes remembered, so a caller arriving late gets its result.
 const REMEMBERED: usize = 64;
 
@@ -41,6 +48,9 @@ pub struct Login {
     pub expires_at_ms: Option<i64>,
     /// The client the tokens were issued to. A refresh names it again.
     pub client_id: String,
+    /// The secret sent with it, where the company wants one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
     /// Who the person is there: an email, a GitHub login, a ChatGPT account id.
     pub account: Option<String>,
     /// The host the sign-in went to: a GitHub Enterprise domain, a GitLab instance.
@@ -219,52 +229,48 @@ pub enum Step<'a> {
 pub fn sign_in(
     row: &Row,
     urls: &Urls,
-    client_id: &str,
-    host_id: Option<&str>,
+    app: &App<'_>,
     options: &Options,
     cancel: &dyn Fn() -> bool,
     show: &dyn Fn(Step<'_>),
 ) -> Result<Login, Fault> {
     match row.kind {
-        RowKind::Device => in_device(row, urls, client_id, options, cancel, show),
-        RowKind::Browser => in_browser(row, urls, client_id, host_id, options, cancel, show),
+        RowKind::Device => in_device(row, urls, app, options, cancel, show),
+        RowKind::Browser => in_browser(row, urls, app, options, cancel, show),
     }
 }
 
-/// What the two flows each hand to the last step.
-struct Signed {
-    issued: Issued,
+/// What the authorization page was given, which the exchange and the last step repeat.
+#[derive(Default)]
+struct Asked {
     nonce: String,
-    /// The `redirect_uri` the authorization page was given.
     redirect: String,
+    verifier: String,
     /// This machine's id at OpenAI, given or freshly drawn.
     host_id: Option<String>,
+    /// The key that signs for the login, where the company wants a proof.
+    key: Option<Key>,
 }
 
 fn in_device(
     row: &Row,
     urls: &Urls,
-    client_id: &str,
+    app: &App<'_>,
     options: &Options,
     cancel: &dyn Fn() -> bool,
     show: &dyn Fn(Step<'_>),
 ) -> Result<Login, Fault> {
-    let code: Code = device::request(row, urls, client_id, options)?;
+    let code: Code = device::request(row, urls, app.id, options)?;
     show(Step::Code {
         uri: &code.verification_uri,
         user_code: &code.user_code,
         complete: code.verification_uri_complete.as_deref(),
     });
-    let signed = Signed {
-        issued: Issued {
-            client_id: client_id.to_owned(),
-            tokens: device::poll(row, urls, client_id, &code, options, cancel)?,
-        },
-        nonce: String::new(),
-        redirect: String::new(),
-        host_id: None,
+    let issued = Issued {
+        client_id: app.id.to_owned(),
+        tokens: device::poll(row, urls, app.id, &code, options, cancel)?,
     };
-    finish(row, urls, &signed)
+    finish(row, urls, app, &Asked::default(), issued)
 }
 
 /// The page the browser ends on says what became of the whole sign-in, so the last step runs
@@ -272,15 +278,11 @@ fn in_device(
 fn in_browser(
     row: &Row,
     urls: &Urls,
-    client_id: &str,
-    host_id: Option<&str>,
+    app: &App<'_>,
     options: &Options,
     cancel: &dyn Fn() -> bool,
     show: &dyn Fn(Step<'_>),
 ) -> Result<Login, Fault> {
-    if !dpop::available() && matches!(row.refresh, Refresh::Dpop) {
-        return Err(Fault::Needs(dpop::ProofFault::NoSigner.to_string()));
-    }
     let Some(endpoint) = urls.authorize.as_deref().filter(|u| !u.is_empty()) else {
         return Err(Fault::Needs(format!(
             "{} has no browser sign-in.",
@@ -290,7 +292,7 @@ fn in_browser(
     let flow = Flow::start(row.port, row.callback_path, row.label)?;
     let nonce = pkce::random(32)?;
     let agent_host = match row.wants {
-        Wants::AgentHost => Some(match host_id.filter(|id| !id.is_empty()) {
+        Wants::AgentHost => Some(match app.host.filter(|id| !id.is_empty()) {
             Some(saved) => saved.to_owned(),
             None => format!("urn:uuid:{}", pkce::uuid()?),
         }),
@@ -300,7 +302,12 @@ fn in_browser(
     let mut extra: Vec<(&str, &str)> = row.extra.to_vec();
     match row.wants {
         Wants::Plain => {}
-        Wants::Nonce => extra.push(("nonce", nonce.as_str())),
+        Wants::Nonce => {
+            extra.push(("nonce", nonce.as_str()));
+            if asks_consent(app.id) {
+                extra.push(("prompt", "consent"));
+            }
+        }
         Wants::AgentHost => {
             extra.push(("nonce", nonce.as_str()));
             extra.push((
@@ -308,58 +315,64 @@ fn in_browser(
                 agent_host.as_deref().unwrap_or_default(),
             ));
             // A client issued before signs in again under its own id and is not named again.
-            if !app_name.is_empty() && row.client.registration() == Some(client_id) {
+            if !app_name.is_empty() && row.client.registration() == Some(app.id) {
                 extra.push(("agent_name_hint", app_name));
             }
         }
     }
-    let url = flow.url(endpoint, client_id, row.scope, &extra)?;
+    let url = flow.url(endpoint, app.id, row.scope, &extra)?;
+    let asked = Asked {
+        redirect: flow.redirect.clone(),
+        verifier: flow.pkce.verifier.clone(),
+        nonce,
+        host_id: agent_host,
+        key: (row.refresh == Refresh::Dpop).then(Key::new).transpose()?,
+    };
     show(Step::Url(&url));
-    let (redirect, verifier) = (flow.redirect.clone(), flow.pkce.verifier.clone());
     flow.wait(options, cancel, |callback| {
-        let signed = Signed {
-            issued: exchange(row, urls, client_id, &redirect, &verifier, callback)?,
-            nonce,
-            redirect,
-            host_id: agent_host,
-        };
-        finish(row, urls, &signed)
+        let issued = exchange(row, urls, app, &asked, callback)?;
+        finish(row, urls, app, &asked, issued)
     })
 }
 
 /// What the token endpoint gave, and under which client.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Issued {
-    pub tokens: Tokens,
-    pub client_id: String,
+struct Issued {
+    tokens: Tokens,
+    client_id: String,
 }
 
 /// A code for tokens: the PKCE verifier proves this is the app that asked. OpenAI answers
 /// with the client it issued on the callback, and that is the one the code is for.
-pub fn exchange(
+fn exchange(
     row: &Row,
     urls: &Urls,
-    requested: &str,
-    redirect: &str,
-    verifier: &str,
+    app: &App<'_>,
+    asked: &Asked,
     callback: &Callback,
 ) -> Result<Issued, Fault> {
     let client_id = callback
         .get("client_id")
         .filter(|_| row.client.app_name().is_some())
-        .unwrap_or(requested);
+        .unwrap_or(app.id);
     let mut fields = vec![
         ("grant_type", "authorization_code"),
         ("code", callback.code.as_str()),
-        ("redirect_uri", redirect),
+        ("redirect_uri", asked.redirect.as_str()),
         ("client_id", client_id),
-        ("code_verifier", verifier),
+        ("code_verifier", asked.verifier.as_str()),
     ];
+    if let Some(secret) = app.secret {
+        fields.push(("client_secret", secret));
+    }
     if row.refresh == Refresh::Resource {
         fields.push(("resource", row.api_base));
     }
     let body = Body::form(&fields);
-    let reply = http::send(&Request::post_form(&urls.token, body), CALL)?;
+    let reply = match &asked.key {
+        Some(key) => dpop::exchange(&urls.token, &body, key, &callback.code)?,
+        None => http::send(&Request::post_form(&urls.token, body), CALL)?,
+    };
     if !reply.ok() {
         let failure = failure_of(&reply);
         let message = if failure.error.eq_ignore_ascii_case("invalid_grant") {
@@ -393,26 +406,39 @@ pub fn exchange(
 }
 
 /// The company-specific step that follows the exchange, and the [`Login`].
-fn finish(row: &Row, urls: &Urls, signed: &Signed) -> Result<Login, Fault> {
-    let issued = &signed.issued;
+fn finish(
+    row: &Row,
+    urls: &Urls,
+    app: &App<'_>,
+    asked: &Asked,
+    issued: Issued,
+) -> Result<Login, Fault> {
+    let Issued { tokens, client_id } = issued;
     let Tokens {
         access_token,
         refresh_token,
         id_token,
         expires_in,
         scope,
-    } = &issued.tokens;
-    let (access_token, refresh_token, expires_in, scope) = (
-        access_token.clone().unwrap_or_default(),
-        refresh_token.clone(),
-        *expires_in,
-        scope.clone(),
-    );
+    } = tokens;
+    let access_token = access_token.unwrap_or_default();
     let (account, api_base) = match row.refresh {
         Refresh::None => copilot_account(row, urls, &access_token)?,
         Refresh::Resource => {
-            let claims = openai_claims(row, scope.as_deref(), id_token.as_deref(), &signed.nonce)?;
+            let claims = openai_claims(row, scope.as_deref(), id_token.as_deref(), &asked.nonce)?;
             (Some(claims), urls.api_base.clone())
+        }
+        Refresh::Dpop => {
+            consent_wanted(&client_id, refresh_token.is_none());
+            if refresh_token.is_none() {
+                return Err(Fault::Again(format!(
+                    "{} gave no lasting sign-in. Sign in again: it then asks you to allow it anew.",
+                    row.label
+                )));
+            }
+            let id = id_token.as_deref();
+            let email = google_claims(row, scope.as_deref(), id, &asked.nonce, &client_id)?;
+            (Some(email), urls.api_base.clone())
         }
         _ => (None, urls.api_base.clone()),
     };
@@ -421,22 +447,51 @@ fn finish(row: &Row, urls: &Urls, signed: &Signed) -> Result<Login, Fault> {
             i64::try_from(expires_in.unwrap_or(DEFAULT_TOKEN_SECS) * 1000).unwrap_or(i64::MAX),
         )
     });
-    Ok(Login {
+    let login = Login {
         company: row.name.to_owned(),
         access_token,
         refresh_token,
         expires_at_ms,
-        client_id: issued.client_id.clone(),
+        client_id,
+        client_secret: app.secret.map(str::to_owned),
         account,
         site: site_of(row, urls),
         token_url: urls.token.clone(),
         api_base,
         scope,
-        redirect_uri: (row.refresh == Refresh::Redirect).then(|| signed.redirect.clone()),
-        host_id: signed.host_id.clone(),
-        key: None,
+        redirect_uri: (row.refresh == Refresh::Redirect).then(|| asked.redirect.clone()),
+        host_id: asked.host_id.clone(),
+        key: asked.key.clone(),
         nonce: None,
+    };
+    if login.key.is_none() {
+        return Ok(login);
+    }
+    // Refreshed at once, so that a key the company does not take is found now and not in an hour.
+    refresh(&login).map_err(|why| match why {
+        Refused::Again(why) => Fault::Again(why),
+        Refused::Later(why) => Fault::Later(why),
     })
+}
+
+/// The clients whose last sign-in brought no refresh token: Google sends one only when the person
+/// has just allowed the app, so the next one asks them to.
+static WANT_CONSENT: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn asks_consent(client_id: &str) -> bool {
+    WANT_CONSENT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(client_id)
+}
+
+fn consent_wanted(client_id: &str, wanted: bool) {
+    let mut held = WANT_CONSENT.lock().unwrap_or_else(PoisonError::into_inner);
+    if wanted {
+        held.insert(client_id.to_owned());
+    } else {
+        held.remove(client_id);
+    }
 }
 
 /// Where the sign-in went, from its token endpoint (`https://gitlab.example.com`).
@@ -516,6 +571,23 @@ fn openai_claims(
             row.label
         )));
     }
+    let claims = id_claims(row, id_token, nonce)?;
+    let auth = claims.get(OPENAI_AUTH_CLAIM);
+    let account = auth
+        .and_then(|auth| auth.get("chatgpt_account_id"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| {
+            Fault::Again(format!(
+                "The {} ID token names no account. Sign in again.",
+                row.label
+            ))
+        })?;
+    Ok(account.to_owned())
+}
+
+/// What an id token says, when it is this sign-in's.
+fn id_claims(row: &Row, id_token: Option<&str>, nonce: &str) -> Result<Value, Fault> {
     let Some(id_token) = id_token else {
         return Err(Fault::Again(format!(
             "{} did not return an ID token. Sign in again.",
@@ -534,18 +606,46 @@ fn openai_claims(
             row.label
         )));
     }
-    let auth = claims.get(OPENAI_AUTH_CLAIM);
-    let account = auth
-        .and_then(|auth| auth.get("chatgpt_account_id"))
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
+    Ok(claims)
+}
+
+/// Google's id token says whose account this is. It is read as OpenAI's is; besides, it has to be
+/// Google's, for this app, and in date.
+fn google_claims(
+    row: &Row,
+    scope: Option<&str>,
+    id_token: Option<&str>,
+    nonce: &str,
+    client_id: &str,
+) -> Result<String, Fault> {
+    let granted = scope.unwrap_or_default();
+    if !granted.split(' ').any(|s| s == PER_USER_QUOTA) {
+        return Err(Fault::Again(format!(
+            "The {} sign-in finished without the use of your plan. Sign in again and leave that box ticked.",
+            row.label
+        )));
+    }
+    let claims = id_claims(row, id_token, nonce)?;
+    let text = |name: &str| claims.get(name).and_then(Value::as_str).unwrap_or_default();
+    let issuer = text("iss");
+    let google = issuer == row.issuer || row.issuer.strip_prefix("https://") == Some(issuer);
+    let now = crate::model::time::now_ms() / 1000;
+    let until = claims.get("exp").and_then(Value::as_i64).unwrap_or(0);
+    if !google || text("aud") != client_id || until + LEEWAY_SECS < now {
+        return Err(Fault::Again(format!(
+            "The {} ID token is not for this app, or out of date. Sign in again.",
+            row.label
+        )));
+    }
+    Some(text("email"))
+        .filter(|email| !email.is_empty())
+        .map(str::to_owned)
         .ok_or_else(|| {
             Fault::Again(format!(
                 "The {} ID token names no account. Sign in again.",
                 row.label
             ))
-        })?;
-    Ok(account.to_owned())
+        })
 }
 
 /// An error answer.
@@ -592,8 +692,24 @@ pub fn refresh(login: &Login) -> Result<Login, Refused> {
     };
     match row.refresh {
         Refresh::None => Ok(login.clone()),
-        Refresh::Dpop => Err(Refused::Later(dpop::ProofFault::NoSigner.to_string())),
         _ => refresh_with(row, login),
+    }
+}
+
+/// Tell the company that a login is over, where it takes that. The login goes from this machine
+/// whatever it answers.
+pub fn revoke(login: &Login) {
+    let Some(token) = login.refresh_token.as_deref() else {
+        return;
+    };
+    let at = row(&login.company)
+        .and_then(|row| row.revoke)
+        .and_then(|path| url::Url::parse(&login.token_url).ok()?.join(path).ok());
+    if let Some(at) = at {
+        let body = Body::form(&[("token", token)]);
+        if let Err(why) = http::send(&Request::post_form(at.as_str(), body), REVOKE) {
+            tracing::info!(login = %login.describe(), %why, "the company was not told of a sign-out");
+        }
     }
 }
 
@@ -609,6 +725,9 @@ fn refresh_with(row: &Row, login: &Login) -> Result<Login, Refused> {
         ("refresh_token", token),
         ("client_id", login.client_id.as_str()),
     ]);
+    if let Some(secret) = &login.client_secret {
+        body.0.push(("client_secret".to_owned(), secret.clone()));
+    }
     match row.refresh {
         Refresh::Resource => body.0.push(("resource".to_owned(), login.api_base.clone())),
         Refresh::Redirect => {
@@ -623,8 +742,16 @@ fn refresh_with(row: &Row, login: &Login) -> Result<Login, Refused> {
         }
         _ => {}
     }
-    let reply = http::send(&Request::post_form(&login.token_url, body), CALL)
-        .map_err(|fault| Refused::Later(fault.to_string()))?;
+    let asked = match &login.key {
+        Some(key) => dpop::refresh(&login.token_url, &body, key, login.nonce.as_deref()),
+        None => {
+            http::send(&Request::post_form(&login.token_url, body), CALL).map(|reply| (reply, None))
+        }
+    };
+    let (reply, nonce) = asked.map_err(|fault| match fault {
+        Fault::Again(why) => Refused::Again(why),
+        other => Refused::Later(other.to_string()),
+    })?;
     if !reply.ok() {
         return Err(refused_by(row, &reply));
     }
@@ -634,7 +761,10 @@ fn refresh_with(row: &Row, login: &Login) -> Result<Login, Refused> {
             row.label
         ))
     })?;
-    Ok(renewed(login, tokens))
+    Ok(Login {
+        nonce,
+        ..renewed(login, tokens)
+    })
 }
 
 /// The tokens that died with the refresh, as the companies spell them.
@@ -756,6 +886,7 @@ mod tests {
             refresh_token: Some("glrt_old".to_owned()),
             expires_at_ms: Some(crate::model::time::now_ms() + 60_000),
             client_id: "app-1".to_owned(),
+            client_secret: None,
             account: Some("me@example.test".to_owned()),
             site: "https://gitlab.example.com".to_owned(),
             token_url: token_url.to_owned(),
@@ -979,11 +1110,155 @@ mod tests {
             "a token that does not expire is never refreshed"
         );
         assert!(saw(&seen, "/never").is_empty());
+    }
+
+    /// Google's id token for a sign-in with this nonce, one claim changed.
+    fn google_id_token(nonce: &str, changed: &str, to: serde_json::Value) -> String {
+        let mut claims = serde_json::json!({
+            "iss": "https://accounts.google.com", "aud": "app-1", "email": "me@example.test",
+            "nonce": nonce, "exp": crate::model::time::now_ms() / 1000 + 3600,
+        });
+        if !changed.is_empty() {
+            claims[changed] = to;
+        }
+        let part = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string());
+        format!("h.{part}.s")
+    }
+
+    /// One Google sign-in against a stand-in that gives `refresh_token` and answers a refresh with
+    /// `refreshed`; its login, the address the browser was sent to, and what Google was asked.
+    fn google_sign_in(
+        refresh_token: Option<&'static str>,
+        refreshed: fn(&crate::model::testkit::Seen) -> Answer,
+    ) -> (
+        Result<Login, Fault>,
+        String,
+        Vec<crate::model::testkit::Seen>,
+    ) {
+        let nonce = Arc::new(Mutex::new(String::new()));
+        let held = Arc::clone(&nonce);
+        let (base, seen) = http_server(move |asked| {
+            if asked.form("grant_type").as_deref() == Some("refresh_token") {
+                return refreshed(asked);
+            }
+            Answer::ok(&serde_json::json!({
+                "access_token": "ga-1", "refresh_token": refresh_token, "expires_in": 3600,
+                "scope": format!("openid email profile {PER_USER_QUOTA}"),
+                "id_token": google_id_token(&held.lock().unwrap(), "", serde_json::Value::Null),
+            }))
+        });
+        let google = *row("google").unwrap();
+        let shown = Mutex::new(String::new());
+        let (waiting, _) = browser_redirect(
+            google,
+            &google.urls(None).at(&base),
+            None,
+            "code=c1",
+            &|url| {
+                let address = url::Url::parse(url).unwrap();
+                let pair = address.query_pairs().find(|(key, _)| key == "nonce");
+                *nonce.lock().unwrap() = pair.unwrap().1.into_owned();
+                url.clone_into(&mut shown.lock().unwrap());
+            },
+        );
+        let login = waiting.join().unwrap();
+        let asked = std::mem::take(&mut *seen.lock().unwrap());
+        (login, shown.into_inner().unwrap(), asked)
+    }
+
+    #[test]
+    fn a_google_sign_in_proves_its_key_at_once_and_asks_anew_for_a_lasting_one() {
+        // Google wants a nonce of its own in the first refresh, as its guide says.
+        let good = |asked: &crate::model::testkit::Seen| {
+            let proof = asked.header("dpop").unwrap_or_default().to_owned();
+            let claims = pkce::jwt_payload(&proof).unwrap();
+            if claims.get("nonce").is_none() {
+                return Answer::status(400, r#"{"error":"use_dpop_nonce"}"#)
+                    .with_header("dpop-nonce", "n-1");
+            }
+            Answer::ok(&serde_json::json!({"access_token": "ga-2", "expires_in": 3600}))
+        };
+        let (login, address, asked) = google_sign_in(Some("gr-1"), good);
+        let login = login.unwrap();
+        assert!(!address.contains("prompt=consent"), "{address}");
+        assert_eq!(asked.len(), 3, "the code once, the refresh twice");
+        assert!(
+            asked
+                .iter()
+                .all(|a| a.form("client_secret").as_deref() == Some("s-1"))
+        );
+        assert!(asked.iter().all(|a| a.header("dpop").is_some()));
+        assert_eq!(
+            login.access_token, "ga-2",
+            "the refreshed token is the one kept"
+        );
+        assert_eq!(login.refresh_token.as_deref(), Some("gr-1"));
+        assert_eq!(login.account.as_deref(), Some("me@example.test"));
+        assert_eq!(login.nonce.as_deref(), Some("n-1"), "for the next proof");
+        assert!(login.key.is_some() && login.client_secret.is_some());
+
+        let refused = |_: &crate::model::testkit::Seen| {
+            Answer::status(400, r#"{"error":"invalid_grant","error_description":"no"}"#)
+        };
+        let (login, _, _) = google_sign_in(Some("gr-1"), refused);
+        assert!(
+            matches!(login, Err(Fault::Again(_))),
+            "found now, not in an hour"
+        );
+
+        let (login, _, asked) = google_sign_in(None, good);
+        assert!(matches!(login, Err(Fault::Again(why)) if why.contains("no lasting")));
+        assert_eq!(asked.len(), 1);
+        let (login, address, _) = google_sign_in(Some("gr-2"), good);
+        assert!(address.contains("prompt=consent"), "{address}");
+        assert!(login.is_ok());
+        let (_, address, _) = google_sign_in(Some("gr-2"), good);
+        assert!(!address.contains("prompt=consent"), "asked once: {address}");
+    }
+
+    #[test]
+    fn a_google_id_token_of_another_app_or_time_or_without_the_plan_is_refused() {
+        let google = row("google").unwrap();
+        let of = |scope: &str, changed: &str, to: serde_json::Value| {
+            let token = google_id_token("n", changed, to);
+            google_claims(google, Some(scope), Some(&token), "n", "app-1")
+        };
+        let good = format!("openid {PER_USER_QUOTA}");
+        let none = serde_json::Value::Null;
+        assert_eq!(of(&good, "", none.clone()).unwrap(), "me@example.test");
+        assert!(of(&good, "iss", "accounts.google.com".into()).is_ok());
+        assert!(of("openid email", "", none.clone()).is_err());
+        assert!(google_claims(google, Some(&good), None, "n", "app-1").is_err());
+        for (changed, to) in [
+            ("iss", "https://accounts.example.test".into()),
+            ("aud", "app-2".into()),
+            ("exp", 1000.into()),
+            ("nonce", "m".into()),
+            ("email", none),
+        ] {
+            assert!(of(&good, changed, to).is_err(), "{changed}");
+        }
+    }
+
+    #[test]
+    fn a_sign_out_is_told_to_a_company_that_has_a_way_to_hear_it() {
+        let (base, seen) = http_server(|_| Answer::ok(&serde_json::json!({})));
+        let gitlab = gitlab_login(&format!("{base}/token"));
+        revoke(&gitlab);
+        assert!(seen.lock().unwrap().is_empty(), "GitLab's row has none");
         let google = Login {
             company: "google".to_owned(),
-            ..gitlab_login("")
+            ..gitlab
         };
-        assert!(matches!(refresh(&google), Err(Refused::Later(text)) if text.contains("`ring`")));
+        revoke(&Login {
+            refresh_token: None,
+            ..google.clone()
+        });
+        revoke(&google);
+        let asked = seen.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].path(), "/revoke");
+        assert_eq!(asked[0].form("token"), google.refresh_token);
     }
 
     #[test]
@@ -1055,8 +1330,12 @@ mod tests {
             }
         };
         let waiting = std::thread::spawn(move || {
-            let client = row.client.registration().unwrap_or("app-1");
-            sign_in(&row, &urls, client, host_id, &fast(), &|| false, &shown)
+            let app = App {
+                id: row.client.registration().unwrap_or("app-1"),
+                secret: (row.name == "google").then_some("s-1"),
+                host: host_id,
+            };
+            sign_in(&row, &urls, &app, &fast(), &|| false, &shown)
         });
         let url = receive.recv_timeout(Duration::from_secs(5)).unwrap();
         let pair = |name: &str| {
@@ -1292,8 +1571,7 @@ mod tests {
         let login = sign_in(
             row("github-copilot").unwrap(),
             &urls,
-            "Iv1.ours",
-            None,
+            &app("Iv1.ours"),
             &fast(),
             &|| false,
             &shown_to,
@@ -1340,8 +1618,7 @@ mod tests {
         let fault = sign_in(
             row("github-copilot").unwrap(),
             &urls,
-            "Iv1.ours",
-            None,
+            &app("Iv1.ours"),
             &fast(),
             &|| false,
             &|_| {},
@@ -1365,8 +1642,7 @@ mod tests {
         let login = sign_in(
             row("github-copilot").unwrap(),
             &urls,
-            "Iv1.ours",
-            None,
+            &app("Iv1.ours"),
             &fast(),
             &|| false,
             &|_| {},
@@ -1379,28 +1655,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_google_sign_in_is_refused_before_any_browser_opens_until_a_signer_exists() {
-        let urls = row("google").unwrap().urls(None);
-        let shown = Arc::new(Mutex::new(Vec::new()));
-        let shown_to = {
-            let shown = Arc::clone(&shown);
-            move |step: Step<'_>| shown.lock().unwrap().push(format!("{step:?}"))
-        };
-        let fault = sign_in(
-            row("google").unwrap(),
-            &urls,
-            "gapps-1",
-            None,
-            &fast(),
-            &|| false,
-            &shown_to,
-        )
-        .unwrap_err();
-        assert!(
-            matches!(&fault, Fault::Needs(text) if text.contains("`agy acp`")),
-            "{fault}"
-        );
-        assert!(shown.lock().unwrap().is_empty(), "no address is shown");
+    fn app(id: &str) -> App<'_> {
+        App {
+            id,
+            secret: None,
+            host: None,
+        }
     }
 }

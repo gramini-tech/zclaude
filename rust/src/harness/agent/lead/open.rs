@@ -10,6 +10,7 @@ use crate::harness::agent::client::{
     AcpError, AgentInfo, Client, SessionOpened, Skills, Transport, mcp_servers,
 };
 use crate::harness::agent::{FACTS, SESSION};
+use crate::native::boot::skills::Opens;
 use crate::native::shell_env;
 use crate::session::event::{Body, Fault};
 use crate::session::handoff;
@@ -89,7 +90,7 @@ impl Lead {
         let system = info
             .skills
             .has(Skills::SYSTEM_PROMPT)
-            .then(|| self.boot.theirs());
+            .then(|| self.boot.theirs(Opens::ByFile));
         let loads = info.skills.has(Skills::LOAD);
         let loaded = match kept.filter(|_| loads) {
             Some(id) => Some(
@@ -131,7 +132,7 @@ impl Lead {
             .into_iter()
             .filter(|event| !matches!(&event.body, Body::Said { id, .. } if waits.contains(id)))
             .collect();
-        let rules = with_rules.then(|| self.boot.theirs());
+        let rules = with_rules.then(|| self.boot.theirs(Opens::ByFile));
         let before = handoff::retold(self.journal.opened(), &events);
         let out: Vec<String> = rules.into_iter().chain(before).collect();
         Ok((!out.is_empty()).then(|| out.join("\n\n")))

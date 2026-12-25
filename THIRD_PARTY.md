@@ -8,6 +8,9 @@ that was adapted by hand.
 The sign-in flows in rust/src/accounts/oauth/ are adapted from OpenCode
 (https://github.com/anomalyco/opencode), MIT License, Copyright (c) 2025 opencode.
 Only the flows are taken: every client id and application name there is cdeck's own.
+From the same project: the shape of Google's Interactions API in rust/src/providers/translate/google_interactions.rs with
+its recorded exchanges (fixtures/interactions_*), and the reading of its plan's errors in
+rust/src/providers/keyed/plan_limits.rs.
 
 MIT License
 

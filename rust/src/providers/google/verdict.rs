@@ -48,6 +48,8 @@ pub struct Facts {
     pub reasons: Vec<String>,
     /// Every `QuotaFailure` quota id.
     pub quotas: Vec<String>,
+    /// One of them is a quota of zero: what was asked for is not in the plan.
+    pub zero_quota: bool,
     pub retry_ms: Option<u64>,
 }
 
@@ -93,6 +95,8 @@ impl Facts {
                     .map_or(&[][..], Vec::as_slice)
                 {
                     let id = text(violation, "quotaId");
+                    let value = violation.get("quotaValue");
+                    facts.zero_quota |= value.is_some_and(|v| v == "0" || v == 0);
                     if !id.is_empty() {
                         facts.quotas.push(id);
                     }
@@ -119,7 +123,9 @@ impl Facts {
         self.quota("FreeTier")
     }
 
-    fn describe(&self, status: u16) -> String {
+    /// What Google said, on one line, for a reason.
+    #[must_use]
+    pub fn describe(&self, status: u16) -> String {
         let mut text = format!("answered {status}");
         if !self.status.is_empty() {
             text.push(' ');
