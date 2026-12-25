@@ -6,7 +6,9 @@
 use serde_json::Value;
 
 use super::gates::{places, references};
-use super::{Shows, Step, Wants, Work, fired, is_scratch, prose, shows, shows_line, words};
+use super::{
+    Shows, Step, Wants, Work, fired, is_check, is_scratch, prose, shows, shows_line, words,
+};
 use crate::native::command::parts;
 use crate::native::tools::Done;
 use crate::session::block::Block;
@@ -424,7 +426,7 @@ fn wide_rerun(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
 fn left_red(work: &Work<'_>) -> Vec<String> {
     let mut red: Vec<String> = Vec::new();
     for step in work.now() {
-        let Some(key) = step.key().filter(|k| shows_line(k) >= Shows::Build) else {
+        let Some(key) = step.key().filter(|k| is_check(k)) else {
             continue;
         };
         red.retain(|r| *r != key);

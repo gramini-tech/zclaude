@@ -9,12 +9,8 @@ use crate::model::paths::Home;
 use crate::model::route_table::RouteTable;
 use serde_json::{Value, json};
 
-use crate::service::busy::system_ps;
 use crate::service::defs::{self, Def};
-use crate::service::keychain::SystemKeychain;
-use crate::service::lineage::{Machine, TOKEN_URL};
 use crate::service::manager::SystemRun;
-use crate::service::models::{Lister, Sources};
 use crate::service::system::Parts;
 use crate::service::{renew, routing, setup};
 
@@ -143,34 +139,12 @@ fn router_config(ctx: &Ctx<'_>, call: &Call) -> Reply {
 /// The model catalogue of both providers, read with a login's own token (never refreshed).
 #[must_use]
 pub fn catalogue(home: &Home, env: &crate::model::env::Env, force: bool) -> Value {
-    let keychain = SystemKeychain::new(env);
     let cwd = std::env::current_dir().unwrap_or_default();
-    let machine = Machine {
-        home,
-        env,
-        keychain: &keychain,
-        ps: &system_ps,
-        token_url: TOKEN_URL,
-        cwd: cwd.clone(),
-    };
-    let zai = crate::router::machine::Machine::new(home.clone(), env.clone(), cwd);
-    let zai_key = zai.zai_key(None).ok();
-    let lister = Lister {
-        home,
-        machine: &machine,
-        sources: Sources {
-            anthropic_url: crate::providers::anthropic::MODELS_URL,
-            zai_url: crate::providers::zai::models_url(env),
-            zai_docs_url: env
-                .pick("CDECK_ZAI_DOCS_URL")
-                .unwrap_or(crate::providers::zai::DOCS_URL)
-                .to_owned(),
-            zai_key,
-        },
-        now_ms: crate::model::time::now_js(),
-    };
+    let zai_key = crate::router::machine::Machine::new(home.clone(), env.clone(), cwd)
+        .zai_key(None)
+        .ok();
     let mut out = serde_json::Map::new();
-    for catalogue in lister.list_all(force) {
+    for catalogue in crate::service::models::read(home, env, zai_key, force) {
         out.insert(catalogue.provider.to_owned(), catalogue.to_value());
     }
     Value::Object(out)

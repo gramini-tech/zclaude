@@ -312,6 +312,9 @@ fn a_check_left_failing_is_named_unless_it_is_on_the_list_or_passed_since() {
     log.shell("cargo test b", 0, "");
     log.shell("cargo build", 1, "");
     log.shell("grep x y", 1, "");
+    // A look around whose last part says no, and a program that ran.
+    log.shell("node --version; test -w . && env | grep -c X", 1, "");
+    log.shell("./tool --list", 2, "");
     assert_eq!(left_red(&log.work()), ["cargo test a", "cargo build"]);
     let bodies = red_behind(&log.work());
     assert_eq!(

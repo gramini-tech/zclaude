@@ -19,7 +19,7 @@ use crate::providers::{
     Unsupported, Verdict, driver,
 };
 use crate::router::classify::Request;
-use crate::router::select::{Ask, Resolved};
+use crate::router::select::{Ask, Resolved, Snapshot};
 
 /// The most distinct targets one request tries.
 pub const MAX_TARGETS: usize = 4;
@@ -78,6 +78,13 @@ pub trait Logins: Send + Sync {
     /// only what it was started with; the login is what answered.
     fn holds(&self, _profile: &str, _headers: &HeaderMap) -> bool {
         true
+    }
+
+    /// Nobody took a request: the machine as it is now, when it holds something the last look
+    /// did not know, such as an account added a moment ago or one whose models were not read yet
+    /// (blocking). `None`: there is nothing new, and the refusal stands.
+    fn look_again(&self) -> Option<Snapshot> {
+        None
     }
 }
 

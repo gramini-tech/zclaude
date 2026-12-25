@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Shows, Wants, Work, fired, is_scratch, shows_line, squeezed, words};
+use super::{Wants, Work, fired, is_check, is_scratch, squeezed, words};
 use crate::native::boot::{Places, project};
 use crate::native::command::parts;
 use crate::native::gate::act::{Act, Kind, real};
@@ -270,12 +270,11 @@ fn under_check(work: &Work<'_>, path: &Path) -> Option<Held> {
     if is_scratch(&shown.to_string_lossy()) {
         return None;
     }
-    let is_check = |c: &&str| (Shows::Build..=Shows::Test).contains(&shows_line(c));
     let command = work
         .steps()
         .iter()
         .filter_map(|s| work.still_runs(s))
-        .find(is_check)?;
+        .find(|c| is_check(c))?;
     Some(Held::no(
         "01.20",
         format!(

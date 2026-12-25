@@ -301,6 +301,8 @@ pub struct Machine {
     /// The tier table (built in, with `~/.cdeck/tiers.json` over it), read once.
     pub tiers: Tiers,
     zai_models: Mutex<Vec<ModelEntry>>,
+    /// The registry's file as the last snapshot found it.
+    registry_seen: Mutex<Option<std::time::SystemTime>>,
     /// Each model account's models, the one to take first in front (`refresh_account_models`).
     account_models: Mutex<HashMap<String, Vec<ModelEntry>>>,
     /// Whether each harness login has room in its usage windows (`refresh_harness_usage`); a
@@ -347,6 +349,7 @@ impl Machine {
             cwd,
             tiers: Tiers::load(&home),
             zai_models: Mutex::new(Vec::new()),
+            registry_seen: Mutex::default(),
             account_models: Mutex::new(HashMap::new()),
             harness_room: Mutex::new(HashMap::new()),
             observed: Mutex::new(HashMap::new()),
@@ -641,6 +644,12 @@ impl Machine {
     /// tier, Z.ai profiles, local servers.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
+        // Before the read: a change during it is looked at again.
+        let seen = self.registry_changed();
+        *self
+            .registry_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = seen;
         let states = self.accounts();
         let now = crate::model::time::now_js();
         let demand = self.demand();
@@ -781,17 +790,39 @@ impl Machine {
             .unwrap_or(Tier::T5)
     }
 
-    /// Fetch Z.ai's model list (blocking; the router calls it every 6 h).
-    pub fn refresh_zai_models(&self) {
-        let Ok(key) = self.zai_key(None) else { return };
-        let url = crate::providers::zai::models_url(&self.env);
-        let at = Access::new(Some(&url), Credential::Secret(key));
-        let listed = blocking(|| driver(ProviderId::Zai).catalog(&at));
-        let Ok(models) = listed else { return };
+    /// When the registry's file last changed.
+    fn registry_changed(&self) -> Option<std::time::SystemTime> {
+        std::fs::metadata(self.home.registry())
+            .and_then(|m| m.modified())
+            .ok()
+    }
+
+    /// Read the catalogues again that are kept for the whole machine, Z.ai's models and every
+    /// window among them (blocking; the router calls it as it does `refresh_account_models`).
+    /// Whether there are Z.ai models that were not known before.
+    pub fn refresh_catalogues(&self, unread: bool) -> bool {
+        let key = self.zai_key(None).ok();
+        let had_none = self
+            .zai_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty();
+        if unread && (key.is_none() || !had_none) {
+            return false;
+        }
+        let read = blocking(|| crate::service::models::read(&self.home, &self.env, key, false));
+        let Some(zai) = read.into_iter().find(|c| c.provider == "zai") else {
+            return false;
+        };
+        if zai.models.is_empty() {
+            return false;
+        }
         *self
             .zai_models
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = models;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            zai.models.into_iter().map(ModelEntry::from).collect();
+        had_none
     }
 }
 
@@ -938,6 +969,17 @@ impl Logins for Machine {
     /// A profile's access token: from the cache the snapshot fills, else read
     /// now (off the runtime's workers). An expired one is refused (the renewal
     /// job keeps them fresh).
+    fn look_again(&self) -> Option<Snapshot> {
+        let seen = *self
+            .registry_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut is_new = seen != self.registry_changed();
+        is_new |= self.refresh_catalogues(true);
+        is_new |= self.refresh_account_models(true);
+        is_new.then(|| self.snapshot())
+    }
+
     fn token(&self, profile: &str) -> Result<String, String> {
         let now = crate::model::time::now_js();
         let cached = self

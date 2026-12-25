@@ -576,6 +576,34 @@ async fn the_mode_can_be_changed_while_it_works() {
     assert!(rig.last_words().contains("plan mode") && !rig.work.join("a.txt").exists());
 }
 
+#[test]
+fn a_reply_is_as_long_as_the_person_said_within_the_model_and_the_window() {
+    let limit = super::turn::reply_limit;
+    for ((room, size, model, person), most) in [
+        ((200_000, 10_000, None, None), 25_000),
+        ((1_000_000, 10_000, None, None), 32_000),
+        ((1_000_000, 10_000, Some(8_000), None), 8_000),
+        ((1_000_000, 10_000, None, Some(64_000)), 64_000),
+        ((1_000_000, 10_000, Some(8_000), Some(64_000)), 8_000),
+        ((1_000_000, 10_000, Some(64_000), Some(9_000)), 9_000),
+        ((100_000, 90_000, None, Some(64_000)), 8_000),
+        ((100_000, 100_000, None, Some(64_000)), 1_000),
+    ] {
+        assert_eq!(limit(room, size, model, person), most, "{room} {size}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_reply_is_asked_for_when_the_settings_do() {
+    let set = json!({ "env": { "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "40000" } });
+    let mut rig = Rig::with(&[("claude/settings.json", &set)], vec![]);
+    for (said, most) in [("one", 16_000), ("two", 40_000)] {
+        rig.say(said).await;
+        let request: Value = serde_json::from_str(rig.requests().last().unwrap()).unwrap();
+        assert_eq!(request["max_tokens"], json!(most), "{said}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_model_and_its_effort_follow_what_was_set_last() {
     let mut rig = Rig::with(

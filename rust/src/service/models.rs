@@ -15,13 +15,16 @@
 //! management interface ... and for now build it by parsing what's published").
 //! No model version is written into the code.
 
+use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::store::{self, Read};
 use crate::providers::catalog::{context_key, is_fast};
 use crate::providers::{Access, Credential, Limits, ModelEntry, ProviderId, driver};
 use serde_json::{Map, Value, json};
 
-use crate::service::lineage::Machine;
+use crate::service::busy::system_ps;
+use crate::service::keychain::SystemKeychain;
+use crate::service::lineage::{Machine, TOKEN_URL};
 
 pub const PROVIDERS: [&str; 2] = ["anthropic", "zai"];
 /// Six hours: a provider ships a model a few times a year.
@@ -247,6 +250,21 @@ impl Catalogue {
     }
 }
 
+impl From<Model> for ModelEntry {
+    fn from(model: Model) -> Self {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // token counts
+        let count = |n: Option<f64>| n.filter(|n| *n > 0.0).map(|n| n as u64);
+        Self {
+            context_window: count(model.context_window),
+            max_output: count(model.max_output),
+            label: Some(model.label),
+            tier: None,
+            released_at: model.released_at,
+            id: model.id,
+        }
+    }
+}
+
 /// A model as the catalogue files it, from what its driver listed.
 fn model_of(entry: &ModelEntry) -> Model {
     #[allow(clippy::cast_precision_loss)] // token counts far below 2^52
@@ -433,6 +451,33 @@ impl Lister<'_> {
     pub fn list_all(&self, force: bool) -> Vec<Catalogue> {
         PROVIDERS.iter().map(|p| self.list(p, force)).collect()
     }
+}
+
+/// Every provider's catalogue on this machine, from the cache while it is fresh (blocking).
+#[must_use]
+pub fn read(home: &Home, env: &Env, zai_key: Option<String>, force: bool) -> Vec<Catalogue> {
+    let keychain = SystemKeychain::new(env);
+    let machine = Machine {
+        home,
+        env,
+        keychain: &keychain,
+        ps: &system_ps,
+        token_url: TOKEN_URL,
+        cwd: std::env::current_dir().unwrap_or_default(),
+    };
+    let docs = env.pick("CDECK_ZAI_DOCS_URL");
+    let lister = Lister {
+        home,
+        machine: &machine,
+        sources: Sources {
+            anthropic_url: crate::providers::anthropic::MODELS_URL,
+            zai_url: crate::providers::zai::models_url(env),
+            zai_docs_url: docs.unwrap_or(crate::providers::zai::DOCS_URL).to_owned(),
+            zai_key,
+        },
+        now_ms: crate::model::time::now_js(),
+    };
+    lister.list_all(force)
 }
 
 /// How a selector resolved.

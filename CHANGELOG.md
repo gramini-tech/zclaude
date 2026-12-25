@@ -28,6 +28,10 @@ The program, its folder, its variables, its services and its extension are calle
 - Native reads what Claude Code reads: `CLAUDE.md` files with their imports, rules, memory index, skills, commands,
   plugins, settings and MCP servers, plus `AGENTS.md` and a project's own `.cdeck/rules` and `.cdeck/memory`. What
   changes while a session is open is told to the model once and never rewrites what is cached.
+- Native's replies may be as long as `CLAUDE_CODE_MAX_OUTPUT_TOKENS` in your settings says, within what the model and the
+  window allow.
+- An account that was just added takes the next prompt, with its real context window. Its models used to be read when the
+  daemon started and every six hours, so a new account could be refused until then.
 - Native has nine tools: `look` (many reads and searches in one call), `edit` (many changes, all or none, and a check to
   run after them), `shell`, `web`, `list` (what you asked for, closed with the call that proves it), `more` (MCP tools
   and skills by search), `ask`, `task` and `later`. Long output is kept under a number such as #12, which can be read in

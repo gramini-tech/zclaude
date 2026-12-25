@@ -149,11 +149,10 @@ async fn keep(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
         if whole || tick.is_multiple_of(10) {
             let wake = Arc::clone(&router.rerank);
             tokio::task::spawn_blocking(move || {
-                if whole {
-                    reader.refresh_zai_models();
-                }
+                let mut came = reader.refresh_catalogues(!whole);
                 reader.refresh_model_facts();
-                if reader.refresh_account_models(!whole) {
+                came |= reader.refresh_account_models(!whole);
+                if came {
                     wake.notify_one();
                 }
             });

@@ -548,6 +548,14 @@ pub fn shows_line(command: &str) -> Shows {
     all.iter().map(|p| shows(p)).max().unwrap_or(Shows::Read)
 }
 
+/// Whether a line builds or checks something: a failure of it is a fault of the work, where that of
+/// a program that only ran may be an answer.
+#[must_use]
+pub fn is_check(command: &str) -> bool {
+    let checks = Shows::Build..=Shows::Test;
+    parts(command).iter().any(|p| checks.contains(&shows(p)))
+}
+
 /// Prose says nothing about whether a program works.
 #[must_use]
 pub fn is_prose(path: &str) -> bool {

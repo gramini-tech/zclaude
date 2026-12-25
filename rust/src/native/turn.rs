@@ -51,6 +51,18 @@ const REPEATS_TOLD: u32 = 3;
 const REPEATS_END: u32 = 6;
 /// A turn that hooks do not let end goes on at most this often.
 const SENT_BACK: u32 = 5;
+/// The tokens that a reply may have: what the person set, never above what the model can write (when
+/// that is known), and never more than the window still holds.
+pub(super) fn reply_limit(room: u64, size: u64, model: Option<u64>, person: Option<u64>) -> u64 {
+    let most = model.unwrap_or(u64::MAX);
+    person
+        .or(model)
+        .unwrap_or((room / 8).clamp(4000, 32_000))
+        .min(most)
+        .min(room.saturating_sub(size + room / 50))
+        .max(1000)
+}
+
 /// What a reply says that leaves something for later.
 const PROMISES: [&str; 9] = [
     "i'll report back",
@@ -615,13 +627,9 @@ impl Loop {
             return self.rolled(cancel).await;
         }
         let output = self.served.as_ref().and_then(|s| s.output);
-        let limit = match room {
-            None => REPLY,
-            Some(room) => output
-                .unwrap_or((room / 8).clamp(4000, 32_000))
-                .min(room.saturating_sub(size + room / 50))
-                .max(1000),
-        };
+        let limit = room.map_or(REPLY, |room| {
+            reply_limit(room, size, output, self.boot.settings.reply())
+        });
         let upto = self.window.seq();
         let wish = self.wish();
         let request = Request {

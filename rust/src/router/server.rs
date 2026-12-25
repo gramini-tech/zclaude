@@ -889,11 +889,17 @@ fn limits_of(router: &Router, target: &Resolved, asked: &str) -> Limits {
 
 /// Whoever takes the request, or nobody; or the plan whose program our own harness has to ask.
 async fn answered(
+    router: &Router,
     attempts: &Attempts<'_>,
     selector: &mut Choosing<'_>,
     ask: &Ask<'_>,
     hold: &Hold,
 ) -> Result<Answer, String> {
+    // Before a plan's program is asked: an account that has room now may be one nobody knew of.
+    let mut looked = selector.choose(ask, &[]).is_empty();
+    if looked {
+        look_again(router).await;
+    }
     if let Some(plan) = selector.plan_for_native(ask, false) {
         return Err(plan);
     }
@@ -901,6 +907,12 @@ async fn answered(
         let answer = attempts.run(selector, ask).await;
         if matches!(answer, Answer::Commit { .. }) {
             return Ok(answer);
+        }
+        if !looked {
+            looked = true;
+            if look_again(router).await {
+                continue;
+            }
         }
         // A plan with room now is better than a wait for somebody else.
         if let Some(plan) = selector.plan_for_native(ask, true) {
@@ -910,6 +922,22 @@ async fn answered(
             return Ok(answer);
         }
     }
+}
+
+/// Take in what the machine holds that the last look did not know (see [`Logins::look_again`]).
+async fn look_again(router: &Router) -> bool {
+    let logins = Arc::clone(&router.logins);
+    let found = tokio::task::spawn_blocking(move || logins.look_again()).await;
+    let Ok(Some(snapshot)) = found else {
+        return false;
+    };
+    router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .snapshot = snapshot;
+    router.rerank.notify_one();
+    true
 }
 
 /// Relay a model request. `native`: it comes from our own harness, which has no login of its own.
@@ -977,7 +1005,7 @@ async fn relay(
         harness: router.harness.as_deref(),
     };
     let hold = Hold::of(router, started_at);
-    let answer = match answered(&attempts, &mut selector, &ask, &hold).await {
+    let answer = match answered(router, &attempts, &mut selector, &ask, &hold).await {
         Ok(answer) => answer,
         Err(plan) => return ask_the_program(&plan),
     };

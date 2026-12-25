@@ -121,6 +121,16 @@ impl Settings {
         EFFORTS.contains(&word).then(|| word.to_owned())
     }
 
+    /// How long a reply may be, when the person has said so.
+    #[must_use]
+    pub fn reply(&self) -> Option<u64> {
+        let (_, said) = self
+            .env()
+            .into_iter()
+            .find(|(name, _)| name == "CLAUDE_CODE_MAX_OUTPUT_TOKENS")?;
+        said.trim().parse().ok().filter(|n| *n > 0)
+    }
+
     /// Where a window of `model` is to be rolled, when the person has said so.
     #[must_use]
     pub fn compact_at(&self, model: &str) -> Option<u64> {
