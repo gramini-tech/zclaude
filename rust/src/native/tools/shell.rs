@@ -17,6 +17,7 @@ use super::{Cx, Done, Tool, Touch};
 use crate::native::command::only_reads;
 use crate::native::fence;
 use crate::native::gate::act::Act;
+use crate::native::heavy;
 use crate::native::shell_env;
 use crate::session::block::Block;
 use crate::session::event::RunEnd;
@@ -125,7 +126,7 @@ impl Tool for Shell {
         let before = (!input.background && !only_reads(run))
             .then(|| cx.undo.state(&cx.cwd, &cx.piles))
             .flatten();
-        let job = match cx.jobs.start(run, from, input.outside.is_none(), cx) {
+        let job = match cx.jobs.start(run, from, input.outside.is_none(), true, cx) {
             Ok(job) => job,
             Err(error) => return Done::failed(format!("The command did not start: {error}")),
         };
@@ -165,11 +166,11 @@ fn whole_seconds(seconds: f64) -> u64 {
     seconds.clamp(1.0, 3600.0).ceil() as u64
 }
 
-/// Run a command for the harness itself: whether it ended with 0 within `limit`, and what it
+/// Run a command for the harness itself, beside whatever else runs: whether it ended with 0 within `limit`, and what it
 /// printed. The model hears nothing of it, and nothing is kept of one that failed.
 #[must_use]
 pub fn quietly(run: &str, limit: Duration, cx: &Cx) -> (bool, String) {
-    let job = match cx.jobs.start(run, None, true, cx) {
+    let job = match cx.jobs.start(run, None, true, false, cx) {
         Ok(job) => job,
         Err(error) => return (false, error.to_string()),
     };
@@ -509,6 +510,7 @@ impl Jobs {
         run: &str,
         from: Option<PathBuf>,
         is_fenced: bool,
+        in_turn: bool,
         cx: &Cx,
     ) -> std::io::Result<Arc<Job>> {
         let (pile, output) = cx.piles.grow()?;
@@ -519,7 +521,9 @@ impl Jobs {
         if is_fenced {
             whole = laws.fence.around(whole);
         }
-        let mut command = self.command(whole, from);
+        let alone = (in_turn && heavy::is(&laws.places.root, run))
+            .then(|| laws.places.home.join(heavy::FILE));
+        let mut command = self.command(whole, from, alone);
         command
             .current_dir(&cx.cwd)
             .stdin(Stdio::piped())
@@ -592,11 +596,20 @@ impl Jobs {
         Ok(job)
     }
 
-    fn command(&self, whole: Vec<OsString>, from: Option<PathBuf>) -> Command {
-        let mut args: Vec<OsString> = match from {
-            Some(path) => vec!["--from".into(), path.into()],
-            None => vec![],
-        };
+    fn command(
+        &self,
+        whole: Vec<OsString>,
+        from: Option<PathBuf>,
+        alone: Option<PathBuf>,
+    ) -> Command {
+        let mut args: Vec<OsString> = Vec::new();
+        for (flag, path) in [("--alone", alone), ("--from", from)] {
+            args.extend(
+                path.map(|path| [flag.into(), path.into()])
+                    .into_iter()
+                    .flatten(),
+            );
+        }
         args.push("--".into());
         args.extend(whole);
         match &self.keeper {
@@ -620,6 +633,7 @@ mod tests {
     /// `keep` in shell, for a process that is not the program: the same three promises.
     pub(super) fn keeper(args: Vec<OsString>) -> Command {
         let script = r#"
+            [ "$1" = --alone ] && { echo "alone with ${2##*/}"; shift 2; }
             from=/dev/null; [ "$1" = --from ] && { from=$2; shift 2; }; shift
             exec 3<&0 4>&2; set -m
             "$@" <"$from" 2>&1 3<&- 4>&- & child=$!
@@ -649,6 +663,20 @@ mod tests {
             RunEnd::Failed { exit: Some(1) },
             "a pipe hides nothing"
         );
+    }
+
+    #[test]
+    fn a_heavy_command_takes_its_turn_on_the_machine_and_a_light_one_does_not() {
+        let (_dir, cx) = cx();
+        let set = cx.gate.laws().places.root.join(".cdeck");
+        std::fs::create_dir_all(&set).unwrap();
+        std::fs::write(set.join("project.toml"), "heavy = [\"echo all\"]\n").unwrap();
+        let (_, text) = shell(&cx, &json!({"run": "echo all of it"}));
+        assert!(text.contains("alone with heavy.lock\nall of it"), "{text}");
+        let (_, text) = shell(&cx, &json!({"run": "echo some"}));
+        assert!(!text.contains("alone"), "{text}");
+        let (_, text) = quietly("echo all", Duration::from_secs(5), &cx);
+        assert!(!text.contains("alone"), "{text}");
     }
 
     #[test]

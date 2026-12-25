@@ -33,6 +33,7 @@ pub mod facts;
 pub mod fence;
 pub mod files;
 pub mod gate;
+pub mod heavy;
 pub mod keep;
 pub mod mcp;
 pub mod model;

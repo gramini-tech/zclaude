@@ -96,8 +96,12 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   What is piped in is added to the prompt, or is the prompt (`-` or
                                   no prompt waits for it). What it does is said on
                                   standard error where that is a terminal
-      --resume <session>        go on with a session instead of opening one; the start of its id
+      --resume [<machine>/]<session>
+                                go on with a session instead of opening one; the start of its id
                                   will do, as `cdeck sessions` shows it
+      --at <machine>            open it on another machine of yours, or on `any`: the one with the
+                                  most room. The project is cloned there from its remote where it
+                                  is missing; what you have not pushed stays here, and is named
       --on <harness>            what does the work: native, cdeck's own, or claude-code
       --in <image>              work in a container of this image, which podman has; `none` is this
                                   machine itself. Without it, the project's box where it has one

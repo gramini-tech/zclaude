@@ -261,6 +261,13 @@ impl Rig<'_> {
                 .filter(|at| at.is_file())
                 .map(|at| same(at, false)),
         );
+        // Its heavy commands take turns with everybody else's here.
+        let turn = self.home.root().join(crate::native::heavy::FILE);
+        std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(&turn)?;
+        all.push(same(turn, true));
         all.extend(gives::repository_of(&self.room.root).map(|at| same(at, true)));
         all.extend(id.map(|id| same(self.home.sessions().join(id.as_str()), true)));
         let ways = gives::of_the_person(&places, Some(&person));
@@ -515,6 +522,7 @@ mod tests {
                 same("~/work/shop"),
                 same(&format!("~/.claude/projects/{slug}")),
                 same(&format!("~/.cdeck/projects/{slug}")),
+                same("~/.cdeck/heavy.lock"),
                 same("~/.cdeck/sessions/s1"),
                 format!("{}:ro", same("~/.claude/skills")),
                 format!("{}:ro", same("~/.cdeck/run")),

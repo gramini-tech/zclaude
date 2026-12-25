@@ -74,6 +74,11 @@ pub enum State {
         /// The calls that are running.
         calls: Vec<String>,
     },
+    /// It starts when the machine has a place for one more team.
+    Queued {
+        /// How many are to start before it.
+        before: usize,
+    },
     /// Everything stands still until an ask is answered.
     Waiting,
     Failed {
@@ -88,6 +93,7 @@ impl State {
         match self {
             Self::Idle => "idle",
             Self::Working { .. } => "working",
+            Self::Queued { .. } => "queued",
             Self::Waiting => "waiting",
             Self::Failed { .. } => "failed",
             Self::Closed => "closed",

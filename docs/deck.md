@@ -22,7 +22,9 @@ is built.
 2. **Answer.** One inbox for all asks, longest wait first. Each says what led to it, what is recommended and what stands
    still meanwhile. The first answer wins, wherever it is given, and every other place shows it.
 3. **Open a team.** The whole history and the live turn, as if you sat at that machine. Type, steer, stop, rewind.
-4. **Give work.** A project, a brief, a machine. The deck proposes the machine with the most room.
+4. **Give work.** A project, a brief, a machine. The deck proposes the machine with the most room; the
+   project is cloned there when it is missing. A machine takes as many teams as its memory carries, and the others wait
+   in line with what they were told.
 5. **Check in.** A team's list, its last milestone and what it assumed without you, read from its log. No model is asked.
 
 ## Phases

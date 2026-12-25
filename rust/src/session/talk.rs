@@ -15,47 +15,94 @@ const AWAY: Duration = Duration::from_mins(10);
 /// The first wait before the daemon is dialled again, and the longest.
 const AGAIN: Duration = Duration::from_millis(300);
 const LONGEST: Duration = Duration::from_secs(5);
+/// How long a new session may take: its project may be cloned first, which has half an hour.
+const START: Duration = Duration::from_mins(32);
 
 #[derive(Debug, Clone)]
 pub struct Talk {
     home: Home,
+    /// The machine it works on, when that is another one: what a call names it by.
+    machine: Option<String>,
     pub id: SessionId,
     /// Who talks, as the session's log names it: `terminal`, `mcp`.
     at: &'static str,
     /// The last event heard.
     seq: u64,
+    /// What its machine works without, in words, when it was opened on another one.
+    pub note: Option<String>,
+}
+
+/// The daemon here, or the one of `machine` through it.
+fn dial(home: &Home, machine: Option<&str>) -> Result<Client, ApiError> {
+    let client = Client::connect(home)?;
+    Ok(match machine {
+        Some(machine) => client.on(machine),
+        None => client,
+    })
 }
 
 impl Talk {
-    /// Open a session with what `open` says of it (`cwd`, `harness`, `profile` and the like).
+    /// Open a session with what `open` says of it (`cwd`, `harness`, `profile` and the like; `at`
+    /// for the machine).
     pub fn open(home: &Home, at: &'static str, mut open: Value) -> Result<Self, ApiError> {
         let id = SessionId::fresh();
         if let Some(open) = open.as_object_mut() {
             open.insert("id".to_owned(), json!(id));
         }
-        Client::connect(home)?.post("sessions", &open)?;
+        let client = Client::connect(home)?.with_timeout(START);
+        let opened = client.post("start", &open)?;
+        let said = |at: &str| Some(opened.pointer(at)?.as_str()?.to_owned());
         Ok(Self {
             home: home.clone(),
+            machine: said("/at/id"),
             id,
             at,
             seq: 0,
+            note: said("/note"),
         })
     }
 
-    /// Go on with one that exists, from where it is now.
-    pub fn resume(home: &Home, at: &'static str, id: SessionId) -> Result<Self, ApiError> {
-        let shown = Client::connect(home)?.get(&format!("sessions/{id}"))?;
+    /// Go on with one that exists, on `machine` when that is another one, from where it is now.
+    pub fn resume(
+        home: &Home,
+        at: &'static str,
+        machine: Option<&str>,
+        id: SessionId,
+    ) -> Result<Self, ApiError> {
+        let shown = dial(home, machine)?.get(&format!("sessions/{id}"))?;
         let seq = shown.pointer("/now/seq").and_then(Value::as_u64);
         Ok(Self {
             home: home.clone(),
+            machine: machine.map(ToOwned::to_owned),
             id,
             at,
             seq: seq.unwrap_or_default(),
+            note: None,
         })
     }
 
+    /// What every command calls it: its id, after its machine's when that is another one.
+    #[must_use]
+    pub fn name(&self) -> String {
+        match &self.machine {
+            Some(machine) => format!("{machine}/{}", self.id),
+            None => self.id.to_string(),
+        }
+    }
+
+    fn client(&self) -> Result<Client, ApiError> {
+        dial(&self.home, self.machine.as_deref())
+    }
+
+    /// What it waits for before it starts, in words; `None` when it has its place.
+    pub fn waits(&self) -> Result<Option<String>, ApiError> {
+        Ok(queued(
+            &self.client()?.get(&format!("sessions/{}", self.id))?,
+        ))
+    }
+
     fn order(&self, id: &OrderId, what: Value) -> Result<(), ApiError> {
-        order(&Client::connect(&self.home)?, self.at, &self.id, id, what)
+        order(&self.client()?, self.at, &self.id, id, what)
     }
 
     /// Say something; what comes of it carries the name returned.
@@ -77,11 +124,12 @@ impl Talk {
     /// Everything that happens from here on, as the API gives it, until `take` has enough. A
     /// daemon that is replaced meanwhile is waited for, and read on where this was.
     pub fn follow(&mut self, take: &mut dyn FnMut(Value) -> bool) -> Result<(), ApiError> {
-        let (home, id) = (&self.home, &self.id);
+        let (home, machine, id) = (&self.home, self.machine.as_deref(), &self.id);
+        let name = self.name();
         let mut away: Option<Instant> = None;
         let mut lost = false;
         listen(
-            &|| Client::connect(home),
+            &|| dial(home, machine),
             id,
             &mut self.seq,
             &mut |heard| match heard {
@@ -99,11 +147,26 @@ impl Talk {
         if lost {
             return Err(
                 ApiError::new(ErrorKind::Upstream, "The cdeck daemon went away.")
-                    .with_hint(format!("The session is {}.", self.id)),
+                    .with_hint(format!("The session is {name}.")),
             );
         }
         Ok(())
     }
+}
+
+/// What a session that is `shown` waits for before it starts, in words.
+#[must_use]
+pub fn queued(shown: &Value) -> Option<String> {
+    let now = shown.get("now")?;
+    if now.get("state")? != "queued" {
+        return None;
+    }
+    let before = now.get("before").and_then(Value::as_u64).unwrap_or(0);
+    Some(match before {
+        0 => "It starts when its machine has room.".to_owned(),
+        1 => "It starts when its machine has room, after 1 other team.".to_owned(),
+        n => format!("It starts when its machine has room, after {n} other teams."),
+    })
 }
 
 /// Give `what` to session `to`, from the surface `at`. The same `id` twice is one order.
@@ -174,5 +237,24 @@ pub fn listen(
         }
         std::thread::sleep(wait);
         wait = (wait * 2).min(LONGEST);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_that_waits_for_room_says_behind_how_many() {
+        let shown = |state: &str, before: u64| json!({"now": {"state": state, "before": before}});
+        assert_eq!(queued(&shown("working", 0)), None);
+        for (before, end) in [
+            (0, "has room."),
+            (1, "1 other team."),
+            (2, "2 other teams."),
+        ] {
+            let said = queued(&shown("queued", before)).unwrap();
+            assert!(said.ends_with(end), "{said}");
+        }
     }
 }

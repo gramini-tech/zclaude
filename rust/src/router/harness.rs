@@ -212,6 +212,7 @@ impl Host {
         let open = Open {
             id: id.clone(),
             cwd,
+            from: None,
             harness: Some(login.agent.clone()),
             profile: Some(login.profile.clone()),
             tier: None,

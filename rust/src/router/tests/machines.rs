@@ -13,6 +13,8 @@ use crate::link::{Links, Pace};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::router_state::{RouterState, hostname};
+use crate::session::block::Block;
+use crate::session::talk::Talk;
 use crate::sync::crypto::{create_device_key, encode_key, seal};
 use crate::sync::drive::Drive as _;
 use crate::sync::drive::memory::MemoryDrive;
@@ -71,6 +73,17 @@ impl Relay {
     }
 }
 
+fn write_state(home: &Home, port: u16) {
+    let state = RouterState {
+        pid: std::process::id(),
+        port,
+        token: TOKEN.into(),
+        host: hostname(),
+        started_at_ms: 1,
+    };
+    state.write(home).unwrap();
+}
+
 struct Joined {
     machine: Machine,
     relay: Relay,
@@ -97,15 +110,7 @@ impl Joined {
                 "CDECK_LISTEN=local\n"
             };
             std::fs::write(home.root().join("settings"), settings).unwrap();
-            RouterState {
-                pid: std::process::id(),
-                port: relay.port,
-                token: TOKEN.into(),
-                host: hostname(),
-                started_at_ms: 1,
-            }
-            .write(home)
-            .unwrap();
+            write_state(home, relay.port);
             let secrets = Secrets { home, env: &env };
             secrets.write(Secret::Vault, &encode_key(&KEY)).unwrap();
             state::update(home, label, |s| s.fsm.state = state::FsmState::Idle).unwrap();
@@ -409,4 +414,90 @@ fn a_record_counts_only_when_this_vault_sealed_it_under_its_own_name() {
         let files = drive.list().unwrap();
         assert_eq!(was_removed(&drive, &files, "one", &KEY), counts, "{text}");
     }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {
+    use crate::router::sessions::projects::tests::{git_in, repository};
+    let (_drive, a, b) = two(true).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    let person = |one: &Joined| one.home.root().parent().unwrap().to_owned();
+    repository(&person(&a));
+    let shop = person(&a).join("work/shop");
+    git_in(&shop, &["commit", "--quiet", "--allow-empty", "-m", "two"]);
+    let start = async |on: &Joined, id: &str, folder: Value, at: &str| {
+        let open = json!({"id": id, "cwd": folder, "at": at, "harness": "native"});
+        on.machine.call("POST", "start", TOKEN, &open).await
+    };
+
+    let (status, shown) = start(&a, "t1", json!(shop), "lab").await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(shown["at"], json!({"id": there, "label": "lab"}));
+    let note = shown["note"].as_str().unwrap();
+    assert!(
+        note.starts_with("lab") && note.contains("1 commit"),
+        "{note}"
+    );
+    let cloned = person(&b).join("work/shop");
+    assert_eq!(shown["opened"]["cwd"], json!(cloned));
+    assert!(cloned.join("web/a.txt").is_file());
+    let (status, shown) = start(&a, "t2", json!(shop.join("web")), "lab").await;
+    assert_eq!(status, 200, "{shown}");
+    let web = shown["opened"]["cwd"].as_str().unwrap();
+    assert!(web.ends_with("work/shop/web"), "{web}");
+
+    // A terminal opens it there and goes on with it there. It dials the daemon itself, not the
+    // relay that other machines come through.
+    write_state(&a.home, a.relay.to);
+    let (home, folder) = (a.home.clone(), shop.clone());
+    let told = tokio::task::spawn_blocking(move || {
+        let open = json!({"cwd": folder, "at": "lab", "harness": "native"});
+        let first = Talk::open(&home, "terminal", open).unwrap();
+        assert!(first.note.as_deref().unwrap().contains("1 commit"));
+        let (machine, _) = first
+            .name()
+            .split_once('/')
+            .map(|(m, id)| (m.to_owned(), id.to_owned()))
+            .unwrap();
+        let mut talk = Talk::resume(&home, "terminal", Some(&machine), first.id).unwrap();
+        assert_eq!(talk.waits().unwrap(), None);
+        talk.say(&[Block::text("Go.")]).unwrap();
+        let mut all = Vec::new();
+        talk.follow(&mut |event| {
+            all.push(event["event"].clone());
+            event["event"] != "ended"
+        })
+        .unwrap();
+        (machine, all)
+    });
+    let (machine, all) = tokio::time::timeout(Duration::from_secs(20), told)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(machine, there);
+    assert!(all.contains(&json!("said")), "{all:?}");
+
+    // From where it is not, by the name it has elsewhere.
+    git_in(&shop, &["push", "--quiet", "origin", "main"]);
+    let moved = person(&a).join("work/moved");
+    std::fs::rename(&shop, &moved).unwrap();
+    let (status, shown) = start(&a, "t3", json!("~/work/shop"), "").await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(shown["at"], Value::Null, "it is this machine");
+    assert!(shop.join("web/a.txt").is_file());
+
+    // What has no remote stays, and says so when it is sent away.
+    let notes = person(&a).join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    let (status, shown) = start(&a, "t4", json!(notes), "any").await;
+    assert_eq!((status, &shown["at"]), (200, &Value::Null), "{shown}");
+    let (status, why) = start(&a, "t5", json!(notes), "lab").await;
+    assert_eq!(status, 400, "{why}");
+    assert!(why["hint"].as_str().unwrap().contains("no remote"), "{why}");
+    let (status, _) = start(&a, "t6", json!(notes), "nobody").await;
+    assert_eq!(status, 404);
+    let (_, all) = a.machine.call("GET", "machines", TOKEN, &Value::Null).await;
+    assert!(all["most_room"].is_string(), "{all}");
 }

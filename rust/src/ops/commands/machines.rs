@@ -38,6 +38,13 @@ fn room(is: &Value) -> Vec<String> {
             total / GIGABYTE
         ));
     }
+    if let Some(room) = number("/room") {
+        says.push(match room {
+            0 => "room for no more teams".to_owned(),
+            1 => "room for 1 more team".to_owned(),
+            n => format!("room for {n} more teams"),
+        });
+    }
     says
 }
 
@@ -166,6 +173,8 @@ mod tests {
             said(&one, 1),
             "● lab     load 3.1 on 18 cores, 12 of 64 GB free, 1 team, 2 questions wait"
         );
+        one["is"]["room"] = json!(1);
+        assert!(said(&one, 1).contains("GB free, room for 1 more team, 1 team, 2"));
         assert!(said(&one, 2).ends_with("needs an update (it runs 0.8.0)"));
         one["up"] = json!(false);
         one["why"] = json!("no answer");

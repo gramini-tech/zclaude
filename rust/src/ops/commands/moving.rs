@@ -35,16 +35,17 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         name => format!(" as {name}"),
     };
     cli::success(&format!("Moved to {on}{account}. The new session is {id}."));
-    let goes_on = shown.pointer("/now/state").and_then(Value::as_str) == Some("working");
+    let state = shown.pointer("/now/state").and_then(Value::as_str);
+    let goes_on = matches!(state, Some("working" | "queued"));
     cli::info(&if goes_on {
         "It goes on with what was broken off; the old session is stopped and stays readable."
             .to_owned()
     } else {
-        // One of another machine is spoken to on the deck.
-        word.split_once('/').map_or_else(
-            || format!("Say what is next: cdeck run --resume {id} \"…\""),
-            |(machine, _)| format!("Say what is next: cdeck attach {machine}/{id}"),
-        )
+        let machine = word
+            .split_once('/')
+            .map(|(machine, _)| format!("{machine}/"));
+        let machine = machine.unwrap_or_default();
+        format!("Say what is next: cdeck run --resume {machine}{id} \"…\"")
     });
     Ok(exit::OK)
 }

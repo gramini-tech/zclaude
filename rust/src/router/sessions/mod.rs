@@ -3,8 +3,10 @@
 //! events come out, and a worker is started when there is something for one to do.
 
 mod children;
+pub mod door;
 pub mod http;
 mod moving;
+pub mod projects;
 pub mod removal;
 pub mod shelf;
 #[cfg(test)]
@@ -24,6 +26,7 @@ use tokio::sync::{Notify, broadcast, oneshot, watch};
 
 use crate::harness::seen::Seen;
 use crate::harness::{Delta, Place};
+use crate::link::facts::Memory;
 use crate::model::active::{AUTO_ACCOUNT, DEFAULT_ACCOUNT};
 use crate::model::api::{ApiError, Reply};
 use crate::model::env::Env;
@@ -41,6 +44,7 @@ use crate::session::order::{Order, Refused, What};
 use crate::session::pile::{INLINE_MAX, Piles};
 use crate::session::reading::{Glance, Now, Reading as _, State, live};
 use crate::session::worker::{self, Dial, Feed, HOLD, Orders, Queued, Settled, Work};
+use projects::Origin;
 
 /// How long whoever gives an order waits to hear that it was taken.
 const TAKEN: Duration = Duration::from_secs(10);
@@ -74,6 +78,8 @@ pub struct Sessions {
     tidied: Mutex<Option<Instant>>,
     /// Told when a session changed, for lists of them.
     changed: Box<dyn Fn(Value) + Send + Sync>,
+    /// What memory the machine has.
+    memory: fn() -> Option<Memory>,
 }
 
 /// What is known of a session while somebody has to do with it.
@@ -117,6 +123,7 @@ struct Starts {
     /// The log's size at the last start, and how many starts in a row found it so.
     size: u64,
     in_a_row: u32,
+    began: door::Began,
 }
 
 impl Default for Line {
@@ -185,7 +192,10 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Open {
     /// Chosen by the sender: the same twice is one session.
     pub id: SessionId,
+    /// `~/` in front is the person's folder on the machine that opens it.
     pub cwd: std::path::PathBuf,
+    /// Where the project comes from, for a machine that does not have the folder.
+    pub from: Option<Origin>,
     pub harness: Option<String>,
     pub profile: Option<String>,
     pub tier: Option<String>,
@@ -224,6 +234,15 @@ impl From<LogError> for ApiError {
     }
 }
 
+/// A test's machine cannot tell, so that nothing in it waits for the one it runs on.
+fn memory() -> Option<Memory> {
+    if cfg!(test) {
+        None
+    } else {
+        crate::link::facts::read().memory
+    }
+}
+
 impl Sessions {
     #[must_use]
     pub fn new(
@@ -242,6 +261,7 @@ impl Sessions {
             first: Mutex::default(),
             tidied: Mutex::default(),
             changed,
+            memory,
         }
     }
 
@@ -277,6 +297,13 @@ impl Sessions {
         options::check_tier(open.tier.as_deref())
             .and_then(|()| options::check(&known.options(Place::Headless), &set_in(&first)))
             .map_err(ApiError::invalid)?;
+        open.cwd = projects::whole(&self.env, &open.cwd);
+        if let Some(from) = &open.from
+            && open.cwd.is_absolute()
+            && !open.cwd.exists()
+        {
+            projects::clone(from, &open.cwd, &self.env)?;
+        }
         if !open.cwd.is_absolute() || !open.cwd.is_dir() {
             return Err(ApiError::invalid(format!(
                 "{} is not a folder here.",
@@ -440,15 +467,8 @@ impl Sessions {
         Ok(None)
     }
 
-    /// Start a worker if none is there.
-    fn ensure_worker(self: &Arc<Self>, id: &SessionId, line: &Arc<Line>) {
-        let Ok(dir) = log::dir_of(&self.home, id) else {
-            return;
-        };
-        let mut starts = locked(&line.starts);
-        if starts.running || log::is_live(&dir) {
-            return;
-        }
+    /// Start a worker; one that got nowhere three times is given up.
+    fn start(self: &Arc<Self>, id: &SessionId, line: &Arc<Line>, starts: &mut Starts, dir: &Path) {
         let size = std::fs::metadata(dir.join("log.jsonl")).map_or(0, |m| m.len());
         starts.in_a_row = if starts.size == size {
             starts.in_a_row + 1
@@ -457,12 +477,12 @@ impl Sessions {
         };
         starts.size = size;
         if starts.in_a_row > STARTS {
-            drop(starts);
             self.give_up(id, line);
             return;
         }
         starts.running = true;
-        drop(starts);
+        starts.began = Some(Instant::now());
+        locked(&line.told).0.clear();
         let (sessions, id, line) = (Arc::clone(self), id.clone(), Arc::clone(line));
         std::thread::spawn(move || sessions.mind(&id, &line));
     }
@@ -684,9 +704,12 @@ fn now_of(glance: &Glance, dir: &Path, is_live: bool) -> Now {
         _ => false,
     };
     if is_over {
-        now.state = State::Failed {
-            fault: Fault::new("Interrupted.").with_next("Say anything to go on."),
-        };
+        now.state = door::before(dir).map_or_else(
+            || State::Failed {
+                fault: Fault::new("Interrupted.").with_next("Say anything to go on."),
+            },
+            |before| State::Queued { before },
+        );
     }
     now
 }

@@ -6,13 +6,18 @@
 //! standard error it says one line, `exit <code>`, when the command ends; it stays while
 //! something the command left behind still runs.
 //!
+//! With `--alone` it first waits until no other heavy command runs on this machine ([`super::heavy`]),
+//! and says so in the output.
+//!
 //! With `--talk` the pipe is also the command's input, and its errors are kept apart from its
 //! output: a program that is spoken to, such as another harness.
 
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
-use std::process::{Command, ExitCode, Stdio};
+use std::path::Path;
+use std::process::{ChildStdin, Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// How long what is asked to end may take before it is made to.
@@ -20,7 +25,7 @@ const GRACE: Duration = Duration::from_secs(2);
 /// How often it is looked whether something the command left behind still runs.
 const LOOK: Duration = Duration::from_millis(500);
 
-/// `keep [--from <file> | --talk] -- <program> <argument>...`
+/// `keep [--alone <lock>] [--from <file> | --talk] -- <program> <argument>...`
 pub fn main(args: &[OsString]) -> ExitCode {
     match keep(args) {
         Ok(()) => ExitCode::SUCCESS,
@@ -37,8 +42,19 @@ fn say(line: &str) {
     let _ = err.flush();
 }
 
+/// What the end of the pipe has to end.
+#[derive(Default)]
+struct Kept {
+    leader: Option<u32>,
+    stdin: Option<ChildStdin>,
+}
+
 fn keep(args: &[OsString]) -> std::io::Result<()> {
     let bad = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, why.to_owned());
+    let (alone, args) = match args {
+        [flag, lock, rest @ ..] if flag == "--alone" => (Some(Path::new(lock)), rest),
+        all => (None, all),
+    };
     let (stdin, talks, command) = match args {
         [flag, file, dashes, command @ ..] if flag == "--from" && dashes == "--" => {
             (Stdio::from(File::open(file)?), false, command)
@@ -47,39 +63,80 @@ fn keep(args: &[OsString]) -> std::io::Result<()> {
             (Stdio::piped(), true, command)
         }
         [dashes, command @ ..] if dashes == "--" => (Stdio::null(), false, command),
-        _ => return Err(bad("usage: keep [--from <file> | --talk] -- <command>")),
+        _ => {
+            return Err(bad(
+                "usage: keep [--alone <lock>] [--from <file> | --talk] -- <command>",
+            ));
+        }
     };
     let (program, rest) = command.split_first().ok_or_else(|| bad("no command"))?;
+    let kept = Arc::new(Mutex::new(Kept::default()));
+    watch(Arc::clone(&kept));
+    // Held until everything the command left behind has ended.
+    let _turn = alone.map(my_turn).transpose()?;
     let mut child = Command::new(program);
     child.args(rest).stdin(stdin);
     if !talks {
         child.stderr(Stdio::from(same_output()?));
     }
     group::own(&mut child);
-    let mut child = child.spawn()?;
-    let leader = child.id();
-    let mut to_child = child.stdin.take();
-    // The worker is gone, or wants this ended.
-    std::thread::spawn(move || {
-        let mut piece = [0u8; 16 * 1024];
-        while let Ok(n @ 1..) = std::io::stdin().read(&mut piece) {
-            // One that does not listen any more is ended by the end of this input all the same.
-            if let Some(to) = &mut to_child
-                && to.write_all(piece.get(..n).unwrap_or_default()).is_err()
-            {
-                to_child = None;
-            }
-        }
-        drop(to_child);
-        group::end(leader, GRACE);
-        std::process::exit(0);
-    });
+    let (mut child, leader) = {
+        // The end of the pipe waits until there is something to end.
+        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut child = child.spawn()?;
+        let leader = child.id();
+        *kept = Kept {
+            leader: Some(leader),
+            stdin: child.stdin.take(),
+        };
+        (child, leader)
+    };
     let status = child.wait()?;
     say(&format!("exit {}", group::code(status)));
     while group::lives(leader) {
         std::thread::sleep(LOOK);
     }
     Ok(())
+}
+
+/// Wait for this command's turn on the machine.
+fn my_turn(lock: &Path) -> std::io::Result<File> {
+    let folder = std::env::current_dir().unwrap_or_default();
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    super::heavy::turn(lock, &name, |other| {
+        let whose = if other.is_empty() {
+            String::new()
+        } else {
+            format!(" in {other}")
+        };
+        let _ = writeln!(
+            std::io::stdout(),
+            "[cdeck: another heavy command runs on this machine{whose}; this one starts when it has ended]"
+        );
+    })
+}
+
+/// Pass on what comes, until the worker is gone or wants this ended.
+fn watch(kept: Arc<Mutex<Kept>>) {
+    std::thread::spawn(move || {
+        let held = || kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut piece = [0u8; 16 * 1024];
+        while let Ok(n @ 1..) = std::io::stdin().read(&mut piece) {
+            let mut kept = held();
+            // One that does not listen any more is ended by the end of this input all the same.
+            if let Some(to) = &mut kept.stdin
+                && to.write_all(piece.get(..n).unwrap_or_default()).is_err()
+            {
+                kept.stdin = None;
+            }
+        }
+        let mut kept = held();
+        kept.stdin = None;
+        if let Some(leader) = kept.leader {
+            group::end(leader, GRACE);
+        }
+        std::process::exit(0);
+    });
 }
 
 /// This process's standard output once more, for the command's errors.

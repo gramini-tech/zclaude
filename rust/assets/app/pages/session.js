@@ -13,6 +13,7 @@ import { createLog } from "./team-log.js";
 
 export const STATES = {
   working: ["⠸", "working"],
+  queued: ["…", "waits for room"],
   waiting: ["?", "waiting for you"],
   failed: ["!", "failed"],
   stopped: ["■", "stopped"],
@@ -213,10 +214,12 @@ function createTeam(called, actions, draft) {
     bannerText(view);
   }
 
-  /** The log's state, and what the daemon knows beside it: a turn whose worker is gone was interrupted. */
+  /** The log's state, and what the daemon knows beside it: a turn whose worker is gone was interrupted, or waits to start. */
   function stateNow(view) {
     const alive = row?.live ?? shown?.live;
     const failed = row?.now.state === "failed" && row.now.seq >= reading.seq;
+    const isQueued = (row ?? shown)?.now?.state === "queued";
+    if (isQueued && alive === false && view.state === "working") return { ...view, state: "queued" };
     const gone = alive === false && view.state === "working" && (!row || failed);
     const fault = failed ? row.now.fault : { what: "Interrupted.", next: "Say anything to go on." };
     return gone ? { ...view, state: "failed", fault } : view;

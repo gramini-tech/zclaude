@@ -64,6 +64,12 @@ function stateOfTeam({ lead, members }) {
   return members.some((row) => row.now.state === "waiting") ? "waiting" : lead.now.state;
 }
 
+/** What a team that has no place yet waits for. */
+const queueText = (before) =>
+  before > 0
+    ? `starts when there is room, after ${before} other ${before === 1 ? "team" : "teams"}`
+    : "starts when there is room";
+
 /** The inside of a team's card. */
 export function cardBody(team, overview, now) {
   const { lead, members } = team;
@@ -72,9 +78,9 @@ export function cardBody(team, overview, now) {
   const [symbol, word] = STATES[state] ?? ["·", state];
   const total = (lead.now.open ?? 0) + (lead.now.closed ?? 0);
   // The item in hand, else the first line of what it last said, else how it was asked for.
-  let doing = [lead.now.item, lead.now.last, lead.now.title].find(Boolean) || "no message yet";
-  if (state === "failed") doing = lead.now.fault?.what ?? doing;
-  else if (state === "waiting") doing = "waiting on you";
+  const does = [lead.now.item, lead.now.last, lead.now.title].find(Boolean) || "no message yet";
+  const instead = { failed: lead.now.fault?.what, waiting: "waiting on you", queued: queueText(lead.now.before) };
+  const doing = instead[state] ?? does;
   const away = isAway(lead);
   const facts = [
     away ? `as it was ${agoText(lead.at.seen_ms, now)}` : "",
@@ -97,11 +103,12 @@ export function cardBody(team, overview, now) {
 const gigabytes = (bytes) => Math.round(bytes / 2 ** 30);
 
 /** What a machine has room for, in words; what is not known is left out. */
-export function roomText({ load, cores, memory } = {}) {
+export function roomText({ load, cores, memory, room } = {}) {
   return [
     load === null || load === undefined ? "" : `load ${load < 10 ? load.toFixed(1) : Math.round(load)}`,
     cores ? `${cores} cores` : "",
     memory ? `${gigabytes(memory.free)} of ${gigabytes(memory.total)} GB free` : "",
+    Number.isSafeInteger(room) ? `room for ${room || "no"} more ${room === 1 ? "team" : "teams"}` : "",
   ]
     .filter(Boolean)
     .join(", ");
@@ -125,8 +132,11 @@ export function machineBody(one, api, now) {
   ];
 }
 
+/** In place of a machine's name: the daemon takes the one with the most room (link/start.rs). */
+const ANY = "any";
+
 /** The new-session form. The same intent keeps its ids, so a repeat after a lost reply opens one session. */
-function sessionForm(actions, machines) {
+function sessionForm(actions, machines, most) {
   const draft = { id: "", sayId: "" };
   const fresh = () => {
     draft.id = newId();
@@ -136,12 +146,13 @@ function sessionForm(actions, machines) {
   const folder = input("", { placeholder: "/path/to/project", list: "folders", autocomplete: "off", required: true });
   const folders = el("datalist", { id: "folders" });
   const reached = machines().filter((one) => one.up);
+  const roomiest = reached.find((one) => one.id === most());
+  const named = (one) => [one.label, roomText(one.is ?? {})].filter(Boolean).join(": ");
   // This machine has no name of its own in a path: it is asked directly.
-  const where = select(
-    reached.map((one) => [one.me ? "" : one.id, [one.label, roomText(one.is ?? {})].filter(Boolean).join(": ")]),
-    "",
-  );
-  const apiThere = () => (where.value ? actions.api.at(where.value) : actions.api);
+  const places = reached.map((one) => [one.me ? "" : one.id, named(one)]);
+  if (roomiest && reached.length > 1) places.unshift([ANY, `most room, now ${roomiest.label}`]);
+  const where = select(places, places[0]?.[0] ?? "");
+  const apiAt = (machine) => (machine ? actions.api.at(machine) : actions.api);
   const harness = select([["", "default"]], "");
   const words = el("textarea", {
     rows: 3,
@@ -166,33 +177,38 @@ function sessionForm(actions, machines) {
       return;
     }
     start.disabled = true;
-    note.textContent = "starting…";
+    note.textContent = "starting… (a project that is not there yet is cloned first)";
     try {
-      await apiThere().post("/sessions", { id: draft.id, cwd, ...(harness.value && { harness: harness.value }) });
+      const asked = { id: draft.id, cwd, at: where.value, ...(harness.value && { harness: harness.value }) };
+      const { at, note: told } = await actions.api.post("/start", asked);
       const prompt = words.value.trim();
       if (prompt) {
         const what = { do: "say", content: [{ kind: "text", text: prompt }] };
-        await sendOrder(apiThere(), draft.id, what, draft.sayId);
+        await sendOrder(apiAt(at?.id), draft.id, what, draft.sayId);
       }
       const { id } = draft;
       words.value = "";
       note.textContent = "";
       fresh();
-      await actions.open("session", where.value ? `${where.value}/${id}` : id);
+      const open = () => actions.open("session", at ? `${at.id}/${id}` : id);
+      // What is only here and did not go with the project has to be read before the page changes.
+      if (told) note.replaceChildren(el("span", { text: `${told} ` }), button("Open the session", open));
+      else await open();
     } catch (error) {
       note.textContent = error.message;
     }
     start.disabled = false;
   }
 
-  /** The folders and the harnesses of the machine that was chosen. */
+  /** The folders of the machine that was chosen, then those of the others, and its harnesses. */
   async function offer() {
     const there = where.value;
-    const chosen = machines().find((one) => (one.me ? "" : one.id) === there);
-    const cwds = new Set((chosen?.is?.teams ?? []).map((row) => row.opened.cwd));
+    const isChosen = (one) => (one.me ? "" : one.id) === there;
+    const all = machines().toSorted((a, b) => Number(isChosen(b)) - Number(isChosen(a)));
+    const cwds = new Set(all.flatMap((one) => (one.is?.teams ?? []).map((row) => row.opened.cwd)));
     folders.replaceChildren(...[...cwds].map((cwd) => el("option", { value: cwd })));
     try {
-      const { harnesses = [] } = await apiThere().get("/harnesses");
+      const { harnesses = [] } = await apiAt(there === ANY ? "" : there).get("/harnesses");
       // Another machine was chosen while this one answered.
       if (where.value !== there) return;
       const options = harnesses.map((one) => {
@@ -222,14 +238,14 @@ function sessionForm(actions, machines) {
   );
 }
 
-/** A fold that makes the form when it is first opened. `machines()` are those of the deck. */
-function newSession(actions, machines) {
+/** A fold that makes the form when it is first opened. `machines()` are those of the deck, `most()` the one with room. */
+function newSession(actions, machines, most) {
   const node = el("details", { class: "fold start" }, el("summary", { text: "+ New session" }));
   let form = null;
   node.addEventListener("toggle", () => {
     if (!node.open) return;
     if (!form) {
-      form = sessionForm(actions, machines);
+      form = sessionForm(actions, machines, most);
       node.append(form);
     }
     form.querySelector?.("input")?.focus();
@@ -265,7 +281,11 @@ export function createDeck(actions) {
   const endedFold = el("details", { class: "fold", hidden: true }, endedSummary, ended);
   const alert = el("p", { class: "sr", role: "alert" });
   const machines = el("ul", { class: "machines", "aria-label": "Machines" });
-  const starter = newSession(actions, () => last?.machines?.machines ?? []);
+  const starter = newSession(
+    actions,
+    () => last?.machines?.machines ?? [],
+    () => last?.machines?.most_room,
+  );
   const node = el(
     "div",
     { class: "deck" },

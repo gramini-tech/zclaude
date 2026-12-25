@@ -17,6 +17,7 @@ const BUTTON_OPTIONS = 3;
 const MARKS = Object.freeze({
   waiting: "$(question)",
   working: "$(sync~spin)",
+  queued: "$(watch)",
   failed: "$(error)",
   idle: "$(blank)",
   closed: "$(archive)",
@@ -150,6 +151,8 @@ function doingOf(team, now) {
     }
     case "working":
       return `working, ${last}`;
+    case "queued":
+      return "waits for room on its machine";
     case "failed":
       return `failed, ${last}`;
     case "away":
@@ -199,6 +202,38 @@ function pickRows({ rows, folder = null, now = Date.now() }) {
   );
   const folders = folder ? "this folder" : "name the folder";
   return [...listed, { label: "$(add) New session in this folder", description: folders, action: "new" }];
+}
+
+/**
+ * What a machine has room for, in words; what is not known is left out.
+ * @param {{load?: number | null, cores?: number | null, room?: number | null}} [is]
+ */
+function roomOf({ load, cores, room } = {}) {
+  return [
+    Number.isSafeInteger(room) ? `room for ${room || "no"} more ${room === 1 ? "team" : "teams"}` : "",
+    cores && Number.isFinite(load) ? `load ${load.toFixed(1)} on ${cores} cores` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/**
+ * Where a new session can work: this machine, the one with the most room when that is another, then
+ * the others that are reached. `at` is what `POST start` takes. Empty when there is only this one.
+ * @param {{machines?: Array<any>, most_room?: string} | null | undefined} deck `GET machines`
+ * @returns {Array<{label: string, description: string, at: string}>}
+ */
+function placesOf(deck) {
+  const reached = (deck?.machines ?? []).filter((one) => one.up);
+  if (reached.length < 2) return [];
+  const isMost = (one) => one.id === deck?.most_room;
+  return reached
+    .toSorted((a, b) => Number(b.me) - Number(a.me) || Number(isMost(b)) - Number(isMost(a)))
+    .map((one) => ({
+      label: one.me ? `${one.label} (this machine)` : one.label,
+      description: [isMost(one) ? "the most room" : "", roomOf(one.is)].filter(Boolean).join(": "),
+      at: one.me ? "" : one.id,
+    }));
 }
 
 /** The item's hover: the teams that wait and those that work, each by title and project. */
@@ -271,4 +306,15 @@ function optionButtons(ask) {
   }));
 }
 
-module.exports = { hoverOf, itemText, nameOf, pickRows, projectOf, questionOf, questionsOf, tallyOf, teamsOf };
+module.exports = {
+  hoverOf,
+  itemText,
+  nameOf,
+  pickRows,
+  placesOf,
+  projectOf,
+  questionOf,
+  questionsOf,
+  tallyOf,
+  teamsOf,
+};

@@ -294,6 +294,12 @@ async fn beyond(router: &Arc<Router>, request: Request<Incoming>, path: &str) ->
         if rest == "machines" && request.method() == http::Method::GET {
             return said(Ok(links.machines(router).await));
         }
+        if rest == "start" && request.method() == http::Method::POST {
+            return match json_body(request).await {
+                Ok(open) => said(links.start(router, open).await),
+                Err(refused) => refused,
+            };
+        }
         if let Some((machine, rest)) = rest.strip_prefix("at/").and_then(|r| r.split_once('/')) {
             let machine = crate::model::js::decode_uri_component(machine);
             return links.pass(router, &machine, rest, request).await;

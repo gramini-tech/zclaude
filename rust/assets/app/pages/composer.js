@@ -214,13 +214,15 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     /** Draw the buttons for a state and for what the harness can do. */
     update({ state, can: now, answering }) {
       can = now;
-      stop.hidden = !["working", "waiting"].includes(state);
+      stop.hidden = !["working", "queued", "waiting"].includes(state);
       compact.hidden = !can?.compact;
       rewind.hidden = !["talk", "talk_and_files"].includes(can?.rewind);
-      let hint = "Say something…";
-      if (answering) hint = "Your answer (Enter sends it)";
-      else if (state === "stopped") hint = "Continue…";
-      else if (state === "working") hint = can?.steer === "next_turn" ? "Read after this turn…" : "Steer the team…";
+      const hints = {
+        stopped: "Continue…",
+        queued: "Read when the team starts…",
+        working: can?.steer === "next_turn" ? "Read after this turn…" : "Steer the team…",
+      };
+      const hint = answering ? "Your answer (Enter sends it)" : (hints[state] ?? "Say something…");
       box.setAttribute("placeholder", hint);
       form.hidden = state === "closed";
     },

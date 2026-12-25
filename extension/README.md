@@ -77,7 +77,8 @@ one you talk to, and its questions count too.
 
 **cdeck: Sessions** lists the teams: those that wait first, then those that work, then the rest by last
 activity, this folder's first in each, and **New session in this folder**, which asks for the folder when
-the window has several. A team opens in the console tab, on its own page.
+the window has several, and for the machine when you have more than one: this one, then the one with the
+most room. The project is cloned there when it is missing. A team opens in the console tab, on its own page.
 
 Each question is asked once, in the window in front. A permission is a dialog with what was asked and
 the command in its own words, one button per grant, **Deny** and **Open**. A question that is one choice

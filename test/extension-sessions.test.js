@@ -86,6 +86,7 @@ const vscode = {
       this.id = id;
     }
   },
+  ProgressLocation: { Notification: 15 },
   Uri: { parse: (value) => ({ toString: () => value }) },
   workspace: {
     get workspaceFolders() {
@@ -100,6 +101,7 @@ const vscode = {
     onDidChangeWindowState: () => disposable(),
     createStatusBarItem: statusItem,
     createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
+    withProgress: (_options, task) => task(),
     showQuickPick: async (choices, options) => {
       editor.picks.push({ choices, options });
       return editor.answers.pick?.(choices, options) ?? null;
@@ -397,12 +399,39 @@ describe("the Sessions list", () => {
     assert.equal(editor.picks[1].options.placeHolder, "Which folder does the new session work in?");
     assert.equal(editor.picks[1].choices[1].label, "two");
     const [{ method, path, body }] = state.daemon.calls;
-    assert.deepEqual([method, path], ["POST", "sessions"]);
-    assert.deepEqual([HEX_ID.test(body.id), body.cwd, Object.keys(body).length], [true, "/work/two", 2]);
+    assert.deepEqual([method, path], ["POST", "start"]);
+    assert.deepEqual([HEX_ID.test(body.id), body.cwd, body.at], [true, "/work/two", ""]);
     assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/${body.id}`);
     editor.answers.pick = () => null;
     await sessions();
     assert.equal(state.daemon.calls.length, 1, "a cancel at the list sends nothing");
+  });
+
+  it("asks which machine when several are reached, this one first and then the one with the most room, and opens the page there", async () => {
+    const machine = (id, more) => ({ id, label: id, me: false, up: true, is: { teams: [], room: 2 }, ...more });
+    const machines = [machine("slow"), machine("away", { up: false }), machine("mac", { me: true }), machine("lab")];
+    state.daemon = fakeDaemon({
+      machines: { api: 1, most_room: "lab", machines },
+      "POST start": { at: { id: "lab", label: "lab" }, note: "lab works without 1 commit" },
+    });
+    editor.answers.pick = (items) => items.find((one) => one.action === "new") ?? items.find((one) => one.at === "lab");
+    await sessions();
+    const { choices } = editor.picks.at(-1);
+    assert.deepEqual(
+      choices.map((one) => [one.label, one.description, one.at]),
+      [
+        ["mac (this machine)", "room for 2 more teams", ""],
+        ["lab", "the most room: room for 2 more teams", "lab"],
+        ["slow", "room for 2 more teams", "slow"],
+      ],
+    );
+    const [{ path, body }] = state.daemon.calls;
+    assert.deepEqual([path, body.at], ["start", "lab"]);
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/lab/${body.id}`);
+    assert.match(editor.infos.at(-1).text, /lab works without 1 commit/u);
+    editor.answers.pick = (items) => items.find((one) => one.action === "new");
+    await sessions();
+    assert.equal(state.daemon.calls.length, 1, "a cancel at the machines sends nothing");
   });
 
   it("asks for a path when no folder is open", async () => {

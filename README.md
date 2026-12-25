@@ -877,6 +877,7 @@ cdeck run --in none "..."                # ... on the machine itself, where the 
 cdeck sessions                           # what is open, and the ids; the start of an id is enough
 cdeck attach 3f2a                        # see a session and talk to it here; Ctrl-C twice leaves it at work
 cdeck move 3f2a --as personal            # another account or harness goes on with its work
+cdeck run --at lab "..."                 # ... on another of your machines; "--at any" takes the one with the most room
 cdeck machines                           # your other machines: reached or not, their room, what waits there
 cdeck attach lab/3f2a                    # a session of another machine, on this terminal
 cdeck open                               # the deck in a browser
@@ -917,6 +918,12 @@ and keeps its history, where it was started. One that cannot be reached is shown
 TLS 1.3 with each other, each side holding the other's key from the vault, and one may ask another for its teams and
 nothing else: no account, setting or login. A machine that nobody can dial, behind NAT or with
 `CDECK_LISTEN=local`, dials out and is led over its own line. `cdeck machines remove <name>` cuts a lost one off.
+
+**A new team goes where there is room.** Choose a machine, or leave the choice to cdeck. The project is cloned there from
+its remote when it is missing, to the same place under the home folder, with that machine's own git sign-in; you are
+told what you have not pushed, since the team works without it. No machine is overrun: it takes one team for every 4 GB
+of memory, starts two at a time, and the rest wait in line with what you told them. Whole test suites and full builds
+run one at a time on a machine; name more such commands with `heavy = ["make release"]` in `.cdeck/project.toml`.
 
 **A question seldom stops the work.** Native says what it recommends. What can be undone it does at once, marked as
 assumed, and you can overturn it. What cannot be undone waits for you, while the other items go on.

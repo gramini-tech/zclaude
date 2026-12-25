@@ -23,6 +23,8 @@ const HOST = "127.0.0.1";
 
 /** How long one call may take. */
 const CALL_MS = 20_000;
+/** The same for a new session: its project may be cloned first, which the daemon gives half an hour. */
+const START_MS = 32 * 60_000;
 
 /** The daemon says `: alive` every 15 s; a stream silent for three beats is treated as gone. */
 const QUIET_MS = 45_000;
@@ -116,6 +118,7 @@ function connectionFailed(error) {
 
 /** One HTTP exchange, settled with the status and the JSON body (null when there is none). `path` is the whole path. */
 function send(daemon, method, path, body) {
+  const patience = path === `${PREFIX}start` ? START_MS : CALL_MS;
   const payload = body === undefined ? "" : JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const fail = (error) => reject(connectionFailed(error));
@@ -143,7 +146,7 @@ function send(daemon, method, path, body) {
       });
     });
     request.on("error", fail);
-    request.setTimeout(CALL_MS, () => request.destroy(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })));
+    request.setTimeout(patience, () => request.destroy(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })));
     request.end(payload || undefined);
   });
 }

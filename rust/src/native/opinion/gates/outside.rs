@@ -7,7 +7,7 @@ use super::{Held, squeezed, words};
 use crate::model::router_state::hostname;
 use crate::native::boot::project;
 use crate::native::command::parts;
-use crate::native::opinion::checks::is_whole;
+use crate::native::heavy;
 
 /// Programs that send what they are given to a database.
 const SQL: [&str; 9] = [
@@ -120,8 +120,7 @@ pub(super) fn takes_a_login(command: &str) -> Option<Held> {
 
 /// 07.7: heavy work runs where the project says (`heavy_work` in `project.toml`).
 pub(super) fn is_for_another_machine(root: &Path, command: &str) -> Option<Held> {
-    let is_heavy = is_whole(command) || parts(command).iter().any(|part| builds_all(part));
-    if !is_heavy {
+    if !heavy::is(root, command) {
         return None;
     }
     let host = project::read(&root.join(".cdeck"), "heavy_work")?;
@@ -136,17 +135,6 @@ pub(super) fn is_for_another_machine(root: &Path, command: &str) -> Option<Held>
             "the project runs its builds and test passes on {host} (`heavy_work`), and this is {here}"
         ),
     ))
-}
-
-fn builds_all(part: &str) -> bool {
-    let all = all_words(part);
-    let has = |word: &str| all.iter().any(|w| w == word);
-    match all.first().map(String::as_str) {
-        Some("cargo") => has("build") && (has("--release") || has("-r")),
-        Some("docker" | "podman" | "flutter") => has("build"),
-        Some("bitbake" | "xcodebuild") => true,
-        _ => false,
-    }
 }
 
 #[cfg(test)]

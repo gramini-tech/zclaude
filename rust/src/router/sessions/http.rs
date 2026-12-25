@@ -27,6 +27,8 @@ const IMAGE_MAX: usize = 3_700_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
     Harnesses,
+    /// The folders that teams worked in, and where each comes from.
+    Projects,
     Open,
     Show(SessionId),
     Order(SessionId),
@@ -54,6 +56,7 @@ impl Asked {
         let parts: Vec<&str> = path.split('/').collect();
         Some(match (method.as_str(), parts.as_slice()) {
             ("GET", ["harnesses"]) => Self::Harnesses,
+            ("GET", ["projects"]) => Self::Projects,
             ("POST", ["sessions"]) => Self::Open,
             ("GET", ["sessions", id]) => Self::Show((*id).into()),
             ("POST", ["sessions", id, "orders"]) => Self::Order((*id).into()),
@@ -113,6 +116,10 @@ pub async fn answer(
 ) -> Response<Body> {
     match asked {
         Asked::Harnesses => said(Ok(harnesses())),
+        Asked::Projects => {
+            let sessions = Arc::clone(sessions);
+            said(off(move || sessions.projects()).await)
+        }
         Asked::Show(id) => {
             let sessions = Arc::clone(sessions);
             said(off(move || sessions.show(&id)).await)

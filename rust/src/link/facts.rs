@@ -9,35 +9,55 @@ use serde_json::{Value, json};
 /// Read again at most this often, whoever asks.
 const KEPT: Duration = Duration::from_secs(10);
 
-static LAST: LazyLock<Mutex<Option<(Instant, Value)>>> = LazyLock::new(Mutex::default);
+static LAST: LazyLock<Mutex<Option<(Instant, Facts)>>> = LazyLock::new(Mutex::default);
 
 /// Bytes of memory: all of it, and what a new program could have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Memory {
-    total: u64,
-    free: u64,
+pub struct Memory {
+    pub total: u64,
+    pub free: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Facts {
+    pub load: Option<f64>,
+    pub memory: Option<Memory>,
+    pub cores: Option<usize>,
 }
 
 #[must_use]
-pub fn now() -> Value {
+pub fn read() -> Facts {
     let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((at, is)) = &*last
         && at.elapsed() < KEPT
     {
-        return is.clone();
+        return *is;
     }
     let (load, memory) = room();
-    let is = json!({
-        "api": super::API,
-        "version": env!("CARGO_PKG_VERSION"),
-        "os": std::env::consts::OS,
-        "arch": std::env::consts::ARCH,
-        "cores": std::thread::available_parallelism().ok().map(std::num::NonZero::get),
-        "load": load,
-        "memory": memory.map(|m| json!({ "total": m.total, "free": m.free })),
-    });
-    *last = Some((Instant::now(), is.clone()));
+    let cores = std::thread::available_parallelism();
+    let is = Facts {
+        load,
+        memory,
+        cores: cores.ok().map(std::num::NonZero::get),
+    };
+    *last = Some((Instant::now(), is));
     is
+}
+
+impl Facts {
+    /// As the API gives it.
+    #[must_use]
+    pub fn said(&self) -> Value {
+        json!({
+            "api": super::API,
+            "version": env!("CARGO_PKG_VERSION"),
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "cores": self.cores,
+            "load": self.load,
+            "memory": self.memory.map(|m| json!({ "total": m.total, "free": m.free })),
+        })
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -134,7 +154,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn this_machine_can_tell() {
-        let is = now();
+        let is = read().said();
         assert!(is["memory"]["total"].as_u64() > Some(1 << 20), "{is}");
         assert!(is["memory"]["free"].as_u64() <= is["memory"]["total"].as_u64());
         assert!(is["load"].is_f64() && is["cores"].is_u64(), "{is}");

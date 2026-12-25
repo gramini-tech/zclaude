@@ -33,7 +33,7 @@ pub(super) struct First {
 }
 
 impl Sessions {
-    fn opened(&self, id: &SessionId) -> Result<Opened, ApiError> {
+    pub(super) fn opened(&self, id: &SessionId) -> Result<Opened, ApiError> {
         Ok(log::ends(&log::dir_of(&self.home, id)?, 0)?.0)
     }
 
@@ -49,6 +49,7 @@ impl Sessions {
             sessions.open(Open {
                 id: start.id,
                 cwd: from.cwd,
+                from: None,
                 harness: Some(from.harness),
                 profile: from.profile,
                 tier: Some(start.tier),

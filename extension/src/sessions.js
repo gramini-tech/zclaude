@@ -9,10 +9,10 @@
 const { randomBytes } = require("node:crypto");
 const { basename, dirname } = require("node:path");
 const vscode = require("vscode");
-const { change, isDown, readView, settings, view } = require("./calls.js");
+const { ask, isDown, readView, settings, view } = require("./calls.js");
 const { folder, log, sayOutage, state, tell } = require("./host.js");
 const { openConsole, sessionHash } = require("./panel.js");
-const { nameOf, pickRows, questionOf, questionsOf } = require("./teams.js");
+const { nameOf, pickRows, placesOf, questionOf, questionsOf } = require("./teams.js");
 const { reportTooOld } = require("./terminal.js");
 
 /** An id of this editor's own, as the daemon makes its own: 16 random bytes as 32 hex characters. */
@@ -75,21 +75,21 @@ async function put(one, question) {
  * @param {{row: any, ask: any}} one
  * @param {object} value `{allow: n}`, `{deny: why}` or a form's fields
  */
-async function sendAnswer({ row, ask }, value) {
-  const what = `answer "${ask.title}"`;
+async function sendAnswer({ row, ask: asked }, value) {
+  const what = `answer "${asked.title}"`;
   // The daemon here passes on what is for another machine.
   const at = row.at ? `at/${encodeURIComponent(row.at.id)}/` : "";
   const path = `${at}sessions/${encodeURIComponent(row.opened.id)}/orders`;
   try {
-    const reply = await state.daemon.post(path, { id: freshId(), at: "editor", do: "answer", ask: ask.id, value });
+    const reply = await state.daemon.post(path, { id: freshId(), at: "editor", do: "answer", ask: asked.id, value });
     view().forget();
-    if (reply?.taken === false) tell(`Sent. The team has not taken its answer to "${ask.title}" yet.`);
+    if (reply?.taken === false) tell(`Sent. The team has not taken its answer to "${asked.title}" yet.`);
   } catch (error) {
     // Whatever it was, what is shown may have moved: it is read again.
     view().forget();
     if (isDown(error)) sayOutage(error);
     else if (error.kind === "refused" && [404, 409].includes(error.status))
-      tell(`cdeck: "${ask.title}": ${error.message}.`);
+      tell(`cdeck: "${asked.title}": ${error.message}.`);
     else {
       log(error.stack ?? error.message);
       tell(`Could not ${what}: ${error.message}${error.hint ? ` ${error.hint}` : ""}`, "error");
@@ -134,12 +134,26 @@ function openTeam(id) {
   return openConsole({ hash: sessionHash(id) });
 }
 
-/** Start a session in this folder (asked for when the window has several), then open its page. */
+/** Start a session in this folder (asked for when the window has several), on the machine that is chosen, then open its page. */
 async function newSession() {
   const cwd = await folderToOpen();
   if (!cwd) return;
+  const { machines } = await view().current();
+  const places = placesOf(machines);
+  // With one machine there is nothing to choose.
+  const place =
+    places.length === 0
+      ? { at: "" }
+      : await vscode.window.showQuickPick(places, { placeHolder: "Which machine does the new session work on?" });
+  if (!place) return;
   const id = freshId();
-  if (await change("POST", "sessions", { id, cwd }, "start a session")) await openTeam(id);
+  const { ok, reply } = await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: "cdeck: starting the session" },
+    () => ask("POST", "start", { id, cwd, at: place.at }, "start a session"),
+  );
+  if (!ok) return;
+  if (reply?.note) tell(reply.note);
+  await openTeam(reply?.at ? `${reply.at.id}/${id}` : id);
 }
 
 /** The folder a new session works in: the window's one, a choice among its several, or a path. */

@@ -37,6 +37,8 @@ struct Asked {
     mode: Option<String>,
     profile: Option<String>,
     resume: Option<String>,
+    /// The machine to open it on: its name, or `any` for the one with the most room.
+    at: Option<String>,
     /// The container image to work in.
     image: Option<String>,
 }
@@ -66,6 +68,7 @@ fn parse(args: &[String]) -> Result<Asked, CliError> {
             "--profile" => &mut asked.profile,
             "--resume" => &mut asked.resume,
             "--in" => &mut asked.image,
+            "--at" => &mut asked.at,
             flag if flag.starts_with("--") => {
                 return Err(CliError::usage(format!("`cdeck run` has no {flag}."))
                     .with_hint("`cdeck help run` lists its options."));
@@ -112,7 +115,10 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     let home = super::home(env)?;
     let _ = crate::launch::ensure_router(&home, env, START);
     let mut talk = session(&home, &asked)?;
-    let id = talk.id.clone();
+    let name = talk.name();
+    if let Some(note) = &talk.note {
+        cli::warn(note);
+    }
     let mut watch = Watch {
         item: talk.say(&[Block::text(&asked.prompt)])?,
         json: asked.json,
@@ -121,9 +127,14 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         end: None,
     };
     stop_on_ctrl_c(talk.clone());
+    if watch.steps
+        && let Ok(Some(waits)) = talk.waits()
+    {
+        cli::info(&waits);
+    }
     talk.follow(&mut |value| watch.take(value))?;
     if watch.steps {
-        cli::info(&format!("Go on with it: cdeck run --resume {id} \"…\""));
+        cli::info(&format!("Go on with it: cdeck run --resume {name} \"…\""));
     }
     match watch.end {
         Some(End::Turn(TurnEnd::Done)) | None => Ok(exit::OK),
@@ -137,7 +148,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
             WAITING,
             format!("It waits for an answer: {title}"),
         )
-        .with_hint(format!("The session is {id}; answer it in `cdeck open`."))),
+        .with_hint(format!("The session is {name}; answer it in `cdeck open`."))),
     }
 }
 
@@ -200,9 +211,14 @@ fn set(all: &[(&str, &Option<String>)]) -> Value {
 
 /// Open the session, or find the one to go on with.
 fn session(home: &Home, asked: &Asked) -> Result<Talk, CliError> {
-    if let Some(id) = &asked.resume {
-        let id = super::session_of(&Client::connect(home)?, id)?;
-        let talk = Talk::resume(home, AT, id)?;
+    if let Some(word) = &asked.resume {
+        if asked.at.is_some() {
+            return Err(CliError::usage("A session stays on its machine.")
+                .with_hint("Name it with its machine: --resume <machine>/<session>."));
+        }
+        let (_, id) = super::session_at(Client::connect(home)?, word)?;
+        let machine = word.split_once('/').map(|(machine, _)| machine.trim());
+        let talk = Talk::resume(home, AT, machine, id)?;
         let values = set(&[
             (TIER, &asked.tier),
             (EFFORT, &asked.effort),
@@ -216,7 +232,7 @@ fn session(home: &Home, asked: &Asked) -> Result<Talk, CliError> {
     let cwd = std::env::current_dir()?;
     let open = json!({
         "cwd": cwd, "harness": asked.on, "tier": asked.tier, "profile": asked.profile,
-        "image": asked.image, "set": set(&[(EFFORT, &asked.effort), (MODE, &asked.mode)]),
+        "at": asked.at, "image": asked.image, "set": set(&[(EFFORT, &asked.effort), (MODE, &asked.mode)]),
     });
     Ok(Talk::open(home, AT, open)?)
 }
@@ -357,6 +373,8 @@ mod tests {
             "--effort=low",
             "--mode",
             "plan",
+            "--at",
+            "any",
             "--",
             "--now",
         ]))
@@ -370,6 +388,7 @@ mod tests {
                 tier: Some("T3".into()),
                 effort: Some("low".into()),
                 mode: Some("plan".into()),
+                at: Some("any".into()),
                 ..Asked::default()
             }
         );

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createDeck, inbox, machineBody, teamsOf, useText } from "../rust/assets/app/pages/deck.js";
+import { createDeck, inbox, machineBody, roomText, teamsOf, useText } from "../rust/assets/app/pages/deck.js";
 import { createApi } from "../rust/assets/app/api.js";
 import { buttonNamed, read } from "./console-dom.js";
 import { installFakeDocument, NOW, settled } from "./console-world.js";
@@ -256,9 +256,12 @@ test("deck: a machine says its room, that it is older, or that it was never reac
 
 test("deck: a new session is started on the machine that is chosen, and its page is opened there", async () => {
   const calls = [];
+  const started = { opened: {}, at: { id: "id-lab", label: "lab" }, note: "lab works without 1 commit" };
   const fetchFn = async (url, init) => {
-    calls.push([init.method, url.split("/__cdeck/api", 2)[1]]);
-    return { ok: true, status: 200, text: async () => '{"harnesses":[{"id":"native"}]}' };
+    const path = url.split("/__cdeck/api", 2)[1];
+    calls.push([init.method, path, init.body && JSON.parse(init.body)]);
+    const reply = path === "/start" ? started : { harnesses: [{ id: "native" }] };
+    return { ok: true, status: 200, text: async () => JSON.stringify(reply) };
   };
   const opened = [];
   const deck = createDeck({
@@ -268,7 +271,9 @@ test("deck: a new session is started on the machine that is chosen, and its page
     },
   });
   const others = [there("lab", [row("fw")]), there("gone", [], { up: false })];
-  deck.update(data([row("web")], {}, others), NOW);
+  const seen = data([row("web")], {}, others);
+  seen.machines.most_room = "id-lab";
+  deck.update(seen, NOW);
   const [fold] = deck.node.byClass("start");
   fold.open = true;
   fold.dispatch("toggle");
@@ -276,7 +281,7 @@ test("deck: a new session is started on the machine that is chosen, and its page
   const [where] = fold.byTag("SELECT");
   assert.deepEqual(
     where.byTag("OPTION").map((option) => option.getAttribute("value")),
-    ["", "id-lab"],
+    ["any", "", "id-lab"],
     "one that is not reached cannot be chosen",
   );
   const folders = () =>
@@ -284,16 +289,38 @@ test("deck: a new session is started on the machine that is chosen, and its page
       .byTag("DATALIST")[0]
       .byTag("OPTION")
       .map((option) => option.getAttribute("value"));
-  assert.deepEqual(folders(), ["/w/web"]);
+  assert.equal(where.value, "any", "the machine with the most room is proposed");
+  assert.deepEqual(folders(), ["/w/web", "/w/fw"]);
   where.value = "id-lab";
   where.dispatch("change");
   await settled();
-  assert.deepEqual(folders(), ["/w/fw"], "the folders are that machine's");
+  assert.deepEqual(folders(), ["/w/fw", "/w/web"], "that machine's folders come first");
   fold.byTag("INPUT")[0].value = "/w/fw";
+  fold.byTag("TEXTAREA")[0].value = "go";
   fold.byTag("FORM")[0].dispatch("submit");
   await settled();
-  const [method, path] = calls.at(-1);
-  assert.deepEqual([method, path], ["POST", "/at/id-lab/sessions"]);
+  const [start, say] = calls.filter(([method]) => method === "POST");
+  assert.deepEqual([start[1], start[2].cwd, start[2].at], ["/start", "/w/fw", "id-lab"]);
+  assert.equal(say[1], `/at/id-lab/sessions/${start[2].id}/orders`, "the prompt goes to where the session is");
+  assert.match(read(fold), /lab works without 1 commit/u);
+  assert.equal(opened.length, 0, "the page stays until that was read");
+  buttonNamed(fold, "Open the session").dispatch("click");
+  await settled();
   assert.equal(opened[0][0], "session");
-  assert.match(opened[0][1], /^id-lab\/[0-9a-f]{32}$/u);
+  assert.equal(opened[0][1], `id-lab/${start[2].id}`);
+});
+
+test("deck: a team that has no place yet says what it waits for, and a machine how many more it takes", () => {
+  const { deck } = deckOf();
+  const waits = (before) => {
+    const team = row("web", { state: "queued" });
+    team.now.before = before;
+    deck.update(data([team]), NOW);
+    return read(deck.node.byClass("team")[0]);
+  };
+  assert.match(waits(0), /starts when there is room/u);
+  assert.match(waits(2), /starts when there is room, after 2 other teams/u);
+  assert.equal(roomText({ room: 3 }), "room for 3 more teams");
+  assert.equal(roomText({ room: 1 }), "room for 1 more team");
+  assert.equal(roomText({ room: 0 }), "room for no more teams");
 });

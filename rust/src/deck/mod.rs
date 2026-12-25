@@ -309,6 +309,9 @@ impl Deck {
                     self.print_note(&text);
                 }
                 self.can = can;
+                if let Some(waits) = crate::session::talk::queued(&shown) {
+                    self.print_note(&waits);
+                }
                 self.options = shown
                     .get("options")
                     .and_then(|o| serde_json::from_value(o.clone()).ok())

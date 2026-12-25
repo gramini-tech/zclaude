@@ -212,6 +212,20 @@ test("session page: a turn whose worker is gone is shown as interrupted, not as 
   }
 });
 
+test("session page: a team that waits for room says so, and can be called off", async () => {
+  const waits = { state: "queued", before: 1 };
+  for (const teams of [[], [{ ...row("s1", waits), live: false }]]) {
+    const page = await open([{ event: "opened", ...opened() }, said], shown({ live: false, now: waits }), teams);
+    try {
+      const [pill] = page.node.byClass("state");
+      assert.equal(pill.textContent, "… waits for room");
+      assert.equal(buttonNamed(page.node, "■ Stop").hidden, false);
+    } finally {
+      page.stop();
+    }
+  }
+});
+
 test("session page: plain words answer the one question that stands in the way", () => {
   const text = { id: "t", want: { kind: "text" } };
   assert.equal(answeredByWords([text]).value("x"), "x");

@@ -1293,6 +1293,10 @@ main:has(.team-page) {
   color: var(--accent);
 }
 
+.sym.queued {
+  color: var(--muted);
+}
+
 .sym.waiting,
 .sym.stopped {
   color: var(--warn);

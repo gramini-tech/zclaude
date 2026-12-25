@@ -14,7 +14,7 @@ use super::{Links, facts};
 use crate::model::api::ApiError;
 use crate::router::server::{Body, Router, api, feed, said};
 use crate::router::sessions::http::{Asked, answer as about_sessions, off};
-use crate::router::sessions::shelf;
+use crate::router::sessions::{door, shelf};
 
 pub async fn answer(router: &Arc<Router>, request: Request<Incoming>) -> Response<Body> {
     let path = request.uri().path().to_owned();
@@ -39,11 +39,18 @@ pub async fn answer(router: &Arc<Router>, request: Request<Incoming>) -> Respons
 /// What this machine is, how much room it has, and its teams.
 pub(super) async fn machine(router: &Arc<Router>) -> Value {
     let home = router.home.clone();
+    let sessions = router.sessions.clone();
     let read = off(move || {
-        let mut is = facts::now();
+        let facts = facts::read();
+        let mut is = facts.said();
         if let (Some(is), Some(home)) = (is.as_object_mut(), home) {
             let home = crate::model::paths::Home::at(home);
             is.insert("teams".to_owned(), shelf::list(&home).into());
+            let (at_work, waiting) = sessions.map_or((0, 0), |sessions| sessions.at_work());
+            is.insert(
+                "room".to_owned(),
+                json!(door::room(at_work, waiting, &facts)),
+            );
         }
         Ok(is)
     });

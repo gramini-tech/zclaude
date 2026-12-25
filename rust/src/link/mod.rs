@@ -9,6 +9,7 @@
 //! | [`keeper`] | dialling, being dialled, and dialling again |
 //! | [`served`] | what another machine may ask of this one |
 //! | [`facts`] | what this machine is and has room for |
+//! | [`start`] | a new team, on the machine that has room for it |
 //!
 //! A machine asks another on a line that either of them dialled. One that nobody can dial (behind
 //! NAT, or listening to itself alone) is given its orders on lines that it dialled itself.
@@ -19,6 +20,7 @@ pub mod keeper;
 pub mod key;
 pub mod line;
 pub mod served;
+pub mod start;
 pub mod tls;
 
 use std::collections::{HashMap, HashSet};
@@ -145,7 +147,9 @@ impl Links {
             "seen_ms": crate::model::time::now_ms(), "why": fault, "is": served::machine(router).await,
         })];
         all.extend(lines.iter().map(|line| line.row()));
-        json!({ "api": API, "machines": all })
+        // What a surface proposes for a new team.
+        let most = start::with_most_room(&all).and_then(|row| row.get("id").cloned());
+        json!({ "api": API, "machines": all, "most_room": most })
     }
 
     /// Pass a call on to the machine called `name`, and its answer back as it comes.

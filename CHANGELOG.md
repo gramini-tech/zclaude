@@ -27,6 +27,12 @@ The program, its folder, its variables, its services and its extension are calle
   other's key; a machine that cannot be dialled dials out itself. What cannot be reached is shown with its age.
 - `cdeck machines` lists them with their load, free memory and what waits there, `cdeck attach <machine>/<session>` opens
   one of their sessions, and `cdeck machines remove` takes a lost machine out for good.
+- **A new team on any machine.** The deck, the VS Code list and `cdeck run --at <machine>|any` start one where you choose
+  or where there is the most room. A missing project is cloned from its remote, and what was not pushed is named. A
+  machine takes one team for every 4 GB of memory and starts two at a time; the rest are queued and keep what they were
+  told. `cdeck run --resume <machine>/<session>` goes on with one from here.
+- Whole test suites and full builds of Native sessions run one at a time on a machine; `heavy = ["..."]` in
+  `.cdeck/project.toml` adds commands.
 - A project's sessions work in a podman container when its `.cdeck/project.toml` has a `[box]`: built from the project's
   own recipe, with the machine's GPU, USB and other devices, all of its memory and processors or a part of them, and a
   home folder that stays. A machine adds to it in a file of its own. `cdeck box` says what a project's sessions get and
