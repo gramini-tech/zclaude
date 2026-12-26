@@ -286,6 +286,15 @@ fn under_check(work: &Work<'_>, path: &Path) -> Option<Held> {
     ))
 }
 
+/// What a tool writes for itself and writes again when it is gone, whoever names it.
+const REBUILT: [&str; 5] = [
+    ".tsbuildinfo",
+    ".eslintcache",
+    ".stylelintcache",
+    ".pyc",
+    ".log",
+];
+
 /// 02.4: a file that is marked critical, or that others use, is not deleted without the person.
 fn deletion(work: &Work<'_>, root: &Path, path: &Path) -> Option<Held> {
     let inside = crate::model::spelling::worded(path.strip_prefix(root).ok()?);
@@ -306,7 +315,7 @@ fn deletion(work: &Work<'_>, root: &Path, path: &Path) -> Option<Held> {
             ),
         ));
     }
-    if !path.is_file() {
+    if !path.is_file() || REBUILT.iter().any(|end| inside.ends_with(end)) {
         return None;
     }
     let found = references(root, &inside, &[]);

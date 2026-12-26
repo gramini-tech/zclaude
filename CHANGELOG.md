@@ -22,6 +22,7 @@ The program, its folder, its variables, its services and its extension are calle
 - A `cdeck` started inside a session of a profile from before the move no longer takes that profile's folder for
   `~/.claude`, whose files the profiles share.
 - Native stops its own programs by a pattern that ends in `$` without asking you first.
+- Native deletes a tool's own cache, such as `tsconfig.tsbuildinfo`, without asking because a document names it.
 - The check of Native's last message against its commands answers in seconds: it asks for little thought, has room to
   finish, and passes over a claim whose proof was only cut from what the check is shown.
 - After a hook or a check sends Native back, its last message is again the whole account of the work.

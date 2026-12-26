@@ -121,6 +121,12 @@ fn a_file_that_others_name_or_that_is_marked_is_not_deleted_unasked() {
         "a word in a sentence is no use of it"
     );
     assert_eq!(ask(&log, "not-there.py"), None);
+    // A cache that a tool writes again may go, though a document names it; a setting may not.
+    for (file, is_asked) in [("tsconfig.tsbuildinfo", false), ("tsconfig.json", true)] {
+        std::fs::write(log.cwd.join(file), "{}\n").unwrap();
+        std::fs::write(log.cwd.join("lint.md"), format!("Uses `{file}`.\n")).unwrap();
+        assert_eq!(ask(&log, file).is_some(), is_asked, "{file}");
+    }
     let by_command = Act::run("cd . && rm -f ingest.py", None);
     let held = gate(&log.work(), &log.cwd, &by_command);
     assert_eq!(rule(held), Some(("02.4", true)));
