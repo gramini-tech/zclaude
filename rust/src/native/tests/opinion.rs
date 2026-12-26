@@ -33,6 +33,9 @@ async fn a_message_that_claims_more_than_the_commands_show_gets_one_note() {
     let notes = told(&rig, "rule.14.2");
     assert_eq!(notes.len(), 1, "one round of it, not two: {notes:?}");
     assert!(notes[0].contains("\"all tests pass\" (no test was run)"));
+    // Its next message is the one that is shown, so it is asked for the whole account.
+    let account = told(&rig, "account");
+    assert_eq!(account.len(), 1, "{account:?}");
     assert!(
         rig.last_words()
             .contains("claims more than the commands show")

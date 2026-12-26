@@ -22,6 +22,11 @@ The program, its folder, its variables, its services and its extension are calle
 - A `cdeck` started inside a session of a profile from before the move no longer takes that profile's folder for
   `~/.claude`, whose files the profiles share.
 - Native stops its own programs by a pattern that ends in `$` without asking you first.
+- The check of Native's last message against its commands answers in seconds: it asks for little thought, has room to
+  finish, and passes over a claim whose proof was only cut from what the check is shown.
+- After a hook or a check sends Native back, its last message is again the whole account of the work.
+- Native is told when an edit takes out or rewrites what a test asserted before the work began, also where no test was
+  red; assertions of Python's `unittest` count now.
 - `cdeck self restore-home` gives the machine back to 0.7.0. Accounts of a kind that 0.7.0 does not know, which it would
   delete, are set aside and come back with the next move.
 - For this one release the daemon also reads the variables, headers and paths that a session opened by 0.7.0 sends.

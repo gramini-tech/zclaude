@@ -649,6 +649,10 @@ async fn hooks_are_heard_at_each_moment_of_a_turn() {
     assert_eq!((rig.requests().len(), rig.end()), (2, TurnEnd::Done));
     assert!(rig.requests()[0].contains("the house has rules"));
     assert!(rig.last_words().contains("run the check"));
+    assert!(
+        rig.last_words()
+            .contains("give the whole account of the work again")
+    );
     // A prompt that is refused reaches no model, and does not come back with the next one.
     let content = vec![Block::text("the forbidden thing")];
     rig.order(What::Say { content }).unwrap();

@@ -17,8 +17,11 @@ use crate::session::event::{Body, Call, ListChange, RunEnd, Was};
 use crate::session::ids::ItemId;
 use crate::session::reading::Glance;
 
+mod loosened;
 mod same;
 
+/// How much of a command a line shows.
+const NAME: usize = 160;
 /// How many lines and names are shown.
 pub const SHOWN: usize = 5;
 
@@ -67,7 +70,7 @@ type Check = fn(&Work<'_>, &Step<'_>) -> Option<Note>;
 const CHECKS: [Check; 8] = [
     two_fixes,
     test_never_red,
-    loosened_test,
+    loosened::check,
     raised_timeout,
     old_home,
     formatted_others,
@@ -96,6 +99,15 @@ fn cut(text: &str, max: usize) -> String {
     text.trim().chars().take(max).collect()
 }
 
+/// A command as a line names it: a script given on the line is not told again.
+fn named(key: &str) -> String {
+    let mut name = cut(key, NAME);
+    if name.len() < key.len() {
+        name.push_str(" ..");
+    }
+    name
+}
+
 /// The same check fails a third time with edits between.
 fn two_fixes(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     let key = now.key()?;
@@ -118,7 +130,8 @@ fn two_fixes(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     // Once: at the third.
     (fails == 2 && edited).then(|| {
         let text = format!(
-            "`{key}` failed a third time with fixes between. Stop: write down what each attempt proved, measure the mechanism, then design the fix for the whole path."
+            "`{}` failed a third time with fixes between. Stop: write down what each attempt proved, measure the mechanism, then design the fix for the whole path.",
+            named(&key)
         );
         Note::new("08.21", Wants::Leave, vec![key], text)
     })
@@ -139,7 +152,8 @@ fn test_never_red(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     let was_red = runs.any(|s| s.key().as_ref() == Some(&key) && is_failed(s));
     (!was_red).then(|| {
         let text = format!(
-            "`{key}` was never seen red, so it proves nothing yet: break the code once, show that it fails with a named assertion, and put it back."
+            "`{}` was never seen red, so it proves nothing yet: break the code once, show that it fails with a named assertion, and put it back.",
+            named(&key)
         );
         Note::new("04.11", Wants::Change, vec![key], text)
     })
@@ -152,34 +166,6 @@ fn is_test_file(path: &str) -> bool {
     parts.iter().any(|p| path.contains(p)) || name.starts_with("test")
 }
 
-const ASSERTIONS: [&str; 13] = [
-    "assert",
-    "expect(",
-    "expect.",
-    "require.",
-    "require_",
-    "must_",
-    "should",
-    "fail(",
-    "it(",
-    "test(",
-    "#[test]",
-    "#[tokio::test]",
-    "t.fatal",
-];
-const SKIPS: [&str; 11] = [
-    "#[ignore",
-    ".skip(",
-    "xit(",
-    "xdescribe(",
-    ".todo(",
-    "@disabled",
-    "@skip",
-    "mark.skip",
-    "mark.xfail",
-    ".only(",
-    "skipif",
-];
 const TOLERANCES: [&str; 7] = [
     "tolerance",
     "epsilon",
@@ -216,45 +202,6 @@ fn raises(old: &[(usize, String)], text: &str) -> bool {
         .any(|(said, was)| said == says && number > was)
 }
 
-/// After a red, an edit takes an assertion out of a test, raises a tolerance or adds a skip.
-fn loosened_test(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
-    if now.touched.is_empty() {
-        return None;
-    }
-    let is_red = |s: &Step<'_>| is_failed(s) && s.shows() == Some(Shows::Test);
-    if !work.steps().iter().any(is_red) {
-        return None;
-    }
-    let asserts = |(_, text): &&(usize, String)| {
-        let text = text.trim_start();
-        ASSERTIONS.iter().any(|a| text.starts_with(a))
-    };
-    let changes = work.changes(now).into_iter();
-    changes
-        .filter(|c| is_test_file(&c.path))
-        .find_map(|change| {
-            let left = change.added.iter().filter(asserts).count();
-            let gone = change.removed.iter().filter(asserts).nth(left);
-            let loosens = |line: &(usize, String)| {
-                if names_any(&line.1, &SKIPS) {
-                    return Some("adds a skip");
-                }
-                (raises(&change.removed, &line.1) && names_any(&line.1, &TOLERANCES))
-                    .then_some("raises a tolerance")
-            };
-            let mut added = change.added.iter();
-            let (what, (line, text)) = gone
-                .map(|line| ("takes an assertion out", line))
-                .or_else(|| added.find_map(|line| Some((loosens(line)?, line))))?;
-            let text = format!(
-                "after a red, the edit to {} {what} (line {line}: `{}`). Fix the system, or say that its contract changes and change system and test together.",
-                change.path,
-                cut(text, 120)
-            );
-            Some(Note::new("04.7", Wants::Change, vec![change.path], text))
-        })
-}
-
 /// Whether a command ran past its time: it was ended, or left to go on in the background.
 fn went_long(step: &Step<'_>) -> bool {
     let is_meant = step.input.get("background") == Some(&Value::Bool(true));
@@ -289,7 +236,10 @@ fn raised_timeout(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     let last = before.find(|s| s.key().as_ref() == Some(&key))?;
     let seconds = |s: &Step<'_>| s.input.get("seconds").and_then(Value::as_f64);
     (went_long(last) && seconds(now) > seconds(last)).then(|| {
-        let text = format!("`{key}` ran past its time and was now given more. {ADVICE}");
+        let text = format!(
+            "`{}` ran past its time and was now given more. {ADVICE}",
+            named(&key)
+        );
         Note::new("02.19", Wants::Change, vec![key], text)
     })
 }
@@ -413,14 +363,14 @@ fn wide_rerun(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
         .find(|s| s.shows() == Some(Shows::Test))
         .filter(|s| is_failed(s))?;
     let failed = failed_names(&red.said());
-    let named = if failed.is_empty() {
+    let names = if failed.is_empty() {
         String::new()
     } else {
         format!(" ({})", failed.join(", "))
     };
     let text = format!(
-        "the whole suite ran again after `{}` failed{named}: run the failed ones, and the tests whose inputs the fix changed.",
-        red.key().unwrap_or_default()
+        "the whole suite ran again after `{}` failed{names}: run the failed ones, and the tests whose inputs the fix changed.",
+        named(&red.key().unwrap_or_default())
     );
     Some(Note::new("04.5", Wants::Leave, vec![key], text))
 }
@@ -480,7 +430,8 @@ pub fn red_behind(work: &Work<'_>) -> Vec<Body> {
         open.any(|i| i.text.contains(check))
     };
     left_red(work)
-        .into_iter()
+        .iter()
+        .map(|check| named(check))
         .filter(|check| !is_listed(check))
         .enumerate()
         .flat_map(|(n, check)| {

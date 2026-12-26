@@ -116,7 +116,7 @@ fn after_a_red_no_test_gets_looser() {
         test.replace("0.1", "0.5"),
         format!("#[ignore]\n{test}"),
     ];
-    for after in &breaches {
+    for (after, says) in breaches.iter().zip(["b);`", "0.5;`", "ignore]`"]) {
         let mut log = Log::new();
         log.shell("cargo test", 1, "");
         assert_eq!(
@@ -124,12 +124,16 @@ fn after_a_red_no_test_gets_looser() {
             ["04.7"],
             "{after}"
         );
-        // The twin: no red before it.
+        // The twin: no red before it. What stood there before this work is held even so.
         let mut log = Log::new();
         log.shell("cargo test", 0, "");
-        assert_eq!(
-            rules(&edit(&mut log, "tests/t.rs", Some(test), after)),
-            NONE
+        let notes = edit(&mut log, "tests/t.rs", Some(test), after);
+        let is_promise = says == "b);`";
+        assert_eq!(notes.len(), usize::from(is_promise), "{notes:?}");
+        assert!(
+            notes
+                .iter()
+                .all(|n| n.text.contains("before this work") && n.text.contains(says))
         );
     }
     let mut log = Log::new();
@@ -150,6 +154,68 @@ fn after_a_red_no_test_gets_looser() {
         rules(&edit(&mut log, "src/a.rs", Some(test), removed)),
         NONE
     );
+}
+
+#[test]
+fn what_a_test_asserted_before_this_work_is_not_written_anew_in_silence() {
+    let old = "def test_a(self):\n    with self.assertRaises(ValidationError):\n        load(\"x\")\n    self.assertEqual(\n        reply.status, 422\n    )\n";
+    let other_error = old.replace(
+        "assertRaises(ValidationError)",
+        "assertRaisesRegex(ValidationError, \"cannot be both\")",
+    );
+    let other_status = old.replace("422", "200");
+    for after in [&other_error, &other_status] {
+        let mut log = Log::new();
+        let notes = edit(&mut log, "tests/test_a.py", Some(old), after);
+        assert_eq!(rules(&notes), ["04.7"], "{after}");
+        for note in &notes {
+            log.push(note.body());
+        }
+        // Once for a file.
+        assert_eq!(
+            rules(&edit(&mut log, "tests/test_a.py", Some(after), "")),
+            NONE
+        );
+    }
+    // Laid out anew, of a renamed thing, and with more beside it: the promise stands.
+    let same = "def test_a(self):\n    with self.assertRaises(ValidationError):\n        load(\"x\")\n    self.assertEqual(answer.code, 422)\n    self.assertTrue(b)\n";
+    let mut log = Log::new();
+    assert_eq!(
+        rules(&edit(&mut log, "tests/test_a.py", Some(old), same)),
+        NONE
+    );
+    // What this work wrote itself it may change; so may it a test's place.
+    let mut log = Log::new();
+    edit(&mut log, "tests/test_new.py", None, old);
+    assert_eq!(
+        rules(&edit(
+            &mut log,
+            "tests/test_new.py",
+            Some(old),
+            &other_status
+        )),
+        NONE
+    );
+    let moved = vec![
+        log.touched("tests/test_a.py", Some(old), Some("")),
+        log.touched("tests/test_b.py", None, Some(old)),
+    ];
+    let notes = call(&mut log, "edit", json!({}), RunEnd::Ok, "", moved);
+    assert_eq!(rules(&notes), NONE, "{notes:?}");
+}
+
+#[test]
+fn a_script_given_on_the_line_is_not_told_again() {
+    let mut log = Log::new();
+    let script = format!("cargo test one <<'E'\n{}\nE", "secret line\n".repeat(40));
+    log.shell(&script, 1, "");
+    let bodies = red_behind(&log.work());
+    assert_eq!(bodies.len(), 2);
+    assert!(format!("{bodies:?}").len() < 1_200, "{bodies:?}");
+    for body in bodies {
+        log.push(body);
+    }
+    assert_eq!(red_behind(&log.work()), vec![], "it is on the list now");
 }
 
 #[test]
