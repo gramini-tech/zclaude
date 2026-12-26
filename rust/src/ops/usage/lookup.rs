@@ -408,9 +408,28 @@ fn persist(home: &Home, settled: &[Settled], now: f64) {
     }
 }
 
-/// Usage for one account: the cache while it is fresh or in backoff, else a lookup on a granted claim.
+/// The lookup of an account by the first of its names whose login serves: the default login may
+/// have run out long ago while a profile is signed in to the same account.
+fn fetch_any<'a>(
+    names: &[&'a Record],
+    sources: &Sources<'_>,
+    now: f64,
+) -> Option<(&'a Record, Entry)> {
+    let mut first = None;
+    for record in names {
+        let entry = fetch_one(record, sources, now);
+        if !matches!(state_of(&entry), "stale-token" | "unauthorized") {
+            return Some((record, entry));
+        }
+        first.get_or_insert((*record, entry));
+    }
+    first
+}
+
+/// Usage for one account (`names` are the records on it): the cache while it is fresh or in
+/// backoff, else a lookup on a granted claim.
 fn usage_for(
-    record: &Record,
+    names: &[&Record],
     key: &str,
     cache: &UsageCache,
     verdict: Option<&Verdict>,
@@ -440,7 +459,9 @@ fn usage_for(
             None,
         );
     }
-    let fetched = fetch_one(record, sources, now);
+    let Some((record, fetched)) = fetch_any(names, sources, now) else {
+        return (with_account(empty("unknown", None)), None);
+    };
     // Filed under the account the slot holds after the lookup: a sign-in that
     // landed while it ran moved the slot, and these numbers came from whichever
     // credential the lookup read, so they are filed only when the two agree.
@@ -474,17 +495,18 @@ pub fn for_all(
 ) -> Vec<(String, Value)> {
     let cache = UsageCache::read(&home.usage());
     let keyed: Vec<(String, &Record)> = records.iter().map(|r| (r.key(), r)).collect();
-    let mut unique: Vec<(String, &Record)> = Vec::new();
+    let mut unique: Vec<(String, Vec<&Record>)> = Vec::new();
     for (key, record) in &keyed {
-        if !unique.iter().any(|(k, _)| k == key) {
-            unique.push((key.clone(), record));
+        match unique.iter_mut().find(|(k, _)| k == key) {
+            Some((_, names)) => names.push(record),
+            None => unique.push((key.clone(), vec![record])),
         }
     }
     // Every account that is not fresh in the cache is claimed at once, under one take of the lock.
     let due: Vec<(String, &'static str)> = unique
         .iter()
         .filter(|(key, _)| served_from_cache(&cache, key, now, force).is_none())
-        .map(|(key, record)| (key.clone(), record.endpoint()))
+        .filter_map(|(key, names)| Some((key.clone(), names.first()?.endpoint())))
         .collect();
     let verdicts = if due.is_empty() {
         Vec::new()
@@ -494,10 +516,10 @@ pub fn for_all(
     let outcomes: Vec<(Entry, Option<Settled>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = unique
             .iter()
-            .map(|(key, record)| {
+            .map(|(key, names)| {
                 let verdict = verdicts.iter().find(|(k, _)| k == key).map(|(_, v)| v);
                 let cache = &cache;
-                scope.spawn(move || usage_for(record, key, cache, verdict, sources, now, force))
+                scope.spawn(move || usage_for(names, key, cache, verdict, sources, now, force))
             })
             .collect();
         handles

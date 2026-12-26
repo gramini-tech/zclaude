@@ -227,6 +227,39 @@ fn two_names_on_one_account_share_one_lookup() {
 }
 
 #[test]
+fn an_account_is_read_by_the_login_that_still_serves() {
+    let (w, old) = (world(), world());
+    let Source::Anthropic { identity_file, .. } = &old.record.source else {
+        return;
+    };
+    let file = identity_file.with_file_name(".credentials.json");
+    let mut default = old.record.clone();
+    default.name = "claude".into();
+    let url = serve("200 OK", "", RESPONSE, 1);
+    let no_zai = |_: &str| Err("no key".to_owned());
+    let sources = Sources {
+        env: &w.env,
+        endpoints: Endpoints {
+            anthropic_usage: url,
+            zai_quota: String::new(),
+        },
+        zai_key: &no_zai,
+    };
+    let state = |records: &[Record]| {
+        for_all(&w.home, records, &sources, NOW, true)
+            .iter()
+            .map(|(_, reading)| reading["state"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let ran_out = r#"{"claudeAiOauth":{"accessToken":"old","refreshToken":"r","expiresAt":1000}}"#;
+    std::fs::write(&file, ran_out).unwrap();
+    // On its own it says why it cannot be read; beside a login that serves, that one answers.
+    assert_eq!(state(std::slice::from_ref(&default)), ["stale-token"]);
+    std::fs::remove_file(w.home.usage()).unwrap();
+    assert_eq!(state(&[default, w.record.clone()]), ["ok", "ok"]);
+}
+
+#[test]
 fn a_zai_profile_is_read_with_its_key_and_the_worst_limit_per_window() {
     let dir = tempfile::tempdir().unwrap();
     let home = Home::at(dir.path().join("home"));
