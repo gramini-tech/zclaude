@@ -3,7 +3,7 @@
 //! beyond them. At the end of a batch a child reads the diff, the asks and a few rules, never the
 //! session's reasoning. Here are the requests and how their answers are read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
@@ -38,6 +38,7 @@ const TOOL: &str = "record_claims";
 const COMMANDS: usize = 40;
 const MESSAGE: usize = 8_000;
 const RESULT: usize = 600;
+const FILES: usize = 100;
 const DIFF: usize = 60_000;
 const ASKS: usize = 8_000;
 
@@ -67,6 +68,17 @@ fn tail(text: &str, max: usize) -> String {
 pub fn changed_files(work: &Work<'_>) -> bool {
     let mut touched = work.now().flat_map(|s| s.touched);
     touched.any(|t| !is_scratch(&t.path))
+}
+
+/// The files that the session's calls changed, one a line: an edit is no command, and is known.
+fn files_changed(work: &Work<'_>) -> String {
+    let touched = work.steps().iter().flat_map(|s| s.touched);
+    let paths: BTreeSet<&str> = touched.map(|t| t.path.as_str()).collect();
+    let mut lines: Vec<&str> = paths.iter().copied().take(FILES).collect();
+    if paths.len() > FILES {
+        lines.push("(and more)");
+    }
+    lines.join("\n")
 }
 
 /// The request about the final message; `None` when the turn changed nothing or says nothing.
@@ -106,7 +118,8 @@ pub fn request(work: &Work<'_>, message: &str) -> Option<Value> {
         ran.join("\n\n")
     };
     let prompt = format!(
-        "The commands, oldest first:\n\n{ran}\n\nThe agent's final message:\n\n{}",
+        "The files it changed, which is certain:\n\n{}\n\nThe commands, oldest first:\n\n{ran}\n\nThe agent's final message:\n\n{}",
+        files_changed(work),
         cut(message, MESSAGE)
     );
     Some(json!({
@@ -364,6 +377,10 @@ mod tests {
             "{prompt}"
         );
         assert!(prompt.contains("all tests pass") && !prompt.contains("SECRET"));
+        assert!(
+            prompt.starts_with("The files it changed, which is certain:\n\nsrc/a.rs\ntmp/x.md\n\n"),
+            "{prompt}"
+        );
         assert_eq!(request(&log.work(), "  "), None);
         log.ended();
         assert!(!changed_files(&log.work()));
