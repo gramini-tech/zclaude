@@ -2,16 +2,15 @@
 // only starts the shell: the pages, the store and the writes live in shell.js.
 
 import { followEvents, createApi } from "./api.js";
+import { handOverLinks, sure } from "./dialog.js";
 import { keepUp } from "./notices.js";
 import { createApp } from "./shell.js";
 
 const TICK_MS = 30_000;
 
 const api = createApi();
-const app = createApp({
-  api,
-  confirm: (question) => confirm(question),
-});
+const app = createApp({ api, confirm: sure });
+handOverLinks();
 app.mount({
   main: document.getElementById("main"),
   nav: document.getElementById("nav"),

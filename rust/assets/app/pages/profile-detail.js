@@ -107,8 +107,8 @@ export function createProfileDetailPage(actions) {
     const status = signedIn ? "Signed in." : "Not signed in.";
     const out = button(
       "Sign out",
-      () => {
-        if (actions.confirm(signOutQuestion(profile.name))) actions.logout(profile.name);
+      async () => {
+        if (await actions.confirm(signOutQuestion(profile.name))) actions.logout(profile.name);
       },
       "danger",
     );
@@ -162,8 +162,8 @@ export function createProfileDetailPage(actions) {
   function removeButton(name) {
     return button(
       "Remove",
-      () => {
-        if (actions.confirm(removeQuestion(name))) actions.remove(name);
+      async () => {
+        if (await actions.confirm(removeQuestion(name))) actions.remove(name);
       },
       "danger",
     );

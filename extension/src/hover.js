@@ -361,18 +361,18 @@ function defaultLoginChange(entries, now) {
  * @param {View & {problem?: string | null}} [args]
  */
 function statusBarText({ entries = [], chosen = null, problem = null, router = null } = {}) {
-  if (problem) return problem === PROBLEMS.noClaude ? "zc $(circle-slash)" : "zc $(warning)";
-  if (entries.length === 0) return "zc $(warning)";
+  if (problem) return problem === PROBLEMS.noClaude ? "cdeck $(circle-slash)" : "cdeck $(warning)";
+  if (entries.length === 0) return "cdeck $(warning)";
   const account = chosen?.account ?? DEFAULT_LOGIN;
   const fallback = defaultEntry(entries);
   const label = account === DEFAULT_LOGIN ? (shortLabel(fallback) ?? "default") : account;
   const needs = signInAlarms(entries, account);
   // The one this window starts on is said in words; the others by name, after it.
   const mine = needs.find((entry) => entry.name === account);
-  if (mine) return `zc $(error) ${label}: ${signInNeed(mine).what.toLowerCase()}`;
+  if (mine) return `cdeck $(error) ${label}: ${signInNeed(mine).what.toLowerCase()}`;
   const marks = [chosen?.pinned ? "$(pinned)" : "", label, movedTo(router, account)];
   const others = needs.map((entry) => `$(error) ${entry.name}`);
-  return ["zc", ...marks, chosen?.followed === false ? "$(warning)" : "", ...others].filter(Boolean).join(" ");
+  return ["cdeck", ...marks, chosen?.followed === false ? "$(warning)" : "", ...others].filter(Boolean).join(" ");
 }
 
 /** The account answering now, when the router has moved this one's sessions to it. */

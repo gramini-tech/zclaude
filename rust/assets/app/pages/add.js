@@ -302,8 +302,8 @@ export function createAddPage(actions) {
   function discard(name) {
     return button(
       "Remove this unfinished profile",
-      () => {
-        if (actions.confirm(`Remove "${name}"? It was just created and is not signed in.`)) actions.remove(name);
+      async () => {
+        if (await actions.confirm(`Remove "${name}"? It was just created and is not signed in.`)) actions.remove(name);
       },
       "danger",
     );

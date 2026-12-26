@@ -6,7 +6,8 @@ The program, its folder, its variables, its services and its extension are calle
 
 - `cdeck self install` moves a machine from 0.7.0: `~/.zclaude` becomes `~/.cdeck` by one rename and stays as a link, so
   every profile keeps its login and an open session goes on. Services, the renewal schedule, shims, secrets, the MCP
-  entry and the VS Code item move to the new name. An interrupted move is finished by running it again.
+  entry and the VS Code item move to the new name. An interrupted move is finished by running it again. An open editor
+  window gets the new item at once and its Claude Code sessions go on; the old item leaves at the window's next reload.
 - `cdeck self restore-home` gives the machine back to 0.7.0. Accounts of a kind that 0.7.0 does not know, which it would
   delete, are set aside and come back with the next move.
 - For this one release the daemon also reads the variables, headers and paths that a session opened by 0.7.0 sends.
@@ -269,6 +270,10 @@ setting or a login.
 - Each question a team asks is asked once in the focused window: a permission as a dialog with one button per
   grant, Deny and Open; a choice of up to three options as buttons, the recommended one marked. An answer given
   elsewhere first is said quietly. `cdeck.askInEditor` turns the messages off; the item stays.
+- The console tab works: VS Code had refused the page's scripts, so it showed the header alone. Questions are asked by
+  the page itself, where the editor answered every one with "no" unseen, and a link opens in your browser.
+- The item reads `cdeck work`, not `zc work`. A daemon that restarts is no longer announced as gone; a notice comes when
+  it stays away for 15 seconds or a command needed it.
 
 ## VS Code extension 0.19.0
 

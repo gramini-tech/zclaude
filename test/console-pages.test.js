@@ -254,6 +254,7 @@ test("profile detail: facts, a removal that names the profile, a rename that kee
   assert.doesNotMatch(text, /null|undefined/u, "a fact the daemon left out is left out");
 
   buttonNamed(rendered(page, data), "Remove").click();
+  await settled();
   assert.deepEqual(calls.slice(0, 2), [
     ["confirm", 'Remove profile "work"? Its login, its folder and its registry entry go with it.'],
     ["remove", "work"],
@@ -278,6 +279,7 @@ test("profile detail: a removal refused, a rename cancelled, no profile open", a
   const refused = fakeActions({ confirm: false });
   const node = rendered(createProfileDetailPage(refused.actions), { profile: PROFILE, profiles: PROFILES });
   buttonNamed(node, "Remove").click();
+  await settled();
   assert.deepEqual(refused.calls, [["confirm", removeQuestion("work")]]);
 
   const cancelled = fakeActions();
@@ -290,7 +292,7 @@ test("profile detail: a removal refused, a rename cancelled, no profile open", a
   assert.match(read(page.render({ profile: null }, { now: NOW })), /No profile is open\./u);
 });
 
-test("sessions: the account new ones start on, pins with a question, and what runs where", () => {
+test("sessions: the account new ones start on, pins with a question, and what runs where", async () => {
   assert.deepEqual(accountOptions(PROFILES), [
     ["auto", "auto"],
     ["claude", "claude"],
@@ -322,7 +324,8 @@ test("sessions: the account new ones start on, pins with a question, and what ru
           routed: false,
         },
       ],
-      byProfile: { work: { working: 1, idle: 0, unknown: 0, total: 1, newest: 1 } },
+      // As the daemon sends it: pairs, in the order the sessions were met.
+      byProfile: [["work", { working: 1, idle: 0, unknown: 0, total: 1, newest: 1 }]],
     },
   };
   const { actions, calls } = fakeActions({ confirm: true });
@@ -343,6 +346,7 @@ test("sessions: the account new ones start on, pins with a question, and what ru
   assert.deepEqual(calls.pop(), ["use", "auto"]);
 
   buttonNamed(node, "Unpin").click();
+  await settled();
   assert.deepEqual(calls, [
     ["confirm", "Unpin /work/alpha? Sessions there start on the account every new session uses, instead of work."],
     ["unpin", "/work/alpha"],
@@ -382,7 +386,7 @@ test("sessions: what was typed survives a redraw caused by a change on the feed"
   );
 });
 
-test("router: the risk text is shown and accepted before routing can be turned on", () => {
+test("router: the risk text is shown and accepted before routing can be turned on", async () => {
   const { actions, calls } = fakeActions({ confirm: true, routerOn: { enabled: true } });
   const page = createRouterPage(actions);
   const table = {
@@ -427,6 +431,7 @@ test("router: the risk text is shown and accepted before routing can be turned o
   accept.dispatch("change");
   assert.deepEqual(calls, [["changed"]]);
   buttonNamed(rendered(page, data), "Turn routing on").click();
+  await settled();
   assert.deepEqual(calls.slice(-3), [
     ["confirm", "Turn routing on for your Anthropic accounts anyway?"],
     ["changed"],
@@ -443,7 +448,7 @@ test("router: the risk text is shown and accepted before routing can be turned o
   assert.match(balanced, /Balanced: the main agent goes to the account whose room runs out first/u);
 });
 
-test("router: routing on, the mode, and the kill switch both ways", () => {
+test("router: routing on, the mode, and the kill switch both ways", async () => {
   const { actions, calls } = fakeActions({ confirm: true });
   const page = createRouterPage(actions);
   const on = {
@@ -468,10 +473,12 @@ test("router: routing on, the mode, and the kill switch both ways", () => {
   assert.deepEqual(calls.pop(), ["setMode", "auto"]);
 
   buttonNamed(node, "Switch cdeck off").click();
+  await settled();
   assert.deepEqual(calls.slice(-2), [["confirm", OFF_QUESTION], ["off"]]);
 
   const refused = fakeActions({ confirm: false });
   buttonNamed(rendered(createRouterPage(refused.actions), on), "Switch cdeck off").click();
+  await settled();
   assert.deepEqual(refused.calls, [["confirm", OFF_QUESTION]], "a no at the question switches nothing off");
 
   const off = { ...on, overview: { off: true, offSince: "2026-12-20T09:00:00.000Z" } };

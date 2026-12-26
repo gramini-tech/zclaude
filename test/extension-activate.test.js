@@ -194,7 +194,11 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
       assert.ok(first.includes(word), `the hover carries ${word}`);
     }
     assert.match(first, />(2d|1d&nbsp;24h)<\/span>/u, "the week's reset stands beside its number");
-    assert.equal(account.text, "zc $(error) default: signed out", "new sessions start on a login that is signed out");
+    assert.equal(
+      account.text,
+      "cdeck $(error) default: signed out",
+      "new sessions start on a login that is signed out",
+    );
     assert.equal(account.backgroundColor?.id, "statusBarItem.errorBackground");
     const bar = require("../extension/src/bar.js");
     bar.showProblem(require("../extension/src/hover.js").PROBLEMS.failed);
@@ -212,7 +216,7 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     world.written = performance.now();
     const reply = await call(world, "POST", "use", { name: "pro" });
     assert.equal(reply.status, 200, JSON.stringify(reply.value));
-    const took = await until(() => account.text === "zc pro $(warning)");
+    const took = await until(() => account.text === "cdeck pro $(warning)");
     world.log.push(
       `after POST use pro: bar "${account.text}" ${Math.round(performance.now() - world.written)} ms after the write; hover:\n${hover()}`,
     );
@@ -285,7 +289,7 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     const since = new Date().toISOString();
     writeFileSync(join(world.env.CDECK_HOME, "accounts.json"), JSON.stringify({ active: "spare", since, pins: {} }));
     assert.ok(await until(() => heard.at !== null), "the daemon announced the file");
-    const took = await until(() => account.text === "zc spare $(warning)");
+    const took = await until(() => account.text === "cdeck spare $(warning)");
     world.log.push(
       `after accounts.json was written outside the API: announced ${Math.round(heard.at - written)} ms after the write; bar "${account.text}" ${took} ms after the announcement`,
     );
@@ -327,7 +331,7 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
     const { recorded } = world;
     await recorded.commands.get("cdeck.openConsole")();
     const [panel] = recorded.panels;
-    assert.equal(panel.options.enableScripts, false);
+    assert.equal(panel.options.enableScripts, true, "the frame inherits the sandbox: the console needs its scripts");
     const link = /<iframe src="([^"]+)"/u.exec(panel.webview.html)[1];
     assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/__cdeck\/app\?ticket=/u);
     assert.notEqual(new URL(link).port, String(REAL_DAEMON_PORT));
@@ -656,7 +660,7 @@ function stubVscode(world) {
           type,
           title,
           options,
-          webview: { html: "" },
+          webview: { html: "", onDidReceiveMessage: () => disposable() },
           reveal() {},
           onDidDispose: () => disposable(),
           dispose() {},

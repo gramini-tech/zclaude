@@ -408,12 +408,15 @@ fn put_back(env: &Env, home: &Home, binary: &Path, moved: &adopt::Moved) {
             "The MCP server was not registered: {error}; run `cdeck setup mcp`."
         ));
     }
-    if moved.extension
-        && let Err(error) = (LiveEditors { env }).install_all(home)
-    {
-        warn(&format!(
-            "The status bar item was not installed: {error}; run `cdeck setup editor`."
-        ));
+    if moved.extension {
+        match (LiveEditors { env }).install_all(home) {
+            Ok(report) => {
+                render_editor(&report, EditorOp::Install, false);
+            }
+            Err(error) => warn(&format!(
+                "The status bar item was not installed: {error}; run `cdeck setup editor`."
+            )),
+        }
     }
 }
 
@@ -802,7 +805,7 @@ fn render_editor(report: &Value, op: EditorOp, json: bool) -> i32 {
                 return exit::INTERNAL;
             }
             info(
-                "Reload the editor window to pick it up (Command Palette: Developer: Reload Window).",
+                "An open window shows it at once. An older item stays beside it until that window is next reloaded; a reload ends the Claude Code sessions running in the window, so wait until they are done.",
             );
         }
         EditorOp::Remove => {

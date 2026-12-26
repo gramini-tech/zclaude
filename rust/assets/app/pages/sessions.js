@@ -35,8 +35,8 @@ export function unpinQuestion(dir, account) {
 
 export function pinRows(pins, actions) {
   return Object.entries(pins ?? {}).map(([dir, account]) => {
-    const unpin = button("Unpin", () => {
-      if (actions.confirm(unpinQuestion(dir, account))) actions.unpin(dir);
+    const unpin = button("Unpin", async () => {
+      if (await actions.confirm(unpinQuestion(dir, account))) actions.unpin(dir);
     });
     return [dir, account, unpin];
   });
@@ -82,11 +82,7 @@ export function sessionRows(sessions) {
 
 /** The counts by profile as one line: `work: 4, side: 1`. */
 export function byProfile(sessions) {
-  const counts = Object.entries(sessions?.byProfile ?? {});
-  const parts = counts.map(([profile, count]) => {
-    const total = typeof count === "number" ? count : (count.total ?? 0);
-    return `${profile}: ${total}`;
-  });
+  const parts = (sessions?.byProfile ?? []).map(([profile, count]) => `${profile}: ${count.total}`);
   return parts.length === 0 ? "" : `By profile: ${parts.join(", ")}.`;
 }
 

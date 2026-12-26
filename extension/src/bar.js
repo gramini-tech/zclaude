@@ -14,7 +14,7 @@ const { announceMoves, askSignIns, offerJoins } = require("./notices.js");
 const { askQuestions } = require("./sessions.js");
 const { hoverOf, itemText, nameOf, tallyOf } = require("./teams.js");
 const { reportTooOld, signInTerminal } = require("./terminal.js");
-const { state, sayOutage, log, tell } = require("./host.js");
+const { state, outageBegan, sayOutage, log, tell } = require("./host.js");
 
 const MODE_ICONS = Object.freeze({ claude: "$(gear)", auto: "$(shield)", edits: "$(edit)", bypass: "$(warning)" });
 
@@ -147,7 +147,7 @@ function showProblem(problem, error = null) {
   raise(state.item, false);
   if (state.modeItem) conceal(state.modeItem);
   if (state.teamsItem) conceal(state.teamsItem);
-  if (problem === PROBLEMS.down) sayOutage(error);
+  if (problem === PROBLEMS.down) outageBegan(error);
 }
 
 /**
@@ -204,6 +204,7 @@ function refreshSoon(event) {
 async function report(error) {
   if (isDown(error)) {
     showProblem(PROBLEMS.down, error);
+    sayOutage(error);
     return;
   }
   if (error.kind !== "noApi") {

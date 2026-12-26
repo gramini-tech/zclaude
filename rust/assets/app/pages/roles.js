@@ -63,10 +63,10 @@ function modeBlock(roles, page) {
   choice.addEventListener("change", () => {
     view.mode = choice.value;
   });
-  const apply = () => {
+  const apply = async () => {
     const to = choice.value;
     if (to === current) return;
-    if (actions.confirm(modeQuestion(current, to))) save(page, "page", { mode: to }, () => `Routing is ${to}.`);
+    if (await actions.confirm(modeQuestion(current, to))) save(page, "page", { mode: to }, () => `Routing is ${to}.`);
   };
   return section(
     "Mode",

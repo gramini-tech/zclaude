@@ -37,6 +37,8 @@ const state = {
   events: null,
   /** Whether the current outage has been said already (once per outage). */
   outageSaid: false,
+  /** Runs out when an outage nobody asked about has lasted long enough to be said. */
+  outageTimer: null,
   /** The events of one burst (a write and its announcement) share one refresh, this long after the first. */
   refreshTimer: null,
 };
@@ -63,9 +65,27 @@ function tell(message, kind = "info") {
  */
 function sayOutage(error) {
   if (state.outageSaid) return;
+  clearTimeout(state.outageTimer);
   state.outageSaid = true;
   const sentence = error.message.endsWith(".") ? error.message : `${error.message}.`;
   tell(`${sentence} ${error.hint ?? ""}`.trim(), "warning");
+}
+
+/** An update or a restart is over well within this; a daemon that is gone stays gone. */
+const RESTART_MS = 15_000;
+
+/** The daemon went away and nobody asked for anything: the bar shows it now, a notice only if it lasts. */
+function outageBegan(error) {
+  if (state.outageSaid || state.outageTimer) return;
+  state.outageTimer = setTimeout(() => sayOutage(error), RESTART_MS);
+  state.outageTimer.unref?.();
+}
+
+/** The daemon is back, or the window goes: the next outage is a new one. */
+function outageOver() {
+  clearTimeout(state.outageTimer);
+  state.outageTimer = null;
+  state.outageSaid = false;
 }
 
 /** One line in the cdeck output channel, made here on the first call. */
@@ -74,4 +94,4 @@ function log(text) {
   state.output.appendLine(text.trimEnd());
 }
 
-module.exports = { folder, log, sayOutage, state, tell };
+module.exports = { folder, log, outageBegan, outageOver, sayOutage, state, tell };

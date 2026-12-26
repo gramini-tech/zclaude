@@ -30,8 +30,8 @@ export function createUpdatesPage(actions) {
         : pill("version", self.latest ? "up to date" : "latest unknown", self.latest ? "ok" : "");
       const update = button(
         "Update now",
-        () => {
-          if (actions.confirm(updateQuestion(self))) actions.updateNow();
+        async () => {
+          if (await actions.confirm(updateQuestion(self))) actions.updateNow();
         },
         "primary",
       );

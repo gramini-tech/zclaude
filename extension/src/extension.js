@@ -20,7 +20,7 @@
 
 const vscode = require("vscode");
 const { Daemon, follow } = require("./api.js");
-const { state } = require("./host.js");
+const { outageOver, state } = require("./host.js");
 const { command, cycleMode, problemOf, refresh, refreshAll, refreshSoon, showProblem } = require("./bar.js");
 const { pick, use } = require("./pick.js");
 const {
@@ -48,7 +48,7 @@ function activate(context) {
   state.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   state.item.command = "cdeck.pick";
   state.item.name = "cdeck account";
-  state.item.text = "zc";
+  state.item.text = "cdeck";
   state.item.tooltip = "cdeck: click to choose the account Claude Code sessions start on";
   // Visible before anything is asked of the daemon. Nothing below this line is
   // allowed to decide whether the item exists.
@@ -120,7 +120,7 @@ function activate(context) {
       if (state.item) showProblem(problemOf(error), error);
     },
     onUp: () => {
-      state.outageSaid = false;
+      outageOver();
       refreshAll();
     },
   });
@@ -133,6 +133,7 @@ function stop() {
   state.panel?.dispose();
   clearTimeout(state.refreshTimer);
   state.refreshTimer = null;
+  outageOver();
 }
 
 function deactivate() {

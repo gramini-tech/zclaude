@@ -34,8 +34,8 @@ function renewalBlock(data, actions) {
   const buttons = [
     button(installed ? "Install again" : "Install the schedule", () => actions.renewalOn(), "primary"),
     installed
-      ? button("Remove", () => {
-          if (actions.confirm(RENEWAL_OFF_QUESTION)) actions.renewalOff();
+      ? button("Remove", async () => {
+          if (await actions.confirm(RENEWAL_OFF_QUESTION)) actions.renewalOff();
         })
       : null,
     button("Renew now", () => actions.renewNow()),
@@ -56,8 +56,8 @@ function shimsBlock(data, actions) {
   const { shims } = data;
   if (!shims) return section("Shims", el("p", { class: "empty", text: "Reading the shims..." }));
   const state = pill("shims", shims.installed ? "installed" : "not installed", shims.installed ? "ok" : "warn");
-  const off = button("Remove", () => {
-    if (actions.confirm(SHIMS_OFF_QUESTION)) actions.shimsOff();
+  const off = button("Remove", async () => {
+    if (await actions.confirm(SHIMS_OFF_QUESTION)) actions.shimsOff();
   });
   return section(
     "Shims",
@@ -86,8 +86,8 @@ function editorBlock(data, actions) {
     rows.length > 0
       ? table(["Editor", "State", "Command"], rows)
       : el("p", { class: "empty", text: "No editor was found." });
-  const off = button("Remove", () => {
-    if (actions.confirm(EDITOR_OFF_QUESTION)) actions.editorOff();
+  const off = button("Remove", async () => {
+    if (await actions.confirm(EDITOR_OFF_QUESTION)) actions.editorOff();
   });
   return section(
     "Editor item",
@@ -117,8 +117,8 @@ function listenBlock(data, actions, draft) {
     draft.listen = choice.value;
   });
   const save = button("Save", () => actions.setListen(choice.value), "primary");
-  const restart = button("Restart the daemon", () => {
-    if (actions.confirm(RESTART_QUESTION)) actions.restartDaemon();
+  const restart = button("Restart the daemon", async () => {
+    if (await actions.confirm(RESTART_QUESTION)) actions.restartDaemon();
   });
   return section(
     "Network",

@@ -1,12 +1,12 @@
 # cdeck for VS Code
 
-A `zc` item in the status bar that shows how much of each Claude Code account is left and switches the
+A `cdeck` item in the status bar that shows how much of each Claude Code account is left and switches the
 account Claude Code sessions start on, for the whole machine or for one folder.
 
 ## What it does
 
-The item names the account a new session here starts on: `zc work` for the profile `work`, `zc <you>`
-(the local part of the address) for your default login, `zc auto` for whichever account the router
+The item names the account a new session here starts on: `cdeck work` for the profile `work`, `cdeck <you>`
+(the local part of the address) for your default login, `cdeck auto` for whichever account the router
 ranks first. A pin mark means this folder has an account of its own; a warning mark means the claude
 shims are not installed, so the editor's sessions do not follow cdeck yet. A second item shows the
 permission mode new sessions start in (`claude`, `auto`, `edits` or `bypass`); clicking it moves to

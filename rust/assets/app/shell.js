@@ -342,14 +342,14 @@ function createActions(api, store, confirm, open) {
         ["router", "overview", "state"],
         () => "Routing is off.",
       ),
-    setMode: (mode) =>
-      mode === "bypass" && !confirm(BYPASS_QUESTION)
-        ? Promise.resolve()
-        : write(
-            () => api.put("/mode", { mode }),
-            ["mode", "overview"],
-            () => `Permission mode set to ${mode}.`,
-          ),
+    setMode: async (mode) => {
+      if (mode === "bypass" && !(await confirm(BYPASS_QUESTION))) return;
+      await write(
+        () => api.put("/mode", { mode }),
+        ["mode", "overview"],
+        () => `Permission mode set to ${mode}.`,
+      );
+    },
     off: () =>
       write(
         () => api.post("/off"),

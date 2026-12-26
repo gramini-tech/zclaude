@@ -11,11 +11,17 @@ import { beforeEach, describe, it } from "node:test";
 const require = createRequire(import.meta.url);
 
 /** What the stub editor was asked, and what its prompts answer next. */
-const editor = { quickPicks: [], inputs: [], warnings: [], messages: [], panels: [], answers: {} };
+const editor = { quickPicks: [], inputs: [], warnings: [], messages: [], panels: [], opened: [], answers: {} };
 const disposable = () => ({ dispose() {} });
 
 const vscode = {
   ViewColumn: { Active: -1 },
+  Uri: { parse: (value) => value },
+  env: {
+    openExternal: async (url) => {
+      editor.opened.push(url);
+    },
+  },
   extensions: { getExtension: () => null },
   MarkdownString: class {
     constructor(value) {
@@ -53,7 +59,13 @@ const vscode = {
         title,
         column,
         options,
-        webview: { html: "" },
+        webview: {
+          html: "",
+          onDidReceiveMessage(listener) {
+            panel.says = listener;
+            return disposable();
+          },
+        },
         revealed: 0,
         disposed: false,
         reveal() {
@@ -263,14 +275,22 @@ describe("locking from the editor", () => {
 describe("the console panel", () => {
   const link = "http://127.0.0.1:34317/__cdeck/app?ticket=abc_DEF-123";
 
-  it("frames the daemon's link under a policy that allows that origin's frame, one styling rule and nothing else", () => {
+  it("frames the daemon's link under a policy that allows that origin's frame, one styling rule and the script that passes a link on", () => {
     assert.equal(originOf(link), "http://127.0.0.1:34317");
     const html = consoleHtml(link, "N0nce");
     const policy = /Content-Security-Policy" content="([^"]+)"/u.exec(html)[1];
-    assert.equal(policy, "default-src 'none'; frame-src http://127.0.0.1:34317; style-src 'nonce-N0nce'");
+    assert.equal(
+      policy,
+      "default-src 'none'; frame-src http://127.0.0.1:34317; style-src 'nonce-N0nce'; script-src 'nonce-N0nce'",
+    );
     assert.match(html, /<style nonce="N0nce">/u);
     assert.match(html, /<iframe src="http:\/\/127\.0\.0\.1:34317\/__cdeck\/app\?ticket=abc_DEF-123"/u);
-    assert.doesNotMatch(html, /<script|style="/u, "no script and no inline style attribute");
+    assert.doesNotMatch(html, /<script>|style="/u, "no script without the nonce and no inline style attribute");
+    assert.match(
+      html,
+      /<script nonce="N0nce">[^]*origin === "http:\/\/127\.0\.0\.1:34317"/u,
+      "it hears the console only",
+    );
     assert.doesNotMatch(
       consoleHtml('http://127.0.0.1:1/x?"><script>', "n"),
       /<script>/u,
@@ -278,12 +298,12 @@ describe("the console panel", () => {
     );
   });
 
-  it("opens one script-free panel on a freshly minted link, and the command again reloads the same panel", async () => {
+  it("opens one panel on a freshly minted link, and the command again reloads the same panel", async () => {
     state.daemon = fakeDaemon({ link });
     await openConsole();
     const [panel] = editor.panels;
     assert.equal(panel.type, "cdeck.console");
-    assert.equal(panel.options.enableScripts, false);
+    assert.equal(panel.options.enableScripts, true, "the frame inherits the sandbox: the console needs its scripts");
     assert.equal(panel.options.retainContextWhenHidden, true);
     assert.match(panel.webview.html, /ticket=abc_DEF-123/u);
     state.daemon = fakeDaemon({ link: link.replace("abc", "xyz") });
@@ -291,6 +311,11 @@ describe("the console panel", () => {
     assert.equal(editor.panels.length, 1, "one panel");
     assert.match(panel.webview.html, /ticket=xyz_DEF-123/u, "on a new link");
     assert.equal(panel.revealed, 2);
+    panel.says({ open: "https://claude.ai/oauth/authorize?x=1" });
+    for (const other of ["file:///etc/passwd", "command:workbench.action.quit", "javascript:alert(1)", undefined])
+      panel.says({ open: other });
+    panel.says(null);
+    assert.deepEqual(editor.opened, ["https://claude.ai/oauth/authorize?x=1"], "a web address and nothing else");
     panel.dispose();
     await openConsole();
     assert.equal(editor.panels.length, 2, "a closed panel is opened again");

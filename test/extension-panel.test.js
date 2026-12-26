@@ -170,7 +170,7 @@ describe("the panel's markup", () => {
   it("has a panel and a bar for each way the accounts cannot be shown", () => {
     for (const problem of Object.values(PROBLEMS)) {
       assert.match(hoverPanel({ problem, detail: "it broke" }), /^<div><span class="codicon/u);
-      assert.match(statusBarText({ problem }), /^zc \$\(/u);
+      assert.match(statusBarText({ problem }), /^cdeck \$\(/u);
     }
   });
 });
@@ -296,8 +296,8 @@ describe("a login only the person can repair", () => {
   it("is said in the bar in words for this window's account, by name for another", () => {
     const bar = (name) =>
       statusBarText({ entries: [dead, side], chosen: { account: name, pinned: false, followed: true } });
-    assert.equal(bar("work"), "zc $(error) work: login expired");
-    assert.equal(bar("side"), "zc side $(error) work");
+    assert.equal(bar("work"), "cdeck $(error) work: login expired");
+    assert.equal(bar("side"), "cdeck side $(error) work");
   });
 
   it("is in the menu with the account to use, and picking it signs in", () => {

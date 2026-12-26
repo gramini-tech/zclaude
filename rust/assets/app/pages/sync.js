@@ -28,13 +28,13 @@ function requestRows(requests, actions) {
   return requests.map((request) => {
     const approve = button(
       "Approve",
-      () => {
-        if (actions.confirm(approveQuestion(request))) actions.approve(request);
+      async () => {
+        if (await actions.confirm(approveQuestion(request))) actions.approve(request);
       },
       "primary",
     );
-    const deny = button("Deny", () => {
-      if (actions.confirm(denyQuestion(request))) actions.deny(request);
+    const deny = button("Deny", async () => {
+      if (await actions.confirm(denyQuestion(request))) actions.deny(request);
     });
     return [
       request.label ?? request.machine,
@@ -67,8 +67,8 @@ function machineBlock(sync, actions) {
   const label = sync.machine?.label ?? "this machine";
   const off = button(
     "Turn sync off",
-    () => {
-      if (actions.confirm(offQuestion(label))) actions.syncOff();
+    async () => {
+      if (await actions.confirm(offQuestion(label))) actions.syncOff();
     },
     "danger",
   );

@@ -346,6 +346,24 @@ h2 {
   text-decoration: underline;
 }
 
+.question {
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.question::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.question p {
+  margin: 0 0 14px;
+  white-space: pre-wrap;
+}
+
 .field {
   display: flex;
   flex-direction: column;

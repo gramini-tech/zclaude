@@ -125,8 +125,8 @@ export function createLockUi(actions) {
       : [];
     const mine = locked && (locked.source ?? "manual") === "manual";
     if (mine) {
-      const unlock = () => {
-        if (actions.confirm(unlockQuestion(name))) actions.unlock(name);
+      const unlock = async () => {
+        if (await actions.confirm(unlockQuestion(name))) actions.unlock(name);
       };
       parts.push(buttonRow(button("Unlock", unlock)));
     } else if (!locked) {

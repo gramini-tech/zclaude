@@ -996,11 +996,13 @@ distribution as it is.
 
 ## In VS Code
 
-`zc` in the status bar, installed by `cdeck setup editor` into every editor that speaks the `code`
+`cdeck` in the status bar, installed by `cdeck setup editor` into every editor that speaks the `code`
 CLI (VS Code, Insiders, Cursor, Windsurf and VSCodium, each found separately); `cdeck setup` shows
 which have it, and `cdeck setup editor --remove` takes it out. The installer offers it when it
 finds an editor and installs it without asking when there is no terminal to ask on
-(`CDECK_INSTALL_NO_VSIX=1` skips it). A new window, or Developer: Reload Window, picks it up.
+(`CDECK_INSTALL_NO_VSIX=1` skips it). An open window shows it at once. Where
+an older version was running, that window changes to the new one when it is next reloaded; a reload ends the
+Claude Code sessions running in the window, and they can be resumed from its history.
 
 **Hovering the item opens the panel**: one row per account and one equal column per window (5 hours, the
 week, and Fable's own week, titled `T1 (Fable)`), each with a percentage, the time to its reset and a

@@ -59,8 +59,8 @@ export function createDevices(actions, browser = globalThis) {
         one.me ? `${one.name} (this one)` : one.name,
         agoText(one.seen_ms, now),
         tellsText(one),
-        button("Sign out", () => {
-          if (actions.confirm(signOutQuestion(one.name))) actions.signOut(one.name);
+        button("Sign out", async () => {
+          if (await actions.confirm(signOutQuestion(one.name))) actions.signOut(one.name);
         }),
       ]);
       const broken = me?.fault ? notice(`The last notice did not arrive here: ${me.fault}.`, "error") : null;

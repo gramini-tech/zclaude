@@ -90,8 +90,8 @@ function onSwitch(actions) {
   const text = el("p", { class: "muted", text: "Off stops every session cdeck starts, and the routing." });
   const off = button(
     "Switch cdeck off",
-    () => {
-      if (actions.confirm(OFF_QUESTION)) actions.off();
+    async () => {
+      if (await actions.confirm(OFF_QUESTION)) actions.off();
     },
     "danger",
   );
@@ -140,8 +140,8 @@ export function createRouterPage(actions) {
   function turnOn() {
     const on = button(
       "Turn routing on",
-      () => {
-        const yes = actions.confirm(ON_QUESTION);
+      async () => {
+        const yes = await actions.confirm(ON_QUESTION);
         view.accepted = false;
         actions.changed();
         if (yes) actions.routerOn(view.mode === "balanced");

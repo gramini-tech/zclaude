@@ -128,7 +128,7 @@ const vscode = {
         title,
         column,
         options,
-        webview: { html: "" },
+        webview: { html: "", onDidReceiveMessage: () => disposable() },
         reveal() {},
         onDidDispose: () => disposable(),
         dispose() {},
@@ -143,8 +143,9 @@ const original = Module._load;
 Module._load = (request, parent, isMain) => (request === "vscode" ? vscode : original(request, parent, isMain));
 
 const { ApiError } = require("../extension/src/api.js");
-const { paintTeams, refresh } = require("../extension/src/bar.js");
-const { state } = require("../extension/src/host.js");
+const { paintTeams, refresh, showProblem } = require("../extension/src/bar.js");
+const { outageOver, sayOutage, state } = require("../extension/src/host.js");
+const { PROBLEMS } = require("../extension/src/hover.js");
 const { askQuestions, sessions } = require("../extension/src/sessions.js");
 const { hoverOf, itemText, pickRows, questionOf, questionsOf, tallyOf } = require("../extension/src/teams.js");
 
@@ -260,6 +261,33 @@ beforeEach(() => {
     teamsItem: statusItem(1, 98),
   });
   state.daemon = fakeDaemon();
+});
+
+describe("a daemon that goes away", () => {
+  it("shows in the bar at once, and in a notice only when it stays away or a command needed it", (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const gone = new ApiError("notRunning", "the cdeck daemon is not running", { hint: "Start it." });
+    const said = () => editor.infos.filter(({ text }) => /daemon is not running/u.test(text)).length;
+    showProblem(PROBLEMS.down, gone);
+    assert.match(state.item.text, /warning/u);
+    context.mock.timers.tick(10_000);
+    outageOver();
+    context.mock.timers.tick(60_000);
+    assert.equal(said(), 0, "an update's restart is no outage");
+
+    showProblem(PROBLEMS.down, gone);
+    showProblem(PROBLEMS.down, gone);
+    context.mock.timers.tick(15_000);
+    assert.equal(said(), 1, "it stayed away: said once");
+    outageOver();
+
+    showProblem(PROBLEMS.down, gone);
+    sayOutage(gone);
+    assert.equal(said(), 2, "a command that could not run says so now");
+    context.mock.timers.tick(60_000);
+    assert.equal(said(), 2);
+    outageOver();
+  });
 });
 
 describe("the third item", () => {
@@ -379,11 +407,11 @@ describe("the Sessions list", () => {
     assert.match(editor.picks[0].options.placeHolder, /Open a team/u);
     assert.equal(frameOf(panel), `${editor.link}#session/w1`);
     const policy = policyOf(panel);
+    const nonce = /nonce-([^']+)/u.exec(policy)[1];
     assert.equal(
       policy,
-      `default-src 'none'; frame-src http://127.0.0.1:34317; style-src 'nonce-${/nonce-([^']+)/u.exec(policy)[1]}'`,
+      `default-src 'none'; frame-src http://127.0.0.1:34317; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'`,
     );
-    assert.doesNotMatch(panel.webview.html, /<script/u);
     editor.answers.pick = () => null;
     await sessions("c");
     assert.equal(editor.picks.length, 1, "the item's click opens the team with no list");
