@@ -8,7 +8,7 @@ import { button, el, inOrder, input, labelled, select, statusLine, text } from "
 import { agoText, lengthText } from "../format.js";
 import { rowsOf } from "../state.js";
 import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
-import { project, STATES } from "./session.js";
+import { accountOf, project, STATES } from "./session.js";
 
 /** Teams by the session a person talks to: `{lead, members}`, the ones active last first. */
 export function teamsOf(rows) {
@@ -52,12 +52,13 @@ export function inbox(teams) {
   return all.toSorted((a, b) => (a.ask.at_ms ?? Infinity) - (b.ask.at_ms ?? Infinity));
 }
 
-/** The fullest usage window of the account a team runs on, as `work 41%`; else its tier. */
-export function useText(opened, overview) {
-  const account = overview?.accounts?.find((one) => one.name === opened.profile);
+/** The fullest usage window of that account, as `work 41%`; else its tier. */
+export function useText(row, overview) {
+  const name = accountOf(row);
+  const account = overview?.accounts?.find((one) => one.name === name);
   const used = (account?.windows ?? []).map((win) => Number(win.pct)).filter(Number.isFinite);
-  if (used.length > 0) return `${opened.profile} ${Math.round(Math.max(...used))}%`;
-  return [opened.profile, opened.tier].filter(Boolean).join(" · ");
+  if (used.length > 0) return `${name} ${Math.round(Math.max(...used))}%`;
+  return [name, row.opened.tier].filter(Boolean).join(" · ");
 }
 
 function stateOfTeam({ lead, members }) {
@@ -93,7 +94,7 @@ export function cardBody(team, overview, now) {
   const name = el("span", { class: "name" }, mark, text(project(opened.cwd)));
   const { title } = lead.now;
   return [
-    el("span", { class: "card-head" }, name, el("span", { class: "plan", text: useText(opened, overview) })),
+    el("span", { class: "card-head" }, name, el("span", { class: "plan", text: useText(lead, overview) })),
     title && title !== doing ? el("span", { class: "asked-for", title, text: title }) : null,
     el("span", { class: "doing" }, el("span", { class: "sr", text: `${word}: ` }), text(doing)),
     el("span", { class: "card-foot", text: `${lead.at?.label ?? opened.machine} · ${facts.join(" · ")}` }),

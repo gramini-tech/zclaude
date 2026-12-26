@@ -30,6 +30,9 @@ const MOVES = new Set([
 ]);
 const SETTLE_MS = 120;
 
+/** The account a team works on: the one that answered it last, else the one it was started on. */
+export const accountOf = (row) => row?.account ?? row?.opened.profile;
+
 export const project = (cwd) =>
   String(cwd ?? "")
     .split("/")
@@ -258,7 +261,7 @@ function createTeam(called, actions, draft) {
       row?.at?.label ?? opened.machine,
       opened.image && "in a box",
       opened.harness,
-      opened.profile,
+      accountOf(row ?? shown),
       opened.tier,
       count,
     ]

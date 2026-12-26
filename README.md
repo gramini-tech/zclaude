@@ -88,7 +88,7 @@ cdeck work
 
 **Send the small work somewhere cheaper.** Subagent turns, file searches and summaries do not need
 your most expensive model. The router sends that class of work to your own model servers and a
-[Z.ai GLM Coding Plan](https://z.ai/subscribe) first (`cdeck account add ml --provider vllm --url
+[Z.ai GLM Coding Plan](https://z.ai/subscribe) first (`cdeck account add ml --provider local --url
 http://ml.lan:8003`), so your Claude window lasts through a lot more work.
 
 **Let no window's room lapse.** A five-hour window resets whether or not you spent it. The router
@@ -588,7 +588,8 @@ login that expired, a quarantine, a sit-out after errors) is shown the same way,
 
 A profile can hold roles: `master` (main sessions), `researcher`, `coding` and `documentation`.
 cdeck recognises a subagent as Claude Code starts it (Explore and Plan are researchers,
-general-purpose is coding, a type named after a role is that role) and sends its requests to the
+general-purpose is coding, a type named after a role is that role), knows the children of a Native
+session by the role in their brief, and sends their requests to the
 profile holding its role whose room is most urgent, so a role narrows the candidates and the order
 still decides among them. Two modes: **balance** (the default) spreads subagents over their role's
 profiles and keeps the main session on the masters; **failover** keeps everything a session sends on
@@ -611,8 +612,8 @@ permission checks never go to an alternate: they go to Anthropic whatever the ta
 ### Your own model servers (local profiles)
 
 ```sh
-cdeck account add ml --provider vllm --url http://ml.lan:8003
-cdeck account add spark --provider vllm --url http://spark.lan:8000 --model qwen3.6-235b --stand-in T2
+cdeck account add ml --provider local --url http://ml.lan:8003
+cdeck account add spark --provider local --url http://spark.lan:8000 --model qwen3.6-235b --stand-in T2
 ```
 
 A local profile is one model on a server of your own (vLLM on a workstation or a DGX Spark) and the

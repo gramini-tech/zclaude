@@ -5,14 +5,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
 use tokio::sync::watch;
 
 use super::{Given, Open, Sessions, answer_of, locked};
 use crate::model::api::{ApiError, Reply};
-use crate::native::team::{self, Start};
+use crate::native::team::{self, Answer, Start};
 use crate::session::container::{NONE, Room};
-use crate::session::event::{Author, Body, Event, Opened};
-use crate::session::ids::{OrderId, SessionId};
+use crate::session::event::{Author, Body, Opened};
+use crate::session::ids::{AskId, ItemId, OrderId, SessionId};
 use crate::session::log;
 use crate::session::order::What;
 use crate::session::reading::{Glance, live};
@@ -92,15 +93,19 @@ impl Sessions {
         self: &Arc<Self>,
         parent: &SessionId,
         child: &SessionId,
-        given: Given,
+        mut given: Given,
     ) -> Reply {
         if self.opened(child)?.parent.as_ref() != Some(parent) {
             return Err(ApiError::not_found(format!("There is no child {child}.")));
         }
-        if !matches!(given.what, What::Say { .. } | What::Stop) {
-            return Err(ApiError::invalid(
-                "a child is only told something, or stopped",
-            ));
+        match &mut given.what {
+            What::Say { .. } | What::Stop => {}
+            What::Answer { ask, value } => *value = self.decided(child, ask, value)?,
+            _ => {
+                return Err(ApiError::invalid(
+                    "a child is only told something, answered or stopped",
+                ));
+            }
         }
         let by = Author::Session {
             session: parent.clone(),
@@ -108,9 +113,27 @@ impl Sessions {
         answer_of(self.order(child, by, given).await?)
     }
 
+    /// What a parent's words answer to the question `ask` of its child. A permission is not its to
+    /// give, whatever it was told: only a person does.
+    fn decided(&self, child: &SessionId, ask: &AskId, words: &Value) -> Result<Value, ApiError> {
+        let events = log::read(&self.home, child, 0)?;
+        let glance = Glance::of(live(&events));
+        let Some(open) = glance.ask(ask) else {
+            return Err(ApiError::invalid("that question is answered already"));
+        };
+        if !team::is_for_a_session(open) {
+            return Err(ApiError::invalid("only the user can answer that"));
+        }
+        words
+            .as_str()
+            .and_then(|words| open.answer_in_words(words))
+            .ok_or_else(|| ApiError::invalid("that does not answer the question"))
+    }
+
     /// Say to a child's parent what the child answered, if it has and the parent waits for it.
     /// Called whenever that may have come true: the answer has the number of the turn's end, so
-    /// the parent hears it once.
+    /// the parent hears it once. What the child asks on its way is passed on in the same manner, and
+    /// so is what it does once that is answered.
     pub(super) fn report(self: &Arc<Self>, child: &SessionId) {
         if let Err(error) = self.try_report(child) {
             tracing::error!(session = %child, %error, "its answer was not passed on");
@@ -123,17 +146,35 @@ impl Sessions {
             return Ok(());
         };
         let events = log::read(&self.home, child, 0)?;
-        let Some(answer) = team::answer(&opened, &live(&events)) else {
-            return Ok(());
-        };
-        let theirs = log::read(&self.home, parent, 0)?;
-        let glance = Glance::of(live(&theirs));
-        let waits = glance.children().get(child).is_some_and(|c| c.at_work);
-        let has_it =
-            |event: &Event| matches!(&event.body, Body::Said { id, .. } if *id == answer.id);
-        if !waits || theirs.iter().any(has_it) {
+        let events = live(&events);
+        let mut news = team::questions(child, &events);
+        news.extend(team::answer(&opened, &events));
+        if news.is_empty() {
             return Ok(());
         }
+        let theirs = log::read(&self.home, parent, 0)?;
+        let glance = Glance::of(live(&theirs));
+        let waits = glance.children().get(child).is_some_and(|c| c.at_work)
+            || team::follows_an_answer(&events);
+        let heard: Vec<&ItemId> = theirs
+            .iter()
+            .filter_map(|event| match &event.body {
+                Body::Said { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        if !waits {
+            return Ok(());
+        }
+        for one in news {
+            if !heard.contains(&&one.id) {
+                self.pass_on(child, parent, one);
+            }
+        }
+        Ok(())
+    }
+
+    fn pass_on(self: &Arc<Self>, child: &SessionId, parent: &SessionId, answer: Answer) {
         let given = Given {
             id: OrderId(answer.id.0),
             at: String::new(),
@@ -147,10 +188,9 @@ impl Sessions {
         let line = self.line(parent);
         // Nobody waits to hear that it was taken; the order stays until it is.
         if line.leave(by, given) {
-            tracing::info!(session = %child, %parent, "has answered");
+            tracing::info!(session = %child, %parent, "told what it says");
             self.ensure_worker(parent, &line);
         }
-        Ok(())
     }
 
     /// The same beside everything else, since it reads two logs.
@@ -196,6 +236,73 @@ mod tests {
                 role: None,
             },
         }
+    }
+
+    #[test]
+    fn a_parent_decides_what_a_session_may_and_leaves_leave_and_secrets_to_the_user() {
+        use crate::session::ask::{Ask, Field, FieldKind, Grant, Scope, Stops, Want};
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Sessions::new(
+            Home::at(dir.path()),
+            Env::from_pairs([]),
+            "key".into(),
+            Box::new(|_: &SessionId, _: &super::super::Dial| Ok(())),
+            Box::new(|_| {}),
+        );
+        let opened = crate::session::log::testkit::opened("k");
+        let mut log = log::Writer::open(&sessions.home, opened).unwrap();
+        let form = |is| Want::Form {
+            fields: vec![Field {
+                key: "answer".into(),
+                label: "Which?".into(),
+                is,
+                required: true,
+                now: None,
+                help: String::new(),
+            }],
+        };
+        let grant = Grant {
+            label: "Allow once".into(),
+            what: "git push".into(),
+            scope: Scope::Once,
+        };
+        for (id, want) in [
+            ("text", form(FieldKind::Text { lines: 1 })),
+            ("secret", form(FieldKind::Secret)),
+            (
+                "leave",
+                Want::Permit {
+                    grants: vec![grant],
+                },
+            ),
+        ] {
+            let ask = Ask {
+                id: id.into(),
+                from: "k".into(),
+                about: None,
+                title: "Which?".into(),
+                why: vec![],
+                want,
+                recommended: None,
+                undoable: false,
+                stops: Stops::All,
+                until_ms: None,
+            };
+            log.append(Body::Asked(ask)).unwrap();
+        }
+        let decided = |ask: &str, words: Value| sessions.decided(&"k".into(), &ask.into(), &words);
+        let words = || Value::from("so");
+        assert_eq!(
+            decided("text", words()).unwrap(),
+            serde_json::json!({ "answer": "so" })
+        );
+        for ask in ["secret", "leave"] {
+            for words in [words(), serde_json::json!({ "allow": 0 })] {
+                let why = decided(ask, words).unwrap_err();
+                assert!(why.message.contains("only the user"), "{ask}: {why:?}");
+            }
+        }
+        assert!(decided("other", words()).is_err());
     }
 
     #[tokio::test]

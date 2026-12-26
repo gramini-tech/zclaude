@@ -770,7 +770,7 @@ impl Choosing<'_> {
             now_ms: crate::model::time::now_ms().unsigned_abs(),
         };
         ask.native
-            .then(|| picker.plan_for_native(ask, is_left))
+            .then(|| picker.plan_for_native(ask, is_left, self.prefer.as_deref()))
             .flatten()
     }
 }
@@ -979,7 +979,7 @@ fn state_of(router: &Router) -> serde_json::Value {
 /// Who answered, as the ledger and `x-cdeck-target` name it (Node's `whoAnswered`).
 fn via_of(target: &Resolved) -> String {
     match target {
-        Resolved::Session { .. } => "own login".into(),
+        Resolved::Session { .. } => ledger::OWN_LOGIN.into(),
         Resolved::Harness { login, .. } => login.clone(),
         Resolved::Account {
             provider: ProviderId::Local,
@@ -1369,7 +1369,8 @@ fn ask_of<'a>(
     }
 }
 
-/// The subagent a request belongs to, by the main agent's Agent call, and the role its type
+/// The subagent a request belongs to, by its own word where a session of ours has started it, else
+/// by the main agent's Agent call, and the role its type
 /// works in (roles.json's map, as the last ranking pass read it). `None` for the main agent,
 /// its helpers and Claude Code's own command check.
 fn subagent_of(
@@ -1380,11 +1381,10 @@ fn subagent_of(
     if request.command_check {
         return None;
     }
-    let agent = router.attribution.agent_of(
-        parsed?,
-        request,
-        crate::model::time::now_ms().unsigned_abs(),
-    )?;
+    let agent = request.agent.clone().or_else(|| {
+        let now_ms = crate::model::time::now_ms().unsigned_abs();
+        router.attribution.agent_of(parsed?, request, now_ms)
+    })?;
     let role = router
         .routing
         .lock()

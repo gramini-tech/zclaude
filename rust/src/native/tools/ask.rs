@@ -171,10 +171,11 @@ fn made(input: Input, cx: &Cx) -> ask::Ask {
         title,
         recommended: Some(json!({ ANSWER: recommended })),
         undoable: input.undoable,
-        stops: match input.stops.filter(|s| !s.trim().is_empty()) {
+        stops: match input.stops.as_deref().map(str::trim) {
             _ if input.undoable => Stops::Nothing,
-            Some(item) => Stops::Item(item.as_str().into()),
-            None => Stops::All,
+            None | Some("") => Stops::All,
+            Some(all) if all.eq_ignore_ascii_case("all") => Stops::All,
+            Some(item) => Stops::Item(item.into()),
         },
         until_ms: None,
     }
@@ -182,7 +183,8 @@ fn made(input: Input, cx: &Cx) -> ask::Ask {
 
 fn wait(ask: ask::Ask, cx: &Cx) -> Done {
     let asked = ask.clone();
-    heard(&asked, cx.hear(ask))
+    let answer = cx.hear(ask);
+    heard(&asked, answer, &cx.journal)
 }
 
 /// The question that a call of this tool stood still for when its worker ended: the last call
@@ -213,7 +215,7 @@ pub async fn wait_on(
         answer = journal.answer_to(&ask.id, 0) => answer.map(|a| a.map_or(Answer::Nobody, Answer::Given)),
         () = cancel.cancelled() => journal.void(&ask.id).map(|()| Answer::Stopped),
     };
-    let done = heard(&ask, answer);
+    let done = heard(&ask, answer, journal);
     journal.append(Body::Ran {
         call,
         how: done.how,
@@ -224,15 +226,32 @@ pub async fn wait_on(
     Ok(())
 }
 
-fn heard(asked: &ask::Ask, answer: Result<Answer, LogError>) -> Done {
+fn heard(asked: &ask::Ask, answer: Result<Answer, LogError>, journal: &Journal) -> Done {
     match answer {
         Ok(Answer::Given(answer)) => Done::ok(vec![Block::text(format!(
-            "The user answered: {}",
+            "{} answered: {}",
+            who(&asked.id, journal),
             asked.say(&answer)
         ))]),
         Ok(Answer::Nobody) => Done::failed("Nobody answered."),
         Ok(Answer::Stopped) => Done::stopped(),
         Err(error) => Done::failed(error.to_string()),
+    }
+}
+
+/// Who gave the answer that counts.
+fn who(ask: &AskId, journal: &Journal) -> &'static str {
+    let events = journal.events().unwrap_or_default();
+    let by_session = events.iter().rev().find_map(|event| match &event.body {
+        Body::Answered { ask: of, by, .. } if of == ask => {
+            Some(matches!(by, Author::Session { .. }))
+        }
+        _ => None,
+    });
+    if by_session == Some(true) {
+        "The session that started you"
+    } else {
+        "The user"
     }
 }
 

@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use super::program::{self, Program};
 use super::{text, word_of};
 use crate::harness::{Delta, DeltaOf, Live};
-use crate::launch::{SESSION, WHY};
+use crate::launch::{AGENT, SESSION, WHY};
 use crate::model::paths::{Home, hex};
 use crate::native::cancel::Cancel;
 use crate::native::drive::Wish;
@@ -96,6 +96,9 @@ pub struct Wanted {
     pub from: Option<Kept>,
     /// What it asks for, where that is no turn of the session's own.
     pub why: Option<String>,
+    /// The kind of session it works for; see [`crate::harness::Models::agent`].
+    #[serde(default)]
+    pub agent: Option<String>,
 }
 
 /// The program at work.
@@ -158,6 +161,7 @@ pub(crate) fn command_for(
         .envs(SET)
         .env(SESSION, place.id.as_str())
         .envs(wanted.why.iter().map(|why| (WHY, why)))
+        .envs(wanted.agent.iter().map(|agent| (AGENT, agent)))
         .env("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH", "100000");
     Ok(command)
 }

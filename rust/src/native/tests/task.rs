@@ -218,7 +218,7 @@ async fn a_child_is_not_started_without_what_it_needs() {
     for (at, why) in [
         "`evidence` is empty",
         "/etc is outside the project",
-        "There is no role \"nobody\". There is reader, tester.",
+        "There is no role \"nobody\". There is reader, researcher, coding, documentation, tester.",
         "Nothing was changed",
         "no child s-0",
         "is at work.",

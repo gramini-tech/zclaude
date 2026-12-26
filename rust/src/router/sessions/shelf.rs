@@ -13,6 +13,7 @@ use super::now_of;
 use crate::harness::seen::Seen;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::router::ledger::{self, Follower};
 use crate::session::event::{Body, Event};
 use crate::session::log::{self, LogError, Tail};
 use crate::session::options::Chosen;
@@ -119,7 +120,7 @@ pub fn whole<T>(
 }
 
 /// A session's row, and whether its log is still to be read.
-fn row(home: &Home, dir: &Path) -> Option<(u64, Value, bool)> {
+fn row(home: &Home, dir: &Path, accounts: &HashMap<String, String>) -> Option<(u64, Value, bool)> {
     let size = std::fs::metadata(dir.join(log::LOG)).ok()?.len();
     let mut shelf = SHELF.lock().unwrap_or_else(PoisonError::into_inner);
     let short;
@@ -144,7 +145,10 @@ fn row(home: &Home, dir: &Path) -> Option<(u64, Value, bool)> {
     let is_live = log::is_live(dir);
     let now = now_of(glance, dir, is_live);
     let place = log::place_of(dir);
-    let row = json!({ "opened": opened, "now": now, "live": is_live, "place": place });
+    let account = accounts.get(opened.id.as_str());
+    let row = json!({
+        "opened": opened, "now": now, "live": is_live, "place": place, "account": account,
+    });
     Some((now.at_ms, row, is_part))
 }
 
@@ -183,6 +187,49 @@ fn without_moved(all: Vec<Value>) -> Vec<Value> {
     all.into_iter().filter(|row| !is_over(row)).collect()
 }
 
+/// Whose requests the ledger was asked for last: how far it was read, and the account of each
+/// session's last answer.
+#[derive(Default)]
+struct Served {
+    ledger: Follower,
+    by: HashMap<String, String>,
+}
+
+static SERVED: LazyLock<Mutex<HashMap<PathBuf, Served>>> = LazyLock::new(Mutex::default);
+/// How far back the ledger is read for it.
+const LATELY_MS: u64 = 2 * 24 * 60 * 60 * 1000;
+
+/// The account that answered each session's last request, as far as the ledger tells. The account that
+/// a session was started on is no more than where the router looks first.
+fn accounts(home: &Home) -> HashMap<String, String> {
+    let mut all = SERVED.lock().unwrap_or_else(PoisonError::into_inner);
+    let served = all.entry(home.root().to_owned()).or_default();
+    let since = crate::model::time::now_ms().unsigned_abs();
+    let since = since.saturating_sub(LATELY_MS);
+    let rows = served
+        .ledger
+        .rows(home.root(), since, |line| line.contains("\"team\""));
+    for row in rows {
+        let word = |key: &str| row.get(key).and_then(Value::as_str);
+        let is_turn =
+            row.get("status").and_then(Value::as_u64) == Some(200) && word("why").is_none();
+        let account = match word("via") {
+            Some(ledger::OWN_LOGIN) => word("session"),
+            via => via,
+        };
+        if let (true, Some(team), Some(account)) = (is_turn, ledger::team_of(&row), account) {
+            served.by.insert(team.to_owned(), account.to_owned());
+        }
+    }
+    served.by.clone()
+}
+
+/// The account that answered this session's last request.
+#[must_use]
+pub fn account(home: &Home, id: &str) -> Option<String> {
+    accounts(home).remove(id)
+}
+
 /// Every session of this machine, the ones active last first.
 #[must_use]
 pub fn list(home: &Home) -> Vec<Value> {
@@ -190,10 +237,11 @@ pub fn list(home: &Home) -> Vec<Value> {
         return Vec::new();
     };
     let dirs: Vec<PathBuf> = dirs.flatten().map(|dir| dir.path()).collect();
+    let accounts = accounts(home);
     let mut long = Vec::new();
     let mut all = Vec::new();
     for dir in &dirs {
-        if let Some((at_ms, row, is_part)) = row(home, dir) {
+        if let Some((at_ms, row, is_part)) = row(home, dir, &accounts) {
             all.push((at_ms, row));
             if is_part {
                 long.push(dir.clone());
@@ -244,6 +292,35 @@ mod tests {
         let rows = list(home);
         assert_eq!(rows.len(), 1);
         rows[0]["now"]["title"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_session_is_shown_with_the_account_that_answered_it_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, _writer) = opened(dir.path());
+        assert_eq!(list(&home)[0]["account"], Value::Null, "nobody has yet");
+        let answered = |via: &str, status, why: Option<&str>| {
+            let row = ledger::Row {
+                at: crate::model::time::now_ms().unsigned_abs(),
+                via: Some(via.into()),
+                session: Some("own".into()),
+                team: Some("s".into()),
+                why: why.map(str::to_owned),
+                status,
+                ..ledger::Row::default()
+            };
+            ledger::append(home.root(), &row);
+            list(&home)[0]["account"].clone()
+        };
+        assert_eq!(answered("side", 200, None), "side");
+        assert_eq!(
+            answered("full", 429, None),
+            "side",
+            "a refusal is no answer"
+        );
+        assert_eq!(answered("judge", 200, Some("claim check")), "side");
+        assert_eq!(answered(ledger::OWN_LOGIN, 200, None), "own");
+        assert_eq!(account(&home, "s").as_deref(), Some("own"));
     }
 
     #[test]

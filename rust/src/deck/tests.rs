@@ -152,6 +152,16 @@ fn order_of(out: &[Out]) -> (&SessionId, &Value) {
 
 /// A recorded turn: a prompt, a reply with two calls, a steer, the results, the end.
 #[test]
+fn the_account_that_answered_last_is_the_one_that_is_named() {
+    let mut feed = Feed::new(plain());
+    assert_eq!(feed.deck.profile(), "side", "where it was started");
+    let rows = json!({"teams": [{"opened": {"id": "s1", "root": "s0"}, "account": "other"}]});
+    let now = feed.now;
+    feed.deck.msg(Msg::Teams(rows), now);
+    assert_eq!(feed.deck.profile(), "other");
+}
+
+#[test]
 fn a_recorded_turn_gives_this_scrollback_and_these_live_rows() {
     let mut feed = Feed::new(plain());
     feed.push(said("p1", "add the key tip"));

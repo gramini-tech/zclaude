@@ -14,13 +14,14 @@ use super::opinion::claims;
 use super::opinion::{command_of, is_scratch};
 use super::tools::{resolve, shown_path};
 use crate::harness::Models;
-use crate::session::block::Block;
+use crate::session::ask::{Ask, FieldKind, Stops, Want};
+use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Opened, Part, RunEnd, TurnEnd, calls};
-use crate::session::ids::{ItemId, OrderId, SessionId};
+use crate::session::ids::{AskId, ItemId, OrderId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError};
 use crate::session::pile::Piles;
-use crate::session::reading::{CHILD, Glance, live};
+use crate::session::reading::{CHILD, Glance, Reading as _, live};
 
 /// The fact in a child's log that says what it was started for.
 pub const BRIEF: &str = "brief";
@@ -28,6 +29,8 @@ pub const BRIEF: &str = "brief";
 pub const READER: &str = "reader";
 /// That of a child without one, as hooks know it.
 pub const PLAIN: &str = "general-purpose";
+/// The kind that a child without a role is, where it changes nothing.
+const LOOKER: &str = "Explore";
 /// Alive at once, of one session.
 pub const MOST: usize = 8;
 /// How long the daemon may take: it lets the first of several children go ahead.
@@ -66,6 +69,13 @@ impl Brief {
         is_scratch(&shown) || self.paths.iter().any(is_inside)
     }
 
+    /// The kind of session it makes, as roles.json names kinds: that says whose account it works on.
+    #[must_use]
+    pub fn kind(&self) -> &str {
+        let plain = if self.paths.is_empty() { LOOKER } else { PLAIN };
+        self.role.as_deref().unwrap_or(plain)
+    }
+
     /// The first thing its model is told.
     #[must_use]
     pub fn told(&self) -> Body {
@@ -81,7 +91,7 @@ impl Brief {
             key: BRIEF.to_owned(),
             value: json!(self),
             text: format!(
-                "Another session has started you for one piece of its work and speaks to you as the user does. {paths} Git is its own to write: you commit nothing. You start no children. Your last message is your answer to it, and it sees nothing else of what you did: say what you found or changed, what you ran and how that ended, and what you did not verify."
+                "Another session has started you for one piece of its work and speaks to you as the user does. {paths} Git is its own to write: you commit nothing. You start no children. What you cannot decide yourself you ask with `ask`: the session that started you is told, and so is the user. Your last message is your answer to it, and it sees nothing else of what you did: say what you found or changed, what you ran and how that ended, and what you did not verify."
             ),
             quoted: None,
         }
@@ -140,10 +150,94 @@ pub fn answer(opened: &Opened, events: &[&Event]) -> Option<Answer> {
             said
         }));
     }
+    content.extend(undecided(&glance).map(Block::text));
     Some(Answer {
         id: ItemId(format!("{id}#{}", end.seq)),
         content,
     })
+}
+
+/// Whether a child does what an answer to its own question set off: that is its parent's work, also
+/// where the answer came after the child had ended, and from the user.
+#[must_use]
+pub fn follows_an_answer(events: &[&Event]) -> bool {
+    let last = events.iter().rev().find_map(|event| match &event.body {
+        Body::Said { id, .. } => Some(id),
+        _ => None,
+    });
+    last.is_some_and(ItemId::is_answer)
+}
+
+/// What it chose without being told to, and what it still asks: its own words may leave that out.
+fn undecided(glance: &Glance) -> Option<String> {
+    let now = glance.out();
+    let chose = now.assumed.iter().map(|one| {
+        format!(
+            "- It asked \"{}\" and went on with: {}.",
+            one.ask.title,
+            one.ask.say(&one.value)
+        )
+    });
+    let open = now
+        .asks
+        .iter()
+        .map(|open| format!("- It still asks: {}", open.ask.title));
+    let lines: Vec<String> = chose.chain(open).collect();
+    (!lines.is_empty()).then(|| format!("What it left to others:\n{}", lines.join("\n")))
+}
+
+/// What a child asks that another session may decide, each once: a permission is the user's to give,
+/// and with what can be undone it has gone on.
+#[must_use]
+pub fn questions(child: &SessionId, events: &[&Event]) -> Vec<Answer> {
+    let now = Glance::of(events.iter().copied()).out();
+    let asks = now.asks.into_iter().map(|open| open.ask);
+    asks.filter(|ask| is_for_a_session(ask) && !ask.undoable)
+        .map(|ask| Answer {
+            id: ItemId::of_question(child, &ask.id),
+            content: vec![Block::text(question(child, &ask))],
+        })
+        .collect()
+}
+
+/// Whether a session may answer this. Nothing secret goes through a model.
+#[must_use]
+pub fn is_for_a_session(ask: &Ask) -> bool {
+    match &ask.want {
+        Want::Form { fields } => fields.iter().all(|f| !matches!(f.is, FieldKind::Secret)),
+        Want::Text => true,
+        Want::Permit { .. } | Want::Other(_) => false,
+    }
+}
+
+fn question(child: &SessionId, ask: &Ask) -> String {
+    let meanwhile = if ask.stops == Stops::All {
+        "waits for the answer"
+    } else {
+        "goes on with its other work"
+    };
+    let mut lines = vec![format!(
+        "The child {child} asks, and {meanwhile}: {}",
+        ask.title
+    )];
+    lines.extend(Some(say_all(&ask.why)).filter(|why| !why.is_empty()));
+    let options = match &ask.want {
+        Want::Form { fields } => fields.as_slice(),
+        _ => &[],
+    };
+    for field in options {
+        if let FieldKind::Choice { options, .. } = &field.is {
+            lines.extend(options.iter().map(|o| match o.help.as_str() {
+                "" => format!("- {}", o.label),
+                help => format!("- {}: {help}", o.label),
+            }));
+        }
+    }
+    let own = ask.recommended.as_ref().map(|value| ask.say(value));
+    lines.extend(own.map(|own| format!("It would choose: {own}")));
+    let name = ItemId::of_question(child, &ask.id);
+    lines.push(format!("The user sees this question too, and the first answer counts. If their words to you or the work settle it, give the answer with `task` {{\"answer\": {{\"question\": \"{name}\", \"text\": ...}}}}. If only they can decide, leave it to them."));
+    lines.join("\n")
 }
 
 fn last_words(turn: &[&Event]) -> String {
@@ -345,6 +439,18 @@ impl Team {
         self.order(parent, child, json!({ "do": "stop" })).await
     }
 
+    /// Answer what a child asked, in words.
+    pub async fn answer(
+        &self,
+        parent: &SessionId,
+        child: &SessionId,
+        ask: &AskId,
+        words: &str,
+    ) -> Result<(), String> {
+        let what = json!({ "do": "answer", "ask": ask, "value": words });
+        self.order(parent, child, what).await
+    }
+
     async fn order(
         &self,
         parent: &SessionId,
@@ -498,6 +604,110 @@ mod tests {
                 "The child k could not go on: no account has room. Its log shows no change to a file; no command."
             ]
         );
+    }
+
+    fn ask(id: &str, undoable: bool, stops: Stops, is: FieldKind) -> Ask {
+        let field = crate::session::ask::Field {
+            key: "answer".into(),
+            label: "Keep the table?".into(),
+            is,
+            required: true,
+            now: None,
+            help: String::new(),
+        };
+        Ask {
+            id: id.into(),
+            from: "k".into(),
+            about: None,
+            title: "Keep the table?".into(),
+            why: vec![Block::text("The report reads it.")],
+            want: Want::Form {
+                fields: vec![field],
+            },
+            recommended: Some(json!({ "answer": "Keep" })),
+            undoable,
+            stops,
+            until_ms: None,
+        }
+    }
+
+    fn keep_or_drop() -> FieldKind {
+        let option = |label: &str, help: &str| crate::session::ask::Choice {
+            value: label.into(),
+            label: label.into(),
+            help: help.into(),
+            preview: String::new(),
+        };
+        FieldKind::Choice {
+            options: vec![option("Keep", "A view."), option("Drop", "")],
+            many: false,
+            free: true,
+        }
+    }
+
+    #[test]
+    fn what_a_child_cannot_decide_reaches_its_parent_and_what_it_chose_alone_is_told_at_the_end() {
+        let (opened, mut log) = child(&brief(None));
+        let id = SessionId::from("k");
+        let asked = |log: &Log| questions(&id, &log.events.iter().collect::<Vec<_>>());
+        let secret = ask("a0", false, Stops::All, FieldKind::Secret);
+        let mut permit = ask("a1", false, Stops::All, FieldKind::Switch);
+        permit.want = Want::Permit { grants: vec![] };
+        log.push(Body::Asked(secret));
+        log.push(Body::Asked(permit));
+        assert_eq!(asked(&log), [], "a person's alone");
+        log.push(Body::Asked(ask("a2", false, Stops::All, keep_or_drop())));
+        let [one] = &*asked(&log) else {
+            panic!("one question")
+        };
+        assert_eq!(one.id.question_of(&id), Some("a2".into()));
+        let said = one.content[0].say();
+        assert!(
+            said.starts_with(
+                "The child k asks, and waits for the answer: Keep the table?\nThe report reads it.\n- Keep: A view.\n- Drop\nIt would choose: Keep\n"
+            ),
+            "{said}"
+        );
+        assert!(said.contains(r#""question": "k?a2""#), "{said}");
+        for id in ["a0", "a1", "a2"] {
+            log.push(Body::Answered {
+                ask: id.into(),
+                by: crate::session::event::Author::Owner { at: "deck".into() },
+                value: json!({ "answer": "Drop" }),
+                assumed: false,
+            });
+        }
+        assert_eq!(asked(&log), [], "answered");
+        log.push(Body::Asked(ask("a3", true, Stops::Nothing, keep_or_drop())));
+        log.push(Body::Answered {
+            ask: "a3".into(),
+            by: crate::session::event::Author::Harness,
+            value: json!({ "answer": "Keep" }),
+            assumed: true,
+        });
+        let item = Stops::Item("i".into());
+        log.push(Body::Asked(ask("a4", false, item, keep_or_drop())));
+        assert_eq!(asked(&log).len(), 1, "it goes on with its other work");
+        log.replied("Done.");
+        end(&mut log, TurnEnd::Done);
+        let (_, said) = words(&opened, &log).unwrap();
+        assert_eq!(
+            said[1..],
+            [
+                "Done.",
+                "What it left to others:\n- It asked \"Keep the table?\" and went on with: Keep.\n- It still asks: Keep the table?"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_child_is_the_kind_that_its_role_or_its_paths_make_it() {
+        let mut one = brief(Some("documentation"));
+        assert_eq!(one.kind(), "documentation");
+        one.role = None;
+        assert_eq!(one.kind(), PLAIN);
+        one.paths.clear();
+        assert_eq!(one.kind(), LOOKER);
     }
 
     #[test]

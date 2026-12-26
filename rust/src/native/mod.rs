@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 
 use crate::harness::plan;
 use crate::harness::{
-    Asks, Can, Command, GateBy, Harness, Place, Ready, Rewind, Running, Start, Steer,
+    Asks, Can, Command, GateBy, Harness, Models, Place, Ready, Rewind, Running, Start, Steer,
 };
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -153,8 +153,13 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
             home: start.journal.home().clone(),
         }))
     };
-    let asker = Asker::new(model::Model::new(start.models.clone()), reach);
     let events = start.journal.events().map_err(fault)?;
+    let brief = Brief::of(&events);
+    let models = Models {
+        agent: brief.as_ref().map(|brief| brief.kind().to_owned()),
+        ..start.models.clone()
+    };
+    let asker = Asker::new(model::Model::new(models.clone()), reach);
     let gate = Arc::new(Gate::new(
         gate::Parts {
             home: start.journal.home().clone(),
@@ -166,9 +171,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
                 id: opened.id.0.clone(),
                 parent: opened.parent.as_ref().map(|parent| hooks::Parent {
                     id: parent.0.clone(),
-                    role: Brief::of(&events)
-                        .and_then(|brief| brief.role)
-                        .unwrap_or_else(|| team::PLAIN.to_owned()),
+                    role: brief.as_ref().map_or(team::PLAIN, Brief::kind).to_owned(),
                 }),
             },
             shell_env: Arc::clone(&env),
@@ -196,7 +199,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         files: Arc::default(),
         undo: Arc::default(),
         more: Arc::new(more),
-        net: Arc::new(Net::new(start.models.clone())),
+        net: Arc::new(Net::new(models)),
         gate,
         team: Arc::new(Team::new(start.models.clone())),
         cleared: tools::Cleared::default(),

@@ -86,6 +86,7 @@ impl World {
                 ticket: String::new(),
                 socket: None,
                 profile: None,
+                agent: None,
             },
             env: self.env(),
             program: crate::native::tools::testkit::program(self.dir.path()),

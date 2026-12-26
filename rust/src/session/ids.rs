@@ -66,6 +66,34 @@ id!(
     PileId
 );
 
+const ANSWER: &str = "answer-";
+
+impl ItemId {
+    /// The name under which a session passes on what `child` asks. Its answers have others.
+    #[must_use]
+    pub fn of_question(child: &SessionId, ask: &AskId) -> Self {
+        Self(format!("{child}?{ask}"))
+    }
+
+    /// The name under which the answer to `ask` is said to a session that did not wait for it.
+    #[must_use]
+    pub fn of_answer(ask: &AskId) -> Self {
+        Self(format!("{ANSWER}{ask}"))
+    }
+
+    #[must_use]
+    pub fn is_answer(&self) -> bool {
+        self.0.starts_with(ANSWER)
+    }
+
+    /// What `child` asks, if that is what this item passes on.
+    #[must_use]
+    pub fn question_of(&self, child: &SessionId) -> Option<AskId> {
+        let rest = self.0.strip_prefix(child.as_str())?;
+        rest.strip_prefix('?').map(AskId::from)
+    }
+}
+
 impl SessionId {
     /// Whether this can name a directory: what a stranger sends becomes part of a path.
     #[must_use]

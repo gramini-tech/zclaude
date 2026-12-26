@@ -187,6 +187,25 @@ fn words() -> Vec<crate::session::block::Block> {
 
 const SOON: Duration = Duration::from_secs(5);
 
+#[test]
+fn a_lock_that_is_held_for_an_instant_keeps_no_team_from_starting() {
+    let machine = Machine::small();
+    machine.open("a", None);
+    let journal = Journal::resume(&machine.sessions.home, &"a".into()).unwrap();
+    let id = SessionId::from("a");
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(5));
+            drop(journal);
+        });
+        machine
+            .sessions
+            .ensure_worker(&id, &machine.sessions.line(&id));
+    });
+    assert!(machine.workers.has("a", SOON));
+    machine.workers.leaves("a");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_team_too_many_waits_with_what_it_was_told_and_starts_when_there_is_room() {
     let machine = Machine::small();

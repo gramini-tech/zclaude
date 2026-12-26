@@ -399,6 +399,7 @@ impl Sessions {
         }
         let place = log::place_of(&dir);
         let is_live = log::is_live(&dir);
+        let account = shelf::account(&self.home, id.as_str());
         shelf::whole(&self.home, &dir, |glance, chosen| {
             let opened = glance
                 .opened()
@@ -409,7 +410,7 @@ impl Sessions {
             let now = now_of(glance, &dir, is_live);
             Ok(json!({
                 "opened": opened, "now": now, "live": is_live, "can": can,
-                "options": chosen.told_in(options), "place": place,
+                "options": chosen.told_in(options), "place": place, "account": account,
             }))
         })?
     }
@@ -633,7 +634,8 @@ impl Sessions {
             if last != now {
                 (self.changed)(json!({ "kind": "session", "id": id, "state": state }));
             }
-            if last.0 != state && state != "working" {
+            let asks_more = now.1.iter().any(|ask| !last.1.contains(ask));
+            if asks_more || (last.0 != state && state != "working") {
                 self.report_soon(id);
             }
         }

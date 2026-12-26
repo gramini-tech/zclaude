@@ -406,7 +406,9 @@ impl Reading for Glance {
                     let late = event.at_ms.saturating_sub(later.due_ms);
                     self.woken.insert(id.clone(), late);
                 }
+                // What it asks is no answer: it is still at work.
                 if let Author::Session { session } = by
+                    && id.question_of(session).is_none()
                     && let Some(child) = self.children.get_mut(session)
                 {
                     child.at_work = false;
@@ -585,6 +587,30 @@ mod tests {
             value: json!("x"),
             assumed,
         }
+    }
+
+    #[test]
+    fn a_child_that_asks_is_at_work_until_it_answers() {
+        let child = SessionId::from("k");
+        let by_child = |id: ItemId| Body::Said {
+            id,
+            by: Author::Session {
+                session: child.clone(),
+            },
+            content: vec![Block::text("so")],
+        };
+        let mut log = Log(vec![]);
+        log.push(Body::Opened(opened("s")));
+        let started = log.push(Body::Told {
+            key: format!("{CHILD}k"),
+            value: json!({ "outcome": "known" }),
+            text: String::new(),
+            quoted: None,
+        });
+        assert_eq!(started.children, 1);
+        let question = ItemId::of_question(&child, &"a1".into());
+        assert_eq!(log.push(by_child(question)).children, 1);
+        assert_eq!(log.push(by_child("k#9".into())).children, 0);
     }
 
     #[test]

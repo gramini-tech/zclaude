@@ -55,6 +55,8 @@ pub fn routing_on(home: &Home) -> bool {
 pub const SESSION: &str = "CDECK_SESSION";
 /// And what it asks for, where that is no turn of the session's own.
 pub const WHY: &str = "CDECK_WHY";
+/// The kind of session that its requests come from, where another one has started that session.
+pub const AGENT: &str = "CDECK_AGENT";
 
 /// What the person sends and sets already, in the environment or their own user settings, that
 /// routing has to keep.
@@ -65,6 +67,8 @@ pub struct Own {
     /// The session whose worker starts it.
     pub session: Option<String>,
     pub why: Option<String>,
+    /// See [`AGENT`].
+    pub agent: Option<String>,
     /// With a proxy set, Claude Code sends all it has through it, also what goes to this machine:
     /// the hosts to except, theirs and then the router's.
     pub no_proxy: Option<String>,
@@ -77,6 +81,7 @@ impl Own {
         Self {
             session: None,
             why: None,
+            agent: None,
             ..self
         }
     }
@@ -115,6 +120,7 @@ pub fn own(vars: &Vars, cwd: &Path) -> Own {
         headers,
         session: vars.get(SESSION).cloned(),
         why: vars.get(WHY).cloned(),
+        agent: vars.get(AGENT).cloned(),
         no_proxy,
     }
 }
@@ -130,6 +136,8 @@ pub fn routing_inject(url: &str, token: &str, profile: &str, own: &Own) -> Pairs
     let session = own.session.as_ref();
     let session = session.map(|id| format!("x-cdeck-session: {id}"));
     let why = own.why.as_ref().map(|why| format!("x-cdeck-why: {why}"));
+    let agent = own.agent.as_ref();
+    let agent = agent.map(|agent| format!("x-cdeck-agent: {agent}"));
     let headers: Vec<String> = own
         .headers
         .iter()
@@ -138,6 +146,7 @@ pub fn routing_inject(url: &str, token: &str, profile: &str, own: &Own) -> Pairs
         .chain(ours)
         .chain(session)
         .chain(why)
+        .chain(agent)
         .collect();
     let port = url.rsplit(':').next().unwrap_or_default();
     let mut pairs: Pairs = [
@@ -293,9 +302,14 @@ mod tests {
     fn a_worker_s_start_says_for_which_session_and_what_for_and_no_later_one_does() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().to_str().unwrap();
-        let vars: Vars = [("HOME", home), (SESSION, "s1"), (WHY, "claim check")]
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .into();
+        let vars: Vars = [
+            ("HOME", home),
+            (SESSION, "s1"),
+            (WHY, "claim check"),
+            (AGENT, "Explore"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .into();
         let own = own(&vars, dir.path());
         let headers = |own: &Own| {
             let inject = routing_inject("http://127.0.0.1:1", "t", "work", own);
@@ -303,10 +317,16 @@ mod tests {
         };
         let said = headers(&own);
         assert!(
-            said.ends_with("\nx-cdeck-session: s1\nx-cdeck-why: claim check"),
+            said.ends_with(
+                "\nx-cdeck-session: s1\nx-cdeck-why: claim check\nx-cdeck-agent: Explore"
+            ),
             "{said}"
         );
-        assert!(!headers(&own.lasting()).contains("s1"));
+        let later = headers(&own.lasting());
+        assert!(
+            !later.contains("s1") && !later.contains("Explore"),
+            "{later}"
+        );
     }
 
     #[test]

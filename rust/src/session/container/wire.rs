@@ -224,6 +224,7 @@ mod tests {
             tools: "[]".to_owned(),
             from: None,
             why: None,
+            agent: None,
         }
     }
 

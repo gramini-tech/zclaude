@@ -373,8 +373,8 @@ fn was_read(work: &Work<'_>, step: &Step<'_>, words: &str) -> bool {
     is_it && {
         let said = step.said();
         work.events.iter().any(|e| {
-            matches!(&e.body, Body::Said { by: Author::Session { session }, .. }
-                if said.contains(session.as_str()))
+            matches!(&e.body, Body::Said { id, by: Author::Session { session }, .. }
+                if said.contains(session.as_str()) && id.question_of(session).is_none())
         })
     }
 }

@@ -88,6 +88,7 @@ impl Asker {
                 tools: part("tools"),
                 from: None,
                 why: Some(why.to_owned()),
+                agent: self.model.agent().cloned(),
             })
             .await?;
         let said = body.pointer("/messages/0/content").cloned();
@@ -199,6 +200,7 @@ impl Drive {
                 tools: tools.to_owned(),
                 from: from.clone(),
                 why: request.why().map(str::to_owned),
+                agent: self.asker.model.agent().cloned(),
             };
             let program = self.asker.start(wanted).await?;
             let content = match &from {

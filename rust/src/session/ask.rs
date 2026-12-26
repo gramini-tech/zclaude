@@ -205,6 +205,32 @@ impl Ask {
         }
     }
 
+    /// The answer that `words` give, where this asks for one thing. An option is known by its label.
+    #[must_use]
+    pub fn answer_in_words(&self, words: &str) -> Option<Value> {
+        let words = words.trim();
+        let fields = match &self.want {
+            Want::Text => return Some(words.into()),
+            Want::Form { fields } => fields.as_slice(),
+            Want::Permit { .. } | Want::Other(_) => return None,
+        };
+        let [field] = fields else { return None };
+        let value: Value = match &field.is {
+            FieldKind::Choice { options, many, .. } => {
+                let picked = options.iter().find(|o| o.label.eq_ignore_ascii_case(words));
+                let value = picked.map_or(words, |option| &option.value);
+                if *many {
+                    vec![value].into()
+                } else {
+                    value.into()
+                }
+            }
+            FieldKind::Number { .. } | FieldKind::Switch => serde_json::from_str(words).ok()?,
+            _ => words.into(),
+        };
+        Some(Map::from_iter([(field.key.clone(), value)]).into())
+    }
+
     /// An answer in words: a choice by its label.
     #[must_use]
     pub fn say(&self, answer: &Value) -> String {
@@ -382,6 +408,46 @@ mod tests {
             ask.verdict(&deny("not now")),
             Verdict::Deny("not now".into())
         );
+    }
+
+    #[test]
+    fn words_answer_what_asks_for_one_thing_and_never_a_permission() {
+        let one = |is| Field {
+            key: "k".into(),
+            label: "K".into(),
+            is,
+            required: true,
+            now: None,
+            help: String::new(),
+        };
+        let choice = |many| FieldKind::Choice {
+            options: vec![Choice {
+                value: "a".into(),
+                label: "The first".into(),
+                help: String::new(),
+                preview: String::new(),
+            }],
+            many,
+            free: true,
+        };
+        let form = |fields| ask(Want::Form { fields });
+        for (is, words, answer) in [
+            (choice(false), " the first ", json!({"k": "a"})),
+            (choice(false), "neither", json!({"k": "neither"})),
+            (choice(true), "The first", json!({"k": ["a"]})),
+            (FieldKind::Switch, "true", json!({"k": true})),
+            (FieldKind::Text { lines: 1 }, "so", json!({"k": "so"})),
+        ] {
+            let asked = form(vec![one(is)]);
+            assert_eq!(asked.answer_in_words(words), Some(answer.clone()));
+            assert_eq!(asked.check(&answer), Ok(()), "{answer}");
+        }
+        assert_eq!(ask(Want::Text).answer_in_words("so"), Some(json!("so")));
+        let switch = form(vec![one(FieldKind::Switch)]);
+        assert_eq!(switch.answer_in_words("perhaps"), None);
+        let two = form(vec![one(choice(false)), one(choice(false))]);
+        assert_eq!(two.answer_in_words("a"), None, "which of the two?");
+        assert_eq!(permit().answer_in_words("Allow once"), None);
     }
 
     #[test]

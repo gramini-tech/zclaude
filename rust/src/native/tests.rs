@@ -171,6 +171,7 @@ impl Rig {
                 ticket: "t".into(),
                 socket: None,
                 profile: None,
+                agent: None,
             },
             env,
             program: tools::testkit::program(self.dir.path()),

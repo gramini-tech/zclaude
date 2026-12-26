@@ -701,9 +701,25 @@ impl Picker<'_> {
         out
     }
 
-    /// Who may answer our own harness: the profile the session was started on, then whoever
-    /// served this conversation last, then the rest. A plan's login that only its maker's own
-    /// program may use is not among them.
+    /// The role that places a request of our own harness: that of a session which another one has
+    /// started, in load-balancing mode, once roles are given out. T1 work has its own rule.
+    fn placed_by(&self, ask: &Ask<'_>) -> Option<Role> {
+        let roles = &self.snapshot.roles;
+        ask.role
+            .filter(|_| roles.in_use() && roles.mode() == Mode::Balance && ask.tier != Tier::T1)
+    }
+
+    /// Whether `role`'s work goes to this target before any other. An account that is paid by the
+    /// token is spent only where the session was started on it.
+    fn is_for_role(&self, target: &Resolved, role: Role) -> bool {
+        let holds = |name: &str| self.snapshot.roles.holds(name, role);
+        target.owner().is_some_and(holds) && !self.paid_by_the_token(target)
+    }
+
+    /// Who may answer our own harness: whoever holds the role that places the request, then the
+    /// profile the session was started on, then whoever served this conversation last, then the
+    /// rest. Once roles are given out, a profile that runs no sessions takes its role's work only.
+    /// A plan's login that only its maker's own program may use is not among them.
     fn for_native(
         &mut self,
         ask: &Ask<'_>,
@@ -712,17 +728,52 @@ impl Picker<'_> {
     ) -> Vec<Resolved> {
         let mut out = self.helpers(ask, excluded);
         out.extend(self.model_targets(ask, excluded, |_, _| true));
+        let role = self.placed_by(ask);
+        let is_placed = |target: &Resolved| role.is_some_and(|r| self.is_for_role(target, r));
+        let is_chosen = |target: &Resolved| {
+            ask.session_profile.is_some() && target.owner() == ask.session_profile
+        };
+        if self.snapshot.roles.in_use() {
+            out.retain(|t| is_chosen(t) || is_placed(t) || self.main_ok(t, ask));
+        }
         out.sort_by_key(|target| {
-            let chosen = ask.session_profile.is_some() && target.owner() == ask.session_profile;
-            (!chosen, prefer != Some(target.key()))
+            let is_kept = prefer == Some(target.key());
+            (!is_placed(target), !is_chosen(target), !is_kept)
         });
         out
     }
 
-    /// The plan that serves a request of our own harness through its maker's program: the one
-    /// the session was started on, or, where nobody else can take the request without being paid
-    /// by the token for it, the best one.
-    pub fn plan_for_native(&mut self, ask: &Ask<'_>, is_left: bool) -> Option<String> {
+    /// The plan that serves a request of our own harness through its maker's program: the best of
+    /// those that hold the role which places it, the one the session was started on, or, where
+    /// nobody else can take the request without being paid by the token for it, the best one.
+    pub fn plan_for_native(
+        &mut self,
+        ask: &Ask<'_>,
+        is_left: bool,
+        prefer: Option<&str>,
+    ) -> Option<String> {
+        if let Some(role) = self.placed_by(ask) {
+            let holders: Vec<Resolved> = self
+                .for_native(ask, &[], None)
+                .into_iter()
+                .filter(|target| self.is_for_role(target, role))
+                .collect();
+            let is_kept = holders.iter().any(|target| prefer == Some(target.key()));
+            let plan = self.plan_of_role(role, ask);
+            // As for a subagent of Claude Code: room that is running comes first, and a plan with
+            // nothing running after the accounts that lose nothing by being used. A conversation
+            // stays where its cache is.
+            let lapses = plan.as_deref().is_some_and(|name| {
+                let deadlines = self.snapshot.deadlines.get(&ask.tier);
+                deadlines.is_some_and(|d| d.contains_key(name))
+            });
+            if plan.is_some() && (is_left || holders.is_empty() || (lapses && !is_kept)) {
+                return plan;
+            }
+            if !holders.is_empty() && !is_left {
+                return None;
+            }
+        }
         let plans = self.ranked(ask, &[], None);
         let mut names = plans.iter().filter_map(Resolved::owner);
         let chosen = names
@@ -734,6 +785,15 @@ impl Picker<'_> {
             });
         let name = chosen.or_else(|| names.next().filter(|_| is_left));
         name.map(str::to_owned)
+    }
+
+    /// The best plan with room for the request that holds `role`.
+    fn plan_of_role(&mut self, role: Role, ask: &Ask<'_>) -> Option<String> {
+        let names = self.snapshot.ranked_anthropic(ask.tier);
+        names.into_iter().find(|name| {
+            self.snapshot.roles.holds(name, role)
+                && !self.penalties.penalised(name, self.now_ms, Some(ask.tier))
+        })
     }
 
     /// Harness logins with room that may take a research subagent's whole task, in file order.
@@ -1427,6 +1487,109 @@ mod tests {
             ],
             "the main agent and its helpers: masters and unassigned alternates only"
         );
+    }
+
+    /// Whose program or which account takes a child of our own harness, first of all and once
+    /// everybody else has refused.
+    fn child_of_native(s: &Snapshot, ask: &Ask<'_>, prefer: Option<&str>) -> [String; 2] {
+        let t = table(AnthropicMode::Balanced);
+        let mut p = Penalties::default();
+        let mut picker = Picker {
+            table: &t,
+            snapshot: s,
+            penalties: &mut p,
+            now_ms: 10_000_000_000,
+        };
+        [false, true].map(|is_left| {
+            let plan = picker.plan_for_native(ask, is_left, prefer);
+            plan.unwrap_or_else(|| {
+                let direct = picker.choose(ask, &[], prefer);
+                keys(&direct).first().cloned().unwrap_or_default()
+            })
+        })
+    }
+
+    #[test]
+    fn a_child_of_our_own_harness_works_on_the_account_of_its_role() {
+        let now = 10_000_000_000;
+        let s = with_roles(now, Mode::Balance);
+        let child = |role| Ask {
+            native: true,
+            ..subagent(role)
+        };
+        let first = |s: &Snapshot, ask: &Ask<'_>| child_of_native(s, ask, None)[0].clone();
+        assert_eq!(
+            first(&s, &child(Role::Researcher)),
+            "r2",
+            "the researcher whose room lapses first, and not the account of the parent"
+        );
+        assert_eq!(
+            first(&s, &child(Role::Coding)),
+            "c1",
+            "one with nothing running is the coder there is"
+        );
+        // A conversation stays with the holder that has its cache.
+        let kept = child_of_native(&s, &child(Role::Researcher), Some("spark"));
+        assert_eq!(kept, ["endpoint:spark", "r2"]);
+        // Its room is not running, so an account that loses nothing by waiting goes before it.
+        let mut idle = with_roles(now, Mode::Balance);
+        idle.deadlines.clear();
+        assert_eq!(first(&idle, &child(Role::Researcher)), "endpoint:spark");
+        let of_a_key = Ask {
+            session_profile: Some("chinese"),
+            ..child(Role::Researcher)
+        };
+        assert_eq!(first(&idle, &of_a_key), "endpoint:spark");
+        // Nobody holds the role: as before, the account that the parent works on.
+        let mut nobody = with_roles(now, Mode::Balance);
+        nobody.roles.of.retain(|name, _| name != "c1");
+        assert_eq!(first(&nobody, &child(Role::Coding)), "m1");
+        // The lead itself, one master for all of it, the strongest model, and no roles at all.
+        let lead = Ask {
+            role: None,
+            ..child(Role::Coding)
+        };
+        assert_eq!(first(&s, &lead), "m1");
+        let failover = with_roles(now, Mode::Failover);
+        assert_eq!(first(&failover, &child(Role::Coding)), "m1");
+        let strongest = Ask {
+            tier: Tier::T1,
+            ..child(Role::Coding)
+        };
+        assert_ne!(first(&s, &strongest), "c1");
+        let mut without = with_roles(now, Mode::Balance);
+        without.roles.of.clear();
+        assert_eq!(first(&without, &child(Role::Coding)), "m1");
+    }
+
+    #[test]
+    fn a_profile_that_runs_no_sessions_is_no_place_for_a_lead_of_our_own_harness() {
+        let now = 10_000_000_000;
+        let s = with_roles(now, Mode::Balance);
+        let t = table(AnthropicMode::Balanced);
+        let mut p = Penalties::default();
+        let mut picker = Picker {
+            table: &t,
+            snapshot: &s,
+            penalties: &mut p,
+            now_ms: now,
+        };
+        let lead = Ask {
+            native: true,
+            role: None,
+            ..subagent(Role::Coding)
+        };
+        assert_eq!(
+            keys(&picker.choose(&lead, &[], None)),
+            ["zai:glm.chinese"],
+            "the server that holds only a role is left to that role"
+        );
+        let started_there = Ask {
+            session_profile: Some("spark"),
+            ..lead
+        };
+        let own = keys(&picker.choose(&started_there, &[], None));
+        assert_eq!(own[0], "endpoint:spark", "where it was started, it stays");
     }
 
     #[test]

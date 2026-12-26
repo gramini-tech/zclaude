@@ -212,6 +212,9 @@ fn forget_before(home: &Path, at_ms: u64) -> std::io::Result<()> {
     Ok(())
 }
 
+/// What `via` says where a session's own login answered.
+pub const OWN_LOGIN: &str = "own login";
+
 /// Reads the rows from a time on, and on the next call only what came since.
 #[derive(Debug, Default)]
 pub struct Follower {

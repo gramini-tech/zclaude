@@ -290,7 +290,7 @@ fn plan_of(session: Option<&'static str>, tier: Tier, is_left: bool) -> Option<S
         direct.iter().all(|t| !t.kind().contains("anthropic")),
         "a plan's login is never sent for our own harness: {direct:?}"
     );
-    picker.plan_for_native(&ask, is_left)
+    picker.plan_for_native(&ask, is_left, None)
 }
 
 #[test]

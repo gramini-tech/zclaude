@@ -589,6 +589,136 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
     assert_eq!(shown["now"]["seq"].as_u64(), Some(seq), "{shown}");
 }
 
+/// A lead whose child asks which clock to use, and that settles it itself.
+fn asked_model(stops: &'static str) -> String {
+    let (url, _) = http_server(move |request| {
+        let has = |text: &str| request.body.contains(text);
+        let words = |text: &str| {
+            reply(
+                &json!({"type":"text","text":""}),
+                &json!({"type":"text_delta","text":text}),
+                "end_turn",
+            )
+        };
+        let call = |id: &str, name: &str, input: &Value| {
+            reply(
+                &json!({"type":"tool_use","id":id,"name":name,"input":{}}),
+                &json!({"type":"input_json_delta","partial_json":input.to_string()}),
+                "tool_use",
+            )
+        };
+        let is_lead = has("have it looked at");
+        let text = if is_lead && has("has answered") {
+            words("It is known.")
+        } else if is_lead && has("goes on.") {
+            words("I wait for the rest.")
+        } else if is_lead && has("asks, and waits for the answer") {
+            let body: Value = serde_json::from_str(&request.body).unwrap();
+            let said = body.to_string().replace('\\', "");
+            let (_, rest) = said.split_once("\"question\": \"").unwrap();
+            let question = rest.split('"').next().unwrap();
+            let answer = json!({"answer": {"question": question, "text": "utc"}});
+            call("c2", "task", &answer)
+        } else if is_lead && has("tool_result") {
+            words("I wait for it.")
+        } else if is_lead {
+            let start = json!({"start": {"outcome": "known", "evidence": "a list", "brief": "Find the clock.",
+                "tier": "T4", "role": "researcher", "paths": []}});
+            call("c1", "task", &start)
+        } else if has("My answer is: local") {
+            words("Then it is the local one.")
+        } else if has("tool_result") {
+            words("The clock is settled.")
+        } else {
+            let question = json!({"question": "Which clock?", "options": ["UTC", "local"],
+                "recommended": "local", "undoable": false, "stops": stops});
+            call("c3", "ask", &question)
+        };
+        Answer::status(200, &text).with_header("content-type", "text/event-stream")
+    });
+    url
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_child_asks_its_parent_can_answer_and_the_child_goes_on() {
+    let machine = Machine::with(asked_model("all")).await;
+    machine.open("a", "native").await;
+    assert_eq!(machine.say("a", "p", "have it looked at").await, 200);
+    let has_answered = |event: &Value| {
+        event["event"] == "said" && event["content"].to_string().contains("has answered")
+    };
+    let events = machine.read("a", 0, has_answered).await;
+    let said: Vec<&Value> = events.iter().filter(|e| e["event"] == "said").collect();
+    let [_, question, answer] = &*said else {
+        panic!("{said:?}")
+    };
+    let child = question["by"]["session"].as_str().unwrap();
+    assert_eq!(answer["by"]["session"], child);
+    let theirs = machine.read(child, 0, is("ended")).await;
+    let find = |kind: &str| {
+        let found = theirs.iter().find(|e| e["event"] == kind);
+        found.unwrap_or_else(|| panic!("no {kind} in {theirs:#?}"))
+    };
+    // The same ask is the user's to answer too, and the first answer counts.
+    let ask = find("asked")["id"].as_str().unwrap();
+    assert_eq!(question["id"], format!("{child}?{ask}"));
+    assert_eq!(find("answered")["by"]["session"], "a");
+    assert_eq!(find("answered")["value"], json!({"answer": "UTC"}));
+    let heard = theirs.iter().filter(|e| e["event"] == "ran");
+    let heard: Vec<String> = heard.map(Value::to_string).collect();
+    assert!(
+        heard[0].contains("The session that started you answered: UTC"),
+        "{heard:?}"
+    );
+    // It is settled, and nobody but the parent could have.
+    let ticket = machine.sessions.ticket(&"a".into());
+    let late = json!({"id": "x", "do": "answer", "ask": ask, "value": "local"});
+    let path = format!("sessions/a/children/{child}");
+    let (status, why) = machine.call("POST", &path, &ticket, &late).await;
+    assert_eq!(status, 400, "{why}");
+    assert!(why.to_string().contains("answered already"), "{why}");
+    // What each request was for is on its line, by which the work finds its account.
+    let rows = crate::router::ledger::since(&machine.dir.path().join("cdeck"), 0, |_| true);
+    let kinds = rows
+        .iter()
+        .map(|r| (r["team"].as_str(), r["agent"].as_str()));
+    let kinds: BTreeSet<_> = kinds.collect();
+    let kinds: Vec<_> = kinds.into_iter().collect();
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+    assert!(kinds.contains(&(Some("a"), None)), "{kinds:?}");
+    assert!(
+        kinds.contains(&(Some(child), Some("researcher"))),
+        "{kinds:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_child_does_once_its_question_is_answered_reaches_its_parent_too() {
+    let machine = Machine::with(asked_model("the report")).await;
+    machine.open("a", "native").await;
+    assert_eq!(machine.say("a", "p", "have it looked at").await, 200);
+    let has = |words: &'static str| {
+        move |event: &Value| {
+            event["event"] == "said" && event["content"].to_string().contains(words)
+        }
+    };
+    let events = machine.read("a", 0, has("has answered")).await;
+    let last = events.last().unwrap();
+    let words = last["content"].to_string();
+    assert!(words.contains("It still asks: Which clock?"), "{words}");
+    let child = last["by"]["session"].as_str().unwrap();
+    // The child has ended its turn, and it is the user who answers.
+    let asked = machine.read(child, 0, is("asked")).await;
+    let answer =
+        json!({"do": "answer", "ask": asked.last().unwrap()["id"], "value": {"answer": "local"}});
+    let (status, why) = machine.order(child, "o", answer).await;
+    assert_eq!(status, 200, "{why}");
+    let seq = last["seq"].as_u64().unwrap();
+    let events = machine.read("a", seq, has("has answered")).await;
+    let words = events.last().unwrap()["content"].to_string();
+    assert!(words.contains("Then it is the local one."), "{words}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_projects_box_is_where_its_sessions_work_and_what_comes_of_them() {
     let machine = Machine::with(leading_model()).await;

@@ -92,6 +92,8 @@ struct Team {
     cwd: String,
     title: String,
     state: String,
+    /// The account that answered it last.
+    account: String,
     asks: Vec<Ask>,
 }
 
@@ -110,6 +112,7 @@ impl Team {
             cwd: text("/opened/cwd"),
             title: text("/now/title"),
             state: text("/now/state"),
+            account: text("/account"),
             asks: row
                 .pointer("/now/asks")
                 .and_then(Value::as_array)
@@ -271,9 +274,13 @@ impl Deck {
         std::mem::take(&mut self.printed)
     }
 
-    /// The profile the session was opened on.
+    /// The account that answered the session last; before that, the profile it was opened on.
     #[must_use]
     pub fn profile(&self) -> &str {
+        let mine = self.teams.iter().find(|team| team.id == self.id.as_str());
+        if let Some(team) = mine.filter(|team| !team.account.is_empty()) {
+            return &team.account;
+        }
         self.view
             .glance()
             .opened()

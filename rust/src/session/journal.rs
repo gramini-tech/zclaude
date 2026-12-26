@@ -242,7 +242,7 @@ impl Journal {
                         return Ok(Taken::New);
                     }
                     Body::Said {
-                        id: ItemId(format!("answer-{ask}")),
+                        id: ItemId::of_answer(ask),
                         by: order.by.clone(),
                         content: vec![Block::text(words)],
                     }

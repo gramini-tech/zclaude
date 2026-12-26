@@ -42,6 +42,8 @@ pub struct Request {
     pub team: Option<String>,
     /// `x-cdeck-why`: what it is for, where it is no turn of the session's own.
     pub why: Option<String>,
+    /// `x-cdeck-agent`: the kind of session that a session has started, as roles.json names kinds.
+    pub agent: Option<String>,
     /// From our own harness (set by the server, which saw its ticket).
     pub native: bool,
     /// `x-cdeck-size`: its tokens, as the session that asks has counted them.
@@ -135,6 +137,7 @@ impl Request {
                 (!key.is_empty()).then(|| key.to_owned())
             }),
             why: ours("x-cdeck-why"),
+            agent: ours("x-cdeck-agent"),
             native: false,
             size: ours("x-cdeck-size").and_then(|tokens| tokens.parse().ok()),
             max_tokens: Some(shape.max_tokens)

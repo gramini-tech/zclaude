@@ -184,6 +184,8 @@ pub struct Models {
     pub socket: Option<PathBuf>,
     /// The account the session was started on.
     pub profile: Option<String>,
+    /// The kind of session it is, where another one has started it: its role places its requests.
+    pub agent: Option<String>,
 }
 
 /// For the daemon of this machine, which speaks plain HTTP: no certificate is read, so a system

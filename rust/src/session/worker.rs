@@ -60,6 +60,7 @@ impl Dial {
             ticket: self.ticket.clone(),
             socket: self.socket.clone(),
             profile: None,
+            agent: None,
         }
     }
 }

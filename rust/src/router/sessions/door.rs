@@ -97,20 +97,32 @@ pub fn room(at_work: usize, waiting: usize, facts: &Facts) -> Option<u64> {
     }
 }
 
+/// Whether another process has the session open, a window for one. A process that is just being
+/// started where its last writer was looks the same for an instant, and nobody would start it then.
+fn is_held(dir: &Path) -> bool {
+    (0..5).all(|_| {
+        let is_live = log::is_live(dir);
+        if is_live {
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        is_live
+    })
+}
+
 impl Sessions {
     /// Start a worker if none is there and the machine has a place for it; else it waits.
     pub(super) fn ensure_worker(self: &Arc<Self>, id: &SessionId, line: &Arc<Line>) {
         let Ok(dir) = log::dir_of(&self.home, id) else {
             return;
         };
-        if locked(&line.starts).running || log::is_live(&dir) {
+        if locked(&line.starts).running || is_held(&dir) {
             return;
         }
         // Asked before the door is held: it may take a moment.
         let memory = (self.memory)();
         let mut queues = locked(&QUEUES);
         let mut starts = locked(&line.starts);
-        if starts.running || log::is_live(&dir) {
+        if starts.running || is_held(&dir) {
             return;
         }
         let root = self.root_of(id);

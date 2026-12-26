@@ -109,6 +109,12 @@ impl Model {
         self
     }
 
+    /// The kind of session that asks; see [`Models::agent`].
+    #[must_use]
+    pub const fn agent(&self) -> Option<&String> {
+        self.at.agent.as_ref()
+    }
+
     /// Ask, showing the words on `live` as they come.
     pub async fn ask(
         &self,
@@ -206,6 +212,7 @@ impl Model {
         [
             ("x-cdeck-profile", named),
             ("x-cdeck-why", self.why),
+            ("x-cdeck-agent", self.at.agent.as_deref()),
             ("x-cdeck-size", size.as_deref()),
         ]
         .into_iter()
@@ -800,6 +807,7 @@ mod tests {
             ticket: "t".into(),
             socket: None,
             profile: None,
+            agent: None,
         })
         .ask("{}".into(), &"r".into(), &"q".into(), live, cancel)
         .await

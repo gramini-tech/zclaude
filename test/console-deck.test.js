@@ -191,9 +191,10 @@ test("deck: while the daemon does not answer, what is shown says how old it is",
 
 test("deck: a team's plan line is the fullest window of its account", () => {
   const overview = { accounts: [{ name: "work", windows: [{ pct: 12 }, { pct: 41.4 }] }] };
-  assert.equal(useText({ profile: "work" }, overview), "work 41%");
-  assert.equal(useText({ profile: "side", tier: "T2" }, overview), "side · T2");
-  assert.equal(useText({}, null), "");
+  assert.equal(useText({ opened: { profile: "work" } }, overview), "work 41%");
+  assert.equal(useText({ opened: { profile: "side", tier: "T2" } }, overview), "side · T2");
+  assert.equal(useText({ account: "work", opened: { profile: "side" } }, overview), "work 41%");
+  assert.equal(useText({ opened: {} }, null), "");
 });
 
 test("deck: a team of another machine is on it, and its question is answered there", async () => {

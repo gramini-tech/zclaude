@@ -109,10 +109,10 @@ fn team(team: &Value, width: usize, now: f64, marks: &view::Marks) -> String {
         "" => "nothing said yet",
         title => title,
     };
-    let account = match field("/opened/profile") {
-        "" => String::new(),
-        name => format!(" as {name}"),
-    };
+    // The one that answered it last; before that, the one it was started on.
+    let account = [field("/account"), field("/opened/profile")];
+    let account = account.into_iter().find(|name| !name.is_empty());
+    let account = account.map_or_else(String::new, |name| format!(" as {name}"));
     let away = if is_away { ", not reached now" } else { "" };
     let place = format!(
         "{}{account} in {}{away}",
@@ -254,12 +254,17 @@ mod tests {
         assert!(!teams(&deck("closed")) && teams(&deck("idle")));
 
         // On another machine it is named with it, and says when that cannot be reached.
-        let mut there = one;
+        let mut there = one.clone();
         there["at"] = json!({"id": "m2", "label": "lab", "up": false});
         assert_eq!(
             team(&there, 12, now, &view::UNICODE),
             "· lab/01234567  waiting  3h ago    Fix it native as work in /w, not reached now"
         );
+
+        // A child works on the account of its role, wherever its parent was started.
+        let mut placed = one;
+        placed["account"] = json!("side");
+        assert!(team(&placed, 8, now, &view::UNICODE).ends_with("native as side in /w"));
     }
 
     #[test]

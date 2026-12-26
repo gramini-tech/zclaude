@@ -45,6 +45,7 @@ impl World {
                     ticket: String::new(),
                     socket: None,
                     profile: None,
+                    agent: None,
                 },
                 env: Env::from_pairs([("HOME", self.dir.path().to_str().unwrap())]),
                 program: self.dir.path().join("fake"),

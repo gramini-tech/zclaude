@@ -24,6 +24,10 @@ The program, its folder, its variables, its services and its extension are calle
 - A question, its options and a plan are drawn as they were written: bold, code, lists and tables, with an option's
   preview under it. A paragraph that was wrapped by hand flows, and a line that was ended on purpose stays one. VS Code's
   message says only the sentence that asks.
+- What a child of a Native session cannot decide reaches the session that started it as well as you, and either may answer;
+  a permission and a secret stay yours. Its answer ends with what it chose alone and what it still asks.
+- A child of a Native session works on an account that holds its role, once roles are given out and the mode is balance;
+  it always used its parent's. A team's card and page name the account that answered last.
 - An answer from an open page reaches the team also after the daemon has restarted, as it does at every update. The
   page's sign-in used to end with the daemon, so the click sent nothing and said so in small print.
 - What you allow from the deck, the phone or VS Code also goes through where Claude Code takes no answer but the one in
