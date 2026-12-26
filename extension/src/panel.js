@@ -3,11 +3,12 @@
 // The daemon mints a one-time link for it (the same call `cdeck open --print` makes,
 // marked for a frame), and the webview holds nothing but an iframe on that link. The
 // webview's own policy lets the frame reach the daemon's origin and nothing else, and allows one
-// nonce'd style rule and one nonce'd script, which passes on a link the page wants opened; the
-// page inside is the daemon's and talks to the daemon only. The link may end in the page's own hash (`#session/<id>`), which
-// the browser carries through the ticket's redirect: the page then opens on that team. One panel
-// at a time: the command again mints a fresh link and reloads it, which is also how a daemon that
-// restarted is picked up.
+// nonce'd style rule and one nonce'd script, which passes on what the page wants of the editor: a
+// link opened, or itself opened again once its sign-in is over. The page inside is the daemon's and
+// talks to the daemon only; it is light or dark as the editor is, since a frame takes that from its
+// holder. The link may end in the page's own hash (`#session/<id>`), which the browser carries
+// through the ticket's redirect: the page then opens on that team. One panel at a time: the command
+// again mints a fresh link and reloads it.
 
 "use strict";
 
@@ -17,6 +18,8 @@ const { log, state, tell } = require("./host.js");
 const { escapeHtml } = require("./html.js");
 
 const VIEW_TYPE = "cdeck.console";
+/** The least time between two openings that the page itself asks for: one that ends at once is not opened over and over. */
+const AGAIN_MS = 60_000;
 
 /** The origin of a link: where the frame may connect, which is all the policy lets it. */
 function originOf(link) {
@@ -34,8 +37,12 @@ function consoleHtml(link, nonce, hash = "") {
   const origin = originOf(link);
   const policy = `default-src 'none'; frame-src ${origin}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'`;
   // The sandbox lets no frame open a window, so the page says which link it wants opened.
-  const relay = `const editor = acquireVsCodeApi(); addEventListener("message", ({ origin, data }) => { if (origin === ${JSON.stringify(origin)} && data?.cdeck === "open") editor.postMessage({ open: String(data.url) }); });`;
-  const fill = "html, body, iframe { margin: 0; padding: 0; width: 100%; height: 100%; border: 0; overflow: hidden; }";
+  const relay = `const editor = acquireVsCodeApi(); addEventListener("message", ({ origin, data }) => { if (origin !== ${JSON.stringify(origin)}) return; if (data?.cdeck === "open") editor.postMessage({ open: String(data.url) }); if (data?.cdeck === "over") editor.postMessage({ over: String(data.hash) }); });`;
+  const fill = [
+    "html, body, iframe { margin: 0; padding: 0; width: 100%; height: 100%; border: 0; overflow: hidden; display: block; }",
+    "iframe { color-scheme: dark; }",
+    ".vscode-light iframe, .vscode-high-contrast-light iframe { color-scheme: light; }",
+  ].join(" ");
   return [
     "<!doctype html>",
     '<html lang="en"><head><meta charset="utf-8">',
@@ -46,8 +53,12 @@ function consoleHtml(link, nonce, hash = "") {
   ].join("\n");
 }
 
-/** Open a link of the console in the person's browser: a web address, and nothing else a page could name. */
+/** What the page asked for: a link opened in the person's browser (a web address, and nothing else a page could name), or itself opened again where it was. */
 function openLink(message) {
+  if (typeof message?.over === "string") {
+    if (Date.now() - state.openedAt > AGAIN_MS) openConsole({ hash: message.over, isShown: false });
+    return;
+  }
   const url = String(message?.open ?? "");
   if (/^https?:\/\//iu.test(url)) vscode.env.openExternal(vscode.Uri.parse(url));
 }
@@ -59,10 +70,10 @@ function sessionHash(name) {
 
 /**
  * Show the console, in the panel already open or a new one, on a fresh link; `hash` is the page
- * it opens on.
- * @param {{hash?: string}} [options]
+ * it opens on. `isShown` false leaves the panel where it is, in front or behind.
+ * @param {{hash?: string, isShown?: boolean}} [options]
  */
-async function openConsole({ hash = "" } = {}) {
+async function openConsole({ hash = "", isShown = true } = {}) {
   let link;
   try {
     link = await state.daemon.mintLink();
@@ -84,7 +95,8 @@ async function openConsole({ hash = "" } = {}) {
     });
   }
   state.panel.webview.html = consoleHtml(link, randomBytes(16).toString("base64"), hash);
-  state.panel.reveal(vscode.ViewColumn.Active);
+  state.openedAt = Date.now();
+  if (isShown) state.panel.reveal(vscode.ViewColumn.Active);
 }
 
 module.exports = { consoleHtml, openConsole, openLink, originOf, sessionHash };

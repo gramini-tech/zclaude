@@ -167,8 +167,9 @@ A rewind of a rewind brings them in again. Cost is counted over all events, sinc
 
 A grant is `{"label","what","scope"}` with `scope` `"once"`, `"session"` or `{"project":{"root","until_ms?"}}`. A field
 is `{"key","label","is","required","now?","help?"}`, where `is` is `{"kind":k}` with `k` one of `text` (`lines`),
-`number` (`min?`, `max?`, `step?`), `switch`, `choice` (`options` of `{"value","label","help?"}`, `many`, `free?`),
-`date` (`YYYY-MM-DD`), `path` and `secret`.
+`number` (`min?`, `max?`, `step?`), `switch`, `choice` (`options` of `{"value","label","help?","preview?"}`, `many`, `free?`),
+`date` (`YYYY-MM-DD`), `path` and `secret`. A `label` and a `help` are Markdown; a `preview` shows what an option would look
+like and is drawn as it stands, in a fixed width.
 
 Answers: a permission takes `{"allow":n}` (the index of a grant) or `{"deny":"why"}`, and anything else refuses. A form
 takes an object keyed by field `key`; `text` takes a string. A secret is logged as `{"given":true}`.
@@ -273,7 +274,7 @@ not work.
 
 `now` is worked out from the log on each call: `state` (`idle`, `queued` with the number of teams `before` it, `working` with `calls`, `waiting`, `failed` with
 `fault`, `closed`; a conversation that is being folded up is `working` with the call `compact`), `title`, `asks` (open
-ones, each with `at_ms` and `words`, its `why` as plain text), `open`, `closed`, `item`, `assumed` (ask ids), `wakes_ms`, `at_ms` and
+ones, each with `at_ms` and `words`, its `why` as plain text), `open`, `closed`, `item`, `assumed` (each `ask` with the `value` taken), `wakes_ms`, `at_ms` and
 `seq`.
 
 ### Orders
@@ -299,18 +300,24 @@ gone). Words of a reply on the way come as `event: live` with `{"item","text"}`,
 
 `cdeck <profile>` and the editor extensions start the installed Claude Code as before, and the session is on the deck
 beside every other. Its id is Claude Code's own. The process that started it reads the record Claude Code keeps
-(`seen` events point into it) and adds a plugin with five hooks by `--plugin-dir`, so no settings file changes.
+(`seen` events point into it) and adds a plugin with six hooks by `--plugin-dir`, so no settings file changes.
 
 - `say` is typed into the input box and sent (terminal), or given as a line of the extension's protocol (editor).
   It is refused while the box holds words or a question is open in the window. In a terminal, pictures are refused and a
   `!` at the start is only a character: the deck runs no shell command there.
 - A permission, a question or a plan is an ask here and a dialog there at the same time. The first answer counts and the
   other side closes.
+- Claude Code lets no hook allow a change under `.git` or `.claude` or to its plan file: its dialog stays after the
+  answer. In a terminal the holder then presses Enter on it, once the dialog has stood for 3 seconds, an answer is a
+  second old, the mark is on a plain "Yes" and the dialog names the file or shows the command that was allowed. A longer
+  grant counts once there. A dialog of that kind that no ask is about becomes an ask with the dialog's words; allowing
+  presses Enter and refusing Esc, if it still stands as it was read.
 - `stop` is Esc or the protocol's interrupt. `compact` is `/compact`. Model, effort, rewind and `end` are the window's:
   typed there, a model or an effort would become the person's own default.
 - A session in which nothing was said leaves nothing behind. When the window closes, the next order starts a worker that
   goes on in the same Claude Code session; when the window opens again, that worker lets go within a second or two.
-- Not on the deck: the dialogs at Claude Code's start, those of its sandbox's network, and sessions of its agent teams.
+- Not on the deck: the dialogs at Claude Code's start, those whose first answer is no plain "Yes", and sessions of its
+  agent teams.
 
 ## `cdeck run`
 

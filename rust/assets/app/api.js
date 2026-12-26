@@ -312,6 +312,34 @@ export function followStream({
   };
 }
 
+/** How long a stretch of a session's history may take to come. */
+const STRETCH_MS = 20_000;
+
+/** The events after number `after` up to number `upto` of the stream at `path`, all at once; rejects when they do not come. */
+export function readStretch({ base, path, after, upto, fetchFn }) {
+  return new Promise((resolve, reject) => {
+    const held = [];
+    let stream = null;
+    const done = (settle, value) => {
+      clearTimeout(timer);
+      stream?.stop();
+      settle(value);
+    };
+    const timer = setTimeout(() => done(reject, new ApiError(0, "The history does not come. Try again.")), STRETCH_MS);
+    stream = followStream({
+      base,
+      path,
+      query: () => ({ after: held.at(-1)?.seq ?? after }),
+      ...(fetchFn && { fetchFn }),
+      onEvent: (event) => {
+        if (event.seq <= upto && event.seq > (held.at(-1)?.seq ?? after)) held.push(event);
+        if (event.seq >= upto) done(resolve, held);
+      },
+      onEnd: (status) => done(reject, new ApiError(status, "The history cannot be read.")),
+    });
+  });
+}
+
 /** A name for an order or a session: 32 hex characters. (`randomUUID` is absent on a page served over a LAN.) */
 export function newId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));

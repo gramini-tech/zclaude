@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::deck_contract::{Machine, TOKEN, is, kinds};
 use crate::harness::Place;
-use crate::harness::seat::{Hands, Input, Seat, Taken};
+use crate::harness::seat::{Dialog, Hands, Input, Seat, Taken};
 use crate::harness::slug_of;
 use crate::model::door;
 use crate::model::env::Env;
@@ -48,6 +48,17 @@ impl Hands for Window {
 
     fn press(&self, keys: &'static [u8]) {
         self.pressed.lock().unwrap().extend_from_slice(keys);
+    }
+
+    /// A question goes with its answer.
+    fn settle(&self, on: &Dialog, keys: &'static [u8]) -> bool {
+        let mut holds = self.holds.lock().unwrap();
+        let is_there = *holds == Input::Asks(on.clone());
+        if is_there {
+            *holds = Input::Away;
+            self.press(keys);
+        }
+        is_there
     }
 }
 
@@ -288,6 +299,80 @@ async fn a_permission_is_given_on_the_deck_or_in_the_window_and_the_first_counts
     world.leave().await;
     let events = world.machine.read(UUID, 0, is("ended")).await;
     assert_eq!(events.last().unwrap()["how"], "stopped");
+}
+
+/// The question that the window shows.
+fn asks(words: &str) -> Input {
+    Input::Asks(Dialog {
+        words: words.into(),
+        is_yes: true,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_window_goes_on_asking_after_a_yes_is_answered_there_too() {
+    let mut world = World::new(Place::Terminal).await;
+    world.hook(UUID, "SessionStart", json!({})).await;
+    world.prompt(UUID, "u1", "hook it up");
+    let hooks = "touch .git/hooks/x";
+    let stands = |world: &World, words: &str| {
+        *world.window.holds.lock().unwrap() = asks(words);
+    };
+    let give = async |world: &World, id: &str, value: Value| {
+        let shown = world.shown(UUID, state("waiting")).await;
+        let ask = &shown["now"]["asks"][0];
+        let what = json!({"do":"answer","ask":ask["id"],"value":value});
+        assert_eq!(world.machine.order(UUID, id, what).await.0, 200);
+        ask.clone()
+    };
+    let pressed = |world: &World| world.window.pressed.lock().unwrap().clone();
+    let request = json!({"tool_name":"Bash","tool_input":{"command":hooks}});
+
+    // Refused, it is never said yes to there, however long it stands.
+    world.reply(UUID, &call("c1", hooks), "tool_use");
+    stands(&world, "touch .git/\nhooks/x\nDo you want to proceed?");
+    tokio::join!(
+        world.hook(UUID, "PermissionRequest", request.clone()),
+        give(&world, "o1", json!({"deny":""}))
+    );
+    tokio::time::sleep(Duration::from_millis(4200)).await;
+    assert_eq!(pressed(&world), b"");
+    *world.window.holds.lock().unwrap() = Input::Free;
+    world.shown(UUID, state("working")).await;
+
+    // Allowed, it still stands there.
+    world.reply(UUID, &call("c2", hooks), "tool_use");
+    stands(&world, "touch .git/\nhooks/x\nDo you want to proceed?");
+    tokio::join!(
+        world.hook(UUID, "PermissionRequest", request),
+        give(&world, "o2", json!({"allow":0}))
+    );
+    let by = std::time::Instant::now() + Duration::from_secs(10);
+    while pressed(&world).is_empty() && std::time::Instant::now() < by {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(pressed(&world), b"\r");
+
+    // One that no hook told of is asked here in the window's words, and answered there.
+    for (id, value, key) in [
+        ("o3", json!({"allow":0}), 13),
+        ("o4", json!({"deny":""}), 27),
+    ] {
+        stands(&world, "Reach example.org\nDo you want to allow this?");
+        let ask = give(&world, id, value).await;
+        assert_eq!(ask["title"], "Do you want to allow this?");
+        assert!(ask["why"].to_string().contains("Reach example.org"));
+        world.shown(UUID, state("working")).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert_eq!(pressed(&world).last(), Some(&key));
+    }
+    // Answered there, it is no question here any more.
+    stands(&world, "Reach example.org\nDo you want to allow this?");
+    world.shown(UUID, state("waiting")).await;
+    *world.window.holds.lock().unwrap() = Input::Free;
+    world.shown(UUID, state("working")).await;
+    assert_eq!(pressed(&world).len(), 3);
+    world.leave().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -50,6 +50,7 @@ pub fn fields() -> Vec<Field> {
         value: value.to_owned(),
         label: value.to_owned(),
         help,
+        preview: String::new(),
     };
     vec![
         one(

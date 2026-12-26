@@ -8,8 +8,8 @@
 
 const { escapeHtml, quiet } = require("./html.js");
 
-/** The most of what led to a question that one message shows. */
-const WHY_CHARS = 700;
+/** The longest line a message of the editor shows, of which one part may be what a permission is for. */
+const LINE_CHARS = 160;
 /** The most options a question offers as buttons. */
 const BUTTON_OPTIONS = 3;
 
@@ -262,35 +262,47 @@ function questionsOf(rows) {
   );
 }
 
-/** What led to a question, as the daemon words it, cut to what one message holds. */
-function wordsOf(ask) {
-  const words = String(ask.words ?? "").trim();
-  return words.length > WHY_CHARS ? `${words.slice(0, WHY_CHARS)}…` : words;
+/** The first line of some words, cut to what a message holds. */
+function lineOf(words) {
+  const [line] = String(words ?? "")
+    .trim()
+    .split("\n", 1);
+  return line.length > LINE_CHARS ? `${line.slice(0, LINE_CHARS - 1)}…` : line;
 }
 
 /**
- * A question as the editor asks it: `{ kind, text, buttons }`. A permission is a warning with one
- * button per grant in its own words, Deny, and Open; only a grant allows. Any other question has
- * Open, and its options as buttons when it is one choice among a few. A button without `value` opens
- * the team's page.
+ * A question as the editor says it: `{ text, buttons }`, in one line. The question itself, with its
+ * whole story, is on the team's page, which "Answer" opens. A permission can be given here only when
+ * the line holds all that it is for; so can a choice among a few options.
+ * A button without `value` opens the page.
  * @param {{team: any, row: any, ask: any}} one
  */
 function questionOf({ team, row, ask }) {
-  const member = row !== team.lead ? " (a member)" : "";
-  const text = [`Question from ${placeOf(team)}${member}: ${ask.title}`, wordsOf(ask)].filter(Boolean).join("\n\n");
-  const open = { title: "Open" };
-  if (ask.want?.kind === "permit") {
-    return {
-      kind: "warning",
-      text,
-      buttons: [
-        ...(ask.want.grants ?? []).map((grant, at) => ({ title: grant.label, value: { allow: at } })),
-        { title: "Deny", value: { deny: "" } },
-        open,
-      ],
-    };
+  const who = `${placeOf(team)}${row === team.lead ? "" : " (a member)"}`;
+  const open = { title: "Answer" };
+  if (ask.want?.kind !== "permit") {
+    return { text: `${who} asks: ${askingOf(ask.title)}`, buttons: [open, ...optionButtons(ask)] };
   }
-  return { kind: "info", text, buttons: [...optionButtons(ask), open] };
+  const title = `${who} asks: ${lineOf(ask.title)}`;
+  const lines = [ask.title, ...String(ask.words ?? "").split("\n")].map((line) => line.trim());
+  const all = [...new Set(lines.filter((line) => line && !line.startsWith("```")))].join(" · ");
+  if (lineOf(all) !== all) return { text: title, buttons: [open] };
+  const [first] = ask.want.grants ?? [];
+  return {
+    text: `${who} asks: ${all}`,
+    buttons: [
+      ...(first ? [{ title: first.label, value: { allow: 0 } }] : []),
+      { title: "Deny", value: { deny: "" } },
+      { title: "Open" },
+    ],
+  };
+}
+
+/** The sentence that asks, out of all that a question says, without its Markdown. */
+function askingOf(words) {
+  const sentences = String(words ?? "").split(/(?<=[.!?][)"'”]?)\s+|\n+/u);
+  const asks = sentences.findLast((one) => /\?[)"'”]?$/u.test(one));
+  return lineOf((asks ?? String(words ?? "").trim()).replaceAll(/\*\*|`|^[-*#>\s]+/gu, ""));
 }
 
 /** The options of a question that is one choice, without room for one's own words, among a few: the recommended one is marked. */

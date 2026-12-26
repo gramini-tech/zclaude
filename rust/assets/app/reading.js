@@ -1,6 +1,5 @@
-// What is worked out from a session's events, by one reducer (the page's side
-// of session/reading.rs): its state, its open questions, its list and what a
-// rewind took back. Nothing here is stored or drawn.
+// What a page works out from the events of a session that it holds: which of them a rewind took
+// back, what runs, and what going back would undo. Nothing here is stored or drawn.
 
 /**
  * The events that still count: a rewind takes back those from where it goes to,
@@ -26,173 +25,70 @@ const sayAll = (blocks) =>
     .join("\n")
     .trim();
 
-const fresh = () => ({
-  opened: null,
-  title: "",
-  said: new Map(),
-  running: new Map(),
-  asks: new Map(),
-  assumed: new Map(),
-  /** What each option is set to, as far as the log says (`set` events; the tier it opened with), and what each was before it was set last. */
-  set: {},
-  before: {},
-  last: "",
-  list: new Map(),
-  touched: null,
-  fault: null,
-  folding: false,
-  stopped: false,
-  closed: false,
-});
-
-const APPLY = {
-  opened: (now, event) => {
-    now.opened = event;
-    if (event.tier) now.set.tier = event.tier;
-  },
-  window: (now) => {
-    now.folding = false;
-  },
-  folding: (now, { off }) => {
-    now.folding = !off;
-  },
-  said: (now, event) => {
-    // A member is named by what it is to bring: its brief opens with that.
-    if (!now.title && (event.by?.is === "owner" || now.opened?.parent))
-      now.title = sayAll(event.content)
-        .replace(/^Outcome: /u, "")
-        .split("\n", 1)[0];
-    now.fault = null;
-    now.stopped = false;
-    now.said.set(event.id, event.seq);
-  },
-  replied: (now, event) => {
-    const parts = event.parts ?? [];
-    for (const part of parts) {
-      if (part.type === "tool_use") now.running.set(part.id, part.name);
-    }
-    // The first line of its last words.
-    const said = parts.findLast((piece) => piece.type === "text" && piece.text.trim());
-    if (said) now.last = said.text.trim().split("\n", 1)[0];
-  },
-  ran: (now, event) => {
-    now.running.delete(event.call);
-  },
-  asked: (now, event) => {
-    now.asks.set(event.id, event);
-  },
-  answered: (now, event) => {
-    const ask = now.asks.get(event.ask) ?? now.assumed.get(event.ask)?.ask;
-    now.asks.delete(event.ask);
-    now.assumed.delete(event.ask);
-    if (ask && event.assumed) now.assumed.set(event.ask, { ask, value: event.value });
-  },
-  set: (now, { values }) => {
-    // A harness that refuses a setting goes on with what was set before (session/options.rs).
-    const set = Object.entries(values ?? {}).filter(([, value]) => typeof value === "string");
-    for (const [key, value] of set) {
-      now.before[key] = now.set[key];
-      now.set[key] = value;
-    }
-  },
-  told: (now, { key, value }) => {
-    const option = key?.startsWith("set.") ? key.slice(4) : null;
-    if (option === null || typeof value?.refused !== "string" || now.set[option] !== value.value) return;
-    const was = now.before[option];
-    if (was === undefined) delete now.set[option];
-    else now.set[option] = was;
-  },
-  listed: (now, { item, change }) => {
-    if (change?.do === "add") {
-      if (!now.list.has(item)) now.list.set(item, { text: change.text, question: change.question, end: null });
-      now.touched = item;
-    } else if (now.list.has(item)) now.list.get(item).end = change;
-  },
-  ended: (now, { said, how }) => {
-    now.running.clear();
-    const answered = said ?? [];
-    for (const id of answered) now.said.delete(id);
-    now.fault = how?.failed ?? null;
-    now.stopped = how === "stopped";
-  },
-  closed: (now) => {
-    now.closed = true;
-  },
-};
-
-/** `idle`, `working`, `waiting`, `failed`, `stopped` or `closed`, in the order the daemon decides it. */
-function stateOf(now) {
-  if (now.closed) return "closed";
-  if (now.asks.values().some((ask) => (ask.stops ?? "all") === "all")) return "waiting";
-  if (now.folding || now.said.size > 0) return "working";
-  if (now.fault) return "failed";
-  return now.stopped ? "stopped" : "idle";
-}
-
 /**
- * A session's reading. `add(event)` answers false for one read before;
- * `view()` is what the page shows. `dead()` is the set of numbers a rewind took
- * back.
+ * The events of a session that this page holds: its last stretch, and as many before it as were
+ * asked for. `add(event)` answers false for one held before; `dead()` is the set of numbers that a
+ * rewind took back. What the session is doing is the daemon's to say (`now` of `GET sessions/{id}`).
  */
 export function createReading() {
-  const events = [];
-  /** Every ask and answer there ever was, for words about one that is closed. */
-  const everAsked = new Map();
+  let events = [];
+  /** Every answer that was read, for words about a question that is closed. */
   const answers = new Map();
-  let now = fresh();
   let dead = new Set();
 
-  const lastSeq = () => events.at(-1)?.seq ?? 0;
+  const isRewind = (event) => event.event === "rewound";
 
-  const apply = (event) => {
-    if (Object.hasOwn(APPLY, event.event)) APPLY[event.event](now, event);
-  };
-
-  function rebuild() {
-    const live = liveEvents(events);
-    const kept = new Set(live.map((event) => event.seq));
+  function count() {
+    const kept = new Set(liveEvents(events).map((event) => event.seq));
     dead = new Set(events.filter((event) => !kept.has(event.seq)).map((event) => event.seq));
-    now = fresh();
-    for (const event of live) apply(event);
   }
 
   return {
-    events,
+    get events() {
+      return events;
+    },
+    /** The number of the last event held. */
     get seq() {
-      return lastSeq();
+      return events.at(-1)?.seq ?? 0;
     },
     add(event) {
-      if (event.seq <= lastSeq()) return false;
+      if (event.seq <= (events.at(-1)?.seq ?? 0)) return false;
       events.push(event);
-      if (event.event === "asked") everAsked.set(event.id, event);
-      else if (event.event === "answered") answers.set(event.ask, event);
-      if (event.event === "rewound") rebuild();
-      else apply(event);
+      if (event.event === "answered") answers.set(event.ask, event);
+      if (isRewind(event)) count();
       return true;
     },
-    dead: () => dead,
-    ask: (id) => everAsked.get(id),
-    answerTo: (id) => answers.get(id),
-    view() {
-      const items = [...now.list.values()];
-      const open = items.filter((item) => !item.end);
-      const touched = now.list.get(now.touched);
-      return {
-        state: stateOf(now),
-        opened: now.opened,
-        title: now.title,
-        asks: [...now.asks.values()],
-        assumed: [...now.assumed.values()],
-        set: { ...now.set },
-        last: now.last,
-        running: [...now.running.values(), ...(now.folding ? ["compact"] : [])],
-        fault: now.fault,
-        open: open.length,
-        closed: items.filter((item) => item.end?.do === "close").length,
-        item: (touched && !touched.end ? touched : open[0])?.text ?? "",
-        atMs: events.at(-1)?.at_ms ?? 0,
-      };
+    /** The stretch right before what is held. */
+    before(stretch) {
+      events = [...stretch, ...events];
+      for (const event of stretch)
+        if (event.event === "answered" && !answers.has(event.ask)) answers.set(event.ask, event);
+      if (events.some(isRewind)) count();
     },
+    /** Let go of the events up to number `seq`. */
+    forget(seq) {
+      events = events.filter((event) => event.seq > seq);
+    },
+    dead: () => dead,
+    answerTo: (id) => answers.get(id),
+    /** The names of the calls that run now. */
+    running() {
+      const live = liveEvents(events);
+      const turn = live.slice(live.findLastIndex((event) => event.event === "ended") + 1);
+      const calls = new Map();
+      let isFolding = false;
+      for (const event of turn) {
+        if (event.event === "replied") {
+          const asked = (event.parts ?? []).filter((part) => part.type === "tool_use");
+          for (const part of asked) calls.set(part.id, part.name);
+        } else if (event.event === "ran") calls.delete(event.call);
+        else if (event.event === "folding") isFolding = !event.off;
+        else if (event.event === "window") isFolding = false;
+      }
+      return [...calls.values(), ...(isFolding ? ["compact"] : [])];
+    },
+    /** Whether the last turn was stopped by a person. */
+    isStopped: () => liveEvents(events).findLast((event) => event.event === "ended")?.how === "stopped",
   };
 }
 

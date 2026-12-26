@@ -13,12 +13,12 @@ use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
 use serde_json::{Value, json};
 
+use super::signed;
 use crate::carried::{Carried, carried};
 
 type Body = UnsyncBoxBody<Bytes, std::io::Error>;
 
 const TICKET_MS: u64 = 60_000;
-const SESSION_MS: u64 = 12 * 60 * 60 * 1000;
 const RECENT_CAP: usize = 500;
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
 /// The app's own page may be framed by the editor's webview (and the workbench that hosts it, which
@@ -65,8 +65,6 @@ pub struct Control {
     tickets: Mutex<HashMap<String, (u64, bool)>>,
     /// The phones and browsers that are signed in to stay.
     pub devices: std::sync::Arc<crate::phone::devices::Devices>,
-    /// Session id to (expiry, CSRF value).
-    sessions: Mutex<HashMap<String, (u64, String)>>,
     /// The ledger rows this router recorded, newest last (Node's in-memory ring).
     pub recent: Mutex<VecDeque<Value>>,
     /// The machine, for the management page (none in tests of the plane itself).
@@ -396,14 +394,7 @@ impl Control {
             return Some(Principal::Cli);
         }
         let id = page_id(headers)?;
-        let session = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .filter(|(until, _)| *until > now)
-            .map(|(_, csrf)| csrf.clone());
-        session
+        signed::known(token, id, now)
             .or_else(|| self.devices.known(id, now).map(|(_, csrf)| csrf))
             .map(|csrf| Principal::Ui { csrf })
     }
@@ -476,7 +467,7 @@ impl Control {
                 .query
                 .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("ticket=")))
         {
-            return self.open_page(ticket, now);
+            return self.open_page(ticket, context.token, now);
         }
         if route.0 == "GET"
             && FOR_ANYBODY.contains(&route.1)
@@ -596,7 +587,7 @@ impl Control {
     }
 
     /// A ticket from the CLI becomes a page session: 303 to the page with the two cookies.
-    fn open_page(&self, ticket: &str, now: u64) -> Response<Body> {
+    fn open_page(&self, ticket: &str, token: &str, now: u64) -> Response<Body> {
         let valid = self
             .tickets
             .lock()
@@ -609,11 +600,7 @@ impl Control {
                 "that link has been used or has expired",
             );
         };
-        let (id, csrf) = (random_id(), random_id());
-        self.sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.clone(), (now + SESSION_MS, csrf.clone()));
+        let (id, csrf) = signed::new(token, now, &random_id());
         let mut response = reply(
             StatusCode::SEE_OTHER,
             "text/plain; charset=utf-8",
@@ -627,7 +614,7 @@ impl Control {
         };
         let headers = response.headers_mut();
         headers.insert("location", HeaderValue::from_static("/__cdeck/app"));
-        cookies(headers, (&id, &csrf), site, SESSION_MS);
+        cookies(headers, (&id, &csrf), site, signed::LASTS_MS);
         response
     }
 }
@@ -832,6 +819,18 @@ mod tests {
                 .status(),
             404
         );
+        let again = Control::default();
+        let state_now = ask(&get, "/__cdeck/api/state", None, &page);
+        assert_eq!(
+            again.handle(&state_now, &context).status(),
+            200,
+            "a daemon that started again knows the page that is open"
+        );
+        let other = Context {
+            token: "zcr_another-token",
+            ..context
+        };
+        assert_eq!(again.handle(&state_now, &other).status(), 401);
     }
 
     #[test]

@@ -146,6 +146,7 @@ fn picker(title: &str, options: Vec<(String, String)>, now: Option<&str>) -> Pan
             value,
             label,
             help: String::new(),
+            preview: String::new(),
         })
         .collect();
     let field = Field {

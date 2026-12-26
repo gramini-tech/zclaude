@@ -85,3 +85,23 @@ test("markdown: headings, lists, a table, a quote, a rule and fenced code are ea
   assert.equal(markdown("").length, 0);
   assert.equal(markdown("a\r\nb")[0].byTag("BR").length, 1, "a Windows newline is a line break");
 });
+
+test("markdown: a wrapped paragraph flows, and a line that was ended on purpose stays a line", () => {
+  const breaks = (source) => markdown(source).reduce((sum, node) => sum + node.byTag("BR").length, 0);
+  const wrapped = [
+    "A shop sells tea in tins, in bags and by the crate, and every order is packed on the day it came. It has",
+    "3,000 customers and 40 kinds of tea, and it ships `12 crates` a day to nine countries (six by train, two",
+    "by sea, one by bicycle). Nobody has asked for coffee.",
+  ];
+  const [paragraph] = markdown(wrapped.join("\n"));
+  assert.equal(paragraph.byTag("BR").length, 0);
+  assert.match(paragraph.textContent, /It has 3,000 customers/u);
+  assert.match(paragraph.textContent, /two by sea/u);
+  assert.equal(breaks("Host: one\nPort: two\nUser: three"), 2, "short lines are lines");
+  assert.equal(breaks(`Two words\n${wrapped[0]}`), 1, "the next word had room, so the break was meant");
+  assert.equal(breaks(`${wrapped[0]}  \n${wrapped[1]}`), 1, "two spaces at the end break the line");
+  assert.equal(markdown(`${wrapped[0]}\\\n${wrapped[1]}`)[0].textContent.includes("\\"), false);
+  const dots = markdown("It has two parts:\n• **one**\n• two");
+  assert.equal(TAGS(dots), "P UL");
+  assert.equal(dots[1].byTag("LI").length, 2);
+});

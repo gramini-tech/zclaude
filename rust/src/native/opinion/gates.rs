@@ -456,6 +456,7 @@ pub fn is_it_production(from: &SessionId) -> Ask {
         value: value.to_owned(),
         label: value.to_owned(),
         help: help.to_owned(),
+        preview: String::new(),
     };
     Ask {
         id: PRODUCTION.into(),

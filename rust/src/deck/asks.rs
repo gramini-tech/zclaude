@@ -28,6 +28,8 @@ pub enum Pressed {
 
 /// How many choices are on screen at once.
 const SHOWN: usize = 6;
+/// How many rows say what the marked option is, its preview with them.
+const PREVIEWED: usize = 16;
 
 #[derive(Debug, Clone)]
 pub struct Panel {
@@ -181,7 +183,12 @@ impl Panel {
             } => {
                 let mut labels: Vec<(String, String)> = options
                     .iter()
-                    .map(|o| (o.label.clone(), o.help.clone()))
+                    .map(|o| {
+                        (
+                            o.label.clone(),
+                            format!("{}\n{}", o.help, o.preview).trim_end().to_owned(),
+                        )
+                    })
                     .collect();
                 if *free {
                     labels.push(("In my own words".to_owned(), String::new()));
@@ -474,12 +481,11 @@ impl Panel {
             }
         }
         if let Some((_, help)) = self.labels.get(self.at).filter(|(_, h)| !h.is_empty()) {
-            let said = if permit {
-                format!("    allows: {help}")
-            } else {
-                format!("    {help}")
-            };
-            out.push(row(look, &[Span::dim(said)]));
+            let allows = if permit { "allows: " } else { "" };
+            for (n, line) in help.lines().take(PREVIEWED).enumerate() {
+                let said = format!("    {}{line}", if n == 0 { allows } else { "" });
+                out.push(row(look, &[Span::dim(said)]));
+            }
         }
         out
     }
@@ -637,6 +643,11 @@ mod tests {
                     value: format!("v{n}"),
                     label: format!("Option {n} {}", "long ".repeat(20)),
                     help: "why".into(),
+                    preview: if n == 0 {
+                        "┌──┐\n└──┘".into()
+                    } else {
+                        String::new()
+                    },
                 })
                 .collect(),
             many,

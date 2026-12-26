@@ -132,6 +132,7 @@ fn made(input: Input, cx: &Cx) -> ask::Ask {
             value: label.clone(),
             label,
             help,
+            preview: String::new(),
         })
         .collect();
     let recommended = if input.many && !options.is_empty() {

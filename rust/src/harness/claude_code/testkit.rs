@@ -10,7 +10,8 @@ use super::transcript::slug_of;
 use super::uuid_of;
 
 /// Speaks the protocol as Claude Code does, and keeps its record: a reply that calls a tool, the
-/// permission for it, the result, the end. Started without an earlier record it dies on "die".
+/// permission for it, the result, the end. Started without an earlier record it dies on "die". On
+/// "early" its record has the last words before it says them.
 const FAKE: &str = r#"#!/bin/bash
 record=RECORD
 put() { printf '%s\n' "$1" >>"$record"; printf '%s\n' "$1"; }
@@ -25,9 +26,17 @@ while IFS= read -r line; do
       printf '{"type":"attachment","uuid":"x"}\n' >>"$record"
       put '{"type":"assistant","uuid":"a1","parent_tool_use_id":null,"requestId":"q","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"ls"}}]}}'
       [[ $line == *'"text":"hang"'* ]] && continue
+      [[ $line == *'"text":"early"'* ]] && early=1
       echo '{"type":"control_request","request_id":"p1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}';;
     *'"behavior":"allow"'*)
-      put '{"type":"user","uuid":"a2","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"a.txt","is_error":false}]}}'
+      last='{"type":"assistant","uuid":"a3","parent_tool_use_id":null,"requestId":"r","message":{"id":"m2","stop_reason":"end_turn","content":[{"type":"text","text":"one file"}]}}'
+      if [[ $early ]]; then
+        two='{"type":"user","uuid":"a2","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"a.txt","is_error":false}]}}'
+        printf '%s\n' "$two" "$last" >>"$record"
+        printf '%s\n' "$two" "$last"
+      else
+        put '{"type":"user","uuid":"a2","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"a.txt","is_error":false}]}}'
+      fi
       echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"user_message_uuids\":[\"$uuid\"]}";;
     *'"request_id":"set.'*)
       printf '%s\n' "$line" >>SETTINGS

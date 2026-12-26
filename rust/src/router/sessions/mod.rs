@@ -391,25 +391,27 @@ impl Sessions {
         )
     }
 
-    /// One session at a glance.
+    /// One session at a glance, with its options as they are set.
     pub fn show(&self, id: &SessionId) -> Reply {
-        let events = log::read(&self.home, id, 0)?;
-        let glance = Glance::of(live(&events));
-        let opened = glance
-            .opened()
-            .cloned()
-            .ok_or_else(|| ApiError::internal("the log does not open the session"))?;
         let dir = log::dir_of(&self.home, id)?;
+        if !dir.join(log::LOG).is_file() {
+            return Err(LogError::Missing(id.0.clone()).into());
+        }
         let place = log::place_of(&dir);
-        let harness = crate::harness::find(&opened.harness);
-        let can = harness.as_ref().map(|h| h.can(place));
-        let options = harness.map(|h| h.options(place)).unwrap_or_default();
         let is_live = log::is_live(&dir);
-        let now = now_of(&glance, &dir, is_live);
-        Ok(json!({
-            "opened": opened, "now": now, "live": is_live, "can": can, "options": options,
-            "place": place,
-        }))
+        shelf::whole(&self.home, &dir, |glance, chosen| {
+            let opened = glance
+                .opened()
+                .ok_or_else(|| ApiError::internal("the log does not open the session"))?;
+            let harness = crate::harness::find(&opened.harness);
+            let can = harness.as_ref().map(|h| h.can(place));
+            let options = harness.map(|h| h.options(place)).unwrap_or_default();
+            let now = now_of(glance, &dir, is_live);
+            Ok(json!({
+                "opened": opened, "now": now, "live": is_live, "can": can,
+                "options": chosen.told_in(options), "place": place,
+            }))
+        })?
     }
 
     /// What a person can call up in a session as `/name`.

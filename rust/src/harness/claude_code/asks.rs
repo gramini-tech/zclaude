@@ -1,8 +1,11 @@
 //! What Claude Code asks (`can_use_tool` of its control protocol) as an ask like any other, and
 //! the answer in its own terms.
 
+use std::path::Path;
+
 use serde_json::{Map, Value, json};
 
+use crate::native::files::differs;
 use crate::session::ask::{Ask, Choice, Field, FieldKind, Grant, Scope, Stops, Verdict, Want};
 use crate::session::block::Block;
 use crate::session::ids::{AskId, SessionId};
@@ -46,7 +49,7 @@ pub fn pending(request_id: &str, request: &Value, from: &SessionId, root: &str) 
             "Go ahead with this plan?".to_owned(),
             vec![Block::text(text(&input, "plan"))],
             Want::Permit {
-                grants: vec![grant("Go ahead", tool, Scope::Once)],
+                grants: vec![grant("Go ahead", "this plan", Scope::Once)],
             },
         ),
         _ => {
@@ -64,7 +67,7 @@ pub fn pending(request_id: &str, request: &Value, from: &SessionId, root: &str) 
             why,
             want,
             recommended: None,
-            undoable: false,
+            undoable: tool == PLAN,
             stops: Stops::All,
             until_ms: None,
         },
@@ -89,7 +92,7 @@ fn permit(
     root: &str,
 ) -> (String, Vec<Block>, Want) {
     // What it is about, by the names Claude Code's tools give it.
-    let about = [
+    let named = [
         "command",
         "file_path",
         "notebook_path",
@@ -99,8 +102,15 @@ fn permit(
         "query",
     ]
     .iter()
-    .find_map(|key| input.get(key).and_then(Value::as_str))
-    .map_or_else(|| input.to_string(), str::to_owned);
+    .find_map(|key| Some((*key, input.get(key)?.as_str()?)));
+    // A file of the project is named from there.
+    let about = named.map_or_else(
+        || input.to_string(),
+        |(_, about)| {
+            let inside = Path::new(about).strip_prefix(root).ok();
+            inside.map_or_else(|| about.to_owned(), |path| path.display().to_string())
+        },
+    );
     let shown = match text(request, "display_name") {
         "" => tool,
         name => name,
@@ -110,21 +120,39 @@ fn permit(
         "" => format!("{shown}: {first}"),
         title => title.to_owned(),
     };
-    let mut why: Vec<Block> = ["description", "decision_reason"]
-        .iter()
-        .map(|key| text(request, key))
-        .filter(|words| !words.is_empty())
-        .map(Block::text)
-        .collect();
+    let mut said = vec![
+        text(input, "description"),
+        text(request, "description"),
+        text(request, "decision_reason"),
+    ];
+    said.retain(|words| !words.is_empty());
+    said.dedup();
+    let mut why: Vec<Block> = said.into_iter().map(Block::text).collect();
     // All of what would be done, so that nobody allows what they have not seen.
-    why.push(Block::Code {
-        text: match input.as_object() {
-            Some(fields) if fields.len() > 1 || about.lines().count() > 1 => whole(fields),
-            _ => about.clone(),
-        },
-        lang: None,
+    let mut fields = input.as_object().cloned().unwrap_or_default();
+    fields.remove("description");
+    if title.contains(&about)
+        && let Some((key, _)) = named
+    {
+        fields.remove(key);
+    }
+    why.extend(change(&mut fields).map(|(text, lang)| Block::Code {
+        text,
+        lang: lang.map(str::to_owned),
         at: None,
-    });
+    }));
+    let more = if fields.len() == 1 && named.is_some_and(|(key, _)| fields.contains_key(key)) {
+        about.clone()
+    } else {
+        whole(&fields)
+    };
+    if !more.is_empty() {
+        why.push(Block::Code {
+            text: more,
+            lang: None,
+            at: None,
+        });
+    }
     let mut grants = vec![grant(
         "Allow once",
         &format!("{tool}: {about}"),
@@ -132,6 +160,23 @@ fn permit(
     )];
     grants.extend(suggestions.iter().map(|s| suggested(s, root)));
     (title, why, Want::Permit { grants })
+}
+
+/// What a file would hold, or which of its lines would change: taken out of a call's input.
+fn change(fields: &mut Map<String, Value>) -> Option<(String, Option<&'static str>)> {
+    let words = |key: &str| fields.get(key)?.as_str().map(str::to_owned);
+    if let Some(content) = words("content") {
+        fields.remove("content");
+        return Some((content, None));
+    }
+    let (old, new) = (words("old_string")?, words("new_string")?);
+    fields.remove("old_string");
+    fields.remove("new_string");
+    let lines = differs(&old, &new).into_iter().map(|line| {
+        let mark = if line.is_new { '+' } else { '-' };
+        format!("{mark} {}", line.text.trim_end_matches(['\r', '\n']))
+    });
+    Some((lines.collect::<Vec<_>>().join("\n"), Some("diff")))
 }
 
 /// A call's input as a person reads it.
@@ -214,6 +259,7 @@ fn question(input: &Value) -> (String, Vec<Block>, Want) {
                         value: text(option, "label").to_owned(),
                         label: text(option, "label").to_owned(),
                         help: text(option, "description").to_owned(),
+                        preview: text(option, "preview").to_owned(),
                     })
                     .collect(),
                 many: question.get("multiSelect").and_then(Value::as_bool) == Some(true),
@@ -224,10 +270,16 @@ fn question(input: &Value) -> (String, Vec<Block>, Want) {
             help: text(question, "header").to_owned(),
         })
         .collect();
-    let title = questions
-        .first()
-        .map_or("", |q| text(q, "question"))
-        .to_owned();
+    // Several questions at once are named by their headings: the first one's words name only it.
+    let heads: Vec<&str> = questions.iter().map(|q| text(q, "header")).collect();
+    let title = if heads.len() > 1 && heads.iter().all(|head| !head.is_empty()) {
+        heads.join(", ")
+    } else {
+        questions
+            .first()
+            .map_or("", |q| text(q, "question"))
+            .to_owned()
+    };
     (title, vec![], Want::Form { fields })
 }
 
@@ -244,7 +296,54 @@ pub fn from_hook(event: &Value, from: &SessionId, root: &str) -> Option<Pending>
     pending("", &request, from, root)
 }
 
+/// A question that Claude Code told no hook of, by what its window shows.
+#[must_use]
+pub fn from_window(words: &str, from: &SessionId) -> Pending {
+    let title = words.lines().last().unwrap_or_default();
+    Pending {
+        request_id: String::new(),
+        ask: Ask {
+            id: AskId::fresh(),
+            from: from.clone(),
+            about: None,
+            title: title.to_owned(),
+            why: vec![Block::Code {
+                text: words.to_owned(),
+                lang: None,
+                at: None,
+            }],
+            want: Want::Permit {
+                grants: vec![grant("Allow once", title, Scope::Once)],
+            },
+            recommended: None,
+            undoable: false,
+            stops: Stops::All,
+            until_ms: None,
+        },
+        input: Value::Null,
+        suggestions: vec![],
+    }
+}
+
 impl Pending {
+    #[must_use]
+    pub fn allows(&self, answer: &Value) -> bool {
+        matches!(self.ask.verdict(answer), Verdict::Allow(_))
+    }
+
+    /// Whether a question in Claude Code's window is about this call: it names the file, or
+    /// shows the command whole, wherever it wrapped it.
+    #[must_use]
+    pub fn is_named_in(&self, words: &str) -> bool {
+        let plain = |text: &str| text.split_whitespace().collect::<String>();
+        let file = ["file_path", "notebook_path"]
+            .iter()
+            .find_map(|key| self.input.get(key)?.as_str())
+            .and_then(|path| path.rsplit(['/', '\\']).next());
+        let name = plain(file.unwrap_or_else(|| text(&self.input, "command")));
+        !name.is_empty() && plain(words).contains(&name)
+    }
+
     /// What the call is given.
     #[must_use]
     pub const fn input(&self) -> &Value {
@@ -360,7 +459,12 @@ mod tests {
                 ),
             ]
         );
-        assert!(bash.ask.title.contains("touch a"));
+        assert_eq!(bash.ask.title, "Bash: touch a");
+        assert_eq!(
+            bash.ask.why,
+            [Block::text("Make a")],
+            "what the title shows whole is not shown again"
+        );
         let given = |answer: &Value| bash.response(answer)["response"]["response"].clone();
         assert_eq!(given(&allow(0))["updatedPermissions"], json!([]));
         assert_eq!(
@@ -376,11 +480,84 @@ mod tests {
     }
 
     #[test]
+    fn a_question_in_the_window_is_known_by_its_file_or_its_whole_command() {
+        let of = |input: Value| {
+            let event = json!({"tool_name":"X","tool_input":input});
+            from_hook(&event, &SessionId("s".into()), "/w").unwrap()
+        };
+        let write = of(json!({"file_path":"/w/.claude/settings.json","content":"x"}));
+        assert!(write.is_named_in("Create file\nDo you want to create settings.json?"));
+        assert!(!write.is_named_in("Do you want to create other.json?"));
+        let run = of(json!({"command":"cp a .git/b"}));
+        assert!(run.is_named_in("Bash command\ncp a .gi\nt/b\nDo you want to proceed?"));
+        assert!(!run.is_named_in("Bash command\ncp a\nDo you want to proceed?"));
+        assert!(!of(json!({"url":"http://a"})).is_named_in("anything"));
+    }
+
+    #[test]
+    fn a_permission_shows_all_that_its_title_leaves_out() {
+        let shown = |input: Value| {
+            let request = json!({"subtype":"can_use_tool","tool_name":"Bash","input":input});
+            pending("r1", &request, &"s".into(), "/w").unwrap().ask.why
+        };
+        let code = |text: &str| Block::Code {
+            text: text.to_owned(),
+            lang: None,
+            at: None,
+        };
+        assert_eq!(
+            shown(json!({"command":"cd a\nrm -r b"})),
+            [code("cd a\nrm -r b")]
+        );
+        assert_eq!(
+            shown(json!({"command":"make","timeout":9})),
+            [code("timeout: 9")],
+            "the command is the title"
+        );
+        let file = |input: Value| {
+            let request = json!({"subtype":"can_use_tool","tool_name":"Write","input":input});
+            pending("r1", &request, &"s".into(), "/w").unwrap().ask
+        };
+        let ask = file(json!({"file_path":"/w/a/b.md","content":"# b\ntext"}));
+        assert_eq!(ask.title, "Write: a/b.md", "from the project's folder");
+        assert_eq!(ask.why, [code("# b\ntext")]);
+        let ask = file(
+            json!({"file_path":"/etc/b","old_string":"a\nb","new_string":"a\nc","replace_all":true}),
+        );
+        assert_eq!(ask.title, "Write: /etc/b");
+        let diff = Block::Code {
+            text: "- b\n+ c".into(),
+            lang: Some("diff".into()),
+            at: None,
+        };
+        assert_eq!(ask.why[0], diff);
+        assert_eq!(ask.why[1], code("replace_all: true"));
+    }
+
+    #[test]
     fn a_question_is_a_form_and_its_answers_go_back_under_their_questions() {
         let request = json!({"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[
-            {"question":"Which colour?","header":"Colour","options":[{"label":"Red","description":"warm"},{"label":"Blue"}]},
-            {"question":"Which days?","multiSelect":true,"options":[{"label":"Mon"},{"label":"Tue"}]}]}});
+            {"question":"Which colour?","header":"Colour","options":[{"label":"Red","description":"warm","preview":"# red"},{"label":"Blue"}]},
+            {"question":"Which days?","header":"Days","multiSelect":true,"options":[{"label":"Mon"},{"label":"Tue"}]}]}});
         let asked = pending("r2", &request, &"s".into(), "/w").unwrap();
+        assert_eq!(
+            asked.ask.title, "Colour, Days",
+            "several go by their headings"
+        );
+        let one = json!({"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[
+            {"question":"Which colour?","header":"Colour","options":[]}]}});
+        let one = pending("r4", &one, &"s".into(), "/w").unwrap();
+        assert_eq!(
+            one.ask.title, "Which colour?",
+            "one is asked in its own words"
+        );
+        let Want::Form { fields } = &asked.ask.want else {
+            panic!("a form")
+        };
+        let FieldKind::Choice { options, .. } = &fields[0].is else {
+            panic!("a choice")
+        };
+        assert_eq!(options[0].preview, "# red");
         let answer = json!({"q0":"green, please","q1":["Mon","Tue"]});
         assert_eq!(asked.ask.check(&answer), Ok(()));
         assert!(

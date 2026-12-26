@@ -19,7 +19,7 @@ use anyhow::{Context, Result};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::harness::Place;
-use crate::harness::seat::{Hands, Input};
+use crate::harness::seat::{Dialog, Hands, Input};
 use crate::host::bar::Bar;
 use crate::host::filter::Filter;
 use crate::host::keys::{self, Key, Piece};
@@ -65,6 +65,8 @@ pub(crate) enum Event {
     Type(String, SyncSender<bool>),
     /// Keys from elsewhere.
     Press(&'static [u8]),
+    /// Keys from elsewhere for the question that stands there, and whether it still did.
+    Settle(Dialog, &'static [u8], SyncSender<bool>),
 }
 
 /// The keyboard as somebody elsewhere has it: what they say is typed only into an empty box.
@@ -96,6 +98,10 @@ impl Hands for Typist {
 
     fn press(&self, keys: &'static [u8]) {
         let _ = self.0.send(Event::Press(keys));
+    }
+
+    fn settle(&self, on: &Dialog, keys: &'static [u8]) -> bool {
+        self.ask(|tell| Event::Settle(on.clone(), keys, tell)) == Some(true)
     }
 }
 
@@ -435,6 +441,9 @@ fn loop_events(
                 Event::Type(words, tell) => {
                     let _ = tell.send(host.type_in(&words, writer));
                 }
+                Event::Settle(on, keys, tell) => {
+                    let _ = tell.send(host.settle(on, keys, writer));
+                }
                 Event::Press(keys) => {
                     host.for_child.extend_from_slice(keys);
                     host.flush_child(writer);
@@ -631,6 +640,17 @@ impl Host {
         self.for_child.extend_from_slice(b"\x1b[201~");
         self.flush_child(writer);
         self.typing = Some(Instant::now());
+        !self.child_gone
+    }
+
+    /// Keys for one question, looked at and pressed in one step: nothing that the person does
+    /// comes in between.
+    fn settle(&mut self, on: Dialog, keys: &[u8], writer: &mut impl Write) -> bool {
+        if self.box_now() != Input::Asks(on) {
+            return false;
+        }
+        self.for_child.extend_from_slice(keys);
+        self.flush_child(writer);
         !self.child_gone
     }
 

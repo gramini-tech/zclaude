@@ -18,6 +18,7 @@ pub mod safeguard;
 pub mod select;
 pub mod server;
 pub mod sessions;
+mod signed;
 pub mod sse;
 pub mod translated;
 

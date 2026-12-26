@@ -1,6 +1,5 @@
-// What the page works out from a session's events (session/reading.rs, its side): which events
-// still count after rewinds, the open asks with since when, the team's assumed choices, its last
-// words, its options, and what a rewind would undo.
+// What the page works out from the events of a session that it holds: which of them still count after
+// rewinds, who answered what, what runs, and what a rewind would undo.
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -10,9 +9,9 @@ import { createReading, liveEvents, prompts, rewindCost } from "../rust/assets/a
 const at = (seq, event, extra = {}) => ({ seq, at_ms: seq * 1000, event, ...extra });
 const owner = { is: "owner", at: "terminal" };
 const said = (seq, words) => at(seq, "said", { id: `i${seq}`, by: owner, content: [{ kind: "text", text: words }] });
-const asked = (seq, id, extra = {}) => at(seq, "asked", { id, from: "s", title: id, want: { kind: "text" }, ...extra });
-const answered = (seq, ask, value, assumed = false) =>
-  at(seq, "answered", { ask, value, by: { is: "harness" }, assumed });
+const answered = (seq, ask, value) => at(seq, "answered", { ask, value, by: owner });
+const calls = (seq, ...names) =>
+  at(seq, "replied", { parts: names.map((name) => ({ type: "tool_use", id: `${name}${seq}`, name })) });
 const ran = (seq, path) =>
   at(seq, "ran", {
     call: `c${seq}`,
@@ -41,59 +40,41 @@ test("reading: a rewind takes back what came after its target, and a rewind of t
   assert.deepEqual([...reading.dead()], [3, 4]);
   reading.add(at(7, "rewound", { to: 1 }));
   assert.deepEqual([...reading.dead()], [1, 2, 3, 4, 5, 6], "going back to the very start takes everything back");
-  assert.equal(reading.view().title, "", "and with it the title it had read");
 });
 
-test("reading: each open ask says since when it waits, longest first; an assumed choice is the ask with its value, replaced when answered again", () => {
+test("reading: a stretch from before goes in front, one that is let go is held no more, and a rewind counts over all that is held", () => {
   const reading = createReading();
-  reading.add(said(1, "do it"));
-  reading.add(asked(2, "late", { stops: "nothing" }));
-  reading.add(asked(3, "soon"));
-  reading.add(answered(4, "late", "UTC", true));
-  const view = reading.view();
+  for (const event of [said(5, "five"), answered(6, "q", "later"), at(7, "rewound", { to: 4 })]) reading.add(event);
+  assert.deepEqual([...reading.dead()], [5, 6]);
+  reading.before([said(1, "one"), answered(2, "q", "first"), said(3, "three"), said(4, "four")]);
   assert.deepEqual(
-    view.asks.map((ask) => [ask.id, ask.at_ms]),
-    [["soon", 3000]],
+    reading.events.map((event) => event.seq),
+    [1, 2, 3, 4, 5, 6, 7],
   );
-  assert.equal(view.assumed.length, 1);
-  assert.equal(view.assumed[0].ask.id, "late");
-  assert.equal(view.assumed[0].value, "UTC");
-  reading.add(answered(5, "late", "local", true));
-  assert.equal(reading.view().assumed.at(-1).value, "local", "a later assumed answer replaces the one before");
-  reading.add(answered(6, "late", "yours"));
-  assert.equal(reading.view().assumed.length, 0, "your own answer ends the assumption");
-  assert.equal(reading.view().state, "waiting");
-  reading.add(answered(7, "soon", "yes"));
-  assert.equal(reading.view().state, "working", "the turn goes on: something was said and not yet ended");
+  assert.deepEqual([...reading.dead()], [4, 5, 6], "what was read later is taken back as well");
+  assert.equal(reading.answerTo("q").value, "later", "the last answer is the one that counts");
+  assert.equal(reading.seq, 7);
+  reading.forget(3);
+  assert.deepEqual([reading.events[0].seq, reading.seq], [4, 7]);
 });
 
-test("reading: the first line of its last words, and its options as the log sets them", () => {
+test("reading: what runs is every call of this turn without its result, and a fold-up until its window", () => {
   const reading = createReading();
-  reading.add(at(1, "opened", { id: "s", root: "s", tier: "T3", machine: "m", cwd: "/w", harness: "native" }));
-  reading.add(
-    at(2, "replied", { id: "r", upto: 1, stop: "done", parts: [{ type: "thinking", thinking: "t", signature: "s" }] }),
-  );
-  assert.equal(reading.view().last, "", "only words count");
-  reading.add(
-    at(3, "replied", { id: "r2", upto: 1, stop: "done", parts: [{ type: "text", text: "\n  Second try\nmore\n" }] }),
-  );
-  assert.equal(reading.view().last, "Second try");
-  reading.add(at(4, "set", { values: { mode: "plan", effort: "high" } }));
-  reading.add(at(5, "set", { values: { mode: "auto", tier: null } }));
-  assert.deepEqual(
-    reading.view().set,
-    { tier: "T3", mode: "auto", effort: "high" },
-    "the tier it opened with stays, a later value wins",
-  );
-  reading.add(
-    at(6, "told", { key: "set.mode", value: { refused: "auto", value: "auto" }, text: "mode was not set: nope" }),
-  );
-  assert.deepEqual(
-    reading.view().set,
-    { tier: "T3", mode: "plan", effort: "high" },
-    "a setting the harness refused goes back to what it was",
-  );
-  assert.deepEqual(reading.view().running, []);
+  let seq = 0;
+  const add = (event) => reading.add({ seq: ++seq, at_ms: seq, ...event });
+  reading.add(calls(++seq, "look", "shell"));
+  assert.deepEqual(reading.running(), ["look", "shell"]);
+  add({ event: "ran", call: "look1", how: "ok" });
+  assert.deepEqual(reading.running(), ["shell"]);
+  assert.equal(reading.isStopped(), false);
+  add({ event: "ended", said: [], how: "stopped" });
+  assert.deepEqual([reading.running(), reading.isStopped()], [[], true], "a turn that ended runs nothing");
+  for (const end of [{ event: "window" }, { event: "folding", off: true }]) {
+    add({ event: "folding" });
+    assert.deepEqual(reading.running(), ["compact"]);
+    add(end);
+    assert.deepEqual(reading.running(), []);
+  }
 });
 
 test("reading: what going back would undo counts the live changes from there, once per file", () => {
@@ -121,20 +102,4 @@ test("reading: what going back would undo counts the live changes from there, on
     [1, 6],
     "only your own words that still count are where a rewind can go",
   );
-});
-
-test("reading: a conversation that is folded up is work until its window, and a member is named by its brief", () => {
-  const reading = createReading();
-  let seq = 0;
-  const add = (event) => reading.add({ seq: ++seq, at_ms: seq, ...event });
-  add({ event: "opened", id: "kid", parent: "lead" });
-  add({ event: "said", id: "a", by: { is: "session", session: "lead" }, content: [{ text: "Outcome: it runs\nx" }] });
-  add({ event: "ended", said: ["a"], how: "done" });
-  assert.equal(reading.view().title, "it runs");
-  for (const end of [{ event: "window" }, { event: "folding", off: true }]) {
-    add({ event: "folding" });
-    assert.deepEqual([reading.view().state, reading.view().running], ["working", ["compact"]]);
-    add(end);
-    assert.deepEqual([reading.view().state, reading.view().running], ["idle", []]);
-  }
 });

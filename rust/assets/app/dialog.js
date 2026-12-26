@@ -30,14 +30,22 @@ export function sure(question) {
   });
 }
 
+/** Whether an editor holds the page in a frame: only one may (`frame-ancestors`). */
+const isFramed = (page) => page.parent !== page;
+
+/** In a frame, a sign-in that is over is renewed by the editor, which opens the page again where it is; answers whether it was asked to. */
+export function askToOpenAgain(page = globalThis) {
+  if (isFramed(page)) page.parent.postMessage({ cdeck: "over", hash: page.location.hash }, "*");
+  return isFramed(page);
+}
+
 /** In a frame, a link that would open a window is handed to what holds the frame, which opens it. */
 export function handOverLinks(page = globalThis) {
-  if (page.parent === page) return;
+  if (!isFramed(page)) return;
   page.document.addEventListener("click", (event) => {
     const link = event.target.closest?.('a[target="_blank"]');
     if (!link) return;
     event.preventDefault();
-    // Only an editor may frame the page (`frame-ancestors`), so any parent is one.
     page.parent.postMessage({ cdeck: "open", url: link.href }, "*");
   });
 }

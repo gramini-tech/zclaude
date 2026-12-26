@@ -1028,8 +1028,8 @@ machine asks to join, a notification shows the machine's label and code with **A
 run and stop sync.
 
 A third item counts the teams that wait for an answer or work, and one click opens the one that has
-waited longest in the console. Each question a team asks is asked once in the window in front, a
-permission with one button per grant; `cdeck.askInEditor` turns that off.
+waited longest in the console. Each question a team asks is said once, in one line, in the window in
+front, and **Answer** opens the team's page at it; `cdeck.askInEditor` turns that off.
 
 The editor reaches the account through Claude Code's `claudeCode.claudeProcessWrapper` user setting,
 which `cdeck setup shims` writes, pointing at `~/.cdeck/bin/claude-vscode-wrapper`, editing the

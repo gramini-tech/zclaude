@@ -19,12 +19,10 @@ const { reportTooOld } = require("./terminal.js");
 const freshId = () => randomBytes(16).toString("hex");
 
 /**
- * Ask each open question once, the longest wait first, and only from the window in front (behind
- * another window a message is gone before it is read). Permissions are dialogs, one at a time, each
- * chosen from what is open when the one before closes; the other messages do not wait for each other,
- * since one that is left in the notification list would hold back every later one. Dismissing sends
- * nothing: the team goes on waiting, and the item still counts it. `cdeck.askInEditor` off turns
- * every message off.
+ * Say each open question once, the longest wait first, and only in the window in front (behind
+ * another window a message is gone before it is read). A message is one line that holds nothing up:
+ * the question itself is answered on the team's page. Dismissing sends nothing: the team goes on
+ * waiting, and the item still counts it. `cdeck.askInEditor` off turns every message off.
  * @param {Array<any> | null} rows the teams of `GET machines`
  */
 async function askQuestions(rows) {
@@ -35,15 +33,7 @@ async function askQuestions(rows) {
   const messages = [];
   for (let one = nextQuestion(); one; one = nextQuestion()) {
     state.asked.set(one.ask.id, one.row.opened.id);
-    const question = questionOf(one);
-    if (question.kind === "warning") {
-      state.dialog = true;
-      try {
-        await put(one, question);
-      } finally {
-        state.dialog = false;
-      }
-    } else messages.push(put(one, question));
+    messages.push(put(one, questionOf(one)));
   }
   await Promise.all(messages);
 }
@@ -51,19 +41,14 @@ async function askQuestions(rows) {
 /** The next question this window may put now, of the last teams read; null when there is none. */
 function nextQuestion() {
   if (!settings().get("askInEditor", true) || !vscode.window.state?.focused) return null;
-  const open = questionsOf(state.teams).filter((one) => !state.asked.has(one.ask.id));
-  return open.find((one) => !(state.dialog && one.ask.want?.kind === "permit")) ?? null;
+  return questionsOf(state.teams).find((one) => !state.asked.has(one.ask.id)) ?? null;
 }
 
-/** Show one question and do what its button says. */
+/** Say one question and do what its button says. */
 async function put(one, question) {
   const buttons = question.buttons.map((button) => ({ title: button.title }));
-  const shown =
-    question.kind === "warning"
-      ? vscode.window.showWarningMessage(question.text, { modal: true }, ...buttons)
-      : vscode.window.showInformationMessage(question.text, ...buttons);
   // A button comes back as the object that was given, so two with one title are still told apart.
-  const at = buttons.indexOf(await shown);
+  const at = buttons.indexOf(await vscode.window.showInformationMessage(question.text, ...buttons));
   if (at === -1) return;
   if (question.buttons[at].value) await sendAnswer(one, question.buttons[at].value);
   else await openTeam(nameOf(one.team.lead));

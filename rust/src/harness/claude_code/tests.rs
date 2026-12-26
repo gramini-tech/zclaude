@@ -155,6 +155,24 @@ async fn a_turn_is_read_from_the_record_and_its_ask_is_answered_from_outside() {
 }
 
 #[tokio::test]
+async fn what_its_record_had_before_it_was_said_is_not_waited_for() {
+    let world = World::new();
+    let (journal, mut running) = world.open();
+    say(&journal, running.as_mut(), "p", "early");
+    until(&journal, |j| !j.now().asks.is_empty()).await;
+    let what = What::Answer {
+        ask: journal.now().asks[0].id.clone(),
+        value: allow(0),
+    };
+    give(&journal, running.as_mut(), "o", what);
+    until(&journal, |j| j.unanswered().is_empty()).await;
+    let events = world.read();
+    let took = events.last().unwrap().at_ms - events[4].at_ms;
+    assert!(took < 1500, "{took} ms from the answer to the end");
+    assert_eq!(world.args().len(), 1);
+}
+
+#[tokio::test]
 async fn after_its_worker_died_the_turn_goes_on_in_the_same_session() {
     let world = World::new();
     let (journal, mut running) = world.open();

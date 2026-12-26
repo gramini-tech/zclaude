@@ -29,7 +29,7 @@ const STEP: Duration = Duration::from_millis(100);
 const HEAD: usize = 64;
 
 use crate::harness::Place;
-use crate::harness::seat::{Hands, Input};
+use crate::harness::seat::{Dialog, Hands, Input};
 
 /// The question the relay asks every poll: should this session now be on another account?
 pub type Wanted = Box<dyn FnMut() -> bool + Send>;
@@ -162,6 +162,10 @@ impl Hands for Line {
     }
 
     fn press(&self, _: &'static [u8]) {}
+
+    fn settle(&self, _: &Dialog, _: &'static [u8]) -> bool {
+        false
+    }
 }
 
 /// Start relaying. `child` was spawned with stdin and stdout piped; the threads

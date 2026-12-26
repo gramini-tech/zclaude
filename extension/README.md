@@ -80,12 +80,15 @@ activity, this folder's first in each, and **New session in this folder**, which
 the window has several, and for the machine when you have more than one: this one, then the one with the
 most room. The project is cloned there when it is missing. A team opens in the console tab, on its own page.
 
-Each question is asked once, in the window in front. A permission is a dialog with what was asked and
-the command in its own words, one button per grant, **Deny** and **Open**. A question that is one choice
-of up to three options offers them as buttons, the recommended one marked. Any other question offers
-**Open**. Dismissing sends nothing, and the team goes on waiting; only a grant button allows. An answer
-given somewhere else first is said once, quietly. A session opened in an editor is asked in its own
-window there. `cdeck.askInEditor` turns the messages off; the item stays.
+Each question is said once, in one line, in the window in front, and holds nothing up. **Answer** opens the
+team's page at the question: it stands after the last line of the conversation, so what led to it is right
+above, with each option as a card and **Send answer** always in sight. A permission that fits the line whole
+can be given there and then (**Allow once**, **Deny**, or **Open** for the longer grants), and so can a choice
+of up to three options. Dismissing sends nothing, and the team goes on waiting. An answer given somewhere
+else first is said once, quietly. A session opened in an editor is asked in its own window there.
+`cdeck.askInEditor` turns the messages off; the item stays.
+
+The console tab is light or dark as the editor is. When its sign-in ends, it opens itself again where it was.
 
 ## How the editor reaches the account
 
@@ -136,7 +139,7 @@ needs no binary, only the daemon.
 | ------------------- | ------- | ---------------------------------------------------------------------------------------------------- |
 | `cdeck.path`        | `""`    | Where the `cdeck` command is. Empty means search `PATH` and the usual install locations.             |
 | `cdeck.showUsage`   | `true`  | Show each account's usage reading in the hover. The daemon caches each reading.                      |
-| `cdeck.askInEditor` | `true`  | Ask each question a session waits for, once, in the focused window. The item counts them either way. |
+| `cdeck.askInEditor` | `true`  | Say each question a session waits for, once, in the focused window. The item counts them either way. |
 
 ## Notes
 

@@ -8,6 +8,7 @@ import test from "node:test";
 import {
   answerText,
   askCard,
+  asking,
   assumedRow,
   createAnswerer,
   fieldControl,
@@ -52,7 +53,25 @@ test("asks: a permission that cannot be undone starts on Deny unless a grant is 
   assert.equal(of({ recommended: { allow: 1 } }).Deny, "btn danger");
   assert.equal(of({ recommended: { deny: "no" } }).Deny, "btn primary");
   assert.equal(of({ undoable: true }).Deny, "btn danger", "what can be taken back does not start on refusal");
-  assert.equal(of({ undoable: true })["Allow once"], "btn");
+  assert.equal(of({ undoable: true })["Allow once"], "btn primary", "it starts on the grant");
+});
+
+test("asks: a question and its options are drawn as they are written, with what an option would look like", () => {
+  const options = [
+    { value: "a", label: "Use `rows` (Recommended)", help: "Reads **all**.\nTwice.", preview: "a | b\n1 | 2" },
+    { value: "b", label: "No" },
+  ];
+  const title = "Which reader for `orders`?";
+  const fields = [{ key: "q0", label: title, is: { kind: "choice", options, many: false, free: true }, required: true }];
+  const { node } = askCard({ id: "f1", title, why: [], want: { kind: "form", fields }, stops: "all" }, { ctx, answer: answerOf().answer, now: NOW });
+  assert.deepEqual(node.byTag("H3")[0].byTag("CODE").map((one) => one.textContent), ["orders"]);
+  const [first, second] = node.byClass("option");
+  assert.equal(first.byTag("B")[0].textContent, "Use rows");
+  const [help] = first.byClass("help");
+  assert.equal(help.byTag("STRONG").length + help.byTag("B").length, 1);
+  assert.equal(help.byTag("BR").length, 1);
+  assert.equal(first.byClass("preview")[0].textContent, "a | b\n1 | 2");
+  assert.equal(second.byClass("preview").length, 0);
 });
 
 test("asks: leave is one of the grants offered, and nothing else reads as leave", () => {
@@ -217,4 +236,146 @@ test("asks: a repeat of one answer goes under one order id, another value under 
   });
   refuse = Object.assign(new Error("gone"), { status: 0 });
   assert.match((await answerer("s", ask, "drop")).error, /not answering/u);
+});
+
+const LONG =
+  "Should the shop keep its old order table for one release? The nightly report still reads it, and a " +
+  "report that comes out empty would only be noticed at the end of the month.";
+const option = (label, help = "") => ({ value: label, label, help });
+const several = {
+  id: "three",
+  title: "Old table, Exports",
+  want: {
+    kind: "form",
+    fields: [
+      {
+        key: "q0",
+        label: LONG,
+        help: "Old table",
+        required: true,
+        is: { kind: "choice", free: true, options: [option("Keep all (Recommended)", "A day each."), option("None")] },
+      },
+      {
+        key: "q1",
+        label: "Which exports?",
+        help: "Exports",
+        required: true,
+        is: { kind: "choice", many: true, options: [option("Invoices"), option("Labels")] },
+      },
+    ],
+  },
+};
+
+test("asks: a question that comes with its story is asked in its own sentence, the story below it", () => {
+  assert.deepEqual(asking("Which one?"), { ask: "Which one?", rest: "" });
+  const { ask, rest } = asking(LONG);
+  assert.equal(ask, "Should the shop keep its old order table for one release?");
+  assert.match(rest, /^The nightly report .* of the month\.$/u);
+  assert.deepEqual(asking("- one\n- two\n\n## Which of these?"), { ask: "Which of these?", rest: "- one\n- two" });
+  assert.deepEqual(asking("a\nb"), { ask: "", rest: "a\nb" }, "nothing is left out when no sentence asks");
+});
+
+test("asks: several questions are numbered, each option is a card, and one that is missing is named and shown", async () => {
+  const sent = answerOf();
+  const { node } = askCard(several, { ctx, answer: sent.answer, now: NOW });
+  assert.match(read(node), /^\? 2 questions · stops the team/u);
+  assert.equal(node.byTag("H3").length, 0, "each has its own heading");
+  assert.deepEqual(
+    node.byClass("tag").map((tag) => tag.textContent),
+    ["1 of 2 · Old table", "2 of 2 · Exports"],
+  );
+  assert.equal(node.byTag("LEGEND")[0].textContent, "Should the shop keep its old order table for one release?");
+  assert.equal(read(node.byClass("option")[0]), "Keep all recommended A day each.");
+  const [foot] = node.byClass("ask-foot");
+  assert.equal(foot, node.byTag("FORM")[0].children.at(-1), "the button stands at the end, in sight");
+  assert.match(read(foot), /^Send answer 0 of 2 answered/u);
+  const [form] = node.byTag("FORM");
+  const boxes = node.byTag("INPUT").filter((box) => box.getAttribute("type") !== null);
+  boxes.find((box) => box.value === "None").checked = true;
+  form.dispatch("change");
+  assert.match(read(foot), /1 of 2 answered/u);
+  const [, second] = node.byClass("part");
+  let shownAt = null;
+  second.scrollIntoView = (where) => {
+    shownAt = where;
+  };
+  form.dispatch("submit");
+  assert.match(read(foot), /“Exports” is not answered yet\./u);
+  assert.deepEqual([second.className, shownAt !== null, sent.sent], ["part missing", true, []]);
+  boxes.find((box) => box.value === "Invoices").checked = true;
+  form.dispatch("change");
+  assert.equal(second.className, "part");
+  form.dispatch("submit");
+  await settled();
+  assert.deepEqual(sent.sent, [{ q0: "None", q1: ["Invoices"] }]);
+});
+
+test("asks: what was filled in is there when the page is loaded again, but for a secret, and goes once it is sent", async () => {
+  const held = new Map();
+  const value = {
+    getItem: (key) => held.get(key) ?? null,
+    setItem: (key, words) => held.set(key, words),
+    removeItem: (key) => held.delete(key),
+  };
+  Object.defineProperty(globalThis, "sessionStorage", { value, configurable: true });
+  try {
+    const field = (key, kind) => ({ key, label: key, is: { kind } });
+    const ask = { id: "k", title: "Fill it", want: { kind: "form", fields: [field("name", "text"), field("key", "secret")] } };
+    const draw = () => askCard(ask, { ctx, answer: answerOf().answer, now: NOW }).node;
+    const first = draw();
+    const [name, key] = first.byTag("INPUT");
+    name.value = "ada";
+    key.value = "hidden";
+    first.byTag("FORM")[0].dispatch("input");
+    assert.ok(![...held.values()].join("").includes("hidden"), "a secret is kept nowhere");
+    const again = draw();
+    assert.deepEqual(
+      again.byTag("INPUT").map((box) => box.value),
+      ["ada", ""],
+    );
+    again.byTag("FORM")[0].dispatch("submit");
+    await settled();
+    assert.equal(held.size, 0);
+  } finally {
+    delete globalThis.sessionStorage;
+  }
+});
+
+test("asks: a grant that holds longer names what it is for, and one that was refused can be sent again", async () => {
+  const ask = permit({
+    title: "Bash: touch /etc/x",
+    want: {
+      kind: "permit",
+      grants: [
+        { label: "Allow once", what: "Bash: touch /etc/x", scope: "once" },
+        { label: "Allow this folder in this session", what: "/etc", scope: "session" },
+      ],
+    },
+  });
+  let tries = 0;
+  const answer = async () => {
+    tries += 1;
+    return tries === 1 ? { ok: false, error: "Not sent." } : { ok: true };
+  };
+  const { node } = askCard(ask, { ctx, answer, now: NOW });
+  const [once, folder] = node.byClass("grant").map((one) => read(one));
+  assert.equal(once, "Allow once", "the card says what is done once");
+  assert.equal(folder, "Allow this folder in this session /etc");
+  const allow = buttonNamed(node, "Allow once");
+  allow.click();
+  assert.equal(allow.disabled, true, "nothing is sent twice while it is on its way");
+  await settled();
+  assert.match(read(node), /Not sent\./u);
+  assert.equal(allow.disabled, false);
+  allow.click();
+  await settled();
+  assert.deepEqual([tries, allow.disabled], [2, true]);
+});
+
+test("asks: what leads to the first of several questions is told once, with that question", () => {
+  const words = "The nightly report still reads the old order table, and a report that comes out empty would only be noticed at the end of the month. A view with the old name is small. Shall it stay for one release?";
+  const [first, ...others] = several.want.fields;
+  const ask = { ...several, title: words, want: { ...several.want, fields: [{ ...first, label: words }, ...others] } };
+  const { node } = askCard(ask, { ctx, answer: () => ({ ok: true }), now: NOW });
+  assert.equal(read(node).split("The nightly report still reads").length - 1, 1);
 });

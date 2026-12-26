@@ -6,7 +6,7 @@
     "name": "Gramini Labs",
     "url": "https://gramini.com"
   },
-  "version": "0.20.0",
+  "version": "0.21.0",
   "icon": "icon.png",
   "publisher": "gramini-labs",
   "license": "MIT",
@@ -146,7 +146,7 @@
         "cdeck.askInEditor": {
           "type": "boolean",
           "default": true,
-          "description": "Ask each question a session waits for, once, in the focused window. The status bar item counts them either way."
+          "description": "Say each question a session waits for, once, in the focused window. The status bar item counts them either way."
         }
       }
     }

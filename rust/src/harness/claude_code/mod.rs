@@ -282,6 +282,8 @@ struct Team {
     speaking: Option<ItemId>,
     /// The last line it said that its record does not have yet.
     said_last: Option<String>,
+    /// What its record had before it said so, in this turn.
+    read: HashSet<String>,
     /// When an interrupt has taken too long.
     stop_by: Option<Instant>,
 }
@@ -323,6 +325,7 @@ impl Team {
             wakes: false,
             speaking: None,
             said_last: None,
+            read: HashSet::new(),
             stop_by: None,
         })
     }
@@ -555,9 +558,9 @@ impl Team {
                 }
             }
             // A subagent's words are in a record of its own.
-            "assistant" if is_ours => self.said_last = Some(text(&line, "uuid").to_owned()),
+            "assistant" if is_ours => self.said(&line),
             "user" if is_ours => {
-                self.said_last = Some(text(&line, "uuid").to_owned());
+                self.said(&line);
                 self.catch_up(BEHIND).await?;
             }
             "control_request" => {
@@ -590,6 +593,12 @@ impl Team {
             _ => {}
         }
         Ok(())
+    }
+
+    /// It said a line, which its record has before that or after.
+    fn said(&mut self, line: &Value) {
+        let uuid = text(line, "uuid");
+        self.said_last = (!self.read.remove(uuid)).then(|| uuid.to_owned());
     }
 
     /// Whether a reply is whole now.
@@ -675,6 +684,7 @@ impl Team {
     fn ended(&mut self, line: &Value) -> Result<(), LogError> {
         let stopped = self.stop_by.take().is_some();
         self.speaking = None;
+        self.read.clear();
         let how = how_it_ended(line, stopped);
         let read: Option<Vec<u64>> = line
             .get("user_message_uuids")
@@ -731,6 +741,8 @@ impl Team {
                 let uuid = text(&line.value, "uuid");
                 if self.said_last.as_deref() == Some(uuid) {
                     self.said_last = None;
+                } else {
+                    self.read.insert(uuid.to_owned());
                 }
                 let Some(body) = transcript::meaning(&line.value) else {
                     continue;

@@ -1,15 +1,17 @@
-// One team: its whole history, the turn as it runs, its questions, and the box
-// to steer, stop and rewind it. Everything shown is worked out from the log,
-// read from a cursor; while the line is down, nothing is shown as current.
+// One team: its history from the end, the turn as it runs, its questions after
+// the last line, and the box to steer, stop and rewind it. What it is doing is
+// the daemon's to say (`GET sessions/{id}`), asked again when an event may have
+// changed it; the history is read from a cursor, its last stretch first. While
+// the line is down, nothing is shown as current.
 
-import { enc, followStream, sendOrder, sessionHash, sessionNamed } from "../api.js";
+import { backoff, enc, followStream, readStretch, sendOrder, sessionHash, sessionNamed } from "../api.js";
 import { button, el, inOrder } from "../dom.js";
 import { agoText, lengthText } from "../format.js";
 import { rowsOf } from "../state.js";
 import { createReading } from "../reading.js";
-import { answeredBy, answerText, askCard, assumedRow, authorText, createAnswerer } from "../asks.js";
+import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
 import { createComposer, createSettings } from "./composer.js";
-import { createLog } from "./team-log.js";
+import { createLog, STRETCH } from "./team-log.js";
 
 export const STATES = {
   working: ["⠸", "working"],
@@ -21,26 +23,17 @@ export const STATES = {
   closed: ["×", "ended"],
 };
 
-/** A stretch without an event after which a history counts as read, and new lines are announced. */
-const QUIET_MS = 600;
+/** What the daemon said of a session is asked for again after one of these, once this many ms have passed without another. */
+const MOVES = new Set([
+  ...["said", "asked", "answered", "ended", "rewound", "closed"],
+  ...["set", "told", "listed", "folding", "window"],
+]);
+const SETTLE_MS = 120;
 
 export const project = (cwd) =>
   String(cwd ?? "")
     .split("/")
     .findLast(Boolean) ?? "?";
-
-/** The one open ask that plain words answer: a text question that stands in the way of everything. */
-export function answeredByWords(asks) {
-  const blocking = asks.filter((one) => (one.stops ?? "all") === "all");
-  if (blocking.length !== 1) return null;
-  const [ask] = blocking;
-  if (ask.want.kind === "text") return { ask, value: (words) => words };
-  const fields = ask.want.kind === "form" ? ask.want.fields : [];
-  const [field] = fields;
-  const takesWords = (is) => is?.kind === "text" || (is?.kind === "choice" && is.free && !is.many);
-  const typed = takesWords(field?.is);
-  return typed && fields.length === 1 ? { ask, value: (words) => ({ [field.key]: words }) } : null;
-}
 
 /** `called` is the session's id, after its machine's when that is another one. */
 function createTeam(called, actions, draft) {
@@ -49,11 +42,11 @@ function createTeam(called, actions, draft) {
   const reading = createReading();
   const copy = (words) => navigator.clipboard?.writeText(words);
   const cards = new Map();
-  const ctx = { session: id, at, api, copy, goAsk: (ask) => cards.get(`${id}/${ask}`)?.node.focus() };
+  const ctx = { session: id, at, api, copy, goAsk: (ask) => log.show(cards.get(`${id}/${ask}`)?.node) };
   let can = null;
   let members = [];
   let row = null;
-  /** What the daemon said of this session when the page opened: its options and whether its worker is alive. */
+  /** What the daemon said of this session last: what it does, its options and whether its worker is alive. */
   let shown = null;
   /** The session this one went on as, when the list says so. */
   let movedTo = null;
@@ -62,10 +55,13 @@ function createTeam(called, actions, draft) {
   let lastBeat = 0;
   let caughtUp = false;
   let missing = "";
+  /** The number of the event before the first one held: 0 when the history is held from its start. */
+  let first = 0;
 
   const answerer = createAnswerer(api, (session, ask) => {
     const held = session === id ? reading.answerTo(ask) : null;
-    return held ?? answeredBy(session, ask, { after: session === id ? reading.seq : 0, base: api.base });
+    const seq = session === id ? reading.seq : (members.find((team) => team.opened.id === session)?.now.seq ?? 0);
+    return held ?? answeredBy(session, ask, { after: seq, base: api.base });
   });
 
   const hooks = {
@@ -77,11 +73,12 @@ function createTeam(called, actions, draft) {
       const found = reading.events.find((event) => event.seq === seq && event.event === "said");
       return found?.content?.[0]?.text?.split("\n", 1)[0];
     },
-    answering: () => answeredByWords(reading.view().asks),
-    answer: ({ ask, value }, words) => answerer(id, ask, value(words)),
+    earlier,
+    hasEarlier: () => first > 0,
   };
 
-  const log = createLog({ ctx, reading, hooks });
+  const asks = el("div", { class: "asks" });
+  const log = createLog({ ctx, reading, hooks, foot: asks });
   const composer = createComposer({ api, session: id, reading, draft, hooks });
   const settings = createSettings({ api, session: id });
   const title = el("h1", { text: "reading…" });
@@ -94,7 +91,9 @@ function createTeam(called, actions, draft) {
   const loading = el("p", { class: "muted", text: "reading…" });
   const working = el("p", { class: "working", hidden: true });
   const jump = button("↓ newest", () => {
-    log.toEnd();
+    const [open] = asks.children;
+    if (open) log.show(open);
+    else log.toEnd();
     jump.hidden = true;
   });
   jump.classList.add("jump");
@@ -102,7 +101,6 @@ function createTeam(called, actions, draft) {
   log.node.addEventListener("scroll", () => {
     if (log.atEnd()) jump.hidden = true;
   });
-  const asks = el("div", { class: "asks" });
   const assumed = el("div", { class: "assumed" });
   const alert = el("p", { class: "sr", role: "alert" });
   const back = el("a", { class: "link", href: "#sessions", text: "← Sessions" });
@@ -117,7 +115,7 @@ function createTeam(called, actions, draft) {
     log.node,
     jump,
     working,
-    el("div", { class: "dock" }, asks, assumed),
+    assumed,
     composer.node,
     alert,
   );
@@ -133,22 +131,38 @@ function createTeam(called, actions, draft) {
 
   /** The asks of this session and of its members, the longest wait first; each says since when it waits. */
   function openAsks(view) {
-    const own = view.asks.map((ask) => ({ session: id, ask, from: "" }));
+    const own = (view.asks ?? []).map((ask) => ({ session: id, ask, from: "" }));
     const theirs = members.flatMap((team) =>
       (team.now.asks ?? []).map((ask) => ({ session: team.opened.id, ask, from: `↳ ${team.now.title || "member"}` })),
     );
     return [...own, ...theirs].toSorted((a, b) => (a.ask.at_ms ?? Infinity) - (b.ask.at_ms ?? Infinity));
   }
 
+  let isAnswered = false;
   function paintAsks(view) {
     const open = openAsks(view);
     const keys = new Set(open.map(({ session, ask }) => `${session}/${ask.id}`));
     for (const [key, card] of cards) {
       if (keys.has(key) || card.closedAt) continue;
       const done = reading.answerTo(key.slice(key.indexOf("/") + 1));
+      // The log tells the answer in the same place: the card goes. A member's is told in its own log.
+      if (done) {
+        card.forget();
+        card.node.remove();
+        cards.delete(key);
+        continue;
+      }
       card.closedAt = Date.now();
-      card.close(done ? `Answered by ${authorText(done.by)}: ${answerText(card.ask, done.value)}.` : "Closed.");
+      card.close("This question is closed.");
     }
+    // Who answered the last question goes on with the team.
+    if (isAnswered && open.length === 0) {
+      isAnswered = false;
+      log.toEnd();
+      composer.box.focus();
+    }
+    const isAtEnd = log.atEnd();
+    let fresh = null;
     for (const { session, ask, from } of open) {
       const key = `${session}/${ask.id}`;
       if (cards.has(key)) continue;
@@ -156,27 +170,36 @@ function createTeam(called, actions, draft) {
         ctx: { ...ctx, session },
         from,
         elsewhere: can?.asks === "only_there",
-        answer: (value) => answerer(session, ask, value),
+        answer: async (value) => {
+          const done = await answerer(session, ask, value);
+          isAnswered ||= done.ok;
+          return done;
+        },
       });
-      card.ask = ask;
       cards.set(key, card);
       asks.append(card.node);
+      fresh ??= card.node;
       alert.textContent = `Question: ${ask.title}`;
     }
     const sorted = open.map(({ session, ask }) => cards.get(`${session}/${ask.id}`).node);
     inOrder(asks, sorted);
+    // Who reads the end is shown the question from its first line; who reads elsewhere is told of it.
+    if (fresh && isAtEnd) log.show(fresh);
+    else if (fresh) jump.hidden = false;
+    jump.textContent = open.length > 0 ? "↓ the question" : "↓ newest";
   }
 
   /** What was chosen without you, each open to be changed. */
   const assumedRows = new Map();
   function paintAssumed(view) {
-    const keys = new Set(view.assumed.map(({ ask }) => ask.id));
+    const list = view.assumed ?? [];
+    const keys = new Set(list.map(({ ask }) => ask.id));
     for (const [key, found] of assumedRows) {
       if (keys.has(key)) continue;
       found.remove();
       assumedRows.delete(key);
     }
-    for (const entry of view.assumed) {
+    for (const entry of list) {
       if (assumedRows.has(entry.ask.id)) continue;
       const found = assumedRow(entry, { ctx, answer: (ask, changed) => answerer(id, ask, changed) });
       assumedRows.set(entry.ask.id, found);
@@ -197,7 +220,7 @@ function createTeam(called, actions, draft) {
       banner.append(wentOn, ".");
       return;
     }
-    const life = Math.max(lastBeat, view.atMs);
+    const life = Math.max(lastBeat, view.at_ms ?? 0);
     const queued = composer.queuedCount();
     const cut = row?.at && !row.at.up ? `${row.at.label} cannot be reached.` : "Not connected.";
     banner.textContent = [
@@ -214,26 +237,22 @@ function createTeam(called, actions, draft) {
     bannerText(view);
   }
 
-  /** The log's state, and what the daemon knows beside it: a turn whose worker is gone was interrupted, or waits to start. */
-  function stateNow(view) {
-    const alive = row?.live ?? shown?.live;
-    const failed = row?.now.state === "failed" && row.now.seq >= reading.seq;
-    const isQueued = (row ?? shown)?.now?.state === "queued";
-    if (isQueued && alive === false && view.state === "working") return { ...view, state: "queued" };
-    const gone = alive === false && view.state === "working" && (!row || failed);
-    const fault = failed ? row.now.fault : { what: "Interrupted.", next: "Say anything to go on." };
-    return gone ? { ...view, state: "failed", fault } : view;
+  /** What the session is doing, as the daemon said last. A stop is the log's to tell. */
+  function current() {
+    const now = shown?.now ?? row?.now ?? {};
+    return now.state === "idle" && reading.isStopped() ? { ...now, state: "stopped" } : now;
   }
 
   function paintHead(view) {
-    const [symbol, word] = STATES[view.state];
+    const [symbol, word] = STATES[view.state] ?? ["…", "reading"];
     const down = retryAt !== null && retryAt > 0;
     state.className = `pill state ${down ? "unknown" : view.state}`;
     state.textContent = down ? `⚠ was ${word}` : `${symbol} ${word}`;
-    title.textContent = view.title || "New session";
-    const { opened } = view;
+    const opened = shown?.opened ?? row?.opened;
     if (!opened) return;
-    const count = view.open + view.closed > 0 ? `${view.closed}/${view.open + view.closed} done` : "";
+    title.textContent = view.title || "New session";
+    const total = (view.open ?? 0) + (view.closed ?? 0);
+    const count = total > 0 ? `${view.closed}/${total} done` : "";
     facts.textContent = [
       project(opened.cwd),
       row?.at?.label ?? opened.machine,
@@ -247,8 +266,8 @@ function createTeam(called, actions, draft) {
       .join(" · ");
   }
 
-  function paintMembers(view) {
-    const root = view.opened?.root;
+  function paintMembers() {
+    const root = shown?.opened?.root;
     const links = members.map((team) => {
       const [symbol] = STATES[team.now.state] ?? ["·"];
       const name = team.now.title || team.opened.id;
@@ -265,105 +284,173 @@ function createTeam(called, actions, draft) {
     if (!last || working.hidden) return;
     const time = Date.now() - last.at_ms;
     const since = time < 1000 ? "" : ` · ${lengthText(time)}`;
-    working.textContent = `⠸ ${view.running.join(", ") || "thinking"}${since}`;
+    working.textContent = `⠸ ${reading.running().join(", ") || "thinking"}${since}`;
   }
 
-  let paintedSeq = -1;
+  let painted = "";
+  /** How often the daemon was heard on this session: the forms are drawn again only then. */
+  let heard = 0;
   function paint() {
-    const view = stateNow(reading.view());
+    const view = current();
     paintHead(view);
     paintWorking(view);
     connection(view);
-    composer.update({ state: view.state, can, answering: Boolean(answeredByWords(view.asks)) });
-    // The rest changes only with an event or a member: the tick leaves forms alone.
-    settings.update(shown?.options, view.set);
-    const stamp = `${reading.seq}:${members.map((team) => team.now.seq).join(",")}:${movedTo?.opened.id ?? ""}`;
-    if (stamp === paintedSeq) return;
-    paintedSeq = stamp;
-    paintMembers(view);
+    const blocking = (view.asks ?? []).some((ask) => (ask.stops ?? "all") === "all");
+    composer.update({ state: view.state, can, blocking });
+    // The rest changes only with what the daemon says: the tick leaves forms alone.
+    const stamp = `${heard}:${members.map((team) => team.now.seq).join(",")}:${movedTo?.opened.id ?? ""}`;
+    if (stamp === painted) return;
+    painted = stamp;
+    settings.update(shown?.options);
+    paintMembers();
     paintAsks(view);
     paintAssumed(view);
   }
 
+  /** The events that came, drawn together. */
   let pending = [];
   let scheduled = 0;
-  let quiet = 0;
   function flush() {
+    clearTimeout(scheduled);
     scheduled = 0;
     const fresh = pending.filter((event) => reading.add(event));
     pending = [];
     if (fresh.length === 0) return;
-    const stick = log.atEnd();
-    const added = log.append(fresh);
-    if (caughtUp && !stick && added > 0) jump.hidden = false;
-    loading.hidden = true;
-    paint();
-  }
-
-  function receive(event) {
-    pending.push(event);
-    scheduled ||= setTimeout(flush, 30);
-    if (caughtUp) return;
-    clearTimeout(quiet);
-    quiet = setTimeout(arrived, QUIET_MS);
+    const { added, gone } = log.append(fresh);
+    if (gone > 0) {
+      first = gone;
+      reading.forget(gone);
+      log.hasEarlier(true);
+    }
+    if (caughtUp && !log.atEnd() && added > 0) jump.hidden = false;
+    if (caughtUp && fresh.some((event) => MOVES.has(event.event))) refresh();
+    if (!caughtUp && reading.seq >= shown.now.seq) arrived();
+    paintWorking(current());
   }
 
   function arrived() {
-    flush();
     caughtUp = true;
     loading.hidden = true;
-    log.node.setAttribute("aria-live", "polite");
-    log.toEnd();
+    log.announce();
+    const [open] = asks.children;
+    if (open) {
+      log.show(open);
+      open.focus({ preventScroll: true });
+    } else log.toEnd();
+  }
+
+  /** Read the daemon's word on this session again, once for a burst of events. */
+  let settling = 0;
+  function refresh() {
+    settling ||= setTimeout(async () => {
+      settling = 0;
+      try {
+        const next = await api.get(`/sessions/${enc(id)}`);
+        // An answer that was overtaken by a later one says nothing new.
+        if (!isLeft && (next.now?.seq ?? 0) >= (shown.now?.seq ?? 0)) hear(next);
+      } catch {
+        // The stream says what is wrong, and what is shown stays as old as it is.
+      }
+    }, SETTLE_MS);
+  }
+
+  function hear(next) {
+    shown = next;
+    can = next.can ?? null;
+    ctx.cwd = next.opened?.cwd;
+    heard += 1;
     paint();
   }
 
-  const stream = followStream({
-    base: api.base,
-    path: `/sessions/${enc(id)}/events`,
-    query: () => ({ after: pending.at(-1)?.seq ?? reading.seq }),
-    onEvent: receive,
-    onLive: (delta) => {
-      flush();
-      log.live(delta);
-    },
-    onBeat: () => {
-      lastBeat = Date.now();
-    },
-    onOpen: () => {
-      retryAt = 0;
-      lastBeat = Date.now();
-      if (!caughtUp) quiet ||= setTimeout(arrived, QUIET_MS);
-      composer.drain();
-      paint();
-    },
-    onRetry: (wait) => {
-      retryAt = Date.now() + wait;
-      paint();
-    },
-    onEnd: (status) => {
-      loading.hidden = true;
-      missing =
-        status === 404
-          ? `There is no such session on ${at ? "that" : "this"} machine.`
-          : "This page's session has ended: open it again with `cdeck open`.";
-      paint();
-    },
-  });
-
-  async function readCan() {
+  /** The stretch before what is shown; answers whether there was one. */
+  let isReading = false;
+  async function earlier() {
+    if (isReading || first === 0) return false;
+    isReading = true;
     try {
-      shown = await api.get(`/sessions/${enc(id)}`);
-      can = shown?.can ?? null;
-      paintedSeq = -1;
+      const after = Math.max(0, first - STRETCH);
+      const events = await readStretch({ base: api.base, path: `/sessions/${enc(id)}/events`, after, upto: first });
+      reading.before(events);
+      log.prepend(events);
+      first = after;
+      log.hasEarlier(first > 0);
+      return true;
+    } catch (error) {
+      missing = error.message;
       paint();
-    } catch {
-      // The stream says what is wrong.
+      return false;
+    } finally {
+      isReading = false;
     }
   }
-  readCan();
+
+  function over(status) {
+    loading.hidden = true;
+    missing =
+      status === 404
+        ? `There is no such session on ${at ? "that" : "this"} machine.`
+        : "This page's session has ended: open it again with `cdeck open`.";
+    paint();
+  }
+
+  let stream = null;
+  let retry = 0;
+  let isLeft = false;
+  const waits = backoff();
+  /** What the session is doing, then its history from the last stretch on. */
+  async function begin() {
+    try {
+      const next = await api.get(`/sessions/${enc(id)}`);
+      if (isLeft) return;
+      hear(next);
+    } catch (error) {
+      if (isLeft) return;
+      if (error.status !== 0 && error.status < 500 && error.status !== 429) {
+        over(error.status);
+        return;
+      }
+      const wait = waits.next();
+      retryAt = Date.now() + wait;
+      retry = setTimeout(begin, wait);
+      paint();
+      return;
+    }
+    first = Math.max(0, (shown.now?.seq ?? 0) - STRETCH);
+    log.hasEarlier(first > 0);
+    stream = followStream({
+      base: api.base,
+      path: `/sessions/${enc(id)}/events`,
+      query: () => ({ after: Math.max(first, reading.seq, pending.at(-1)?.seq ?? 0) }),
+      onEvent: (event) => {
+        pending.push(event);
+        scheduled ||= setTimeout(flush, 30);
+      },
+      onLive: (delta) => {
+        flush();
+        log.live(delta);
+      },
+      onBeat: () => {
+        lastBeat = Date.now();
+      },
+      onOpen: () => {
+        // Back after a cut: what happened meanwhile may have left no event.
+        if (retryAt > 0) refresh();
+        retryAt = 0;
+        lastBeat = Date.now();
+        composer.drain();
+        paint();
+      },
+      onRetry: (wait) => {
+        retryAt = Date.now() + wait;
+        paint();
+      },
+      onEnd: over,
+    });
+  }
+  begin();
 
   const ticker = setInterval(() => {
-    const view = stateNow(reading.view());
+    const view = current();
     paintWorking(view);
     connection(view);
     for (const [key, card] of cards) {
@@ -384,13 +471,15 @@ function createTeam(called, actions, draft) {
       row = teams.find((team) => team.opened.id === id) ?? null;
       members = teams.filter((team) => team.opened.root === id && team.opened.id !== id);
       movedTo = teams.find((team) => team.opened.moved_from === id) ?? null;
+      // A worker that starts or dies leaves no event.
+      if (row && caughtUp && (row.live !== shown.live || row.now.state !== shown.now.state)) refresh();
       paint();
     },
     stop() {
-      stream.stop();
+      isLeft = true;
+      stream?.stop();
       clearInterval(ticker);
-      clearTimeout(quiet);
-      clearTimeout(scheduled);
+      for (const timer of [scheduled, settling, retry]) clearTimeout(timer);
     },
   };
 }

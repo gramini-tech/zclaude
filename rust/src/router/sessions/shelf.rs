@@ -15,6 +15,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::event::{Body, Event};
 use crate::session::log::{self, LogError, Tail};
+use crate::session::options::Chosen;
 use crate::session::reading::{Glance, Reading as _, live};
 
 /// The most of a log that is read while somebody waits for the list; also the end of a longer one
@@ -25,6 +26,7 @@ const AT_ONCE: u64 = 256 * 1024;
 #[derive(Default)]
 struct Kept {
     glance: Glance,
+    chosen: Chosen,
     /// Events read, and the bytes they take.
     seq: u64,
     at: u64,
@@ -65,28 +67,63 @@ fn read_on(home: &Home, dir: &Path, kept: &mut Kept) -> Result<(), LogError> {
     }
     for event in live(&new) {
         kept.glance.take(event);
+        kept.chosen.take(event);
     }
     (kept.seq, kept.at) = (tail.seq(), tail.at());
     Ok(())
+}
+
+/// What is kept of `dir`, whose log has `size` bytes by now, read to its end; `None` when more has
+/// come than is read while others wait.
+fn at_hand<'a>(
+    home: &Home,
+    dir: &Path,
+    size: u64,
+    shelf: &'a mut HashMap<PathBuf, Kept>,
+) -> Option<&'a Kept> {
+    let known = shelf.get(dir).map_or(0, |kept| kept.at);
+    if size.saturating_sub(known) > AT_ONCE {
+        return None;
+    }
+    let kept = shelf.entry(dir.to_owned()).or_default();
+    if kept.at > size {
+        // Another session of the same name.
+        *kept = Kept::default();
+    }
+    if kept.at < size
+        && let Err(error) = read_on(home, dir, kept)
+    {
+        tracing::warn!(%error, "a session's log could not be read");
+    }
+    Some(kept)
+}
+
+/// What `say` makes of one session, its log read to the end however long it is.
+pub fn whole<T>(
+    home: &Home,
+    dir: &Path,
+    say: impl FnOnce(&Glance, &Chosen) -> T,
+) -> Result<T, LogError> {
+    let size = std::fs::metadata(dir.join(log::LOG))?.len();
+    let mut shelf = SHELF.lock().unwrap_or_else(PoisonError::into_inner);
+    if at_hand(home, dir, size, &mut shelf).is_none() {
+        // A long one is read with the shelf open to others.
+        drop(shelf);
+        let mut kept = Kept::default();
+        read_on(home, dir, &mut kept)?;
+        shelf = SHELF.lock().unwrap_or_else(PoisonError::into_inner);
+        shelf.insert(dir.to_owned(), kept);
+    }
+    let kept = shelf.entry(dir.to_owned()).or_default();
+    Ok(say(&kept.glance, &kept.chosen))
 }
 
 /// A session's row, and whether its log is still to be read.
 fn row(home: &Home, dir: &Path) -> Option<(u64, Value, bool)> {
     let size = std::fs::metadata(dir.join(log::LOG)).ok()?.len();
     let mut shelf = SHELF.lock().unwrap_or_else(PoisonError::into_inner);
-    let known = shelf.get(dir).map_or(0, |kept| kept.at);
     let short;
-    let (glance, is_part) = if size.saturating_sub(known) <= AT_ONCE {
-        let kept = shelf.entry(dir.to_owned()).or_default();
-        if kept.at > size {
-            // Another session of the same name.
-            *kept = Kept::default();
-        }
-        if kept.at < size
-            && let Err(error) = read_on(home, dir, kept)
-        {
-            tracing::warn!(%error, "a session's log could not be read");
-        }
+    let (glance, is_part) = if let Some(kept) = at_hand(home, dir, size, &mut shelf) {
         (&kept.glance, false)
     } else {
         let (opened, tail) = log::ends(dir, AT_ONCE).ok()?;
@@ -244,6 +281,34 @@ mod tests {
             assert!(Instant::now() < until, "it was never read");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn one_session_is_read_to_its_end_at_once_however_long_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, mut writer) = opened(dir.path());
+        writer.append(said("a", "the beginning")).unwrap();
+        for n in 0..40 {
+            writer
+                .append(said(&format!("p{n}"), &"x".repeat(10_000)))
+                .unwrap();
+        }
+        let set = |mode: &str| Body::Set {
+            values: [("mode".to_owned(), json!(mode))].into(),
+        };
+        let read = || {
+            whole(&home, &home.sessions().join("s"), |glance, chosen| {
+                (glance.out().title, glance.out().seq, chosen.mode.clone())
+            })
+            .unwrap()
+        };
+        assert_eq!(read(), ("the beginning".to_owned(), 42, None));
+        writer.append(set("auto")).unwrap();
+        assert_eq!(
+            read(),
+            ("the beginning".to_owned(), 43, Some("auto".to_owned())),
+            "what came since is read on"
+        );
     }
 
     #[test]

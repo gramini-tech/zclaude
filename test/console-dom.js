@@ -37,6 +37,11 @@ export class FakeNode {
     };
   }
 
+  /** Where it stands on the page: `top`, for a test that says so. */
+  getBoundingClientRect() {
+    return { top: this.top ?? 0 };
+  }
+
   focus() {
     FakeNode.focused = this;
   }

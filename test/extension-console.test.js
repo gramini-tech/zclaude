@@ -275,7 +275,7 @@ describe("locking from the editor", () => {
 describe("the console panel", () => {
   const link = "http://127.0.0.1:34317/__cdeck/app?ticket=abc_DEF-123";
 
-  it("frames the daemon's link under a policy that allows that origin's frame, one styling rule and the script that passes a link on", () => {
+  it("frames the daemon's link under a policy that allows that origin's frame, one set of styles and the script that passes on what the page wants", () => {
     assert.equal(originOf(link), "http://127.0.0.1:34317");
     const html = consoleHtml(link, "N0nce");
     const policy = /Content-Security-Policy" content="([^"]+)"/u.exec(html)[1];
@@ -288,9 +288,10 @@ describe("the console panel", () => {
     assert.doesNotMatch(html, /<script>|style="/u, "no script without the nonce and no inline style attribute");
     assert.match(
       html,
-      /<script nonce="N0nce">[^]*origin === "http:\/\/127\.0\.0\.1:34317"/u,
+      /<script nonce="N0nce">[^]*origin !== "http:\/\/127\.0\.0\.1:34317"\) return;/u,
       "it hears the console only",
     );
+    assert.match(html, /iframe \{ color-scheme: dark; \} \.vscode-light iframe, [^{]*\{ color-scheme: light; \}/u);
     assert.doesNotMatch(
       consoleHtml('http://127.0.0.1:1/x?"><script>', "n"),
       /<script>/u,
@@ -319,6 +320,26 @@ describe("the console panel", () => {
     panel.dispose();
     await openConsole();
     assert.equal(editor.panels.length, 2, "a closed panel is opened again");
+  });
+
+  it("opens the page again where it was when its sign-in is over, behind if it was behind, and not over and over", async () => {
+    const settled = () =>
+      new Promise((resolve) => {
+        setImmediate(resolve);
+      });
+    state.daemon = fakeDaemon({ link });
+    await openConsole({ hash: "#session/a" });
+    const [panel] = editor.panels;
+    const { revealed } = panel;
+    state.daemon = fakeDaemon({ link: link.replace("abc", "xyz") });
+    panel.says({ over: "#session/b" });
+    await settled();
+    assert.match(panel.webview.html, /ticket=abc_DEF-123#session\/a/u, "it was opened a moment ago");
+    state.openedAt = Date.now() - 61_000;
+    panel.says({ over: "#session/b" });
+    await settled();
+    assert.match(panel.webview.html, /ticket=xyz_DEF-123#session\/b/u);
+    assert.equal(panel.revealed, revealed, "it does not come to the front by itself");
   });
 
   it("says why when the daemon gives no link, and opens nothing", async () => {

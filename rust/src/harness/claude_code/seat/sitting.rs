@@ -10,8 +10,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::Input;
 use super::clerk::{Desk, Place};
+use super::{Dialog, Input};
 use crate::harness::claude_code::asks::{self, Pending};
 use crate::harness::claude_code::transcript::{self, Calls, Line, Lines, Record};
 use crate::harness::claude_code::{BEHIND, SOON, content_of, text, uuid_of};
@@ -38,6 +38,13 @@ const TRIES: Duration = Duration::from_secs(20);
 const STOP_AGAIN: Duration = Duration::from_millis(1500);
 const STOPS: u32 = 3;
 const ESCAPE: &[u8] = b"\x1b";
+const ENTER: &[u8] = b"\r";
+/// How long an answer may take to clear its question from the window. Claude Code lets no hook
+/// allow a change to `.git`, `.claude` or its plan file, and goes on asking there.
+const CLEARS: Duration = Duration::from_secs(1);
+/// How long a question stands in the window before anything is done about it: by then its hook
+/// has said whose it is.
+const UNTOLD: Duration = Duration::from_secs(3);
 const WRITING: &str = "Somebody is writing there now. Say it again when the line is empty.";
 const ASKING: &str = "It is starting there, or asks something that only its own window shows.";
 /// Said of a turn that nobody's words began: a hook that sends it back, or a wake it set itself.
@@ -69,10 +76,19 @@ struct Given {
     untold: Option<Instant>,
 }
 
-/// An ask that a hook waits for.
+/// What an ask's answer goes to.
+enum For {
+    Hook(TcpStream),
+    /// The question in the window that it was read from.
+    Window(Dialog),
+    /// It was allowed, and its call has no result yet.
+    Allowed,
+}
+
+/// An ask that something waits for.
 struct Waiting {
     pending: Pending,
-    stream: TcpStream,
+    whom: For,
     tool: String,
     /// The subagent that asks.
     agent: Option<String>,
@@ -111,6 +127,10 @@ pub struct Sitting {
     /// When what is still `given` counts as taken back.
     forget: Option<Instant>,
     stopping: Option<Stopping>,
+    /// The question that stands in the window, and since when.
+    stands: Option<(String, Instant)>,
+    /// The last answer from here.
+    answered: Option<Instant>,
 }
 
 /// The session on the deck that Claude Code knows as `uuid`.
@@ -178,6 +198,8 @@ impl Sitting {
             last: None,
             forget: None,
             stopping: None,
+            stands: None,
+            answered: None,
         };
         // Whoever waited is gone, and so is the turn that was under way.
         sitting.journal.void_all()?;
@@ -280,6 +302,7 @@ impl Sitting {
         }
         self.catch_up()?;
         self.follow_asks()?;
+        self.follow_window(now)?;
         self.tell_again(now)?;
         if !self.is_working() {
             self.stopping = None;
@@ -486,7 +509,7 @@ impl Sitting {
             pending.ask.id.clone(),
             Waiting {
                 pending,
-                stream,
+                whom: For::Hook(stream),
                 tool: tool.to_owned(),
                 agent: (!agent.is_empty()).then(|| agent.to_owned()),
                 call: None,
@@ -542,6 +565,63 @@ impl Sitting {
         Ok(())
     }
 
+    /// What Claude Code still asks in its window after an answer from here, or asks there alone.
+    fn follow_window(&mut self, now: Instant) -> Result<(), LogError> {
+        if self.desk.hands.place() != harness::Place::Terminal
+            || (self.asks.is_empty() && !self.is_working())
+        {
+            return Ok(());
+        }
+        let dialog = match self.desk.hands.input() {
+            Input::Asks(dialog) => Some(dialog),
+            _ => None,
+        };
+        let words = dialog.as_ref().map(|d| &d.words);
+        self.void(|w| matches!(&w.whom, For::Window(it) if Some(&it.words) != words))?;
+        let Some(dialog) = dialog else {
+            self.stands = None;
+            return Ok(());
+        };
+        let since = match &self.stands {
+            Some((words, since)) if *words == dialog.words => *since,
+            _ => {
+                self.stands = Some((dialog.words.clone(), now));
+                now
+            }
+        };
+        let about = |w: &Waiting| w.pending.is_named_in(&dialog.words);
+        let is_open = |w: &Waiting| !matches!(w.whom, For::Allowed);
+        let is_early = now < since + UNTOLD || self.answered.is_some_and(|at| now < at + CLEARS);
+        // Nothing is pressed while somebody chooses there, or has yet to answer for it here.
+        if is_early || !dialog.is_yes || self.asks.values().any(|w| is_open(w) && about(w)) {
+            return Ok(());
+        }
+        let mut allowed = self.asks.iter().filter(|(_, w)| about(w));
+        if let Some(id) = allowed.next().map(|(id, _)| id.clone()) {
+            if self.desk.hands.settle(&dialog, ENTER) {
+                self.asks.remove(&id);
+                self.stands = None;
+            }
+            return Ok(());
+        }
+        if self.asks.values().any(is_open) {
+            return Ok(());
+        }
+        let pending = asks::from_window(&dialog.words, self.id());
+        self.journal.append(Body::Asked(pending.ask.clone()))?;
+        self.asks.insert(
+            pending.ask.id.clone(),
+            Waiting {
+                pending,
+                whom: For::Window(dialog),
+                tool: String::new(),
+                agent: None,
+                call: None,
+            },
+        );
+        Ok(())
+    }
+
     fn is_over(&mut self, call: &CallId) -> Result<(), LogError> {
         self.void(|waiting| waiting.call.as_ref() == Some(call))
     }
@@ -589,14 +669,7 @@ impl Sitting {
                 };
                 self.desk.hands.tell(&words);
             }
-            Order::Answer { ask, value } => {
-                if let Some(mut waiting) = self.asks.remove(&ask) {
-                    let said = waiting.pending.output(&value).to_string();
-                    if let Err(error) = waiting.stream.write_all(said.as_bytes()) {
-                        tracing::warn!(%error, "a hook did not take the answer");
-                    }
-                }
-            }
+            Order::Answer { ask, value } => self.answer(&ask, &value),
             Order::Stop => {
                 self.void(|_| true)?;
                 self.press_stop();
@@ -607,6 +680,34 @@ impl Sitting {
             }
         }
         Ok(())
+    }
+
+    fn answer(&mut self, ask: &AskId, value: &Value) {
+        let Some(mut waiting) = self.asks.remove(ask) else {
+            return;
+        };
+        let allows = waiting.pending.allows(value);
+        self.answered = Some(Instant::now());
+        match waiting.whom {
+            For::Hook(mut stream) => {
+                let said = waiting.pending.output(value).to_string();
+                if let Err(error) = stream.write_all(said.as_bytes()) {
+                    tracing::warn!(%error, "a hook did not take the answer");
+                }
+            }
+            For::Window(dialog) => {
+                // Not there as it was, it is asked again.
+                let keys = if allows { ENTER } else { ESCAPE };
+                self.desk.hands.settle(&dialog, keys);
+                self.stands = None;
+                return;
+            }
+            For::Allowed => {}
+        }
+        if allows {
+            waiting.whom = For::Allowed;
+            self.asks.insert(ask.clone(), waiting);
+        }
     }
 
     /// A line of the protocol that the editor speaks with it.
@@ -763,7 +864,7 @@ impl Reached {
         let why = match self.desk.hands.input() {
             Input::Free => return Ok(()),
             Input::Holds(_) => WRITING,
-            Input::Away => ASKING,
+            Input::Asks(_) | Input::Away => ASKING,
         };
         Err(Refused::Cannot(why.to_owned()))
     }

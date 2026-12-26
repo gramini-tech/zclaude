@@ -17,6 +17,26 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck sync add <host>` joins a machine that you reach over SSH, from here: its Google sign-in opens in this browser, its
   request is approved when its code matches, and its Claude accounts are signed in next. A machine that syncs already
   goes straight to its accounts.
+- A question to you stands at the end of the conversation on the team's page, at its full height, with what led to it
+  above. Each option is a card, several questions are numbered, and the button that sends them stays in sight and counts
+  what is still open. What you filled in survives a page that is loaded again. The log then tells what was chosen in one
+  line a question.
+- A question, its options and a plan are drawn as they were written: bold, code, lists and tables, with an option's
+  preview under it. A paragraph that was wrapped by hand flows, and a line that was ended on purpose stays one. VS Code's
+  message says only the sentence that asks.
+- An answer from an open page reaches the team also after the daemon has restarted, as it does at every update. The
+  page's sign-in used to end with the daemon, so the click sent nothing and said so in small print.
+- What you allow from the deck, the phone or VS Code also goes through where Claude Code takes no answer but the one in
+  its own window: changes under `.git` and `.claude`, and the file of a plan, which made plan mode stand still. cdeck
+  presses "Yes" there on the question that names that file or command. A question that Claude Code tells nobody of comes
+  to the deck in the window's own words.
+- A permission to change a file shows the file's new text or the lines that change, with its path from the project's
+  folder; a plan starts on "Go ahead".
+- A turn of Claude Code without a window ends when it ends; it could be shown as working for four more seconds.
+- A team's page opens at the end of its history and reads what came before as you scroll up. A session of 100,000 events
+  used to take seconds and hundreds of thousands of page elements.
+- A permission that Claude Code asks for shows its command once, and a grant that lasts names the folder or rule that it is
+  for.
 - On Windows a sign-in page opens with its whole address; the terminal used to cut it at the first `&`. A machine that
   waits to join goes on as soon as it is approved, and the recovery passphrase is no longer shown as it is typed.
 - A `cdeck` started inside a session of a profile from before the move no longer takes that profile's folder for
@@ -285,6 +305,14 @@ setting or a login.
 - Measured on an Apple-silicon MacBook Pro: +0.038 ms to the first byte (median), 8.8 MB resident idle, 6.6 ms to
   start ([docs/performance.md](docs/performance.md)).
 - The installer downloads the release binary and checks it against `SHA256SUMS`; Node is no longer needed.
+
+## VS Code extension 0.21.0
+
+- A question is one line that holds nothing up, in place of a dialog over your code with the question's whole text in it.
+  **Answer** opens the team's page at the question. A permission is given from the message only when the message shows
+  all of it.
+- The console tab is light or dark as the editor is, has the room of its menu when it is narrow, and opens itself again
+  where it was when its sign-in has ended.
 
 ## VS Code extension 0.20.0
 

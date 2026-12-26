@@ -1,10 +1,11 @@
 // A session's log as the page draws it: every kind of event, one from a newer version, the quiet
-// facts, the plan, a fold-up, and a rewind that takes a rewind back.
+// facts, the plan, a fold-up, a rewind that takes a rewind back, and a long one of which only the
+// stretches near the reader are held.
 
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { callSubject, createLog, endText } from "../rust/assets/app/pages/team-log.js";
+import { callSubject, createLog, endText, STRETCH } from "../rust/assets/app/pages/team-log.js";
 import { createReading } from "../rust/assets/app/reading.js";
 import { buttonNamed, read } from "./console-dom.js";
 import { installFakeDocument, NOW } from "./console-world.js";
@@ -30,6 +31,7 @@ function logOf({ canRewind = true } = {}) {
       const found = reading.events.find((event) => event.seq === seq && event.event === "said");
       return found?.content[0].text;
     },
+    earlier: () => note("earlier"),
   };
   const log = createLog({ ctx: { session: "s", api: {} }, reading, hooks });
   let seq = 0;
@@ -38,9 +40,16 @@ function logOf({ canRewind = true } = {}) {
     for (const event of events) reading.add(event);
     log.append(events);
   };
-  const items = log.node.children.at(0);
+  // Every line, whichever stretch it stands in.
+  const [events] = log.node.byClass("events");
+  const items = {
+    get children() {
+      return events.children.flatMap((stretch) => stretch.children);
+    },
+    byClass: (name) => events.byClass(name),
+  };
   const lines = () => items.children.map((node) => read(node));
-  return { log, reading, add, items, lines, done };
+  return { log, events, reading, add, items, lines, done };
 }
 
 const told = (key, value, words) => ({ event: "told", key, value, text: words });
@@ -217,21 +226,21 @@ test("team log: a rewind says where it went and offers to put it back; a rewind 
 });
 
 test("team log: a turn that failed says why, what to do and offers to try again", () => {
-  const { add, items, done } = logOf();
+  const { add, events, done } = logOf();
   add({ event: "ended", said: [], how: { failed: { what: "No account has room.", next: "Add one.", again_ms: NOW } } });
-  assert.match(read(items), /! No account has room\. Add one\. It may work again at \d\d:\d\d\. Retry/u);
-  buttonNamed(items, "Retry").click();
+  assert.match(read(events), /! No account has room\. Add one\. It may work again at \d\d:\d\d\. Retry/u);
+  buttonNamed(events, "Retry").click();
   assert.deepEqual(done, ["retry"]);
 });
 
 test("team log: a path in the session's folder is written from there", () => {
-  const { add, items } = logOf();
+  const { add, events } = logOf();
   const call = (id, path) => ({ type: "tool_use", id, name: "look", input: { path } });
   add(
     { event: "opened", cwd: "/w", machine: "studio", harness: "native" },
     { event: "replied", id: "r", upto: 1, stop: "calls", parts: [call("a", "/w/src/a.rs"), call("b", "/etc/w/b")] },
   );
-  assert.match(read(items), /look src\/a\.rs .*look \/etc\/w\/b/u);
+  assert.match(read(events), /look src\/a\.rs .*look \/etc\/w\/b/u);
 });
 
 test("team log: what a call is about comes from its input, and how it ended is worded", () => {
@@ -260,4 +269,68 @@ test("team log: what a call is about comes from its input, and how it ended is w
     ].map(endText),
     ["", "stopped", "timed out", "nobody knows what it did", "refused: no", "exit 2", "failed"],
   );
+});
+
+test("team log: several questions are told by their short names with what was chosen, the whole of them a fold away", () => {
+  const { add, items, lines } = logOf();
+  const long = "A report reads the old table. Should it stay for one release?";
+  const option = (label) => ({ value: label, label });
+  const fields = [
+    { key: "q0", label: long, help: "Old table", is: { kind: "choice", options: [option("Keep all (Recommended)")] } },
+    { key: "q1", label: "Which exports?", help: "", is: { kind: "choice", many: true, options: [option("Invoices")] } },
+  ];
+  add({ event: "asked", id: "a", title: "Old table, Exports", want: { kind: "form", fields }, from: "s" });
+  assert.deepEqual(lines(), ["? Old table, Exports"]);
+  add({ event: "answered", ask: "a", value: { q0: "Keep all (Recommended)", q1: ["Invoices", "own"] }, by: owner });
+  const [said] = items.byClass("said-back");
+  assert.equal(said.children[0].textContent, "Old table: Keep all\nWhich exports?: Invoices, own (you, at the terminal)");
+  const fold = items.byClass("fold").at(-1);
+  assert.equal(read(fold), "the question", "nothing of it is drawn until it is opened");
+  fold.open = true;
+  fold.dispatch("toggle");
+  assert.match(read(fold), /A report reads the old table/u);
+});
+
+test("team log: what came before is put above, and joins what later lines had finished without it", () => {
+  const { log, reading, lines } = logOf();
+  const [asked, replied, ran, answered, last] = [
+    { seq: 1, event: "asked", id: "a", title: "Go?", want: { kind: "text" }, from: "s" },
+    { seq: 2, event: "replied", id: "r", parts: [{ type: "tool_use", id: "c", name: "shell", input: { run: "ls" } }] },
+    { seq: 3, event: "ran", call: "c", how: "ok", shown: [] },
+    { seq: 4, event: "answered", ask: "a", value: "yes", by: owner },
+    { seq: 5, event: "noted", id: "n", text: "the end" },
+  ];
+  const later = [ran, answered, last];
+  for (const event of later) reading.add(event);
+  log.append(later);
+  assert.deepEqual(lines(), ["✔ call", "✎ noted: the end"], "a result without its call stands alone");
+  reading.before([asked, replied]);
+  log.prepend([asked, replied]);
+  assert.deepEqual(lines(), ["? Go? → yes (you, at the terminal)", "✔ shell ls", "✎ noted: the end"]);
+});
+
+test("team log: a long one keeps its newest stretches while its end is read, and none goes from under a reader", () => {
+  const { log, events, items, done } = logOf();
+  const notes = (from, to) =>
+    Array.from({ length: to - from }, (_, n) => ({ seq: from + n + 1, event: "noted", id: `${n}`, text: "x" }));
+  assert.equal(log.append(notes(0, 4 * STRETCH)).gone, 0);
+  assert.equal(events.children.length, 4);
+  const { added, gone } = log.append(notes(4 * STRETCH, 4 * STRETCH + 1));
+  assert.deepEqual([added, gone], [1, STRETCH], "one more line lets the oldest stretch go");
+  assert.equal(items.children.length, 3 * STRETCH + 1);
+
+  // The reader scrolls up to the beginning of what is shown.
+  Object.assign(log.node, { scrollHeight: 9000, clientHeight: 500, scrollTop: 5000 });
+  log.node.dispatch("scroll");
+  log.hasEarlier(true);
+  log.node.scrollTop = 300;
+  log.node.dispatch("scroll");
+  assert.deepEqual(done, ["earlier"], "near the beginning, what came before is asked for");
+  assert.equal(log.atEnd(), false);
+  assert.equal(log.append(notes(4 * STRETCH + 1, 6 * STRETCH)).gone, 0);
+  assert.equal(log.node.scrollTop, 300, "and nothing moves");
+
+  log.node.top = 100;
+  log.show({ getBoundingClientRect: () => ({ top: 640 }) });
+  assert.equal(log.node.scrollTop, 840, "what is shown stands at the top, by the log's own scrolling");
 });

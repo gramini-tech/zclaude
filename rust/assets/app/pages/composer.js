@@ -9,6 +9,8 @@ import { rewindCost, prompts } from "../reading.js";
 
 /** How long a second Esc counts as meaning it. */
 const AGAIN_MS = 2000;
+/** How many stretches of the history one click looks through for another message of yours. */
+const LOOKS = 10;
 
 /** What going back would do, in lines, before it is done. */
 function costLines(events, seq, rewind) {
@@ -26,8 +28,8 @@ function costLines(events, seq, rewind) {
 }
 
 /**
- * The composer of a session. `hooks`: `answering()` (an ask that Send answers,
- * or null), `answer(ask, words)`. `draft` outlives the page: `{words, queue}`.
+ * The composer of a session. `hooks`: `earlier()` and `hasEarlier()` for the
+ * history before what is held. `draft` outlives the page: `{words, queue}`.
  */
 export function createComposer({ api, session, reading, draft, hooks }) {
   const box = el("textarea", { rows: 2, "aria-label": "Message to the team", placeholder: "Say something…" });
@@ -86,13 +88,6 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     if (!words) return;
     box.value = "";
     draft.words = "";
-    const ask = hooks.answering();
-    if (ask) {
-      const done = await hooks.answer(ask, words);
-      say(done.ok ? "Answered." : done.error, !done.ok);
-      if (!done.ok && !box.value) box.value = words;
-      return;
-    }
     draft.queue.push({ id: newId(), words });
     showQueue();
     await drain();
@@ -133,7 +128,18 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     go.focus();
   }
 
+  /** Read back until one more of your messages shows, or the start does. */
+  async function lookBack(more) {
+    more.disabled = true;
+    const known = prompts(reading.events).length;
+    for (let tries = 0; tries < LOOKS && prompts(reading.events).length === known; tries += 1) {
+      if (!(await hooks.earlier())) break;
+    }
+    if (!panel.hidden) listPrompts();
+  }
+
   function listPrompts() {
+    const more = hooks.hasEarlier() ? button("↑ earlier messages", () => lookBack(more), "link") : null;
     const rows = prompts(reading.events)
       .toReversed()
       .map((prompt) =>
@@ -146,8 +152,10 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     panel.hidden = false;
     panel.replaceChildren(
       el("h3", { text: "Go back to before which message?" }),
-      rows.length > 0 ? el("ul", {}, ...rows) : el("p", { class: "empty", text: "Nothing was said yet." }),
-      button("Cancel", closePanel),
+      rows.length > 0
+        ? el("ul", {}, ...rows)
+        : el("p", { class: "empty", text: more ? "None of yours is in what is shown." : "Nothing was said yet." }),
+      el("div", { class: "actions" }, ...[more, button("Cancel", closePanel)].filter(Boolean)),
     );
     panel.querySelector?.("button")?.focus();
   }
@@ -181,6 +189,20 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     }
   }
 
+  /** While a question holds everything up, its own form is the only thing to send; these words are one click away. */
+  const wait = el("p", { class: "muted small", text: "The team waits for the answer above." });
+  const other = button(
+    "Say something else",
+    () => {
+      isSpeaking = true;
+      form.classList.toggle("held", false);
+      box.focus();
+    },
+    "link",
+  );
+  let isSpeaking = false;
+  const held = el("div", { class: "actions wait" }, wait, other);
+
   const form = el(
     "form",
     {
@@ -194,6 +216,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     },
     panel,
     queued,
+    held,
     box,
     el("div", { class: "actions" }, send, stop, compact, rewind, note),
   );
@@ -208,8 +231,10 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     drain,
     queuedCount: () => draft.queue.length,
     /** Draw the buttons for a state and for what the harness can do. */
-    update({ state, can: now, answering }) {
+    update({ state, can: now, blocking = false }) {
       can = now;
+      if (!blocking) isSpeaking = false;
+      form.classList.toggle("held", blocking && !isSpeaking && !box.value);
       stop.hidden = !["working", "queued", "waiting"].includes(state);
       compact.hidden = !can?.compact;
       rewind.hidden = !["talk", "talk_and_files"].includes(can?.rewind);
@@ -218,8 +243,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
         queued: "Read when the team starts…",
         working: can?.steer === "next_turn" ? "Read after this turn…" : "Steer the team…",
       };
-      const hint = answering ? "Your answer (Enter sends it)" : (hints[state] ?? "Say something…");
-      box.setAttribute("placeholder", hint);
+      box.setAttribute("placeholder", hints[state] ?? "Say something…");
       form.hidden = state === "closed";
     },
   };
@@ -230,8 +254,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * The session's options, as `GET sessions/{id}` offers them (the fields of a
- * form), set with an order `set`. What each is now comes from the log. Only
- * what was changed is sent; a choice never set has "leave it" chosen.
+ * form, each with what it is `now`), set with an order `set`. Only what was
+ * changed is sent; a choice never set has "leave it" chosen.
  */
 export function createSettings({ api, session }) {
   const { node: note, say } = statusLine();
@@ -280,13 +304,14 @@ export function createSettings({ api, session }) {
   let controls = [];
   return {
     node,
-    /** `fields` from the daemon, `values` from the log; redrawn only when either changes. */
-    update(fields, values) {
-      const now = JSON.stringify([fields, values]);
+    /** Drawn again only when a field changes: what is half chosen stays. */
+    update(fields) {
+      const now = JSON.stringify(fields ?? []);
       if (now === stamp) return;
       stamp = now;
       offered = fields ?? [];
-      chosen = values ?? {};
+      const set = offered.filter((field) => field.now !== undefined && field.now !== null);
+      chosen = Object.fromEntries(set.map((field) => [field.key, field.now]));
       node.hidden = offered.length === 0;
       const words = Object.entries(chosen).map(([key, value]) => `${key} ${value}`);
       summary.textContent = `⚙ ${words.join(" · ") || "nothing set"}`;

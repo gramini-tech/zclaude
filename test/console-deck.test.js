@@ -166,7 +166,7 @@ test("deck: an answer is sent to the team that asked and its card goes when the 
   card.byTag("FORM")[0].dispatch("submit");
   await settled();
   assert.deepEqual([sent[0].path, sent[0].value], ["/sessions/web/orders", "yes"]);
-  assert.equal(buttonNamed(deck.node, "Answer") !== null, true);
+  assert.equal(buttonNamed(deck.node, "Send answer") !== null, true);
   deck.update(data([row("web")]), NOW);
   assert.equal(deck.node.byClass("ask").length, 0);
   assert.match(read(deck.node), /Nothing waits for you\./u);

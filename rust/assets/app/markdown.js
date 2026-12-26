@@ -6,7 +6,7 @@ import { el, text } from "./dom.js";
 
 const SAFE_LINK = /^(?:https?:|mailto:)/iu;
 const FENCE = /^\s*(?<mark>`{3,}|~{3,})\s*(?<lang>[\w+-]*)/u;
-const ITEM = /^(?<indent>\s*)(?<mark>[-*+]|\d{1,9}[.)])\s(?<body>.*)$/u;
+const ITEM = /^(?<indent>\s*)(?<mark>[-*+•]|\d{1,9}[.)])\s(?<body>.*)$/u;
 const HEADING = /^(?<depth>#{1,6})\s(?<title>.*)$/u;
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/u;
 /** The line under a table's header: only bars, colons, dashes and space. */
@@ -119,13 +119,34 @@ function quoteAt(lines, at) {
 const startsBlock = (line) =>
   FENCE.test(line) || ITEM.test(line) || HEADING.test(line) || RULE.test(line) || line.startsWith(">");
 
-function paragraphAt(lines, at) {
-  const nodes = inline(lines[at]);
-  let next = at + 1;
-  while (next < lines.length && lines[next].trim() && !startsBlock(lines[next])) {
-    nodes.push(el("br", {}), ...inline(lines[next++]));
+/** The shortest width at which somebody wraps text; shorter lines were ended on purpose. */
+const WRAPS = 60;
+/** How full a wrapped line is at least, against the longest one: nobody wraps evenly by hand. */
+const FULL = 0.8;
+
+/**
+ * The lines of one paragraph, where a line that was only wrapped goes on: the next line's first word
+ * would have come close to the end of the longest one. Any other line break was meant.
+ */
+function unwrapped(lines) {
+  const width = FULL * Math.max(WRAPS, ...lines.map((line) => line.trimEnd().length));
+  const whole = [];
+  let before = null;
+  for (const line of lines) {
+    const [word] = line.trim().split(/\s/u);
+    const goesOn = before && !/(?: {2}|\\)$/u.test(before) && before.trimEnd().length + 1 + word.length > width;
+    if (goesOn) whole.push(`${whole.pop()} ${line.trim()}`);
+    else whole.push(line.trim());
+    before = line;
   }
-  return [el("p", {}, ...nodes), next];
+  return whole.map((line) => line.replace(/\\$/u, ""));
+}
+
+function paragraphAt(lines, at) {
+  let next = at + 1;
+  while (next < lines.length && lines[next].trim() && !startsBlock(lines[next])) next++;
+  const words = unwrapped(lines.slice(at, next));
+  return [el("p", {}, ...words.flatMap((line, n) => (n > 0 ? [el("br", {}), ...inline(line)] : inline(line)))), next];
 }
 
 /** The block that starts at line `at`, and the line after it. */

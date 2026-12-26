@@ -128,6 +128,9 @@ pub struct Choice {
     pub label: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub help: String,
+    /// What it would look like, to compare it with the others: shown as it is spaced.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub preview: String,
 }
 
 /// What an answer to [`Want::Permit`] says.
@@ -396,6 +399,7 @@ mod tests {
                 value: "a".into(),
                 label: "A".into(),
                 help: String::new(),
+                preview: String::new(),
             }],
             many,
             free: false,

@@ -23,6 +23,8 @@ const state = {
   output: undefined,
   /** The console's editor tab, while it is open. */
   panel: undefined,
+  /** When the console was opened last. */
+  openedAt: 0,
   /** The daemon every read and write goes to. */
   daemon: null,
   /** What the items show, as last read (view.js). */
@@ -31,8 +33,6 @@ const state = {
   asked: new Map(),
   /** The teams as last read, which the next question is chosen from. */
   teams: null,
-  /** Whether a permission's dialog is on screen: there is one at a time. */
-  dialog: false,
   /** The follower of `api/events`; stopped when the window goes. */
   events: null,
   /** Whether the current outage has been said already (once per outage). */

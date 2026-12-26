@@ -1,7 +1,7 @@
 // The sessions of this machine in the editor, without a daemon or an editor: what the third item
 // says of the teams that wait or work, the order of the Sessions list and where each row goes, a
-// question asked once and only from the window in front, what each of its buttons sends, and a
-// daemon without the list.
+// question said once in one line and only in the window in front, what each of its buttons sends,
+// and a daemon without the list.
 //
 //   node --test test/extension-sessions.test.js
 
@@ -255,7 +255,6 @@ beforeEach(() => {
     view: null,
     asked: new Map(),
     teams: null,
-    dialog: false,
     panel: undefined,
     outageSaid: false,
     teamsItem: statusItem(1, 98),
@@ -486,112 +485,111 @@ describe("the Sessions list", () => {
 describe("a question in the editor", () => {
   const asked = (rows) => questionsOf(rows).map((one) => one.ask.id);
 
-  it("is asked once for each ask, the longest wait first, and only from the window in front", async () => {
+  it("is said once for each ask, in one line that holds nothing up, the longest wait first, and only in the window in front", async () => {
     const rows = [
       row("a", { asks: [permit("a1", NOW - 2 * MINUTE)] }),
-      row("b", { asks: [permit("b1", NOW - 5 * MINUTE), permit("b2", NOW - MINUTE)] }),
+      row("b", { asks: [permit("b1", NOW - 5 * MINUTE), form("b2", OPTIONS)] }),
     ];
     assert.deepEqual(asked(rows), ["b1", "a1", "b2"]);
     vscode.window.state.focused = false;
     await askQuestions(rows);
-    assert.deepEqual(editor.warnings, [], "a window behind says nothing");
+    assert.deepEqual(editor.infos, [], "a window behind says nothing");
     vscode.window.state.focused = true;
-    await askQuestions(rows);
-    await askQuestions(rows);
-    assert.equal(editor.warnings.length, 3, "each once");
-    const [first] = editor.warnings;
-    assert.equal(first.options.modal, true);
-    assert.equal(first.text, "Question from b: Run the tests?\n\n```sh\ncargo test\n```");
+    // No message is answered: none of them waits for another.
+    editor.answers.info = () => new Promise(() => {});
+    askQuestions(rows);
+    askQuestions(rows);
     assert.deepEqual(
-      first.items.map((one) => one.title),
-      ["Allow once", "Allow for this session", "Deny", "Open"],
+      editor.infos.map((one) => one.text),
+      ["b asks: Run the tests? · cargo test", "a asks: Run the tests? · cargo test", "b asks: Which way?"],
+      "each once",
     );
-    // A listing that leaves a question out for a moment (a long log still being read) does not get it asked again.
-    editor.warnings.length = 0;
+    assert.deepEqual(editor.warnings, [], "and never a dialog over the code");
+    editor.answers = {};
+    // A listing that leaves a question out for a moment (a long log still being read) does not get it said again.
+    editor.infos.length = 0;
     await askQuestions([rows[0], row("b")]);
     await askQuestions(rows);
-    assert.deepEqual(editor.warnings, []);
+    assert.deepEqual(editor.infos, []);
     await askQuestions([row("a", { asks: [permit("a2", NOW)] }), rows[1]]);
-    assert.deepEqual(
-      editor.warnings.map((one) => one.text),
-      ["Question from a: Run the tests?\n\n```sh\ncargo test\n```"],
-      "a new ask on a team still listed; nothing more for b's, which left a listing and came back",
-    );
+    assert.equal(editor.infos.length, 1, "a new ask on a team still listed; nothing more for b's, which came back");
     await askQuestions([]);
-    editor.warnings.length = 0;
+    editor.infos.length = 0;
     await askQuestions(rows);
-    assert.equal(editor.warnings.length, 3, "a team gone from the list is forgotten with its asks");
+    assert.equal(editor.infos.length, 3, "a team gone from the list is forgotten with its asks");
   });
 
-  it("is not asked here for a session opened in an editor, which asks in its own window there", () => {
+  it("is not said here for a session opened in an editor, which asks in its own window there", () => {
     const inEditor = row("a", { place: "editor", asks: [permit("a1", NOW)] });
     const inTerminal = row("b", { asks: [permit("b1", NOW)] });
     assert.deepEqual(asked([inEditor, inTerminal]), ["b1"]);
     assert.match(hoverOf(tallyOf([])), /Click to choose a team\./u);
   });
 
-  it("shows one dialog at a time, lets a plain message pass it, and drops what was answered meanwhile", async () => {
-    let close = null;
-    // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- the oldest Node 22 lacks it
-    const up = new Promise((resolve) => {
-      close = resolve;
-    });
-    editor.answers.warning = () => up;
-    const first = row("a", { asks: [permit("a1", NOW - 3 * MINUTE)] });
-    const second = row("b", { asks: [permit("b1", NOW - 2 * MINUTE)] });
-    const plain = row("c", { asks: [form("c1", OPTIONS)] });
-    // None is awaited before the dialog closes: a second dialog would wait for it too, and hang the test.
-    const running = [askQuestions([first, second]), askQuestions([first, second, plain])];
-    assert.equal(editor.warnings.length, 1, "no second dialog over the first");
-    assert.equal(editor.infos.length, 1, "a message does not wait for a dialog");
-    // b was answered at another place while the dialog was up.
-    running.push(askQuestions([first, row("b"), plain]));
-    close();
-    await Promise.all(running);
-    assert.equal(editor.warnings.length, 1, "what is gone is not asked");
-  });
-
-  it("sends nothing when it is dismissed, and the question is not asked again", async () => {
+  it("sends nothing when it is dismissed, and is not said again", async () => {
     await askQuestions([row("a", { asks: [permit("a1", NOW)] })]);
-    assert.equal(editor.warnings.length, 1);
+    assert.equal(editor.infos.length, 1);
     assert.deepEqual(state.daemon.calls, []);
   });
 
-  it("sends exactly the index of the grant chosen, as an order from the editor; Deny a refusal; Open nothing", async () => {
-    const rows = [row("a", { asks: [permit("a1", NOW, ["Same", "Same"])] })];
-    // The second button, though both read alike: a button comes back as the object that was given.
-    editor.answers.warning = (...items) => items[1];
-    await askQuestions(rows);
+  it("sends the first grant of a permission or a refusal, as an order from the editor; Open sends nothing", async () => {
+    // Both buttons read alike: a button comes back as the object that was given.
+    editor.answers.info = (...items) => items[0];
+    await askQuestions([row("a", { asks: [permit("a1", NOW, ["Deny", "Allow for this session"])] })]);
     assert.deepEqual(
-      editor.warnings[0].items.map((one) => one.title),
-      ["Same", "Same", "Deny", "Open"],
+      editor.infos[0].items.map((one) => one.title),
+      ["Deny", "Deny", "Open"],
+      "what holds longer is given on the page, which says how far it goes",
     );
     const [{ method, path, body }] = state.daemon.calls;
     assert.deepEqual([method, path], ["POST", "sessions/a/orders"]);
     assert.deepEqual(
       [body, HEX_ID.test(body.id)],
-      [{ id: body.id, at: "editor", ask: "a1", do: "answer", value: { allow: 1 } }, true],
+      [{ id: body.id, at: "editor", ask: "a1", do: "answer", value: { allow: 0 } }, true],
     );
-    editor.answers.warning = (...items) => items[2];
+    editor.answers.info = (...items) => items[1];
     await askQuestions([row("b", { asks: [permit("b1", NOW)] })]);
     assert.deepEqual(state.daemon.calls[1].body.value, { deny: "" });
-    editor.answers.warning = (...items) => items[3];
+    editor.answers.info = (...items) => items[2];
     await askQuestions([row("c", { asks: [permit("c1", NOW)] })]);
     assert.equal(state.daemon.calls.length, 2, "Open sends nothing");
     assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/c`);
   });
 
+  it("says the sentence that asks, out of a long question, without its Markdown", async () => {
+    const title =
+      "The tea shop's page is **ready** (`shop.html`):\n- **Tins:** six kinds\n- **Bags:** ten kinds\n\nShall I put `shop.html` **online**? It takes a minute.";
+    await askQuestions([row("a", { asks: [{ ...form("a1", OPTIONS), title }] })]);
+    assert.equal(editor.infos[0].text, "a asks: Shall I put shop.html online?");
+    await askQuestions([row("c", { asks: [{ ...form("c1", OPTIONS), title: "- **Name** the `branch`" }] })]);
+    assert.equal(editor.infos[1].text, "c asks: Name the branch");
+  });
+
+  it("lets nobody allow what the line does not show in full: the page does", async () => {
+    const long = { ...permit("a1", NOW), words: `\`\`\`sh\n${"rm -r build && ".repeat(20)}\n\`\`\`` };
+    editor.answers.info = (...items) => items[0];
+    await askQuestions([row("a", { asks: [long] })]);
+    const [{ text, items }] = editor.infos;
+    assert.equal(text, "a asks: Run the tests?");
+    assert.deepEqual(
+      items.map((one) => one.title),
+      ["Answer"],
+    );
+    assert.deepEqual(state.daemon.calls, []);
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/a`);
+  });
+
   it("answers a member's question on the member, and opens its root's page", async () => {
-    editor.answers.warning = (...items) => items[3];
+    editor.answers.info = (...items) => items[2];
     await askQuestions([row("lead"), row("kid", { parent: "lead", asks: [permit("k1", NOW)] })]);
-    assert.equal(editor.warnings[0].text, "Question from lead (a member): Run the tests?\n\n```sh\ncargo test\n```");
+    assert.equal(editor.infos[0].text, "lead (a member) asks: Run the tests? · cargo test");
     assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/lead`);
-    editor.answers.warning = (...items) => items[0];
+    editor.answers.info = (...items) => items[0];
     await askQuestions([row("lead"), row("kid", { parent: "lead", asks: [permit("k2", NOW)] })]);
     assert.equal(state.daemon.calls[0].path, "sessions/kid/orders");
   });
 
-  it("offers the options of a form that is one choice among a few, the recommended one marked; any other question only Open", async () => {
+  it("offers the options of a form that is one choice among a few, the recommended one marked; any other question only its page", async () => {
     const four = [...OPTIONS, { value: "c", label: "Option C" }, { value: "d", label: "Option D" }];
     const rows = [
       row("one", { asks: [form("f1", OPTIONS, { recommended: "b" })] }),
@@ -600,13 +598,13 @@ describe("a question in the editor", () => {
       row("four", { asks: [form("f4", four)] }),
       row("text", { asks: [{ ...permit("f5", NOW), want: { kind: "text" }, recommended: "because" }] }),
     ];
-    editor.answers.info = (...items) => items[0];
+    editor.answers.info = (...items) => (items.length > 1 ? items[1] : null);
     await askQuestions(rows);
+    const offered = Object.fromEntries(editor.infos.map((one) => [one.text.split(" ", 1)[0], one.items]));
     assert.deepEqual(
-      editor.infos.map((one) => one.items.map((item) => item.title)),
-      [["Option A", "Option B (recommended)", "Open"], ["Open"], ["Open"], ["Open"], ["Open"]],
+      ["one", "many", "free", "four", "text"].map((name) => offered[name].map((item) => item.title)),
+      [["Answer", "Option A", "Option B (recommended)"], ["Answer"], ["Answer"], ["Answer"], ["Answer"]],
     );
-    assert.equal(editor.infos[0].text, "Question from one: Which way?");
     assert.deepEqual(
       state.daemon.calls.map((one) => [one.path, one.body.value]),
       [["sessions/one/orders", { way: "a" }]],
@@ -616,24 +614,20 @@ describe("a question in the editor", () => {
   it("is turned off by cdeck.askInEditor; the item still counts the teams", async () => {
     editor.settings.askInEditor = false;
     await askQuestions([row("a", { asks: [permit("a1", NOW)] })]);
-    assert.deepEqual(editor.warnings, []);
+    assert.deepEqual(editor.infos, []);
     paintTeams([row("a", { asks: [permit("a1", NOW)] })]);
     assert.equal(state.teamsItem.text, "$(question) 1");
     editor.settings = {};
     await askQuestions([row("a", { asks: [permit("a1", NOW)] })]);
-    assert.equal(editor.warnings.length, 1, "back on, it is asked");
+    assert.equal(editor.infos.length, 1, "back on, it is said");
   });
 
   it("says quietly when the daemon says the answer was already given, or the question is gone", async () => {
     const answered = Object.assign(new ApiError("refused", "a1 was already answered", { status: 409 }), {});
     state.daemon = fakeDaemon({ "POST sessions/a/orders": answered });
-    editor.answers.warning = (...items) => items[0];
+    editor.answers.info = (...items) => items[0];
     await askQuestions([row("a", { asks: [permit("a1", NOW)] })]);
-    await askQuestions([row("b", { asks: [permit("b1", NOW)] })]);
-    assert.deepEqual(
-      editor.infos.map((one) => one.text),
-      ['cdeck: "Run the tests?": a1 was already answered.'],
-    );
+    assert.equal(editor.infos.at(-1).text, 'cdeck: "Run the tests?": a1 was already answered.');
     assert.deepEqual(editor.errors, []);
     state.daemon = fakeDaemon({
       "POST sessions/c/orders": new ApiError("refused", "this harness cannot be answered there", { status: 400 }),
@@ -643,22 +637,12 @@ describe("a question in the editor", () => {
   });
 });
 
-describe("the words of a question", () => {
-  it("are the daemon's, cut to what one message holds", () => {
-    const team = { lead: row("a"), members: [] };
-    const said = (words) => questionOf({ team, row: team.lead, ask: { ...form("q", OPTIONS), words } }).text;
-    assert.equal(said("It failed.\n"), "Question from a: Which way?\n\nIt failed.");
-    assert.equal(said("x".repeat(800)).length, "Question from a: Which way?\n\n".length + 701);
-    assert.equal(said(undefined), "Question from a: Which way?", "a daemon that sends none");
-  });
-});
-
 describe("another machine's teams", () => {
   const lab = (up = true) => ({ id: "m2", label: "lab", up, seen_ms: NOW - 120 * MINUTE });
 
   it("are counted, named with their machine, opened and answered there", async () => {
     const there = { ...row("a", { asks: [permit("p", NOW - MINUTE)], cwd: "/w/shop" }), at: lab() };
-    editor.answers.warning = (...items) => items[0];
+    editor.answers.info = (...items) => items[0];
     withTeams([row("b", { state: "working" }), there]);
     await refresh();
     assert.equal(state.teamsItem.text, "$(question) 1");
@@ -667,7 +651,7 @@ describe("another machine's teams", () => {
     const first = pickRows({ rows: [there], folder: "/w/shop", now: NOW }).find((one) => one.id);
     assert.match(first.description, /^lab · shop/u);
     const [question] = questionsOf([there]);
-    assert.match(questionOf(question).text, /^Question from lab · shop: Run the tests\?/u);
+    assert.match(questionOf(question).text, /^lab · shop asks: Run the tests\?/u);
     await sessions("m2/a");
     assert.match(frameOf(editor.panels[0]), /#session\/m2\/a$/u);
   });

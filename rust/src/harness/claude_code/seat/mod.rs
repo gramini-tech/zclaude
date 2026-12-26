@@ -52,8 +52,19 @@ pub enum Input {
     Free,
     /// Words that somebody has not sent.
     Holds(String),
-    /// There is none now: it is starting, or asks something.
+    /// A question of its own stands in place of the box.
+    Asks(Dialog),
+    /// There is none now: it is starting, or shows something else.
     Away,
+}
+
+/// A question with numbered answers, as its window shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dialog {
+    /// What stands above the answers.
+    pub words: String,
+    /// The mark is on the first answer, and that is a plain "Yes".
+    pub is_yes: bool,
 }
 
 /// What can be done where it runs.
@@ -68,6 +79,9 @@ pub trait Hands: Send + Sync {
 
     /// Press keys, where there are any.
     fn press(&self, keys: &'static [u8]);
+
+    /// Press keys on this question. `false`: it does not stand there as it was read.
+    fn settle(&self, on: &Dialog, keys: &'static [u8]) -> bool;
 }
 
 /// What its hooks say, with the way to answer.

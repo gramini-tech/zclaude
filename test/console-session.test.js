@@ -1,12 +1,13 @@
-// The page of one session against a fake daemon: the log read as a stream, the settings offered by
-// the session itself, asks with their wait, a session that went on elsewhere, and one whose worker
-// is gone.
+// The page of one session against a fake daemon: what the daemon says it does, the last stretch of
+// its log with what came before on demand, the questions after the last line, the settings that the
+// session itself offers, one that went on elsewhere, and one whose worker is gone.
 
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createApi } from "../rust/assets/app/api.js";
-import { answeredByWords, createSessionPage } from "../rust/assets/app/pages/session.js";
+import { STRETCH } from "../rust/assets/app/pages/team-log.js";
+import { createSessionPage } from "../rust/assets/app/pages/session.js";
 import { buttonNamed, read } from "./console-dom.js";
 import { installFakeDocument } from "./console-world.js";
 
@@ -21,17 +22,18 @@ const wait = (ms) =>
   });
 /** The page reads a session's events with the global fetch. */
 const useFetch = (value) => Object.defineProperty(globalThis, "fetch", { value, configurable: true, writable: true });
-const choice = (key, label, words) => ({
+const choice = (key, label, words, now = null) => ({
   key,
   label,
+  now,
   is: { kind: "choice", options: words.map((word) => ({ value: word, label: word })), many: false },
   required: false,
   help: "",
 });
 const OPTIONS = [
-  choice("tier", "Model", ["T1", "T2"]),
+  choice("tier", "Model", ["T1", "T2"], "T2"),
   choice("effort", "Effort", ["low", "high"]),
-  choice("mode", "Mode", ["ask", "auto"]),
+  choice("mode", "Mode", ["ask", "auto"], "ask"),
 ];
 const opened = (extra = {}) => ({
   id: "s1",
@@ -43,32 +45,60 @@ const opened = (extra = {}) => ({
   ...extra,
 });
 
-/** A daemon that serves one session: `events` as a stream left open, and `shown` for `GET sessions/{id}`. */
+/** A daemon that serves one session: `events` after the cursor as a stream left open, `shown` for `GET sessions/{id}`. `tell(events, now)` is something that happens. */
 function daemon(events, shown) {
   const orders = [];
   const reads = [];
   const streams = [];
+  const open = new Set();
+  let held = events.map((body, n) => ({ seq: n + 1, at_ms: NOW + n + 1, ...body }));
+  let is = { ...shown, now: { state: "idle", title: "", asks: [], at_ms: NOW, ...shown.now, seq: held.length } };
+  const frame = (some) =>
+    new TextEncoder().encode(some.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  const tell = (bodies, now = {}) => {
+    const fresh = bodies.map((body, n) => ({ seq: held.length + n + 1, at_ms: NOW, ...body }));
+    held = [...held, ...fresh];
+    is = { ...is, now: { ...is.now, ...now, seq: held.length } };
+    for (const send of open) send(frame(fresh));
+  };
   const fetchFn = async (url, init = {}) => {
     const path = url.split("/__cdeck/api", 2)[1];
     if (path.includes("/sessions/s1/events")) {
       streams.push(path);
-      let seq = 0;
-      const frames = events.map((body) => `data: ${JSON.stringify({ seq: ++seq, at_ms: NOW + seq, ...body })}\n\n`);
-      // The frames, then nothing until the reader is stopped.
-      const chunks = [new TextEncoder().encode(frames.join(""))];
-      const stopped = new Promise((resolve, reject) => {
-        init.signal?.addEventListener("abort", () => reject(new Error("stopped")));
+      const after = Number(new URLSearchParams(path.split("?", 2)[1]).get("after") ?? 0);
+      // What is there already, then what happens, until the reader is stopped.
+      const chunks = [frame(held.filter((event) => event.seq > after))];
+      let wake = null;
+      let fail = null;
+      const send = (chunk) => {
+        chunks.push(chunk);
+        wake?.();
+      };
+      open.add(send);
+      init.signal?.addEventListener("abort", () => {
+        open.delete(send);
+        fail = new Error("stopped");
+        wake?.();
       });
-      const read = async () => (chunks.length > 0 ? { value: chunks.shift(), done: false } : stopped);
+      const read = async () => {
+        while (chunks.length === 0) {
+          if (fail) throw fail;
+          // eslint-disable-next-line no-await-in-loop -- one chunk after the other is what a stream is
+          await new Promise((resolve) => {
+            wake = resolve;
+          });
+        }
+        return { value: chunks.shift(), done: false };
+      };
       const body = { getReader: () => ({ read }) };
       return { ok: true, status: 200, body };
     }
     if (init.method === "POST") orders.push({ path, ...JSON.parse(init.body) });
     else reads.push(path);
-    const reply = path.endsWith("/sessions/s1") ? shown : { taken: true };
+    const reply = path.endsWith("/sessions/s1") ? is : { taken: true };
     return { ok: true, status: 200, text: async () => JSON.stringify(reply) };
   };
-  return { fetchFn, orders, reads, streams };
+  return { fetchFn, orders, reads, streams, tell };
 }
 
 /** The page, drawn and caught up with the log; `stop` ends its stream and clocks. */
@@ -79,7 +109,7 @@ async function open(events, shown, teams = [], name = "s1") {
   const page = createSessionPage({ api: createApi({ fetchFn: world.fetchFn, csrf: "c" }) });
   const deck = (rows) => ({ name, machines: { machines: [{ is: { teams: rows } }] } });
   const node = page.render(deck(teams));
-  await wait(750);
+  await wait(120);
   return {
     ...world,
     node,
@@ -104,8 +134,8 @@ const row = (id, now = {}, extra = {}) => ({
 });
 const shown = (extra = {}) => ({ opened: opened(), live: true, can: { rewind: "no" }, options: OPTIONS, ...extra });
 
-test("session page: settings are the session's own options, what they are now comes from the log, only the change is sent", async () => {
-  const page = await open([{ event: "opened", ...opened() }, { event: "set", values: { mode: "ask" } }, said], shown());
+test("session page: settings are the session's own options, what they are now comes with them, only the change is sent", async () => {
+  const page = await open([{ event: "opened", ...opened() }, said], shown());
   try {
     const [settings] = page.node.byClass("settings");
     assert.equal(settings.hidden, false);
@@ -163,11 +193,9 @@ test("session page: a session that was moved says where it went on, when the lis
 });
 
 test("session page: asks show since when they wait and a member's are marked; assumed choices can be changed", async () => {
-  const ask = { event: "asked", id: "mine", from: "s1", title: "Publish it?", want: { kind: "text" }, stops: "all" };
-  const assumed = [
-    { event: "asked", id: "u", from: "s1", title: "UTC?", want: { kind: "text" }, undoable: true, stops: "nothing" },
-    { event: "answered", ask: "u", by: { is: "harness" }, value: "UTC", assumed: true },
-  ];
+  const ask = { id: "mine", from: "s1", title: "Publish it?", want: { kind: "text" }, stops: "all", at_ms: NOW };
+  const taken = { id: "u", from: "s1", title: "UTC?", want: { kind: "text" }, undoable: true, stops: "nothing" };
+  const now = { state: "waiting", asks: [ask], assumed: [{ ask: taken, value: "UTC" }] };
   const kid = row(
     "k",
     {
@@ -177,7 +205,7 @@ test("session page: asks show since when they wait and a member's are marked; as
     },
     { root: "s1", parent: "s1" },
   );
-  const page = await open([{ event: "opened", ...opened() }, said, ...assumed, ask], shown(), [kid]);
+  const page = await open([{ event: "opened", ...opened() }, said, { event: "asked", ...ask }], shown({ now }), [kid]);
   try {
     assert.deepEqual(
       page.node
@@ -202,7 +230,7 @@ test("session page: asks show since when they wait and a member's are marked; as
 });
 
 test("session page: a turn whose worker is gone is shown as interrupted, not as working", async () => {
-  const page = await open([{ event: "opened", ...opened() }, said], shown({ live: false }));
+  const page = await open([{ event: "opened", ...opened() }, said], shown({ live: false, now: { state: "failed" } }));
   try {
     const [pill] = page.node.byClass("state");
     assert.equal(pill.textContent, "! failed");
@@ -226,14 +254,56 @@ test("session page: a team that waits for room says so, and can be called off", 
   }
 });
 
-test("session page: plain words answer the one question that stands in the way", () => {
-  const text = { id: "t", want: { kind: "text" } };
-  assert.equal(answeredByWords([text]).value("x"), "x");
-  assert.equal(answeredByWords([text, { id: "u", want: { kind: "text" } }]), null);
-  assert.equal(answeredByWords([{ ...text, stops: "nothing" }]), null);
-  const form = { id: "f", want: { kind: "form", fields: [{ key: "a", is: { kind: "choice", free: true } }] } };
-  assert.deepEqual(answeredByWords([form]).value("x"), { a: "x" });
-  assert.equal(answeredByWords([{ id: "p", want: { kind: "permit", grants: [] } }]), null);
+test("session page: a question stands after the last line, is answered there, and goes when the log tells the answer", async () => {
+  const ask = { id: "q", from: "s1", title: "Which one?", want: { kind: "text" }, stops: "all" };
+  const page = await open([{ event: "opened", ...opened() }, said], shown());
+  try {
+    const log = page.node.byClass("log")[0];
+    assert.equal(log.children.at(-1).className, "asks", "the questions are the end of the conversation");
+    assert.equal(page.node.byClass("held").length, 0);
+    page.tell([{ event: "asked", ...ask }], { state: "waiting", asks: [ask] });
+    await wait(250);
+    assert.equal(page.reads.length, 2, "what it waits for is asked of the daemon, once");
+    assert.equal(page.node.byClass("state")[0].textContent, "? waiting for you");
+    const [composer] = page.node.byClass("held");
+    assert.match(read(composer.byClass("wait")[0]), /^The team waits for the answer above\. Say something else$/u);
+    const [card] = log.byClass("ask");
+    card.byTag("TEXTAREA")[0].value = "the first";
+    card.byTag("FORM")[0].dispatch("submit");
+    await wait(20);
+    assert.equal(page.orders[0].value, "the first");
+    assert.match(read(card), /✔ Sent\. The team goes on\./u);
+    assert.equal(buttonNamed(card, "Send answer").disabled, true, "one that was taken is not sent twice");
+    const by = { is: "owner", at: "console" };
+    page.tell([{ event: "answered", ask: "q", by, value: "the first" }], { state: "working", asks: [] });
+    await wait(250);
+    assert.equal(log.byClass("ask").length, 0);
+    assert.match(read(log), /\? Which one\? → the first \(you, at the console\)/u);
+    assert.equal(page.node.byClass("held").length, 0, "and the box to write in is back");
+  } finally {
+    page.stop();
+  }
+});
+
+test("session page: a long history opens at its last stretch, and reads the one before when it is asked for", async () => {
+  const notes = Array.from({ length: 2 * STRETCH + 50 }, (_, n) => ({ event: "noted", id: `n${n}`, text: `note ${n}` }));
+  const page = await open(notes, shown());
+  try {
+    const lines = () => page.node.byClass("line");
+    assert.match(page.streams[0], new RegExp(`after=${STRETCH + 50}\\b`, "u"));
+    assert.deepEqual([lines().length, read(lines()[0])], [STRETCH, `✎ noted: note ${STRETCH + 50}`]);
+    const earlier = buttonNamed(page.node, "↑ earlier");
+    assert.equal(earlier.hidden, false);
+    earlier.click();
+    earlier.click();
+    await wait(60);
+    assert.deepEqual([lines().length, read(lines()[0])], [2 * STRETCH, "✎ noted: note 50"], "a second click asks nothing");
+    earlier.click();
+    await wait(60);
+    assert.deepEqual([lines().length, earlier.hidden], [2 * STRETCH + 50, true], "there is nothing before the first");
+  } finally {
+    page.stop();
+  }
 });
 
 test("session page: a team of another machine is read, answered and followed there", async () => {
@@ -243,7 +313,7 @@ test("session page: a team of another machine is read, answered and followed the
   const child = { ...row("s2", { title: "Tests" }, { root: "s1", parent: "s1" }), at };
   const page = await open(
     [{ event: "opened", ...opened() }, said, { event: "asked", ...ask }],
-    shown(),
+    shown({ now: { state: "waiting", asks: [ask] } }),
     [mine, child],
     "m2/s1",
   );

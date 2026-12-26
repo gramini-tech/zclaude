@@ -344,11 +344,9 @@ export function createDeck(actions) {
       }
       const ctx = { ...ctxOf(row), goAsk: () => {} };
       const elsewhere = harnesses?.get(row.opened.harness)?.asks === "only_there";
-      const card = askCard(ask, { ctx, from, now, elsewhere, answer: (value) => answer(row, ask, value) });
+      const beside = el("a", { class: "link", href: sessionHash(row.opened.id, row.at?.id), text: "open the team →" });
+      const card = askCard(ask, { ctx, from, now, elsewhere, beside, answer: (value) => answer(row, ask, value) });
       card.harness = row.opened.harness;
-      card.node.append(
-        el("a", { class: "link", href: sessionHash(row.opened.id, row.at?.id), text: "open the team →" }),
-      );
       cards.set(key, card);
       asks.append(card.node);
       alert.textContent = `Question from ${from}: ${ask.title}`;
