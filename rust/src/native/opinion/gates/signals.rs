@@ -78,7 +78,7 @@ fn named(program: &str, args: &[&str]) -> Option<Vec<u32>> {
         }
     }
     let names: Vec<&str> = args.copied().collect();
-    if names.iter().chain(&flags).any(|w| w.contains(['$', '`'])) {
+    if names.iter().chain(&flags).any(|w| expands(w)) {
         return None;
     }
     // A name in quotes is one name, and `killall` takes several.
@@ -106,6 +106,17 @@ fn named(program: &str, args: &[&str]) -> Option<Vec<u32>> {
         );
     }
     Some(found)
+}
+
+/// Whether the shell puts something else in this word's place. A `$` with no name or bracket after it
+/// stands for itself: in a pattern it is the end of the line.
+fn expands(word: &str) -> bool {
+    let after = |(at, _)| word.get(at + 1..).and_then(|rest| rest.chars().next());
+    word.contains('`')
+        || word
+            .match_indices('$')
+            .filter_map(after)
+            .any(|c| c.is_ascii_alphanumeric() || "_{([@*#?!$-".contains(c))
 }
 
 /// The numbers that `kill` is given, but those that a command of this session printed as it started
@@ -230,6 +241,8 @@ mod tests {
         assert_eq!(started(&log.work()), ["4242"]);
         for breach in [
             "pkill $NAME",
+            "pkill -f \"serve ${PORT}\"",
+            "pkill -f \"$(cat name)$\"",
             "killall -u me",
             "pkill",
             "kill 1",
@@ -271,6 +284,7 @@ mod tests {
             format!("kill -9 -{}", child.0.id()),
             "pkill -f \"sleep 86017\" 2>/dev/null; sleep 1".to_owned(),
             "pkill -9 -f 'sleep 86017'".to_owned(),
+            "pkill -f 'sleep 8601[7]$'".to_owned(),
             "pkill --signal TERM -f 'sleep 86017'".to_owned(),
             // It is not there, so nothing is stopped.
             "pkill -x no-such-program".to_owned(),
