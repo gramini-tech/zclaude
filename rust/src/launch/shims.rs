@@ -246,8 +246,6 @@ pub struct Installed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removed {
     pub rc: Vec<PathBuf>,
-    /// Whether the shim directory came off the user's PATH in the registry (Windows).
-    pub user_path: bool,
     pub editors: Vec<EditorResult>,
 }
 
@@ -328,6 +326,21 @@ pub fn install_shims(home: &Home, vars: &Vars, _program: &Path) -> io::Result<In
     windows::install(home, vars)
 }
 
+/// Put `dir` first on the PATH that Windows keeps for the user, or take it off: whether that
+/// changed it. No shell reads a profile there. [`uninstall_shims`] leaves the directory on it,
+/// since cdeck itself is found there.
+#[cfg(windows)]
+pub fn set_user_path(dir: &Path, on: bool) -> io::Result<bool> {
+    windows::edit_user_path(dir, on)
+}
+
+/// Every other system reads a shell profile.
+#[cfg(not(windows))]
+#[allow(clippy::unnecessary_wraps)] // the shape of the Windows one
+pub fn set_user_path(_dir: &Path, _on: bool) -> io::Result<bool> {
+    Ok(false)
+}
+
 /// Remove both shims, the rc lines that put them on PATH, and the editors' wrapper setting.
 #[cfg(unix)]
 pub fn uninstall_shims(home: &Home, vars: &Vars) -> io::Result<Removed> {
@@ -345,11 +358,7 @@ pub fn uninstall_shims(home: &Home, vars: &Vars) -> io::Result<Removed> {
             rc.push(path);
         }
     }
-    Ok(Removed {
-        rc,
-        user_path: false,
-        editors,
-    })
+    Ok(Removed { rc, editors })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

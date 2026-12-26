@@ -339,6 +339,12 @@ fn self_install(env: &Env, home: &Home) -> Outcome {
             profile.display()
         ));
     }
+    if done.user_path {
+        info(&format!(
+            "Added {} to your PATH (open a new terminal).",
+            layout::bin_dir(home).display()
+        ));
+    }
     if let Some(note) = &done.note {
         warn(note);
     }
@@ -658,12 +664,6 @@ fn remove_shims(env: &Env, home: &Home, blocked: &mut Vec<String>) {
             for path in &done.rc {
                 info(&format!("Took the PATH line out of {}.", path.display()));
             }
-            if done.user_path {
-                info(&format!(
-                    "Took {} off the user's PATH (the registry).",
-                    crate::launch::claude_bin::shim_dir(home).display()
-                ));
-            }
             for editor in &done.editors {
                 if editor.outcome == crate::launch::editors::Outcome::Removed {
                     info(&format!(
@@ -674,6 +674,12 @@ fn remove_shims(env: &Env, home: &Home, blocked: &mut Vec<String>) {
             }
         }
         Err(e) => blocked.push(format!("the claude shims or their PATH line: {e}")),
+    }
+    let dir = layout::bin_dir(home);
+    match crate::launch::shims::set_user_path(&dir, false) {
+        Ok(true) => info(&format!("Took {} off your PATH.", dir.display())),
+        Ok(false) => {}
+        Err(e) => blocked.push(format!("{} on your PATH: {e}", dir.display())),
     }
 }
 

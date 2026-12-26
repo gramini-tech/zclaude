@@ -10,7 +10,6 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use serde_json::{Value, json};
 
-use crate::launch::claude_bin::shim_dir;
 use crate::launch::editors::{EditorResult, Outcome as Editor};
 use crate::launch::envs::{Vars, vars_of};
 use crate::launch::profiles::write_state;
@@ -44,7 +43,6 @@ fn installed_json(done: &Installed) -> Value {
 fn removed_json(done: &Removed) -> Value {
     json!({
         "rc": paths_json(&done.rc),
-        "userPath": done.user_path,
         "editors": editors_json(&done.editors),
     })
 }
@@ -161,12 +159,6 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
         for path in &done.rc {
             cli::info(&format!("  Took the PATH line out of {}.", path.display()));
         }
-        if done.user_path {
-            cli::info(&format!(
-                "  Took {} off the user's PATH (the registry).",
-                shim_dir(&home).display()
-            ));
-        }
         report_editors(&done.editors);
         return Ok(cli::exit::OK);
     }
@@ -180,7 +172,7 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     for line in &on_path {
         cli::info(&format!("  {line}; open a new terminal to pick it up."));
     }
-    if on_path.is_empty() {
+    if on_path.is_empty() && !cfg!(windows) {
         cli::warn(&format!(
             "No ~/.zshrc or ~/.bashrc was found. Put {} first on PATH yourself for plain `claude`.",
             done.dir.display()
@@ -232,7 +224,7 @@ mod tests {
             Some(&Value::Bool(true))
         );
         let gone = shims::uninstall_shims(&home, &vars).unwrap();
-        assert_eq!(keys(&removed_json(&gone)), ["rc", "userPath", "editors"]);
+        assert_eq!(keys(&removed_json(&gone)), ["rc", "editors"]);
         assert_eq!(status_json(&home, &vars).get("wrapper"), Some(&Value::Null));
     }
 

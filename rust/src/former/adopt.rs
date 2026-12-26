@@ -128,7 +128,7 @@ pub struct Moved {
 #[must_use]
 pub fn moved_line(secrets: usize) -> String {
     format!(
-        "Moved zclaude's folder, services and {secrets} secrets to cdeck. ~/.zclaude is now a link, so nobody signs in again and open sessions go on."
+        "Moved zclaude's folder, services and {secrets} secrets to cdeck. ~/.zclaude and ~/.cdeck are one folder now, so nobody signs in again and open sessions go on."
     )
 }
 

@@ -112,8 +112,8 @@ pub(super) fn install(home: &Home, vars: &Vars) -> io::Result<Installed> {
     })
 }
 
-/// Remove both shims, take the shim directory off the user's PATH, and take the editors'
-/// wrapper setting away.
+/// Remove both shims and the editors' wrapper setting. The directory stays on the user's PATH:
+/// cdeck.exe is in it too.
 pub(super) fn uninstall(home: &Home, vars: &Vars) -> io::Result<Removed> {
     let editors = editors::point_editors_at(None, vars);
     let dir = shim_dir(home);
@@ -123,10 +123,8 @@ pub(super) fn uninstall(home: &Home, vars: &Vars) -> io::Result<Removed> {
             _ => {}
         }
     }
-    let user_path = edit_user_path(&dir, false)?;
     Ok(Removed {
         rc: Vec::new(),
-        user_path,
         editors,
     })
 }
@@ -212,7 +210,7 @@ fn link(at: &Path, binary: &Path, done: &mut Refreshed) -> io::Result<()> {
 }
 
 /// Put `dir` first on the user's PATH, or take it off: whether the value changed.
-fn edit_user_path(dir: &Path, add: bool) -> io::Result<bool> {
+pub(super) fn edit_user_path(dir: &Path, add: bool) -> io::Result<bool> {
     // The directory comes as `C:/Users/...` (the crate's one path form); PATH carries backslashes.
     let dir = dir.to_string_lossy().replace('/', "\\");
     let (environment, _) = RegKey::predef(HKEY_CURRENT_USER)

@@ -20,6 +20,8 @@ pub struct Installed {
     pub link: Option<PathBuf>,
     /// The shell profile a PATH line was added to.
     pub profile: Option<PathBuf>,
+    /// The directory was put on the user's PATH (Windows).
+    pub user_path: bool,
     /// Why the command may not be found in a new terminal.
     pub note: Option<String>,
 }
@@ -87,7 +89,7 @@ fn replaceable(at: &Path, binary: &Path) -> bool {
 
 /// Install the running binary at `<home>/bin/cdeck` (a no-op when it already is that file),
 /// then make `cdeck` findable: a link in `~/.local/bin` or `~/bin` when one is on `PATH`, else a
-/// PATH line in the shell profile.
+/// PATH line in the shell profile, or on Windows the user's PATH.
 pub fn install_self(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result<Installed> {
     let mut done = place_binary(exe, home, env, os)?;
     // The binary is in place under its own name; the shims, which are the binary under other
@@ -138,6 +140,10 @@ fn place_binary(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result
             dir.display(),
             dir.display()
         ));
+        return Ok(done);
+    }
+    if cfg!(windows) {
+        done.user_path = crate::launch::shims::set_user_path(&dir, true)?;
         return Ok(done);
     }
     match profile_for(env, os) {
