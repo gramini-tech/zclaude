@@ -19,6 +19,8 @@ The program, its folder, its variables, its services and its extension are calle
   goes straight to its accounts.
 - On Windows a sign-in page opens with its whole address; the terminal used to cut it at the first `&`. A machine that
   waits to join goes on as soon as it is approved, and the recovery passphrase is no longer shown as it is typed.
+- A `cdeck` started inside a session of a profile from before the move no longer takes that profile's folder for
+  `~/.claude`, whose files the profiles share.
 - `cdeck self restore-home` gives the machine back to 0.7.0. Accounts of a kind that 0.7.0 does not know, which it would
   delete, are set aside and come back with the next move.
 - For this one release the daemon also reads the variables, headers and paths that a session opened by 0.7.0 sends.

@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::model::env::Env;
 use crate::model::paths::{Home, canonical_config_dir};
+use crate::model::registry::{Profile, Registry};
+use crate::model::spelling::resolved;
 
 /// The default login's directory, `~/.claude`. `CLAUDE_CONFIG_DIR` is ignored on
 /// purpose: this names the login plain `claude` uses, and the shell asking may
@@ -17,7 +19,9 @@ pub fn default_login_dir(env: &Env) -> String {
 
 /// Claude Code's own configuration directory, which profiles borrow from. A
 /// `CLAUDE_CONFIG_DIR` inherited from a shell pinned to a profile names that
-/// profile, never the setup profiles borrow from, so it is passed over.
+/// profile, never the setup profiles borrow from, so it is passed over. A profile is known
+/// by its record too: one from before the rename is recorded under the old folder's name,
+/// and taking it for the shared setup would link it to itself.
 #[must_use]
 pub fn default_config_dir(home: &Home, env: &Env) -> String {
     let fallback = default_login_dir(env);
@@ -25,11 +29,23 @@ pub fn default_config_dir(home: &Home, env: &Env) -> String {
         return fallback;
     };
     let dir = canon(configured);
-    let root = profiles_root(home);
-    if dir == root || dir.starts_with(&format!("{root}/")) {
+    if Path::new(&dir).starts_with(profiles_root(home)) || is_a_profile(home, &dir) {
         return fallback;
     }
     dir
+}
+
+/// Whether `dir` is where a profile of this home has its files, under whatever name it is reached.
+fn is_a_profile(home: &Home, dir: &str) -> bool {
+    let dir = resolved(Path::new(dir));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    dir.starts_with(resolved(&home.root().join("profiles")))
+        || Registry::read(&home.registry(), &cwd)
+            .0
+            .profiles
+            .iter()
+            .filter_map(Profile::dir)
+            .any(|recorded| resolved(Path::new(recorded)) == dir)
 }
 
 #[must_use]
@@ -60,4 +76,46 @@ pub fn config_file_path(env: &Env) -> PathBuf {
 pub fn canon(raw: &str) -> String {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     canonical_config_dir(raw, &cwd).unwrap_or_else(|_| raw.trim_end_matches('/').to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::test_support::Scratch;
+
+    /// The shared setup as a `cdeck` sees it that was started with `CLAUDE_CONFIG_DIR=dir`.
+    fn shared_from(scratch: &Scratch, dir: &Path) -> String {
+        let env = Env::from_pairs([
+            ("HOME", scratch.path("home").to_str().unwrap()),
+            ("CLAUDE_CONFIG_DIR", dir.to_str().unwrap()),
+        ]);
+        default_config_dir(&scratch.home, &env)
+    }
+
+    #[test]
+    fn a_recorded_profile_outside_the_profiles_folder_is_not_the_shared_setup() {
+        let scratch = Scratch::new();
+        let kept = scratch.path("elsewhere/work/home");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::create_dir_all(scratch.home.root()).unwrap();
+        assert_eq!(shared_from(&scratch, &kept), canon(kept.to_str().unwrap()));
+
+        let record = serde_json::json!({"version": 2, "profiles": {"work": {
+            "name": "work", "provider": "anthropic", "createdAt": "2026-12-19T11:22:58.147Z",
+            "login": {"dir": canon(kept.to_str().unwrap())}}}});
+        std::fs::write(scratch.home.registry(), record.to_string()).unwrap();
+        assert_eq!(shared_from(&scratch, &kept), canon(&scratch.default_dir()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_reached_by_the_old_folder_name_is_not_the_shared_setup() {
+        let scratch = Scratch::new();
+        std::fs::create_dir_all(scratch.home.root().join("profiles/work/home")).unwrap();
+        std::os::unix::fs::symlink(scratch.home.root(), scratch.path("before")).unwrap();
+        assert_eq!(
+            shared_from(&scratch, &scratch.path("before/profiles/work/home")),
+            canon(&scratch.default_dir())
+        );
+    }
 }

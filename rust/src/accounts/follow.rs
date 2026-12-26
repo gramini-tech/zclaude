@@ -24,6 +24,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
+use crate::model::spelling::resolved;
 use crate::providers::ProviderId;
 
 /// Events closer together than this are one change (an editor's save is several).
@@ -160,10 +161,6 @@ impl std::ops::BitOrAssign for Touched {
         self.settings |= other.settings;
         self.ranking |= other.ranking;
     }
-}
-
-fn resolved(dir: &Path) -> PathBuf {
-    crate::model::spelling::real(dir).unwrap_or_else(|_| dir.to_owned())
 }
 
 impl Followed {

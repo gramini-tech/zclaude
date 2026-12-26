@@ -15,6 +15,12 @@ pub fn real(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     path.as_ref().canonicalize().map(plain)
 }
 
+/// Where `path` leads once its links are followed, or as given when it does not exist.
+#[must_use]
+pub fn resolved(path: &Path) -> PathBuf {
+    real(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Without the mark in front, where the path means the same without it: a drive's, not too long.
 fn plain(path: PathBuf) -> PathBuf {
     const LONGEST: usize = 260;

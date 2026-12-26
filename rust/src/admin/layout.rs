@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::model::paths::Home;
+use crate::model::spelling::resolved;
 
 /// How the running binary was installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,12 +44,6 @@ pub fn bin_dir(home: &Home) -> PathBuf {
 #[must_use]
 pub fn managed_binary(home: &Home) -> PathBuf {
     bin_dir(home).join(binary_name())
-}
-
-/// `path` with its links followed, or as given when it does not exist.
-#[must_use]
-pub fn resolved(path: &Path) -> PathBuf {
-    crate::model::spelling::real(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// How the binary at `exe` was installed (both sides resolved, so a home reached through a link still matches).

@@ -502,11 +502,11 @@ fn self_uninstall(parsed: &Parsed, env: &Env, home: &Home) -> Outcome {
 /// The folder an uninstall may delete: the default `~/.cdeck`, or one that holds a file only
 /// cdeck writes. `CDECK_HOME=$HOME`, `.` or a shared folder is refused before anything goes.
 fn guard_home(home: &Home, env: &Env) -> Result<(), CliError> {
-    let root = layout::resolved(home.root());
+    let root = crate::model::spelling::resolved(home.root());
     let user = env
         .pick("HOME")
         .or_else(|| env.pick("USERPROFILE"))
-        .map(|u| layout::resolved(Path::new(u)));
+        .map(|u| crate::model::spelling::resolved(Path::new(u)));
     let refuse = |why: &str| {
         CliError::usage(format!(
             "{} is not a folder cdeck made ({why}); nothing was removed.",
