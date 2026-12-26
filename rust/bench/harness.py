@@ -22,7 +22,10 @@ is a list of globs under the run's folder (`stdout` holds what the command print
 shell lines run in the clone before the work. A task's `restore` are shell lines run there after the work and before the
 checks: they put back what git does not hold and a run may have cleaned away. An arm's `between` is a command run after
 each story of a chain but the last, where the work ran. Its `notes` is a JSON file that the run leaves: its numbers replace the record's. A task's `arm` gives
-an arm other settings for that task alone. `checks_at_once` checks of a step run together; with more than one, no check
+an arm other settings for that task alone. The plan's `room` leaves the account to its owner: `read` is a command that
+prints {window: {"pct", "resets"}}, `at_most` what of each may be used when a run starts, and `patience` how many seconds
+a reset is waited for before the runner stops instead. An arm's `go_on` is the command that takes up a run which the
+provider cut short, once there is room; its time does not count while it waits. `checks_at_once` checks of a step run together; with more than one, no check
 may change the clone.
 """
 
@@ -54,6 +57,10 @@ MARK = ".bench-run"
 # `provider`: the run failed at a request that the provider refused, whichever arm it was.
 FINAL = ("done", "failed", "timeout", "tokens")
 PROVIDER_TRIES = 3
+# How old a reading of the account's windows may be, and how often a run is taken up again.
+ROOM_S = 300
+GO_ON_TRIES = 5
+GO_ON = "The provider had no room for a while. Go on with the work where it stopped."
 ADDED = ("model_calls", "turns", "tool_calls", "calling_turns", "interruptions", "owner_corrections",
          "asks", "standing_still_ms", "failed_edits", "re_reads", "read_only_after_read_only",
          "done_without_run", "cache_misses")
@@ -120,32 +127,77 @@ def stamp(plan: dict) -> str:
 
 
 def order(plan: dict, pilot: bool) -> list[tuple[str, str, int]]:
-    """(task, arm, repeat): shuffled within each arm, then dealt an arm at a time, in a new order a round."""
+    """(task, arm, repeat): the first repeat of every task under the two arms of the first comparison, which answers
+    most for the least, then the other arms, then the next repeat; what is no pair comes last. Each of these is
+    shuffled within an arm and dealt an arm at a time."""
     rng = random.Random(plan.get("seed", 1))
     trial = plan.get("pilot", {}) if pilot else {}
     tasks = plan["tasks"]
     if pilot:
         chosen = trial.get("tasks", 2)
         tasks = [t for t in tasks if t["id"] in chosen] if isinstance(chosen, list) else tasks[:chosen]
-    piles: dict[str, list] = {}
+    main = [plan["comparisons"][0][k] for k in ("base", "treat")] if plan.get("comparisons") else list(plan["arms"])
+    rounds: dict[tuple, dict[str, list]] = {}
     for name in trial.get("arms") or list(plan["arms"]):
         arm = plan["arms"][name]
-        pile = []
         for task in tasks:
             if task.get("arms") and name not in task["arms"]:
                 continue
             repeats = trial.get("repeats") or task.get("repeats") or arm.get("repeats") or plan.get("repeats", 3)
-            pile += [(task["id"], name, r) for r in range(1, repeats + 1)]
-        rng.shuffle(pile)
-        piles[name] = pile
+            for repeat in range(1, repeats + 1):
+                piles = rounds.setdefault((task.get("kind", "paired") != "paired", repeat, name not in main), {})
+                piles.setdefault(name, []).append((task["id"], name, repeat))
     dealt = []
-    while any(piles.values()):
-        names = [n for n, p in piles.items() if p]
-        rng.shuffle(names)
-        if dealt and len(names) > 1 and names[0] == dealt[-1][1]:
-            names.append(names.pop(0))
-        dealt += [piles[n].pop() for n in names]
+    for _, piles in sorted(rounds.items()):
+        for pile in piles.values():
+            rng.shuffle(pile)
+        while names := [n for n, pile in piles.items() if pile]:
+            rng.shuffle(names)
+            if dealt and len(names) > 1 and names[0] == dealt[-1][1]:
+                names.append(names.pop(0))
+            dealt += [piles[n].pop() for n in names]
     return dealt
+
+
+class Room:
+    """What is left of the account's windows for a run to start."""
+
+    def __init__(self, plan: dict, say=print, sleep=time.sleep):
+        self.rule, self.say, self.sleep = plan.get("room"), say, sleep
+        self.lock, self.read_at, self.known = threading.Lock(), 0.0, None
+
+    def until(self) -> float:
+        """When there is room again; 0 when there is now. Windows that cannot be read are not taken for empty."""
+        if not self.rule:
+            return 0.0
+        with self.lock:
+            if self.known is None or time.time() - self.read_at > ROOM_S:
+                try:
+                    said = subprocess.run(self.rule["read"], capture_output=True, text=True, timeout=60, check=True)
+                    self.known = json.loads(said.stdout)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    self.known = None
+                self.read_at = time.time()
+            if self.known is None:
+                return time.time() + ROOM_S
+            if any(name not in self.known for name in self.rule["at_most"]):
+                return time.time() + ROOM_S
+            full = [self.known[name]["resets"] for name, limit in self.rule["at_most"].items()
+                    if self.known[name]["pct"] > limit]
+            return max([*full, time.time() + 1]) if full else 0.0
+
+    def wait(self) -> bool:
+        """Until there is room; no when that is further away than the plan's patience."""
+        told = False
+        while till := self.until():
+            left = till - time.time()
+            if left > self.rule.get("patience", 6 * 3600):
+                return False
+            if not told:
+                self.say(f"waiting for room until {time.strftime('%d %b %H:%M', time.localtime(till))}")
+                told = True
+            self.sleep(min(max(left, 1), ROOM_S))
+        return True
 
 
 def fill(value, places: dict):
@@ -426,7 +478,8 @@ def command_of(arm: dict, argv: list, places: dict, clone_at: Path, run_at: Path
     return full, name, dict(os.environ)
 
 
-def run_one(plan: dict, unit: tuple, *, reader, prepare=clone, keep: bool = False, poll: float = POLL_S) -> dict:
+def run_one(plan: dict, unit: tuple, *, reader, prepare=clone, keep: bool = False, poll: float = POLL_S,
+            room: Room | None = None) -> dict:
     task_id, arm_name, repeat = unit
     task = next(t for t in plan["tasks"] if t["id"] == task_id)
     arm = {**plan["arms"][arm_name], **task.get("arm", {}).get(arm_name, {})}
@@ -479,8 +532,16 @@ def run_one(plan: dict, unit: tuple, *, reader, prepare=clone, keep: bool = Fals
                             container=name, meter=meter, tokens=limits.get("tokens"), poll=poll)
             row["forced_kill"] = True
         seconds += ran["seconds"]
-        if ran["peak_mb"] is not None:
-            peak = max(peak or 0.0, ran["peak_mb"])
+        peak = most(peak, ran["peak_mb"])
+        while (not ran["why"] and ran["exit"] and room and arm.get("go_on") and ledger and refused_last(ledger)
+               and row.get("taken_up", 0) < GO_ON_TRIES and room.wait()):
+            row["taken_up"] = row.get("taken_up", 0) + 1
+            places["prompt"] = GO_ON
+            argv, name, env = command_of(arm, arm["go_on"], places, at, folder)
+            ran = supervise(argv, cwd=at, env=env, out=folder / "stdout", seconds=max(limits["seconds"] - seconds, 0),
+                            container=name, meter=meter, tokens=limits.get("tokens"), poll=poll)
+            seconds += ran["seconds"]
+            peak = most(peak, ran["peak_mb"])
         why, code = ran["why"], ran["exit"]
         if why == "infra":
             return {**row, "status": "infra", "error": ran["error"]}
@@ -532,6 +593,10 @@ def run_one(plan: dict, unit: tuple, *, reader, prepare=clone, keep: bool = Fals
             "tokens_from": "ledger" if total else "record" if measured.get("weighted_tokens") is not None else None,
             "window_points": None if None in window else round(window[1] - window[0], 2),
             "patch": str(patch_of) if patch_of.is_file() else None, "records": len(paths), **measured}
+
+
+def most(*values: float | None) -> float | None:
+    return max((v for v in values if v is not None), default=None)
 
 
 def noted(arm: dict, places: dict) -> dict:
@@ -593,13 +658,13 @@ def run_all(plan: dict, units: list, *, reader, prepare=clone, keep=False, allow
     say(f"{len(units)} runs, {len(units) - len(todo)} done before, {len(todo)} to go")
     out.parent.mkdir(parents=True, exist_ok=True)
     locks = {t["id"]: threading.Lock() for t in plan["tasks"]}
-    bad = 0
+    bad, room = 0, Room(plan, say)
 
     def one(unit: tuple) -> dict:
         try:
             with locks[unit[0]]:
                 baseline(next(t for t in plan["tasks"] if t["id"] == unit[0]), plan, prepare)
-            return run_one(plan, unit, reader=reader, prepare=prepare, keep=keep, poll=poll)
+            return run_one(plan, unit, reader=reader, prepare=prepare, keep=keep, poll=poll, room=room)
         except (OSError, Problem, subprocess.SubprocessError) as error:
             return {"task": unit[0], "arm": unit[1], "repeat": unit[2], "plan": stamp(plan), "status": "infra",
                     "error": str(error)}
@@ -612,10 +677,18 @@ def run_all(plan: dict, units: list, *, reader, prepare=clone, keep=False, allow
                     say(f"stopped: {spent:.0f} weighted tokens, the plan's limit is {ceiling}; {len(waiting)} not run")
                     waiting = []
                     break
+                if room.until():
+                    if running:
+                        break
+                    if not room.wait():
+                        say(f"stopped: the account has no room for a long while; {len(waiting)} not run, start again then")
+                        waiting = []
+                        break
                 running.add(pool.submit(one, waiting.pop(0)))
             if not running:
                 break
-            done, running = concurrent.futures.wait(running, return_when=concurrent.futures.FIRST_COMPLETED)
+            done, running = concurrent.futures.wait(running, timeout=ROOM_S if waiting else None,
+                                                    return_when=concurrent.futures.FIRST_COMPLETED)
             for future in done:
                 row = future.result()
                 spent += row.get("weighted_tokens") or 0
@@ -964,7 +1037,10 @@ def self_test() -> int:
         units = order(plan, False)
         checks.append(("every run once", sorted(units), sorted({*units})))
         checks.append(("runs", len(units), 12))
-        checks.append(("arms alternate", all(a[1] != b[1] for a, b in zip(units, units[1:])), True))
+        first = [u for u in units if u[1] != "Z"]
+        checks.append(("the compared arms alternate", all(a[1] != b[1] for a, b in zip(first[:4], first[1:4])), True))
+        checks.append(("the first repeat first, the compared arms before the other",
+                       [(u[2], u[1] == "Z") for u in units], sorted((u[2], u[1] == "Z") for u in units)))
         checks.append(("the seed keeps the order", order(plan, False), units))
         checks.append(("pilot", sorted(u[1] for u in order(plan, True)), ["A", "B"]))
         quiet: list[str] = []
@@ -1019,6 +1095,30 @@ def self_test() -> int:
         [ended] = read_results(small["_out"])
         checks.append(("it is run again, and counted", (ended["status"], ended["ended_by_provider"], ended["lost_tokens"]),
                        ("provider", 3, 14)))
+        state = scratch / "windows.json"
+        reading = [python, "-c", f"print(open(r'{state}').read())"]
+        state.write_text(json.dumps({"week": {"pct": 90, "resets": time.time() + 90_000}}), encoding="utf-8")
+        heard: list[str] = []
+        kept = {**small, "room": {"read": reading, "at_most": {"week": 80}}, "_out": scratch / "r.jsonl"}
+        run_all(kept, [("one", "A", 1)], reader=StandIn, prepare=copy, poll=0.05, say=heard.append)
+        checks.append(("no room for days stops it and runs nothing", (heard[-1][:8], read_results(kept["_out"])), ("stopped:", [])))
+        slept: list[float] = []
+
+        def opens(seconds: float) -> None:
+            slept.append(seconds)
+            state.write_text(json.dumps({"week": {"pct": 2, "resets": 0}}), encoding="utf-8")
+            room.read_at = 0.0
+
+        room = Room(kept, heard.append, opens)
+        state.write_text(json.dumps({"week": {"pct": 90, "resets": time.time() + 60}}), encoding="utf-8")
+        checks.append(("a near reset is waited for", (room.wait(), len(slept), 50 < slept[0] <= 60), (True, 1, True)))
+        checks.append(("what cannot be read is no room", Room({"room": {"read": ["no-such-program"], "at_most": {}}}).until() > 0, True))
+        checks.append(("nor is a window that is not named", Room({"room": {**kept["room"], "at_most": {"day": 1}}}).until() > 0, True))
+        cut = {**arm("works"), "ledger": str(scratch / "cut.jsonl"), "go_on": arm("works")["run"]}
+        cut["run"] = [python, "-c", f"open(r'{scratch / 'cut.jsonl'}', 'w').write('{last}'); raise SystemExit(1)"]
+        taken = run_one({**kept, "arms": {"A": cut}}, ("one", "A", 1), reader=StandIn, prepare=copy, poll=0.05, room=room)
+        checks.append(("a run that was cut short is taken up", (taken["taken_up"], taken["accepted"], taken["status"]),
+                       (1, True, "done")))
         checks.append(("no ledger is not zero", ledger_totals(scratch / "none", StandIn.weigh), None))
         marks = scratch / "marks"
         touch = f'"{python}" -c "import pathlib; pathlib.Path(r\'{marks}\').open(\'a\').write(\'s\')"'
