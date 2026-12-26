@@ -164,6 +164,12 @@ fn a_store_that_refuses_keeps_its_secrets_and_the_daemon_moves_them_later() {
     let moved = w.adopt();
     assert_eq!(moved.secrets, 0);
     assert!(!moved.left.is_empty() && pending(&w.home()));
+    assert!(
+        moved_line(&moved)
+            .unwrap()
+            .starts_with("Moved zclaude's folder")
+    );
+    assert_eq!(moved_line(&w.adopt()), None, "nothing moved this time");
     *w.keychain.shut_out.lock().unwrap() = false;
     assert!(w.item("zclaude", "zai:work"), "kept until it is moved");
     assert!(finish_secrets(&w.home(), &w.env, &w.keychain));

@@ -118,18 +118,24 @@ pub struct Moved {
     pub renewal: bool,
     pub shims: bool,
     pub extension: bool,
+    /// Where the folder was; `None` when an earlier move is being finished.
+    pub folder: Option<PathBuf>,
     pub mcp: usize,
     pub secrets: usize,
     /// What could not be done, each with what to do about it.
     pub left: Vec<String>,
 }
 
-/// Said after a move.
+/// Said after a move; nothing where an earlier one had left nothing to do.
 #[must_use]
-pub fn moved_line(secrets: usize) -> String {
-    format!(
-        "Moved zclaude's folder, services and {secrets} secrets to cdeck. ~/.zclaude and ~/.cdeck are one folder now, so nobody signs in again and open sessions go on."
-    )
+pub fn moved_line(moved: &Moved) -> Option<String> {
+    let secrets = moved.secrets;
+    if moved.folder.is_some() {
+        return Some(format!(
+            "Moved zclaude's folder, services and {secrets} secrets to cdeck. ~/.zclaude and ~/.cdeck are one folder now, so nobody signs in again and open sessions go on."
+        ));
+    }
+    (secrets > 0).then(|| format!("Moved the {secrets} secrets that were left of zclaude's."))
 }
 
 /// Said after going back.
@@ -195,6 +201,7 @@ pub fn adopt<K: Keychain>(home: &Home, machine: &Machine<'_, K>) -> io::Result<M
     if let Some(old) = &old {
         move_folder(old, home.root())?;
     }
+    moved.folder = old;
     fs::write(home.root().join(SECRETS_LEFT), "")?;
     rename_settings(home, &OLD, &NEW)?;
     let bin = home.root().join("bin");

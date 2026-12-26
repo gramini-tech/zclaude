@@ -361,7 +361,9 @@ fn adopt_former(env: &Env, home: &Home) -> Result<adopt::Moved, CliError> {
         return Ok(adopt::Moved::default());
     }
     let moved = adopt::adopt(home, &live_machine(env, &LiveEditors { env }))?;
-    success(&adopt::moved_line(moved.secrets));
+    if let Some(line) = adopt::moved_line(&moved) {
+        success(&line);
+    }
     for what in &moved.left {
         warn(what);
     }
