@@ -14,7 +14,7 @@ use crate::model::jsonc::{indent_of, insert_property, quoted, remove_property, s
 use crate::model::store;
 
 use crate::launch::envs::Vars;
-use crate::launch::shims::WRAPPER_SHIM;
+use crate::launch::shims::WRAPPER_NAME;
 
 pub const WRAPPER_SETTING: &str = "claudeCode.claudeProcessWrapper";
 
@@ -85,11 +85,15 @@ pub(crate) fn settings_path(vars: &Vars, data_dir: &str) -> PathBuf {
     config.join(data_dir).join("User/settings.json")
 }
 
-/// Whether a wrapper path is cdeck's, and so ours to replace or remove: it ends in the
-/// wrapper's own file name.
+/// Whether a wrapper path is cdeck's, and so ours to replace or remove: it ends in the wrapper's own
+/// file name (`.exe` on Windows, where it was a batch file until 0.6.7).
 fn is_our_wrapper(value: &str) -> bool {
     let last = value.rsplit(['/', '\\']).next().unwrap_or(value);
-    last == WRAPPER_SHIM
+    let name = [".exe", ".cmd"]
+        .iter()
+        .find_map(|end| last.strip_suffix(end))
+        .unwrap_or(last);
+    name == WRAPPER_NAME
 }
 
 /// The settings text with the wrapper set to `wrapper`, or removed with `None`.
@@ -300,7 +304,10 @@ mod tests {
     #[test]
     fn only_our_own_file_name_is_our_wrapper() {
         assert!(is_our_wrapper(W));
-        assert!(is_our_wrapper(&format!("C:\\h\\bin\\{WRAPPER_SHIM}")));
+        for end in ["", ".exe", ".cmd"] {
+            let at = format!("C:\\h\\old\\bin\\{WRAPPER_NAME}{end}");
+            assert!(is_our_wrapper(&at), "{at}");
+        }
         assert!(!is_our_wrapper("/h/bin/claude-vscode-wrapper.exe.bak"));
         assert!(!is_our_wrapper("/h/bin/my-claude-vscode-wrapper"));
         assert!(!is_our_wrapper("/h/bin/claude-vscode-wrapper-2"));

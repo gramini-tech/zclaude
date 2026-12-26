@@ -272,6 +272,7 @@ fn serve(rest: &[&str]) -> Result<()> {
         &Env::process(),
         &cdeck::model::keychain::SystemKeychain,
     );
+    cdeck::former::node::remove_program(&home);
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?

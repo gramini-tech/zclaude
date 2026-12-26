@@ -9,6 +9,7 @@
 
 pub mod adopt;
 pub mod ledger;
+pub mod node;
 
 use http::{HeaderName, Request, Uri};
 

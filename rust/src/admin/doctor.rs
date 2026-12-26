@@ -568,13 +568,12 @@ fn newer_release(home: &Home, env: &Env, current: &str) -> Value {
 }
 
 fn old_node_install(home: &Home) -> Option<Value> {
-    let app = home.root().join("app");
-    app.is_dir().then(|| {
+    crate::former::node::program(home).map(|app| {
         check(
             "node-install",
             "warn",
-            format!("the old Node install is still at {}", app.display()),
-            Some("Remove it once this install is verified."),
+            format!("the old Node version is still at {}", app.display()),
+            Some("An open session runs on it. It goes when the daemon next starts without one: `cdeck setup services --restart`."),
         )
     })
 }

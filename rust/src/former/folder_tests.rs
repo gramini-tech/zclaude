@@ -70,3 +70,15 @@ fn removing_the_folder_leaves_neither_name() {
         assert!(fs::symlink_metadata(at).is_err(), "{}", at.display());
     }
 }
+
+#[test]
+fn a_machine_that_moved_with_the_batch_files_of_the_node_version_is_not_done() {
+    let f = folder();
+    move_folder(&f.old, f.home.root()).unwrap();
+    assert!(!pending(&f.home));
+    let batch = f.home.root().join("bin/claude-vscode-wrapper.cmd");
+    fs::write(&batch, "node.exe zclaude.js").unwrap();
+    assert!(pending(&f.home));
+    crate::former::node::remove_shims(&f.home);
+    assert!(!batch.exists() && !pending(&f.home));
+}

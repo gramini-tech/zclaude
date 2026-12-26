@@ -163,7 +163,8 @@ fn a_store_that_refuses_keeps_its_secrets_and_the_daemon_moves_them_later() {
     *w.keychain.shut_out.lock().unwrap() = true;
     let moved = w.adopt();
     assert_eq!(moved.secrets, 0);
-    assert!(!moved.left.is_empty() && pending(&w.home()));
+    assert_eq!(moved.left.len(), 1, "said once: {:?}", moved.left);
+    assert!(pending(&w.home()));
     assert!(
         moved_line(&moved)
             .unwrap()

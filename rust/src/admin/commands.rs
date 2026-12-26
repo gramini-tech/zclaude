@@ -352,6 +352,7 @@ fn self_install(env: &Env, home: &Home) -> Outcome {
         info("`cdeck setup services` starts the daemon.");
     }
     put_back(env, home, &done.binary, &moved);
+    crate::former::node::remove_program(home);
     Ok(exit::OK)
 }
 

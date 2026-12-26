@@ -131,8 +131,12 @@ pub struct Moved {
 pub fn moved_line(moved: &Moved) -> Option<String> {
     let secrets = moved.secrets;
     if moved.folder.is_some() {
+        let with = match secrets {
+            0 => "folder and services".to_owned(),
+            _ => format!("folder, services and {secrets} secrets"),
+        };
         return Some(format!(
-            "Moved zclaude's folder, services and {secrets} secrets to cdeck. ~/.zclaude and ~/.cdeck are one folder now, so nobody signs in again and open sessions go on."
+            "Moved zclaude's {with} to cdeck. ~/.zclaude and ~/.cdeck are one folder now, so nobody signs in again and open sessions go on."
         ));
     }
     (secrets > 0).then(|| format!("Moved the {secrets} secrets that were left of zclaude's."))
@@ -166,6 +170,7 @@ pub fn pending(home: &Home) -> bool {
     to_move(home).is_some()
         || home.root().join("bin").join(binary(&OLD)).exists()
         || home.root().join(SECRETS_LEFT).exists()
+        || super::node::has_shims(home)
 }
 
 /// The old version's folder where it is still a place of its own.
@@ -205,13 +210,18 @@ pub fn adopt<K: Keychain>(home: &Home, machine: &Machine<'_, K>) -> io::Result<M
     fs::write(home.root().join(SECRETS_LEFT), "")?;
     rename_settings(home, &OLD, &NEW)?;
     let bin = home.root().join("bin");
-    moved.shims = bin.join("claude").exists() || bin.join("claude.exe").exists();
+    moved.shims = bin.join("claude").exists()
+        || bin.join("claude.exe").exists()
+        || super::node::has_shims(home);
+    super::node::remove_shims(home);
     clear_traces(&OLD, home, machine, &mut moved);
     put_back(home)?;
     let secrets = move_secrets(home, machine.env, machine.keychain, &OLD, &NEW);
     settle_secrets(home, machine.keychain.is_there(machine.env), &secrets);
     moved.secrets = secrets.moved;
-    moved.left.extend(secrets.left);
+    moved
+        .left
+        .extend(secrets.what_is_left("The daemon moves the secrets when it starts."));
     Ok(moved)
 }
 
@@ -227,7 +237,11 @@ pub fn restore<K: Keychain>(home: &Home, machine: &Machine<'_, K>) -> io::Result
     let _ = crate::service::system::stop_daemon(home);
     let secrets = move_secrets(home, machine.env, machine.keychain, &NEW, &OLD);
     moved.secrets = secrets.moved;
-    moved.left.extend(secrets.left);
+    moved.left.extend(
+        secrets.what_is_left(
+            "The secrets keep cdeck's names: move back in the machine's own terminal.",
+        ),
+    );
     rename_settings(home, &NEW, &OLD)?;
     clear_traces(&NEW, home, machine, &mut moved);
     let _ = fs::remove_file(home.root().join(SECRETS_LEFT));
@@ -292,8 +306,11 @@ pub fn finish_secrets(home: &Home, env: &Env, keychain: &impl Keychain) -> bool 
     for what in &done.left {
         tracing::warn!(what, "a secret is still under the old name");
     }
+    if done.shut_out {
+        tracing::warn!("the secure store is shut: secrets are still under the old name");
+    }
     settle_secrets(home, keychain.is_there(env), &done);
-    done.left.is_empty()
+    done.is_all()
 }
 
 /// Return once [`finish_secrets`] has moved all, asking again after each `pause`: a Keychain that
@@ -306,7 +323,7 @@ pub fn await_secrets(home: &Home, env: &Env, keychain: &impl Keychain, pause: Du
 
 /// Drop the note that secrets are left once none is.
 fn settle_secrets(home: &Home, has_store: bool, done: &Secrets) {
-    if done.left.is_empty() && has_store {
+    if done.is_all() && has_store {
         let _ = fs::remove_file(home.root().join(SECRETS_LEFT));
     }
 }
@@ -578,6 +595,22 @@ fn drop_mcp(dir: &str, name: &Name) -> bool {
 struct Secrets {
     moved: usize,
     left: Vec<String>,
+    /// The store let this process read nothing: one fact, however many items there are.
+    shut_out: bool,
+}
+
+impl Secrets {
+    fn is_all(&self) -> bool {
+        self.left.is_empty() && !self.shut_out
+    }
+
+    /// What stayed, for the person, with what happens or is to do about a store that is shut.
+    fn what_is_left(self, if_shut_out: &str) -> Vec<String> {
+        let shut_out = self.shut_out.then(|| {
+            format!("The secure store is closed to this session (it came over SSH, or the store is locked). {if_shut_out}")
+        });
+        self.left.into_iter().chain(shut_out).collect()
+    }
 }
 
 /// Every item of ours the secure store can hold, as what follows the name in its service and
@@ -634,6 +667,7 @@ fn move_secrets(
         match move_secret(keychain, &old, &new, &account) {
             Ok(true) => done.moved += 1,
             Ok(false) => {}
+            Err(keychain::KeychainError::ShutOut(_)) => done.shut_out = true,
             Err(error) => done.left.push(format!("{old} ({account}): {error}")),
         }
     }
