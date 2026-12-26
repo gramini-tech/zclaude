@@ -475,6 +475,13 @@ pub fn shows(part: &str) -> Shows {
         .copied()
         .find(|a| !a.starts_with(['-', '+']))
         .unwrap_or_default();
+    // It says what it is, and checks nothing.
+    let mut said = rest.iter().filter(|a| !a.contains('>'));
+    if let (Some(only), None) = (said.next(), said.next())
+        && ["--version", "-V", "--help", "-h"].contains(only)
+    {
+        return Shows::Read;
+    }
     let stem = program.rsplit_once('.').map_or(program, |(stem, _)| stem);
     let script = by_name(stem);
     match program {
@@ -504,9 +511,8 @@ pub fn shows(part: &str) -> Shows {
             _ => Shows::Run,
         },
         "tsc" if has("--noEmit") => Shows::Lint,
-        "ruff" | "eslint" | "mypy" | "pyright" | "flake8" | "shellcheck" | "golangci-lint" => {
-            Shows::Lint
-        }
+        "ruff" | "eslint" | "mypy" | "pyright" | "basedpyright" | "flake8" | "shellcheck"
+        | "golangci-lint" => Shows::Lint,
         "rustfmt" | "prettier" if has("--check") => Shows::Lint,
         "make" if sub.is_empty() => Shows::Build,
         "make" | "just" => by_name(sub),
@@ -586,6 +592,8 @@ mod tests {
     fn a_command_is_known_by_what_it_is_for() {
         for (line, expected) in [
             ("ls -la && git status", Shows::Read),
+            ("uv run ruff --version 2>&1 | tail -1", Shows::Read),
+            ("basedpyright", Shows::Lint),
             ("curl -s http://localhost/x", Shows::Read),
             ("curl -X POST http://localhost/x", Shows::Run),
             ("cargo build", Shows::Build),

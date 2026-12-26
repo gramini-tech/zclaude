@@ -195,6 +195,9 @@ The program, its folder, its variables, its services and its extension are calle
   model.
 - The console's Overview lists every ranked account under Accounts, whoever its provider is.
 - [docs/harness.md](docs/harness.md) says what is in a session's log and what the daemon's session API takes.
+- A check that failed counts as passed once the same tool passes in the same folder on no less, however the command is
+  written. It used to need the same words, so work that was finished got `still fails` items on its list. Asking a tool for
+  its version is no check.
 - `pkill`, `killall` and `kill` stop what the session itself started without asking you. The question remains for a
   process that something else started, and names it.
 - A model that writes its tool calls out as text is asked to make them. Such a reply used to count as the final answer,

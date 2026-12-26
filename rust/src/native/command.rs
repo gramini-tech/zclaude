@@ -87,6 +87,20 @@ pub fn parts(command: &str) -> Vec<String> {
     scan(command).0.concat()
 }
 
+/// The parts that a line's end speaks for: those of its last statement, where a pipe fails with any
+/// of its programs. After an `||`, or beside something in the background, it speaks for none.
+#[must_use]
+pub fn decisive(command: &str) -> Vec<String> {
+    let bare = command
+        .replace("&&", "")
+        .replace("2>&1", "")
+        .replace("&>", "");
+    if bare.contains("||") || bare.contains('&') {
+        return vec![];
+    }
+    scan(command).0.pop().unwrap_or_default()
+}
+
 /// Whether a line that ended with `exit` has only answered: the search at its end found nothing, or
 /// was read no further. `grep "^not ok" log` ends with 1 when all is well. A search that is told to
 /// be quiet is asked for nothing but its end, so there it counts; and so does the end of every other

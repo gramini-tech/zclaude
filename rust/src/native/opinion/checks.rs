@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 
+use self::same::Red;
 use super::gates::{places, references};
 use super::{
     Shows, Step, Wants, Work, fired, is_check, is_scratch, prose, shows, shows_line, words,
@@ -15,6 +16,8 @@ use crate::session::block::Block;
 use crate::session::event::{Body, Call, ListChange, RunEnd, Was};
 use crate::session::ids::ItemId;
 use crate::session::reading::Glance;
+
+mod same;
 
 /// How many lines and names are shown.
 pub const SHOWN: usize = 5;
@@ -422,19 +425,21 @@ fn wide_rerun(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     Some(Note::new("04.5", Wants::Leave, vec![key], text))
 }
 
-/// The checks that failed in this turn and did not pass after.
+/// The checks that failed in this turn, and for which none that passed after answers. One that
+/// failed again in other words stands for both.
 fn left_red(work: &Work<'_>) -> Vec<String> {
-    let mut red: Vec<String> = Vec::new();
+    let mut red: Vec<(String, Red)> = Vec::new();
     for step in work.now() {
         let Some(key) = step.key().filter(|k| is_check(k)) else {
             continue;
         };
-        red.retain(|r| *r != key);
+        let command = step.command().unwrap_or_default();
+        red.retain_mut(|(r, left)| *r != key && !left.is_over(command));
         if is_failed(step) {
-            red.push(key);
+            red.push((key, Red::of(command)));
         }
     }
-    red
+    red.into_iter().map(|(key, _)| key).collect()
 }
 
 /// What was listed in this turn, is still open and is not named in the final message (01.27).

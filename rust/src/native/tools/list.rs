@@ -343,12 +343,18 @@ fn shown_by(
             .filter_map(|s| {
                 let command = s.command()?;
                 let end = command.floor_char_boundary(100);
-                Some(format!("`{}`", command.get(..end).unwrap_or_default()))
+                let number = s.shown.iter().find_map(|b| match b {
+                    Block::Output { pile, .. } => Some(format!("#{} ", pile.as_str())),
+                    _ => None,
+                });
+                let command = command.get(..end).unwrap_or_default();
+                Some(format!("{}`{command}`", number.unwrap_or_default()))
             })
             .take(5)
             .collect();
         return Err(format!(
-            "No command {evidence:?} has ended. The last ones: {}.",
+            "No command `{}` has ended. Name one as it was run, or by its number. The last ones: {}.",
+            evidence.chars().take(80).collect::<String>(),
             last.join(", ")
         ));
     };
@@ -594,7 +600,11 @@ mod tests {
             );
         }
         assert!(close(&cx, "i2", "#8").1.contains("only reads"));
-        assert!(close(&cx, "i2", "#9").1.contains("No command"));
+        let unknown = close(&cx, "i2", "#9").1;
+        assert!(
+            unknown.contains("No command") && unknown.contains("#8 `"),
+            "the last ones have their numbers: {unknown}"
+        );
         let (ok, out) = close(&cx, "i2", "#7");
         assert!(ok && out.contains("Closed i2 as checked."), "{out}");
     }
