@@ -654,13 +654,18 @@ mod lock {
     }
 
     #[test]
-    fn sync_sets_and_clears_a_lock_through_patch() {
+    fn a_synced_record_sets_and_lifts_a_lock() {
         let scratch = Scratch::new();
         add(&scratch, "work", "anthropic", &json!({}));
-        let given = json!({ "until": "2999-01-01T00:00:00.000Z", "why": "from the mini" });
-        let (reply, events) = call(&scratch, "PATCH", "profiles/work", json!({ "lock": given }));
+        let given = json!({ "until": "2999-01-01T00:00:00.000Z", "why": "from the studio" });
+        let (reply, events) = call(
+            &scratch,
+            "PUT",
+            "profiles/work/record",
+            json!({ "lock": given }),
+        );
         reply.unwrap();
-        assert_eq!(events, [json!({ "kind": "profiles", "lock": "work" })]);
+        assert_eq!(events, [json!({ "kind": "profiles", "name": "work" })]);
         assert_eq!(
             registry(&scratch)
                 .get("work")
@@ -670,10 +675,10 @@ mod lock {
                 .unwrap()
                 .why
                 .as_deref(),
-            Some("from the mini")
+            Some("from the studio")
         );
         assert_eq!(source(&scratch, "work"), "manual");
-        call(&scratch, "PATCH", "profiles/work", json!({ "lock": null }))
+        call(&scratch, "PUT", "profiles/work/record", json!({}))
             .0
             .unwrap();
         assert_eq!(registry(&scratch).get("work").unwrap().lock, None);
@@ -791,4 +796,24 @@ fn a_synced_record_leaves_what_is_this_machines_own() {
         let path = format!("profiles/{name}/record");
         assert!(call(&scratch, "PUT", &path, body).0.is_err());
     }
+}
+
+#[test]
+fn a_profile_that_could_not_be_made_leaves_nothing_behind() {
+    let scratch = Scratch::new();
+    let shared = std::path::PathBuf::from(crate::accounts::paths::default_config_dir(
+        &scratch.home,
+        &scratch.env,
+    ));
+    // A file where the shared setup's folder belongs: nothing can be linked to it.
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    std::fs::write(&shared, "").unwrap();
+    let new = json!({ "name": "work", "provider": "anthropic" });
+    assert!(call(&scratch, "POST", "profiles", new.clone()).0.is_err());
+    let root = scratch.home.root().join("profiles");
+    assert!(!root.join("work").exists());
+    std::fs::remove_file(&shared).unwrap();
+    call(&scratch, "POST", "profiles", new).0.unwrap();
+    assert!(root.join("work").exists());
+    assert!(!root.join("work-2").exists());
 }

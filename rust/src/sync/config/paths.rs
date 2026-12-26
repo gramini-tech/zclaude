@@ -78,7 +78,6 @@ pub fn claude_dir(env: &crate::model::env::Env) -> PathBuf {
 
 fn home_dir(env: &crate::model::env::Env) -> PathBuf {
     env.get("HOME")
-        .or_else(|| env.get("USERPROFILE"))
         .map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 

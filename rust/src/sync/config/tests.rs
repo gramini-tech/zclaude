@@ -1534,3 +1534,100 @@ fn settings_merge_follows_the_rules() {
     assert_eq!(merged.value, json!("sonnet"));
     assert!(merged.contested.is_empty());
 }
+
+/// A vault far away: every read takes a moment, and each file's first read fails when `fails`.
+struct Far<'a> {
+    vault: &'a MemoryDrive,
+    fails: bool,
+    /// How many reads are under way, the most there were, and which files were read.
+    now: std::sync::Mutex<(usize, usize, Vec<String>)>,
+}
+
+impl Drive for Far<'_> {
+    fn read(&self, id: &str) -> Result<String> {
+        let first = {
+            let mut now = self.now.lock().unwrap();
+            now.0 += 1;
+            now.1 = now.1.max(now.0);
+            let first = !now.2.iter().any(|seen| seen == id);
+            now.2.push(id.to_owned());
+            first
+        };
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        self.now.lock().unwrap().0 -= 1;
+        if first && self.fails {
+            return Err(SyncError::Drive("a read was cut".into()));
+        }
+        self.vault.read(id)
+    }
+    fn list(&self) -> Result<Vec<DriveFile>> {
+        self.vault.list()
+    }
+    fn create(&self, name: &str, text: &str) -> Result<String> {
+        self.vault.create(name, text)
+    }
+    fn update(&self, id: &str, text: &str) -> Result<()> {
+        self.vault.update(id, text)
+    }
+    fn remove(&self, id: &str) -> Result<()> {
+        self.vault.remove(id)
+    }
+    fn start_page_token(&self) -> Result<String> {
+        self.vault.start_page_token()
+    }
+    fn changes(&self, page_token: &str) -> Result<crate::sync::drive::Changes> {
+        self.vault.changes(page_token)
+    }
+}
+
+#[test]
+fn a_machine_that_joins_reads_its_files_several_at_a_time() {
+    let from = machine();
+    for n in 0..40 {
+        put(
+            &from,
+            &format!("skills/s{n}/SKILL.md"),
+            &format!("skill {n}"),
+        );
+    }
+    let vault = MemoryDrive::default();
+    run(&from, &vault, now());
+    let far = |fails| Far {
+        vault: &vault,
+        fails,
+        now: std::sync::Mutex::default(),
+    };
+    let joined = machine();
+    let drive = far(false);
+    round(&joined.home, &joined.env, &drive, &KEY()).unwrap();
+    for n in 0..40 {
+        let text = read(&joined, &format!("skills/s{n}/SKILL.md"));
+        assert_eq!(text, format!("skill {n}"));
+    }
+    let (_, most, mut seen) = drive.now.into_inner().unwrap();
+    assert!((2..=READERS).contains(&most), "{most} at once");
+    let all = seen.len();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), all, "no file is read twice");
+    // In step, a round reads no file again but the other machine's list.
+    let drive = far(false);
+    round(&joined.home, &joined.env, &drive, &KEY()).unwrap();
+    assert_eq!(drive.now.into_inner().unwrap().2.len(), 1);
+
+    // A read that was cut is made again when the file's turn comes.
+    let unlucky = machine();
+    let mut drive = far(true);
+    let list = vault.list().unwrap();
+    let list = list
+        .iter()
+        .find(|f| manifest::manifest_machine(&f.name).is_some());
+    drive
+        .now
+        .get_mut()
+        .unwrap()
+        .2
+        .push(list.unwrap().id.clone());
+    round(&unlucky.home, &unlucky.env, &drive, &KEY()).unwrap();
+    assert_eq!(read(&unlucky, "skills/s7/SKILL.md"), "skill 7");
+}

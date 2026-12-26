@@ -100,14 +100,31 @@ pub fn create_profile(
     let config_dir = free_config_dir(&validated, registry, home)?;
     let config_dir = config_dir.to_string_lossy().into_owned();
     mkdir_private(Path::new(&config_dir))?;
+    fill(home, env, registry, asked, now, &validated, &config_dir).inspect_err(|_| {
+        // Made a moment ago and held by no record: the next try finds the name free. What is
+        // linked in it stays where it is.
+        let made = Path::new(&config_dir);
+        let _ = std::fs::remove_dir_all(made.parent().unwrap_or(made));
+    })
+}
 
+/// Seed the folder of a new profile, link what it shares, and register it.
+fn fill(
+    home: &Home,
+    env: &Env,
+    registry: &mut Registry,
+    asked: &NewProfile,
+    now: Now,
+    name: &str,
+    config_dir: &str,
+) -> Result<(Profile, Applied), CreateError> {
     let default_dir = crate::accounts::paths::default_config_dir(home, env);
     let source = read_default_config(&default_dir);
-    write_seed(&config_dir, &build_seed(&source, asked.mcp, asked.trust))?;
-    let linked = apply_links(&plan_links(&default_dir, &config_dir, asked.share)?, now.ms)?;
+    write_seed(config_dir, &build_seed(&source, asked.mcp, asked.trust))?;
+    let linked = apply_links(&plan_links(&default_dir, config_dir, asked.share)?, now.ms)?;
 
     let entry = serde_json::json!({
-        "name": validated,
+        "name": name,
         "provider": asked.provider,
         "share": { "config": asked.share.0, "history": asked.share.1 },
         "dir": config_dir,

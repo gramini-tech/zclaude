@@ -56,11 +56,7 @@ fn mtime_ms(path: &Path) -> i64 {
 #[must_use]
 pub fn scan(env: &crate::model::env::Env) -> Snapshot {
     let root = claude_dir(env);
-    let home = env
-        .get("HOME")
-        .or_else(|| env.get("USERPROFILE"))
-        .unwrap_or_default()
-        .to_owned();
+    let home = env.get("HOME").unwrap_or_default().to_owned();
     let mut out = Snapshot::default();
     if !root.is_dir() {
         return out;
@@ -231,10 +227,7 @@ pub fn local_file(env: &crate::model::env::Env, entry: &str) -> Option<PathBuf> 
     if settings_key(entry).is_some() {
         return Some(claude_dir(env).join("settings.json"));
     }
-    let home = env
-        .get("HOME")
-        .or_else(|| env.get("USERPROFILE"))
-        .unwrap_or_default();
+    let home = env.get("HOME").unwrap_or_default();
     let relative = local_relative(entry, home);
     // The name is used as a path: nothing may climb out of the directory.
     if relative.split('/').any(|p| p == ".." || p.is_empty()) || relative.starts_with('/') {
@@ -306,10 +299,7 @@ pub fn apply(
 }
 
 fn home_of(env: &crate::model::env::Env) -> String {
-    env.get("HOME")
-        .or_else(|| env.get("USERPROFILE"))
-        .unwrap_or_default()
-        .to_owned()
+    env.get("HOME").unwrap_or_default().to_owned()
 }
 
 fn write_file(
@@ -444,10 +434,7 @@ pub fn is_home_token(path: &str) -> bool {
 #[must_use]
 pub fn fingerprint(env: &crate::model::env::Env) -> String {
     let root = claude_dir(env);
-    let home = env
-        .get("HOME")
-        .or_else(|| env.get("USERPROFILE"))
-        .unwrap_or_default();
+    let home = env.get("HOME").unwrap_or_default();
     let mut lines: Vec<String> = Vec::new();
     let mut note = |relative: String| {
         if synced(&entry_name(&relative, home)) {

@@ -20,6 +20,18 @@ fn spelled(name: String, windows: bool) -> String {
     }
 }
 
+/// `HOME`, on Windows too: a shell there may set it, and what Windows itself starts (the daemon,
+/// from its schedule) has only `USERPROFILE`. Every lookup here asks for `HOME`.
+fn at_home(mut vars: BTreeMap<String, String>, windows: bool) -> BTreeMap<String, String> {
+    if windows
+        && vars.get("HOME").is_none_or(String::is_empty)
+        && let Some(home) = vars.get("USERPROFILE").cloned()
+    {
+        vars.insert("HOME".to_owned(), home);
+    }
+    vars
+}
+
 impl Env {
     /// The program called `name` in one of the `PATH` folders (`.exe` too on Windows).
     #[must_use]
@@ -32,14 +44,15 @@ impl Env {
     /// The running process's environment (variables that are not UTF-8 are left out).
     #[must_use]
     pub fn process() -> Self {
-        Self::respelled(
+        Self::respelled(at_home(
             std::env::vars_os()
                 .filter_map(|(k, v)| {
                     let name = spelled(k.into_string().ok()?, cfg!(windows));
                     Some((name, v.into_string().ok()?))
                 })
                 .collect(),
-        )
+            cfg!(windows),
+        ))
     }
 
     /// A session the old version opened has its variables under the old name; one that is set
@@ -120,6 +133,19 @@ mod tests {
         assert_eq!(spelled("Path".to_owned(), true), "PATH");
         assert_eq!(spelled("ComSpec".to_owned(), true), "COMSPEC");
         assert_eq!(spelled("Path".to_owned(), false), "Path");
+    }
+
+    #[test]
+    fn home_is_known_where_windows_itself_starts_the_program() {
+        let of = |pairs: &[(&str, &str)], windows| {
+            let vars = Env::from_pairs(pairs.iter().copied()).vars;
+            at_home(vars, windows).remove("HOME")
+        };
+        let bare = [("USERPROFILE", r"C:\Users\robin")];
+        assert_eq!(of(&bare, true).as_deref(), Some(r"C:\Users\robin"));
+        assert_eq!(of(&bare, false), None);
+        let set = [("HOME", r"D:\robin"), ("USERPROFILE", r"C:\Users\robin")];
+        assert_eq!(of(&set, true).as_deref(), Some(r"D:\robin"));
     }
 
     #[test]

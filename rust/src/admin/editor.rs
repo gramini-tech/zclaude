@@ -78,11 +78,7 @@ pub fn packaged_version() -> Option<String> {
 /// Where an editor's CLI lives when it is not on `PATH` (a GUI install does not
 /// put `code` there until asked, so the app bundle is the second place to look).
 fn install_paths(editor: &Editor, env: &Env, os: &str) -> Vec<PathBuf> {
-    let home = PathBuf::from(
-        env.pick("HOME")
-            .or_else(|| env.pick("USERPROFILE"))
-            .unwrap_or("."),
-    );
+    let home = PathBuf::from(env.pick("HOME").unwrap_or("."));
     match os {
         "macos" => vec![
             PathBuf::from(format!(

@@ -505,7 +505,6 @@ fn guard_home(home: &Home, env: &Env) -> Result<(), CliError> {
     let root = crate::model::spelling::resolved(home.root());
     let user = env
         .pick("HOME")
-        .or_else(|| env.pick("USERPROFILE"))
         .map(|u| crate::model::spelling::resolved(Path::new(u)));
     let refuse = |why: &str| {
         CliError::usage(format!(

@@ -197,7 +197,7 @@ impl<M: Mind> Rig<M> {
         let name = crate::model::proc::run(&mut git, None, Duration::from_secs(5));
         let name = name.map(|ran| ran.stdout.trim().to_owned()).ok();
         let login = env.pick("USER").or_else(|| env.pick("USERNAME"));
-        let home = env.pick("HOME").or_else(|| env.pick("USERPROFILE"));
+        let home = env.pick("HOME");
         let path = env.pick("PATH").map(std::env::split_paths);
         Self {
             mind,

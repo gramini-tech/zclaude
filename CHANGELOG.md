@@ -19,7 +19,12 @@ The program, its folder, its variables, its services and its extension are calle
   goes straight to its accounts.
 - A machine that joins takes over the vault's profiles whole: name, limits, lock, and what each shares. Up to now the
   first one stopped the round with "Rename needs the current name and the new one", and a field taken away on one
-  machine stayed on the others. A model server that is out of reach at that moment no longer stops it either. A profile that has to make room for one of the vault's is renamed as announced.
+  machine stayed on the others. A model server that is out of reach at that moment no longer stops it either. A profile
+  that has to make room for one of the vault's is renamed as announced.
+- A machine that joins reads its skills, rules and hooks from the vault eight files at a time; one by one, a few hundred
+  took many minutes, and every other round waited.
+- On Windows the daemon knows its user's home folder. Windows starts it without `HOME`, so a new profile was refused with
+  "Access is denied". A profile that could not be made leaves no folder behind.
 - A Windows machine can join over SSH. Windows opens its Credential Manager to nobody signed in that way, so sync then
   keeps its sign-in and its keys in `~/.cdeck/sync/secrets.json`, a file in the user's own folder.
 - A question to you stands at the end of the conversation on the team's page, at its full height, with what led to it

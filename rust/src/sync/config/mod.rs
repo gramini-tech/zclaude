@@ -22,6 +22,7 @@ pub mod watch;
 mod tests;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::model::env::Env;
 use crate::model::lock::{Lock, Policy};
@@ -35,6 +36,9 @@ use crate::sync::state::{self, lock_path, sync_dir};
 
 use files::Local;
 use manifest::{Agreed, Entry, Manifest, Record, Winner};
+
+/// How many files are read from the vault at once.
+const READERS: usize = 8;
 
 /// How long a blob no manifest names stays in the vault (owner, 21 Dec 2026: 30 days). The
 /// vault keeps no time of its own, so the clock is the collector's: each machine notes, per
@@ -125,6 +129,7 @@ pub(crate) fn run_locked_at(
             names.push(name.clone());
         }
     }
+    work.fetch_ahead(&view, &local, &record);
     let settings_blind = local.unreadable.iter().any(|u| u == "settings.json");
     for name in &names {
         if local.unreadable.contains(name) || (settings_blind && name.starts_with("settings.json#"))
@@ -264,6 +269,50 @@ impl Work<'_> {
         let bytes = manifest::open_blob(&self.drive.read(&text.id)?, sha, self.key)?;
         self.blobs.insert(sha.to_owned(), bytes.clone());
         Ok(bytes)
+    }
+
+    /// Read what this round will take from the vault, several files at a time: a machine that has
+    /// just joined takes hundreds, a second each. One that fails here is read again when its turn
+    /// comes, and that failure counts.
+    fn fetch_ahead(&mut self, view: &[(String, Winner)], local: &files::Snapshot, record: &Record) {
+        let mut wanted: Vec<(&str, &str)> = Vec::new();
+        for (name, w) in view.iter().filter(|(name, _)| paths::synced(name)) {
+            let Some(sha) = w.entry.blob.as_deref() else {
+                continue;
+            };
+            let known = record.agreed(name).is_some_and(|a| a.h == w.entry.h);
+            let here = || local.get(name).map(|m| manifest::sha256(&m.content));
+            if !known && here().as_deref() != Some(sha) && !wanted.iter().any(|(s, _)| *s == sha) {
+                let blob = manifest::blob_name(sha);
+                if let Some(file) = self.listing.iter().find(|f| f.name == blob) {
+                    wanted.push((sha, &file.id));
+                }
+            }
+        }
+        let next = AtomicUsize::new(0);
+        let (drive, key, wanted) = (self.drive, self.key, &wanted);
+        let read = || {
+            let mut got = Vec::new();
+            while let Some((sha, id)) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let opened = drive
+                    .read(id)
+                    .and_then(|text| manifest::open_blob(&text, sha, key).map_err(Into::into));
+                if let Ok(bytes) = opened {
+                    got.push(((*sha).to_owned(), bytes));
+                }
+            }
+            got
+        };
+        let got: Vec<_> = std::thread::scope(|scope| {
+            let readers: Vec<_> = (0..READERS.min(wanted.len()))
+                .map(|_| scope.spawn(read))
+                .collect();
+            readers
+                .into_iter()
+                .flat_map(|reader| reader.join().unwrap_or_default())
+                .collect()
+        });
+        self.blobs.extend(got);
     }
 
     fn has_blob(&self, sha: &str) -> bool {
@@ -787,12 +836,7 @@ impl Work<'_> {
         content: &[u8],
         side: &str,
     ) -> Result<std::path::PathBuf> {
-        let home = self
-            .env
-            .get("HOME")
-            .or_else(|| self.env.get("USERPROFILE"))
-            .unwrap_or_default()
-            .to_owned();
+        let home = self.env.get("HOME").unwrap_or_default().to_owned();
         let file = files::local_file(self.env, name)
             .ok_or_else(|| SyncError::local(format!("{name} is not a synced path")))?;
         let file_name = file

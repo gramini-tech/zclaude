@@ -44,7 +44,6 @@ impl<'a> Local<'a> {
     pub fn new(home: &'a Home, env: &'a Env) -> Self {
         let user_home = env
             .get("HOME")
-            .or_else(|| env.get("USERPROFILE"))
             .map_or_else(|| PathBuf::from("/"), PathBuf::from);
         Self {
             home,

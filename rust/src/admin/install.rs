@@ -31,9 +31,7 @@ fn path_has(dir: &Path, env: &Env) -> bool {
 }
 
 fn user_home(env: &Env) -> Option<PathBuf> {
-    env.pick("HOME")
-        .or_else(|| env.pick("USERPROFILE"))
-        .map(PathBuf::from)
+    env.pick("HOME").map(PathBuf::from)
 }
 
 /// The shell profile a PATH line belongs in: by `SHELL`, as the Node installer chose.
