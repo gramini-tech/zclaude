@@ -29,7 +29,7 @@
 //! that is not running is rate the account can never deliver later. So the order has two
 //! states (owner, 21 Dec: "optimize for lesser waste as primarily, lower downtime as
 //! secondary, but still optimize in away that both objectives are met"):
-//! - urgent, when some account's latest start (`latest_start`: its weekly reset less the
+//! - urgent, when some account's latest start (`pool_latest_start`: its weekly reset less the
 //!   time its room takes to spend, at the slower of its five-hour cap and the person's own
 //!   pace of work) falls within `URGENT_WITHIN_MS`: earliest deadline first, as above;
 //! - otherwise every five-hour clock is kept turning: the account whose five-hour window is
@@ -257,22 +257,6 @@ fn budgets(
             })
         })
         .collect()
-}
-
-/// The latest moment an account's running long budgets can start being spent and still be
-/// spent in full, on its own: each budget's reset less the longer of its two times
-/// (`budgets`). `None`: no long budget running with room.
-#[must_use]
-pub fn latest_start(
-    account: &AccountState,
-    tier: Tier,
-    demand: Demand,
-    now_ms: f64,
-) -> Option<f64> {
-    budgets(account, tier, demand, now_ms)
-        .into_iter()
-        .map(|(at, windows, working)| at - windows.max(working.unwrap_or(0.0)))
-        .min_by(f64::total_cmp)
 }
 
 /// The latest moment the pool can start spending its long budgets earliest reset first and

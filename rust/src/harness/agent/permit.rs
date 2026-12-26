@@ -118,7 +118,7 @@ impl Ask {
             .filter(|call| call.is_object())
             .ok_or(())?;
         let mut seen = known.cloned().unwrap_or_else(Value::default);
-        overlay(&mut seen, given);
+        super::updates::overlay(&mut seen, given);
         let call = CallId::from(text(&seen, "/toolCallId")?);
         let options: Vec<(String, String)> = params
             .get("options")
@@ -345,17 +345,5 @@ fn change(path: &Path) -> Act {
         input: json!({ "file_path": path.to_string_lossy() }),
         kind: Kind::Write(path.to_path_buf()),
         part: 0,
-    }
-}
-
-/// `more` over `into`: a field left out or null leaves what was there.
-fn overlay(into: &mut Value, more: &Value) {
-    let (Some(into), Some(more)) = (into.as_object_mut(), more.as_object()) else {
-        return;
-    };
-    for (key, value) in more {
-        if !value.is_null() {
-            into.insert(key.clone(), value.clone());
-        }
     }
 }

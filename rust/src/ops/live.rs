@@ -4,9 +4,9 @@
 //! extension, found by `ps`), and how long each has been quiet.
 
 use std::path::Path;
-use std::process::Command;
 use std::time::UNIX_EPOCH;
 
+use crate::harness::processes;
 use crate::model::js;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
@@ -17,13 +17,6 @@ use serde_json::{Value, json};
 const IDLE_AFTER_MS: f64 = 5.0 * 60.0 * 1000.0;
 /// The scan of every project directory is capped.
 const MAX_PROJECTS: usize = 40;
-/// The subcommands that make a claude invocation something other than a session (`claude mcp
-/// serve`, `claude auth status`): the first argument, since `ps` cannot tell a prompt's words
-/// from arguments, and a prompt only comes after `-p`.
-const NOT_A_SESSION_COMMANDS: [&str; 2] = ["mcp", "auth"];
-/// The flags that do the same (a helper that never ends, a one-line answer), looked for in what
-/// comes before `-p`, never in the prompt after it.
-const NOT_A_SESSION_FLAGS: [&str; 3] = ["--chrome-native-host", "--version", "-v"];
 
 /// One running session, as `cdeck sessions --json` lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,60 +151,6 @@ pub fn live_sessions(home: &Home, now: f64, reap: bool) -> Vec<Live> {
     live
 }
 
-fn ps(args: &[&str]) -> String {
-    Command::new("/bin/ps")
-        .args(args)
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
-}
-
-/// The words of a command line as `ps` prints it (it shows a script's arguments
-/// unquoted, so this is a best effort, which is all a census needs).
-fn words(command: &str) -> Vec<&str> {
-    command.split_whitespace().collect()
-}
-
-/// Whether a command line runs the claude CLI as a session: its program is `claude`
-/// (the native binary) or `claude.js` under `node` (the npm install), and it is not one of
-/// [`NOT_A_SESSION_COMMANDS`] or [`NOT_A_SESSION_FLAGS`]. The desktop app is not the CLI.
-fn is_claude_cli(command: &str) -> bool {
-    let words = words(command);
-    let Some((program, mut args)) = words.split_first() else {
-        return false;
-    };
-    let name = program.rsplit('/').next().unwrap_or(program);
-    let cli = match name {
-        "claude" => true,
-        // `node /x/claude.js -p hi`: the script is the program; what follows is its arguments.
-        "node" => match args.split_first() {
-            Some((script, rest)) if script.rsplit('/').next() == Some("claude.js") => {
-                args = rest;
-                true
-            }
-            _ => false,
-        },
-        // cdeck itself (the launcher, or the editor wrapper `cdeck exec --wrapper -- .../claude`)
-        // names claude in its arguments; the session is the claude it started, recorded on its own.
-        _ => false,
-    };
-    let subcommand = args
-        .first()
-        .is_some_and(|first| NOT_A_SESSION_COMMANDS.contains(first));
-    let flagged = args
-        .iter()
-        .take_while(|a| !matches!(**a, "-p" | "--print"))
-        .any(|a| NOT_A_SESSION_FLAGS.contains(a));
-    cli && !subcommand && !flagged
-}
-
-/// What `ps` prints of this user's processes only, `columns` being its `-o` list: another
-/// user's claude is never counted as an "outside" session on this account. (`-ax` would list
-/// everyone's: `-U` is added to what `-a` and `-x` select, not taken from it.)
-fn own_processes(columns: &str) -> String {
-    ps(&["-U", &uid(), "-o", columns])
-}
-
 /// How long one listing of the machine's processes serves.
 const LISTING_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -230,72 +169,9 @@ fn recent_listing() -> String {
     {
         return listing.clone();
     }
-    let listing = own_processes("pid=,command=");
+    let listing = processes::listing(&processes::system_ps).unwrap_or_default();
     *last = Some((std::time::Instant::now(), listing.clone()));
     listing
-}
-
-/// The account's own id.
-#[cfg(unix)]
-fn uid() -> String {
-    nix::unistd::Uid::current().as_raw().to_string()
-}
-
-#[cfg(not(unix))]
-fn uid() -> String {
-    String::new()
-}
-
-/// Every claude CLI process in a `ps -o pid=,command=` listing.
-fn claude_processes(listing: &str) -> Vec<u32> {
-    listing
-        .lines()
-        .filter_map(|line| {
-            let (pid, command) = line.trim().split_once(' ')?;
-            let pid: u32 = pid.parse().ok().filter(|_| pid.len() <= 10)?;
-            is_claude_cli(command).then_some(pid)
-        })
-        .collect()
-}
-
-/// The `CLAUDE_CONFIG_DIR` a running process was started with: a path, `Some("")`
-/// for none (the default login), `None` when its environment cannot be read.
-/// macOS appends the environment to `ps -E`'s command line, so a value is
-/// matched against the directories it could be (the known profile directories).
-fn process_config_dir(pid: u32, known: &[String]) -> Option<String> {
-    if cfg!(target_os = "linux") {
-        let raw = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
-        let text = String::from_utf8_lossy(&raw).into_owned();
-        let entry = text
-            .split('\0')
-            .find_map(|l| l.strip_prefix("CLAUDE_CONFIG_DIR="));
-        return Some(entry.unwrap_or_default().to_owned());
-    }
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    let out = ps(&["-wwE", "-o", "command=", "-p", &pid.to_string()]);
-    let out = out.trim();
-    if out.is_empty() {
-        return None;
-    }
-    let marker = " CLAUDE_CONFIG_DIR=";
-    let Some(at) = out.find(marker) else {
-        return Some(String::new());
-    };
-    let rest = out.get(at + marker.len()..)?;
-    let mut by_length: Vec<&String> = known.iter().collect();
-    by_length.sort_by_key(|d| std::cmp::Reverse(d.len()));
-    let exact = by_length.into_iter().find(|dir| {
-        rest == dir.as_str()
-            || rest
-                .strip_prefix(dir.as_str())
-                .is_some_and(|r| r.starts_with(' '))
-    });
-    Some(exact.map_or_else(
-        || rest.split(' ').next().unwrap_or_default().to_owned(),
-        Clone::clone,
-    ))
 }
 
 /// Sessions cdeck did not start, attributed by the config directory each was
@@ -304,11 +180,11 @@ fn process_config_dir(pid: u32, known: &[String]) -> Option<String> {
 fn untracked_sessions(ours: &[Live], profiles: &[(String, String)], listing: &str) -> Vec<Live> {
     let known: Vec<String> = profiles.iter().map(|(_, dir)| dir.clone()).collect();
     let me = std::process::id();
-    claude_processes(listing)
+    processes::sessions_in(listing)
         .into_iter()
         .filter(|pid| *pid != me && ours.iter().all(|s| s.pid != *pid))
         .map(|pid| {
-            let owner = process_config_dir(pid, &known).and_then(|dir| {
+            let owner = processes::config_dir(pid, &known, &processes::system_ps).and_then(|dir| {
                 if dir.is_empty() {
                     Some("claude".to_owned())
                 } else {
@@ -531,38 +407,6 @@ mod tests {
     }
 
     #[test]
-    fn a_claude_cli_is_told_from_the_desktop_app_and_helpers() {
-        assert!(is_claude_cli("/Users/u/.local/bin/claude --resume"));
-        assert!(is_claude_cli("claude"));
-        assert!(is_claude_cli("node /x/claude.js -p hi"));
-        assert!(!is_claude_cli(
-            "/Applications/Claude.app/Contents/MacOS/Claude"
-        ));
-        assert!(!is_claude_cli("claude mcp serve"));
-        assert!(!is_claude_cli("claude --chrome-native-host"));
-        assert!(!is_claude_cli("/usr/bin/claudette"));
-        assert!(!is_claude_cli("vim notes-about-claude"));
-        assert!(
-            !is_claude_cli(
-                "/Users/u/.cdeck/bin/cdeck exec --wrapper -- /Users/u/.vscode/extensions/anthropic.claude-code-2/resources/native-binary/claude"
-            ),
-            "the editor wrapper is cdeck, its claude child is the session"
-        );
-        assert!(!is_claude_cli(
-            "/opt/homebrew/bin/node /Users/u/.cdeck/app/bin/cdeck.js exec --wrapper -- /x/claude"
-        ));
-        assert!(is_claude_cli(
-            "/Users/u/.vscode/extensions/anthropic.claude-code-2/resources/native-binary/claude --settings /s.json"
-        ));
-    }
-
-    #[test]
-    fn the_process_listing_yields_pids_only_for_sessions() {
-        let listing = "  101 /bin/zsh -l\n  202 /Users/u/.local/bin/claude -c\n  303 claude auth status\n  304 /bin/tail -f /var/log/claude\n  305 less /home/u/work/claude\n  306 claude -p add a mcp serve command\n";
-        assert_eq!(claude_processes(listing), vec![202, 306]);
-    }
-
-    #[test]
     fn a_session_is_working_until_five_quiet_minutes() {
         assert_eq!(
             activity_state(1_000_000.0, 0, 1_000_000.0 + 299_000.0),
@@ -612,43 +456,6 @@ mod tests {
                 ["work", {"working": 1, "idle": 0, "unknown": 1, "total": 2, "newest": 90}],
                 ["home", {"working": 0, "idle": 1, "unknown": 0, "total": 1, "newest": 5}],
             ])
-        );
-    }
-
-    #[test]
-    fn only_a_real_session_is_counted_whatever_the_prompt_says() {
-        let cases = [
-            (
-                "/Users/u/.local/bin/claude -p explain the auth flow in this repo",
-                true,
-            ),
-            ("claude --model opus -p fix the oauth login", true),
-            ("claude -p add a mcp serve command to the cli", true),
-            ("tail -f /var/log/claude", false),
-            ("less /home/u/work/claude", false),
-            ("/Users/u/.local/bin/claude", true),
-        ];
-        for (cmd, want) in cases {
-            assert_eq!(is_claude_cli(cmd), want, "{cmd}");
-        }
-        let listing = cases
-            .iter()
-            .map(|(cmd, _)| format!("  1 {cmd}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_eq!(claude_processes(&listing), vec![1, 1, 1, 1]);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_census_lists_only_this_users_processes() {
-        let owners = own_processes("ruid=");
-        let mine = uid();
-        let seen: Vec<&str> = owners.split_whitespace().collect();
-        assert!(!seen.is_empty(), "this test process is listed");
-        assert!(
-            seen.iter().all(|u| *u == mine),
-            "{seen:?} are not all {mine}"
         );
     }
 }

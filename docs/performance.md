@@ -69,7 +69,31 @@ A pre-commit hook judges only the staged paths, in about 30 seconds, and runs no
   unwrap and index.
 - `scripts/one-test-binary.sh`: the whole application has exactly one test binary (the library's), no doctests and
   no separate integration-test targets, so a test run links once.
+- `scripts/quality.py check`: complexity, size and structure. [big-code-analysis](https://github.com/dekobon/big-code-analysis)
+  (the maintained successor of Mozilla's rust-code-analysis, whose last release is of January 2023) judges each function and
+  file: cognitive and cyclomatic complexity, Halstead effort, arguments, exits, lines; the limits are in `rust/bca.toml`.
+  [rustqual](https://crates.io/crates/rustqual) judges structure: a module that uses one above its layer, dead code,
+  duplicates, structs and modules with several jobs, functions that both decide and call; the layers are in
+  `rust/rustqual.toml`. A new or worse breach stops the commit. What was there when the gate came stands in
+  `rust/quality.ledger`, one line a breach, and that file can only shrink: `scripts/quality.py less` strikes off what
+  is fixed, no command adds a line, and a comment that switches a rule off in the source is refused. It takes 7 seconds.
 - eslint and prettier on staged JavaScript; the shell lint on staged shell scripts.
+
+The tools, once: `cargo install --locked big-code-analysis-cli@2.7.0 rustqual@1.12.1`. Without them the commit is refused.
+
+### At a push that touches them
+
+`scripts/proofs.py` runs when a push changes a file with a proof in it or the crate with `unsafe` in it, in about a minute:
+
+- [Kani](https://model-checking.github.io/kani/) proves the `#[kani::proof]` functions for every input: byte scanners that
+  never read past the end or stand still, the reading of a DER signature, ranges, the calendar, the comparison of secrets.
+- [Miri](https://github.com/rust-lang/miri) runs the test of `rust/win` as Windows would, on any machine, and finds
+  undefined behaviour in its calls. The rest of the crate forbids `unsafe`, and Miri cannot run the C code of its
+  cryptography, so it goes no further.
+
+Text that is parsed or collected is too much for Kani; there a test tries every short input
+(`nothing_typed_is_lost_whatever_it_is`). The script names the command that installs each tool, with its version. Both gates
+have a `selftest` that plants a fault for each rule or tool and sees it caught; it runs when the gate itself changes.
 
 ### Before a release
 

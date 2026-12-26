@@ -222,7 +222,7 @@ impl Lock {
     /// A date that cannot be read holds forever: a lock never lapses by accident.
     #[must_use]
     pub fn until_ms(&self) -> Option<f64> {
-        self.until.as_deref().and_then(crate::model::usage::iso_ms)
+        self.until.as_deref().and_then(crate::model::time::iso_ms)
     }
 
     /// Whether the lock still holds at `now_ms`.

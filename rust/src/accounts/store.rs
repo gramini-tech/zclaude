@@ -102,7 +102,10 @@ pub fn key_at(
             .map(str::trim)
             .filter(|k| !k.is_empty())
         {
-            Some(api_key) => Ok(Some((api_key.to_owned(), "file"))),
+            Some(api_key) => {
+                crate::model::logger::keep_out(api_key);
+                Ok(Some((api_key.to_owned(), "file")))
+            }
             None => Ok(None),
         },
         None => Ok(None),

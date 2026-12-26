@@ -92,7 +92,7 @@ fn a_lock_holds_until_its_end_and_forever_without_one() {
         until: Some(iso.into()),
         why: None,
     };
-    let end = crate::model::usage::iso_ms("2026-12-21T18:00:00.000Z").unwrap();
+    let end = crate::model::time::iso_ms("2026-12-21T18:00:00.000Z").unwrap();
     assert!(at("2026-12-21T18:00:00.000Z").holds(end - 1.0));
     assert!(!at("2026-12-21T18:00:00.000Z").holds(end));
     assert!(Lock::default().holds(f64::MAX));

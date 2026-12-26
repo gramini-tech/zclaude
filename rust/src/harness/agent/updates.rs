@@ -124,7 +124,7 @@ impl Turn {
             return Ok(());
         };
         if let Some(open) = self.calls.iter_mut().find(|open| open.call.id == call.id) {
-            merge(&mut open.seen, seen);
+            overlay(&mut open.seen, seen);
             open.call = call;
             return Ok(());
         }
@@ -164,7 +164,7 @@ impl Turn {
         else {
             return;
         };
-        merge(&mut open.seen, update);
+        overlay(&mut open.seen, update);
         if let Some(call) = call_of(&open.seen) {
             open.call = call;
         }
@@ -435,7 +435,7 @@ fn diff(item: &Value, piles: &Piles, cwd: &Path) -> Vec<Block> {
 }
 
 /// `more` over `into`: a field left out or null leaves what was there.
-fn merge(into: &mut Value, more: &Value) {
+pub(super) fn overlay(into: &mut Value, more: &Value) {
     let (Some(into), Some(more)) = (into.as_object_mut(), more.as_object()) else {
         return;
     };

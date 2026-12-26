@@ -120,16 +120,6 @@ impl ClientId {
         })
     }
 
-    /// Where the id comes from, for the console and the docs.
-    #[must_use]
-    pub fn how(&self) -> &'static str {
-        match self {
-            Self::IssuedAtSignIn { .. } => "issued by OpenAI at sign-in, under the app's own name",
-            Self::Printed(_) => "the public client id printed in xAI's open-source client",
-            Self::Setting { env, .. } => env,
-        }
-    }
-
     /// What is sent as the client until the company issues one, when it does.
     #[must_use]
     pub fn registration(&self) -> Option<&'static str> {
@@ -563,10 +553,6 @@ mod tests {
         assert_eq!(
             xai.resolve(&Env::default(), &without_setting),
             Ok("b1a00492-073a-47ea-816f-4c329264a828".into())
-        );
-        assert_eq!(
-            xai.how(),
-            "the public client id printed in xAI's open-source client"
         );
         assert_eq!(row("openai").unwrap().client.app_name(), Some("cdeck"));
         let printed = format!("{ROWS:?}");

@@ -225,7 +225,6 @@ pub fn render_footer(
 /// The picker.
 pub struct Menu<'a> {
     pub profiles: &'a [MenuProfile],
-    pub default_id: Option<String>,
     pub store: Option<&'a mut dyn Store>,
     pub busy: BTreeMap<String, Counts>,
     pub mode: Option<String>,
@@ -255,7 +254,6 @@ impl<'a> Menu<'a> {
             .unwrap_or(0);
         Self {
             profiles,
-            default_id: default_id.map(str::to_owned),
             store,
             busy: BTreeMap::new(),
             mode: None,

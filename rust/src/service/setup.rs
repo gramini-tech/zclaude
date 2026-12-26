@@ -2,7 +2,7 @@
 //! schedule (Node's `setup` status, renew-commands.js `scheduleProblems`).
 
 use crate::model::paths::Home;
-use crate::model::usage::iso_ms;
+use crate::model::time::iso_ms;
 use serde_json::{Value, json};
 
 use crate::model::renew_state::RenewState;

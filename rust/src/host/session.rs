@@ -546,6 +546,7 @@ struct Host {
     stop: Stop,
     /// How many stops the host asked for (a second suspend key before the first is undone is
     /// not one).
+    #[cfg(test)]
     suspends: usize,
     /// A signal was passed to the child: the number, and when it is killed instead.
     terminating: Option<(i32, Instant)>,
@@ -604,6 +605,7 @@ impl Host {
             for_child: Vec::new(),
             child_gone: false,
             stop: Stop::No,
+            #[cfg(test)]
             suspends: 0,
             terminating: None,
             notice: None,
@@ -860,7 +862,10 @@ impl Host {
         }
         trace("suspend key");
         self.stop = Stop::Wanted;
-        self.suspends += 1;
+        #[cfg(test)]
+        {
+            self.suspends += 1;
+        }
         self.stop_child();
     }
 

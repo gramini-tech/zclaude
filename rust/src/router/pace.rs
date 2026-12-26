@@ -10,7 +10,7 @@
 //! - the share of the last week's minutes that had any work in them (the duty).
 //!
 //! Burn and duty turn an account's weekly room into the hours of the person's working time it
-//! takes to spend it (`rank::latest_start`).
+//! takes to spend it (`rank::pool_latest_start`).
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;

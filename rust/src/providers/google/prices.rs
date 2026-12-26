@@ -14,9 +14,6 @@
 //! model overstates spend and never hides it. Gemini 3.1 Pro above 200k prompt tokens costs more
 //! than this table says (2x); the research role's prompts stay well below that.
 
-/// Where Google publishes the prices.
-pub const SOURCE_URL: &str = "https://aistudio.google.com/docs/pricing";
-
 /// US dollars per million tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Price {

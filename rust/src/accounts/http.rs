@@ -159,9 +159,3 @@ pub fn request_envelope(
         .cloned()
         .unwrap_or_else(|| response.json.clone()))
 }
-
-/// The access token's lifetime as an `Authorization: Bearer` header.
-#[must_use]
-pub fn bearer(token: &str) -> (&'static str, String) {
-    ("Authorization", format!("Bearer {token}"))
-}

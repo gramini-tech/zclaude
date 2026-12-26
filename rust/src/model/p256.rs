@@ -168,3 +168,20 @@ mod tests {
         assert!(agree(&[4; POINT]).is_none(), "not a point of the curve");
     }
 }
+
+/// What holds for every input (`sh scripts/proofs.sh`).
+#[cfg(kani)]
+mod proofs {
+    use super::plain;
+
+    /// Any bytes at all are a signature or none; a number of 33 bytes and more is never cut to fit.
+    #[kani::proof]
+    #[kani::unwind(34)]
+    fn any_der_is_two_numbers_or_none() {
+        let der: [u8; 72] = kani::any();
+        let len: usize = kani::any_where(|len| *len <= der.len());
+        if plain(&der[..len]).is_some() {
+            assert!(len >= 6 && der[2] == 2 && der[3] <= 33);
+        }
+    }
+}

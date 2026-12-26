@@ -511,4 +511,55 @@ mod scan_tests {
         assert_eq!(pieces(b"\x1b[93;5"), (vec![], b"\x1b[93;5".to_vec()));
         assert_eq!(pieces(b"x\xce"), (vec![text(b"x")], b"\xce".to_vec()));
     }
+
+    /// Every input of up to five of the bytes that mean something here, with a paste open or not:
+    /// what comes out is what was typed, in order, with nothing lost and nothing added.
+    #[test]
+    fn nothing_typed_is_lost_whatever_it_is() {
+        const MEANT: [u8; 9] = *b"\x1b[O;u~2\x1dz";
+        for len in 0..=5u32 {
+            for nth in 0..MEANT.len().pow(len) {
+                let digit = |at| MEANT[nth / MEANT.len().pow(at) % MEANT.len()];
+                let typed: Vec<u8> = (0..len).map(digit).collect();
+                for open in [false, true] {
+                    let (pieces, held) = scan(&typed, &mut open.clone());
+                    let mut out = Vec::new();
+                    for piece in &pieces {
+                        match piece {
+                            Piece::Text(b) | Piece::Sequence(b) | Piece::Paste(b) => out.extend(b),
+                            Piece::Key(f) => out.extend(&typed[f.at..f.at + f.len]),
+                        }
+                    }
+                    out.extend(held);
+                    assert_eq!(out, typed, "open: {open}");
+                }
+            }
+        }
+    }
+}
+
+/// What holds for every input (`sh scripts/proofs.sh`).
+#[cfg(kani)]
+mod proofs {
+    use super::{partial, sequence_len};
+
+    /// Whatever arrives on the keyboard, a sequence never reaches past what was read and always
+    /// takes something (or the reader would stand still).
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn a_sequence_lies_within_what_was_typed() {
+        let bytes: [u8; 10] = kani::any();
+        let len: usize = kani::any_where(|len| *len <= bytes.len());
+        if let Some(taken) = sequence_len(&bytes[..len]) {
+            assert!(taken > 0 && taken <= len);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn what_is_held_back_was_typed() {
+        let bytes: [u8; 6] = kani::any();
+        let len: usize = kani::any_where(|len| *len <= bytes.len());
+        assert!(partial(&bytes[..len]) <= len);
+    }
 }

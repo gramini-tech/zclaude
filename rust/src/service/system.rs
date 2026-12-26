@@ -148,15 +148,8 @@ pub struct AfterUpdate {
     pub services: Vec<&'static str>,
 }
 
-/// Restart the daemon so it runs the binary now on disk (`POST setup/restart`).
-#[must_use]
-pub fn restart_daemon(home: &Home, env: &Env) -> Restart {
-    restart(home, env, false).daemon
-}
-
 /// Restart every running service onto the binary now on disk (after `self update`): the
 /// daemon last, since it may be the caller and launchd or systemd brings it back either way.
-/// The daemon's answer is the same as [`restart_daemon`]'s.
 #[must_use]
 pub fn restart_after_update(home: &Home, env: &Env) -> AfterUpdate {
     restart(home, env, true)
@@ -171,7 +164,7 @@ fn restart(home: &Home, env: &Env, every_service: bool) -> AfterUpdate {
     )
 }
 
-/// [`restart_daemon`] and [`restart_after_update`] through one manager; a scripted one in tests.
+/// [`restart`] through one manager; a scripted one in tests.
 fn restart_with(manager: &Manager<'_>, daemon_listening: bool, every_service: bool) -> AfterUpdate {
     let services = if every_service {
         defs::EVERY
@@ -204,7 +197,7 @@ pub fn daemon_runs_as_service(home: &Home, env: &Env) -> bool {
 /// Long enough for a reply to leave before the daemon restarts under it.
 const RESTART_DELAY: Duration = Duration::from_millis(1500);
 
-/// [`restart_daemon`] a moment from now, in a thread of its own: the daemon may be the caller,
+/// Restart the daemon a moment from now (`POST setup/restart`), in a thread of its own: the daemon may be the caller,
 /// and the reply being written goes first.
 pub fn restart_daemon_soon(home: &Home, env: &Env) {
     soon(home, env, false);

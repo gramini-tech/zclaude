@@ -22,8 +22,8 @@ use crate::model::lock::{Lock, Policy};
 use crate::model::paths::Home;
 use serde_json::{Value, json};
 
+use crate::harness::processes::system_ps;
 use crate::model::renew_state::{RenewState, fingerprint};
-use crate::service::busy::system_ps;
 use crate::service::keychain::SystemKeychain;
 use crate::service::lineage::{Machine, Refreshed, TOKEN_URL};
 

@@ -840,21 +840,24 @@ pub const PILE_PIECE: usize = 64 * INLINE_MAX;
 /// `Range: bytes=a-b`, `a-` or `-n` of a pile of `len` bytes, as where to start and how much.
 #[must_use]
 pub fn range(header: &str, len: u64) -> (u64, usize) {
-    let whole = (0, PILE_PIECE);
-    let Some((from, to)) = header
+    let number = |text: &str| text.trim().parse::<u64>().ok();
+    let asked = header
         .trim()
         .strip_prefix("bytes=")
-        .and_then(|r| r.split_once('-'))
-    else {
-        return whole;
-    };
-    let number = |text: &str| text.trim().parse::<u64>().ok();
+        .and_then(|r| r.split_once('-'));
+    asked.map_or((0, PILE_PIECE), |(from, to)| {
+        part(number(from), number(to), len)
+    })
+}
+
+/// The part from one end to another, either of which may be left out.
+fn part(from: Option<u64>, to: Option<u64>, len: u64) -> (u64, usize) {
     let size = |n: u64| usize::try_from(n).unwrap_or(PILE_PIECE).min(PILE_PIECE);
-    match (number(from), number(to)) {
+    match (from, to) {
         (Some(from), Some(to)) if to >= from => (from, size((to - from).saturating_add(1))),
         (Some(from), None) => (from, PILE_PIECE),
         (None, Some(last)) => (len.saturating_sub(last), size(last)),
-        _ => whole,
+        _ => (0, PILE_PIECE),
     }
 }
 
@@ -915,3 +918,19 @@ pub fn ends<'a>(body: &'a Body, item: &str) -> Option<&'a TurnEnd> {
 #[cfg(test)]
 #[path = "follow_tests.rs"]
 mod follow_tests;
+
+/// What holds for every input (`sh scripts/proofs.sh`).
+#[cfg(kani)]
+mod proofs {
+    use super::{PILE_PIECE, part};
+
+    /// Whatever part a page asks for, an answer is never larger than a piece, and the last bytes
+    /// start inside the output.
+    #[kani::proof]
+    fn a_part_is_never_more_than_a_piece() {
+        let (from, to, len): (Option<u64>, Option<u64>, u64) = kani::any();
+        let (start, size) = part(from, to, len);
+        assert!(size <= PILE_PIECE);
+        assert!(from.is_some() || start <= len);
+    }
+}

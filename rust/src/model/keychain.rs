@@ -247,7 +247,11 @@ pub fn read(
     item: &OwnItem,
     account: &str,
 ) -> Result<Option<String>, KeychainError> {
-    kc.read(item.service(), account)
+    let found = kc.read(item.service(), account)?;
+    if let Some(secret) = &found {
+        crate::model::logger::keep_out(secret);
+    }
+    Ok(found)
 }
 
 /// Write an item (replacing any) and read it back: a store can lose a long value and
@@ -261,6 +265,7 @@ pub fn write(
     if secret.is_empty() {
         return Err(KeychainError::Failed("a secret is required".to_owned()));
     }
+    crate::model::logger::keep_out(secret);
     kc.write(item.service(), account, secret)?;
     match kc.read(item.service(), account)? {
         Some(stored) if same_secret(stored.as_bytes(), secret.as_bytes()) => Ok(()),
@@ -499,5 +504,19 @@ mod tests {
             "Keychain written outside model/keychain: {offenders:?}"
         );
         assert!(files.len() > 100, "the walk found the sources");
+    }
+}
+
+/// What holds for every input (`sh scripts/proofs.sh`).
+#[cfg(kani)]
+mod proofs {
+    use super::same_secret;
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn two_secrets_are_the_same_only_when_every_byte_is() {
+        let (a, b): ([u8; 8], [u8; 8]) = kani::any();
+        let len: usize = kani::any_where(|len| *len <= 8);
+        assert_eq!(same_secret(&a, &b[..len]), a[..] == b[..len]);
     }
 }

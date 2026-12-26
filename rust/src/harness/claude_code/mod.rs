@@ -36,6 +36,7 @@ use crate::session::reading::read;
 
 mod asks;
 pub mod plan;
+pub mod processes;
 pub(crate) mod program;
 mod screen;
 pub mod seat;

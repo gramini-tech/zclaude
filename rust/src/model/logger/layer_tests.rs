@@ -28,7 +28,7 @@ fn layer_to(dir: &Path, level: usize, include: Option<Vec<String>>) -> (Dispatch
 
 #[test]
 fn tracing_events_land_as_redacted_json_lines() {
-    register_secret("logger-test-secret-77");
+    keep_out("logger-test-secret-77");
     let dir = tempfile::tempdir().unwrap();
     let (dispatch, guard, path) = layer_to(&dir.path().join("nested"), 3, None);
     dispatcher::with_default(&dispatch, || {

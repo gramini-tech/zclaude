@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The proofs, before a push that changes what they are about (scripts/proofs.py). Skip with CDECK_SKIP_HOOKS=1.
+set -euo pipefail
+[ -n "${CDECK_SKIP_HOOKS:-}" ] && exit 0
+cd "$(git rev-parse --show-toplevel)"
+none=0000000000000000000000000000000000000000
+while read -r _ new _ old; do
+  [ "$new" = "$none" ] && continue
+  # A branch that the other side does not have yet is compared with what it does have.
+  [ "$old" = "$none" ] && old=$(git merge-base "$new" origin/main)
+  changed=$(git diff --name-only "$old" "$new" -- rust scripts/proofs.py)
+  [ -z "$changed" ] && continue
+  about=$(git grep -lF '#[kani::proof]' "$new" -- rust/src | cut -d: -f2)
+  if printf '%s\n' "$changed" | grep -qxF -e scripts/proofs.py -e rust/win/src/lib.rs -e rust/win/Cargo.lock -e "$about"; then
+    python3 scripts/proofs.py
+    break
+  fi
+done

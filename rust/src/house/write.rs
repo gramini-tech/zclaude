@@ -609,7 +609,7 @@ mod tests {
 
     #[test]
     fn each_forbidden_kind_of_text_is_refused_and_a_plain_rule_is_not() {
-        crate::model::logger::register_secret("supersecretvalue123");
+        crate::model::logger::keep_out("supersecretvalue123");
         let private = Private::new(
             &["Ada Example".to_owned()],
             &[PathBuf::from("/srv/people/ada")],

@@ -41,11 +41,6 @@ impl Public {
             .filter(|der| !der.is_empty())
             .map(Self)
     }
-
-    #[must_use]
-    pub fn der(&self) -> &[u8] {
-        &self.0
-    }
 }
 
 /// This machine's key.

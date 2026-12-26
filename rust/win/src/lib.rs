@@ -43,3 +43,19 @@ pub fn link_count(path: &std::path::Path) -> Option<u32> {
     };
     (ok != 0).then_some(info.nNumberOfLinks)
 }
+
+/// Miri reads the call for undefined behaviour on any machine (`python3 scripts/proofs.py`).
+/// It does not know the broadcast, so that one has no test.
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_counts_its_names_and_no_file_has_none() {
+        let one = std::env::temp_dir().join(format!("cdeck-win-{}", std::process::id()));
+        std::fs::write(&one, "x").unwrap();
+        assert_eq!(link_count(&one), Some(1));
+        std::fs::remove_file(&one).unwrap();
+        assert_eq!(link_count(&one), None);
+    }
+}

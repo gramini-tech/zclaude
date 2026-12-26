@@ -18,6 +18,7 @@ use crate::session::order::{Order, Refused};
 
 pub mod agent;
 mod claude_code;
+pub use claude_code::processes;
 pub mod seen;
 
 /// Accounts that only their maker's own program may use, spent by a session of our own.

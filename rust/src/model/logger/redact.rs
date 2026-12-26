@@ -4,7 +4,10 @@
 //! What a model reads is masked by [`redact_shown`]: it writes back what it saw, and stars in place
 //! of a test's `Bearer first-account` would end up in the file.
 
+use std::collections::VecDeque;
 use std::sync::Mutex;
+
+use serde_json::Value;
 
 /// What stands in the place of a secret.
 pub const MASK: &str = "****";
@@ -12,30 +15,59 @@ pub const MASK: &str = "****";
 /// those have one at most, as `base64EncodedString` has.
 const RANDOM: usize = 16;
 
-/// Values that must never appear in output, in the order they were registered.
-static SECRETS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// So many are remembered, the oldest dropped first: a daemon that runs for months sees each login's
+/// token replaced every few hours.
+const KEPT: usize = 512;
 
-fn secrets() -> std::sync::MutexGuard<'static, Vec<String>> {
+/// Values that must never appear in output, in the order they were registered.
+static SECRETS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+fn secrets() -> std::sync::MutexGuard<'static, VecDeque<String>> {
     SECRETS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Register a value that must never appear in output (eight characters or more).
-pub fn register_secret(value: &str) {
-    if value.chars().count() < 8 {
-        return;
-    }
-    let mut known = secrets();
-    if !known.iter().any(|s| s == value) {
-        known.push(value.to_owned());
+/// Keep what a credential store holds out of everything shown: a key as it is, and of a login's
+/// JSON every token, key and secret in it. Whoever reads or writes a store calls this.
+pub fn keep_out(stored: &str) {
+    match serde_json::from_str::<Value>(stored) {
+        Ok(value @ (Value::Object(_) | Value::Array(_))) => tokens(&value, false),
+        _ => register(stored.trim()),
     }
 }
 
-/// Stop redacting a value that can no longer be used (a refresh token the
-/// server rotated away), so a long-running daemon's list does not grow.
-pub fn forget_secret(value: &str) {
-    secrets().retain(|s| s != value);
+/// `named`: the key this value stands under says that it is a secret.
+fn tokens(value: &Value, named: bool) {
+    match value {
+        Value::String(text) if named => register(text),
+        Value::Array(items) => items.iter().for_each(|item| tokens(item, named)),
+        Value::Object(map) => {
+            for (key, value) in map {
+                let key = key.to_ascii_lowercase();
+                let endings = ["token", "secret", "key", "password"];
+                // `keyName`, `tokenUrl`, `tokenType` say something about one.
+                tokens(value, endings.iter().any(|end| key.ends_with(end)));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn register(value: &str) {
+    if value.chars().count() >= 8 {
+        remember(&mut secrets(), value);
+    }
+}
+
+fn remember(known: &mut VecDeque<String>, value: &str) {
+    if known.iter().any(|s| s == value) {
+        return;
+    }
+    if known.len() == KEPT {
+        known.pop_front();
+    }
+    known.push_back(value.to_owned());
 }
 
 fn last_four(secret: &str) -> String {
@@ -172,7 +204,7 @@ mod tests {
     // The lines come from Node's test/http.test.js and test/logger.test.js.
     #[test]
     fn hides_what_nodes_redact_hides() {
-        register_secret("supersecretvalue123");
+        keep_out("supersecretvalue123");
         assert_eq!(
             redact("token supersecretvalue123 here"),
             "token ****e123 here"
@@ -223,7 +255,7 @@ mod tests {
         ] {
             assert_eq!(redact_shown(&format!("Bearer {token}\"")), "Bearer ****\"");
         }
-        register_secret("a known one");
+        keep_out("a known one");
         assert_eq!(redact_shown("x a known one"), "x **** one");
         let key = "0123456789abcdef0123.ABCDEFGHIJKLMNOP";
         assert_eq!(redact_shown(key), "0123****");
@@ -234,10 +266,25 @@ mod tests {
     }
 
     #[test]
-    fn a_forgotten_secret_shows_again() {
-        register_secret("rotated-away-refresh");
-        assert_eq!(redact("x rotated-away-refresh"), "x ****resh");
-        forget_secret("rotated-away-refresh");
-        assert_eq!(redact("x rotated-away-refresh"), "x rotated-away-refresh");
+    fn of_a_stored_login_the_tokens_are_hidden_and_the_rest_is_not() {
+        keep_out(
+            r#"{"claudeAiOauth":{"accessToken":"first-made-up-token","refreshToken":"second-made-up-token",
+            "subscriptionType":"a-made-up-plan"},"keyName":"a-made-up-name"}"#,
+        );
+        assert_eq!(
+            redact("first-made-up-token second-made-up-token a-made-up-plan a-made-up-name"),
+            "****oken ****oken a-made-up-plan a-made-up-name"
+        );
+    }
+
+    #[test]
+    fn the_oldest_secret_is_dropped_when_the_list_is_full() {
+        let mut known = VecDeque::new();
+        for n in 0..=KEPT {
+            remember(&mut known, &format!("secret {n}"));
+            remember(&mut known, &format!("secret {n}"));
+        }
+        assert_eq!(known.len(), KEPT);
+        assert_eq!(known.front().unwrap(), "secret 1");
     }
 }

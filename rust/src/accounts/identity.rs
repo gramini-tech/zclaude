@@ -101,12 +101,6 @@ pub fn binding_of(identity: Option<&Identity>) -> Option<Binding> {
     Binding::from_value(&serde_json::to_value(identity).unwrap_or(Value::Null))
 }
 
-/// Whether two bindings name one account. Uuids only; the labels are decoration.
-#[must_use]
-pub fn same_binding(a: Option<&Binding>, b: Option<&Binding>) -> bool {
-    a.is_some_and(|a| b.is_some_and(|b| a.same_account(b)))
-}
-
 /// Replace the identity block, leaving every other key exactly as it was, through
 /// the one atomic writer. The caller holds the config lock while this runs.
 pub fn write_identity_block(

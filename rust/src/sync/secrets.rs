@@ -74,6 +74,7 @@ impl Secrets<'_> {
         self.stored()
             .get(which.key())
             .and_then(Value::as_str)
+            .inspect(|secret| crate::model::logger::keep_out(secret))
             .map(str::to_owned)
     }
 

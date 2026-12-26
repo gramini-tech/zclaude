@@ -76,6 +76,55 @@ pub fn iso(ms: i64) -> String {
     )
 }
 
+/// Epoch ms from an ISO-8601 UTC time as `toISOString` writes it (`YYYY-MM-DDTHH:MM:SS.sssZ`, the
+/// fraction optional). The text is often a provider's: anything but a time of the years 0 to 9999 is `None`.
+#[must_use]
+pub fn iso_ms(iso: &str) -> Option<f64> {
+    let (date, time) = iso.strip_suffix('Z')?.split_once('T')?;
+    Some(js(day_of(date)? * 86_400_000 + in_day(time)?))
+}
+
+/// The day count of `YYYY-MM-DD`.
+fn day_of(date: &str) -> Option<i64> {
+    let [year, month, day] = numbers(date, '-')?;
+    let real = (1..=12).contains(&month) && (1..=31).contains(&day);
+    real.then(|| days(year, month, day))
+}
+
+/// The milliseconds of `HH:MM:SS.sss` (a leap second counts as the next minute's first).
+fn in_day(time: &str) -> Option<i64> {
+    let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
+    let [hour, minute, second] = numbers(time, ':')?;
+    let ms = format!("{fraction:0<3}").get(..3).and_then(number)?;
+    let real = hour <= 23 && minute <= 59 && second <= 60;
+    real.then_some(((hour * 60 + minute) * 60 + second) * 1000 + ms)
+}
+
+/// The three numbers of a date or of a time of day.
+fn numbers(text: &str, between: char) -> Option<[i64; 3]> {
+    let parts: Option<Vec<i64>> = text.splitn(3, between).map(number).collect();
+    parts?.try_into().ok()
+}
+
+/// A number of one to four digits, without a sign.
+fn number(text: &str) -> Option<i64> {
+    let digits = text.len() <= 4 && text.bytes().all(|b| b.is_ascii_digit());
+    text.parse().ok().filter(|_| digits)
+}
+
+/// The day count from 1970-01-01 of a proleptic Gregorian date: what [`civil`] undoes.
+const fn days(year: i64, month: i64, day: i64) -> i64 {
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let era = year.div_euclid(400);
+    let yoe = year.rem_euclid(400);
+    let doy = (153 * month + 2) / 5 + day - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
 /// The proleptic Gregorian date of a day count from 1970-01-01 (Hinnant's algorithm).
 fn civil(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
@@ -99,5 +148,63 @@ mod tests {
         assert_eq!(iso(0), "1970-01-01T00:00:00.000Z");
         assert_eq!(iso(1_766_221_200_000), "2025-12-20T09:00:00.000Z");
         assert_eq!(iso(951_782_400_123), "2000-02-29T00:00:00.123Z");
+    }
+
+    #[test]
+    fn reads_iso_times_as_javascript_does() {
+        assert_eq!(iso_ms("1970-01-01T00:00:00.000Z"), Some(0.0));
+        assert_eq!(
+            iso_ms("2026-12-20T14:00:00.000Z"),
+            Some(1_797_775_200_000.0)
+        );
+        assert_eq!(iso_ms("2000-02-29T23:59:59.5Z"), Some(951_868_799_500.0));
+        assert_eq!(iso_ms("2026-13-01T00:00:00Z"), None);
+        assert_eq!(iso_ms("nonsense"), None);
+    }
+
+    #[test]
+    fn every_day_of_the_years_0_to_9999_is_read_back_as_it_was_written() {
+        let (first, last) = (days(0, 1, 1), days(9999, 12, 31));
+        assert_eq!((first, last), (-719_528, 2_932_896));
+        for count in first..=last {
+            let (year, month, day) = civil(count);
+            assert_eq!(days(year, month, day), count, "{year}-{month}-{day}");
+        }
+    }
+
+    /// A reset time is a provider's text: a year without end or an hour before midnight is no time.
+    #[test]
+    fn a_time_that_no_clock_shows_is_none() {
+        for text in [
+            "9223372036854775807-01-01T00:00:00Z",
+            "2026-12-20T-5:00:00Z",
+            "2026-12-+2T05:00:00Z",
+            "2026-12-20T05:00:00.-50Z",
+            "2026-12-20T05:00:00.é9Z",
+        ] {
+            assert_eq!(iso_ms(text), None, "{text}");
+        }
+    }
+}
+
+/// What holds for every value (`sh scripts/proofs.sh`).
+#[cfg(kani)]
+mod proofs {
+    use super::{civil, whole_ms};
+
+    /// Any instant that a number can hold has a date that a calendar has, without an overflow.
+    #[kani::proof]
+    fn every_instant_has_a_month_and_a_day() {
+        let ms: i64 = kani::any();
+        let (_, month, day) = civil(ms.div_euclid(86_400_000));
+        assert!((1..=12).contains(&month) && (1..=31).contains(&day));
+    }
+
+    #[kani::proof]
+    fn whole_milliseconds_stay_exact_numbers() {
+        let at: f64 = kani::any();
+        let whole = whole_ms(at);
+        assert!(whole <= 1 << 53);
+        assert!(!(1.0..9_007_199_254_740_992.0).contains(&at) || whole > 0);
     }
 }

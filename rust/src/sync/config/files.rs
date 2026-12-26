@@ -9,9 +9,9 @@ use serde_json::{Map, Value};
 
 use super::manifest::{self, Entry};
 use super::paths::{
-    CONFLICT_MARK, HOME_TOKEN, TREES, claude_dir, entry_name, expand_json, expand_path,
-    expand_text, is_text, keep_local_auth, local_relative, mode_of, set_mode, settings_entries,
-    settings_key, skipped, strip_auth, synced, tokenise_json, tokenise_path, tokenise_text,
+    CONFLICT_MARK, TREES, claude_dir, entry_name, expand_json, expand_path, expand_text, is_text,
+    keep_local_auth, local_relative, mode_of, set_mode, settings_entries, settings_key, skipped,
+    strip_auth, synced, tokenise_json, tokenise_path, tokenise_text,
 };
 use crate::sync::error::{Result, SyncError};
 
@@ -416,17 +416,6 @@ fn write_settings(file: &Path, settings: &Map<String, Value>) -> Result<()> {
         .map_err(|e| SyncError::local(e.to_string()))?
         + "\n";
     write_bytes(file, text.as_bytes(), mode).map_err(|e| SyncError::local(e.to_string()))
-}
-
-/// A slug as this machine names it, for tests of the mapping.
-#[must_use]
-pub fn slug_here(home: &str) -> String {
-    crate::harness::slug_of(home)
-}
-
-#[must_use]
-pub fn is_home_token(path: &str) -> bool {
-    path.starts_with(HOME_TOKEN)
 }
 
 /// A digest of the modification times of the synced set (no file is read): the watch's local

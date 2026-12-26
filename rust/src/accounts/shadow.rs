@@ -233,9 +233,3 @@ pub fn forget(home: &Home, canonical_dir: &str, env: &Env, kc: &impl Keychain) {
     }
     let _ = std::fs::remove_file(file(home, canonical_dir));
 }
-
-/// The shadow's text as Node writes it (Node's `JSON.stringify(kept)`).
-#[must_use]
-pub fn kept_text(snapshot: &Snapshot) -> String {
-    kept_json(snapshot)
-}

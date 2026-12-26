@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::model::time::iso;
 use crate::sync::collate::hash_of;
-use crate::sync::crypto::{DeviceKey, Key, decode_key, keyring_opens};
+use crate::sync::crypto::{Key, decode_key, keyring_opens};
 use crate::sync::devices::{
     Me, device_key, forget_devices, list_devices, pending_requests, reconcile_device,
 };
@@ -608,11 +608,6 @@ fn write_own(home: &Home, text: &str) -> Result<()> {
     let path = own_journal_path(home);
     crate::model::store::write_text_atomic(Path::new(&path), text, 0o600)
         .map_err(|e| SyncError::local(format!("could not keep {}: {e}", path.display())))
-}
-
-/// This machine's device key as a round reads it (for tests and `sync login`).
-pub fn this_device(home: &Home, env: &Env) -> Result<DeviceKey> {
-    device_key(&Secrets { home, env })
 }
 
 #[cfg(test)]

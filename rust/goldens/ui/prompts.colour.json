@@ -67,44 +67,6 @@
       "scoped": []
     }
   },
-  "models": [
-    {
-      "id": "glm-5.4",
-      "contextWindow": 1048576
-    },
-    {
-      "id": "glm-5.3-flash",
-      "contextWindow": 1048576
-    },
-    {
-      "id": "glm-5.3",
-      "contextWindow": 1048576
-    },
-    {
-      "id": "glm-5.2",
-      "contextWindow": 1048576
-    },
-    {
-      "id": "glm-5.1",
-      "contextWindow": 200000
-    },
-    {
-      "id": "glm-5",
-      "contextWindow": 200000
-    },
-    {
-      "id": "glm-5-turbo",
-      "contextWindow": 204800
-    },
-    {
-      "id": "glm-4.7",
-      "contextWindow": 200000
-    },
-    {
-      "id": "glm-4.5-air",
-      "contextWindow": 128000
-    }
-  ],
   "cases": [
     {
       "name": "provider",
@@ -348,23 +310,6 @@
       "answer": "continue"
     },
     {
-      "name": "save-location",
-      "columns": 80,
-      "keys": [
-        "\r"
-      ],
-      "steps": [
-        {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mSave these choices?\u001b[22m\n\u001b[36m❯ This project\u001b[39m\n  User default (update)\n  Don't save\n\n\u001b[36m/work/app/.cdeck/env\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\r",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mSave these choices?\u001b[22m \u001b[36mThis project\u001b[39m\u001b[35G\n\u001b[G\u001b[?25h"
-        }
-      ],
-      "answer": "project"
-    },
-    {
       "name": "launch-menu",
       "columns": 80,
       "keys": [
@@ -385,112 +330,6 @@
         }
       ],
       "answer": "claude"
-    },
-    {
-      "name": "model-wizard",
-      "columns": 80,
-      "keys": [
-        "\u001b[B",
-        "\u001b[B",
-        "\r",
-        "\r",
-        "\u001b[B",
-        "\u001b[B",
-        "\u001b[B",
-        "\u001b[B",
-        "\u001b[B",
-        "\u001b[B",
-        "\u001b[B",
-        "\u001b[B",
-        "\u001b[B",
-        "\u001b[B",
-        "\r",
-        "my-model",
-        "\r",
-        "\r"
-      ],
-      "steps": [
-        {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mPrimary model (what you talk to):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n\u001b[36m❯ glm-5.3  (1M context)\u001b[39m\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[36mcurrent selection\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPrimary model (what you talk to):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n\u001b[36m❯ glm-5.2  (1M context)\u001b[39m\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mPrimary model (what you talk to):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n\u001b[36m❯ glm-5.1  (200K context)\u001b[39m\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\r",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mPrimary model (what you talk to):\u001b[22m \u001b[36mglm-5.1  (200K context)\u001b[39m\u001b[60G\n\u001b[G\u001b[?25h\u001b[34m?\u001b[39m \u001b[1mSubagent model (background agents, Task tool):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n\u001b[36m❯ glm-5.2  (1M context)\u001b[39m\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[36mcurrent selection\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\r",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mSubagent model (background agents, Task tool):\u001b[22m \u001b[36mglm-5.2  (1M context)\u001b[39m\u001b[71G\n\u001b[G\u001b[?25h\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n\u001b[36m❯ glm-5.3-flash  (1M context)\u001b[39m\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[36mcurrent selection\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n\u001b[36m❯ glm-5.3  (1M context)\u001b[39m\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n\u001b[36m❯ glm-5.2  (1M context)\u001b[39m\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n\u001b[36m❯ glm-5.1  (200K context)\u001b[39m\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n\u001b[36m❯ glm-5  (200K context)\u001b[39m\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n\u001b[36m❯ glm-5-turbo  (205K context)\u001b[39m\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n\u001b[36m❯ glm-4.7  (200K context)\u001b[39m\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n\u001b[36m❯ glm-4.5-air  (128K context)\u001b[39m\n \u001b[2m──────────────\u001b[22m\n  Enter a custom model id\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m\n  glm-5.4  (1M context)\n  glm-5.3-flash  (1M context)\n  glm-5.3  (1M context)\n  glm-5.2  (1M context)\n  glm-5.1  (200K context)\n  glm-5  (200K context)\n  glm-5-turbo  (205K context)\n  glm-4.7  (200K context)\n  glm-4.5-air  (128K context)\n \u001b[2m──────────────\u001b[22m\n\u001b[36m❯ Enter a custom model id\u001b[39m\n\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
-        },
-        {
-          "keys": "\u001b[B",
-          "out": ""
-        },
-        {
-          "keys": "\u001b[B",
-          "out": ""
-        },
-        {
-          "keys": "\r",
-          "out": "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mFast model (haiku-class helpers, summaries):\u001b[22m \u001b[36mEnter a custom model id\u001b[39m\u001b[71G\n\u001b[G\u001b[?25h\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m \u001b[2m(glm-5.3-flash)\u001b[22m\u001b[29G"
-        },
-        {
-          "keys": "my-model",
-          "out": "\u001b[30G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m m\u001b[14G\u001b[15G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my\u001b[15G\u001b[16G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-\u001b[16G\u001b[17G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-m\u001b[17G\u001b[18G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-mo\u001b[18G\u001b[19G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-mod\u001b[19G\u001b[20G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-mode\u001b[20G\u001b[21G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-model\u001b[21G"
-        },
-        {
-          "keys": "\r",
-          "out": "\u001b[13G\u001b[2K\u001b[G\u001b[34m?\u001b[39m \u001b[1mModel id:\u001b[22m my-model\u001b[21G\u001b[2K\u001b[G\u001b[32m✔\u001b[39m \u001b[1mModel id:\u001b[22m \u001b[36mmy-model\u001b[39m\u001b[21G\n\u001b[G\u001b[?25h"
-        },
-        {
-          "keys": "\r",
-          "out": ""
-        }
-      ],
-      "answer": {
-        "primary": "glm-5.1",
-        "subagent": "glm-5.2",
-        "fast": "my-model"
-      }
     },
     {
       "name": "name",

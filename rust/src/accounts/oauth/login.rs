@@ -71,15 +71,6 @@ pub struct Login {
 }
 
 impl Login {
-    /// `Authorization: Bearer <token>`.
-    #[must_use]
-    pub fn bearer(&self) -> (String, String) {
-        (
-            "authorization".to_owned(),
-            format!("Bearer {}", self.access_token),
-        )
-    }
-
     /// The header naming the account a request is for, where one is needed: OpenAI reads
     /// `ChatGPT-Account-ID` on every request made with a subscription token.
     #[must_use]
@@ -552,8 +543,6 @@ fn copilot_account(row: &Row, urls: &Urls, token: &str) -> Result<(Option<String
 
 /// The API version GitHub's Copilot API is asked with on a user lookup (OpenCode, 24 Dec 2026).
 pub const USER_API_VERSION: &str = "2025-04-01";
-/// The API version GitHub's Copilot model API is asked with (OpenCode, 24 Dec 2026).
-pub const COPILOT_API_VERSION: &str = "2026-08-01";
 
 /// OpenAI's id token says which ChatGPT account this is. It is read without a signature
 /// check (no JOSE verifier is in this crate): it came from OpenAI's endpoint over TLS, with
@@ -1408,7 +1397,7 @@ mod tests {
         assert_eq!(login.token_url, format!("{base}/oauth/token"));
         assert!(redirect_of(&login).starts_with("http://127.0.0.1:"));
         assert_eq!(login.account_header(), None);
-        assert_eq!(login.bearer().1, "Bearer glb-1");
+        assert_eq!(login.access_token, "glb-1");
         assert!(!login.needs_refresh(crate::model::time::now_ms()));
         let stored = serde_json::to_value(&login).unwrap();
         assert_eq!(stored["company"], "gitlab");

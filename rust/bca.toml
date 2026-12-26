@@ -1,0 +1,16 @@
+# The limits of scripts/quality.py, judged by big-code-analysis. They are the tool's own, taken from 43 repositories;
+# nom and wmc are the ones its book gives for Rust.
+exclude_tests = true
+cyclomatic_count_try = false
+
+[thresholds]
+cognitive = 15
+cyclomatic = 15
+abc = 40
+nargs = 5
+nexits = 5
+"halstead.effort" = 50000
+"loc.ploc" = 600
+"loc.sloc" = 1200
+nom = 20
+wmc = 40

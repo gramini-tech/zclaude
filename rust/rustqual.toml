@@ -1,0 +1,88 @@
+# The structure of the crate, judged by rustqual (scripts/quality.py). Complexity, size and parameters are bca.toml's.
+exclude_files = ["build.rs", "build/**", "win/**"]
+max_suppression_ratio = 0.0
+
+[complexity]
+enabled = false
+
+# Its cures are crates of derive macros; every dependency is the owner's to add.
+[boilerplate]
+enabled = false
+
+[srp]
+file_length = 1000000
+max_parameters = 255
+
+# A module may use the ones before it and none after it.
+[architecture]
+enabled = true
+
+[architecture.reexport_points]
+paths = ["src/lib.rs", "src/main.rs", "src/carried.rs"]
+
+[architecture.layers]
+order = ["model", "providers", "session", "native", "ui", "harness", "phone", "acp", "house", "accounts", "router", "link", "service", "launch", "mcp", "ops", "host", "deck", "former", "admin", "sync"]
+unmatched_behavior = "strict_error"
+
+[architecture.layers.model]
+paths = ["src/model/**"]
+
+[architecture.layers.providers]
+paths = ["src/providers/**"]
+
+[architecture.layers.session]
+paths = ["src/session/**"]
+
+[architecture.layers.native]
+paths = ["src/native/**"]
+
+[architecture.layers.ui]
+paths = ["src/ui/**"]
+
+[architecture.layers.harness]
+paths = ["src/harness/**"]
+
+[architecture.layers.phone]
+paths = ["src/phone/**"]
+
+[architecture.layers.acp]
+paths = ["src/acp/**"]
+
+[architecture.layers.house]
+paths = ["src/house/**"]
+
+[architecture.layers.accounts]
+paths = ["src/accounts/**"]
+
+[architecture.layers.router]
+paths = ["src/router/**"]
+
+[architecture.layers.link]
+paths = ["src/link/**"]
+
+[architecture.layers.service]
+paths = ["src/service/**"]
+
+[architecture.layers.launch]
+paths = ["src/launch/**"]
+
+[architecture.layers.mcp]
+paths = ["src/mcp/**"]
+
+[architecture.layers.ops]
+paths = ["src/ops/**"]
+
+[architecture.layers.host]
+paths = ["src/host/**"]
+
+[architecture.layers.deck]
+paths = ["src/deck/**"]
+
+[architecture.layers.former]
+paths = ["src/former/**"]
+
+[architecture.layers.admin]
+paths = ["src/admin/**"]
+
+[architecture.layers.sync]
+paths = ["src/sync/**"]

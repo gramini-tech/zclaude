@@ -22,7 +22,7 @@ use crate::providers::catalog::{context_key, is_fast};
 use crate::providers::{Access, Credential, Limits, ModelEntry, ProviderId, driver};
 use serde_json::{Map, Value, json};
 
-use crate::service::busy::system_ps;
+use crate::harness::processes::system_ps;
 use crate::service::keychain::SystemKeychain;
 use crate::service::lineage::{Machine, TOKEN_URL};
 

@@ -56,9 +56,12 @@ pub fn load(root: &Path, env: &Env, kc: &impl Keychain) -> Result<Option<Login>,
     let at = file(root);
     match store::read_json(&at) {
         Read::Missing => Ok(None),
-        Read::Json(value) => serde_json::from_value(value)
-            .map(Some)
-            .map_err(|e| format!("{} is not a sign-in ({e}); sign in again", at.display())),
+        Read::Json(value) => {
+            crate::model::logger::keep_out(&value.to_string());
+            serde_json::from_value(value)
+                .map(Some)
+                .map_err(|e| format!("{} is not a sign-in ({e}); sign in again", at.display()))
+        }
         Read::Unreadable(why) => Err(format!("{} is not read ({why})", at.display())),
     }
 }

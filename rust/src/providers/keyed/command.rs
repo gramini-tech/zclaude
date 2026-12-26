@@ -487,7 +487,7 @@ fn excerpt(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::model::testkit::{Answer, http_server};
-    use crate::model::usage::iso_ms;
+    use crate::model::time::iso_ms;
 
     fn token(style: Style, method: Method, field: &str, expires: Option<&str>) -> Token {
         Token {

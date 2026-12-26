@@ -585,7 +585,7 @@ fn room_due_within_a_day_makes_the_order_earliest_deadline_first() {
     let mut accounts = calm();
     // The running Pro's weekly room resets in 40 h; its windows need 34 h to deliver it.
     accounts[0].windows[1] = window("weekly", 10.0, Some(40.0));
-    let start = latest_start(&accounts[0], Tier::T2, WORKING, NOW).unwrap();
+    let start = pool_latest_start(&accounts[..1], Tier::T2, WORKING, NOW).unwrap();
     assert!(
         (start - (NOW + 6.0 * HOUR)).abs() < 0.1 * HOUR,
         "{}",
@@ -602,7 +602,7 @@ fn rooms_that_fit_alone_but_not_together_make_the_order_urgent() {
     let demand = Demand { duty: Some(0.5) };
     let one = paced("one", 20.0, vec![window("weekly", 0.0, Some(45.0))], burn);
     let two = paced("two", 20.0, vec![window("weekly", 0.0, Some(45.0))], burn);
-    let alone = latest_start(&one, Tier::T2, demand, NOW).unwrap();
+    let alone = pool_latest_start(std::slice::from_ref(&one), Tier::T2, demand, NOW).unwrap();
     assert!((alone - (NOW + 25.0 * HOUR)).abs() < 0.1 * HOUR);
     assert!(
         !urgent(std::slice::from_ref(&one), Tier::T2, demand, NOW),

@@ -89,6 +89,8 @@ tempfile = { version = "3.27.0" }
 
 [lints.rust]
 unsafe_code = "forbid"
+# Kani sets `kani` where it proves (scripts/proofs.sh).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

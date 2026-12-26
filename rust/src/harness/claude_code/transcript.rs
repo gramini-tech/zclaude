@@ -319,7 +319,7 @@ pub fn is_local_end(line: &Value) -> bool {
 #[must_use]
 pub fn at_ms(line: &Value) -> u64 {
     text(line, "timestamp")
-        .and_then(crate::model::usage::iso_ms)
+        .and_then(crate::model::time::iso_ms)
         .map_or_else(
             || crate::model::time::now_ms().unsigned_abs(),
             crate::model::time::whole_ms,

@@ -34,7 +34,7 @@ pub fn reset_time(value: Option<&Value>) -> Option<f64> {
 
 fn parse_iso(text: &str) -> Option<f64> {
     if let Some(utc) = text.strip_suffix('Z') {
-        return crate::model::usage::iso_ms(&format!("{utc}Z"));
+        return crate::model::time::iso_ms(&format!("{utc}Z"));
     }
     let split = text.len().checked_sub(6)?;
     let (stamp, offset) = (text.get(..split)?, text.get(split..)?);
@@ -46,7 +46,7 @@ fn parse_iso(text: &str) -> Option<f64> {
     let (hours, minutes) = offset.get(1..)?.split_once(':')?;
     let shift =
         sign * (hours.parse::<f64>().ok()? * 60.0 + minutes.parse::<f64>().ok()?) * 60_000.0;
-    crate::model::usage::iso_ms(&format!("{stamp}Z")).map(|utc| utc - shift)
+    crate::model::time::iso_ms(&format!("{stamp}Z")).map(|utc| utc - shift)
 }
 
 #[must_use]
@@ -119,7 +119,7 @@ mod tests {
         assert_eq!(windows[0].status, Some(WindowStatus::Rejected));
         assert_eq!(
             windows[0].resets_at_ms,
-            crate::model::usage::iso_ms("2026-12-21T10:00:00.000Z")
+            crate::model::time::iso_ms("2026-12-21T10:00:00.000Z")
         );
         assert_eq!(
             windows[1].resets_at_ms,

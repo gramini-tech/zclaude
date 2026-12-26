@@ -1,0 +1,2030 @@
+src/accounts/access.rs Keeper<'_>: nom = 37.0
+src/accounts/access.rs Keeper<'_>: wmc = 82.0
+src/accounts/access.rs Keeper<'_>::access: abc = 73.0
+src/accounts/access.rs Keeper<'_>::access: halstead.effort = 118063.5
+src/accounts/access.rs Keeper<'_>::access: nexits = 9.0
+src/accounts/access.rs Keeper<'_>::moved: nexits = 8.0
+src/accounts/api.rs <file>: loc.ploc = 641.0
+src/accounts/api.rs SRP_MODULE 641 lines
+src/accounts/api.rs VIOLATION logic + calls  in change_share
+src/accounts/api.rs VIOLATION logic + calls  in rename
+src/accounts/api.rs add_model_account: abc = 42.4
+src/accounts/api.rs add_model_account: halstead.effort = 81454.1
+src/accounts/api.rs api: abc = 53.8
+src/accounts/api.rs api: cyclomatic = 18.0
+src/accounts/api.rs api: halstead.effort = 73066.2
+src/accounts/api.rs ask_the_server: nexits = 7.0
+src/accounts/api.rs change_share: halstead.effort = 79393.0
+src/accounts/api.rs change_share: nexits = 6.0
+src/accounts/api.rs check: halstead.effort = 62113.6
+src/accounts/api.rs remove: halstead.effort = 75117.5
+src/accounts/api.rs rename: abc = 59.5
+src/accounts/api.rs rename: halstead.effort = 130688.0
+src/accounts/api.rs rename: nexits = 11.0
+src/accounts/api_login.rs finish: halstead.effort = 79880.9
+src/accounts/api_login.rs finish: nargs = 7.0
+src/accounts/api_login.rs post: abc = 73.3
+src/accounts/api_login.rs post: cyclomatic = 20.0
+src/accounts/api_login.rs post: halstead.effort = 166392.0
+src/accounts/api_login.rs post: nexits = 7.0
+src/accounts/api_record.rs VIOLATION logic + calls  in put
+src/accounts/api_record.rs put: abc = 43.0
+src/accounts/api_record.rs put: halstead.effort = 52533.3
+src/accounts/api_record.rs put: nexits = 9.0
+src/accounts/best.rs ARCHITECTURE layer accounts ↛ router via crate::router::machine::AccountState: layer import rule
+src/accounts/best.rs SRP_MODULE 300 lines
+src/accounts/best.rs account_of: abc = 54.6
+src/accounts/best.rs account_of: halstead.effort = 120976.6
+src/accounts/best_tests.rs ARCHITECTURE layer accounts ↛ router via crate::router::machine::AccountState: layer import rule
+src/accounts/binding.rs REPEATED_MATCH Self
+src/accounts/cmd_add.rs add: abc = 49.8
+src/accounts/cmd_add.rs add: halstead.effort = 66173.6
+src/accounts/cmd_add.rs add: nexits = 13.0
+src/accounts/cmd_add.rs add_local: abc = 70.1
+src/accounts/cmd_add.rs add_local: cyclomatic = 17.0
+src/accounts/cmd_add.rs add_local: halstead.effort = 148434.2
+src/accounts/cmd_add.rs add_local: nexits = 9.0
+src/accounts/cmd_add.rs ask_provider: nexits = 8.0
+src/accounts/cmd_agent.rs VIOLATION logic + calls  in sign_in
+src/accounts/cmd_agent.rs sign_in: halstead.effort = 59262.0
+src/accounts/cmd_agent.rs sign_in: nexits = 7.0
+src/accounts/cmd_login.rs sign_in: abc = 45.0
+src/accounts/cmd_login.rs sign_in: halstead.effort = 84959.9
+src/accounts/cmd_login.rs sign_in: nexits = 9.0
+src/accounts/cmd_manage.rs remove: abc = 46.9
+src/accounts/cmd_manage.rs remove: halstead.effort = 58916.0
+src/accounts/cmd_manage.rs remove: nexits = 8.0
+src/accounts/cmd_manage.rs share: halstead.effort = 54045.8
+src/accounts/cmd_manage.rs share: nexits = 6.0
+src/accounts/cmd_model.rs FRAGMENT 3 stmts  in agreed
+src/accounts/cmd_model.rs SRP_MODULE 469 lines
+src/accounts/cmd_model.rs add: abc = 40.5
+src/accounts/cmd_model.rs add: halstead.effort = 83167.8
+src/accounts/cmd_model.rs add: nargs = 6.0
+src/accounts/cmd_model.rs add: nexits = 8.0
+src/accounts/cmd_model.rs answers: halstead.effort = 61719.9
+src/accounts/cmd_model.rs sign_in_key: nargs = 6.0
+src/accounts/cmd_model.rs sign_in_subscription: nexits = 6.0
+src/accounts/cmd_model.rs way_in: halstead.effort = 56093.0
+src/accounts/create.rs VIOLATION logic + calls  in prepare_launch
+src/accounts/create.rs fill: nargs = 7.0
+src/accounts/create.rs prepare_launch: abc = 43.5
+src/accounts/create.rs prepare_launch: halstead.effort = 67376.8
+src/accounts/doctor.rs check_all: nargs = 6.0
+src/accounts/follow.rs VIOLATION logic + calls  in run
+src/accounts/follow.rs VIOLATION logic + calls  in touched_by
+src/accounts/follow.rs run: cognitive = 17.0
+src/accounts/goldens_tests.rs compare: halstead.effort = 56337.3
+src/accounts/goldens_tests.rs replay: abc = 182.9
+src/accounts/goldens_tests.rs replay: cyclomatic = 22.0
+src/accounts/goldens_tests.rs replay: halstead.effort = 330645.7
+src/accounts/goldens_tests.rs replay: nexits = 18.0
+src/accounts/http.rs request_envelope: halstead.effort = 54455.9
+src/accounts/http.rs request_envelope: nargs = 7.0
+src/accounts/list.rs ARCHITECTURE layer accounts ↛ router via crate::router::locks::Facts: layer import rule
+src/accounts/list.rs ARCHITECTURE layer accounts ↛ router via crate::router::locks::Hold: layer import rule
+src/accounts/list.rs ARCHITECTURE layer accounts ↛ router via crate::router::locks::self: layer import rule
+src/accounts/list.rs ARCHITECTURE layer accounts ↛ router via crate::router::locks::sign_in_here: layer import rule
+src/accounts/list.rs SRP_MODULE 578 lines
+src/accounts/list.rs VIOLATION logic + calls  in shared_accounts
+src/accounts/local.rs COUPLING_STRUCTURAL IET
+src/accounts/login_flow.rs start: abc = 54.8
+src/accounts/login_flow.rs start: halstead.effort = 83011.7
+src/accounts/login_flow.rs wait: nargs = 6.0
+src/accounts/mod.rs command: cyclomatic = 20.0
+src/accounts/model_account.rs VIOLATION logic + calls  in add
+src/accounts/model_account.rs VIOLATION logic + calls  in limits_of
+src/accounts/model_account.rs add: abc = 44.9
+src/accounts/model_account.rs add: halstead.effort = 144552.2
+src/accounts/model_account.rs add: nargs = 6.0
+src/accounts/model_account.rs add: nexits = 9.0
+src/accounts/oauth/browser.rs Flow::wait: halstead.effort = 50163.2
+src/accounts/oauth/browser.rs SRP_MODULE 307 lines
+src/accounts/oauth/device.rs VIOLATION logic + calls  in poll
+src/accounts/oauth/device.rs VIOLATION logic + calls  in request
+src/accounts/oauth/device.rs VIOLATION logic + calls  in step
+src/accounts/oauth/device.rs poll: halstead.effort = 52639.3
+src/accounts/oauth/device.rs poll: nargs = 6.0
+src/accounts/oauth/dpop.rs post: nargs = 6.0
+src/accounts/oauth/http.rs SRP_STRUCT Reply: LCOM4=3
+src/accounts/oauth/http.rs send: abc = 42.1
+src/accounts/oauth/http.rs send: halstead.effort = 57231.2
+src/accounts/oauth/login.rs <file>: loc.ploc = 723.0
+src/accounts/oauth/login.rs COUPLING_STRUCTURAL IET
+src/accounts/oauth/login.rs FRAGMENT 3 stmts  in google_claims
+src/accounts/oauth/login.rs FRAGMENT 3 stmts  in openai_claims
+src/accounts/oauth/login.rs SRP_MODULE 723 lines
+src/accounts/oauth/login.rs SRP_STRUCT Login: LCOM4=3
+src/accounts/oauth/login.rs VIOLATION logic + calls  in Tokens::from_reply
+src/accounts/oauth/login.rs VIOLATION logic + calls  in copilot_account
+src/accounts/oauth/login.rs VIOLATION logic + calls  in exchange
+src/accounts/oauth/login.rs VIOLATION logic + calls  in finish
+src/accounts/oauth/login.rs VIOLATION logic + calls  in refresh_with
+src/accounts/oauth/login.rs VIOLATION logic + calls  in revoke
+src/accounts/oauth/login.rs finish: halstead.effort = 67375.7
+src/accounts/oauth/login.rs in_browser: halstead.effort = 82622.4
+src/accounts/oauth/login.rs in_browser: nargs = 6.0
+src/accounts/oauth/login.rs in_browser: nexits = 6.0
+src/accounts/oauth/login.rs in_device: nargs = 6.0
+src/accounts/oauth/login.rs refresh_with: halstead.effort = 57711.0
+src/accounts/oauth/login.rs sign_in: nargs = 6.0
+src/accounts/oauth/store.rs COUPLING_STRUCTURAL IET
+src/accounts/oauth/store.rs save: nexits = 9.0
+src/accounts/oauth_flow.rs keep: halstead.effort = 61780.4
+src/accounts/oauth_flow.rs keep: nexits = 6.0
+src/accounts/oauth_flow.rs start: halstead.effort = 78795.4
+src/accounts/paths.rs VIOLATION logic + calls  in default_config_dir
+src/accounts/paths.rs VIOLATION logic + calls  in is_a_profile
+src/accounts/probe.rs REPEATED_MATCH Self
+src/accounts/roles.rs command: halstead.effort = 51059.2
+src/accounts/roles.rs command: nexits = 9.0
+src/accounts/roles.rs payload: halstead.effort = 56950.9
+src/accounts/roles.rs put: abc = 63.7
+src/accounts/roles.rs put: cognitive = 21.0
+src/accounts/roles.rs put: halstead.effort = 99257.1
+src/accounts/roles.rs put: nexits = 11.0
+src/accounts/server.rs COUPLING_STRUCTURAL IET
+src/accounts/settings_sync.rs SRP_MODULE 457 lines
+src/accounts/settings_sync.rs VIOLATION logic + calls  in apply_locked
+src/accounts/settings_sync.rs VIOLATION logic + calls  in apply_settings_changes
+src/accounts/settings_sync.rs VIOLATION logic + calls  in plan_settings
+src/accounts/settings_sync.rs VIOLATION logic + calls  in set_path
+src/accounts/settings_sync.rs VIOLATION logic + calls  in sync_settings
+src/accounts/settings_sync.rs apply_locked: halstead.effort = 54333.3
+src/accounts/settings_sync.rs apply_locked: nexits = 7.0
+src/accounts/settings_sync.rs diff_settings: halstead.effort = 57231.2
+src/accounts/settings_sync.rs plan_settings: abc = 61.8
+src/accounts/settings_sync.rs plan_settings: halstead.effort = 132390.1
+src/accounts/settle.rs VIOLATION logic + calls  in report_account
+src/accounts/settle.rs report_account: halstead.effort = 72114.5
+src/accounts/settle.rs report_account: nargs = 7.0
+src/accounts/shadow.rs COUPLING_STRUCTURAL IET
+src/accounts/shadow.rs restore: nargs = 6.0
+src/accounts/shadow.rs restore: nexits = 6.0
+src/accounts/share.rs VIOLATION logic + calls  in adopt
+src/accounts/share.rs VIOLATION logic + calls  in apply_change
+src/accounts/share.rs VIOLATION logic + calls  in apply_links
+src/accounts/share.rs VIOLATION logic + calls  in copy_private
+src/accounts/share.rs VIOLATION logic + calls  in merge_into
+src/accounts/share.rs adopt: nexits = 7.0
+src/accounts/share.rs apply_change: halstead.effort = 52693.6
+src/accounts/share.rs apply_change: nexits = 8.0
+src/accounts/share.rs apply_links: halstead.effort = 56843.3
+src/accounts/share.rs apply_links: nexits = 8.0
+src/accounts/share.rs copy_private: nexits = 8.0
+src/accounts/share.rs merge_into: nexits = 7.0
+src/accounts/share.rs plan_change: halstead.effort = 56154.7
+src/accounts/share.rs plan_change: nargs = 6.0
+src/accounts/share.rs plan_links: halstead.effort = 50793.3
+src/accounts/share_tests.rs FRAGMENT 3 stmts  in privacy_off_archives_the_private_items_and_relinks_without_merging
+src/accounts/share_tests.rs FRAGMENT 3 stmts  in privacy_on_copies_the_settings_and_starts_history_empty
+src/accounts/show.rs SRP_MODULE 333 lines
+src/accounts/show.rs login_lines: abc = 61.3
+src/accounts/show.rs login_lines: halstead.effort = 158973.0
+src/accounts/show.rs payload: halstead.effort = 119866.8
+src/accounts/show.rs payload: nargs = 6.0
+src/accounts/sign_in_tests.rs FRAGMENT 3 stmts  in a_sign_in_onto_the_right_account_binds_the_profile_and_keeps_a_shadow
+src/accounts/sign_in_tests.rs FRAGMENT 3 stmts  in a_sign_in_that_landed_on_the_wrong_account_is_undone_over_the_api
+src/accounts/store.rs COUPLING_STRUCTURAL IET
+src/accounts/store.rs save_key: nargs = 7.0
+src/accounts/zai/api.rs SRP_MODULE 330 lines
+src/accounts/zai/callback.rs COUPLING_STRUCTURAL IET
+src/accounts/zai/callback.rs receive: cognitive = 18.0
+src/accounts/zai/callback.rs receive: cyclomatic = 16.0
+src/accounts/zai/callback.rs receive: halstead.effort = 67934.2
+src/accounts/zai/mod.rs login_with_retries: nexits = 6.0
+src/accounts/zai/mod.rs oauth_login: nargs = 6.0
+src/accounts/zai/mod.rs oauth_login: nexits = 9.0
+src/accounts/zai/mod.rs store_key: nargs = 7.0
+src/accounts/zai/native.rs setup: abc = 52.8
+src/accounts/zai/native.rs setup: halstead.effort = 71360.6
+src/accounts/zai/native.rs setup: nexits = 11.0
+src/accounts/zai/oauth.rs parse_callback: abc = 50.6
+src/accounts/zai/oauth.rs parse_callback: cognitive = 19.0
+src/accounts/zai/oauth.rs parse_callback: cyclomatic = 16.0
+src/accounts/zai/oauth.rs parse_callback: halstead.effort = 93189.2
+src/accounts/zai/oauth.rs parse_callback: nexits = 7.0
+src/acp/asks.rs answer: nexits = 6.0
+src/acp/asks.rs from_words: halstead.effort = 50217.3
+src/acp/asks.rs read_one: halstead.effort = 57699.3
+src/acp/asks.rs shape: halstead.effort = 50727.2
+src/acp/asks.rs words: cognitive = 19.0
+src/acp/bridge.rs Bridge: nom = 57.0
+src/acp/bridge.rs Bridge: wmc = 139.0
+src/acp/bridge.rs Bridge::event: cyclomatic = 17.0
+src/acp/bridge.rs Bridge::event: halstead.effort = 72709.1
+src/acp/mod.rs Editor: nom = 21.0
+src/acp/mod.rs Editor: wmc = 46.0
+src/acp/mod.rs Editor::answer: abc = 53.7
+src/acp/mod.rs Editor::answer: halstead.effort = 71120.5
+src/acp/mod.rs Editor::answer: nexits = 10.0
+src/acp/mod.rs VIOLATION logic + calls  in Editor::answer
+src/acp/said.rs blocks: abc = 42.4
+src/acp/said.rs blocks: halstead.effort = 66989.2
+src/acp/setup.rs VIOLATION logic + calls  in apply
+src/acp/setup.rs VIOLATION logic + calls  in without_before
+src/acp/setup.rs apply: abc = 44.4
+src/acp/setup.rs apply: cyclomatic = 17.0
+src/acp/setup.rs apply: halstead.effort = 84272.0
+src/acp/setup.rs apply: nexits = 7.0
+src/acp/updates.rs SRP_STRUCT View: LCOM4=2
+src/acp/updates.rs View: nom = 39.0
+src/acp/updates.rs View: wmc = 82.0
+src/admin/commands.rs <file>: loc.ploc = 778.0
+src/admin/commands.rs SRP_MODULE 778 lines
+src/admin/commands.rs put_back: cognitive = 16.0
+src/admin/commands.rs render_editor: cognitive = 24.0
+src/admin/commands.rs render_editor: halstead.effort = 84698.4
+src/admin/commands.rs self_info: halstead.effort = 62396.3
+src/admin/commands.rs uninstall: abc = 50.6
+src/admin/commands.rs uninstall: cognitive = 23.0
+src/admin/commands.rs uninstall: cyclomatic = 18.0
+src/admin/commands.rs uninstall: halstead.effort = 78082.4
+src/admin/commands.rs uninstall: nexits = 9.0
+src/admin/doctor.rs SRP_MODULE 570 lines
+src/admin/doctor.rs services: abc = 46.9
+src/admin/doctor.rs services: cognitive = 19.0
+src/admin/doctor.rs services: halstead.effort = 78275.6
+src/admin/doctor.rs shims: cyclomatic = 19.0
+src/admin/doctor.rs shims: halstead.effort = 73690.3
+src/admin/flow_tests.rs DUPLICATE similar  in a_checksum_mismatch_is_refused_and_the_binary_stays
+src/admin/flow_tests.rs DUPLICATE similar  in a_release_is_installed_over_a_release_candidate
+src/admin/flow_tests.rs DUPLICATE similar  in an_asset_the_sums_do_not_list_is_refused
+src/admin/flow_tests.rs DUPLICATE similar  in an_update_downloads_verifies_runs_and_replaces_the_binary
+src/admin/install.rs VIOLATION logic + calls  in install_self
+src/admin/install.rs VIOLATION logic + calls  in place_binary
+src/admin/install.rs VIOLATION logic + calls  in remove_traces
+src/admin/install.rs place_binary: abc = 45.3
+src/admin/install.rs place_binary: halstead.effort = 74590.6
+src/admin/install.rs place_binary: nexits = 7.0
+src/admin/layout.rs REPEATED_MATCH Self
+src/admin/release.rs Source::download: abc = 42.7
+src/admin/release.rs Source::download: halstead.effort = 75833.1
+src/admin/release.rs Source::download: nexits = 10.0
+src/admin/release.rs Source::latest: nexits = 7.0
+src/admin/release.rs VIOLATION logic + calls  in Source::download
+src/admin/release.rs VIOLATION logic + calls  in Source::latest
+src/admin/release.rs VIOLATION logic + calls  in fetch_for_linux
+src/admin/release.rs VIOLATION logic + calls  in run_gh
+src/admin/release.rs VIOLATION logic + calls  in save_hashed
+src/admin/release.rs fetch_for_linux: nexits = 8.0
+src/admin/update.rs VIOLATION logic + calls  in latest_version
+src/admin/update.rs VIOLATION logic + calls  in smoke_test
+src/admin/update.rs VIOLATION logic + calls  in update_binary
+src/admin/update.rs update_binary: nexits = 6.0
+src/deck/asks.rs Panel: nom = 49.0
+src/deck/asks.rs Panel: wmc = 149.0
+src/deck/asks.rs Panel::choices: halstead.effort = 143585.9
+src/deck/asks.rs Panel::key: cognitive = 21.0
+src/deck/asks.rs Panel::key: cyclomatic = 23.0
+src/deck/asks.rs Panel::key: halstead.effort = 90173.7
+src/deck/asks.rs Panel::open_field: halstead.effort = 81107.5
+src/deck/asks.rs Panel::rows: halstead.effort = 71137.2
+src/deck/asks.rs VIOLATION logic + calls  in Panel::open
+src/deck/compose.rs Composer: nom = 22.0
+src/deck/compose.rs Composer: wmc = 45.0
+src/deck/compose.rs Composer::rows: cognitive = 17.0
+src/deck/compose.rs Composer::rows: halstead.effort = 107470.3
+src/deck/compose.rs Table::decide: cyclomatic = 28.0
+src/deck/compose.rs Table::decide: halstead.effort = 58837.3
+src/deck/mod.rs <file>: loc.ploc = 1033.0
+src/deck/mod.rs Deck: nom = 96.0
+src/deck/mod.rs Deck: wmc = 264.0
+src/deck/mod.rs Deck::chosen: halstead.effort = 52821.0
+src/deck/mod.rs Deck::footer: halstead.effort = 69827.7
+src/deck/mod.rs Deck::screen: abc = 53.1
+src/deck/mod.rs Deck::screen: halstead.effort = 119209.2
+src/deck/mod.rs SRP_STRUCT Deck: LCOM4=1
+src/deck/mod.rs VIOLATION logic + calls  in Deck::answer
+src/deck/mod.rs VIOLATION logic + calls  in Deck::command
+src/deck/run.rs SRP_MODULE 556 lines
+src/deck/run.rs Screen::new: nargs = 6.0
+src/deck/run.rs VIOLATION logic + calls  in drive
+src/deck/run.rs VIOLATION logic + calls  in open
+src/deck/run.rs VIOLATION logic + calls  in worker
+src/deck/run.rs drive: abc = 75.2
+src/deck/run.rs drive: cognitive = 21.0
+src/deck/run.rs drive: halstead.effort = 163767.4
+src/deck/run.rs drive: nexits = 14.0
+src/deck/run.rs plain: halstead.effort = 51211.2
+src/deck/run.rs screen: halstead.effort = 53391.3
+src/deck/run.rs worker: cognitive = 23.0
+src/deck/run.rs worker: cyclomatic = 16.0
+src/deck/run.rs worker: halstead.effort = 56381.3
+src/deck/view.rs VIOLATION logic + calls  in View::take
+src/deck/view.rs View: nom = 35.0
+src/deck/view.rs View: wmc = 107.0
+src/deck/view.rs View::lines: abc = 42.4
+src/deck/view.rs View::lines: cyclomatic = 17.0
+src/deck/view.rs View::lines: halstead.effort = 85703.3
+src/deck/view.rs View::other: abc = 47.3
+src/deck/view.rs View::other: cyclomatic = 26.0
+src/deck/view.rs View::other: halstead.effort = 115888.7
+src/deck/view.rs ran: abc = 48.1
+src/deck/view.rs ran: cyclomatic = 20.0
+src/deck/view.rs ran: halstead.effort = 117833.7
+src/former/adopt.rs ARCHITECTURE layer former ↛ admin via crate::admin::editor::Editors: layer import rule
+src/former/adopt.rs SRP_MODULE 566 lines
+src/former/adopt.rs VIOLATION logic + calls  in adopt
+src/former/adopt.rs VIOLATION logic + calls  in await_secrets
+src/former/adopt.rs VIOLATION logic + calls  in finish_secrets
+src/former/adopt.rs VIOLATION logic + calls  in fold
+src/former/adopt.rs VIOLATION logic + calls  in move_folder
+src/former/adopt.rs VIOLATION logic + calls  in move_secrets
+src/former/adopt.rs VIOLATION logic + calls  in put_back
+src/former/adopt.rs VIOLATION logic + calls  in restore
+src/former/adopt.rs VIOLATION logic + calls  in set_aside
+src/former/adopt.rs fold: nexits = 7.0
+src/former/adopt.rs move_folder: nexits = 8.0
+src/former/adopt.rs move_secret: nexits = 7.0
+src/former/adopt_tests.rs ARCHITECTURE layer former ↛ admin via crate::admin::editor::fake::FakeEditors: layer import rule
+src/former/adopt_tests.rs World::new: abc = 47.5
+src/former/ledger.rs take_in: nexits = 9.0
+src/harness/agent/client.rs <file>: loc.ploc = 711.0
+src/harness/agent/client.rs Client: nom = 30.0
+src/harness/agent/client.rs Client: wmc = 51.0
+src/harness/agent/client.rs Client::initialize: halstead.effort = 60516.7
+src/harness/agent/client.rs Client::routed: halstead.effort = 58790.0
+src/harness/agent/client.rs Transport::spawn: halstead.effort = 85120.1
+src/harness/agent/client.rs Transport::spawn: nexits = 6.0
+src/harness/agent/client.rs VIOLATION logic + calls  in Client::initialize
+src/harness/agent/client.rs VIOLATION logic + calls  in Launch::command
+src/harness/agent/client.rs VIOLATION logic + calls  in collect_choices
+src/harness/agent/client.rs VIOLATION logic + calls  in session_info
+src/harness/agent/client.rs session_info: abc = 41.2
+src/harness/agent/client.rs session_info: halstead.effort = 54361.4
+src/harness/agent/client_tests.rs DUPLICATE similar  in a_prompt_nobody_answers_ends_in_silence_for_whoever_waits
+src/harness/agent/client_tests.rs DUPLICATE similar  in an_agent_that_dies_mid_turn_is_heard_as_gone_and_the_answer_with_it
+src/harness/agent/client_tests.rs FRAGMENT 3 stmts  in a_prompt_nobody_answers_ends_in_silence_for_whoever_waits
+src/harness/agent/client_tests.rs FRAGMENT 3 stmts  in an_agent_s_own_request_is_heard_and_answered_by_id
+src/harness/agent/client_tests.rs FRAGMENT 3 stmts  in an_agent_that_dies_mid_turn_is_heard_as_gone_and_the_answer_with_it
+src/harness/agent/client_tests.rs FRAGMENT 3 stmts  in cancel_is_a_notification_and_the_answer_is_waited_for_elsewhere
+src/harness/agent/fake.rs Agent::prompt: halstead.effort = 56644.3
+src/harness/agent/fake.rs Agent::run: cognitive = 17.0
+src/harness/agent/fake.rs Agent::run: halstead.effort = 61659.2
+src/harness/agent/fake.rs SRP_STRUCT Fake: LCOM4=2
+src/harness/agent/lead.rs Lead: wmc = 72.0
+src/harness/agent/lead.rs Lead::run: halstead.effort = 71076.8
+src/harness/agent/lead.rs Lead::start_turn: halstead.effort = 52645.7
+src/harness/agent/lead.rs Lead::start_turn: nexits = 9.0
+src/harness/agent/lead.rs VIOLATION logic + calls  in Lead::ended
+src/harness/agent/lead.rs launch: nargs = 6.0
+src/harness/agent/lead/asks.rs Lead: wmc = 42.0
+src/harness/agent/lead/open.rs Lead: nom = 22.0
+src/harness/agent/lead/open.rs Lead::note: halstead.effort = 55779.7
+src/harness/agent/lead/open.rs Lead::start: abc = 43.3
+src/harness/agent/lead/open.rs Lead::start: halstead.effort = 96744.9
+src/harness/agent/lead/open.rs Lead::start: nexits = 10.0
+src/harness/agent/logins.rs read: nexits = 6.0
+src/harness/agent/permit.rs Ask::permission: nexits = 6.0
+src/harness/agent/permit.rs acts_of: halstead.effort = 123994.8
+src/harness/agent/tests.rs FRAGMENT 3 stmts  in a_session_on_a_login_that_is_gone_is_not_opened
+src/harness/agent/tests.rs FRAGMENT 3 stmts  in a_session_with_a_login_starts_the_agent_on_its_root
+src/harness/agent/updates.rs Turn: wmc = 46.0
+src/harness/claude_code/asks.rs SRP_MODULE 380 lines
+src/harness/claude_code/asks.rs SRP_STRUCT Pending: LCOM4=3
+src/harness/claude_code/asks.rs permit: halstead.effort = 85618.5
+src/harness/claude_code/mod.rs <file>: loc.ploc = 730.0
+src/harness/claude_code/mod.rs ARCHITECTURE layer harness ↛ launch via crate::launch::SESSION: layer import rule
+src/harness/claude_code/mod.rs FRAGMENT 3 stmts  in uuid_of
+src/harness/claude_code/mod.rs Team: nom = 35.0
+src/harness/claude_code/mod.rs Team: wmc = 113.0
+src/harness/claude_code/mod.rs Team::catch_up: cognitive = 17.0
+src/harness/claude_code/mod.rs Team::heard: cyclomatic = 16.0
+src/harness/claude_code/mod.rs Team::heard: nexits = 9.0
+src/harness/claude_code/mod.rs VIOLATION logic + calls  in Team::start
+src/harness/claude_code/plan.rs ARCHITECTURE layer harness ↛ launch via crate::launch::AGENT: layer import rule
+src/harness/claude_code/plan.rs ARCHITECTURE layer harness ↛ launch via crate::launch::SESSION: layer import rule
+src/harness/claude_code/plan.rs ARCHITECTURE layer harness ↛ launch via crate::launch::WHY: layer import rule
+src/harness/claude_code/plan.rs PlanProgram: wmc = 59.0
+src/harness/claude_code/plan.rs PlanProgram::reply: abc = 59.4
+src/harness/claude_code/plan.rs PlanProgram::reply: cognitive = 30.0
+src/harness/claude_code/plan.rs PlanProgram::reply: cyclomatic = 24.0
+src/harness/claude_code/plan.rs PlanProgram::reply: halstead.effort = 132743.9
+src/harness/claude_code/plan.rs PlanProgram::reply: nexits = 6.0
+src/harness/claude_code/plan.rs VIOLATION logic + calls  in PlanProgram::reply
+src/harness/claude_code/plan.rs VIOLATION logic + calls  in PlanProgram::start
+src/harness/claude_code/plan.rs command_for: abc = 48.4
+src/harness/claude_code/plan.rs command_for: halstead.effort = 52046.5
+src/harness/claude_code/program.rs Program::start: halstead.effort = 54770.2
+src/harness/claude_code/screen.rs box_of: halstead.effort = 53771.6
+src/harness/claude_code/seat/clerk.rs Clerk::hear: nexits = 6.0
+src/harness/claude_code/seat/clerk.rs VIOLATION logic + calls  in Clerk::look
+src/harness/claude_code/seat/clerk.rs work: nargs = 6.0
+src/harness/claude_code/seat/mod.rs SRP_STRUCT Seat: LCOM4=2
+src/harness/claude_code/seat/sitting.rs <file>: loc.ploc = 757.0
+src/harness/claude_code/seat/sitting.rs SRP_STRUCT Sitting: LCOM4=1
+src/harness/claude_code/seat/sitting.rs Sitting: nom = 59.0
+src/harness/claude_code/seat/sitting.rs Sitting: wmc = 165.0
+src/harness/claude_code/seat/sitting.rs Sitting::down: abc = 46.8
+src/harness/claude_code/seat/sitting.rs Sitting::down: halstead.effort = 87561.5
+src/harness/claude_code/seat/sitting.rs Sitting::down: nexits = 13.0
+src/harness/claude_code/seat/sitting.rs Sitting::follow_asks: cognitive = 18.0
+src/harness/claude_code/seat/sitting.rs Sitting::follow_asks: halstead.effort = 74063.8
+src/harness/claude_code/seat/sitting.rs Sitting::follow_window: abc = 42.6
+src/harness/claude_code/seat/sitting.rs Sitting::follow_window: halstead.effort = 121396.1
+src/harness/claude_code/seat/sitting.rs Sitting::follow_window: nexits = 7.0
+src/harness/claude_code/seat/sitting.rs Sitting::leave: nexits = 6.0
+src/harness/claude_code/seat/sitting.rs Sitting::look: nexits = 10.0
+src/harness/claude_code/seat/sitting.rs Sitting::took: abc = 49.6
+src/harness/claude_code/seat/sitting.rs Sitting::took: halstead.effort = 112183.0
+src/harness/claude_code/seat/sitting.rs Sitting::took: nexits = 9.0
+src/harness/claude_code/seat/sitting.rs VIOLATION logic + calls  in Sitting::asked
+src/harness/claude_code/seat/sitting.rs VIOLATION logic + calls  in Sitting::carry_out
+src/harness/claude_code/seat/sitting.rs VIOLATION logic + calls  in Sitting::down
+src/harness/claude_code/seat/sitting.rs VIOLATION logic + calls  in Sitting::follow_asks
+src/harness/claude_code/seat/sitting.rs VIOLATION logic + calls  in Sitting::look
+src/harness/claude_code/tests.rs FRAGMENT 3 stmts  in a_turn_is_read_from_the_record_and_its_ask_is_answered_from_outside
+src/harness/claude_code/tests.rs FRAGMENT 3 stmts  in after_its_worker_died_the_turn_goes_on_in_the_same_session
+src/harness/claude_code/transcript.rs VIOLATION logic + calls  in Lines::at
+src/harness/claude_code/transcript.rs VIOLATION logic + calls  in Record::next
+src/harness/claude_code/transcript.rs VIOLATION logic + calls  in holds
+src/harness/claude_code/transcript.rs meaning: abc = 42.2
+src/harness/claude_code/transcript.rs meaning: cyclomatic = 19.0
+src/harness/claude_code/transcript.rs meaning: halstead.effort = 54634.0
+src/harness/claude_code/transcript.rs meaning: nexits = 10.0
+src/harness/seen.rs Seen::read: nexits = 6.0
+src/harness/seen.rs VIOLATION logic + calls  in Seen::read
+src/host/bar.rs Bar: nom = 23.0
+src/host/bar.rs Bar: wmc = 60.0
+src/host/bar.rs Bar::fit: cognitive = 19.0
+src/host/bar.rs Bar::fit: halstead.effort = 111174.2
+src/host/bar.rs Bar::for_session: abc = 50.4
+src/host/bar.rs Bar::for_session: cognitive = 26.0
+src/host/bar.rs Bar::for_session: cyclomatic = 18.0
+src/host/bar.rs Bar::for_session: halstead.effort = 194895.7
+src/host/bar.rs Segment::gauge: nargs = 6.0
+src/host/bar.rs VIOLATION logic + calls  in Bar::fit
+src/host/bar.rs VIOLATION logic + calls  in Bar::used
+src/host/bar.rs cut: cognitive = 17.0
+src/host/filter.rs Filter::finish: halstead.effort = 53549.8
+src/host/filter.rs Filter::push: halstead.effort = 69810.3
+src/host/filter.rs VIOLATION logic + calls  in Filter::push
+src/host/keys.rs csi_u: nexits = 11.0
+src/host/keys.rs scan: abc = 48.4
+src/host/keys.rs scan: halstead.effort = 172659.2
+src/host/live.rs Live::read: halstead.effort = 71647.3
+src/host/live.rs follow: halstead.effort = 58436.1
+src/host/live.rs follow::<anon@L227>: cognitive = 22.0
+src/host/menu.rs Menu: wmc = 50.0
+src/host/menu.rs Menu::feed: cognitive = 18.0
+src/host/menu.rs Menu::feed: halstead.effort = 98322.7
+src/host/menu.rs Menu::press: cognitive = 21.0
+src/host/menu.rs Menu::press: cyclomatic = 20.0
+src/host/menu.rs Menu::press: halstead.effort = 93250.2
+src/host/menu.rs Menu::press: nexits = 7.0
+src/host/menu.rs SRP_MODULE 493 lines
+src/host/menu.rs accounts_page: halstead.effort = 63686.8
+src/host/menu.rs actions_page: halstead.effort = 74067.8
+src/host/session.rs <file>: loc.ploc = 1132.0
+src/host/session.rs <file>: loc.sloc = 1419.0
+src/host/session.rs Host: nom = 45.0
+src/host/session.rs Host: wmc = 121.0
+src/host/session.rs Host::close_menu: nexits = 9.0
+src/host/session.rs Host::piece: nexits = 6.0
+src/host/session.rs Host::resumed: nexits = 7.0
+src/host/session.rs Host::text: nexits = 6.0
+src/host/session.rs SRP_STRUCT Host: LCOM4=1
+src/host/session.rs VIOLATION logic + calls  in Host::resumed
+src/host/session.rs VIOLATION logic + calls  in Host::set_size
+src/host/session.rs VIOLATION logic + calls  in loop_events
+src/host/session.rs VIOLATION logic + calls  in run
+src/host/session.rs ask_cursor: cognitive = 18.0
+src/host/session.rs ask_cursor: halstead.effort = 53611.1
+src/host/session.rs loop_events: abc = 60.4
+src/host/session.rs loop_events: cognitive = 16.0
+src/host/session.rs loop_events: cyclomatic = 28.0
+src/host/session.rs loop_events: halstead.effort = 134071.9
+src/host/session.rs loop_events: nargs = 6.0
+src/host/session.rs loop_events: nexits = 14.0
+src/host/session.rs parse_report: nexits = 9.0
+src/host/session.rs parse_report::<anon@L203>: nexits = 9.0
+src/host/session.rs run: abc = 76.0
+src/host/session.rs run: halstead.effort = 90277.0
+src/host/session.rs run: nexits = 11.0
+src/host/session.rs spawn_waiter: halstead.effort = 52699.8
+src/house/learn.rs Gather<'_>: wmc = 60.0
+src/house/learn.rs Gather<'_>::add_up: halstead.effort = 57732.9
+src/house/learn.rs Gather<'_>::session: abc = 63.1
+src/house/learn.rs Gather<'_>::session: cognitive = 37.0
+src/house/learn.rs Gather<'_>::session: cyclomatic = 28.0
+src/house/learn.rs Gather<'_>::session: halstead.effort = 154717.7
+src/house/learn.rs parse: abc = 51.0
+src/house/learn.rs parse: halstead.effort = 145743.5
+src/house/learn.rs parse_settle: nexits = 6.0
+src/house/look.rs SRP_MODULE 522 lines
+src/house/look.rs counted: halstead.effort = 79532.0
+src/house/look.rs links: cognitive = 21.0
+src/house/look.rs links: halstead.effort = 65075.2
+src/house/look.rs names: cognitive = 21.0
+src/house/look.rs told: cyclomatic = 16.0
+src/house/look.rs told: halstead.effort = 78720.0
+src/house/mod.rs ARCHITECTURE layer house ↛ router via crate::router::ledger: layer import rule
+src/house/mod.rs House: nom = 25.0
+src/house/mod.rs House: wmc = 60.0
+src/house/mod.rs House::remember: abc = 47.0
+src/house/mod.rs House::remember: halstead.effort = 69503.5
+src/house/mod.rs House::undo: abc = 46.5
+src/house/mod.rs House::undo: cognitive = 17.0
+src/house/mod.rs House::undo: halstead.effort = 112807.5
+src/house/mod.rs House::undo: nexits = 7.0
+src/house/mod.rs VIOLATION logic + calls  in House::open
+src/house/mod.rs VIOLATION logic + calls  in House::remember
+src/house/mod.rs VIOLATION logic + calls  in Model::answer
+src/house/mod.rs sort_wanted: nexits = 7.0
+src/house/mod.rs sources: halstead.effort = 55121.8
+src/house/run.rs <file>: loc.ploc = 628.0
+src/house/run.rs AtWork<'_, M>: nom = 42.0
+src/house/run.rs AtWork<'_, M>: wmc = 112.0
+src/house/run.rs AtWork<'_, M>::apply: abc = 56.2
+src/house/run.rs AtWork<'_, M>::apply: cognitive = 21.0
+src/house/run.rs AtWork<'_, M>::apply: cyclomatic = 17.0
+src/house/run.rs AtWork<'_, M>::apply: halstead.effort = 180810.3
+src/house/run.rs AtWork<'_, M>::apply: nexits = 8.0
+src/house/run.rs AtWork<'_, M>::doubles: cognitive = 19.0
+src/house/run.rs AtWork<'_, M>::doubles: halstead.effort = 74267.9
+src/house/run.rs AtWork<'_, M>::doubles: nexits = 6.0
+src/house/run.rs AtWork<'_, M>::end: nexits = 6.0
+src/house/run.rs AtWork<'_, M>::settle: halstead.effort = 55406.1
+src/house/run.rs AtWork<'_, M>::settle: nexits = 9.0
+src/house/run.rs AtWork<'_, M>::sort: abc = 61.0
+src/house/run.rs AtWork<'_, M>::sort: halstead.effort = 177126.6
+src/house/run.rs AtWork<'_, M>::sort: nexits = 8.0
+src/house/run.rs House::run: abc = 86.5
+src/house/run.rs House::run: cognitive = 20.0
+src/house/run.rs House::run: cyclomatic = 19.0
+src/house/run.rs House::run: halstead.effort = 242359.6
+src/house/run.rs House::run: nexits = 18.0
+src/house/run.rs SRP_STRUCTURAL SLM  in House::learn_one
+src/house/run.rs VIOLATION logic + calls  in AtWork<'_,M>::answer
+src/house/run.rs VIOLATION logic + calls  in House::run
+src/house/sort.rs Pile: nom = 21.0
+src/house/sort.rs Pile::outs: halstead.effort = 59246.8
+src/house/start.rs ARCHITECTURE layer house ↛ router via crate::router::ledger: layer import rule
+src/house/start.rs ARCHITECTURE layer house ↛ router via crate::router::sessions::Sessions: layer import rule
+src/house/start.rs SRP_MODULE 300 lines
+src/house/start.rs VIOLATION logic + calls  in command
+src/house/start.rs VIOLATION logic + calls  in hear
+src/house/start.rs VIOLATION logic + calls  in rules
+src/house/start.rs VIOLATION logic + calls  in run
+src/house/start.rs due: cognitive = 18.0
+src/house/start.rs due: halstead.effort = 86999.2
+src/house/start.rs run: nexits = 7.0
+src/house/tests.rs DUPLICATE similar  in a_clash_between_rules_is_settled_in_one_write
+src/house/tests.rs DUPLICATE similar  in where_a_rule_and_your_file_clash_yours_stands_untouched
+src/house/write.rs REPEATED_MATCH Self
+src/house/write.rs commit: halstead.effort = 77250.0
+src/house/write.rs commit: nexits = 8.0
+src/launch/conflicts.rs REPEATED_MATCH Self
+src/launch/conflicts.rs conflicts_in: cognitive = 16.0
+src/launch/editors.rs REPEATED_MATCH Self
+src/launch/editors.rs with_wrapper: cyclomatic = 16.0
+src/launch/editors.rs with_wrapper: halstead.effort = 96159.0
+src/launch/editors.rs with_wrapper: nexits = 6.0
+src/launch/exec.rs VIOLATION logic + calls  in cmd_exec
+src/launch/exec.rs VIOLATION logic + calls  in exec_on_account
+src/launch/exec.rs cmd_exec: abc = 47.0
+src/launch/exec.rs cmd_exec: halstead.effort = 98780.3
+src/launch/exec.rs exec_on_account: halstead.effort = 62680.3
+src/launch/layered.rs VIOLATION logic + calls  in extra_env
+src/launch/layered.rs VIOLATION logic + calls  in read_file
+src/launch/on.rs VIOLATION logic + calls  in said
+src/launch/profiles.rs list_profiles: halstead.effort = 75471.6
+src/launch/prompt.rs ARCHITECTURE layer launch ↛ ops via crate::ops::table::Counts: layer import rule
+src/launch/prompt.rs VIOLATION logic + calls  in sign_in
+src/launch/prompt.rs pick_profile: halstead.effort = 105664.2
+src/launch/relay.rs VIOLATION logic + calls  in start
+src/launch/route.rs FRAGMENT 4 stmts  in a_proxy_is_not_asked_for_the_router
+src/launch/route.rs FRAGMENT 4 stmts  in own_headers_come_from_the_environment_and_the_users_settings_without_repeats
+src/launch/route.rs VIOLATION logic + calls  in maybe_route
+src/launch/run.rs VIOLATION logic + calls  in spawn
+src/launch/run.rs run_claude: abc = 46.9
+src/launch/run.rs run_claude: halstead.effort = 157950.0
+src/launch/run.rs run_claude: nargs = 6.0
+src/launch/run.rs run_claude: nexits = 6.0
+src/launch/run.rs run_hosted: nargs = 6.0
+src/launch/setup.rs command: halstead.effort = 50573.8
+src/launch/setup.rs command: nexits = 7.0
+src/launch/shims.rs TQ_UNTESTED forward_as_shim  in forward_as_shim
+src/launch/shims.rs VIOLATION logic + calls  in Shim::command
+src/launch/shims.rs terminal_script: abc = 42.1
+src/launch/shims/windows.rs ARCHITECTURE layer launch ↛ admin via crate::admin::layout::binary_name: layer import rule
+src/launch/shims/windows.rs TQ_UNTESTED forward  in forward
+src/launch/shims/windows.rs VIOLATION logic + calls  in plain_command
+src/launch/shims/windows.rs VIOLATION logic + calls  in refresh
+src/launch/signals_unix.rs SignalGuard::new: halstead.effort = 53368.5
+src/launch/signals_unix.rs VIOLATION logic + calls  in pass
+src/launch/start.rs <file>: loc.ploc = 693.0
+src/launch/start.rs SRP_MODULE 693 lines
+src/launch/start.rs VIOLATION logic + calls  in cmd_launch
+src/launch/start.rs VIOLATION logic + calls  in launch_profile
+src/launch/start.rs cmd_launch: abc = 49.1
+src/launch/start.rs cmd_launch: halstead.effort = 95416.1
+src/launch/start.rs cmd_launch: nexits = 9.0
+src/launch/start.rs launch_zai: halstead.effort = 59693.6
+src/launch/start.rs open_ours: nargs = 6.0
+src/launch/start.rs select_profile: halstead.effort = 54603.1
+src/launch/table.rs shell_table: halstead.effort = 94652.5
+src/launch/table_build.rs rebuild: abc = 41.3
+src/launch/table_build.rs rebuild: halstead.effort = 93201.0
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::DeviceKey: layer import rule
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::Key: layer import rule
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::Sealed: layer import rule
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::open: layer import rule
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::seal: layer import rule
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::drive::Drive: layer import rule
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::drive::DriveFile: layer import rule
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::drive::body_of: layer import rule
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::drive::put: layer import rule
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::error::Result: layer import rule
+src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::error::SyncError: layer import rule
+src/link/book.rs SRP_STRUCT Book: LCOM4=2
+src/link/book.rs exchange: halstead.effort = 116741.9
+src/link/book.rs remove: nexits = 6.0
+src/link/keeper.rs ARCHITECTURE layer link ↛ sync via crate::sync::secrets::Secrets: layer import rule
+src/link/keeper.rs Links: nom = 30.0
+src/link/keeper.rs Links: wmc = 87.0
+src/link/keeper.rs Links::attend: cognitive = 35.0
+src/link/keeper.rs Links::attend: cyclomatic = 17.0
+src/link/keeper.rs Links::attend: halstead.effort = 59950.8
+src/link/keeper.rs Links::dial: halstead.effort = 53455.2
+src/link/keeper.rs Links::dial: nexits = 8.0
+src/link/keeper.rs Links::follow: cognitive = 17.0
+src/link/keeper.rs Links::follow: halstead.effort = 60249.7
+src/link/keeper.rs Links::set: halstead.effort = 114118.1
+src/link/keeper.rs SRP_STRUCTURAL SLM  in Links::look
+src/link/keeper.rs VIOLATION logic + calls  in get
+src/link/key.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::DeviceKey: layer import rule
+src/link/line.rs Line: nom = 26.0
+src/link/mod.rs Links::pass: halstead.effort = 54097.9
+src/link/mod.rs VIOLATION logic + calls  in Links::pass
+src/link/mod.rs VIOLATION logic + calls  in handed_on
+src/link/start.rs Links: nom = 21.0
+src/link/start.rs Links: wmc = 46.0
+src/link/start.rs Links::start: abc = 56.5
+src/link/start.rs Links::start: halstead.effort = 139394.9
+src/link/start.rs Links::start: nexits = 9.0
+src/link/start.rs SRP_STRUCTURAL SLM  in Links::open_here
+src/link/start.rs SRP_STRUCTURAL SLM  in Links::projects_here
+src/link/start.rs VIOLATION logic + calls  in Line::call
+src/link/tls.rs COUPLING_STRUCTURAL SIT
+src/link/tls.rs SRP_STRUCT Pinned: LCOM4=2
+src/main.rs SRP_MODULE 434 lines
+src/main.rs SRP_STRUCT Terminate: LCOM4=2
+src/main.rs SRP_STRUCTURAL SLM  in Terminate::recv
+src/main.rs TQ_UNTESTED process_of_ours  in process_of_ours
+src/main.rs TQ_UNTESTED run_command  in run_command
+src/main.rs VIOLATION logic + calls  in serve
+src/main.rs main: abc = 79.5
+src/main.rs main: cognitive = 20.0
+src/main.rs main: cyclomatic = 21.0
+src/main.rs main: halstead.effort = 209452.4
+src/main.rs main: nexits = 10.0
+src/main.rs run: abc = 87.3
+src/main.rs run: halstead.effort = 198425.9
+src/main.rs run: nexits = 7.0
+src/main.rs run_command: abc = 40.8
+src/main.rs run_command: cyclomatic = 22.0
+src/mcp/mod.rs TQ_UNTESTED serve_stdio  in serve_stdio
+src/mcp/mod.rs serve_stdio: halstead.effort = 54810.7
+src/mcp/register.rs VIOLATION logic + calls  in command
+src/mcp/register.rs VIOLATION logic + calls  in install
+src/mcp/register.rs VIOLATION logic + calls  in set_server
+src/mcp/register.rs VIOLATION logic + calls  in targets
+src/mcp/register.rs VIOLATION logic + calls  in unset_server
+src/mcp/server.rs VIOLATION logic + calls  in call_tool
+src/mcp/server.rs VIOLATION logic + calls  in serve
+src/mcp/server.rs call_tool: halstead.effort = 57436.6
+src/mcp/server.rs serve: abc = 41.3
+src/mcp/server.rs serve: cognitive = 18.0
+src/mcp/server.rs serve: cyclomatic = 16.0
+src/mcp/server.rs serve: halstead.effort = 70306.3
+src/mcp/task.rs VIOLATION logic + calls  in converse
+src/mcp/task.rs converse: halstead.effort = 71059.2
+src/mcp/task.rs converse: nargs = 6.0
+src/mcp/task.rs run: halstead.effort = 71978.9
+src/model/active.rs SRP_STRUCT Accounts: LCOM4=2
+src/model/api.rs Client: nom = 37.0
+src/model/api.rs Client: wmc = 46.0
+src/model/api.rs Client::follow: nexits = 8.0
+src/model/api.rs VIOLATION logic + calls  in Call::at
+src/model/cli.rs SRP_STRUCT Parsed: LCOM4=3
+src/model/cli.rs VIOLATION logic + calls  in parse
+src/model/cli.rs parse: abc = 50.3
+src/model/cli.rs parse: cognitive = 29.0
+src/model/cli.rs parse: cyclomatic = 20.0
+src/model/cli.rs parse: halstead.effort = 104647.1
+src/model/credentials.rs SRP_STRUCT OAuth: LCOM4=2
+src/model/credentials.rs VIOLATION logic + calls  in security
+src/model/door.rs call: nexits = 6.0
+src/model/jsonc.rs VIOLATION logic + calls  in edit_at
+src/model/jsonc.rs VIOLATION logic + calls  in edit_path
+src/model/jsonc.rs edit_at: abc = 43.2
+src/model/jsonc.rs edit_at: cognitive = 19.0
+src/model/jsonc.rs edit_at: cyclomatic = 17.0
+src/model/jsonc.rs edit_at: halstead.effort = 166545.1
+src/model/jsonc.rs edit_at: nexits = 11.0
+src/model/jsonc.rs scan: nexits = 12.0
+src/model/keychain.rs REPEATED_MATCH Self
+src/model/keychain.rs VIOLATION logic + calls  in Store::now
+src/model/keychain.rs VIOLATION logic + calls  in available
+src/model/lock.rs Lock::acquire: halstead.effort = 69450.7
+src/model/logger.rs SRP_MODULE 494 lines
+src/model/logger.rs VIOLATION logic + calls  in RunLog::on_event
+src/model/logger.rs VIOLATION logic + calls  in init
+src/model/logger/redact.rs hide_bearer: halstead.effort = 69238.3
+src/model/logger/redact.rs hide_dotted: halstead.effort = 70431.6
+src/model/p256.rs plain: nexits = 6.0
+src/model/paths.rs validate_profile_name: nexits = 6.0
+src/model/proc.rs raw: halstead.effort = 52065.9
+src/model/registry.rs <file>: loc.ploc = 780.0
+src/model/registry.rs ARCHITECTURE layer model ↛ providers via crate::providers::AuthKind: layer import rule
+src/model/registry.rs ARCHITECTURE layer model ↛ providers via crate::providers::AuthScheme: layer import rule
+src/model/registry.rs ARCHITECTURE layer model ↛ providers via crate::providers::ProviderId: layer import rule
+src/model/registry.rs ARCHITECTURE layer model ↛ providers via crate::providers::Way: layer import rule
+src/model/registry.rs Profile: wmc = 46.0
+src/model/registry.rs Profile::check: cyclomatic = 18.0
+src/model/registry.rs Profile::check: nexits = 8.0
+src/model/registry.rs Profile::to_value: abc = 58.5
+src/model/registry.rs Profile::to_value: halstead.effort = 71585.8
+src/model/registry.rs Registry: nom = 31.0
+src/model/registry.rs Registry: wmc = 60.0
+src/model/registry.rs Registry::patch: cognitive = 22.0
+src/model/registry.rs Registry::put: abc = 44.1
+src/model/registry.rs Registry::put: halstead.effort = 63651.2
+src/model/registry.rs Registry::put: nexits = 9.0
+src/model/registry.rs Registry::read: halstead.effort = 53508.3
+src/model/registry.rs SRP_MODULE 780 lines
+src/model/registry.rs SRP_STRUCT Binding: LCOM4=2
+src/model/registry.rs SRP_STRUCT Lock: LCOM4=2
+src/model/registry.rs VIOLATION logic + calls  in Registry::read
+src/model/registry.rs put_server: halstead.effort = 50388.6
+src/model/registry/tests.rs ARCHITECTURE layer model ↛ providers via crate::providers::ProviderId: layer import rule
+src/model/registry/v1.rs convert_synced: halstead.effort = 61291.7
+src/model/registry/v1.rs record: abc = 48.4
+src/model/registry/v1.rs record: halstead.effort = 90175.2
+src/model/renew_state.rs DUPLICATE similar  in a_missing_or_torn_file_is_an_empty_state_and_unknown_keys_are_dropped
+src/model/renew_state.rs SRP_STRUCT RenewState: LCOM4=2
+src/model/roles.rs REPEATED_MATCH Self
+src/model/roles.rs VIOLATION logic + calls  in Settings::read
+src/model/route_table.rs RouteTable::load: abc = 50.3
+src/model/route_table.rs RouteTable::load: cognitive = 18.0
+src/model/route_table.rs RouteTable::load: cyclomatic = 21.0
+src/model/route_table.rs RouteTable::load: halstead.effort = 121054.0
+src/model/route_table.rs VIOLATION logic + calls  in RouteTable::load
+src/model/route_table.rs bounded: nargs = 6.0
+src/model/route_table.rs read_routes: cognitive = 16.0
+src/model/router_state.rs RouterState::read: nexits = 7.0
+src/model/router_state.rs SRP_STRUCT RouterState: LCOM4=2
+src/model/sessions.rs DUPLICATE similar  in record
+src/model/sessions.rs SessionRecord::to_value: abc = 46.0
+src/model/settings.rs DUPLICATE similar  in reads_the_users_dotenv_and_the_mode_as_node_writes_them
+src/model/settings.rs VIOLATION logic + calls  in parse_dotenv
+src/model/testkit.rs SRP_STRUCT Seen: LCOM4=3
+src/model/testkit.rs http_server: halstead.effort = 96624.5
+src/model/testkit.rs http_server::<anon@L120>: abc = 47.9
+src/model/testkit.rs http_server::<anon@L120>: cognitive = 30.0
+src/model/testkit.rs http_server::<anon@L120>: halstead.effort = 65658.6
+src/model/tiers.rs REPEATED_MATCH Self
+src/model/tiers.rs Tiers: nom = 29.0
+src/model/tiers.rs Tiers: wmc = 42.0
+src/model/tiers.rs Tiers::parse: abc = 40.6
+src/model/tiers.rs VIOLATION logic + calls  in Tiers::load
+src/model/usage.rs SRP_STRUCT UsageCache: LCOM4=2
+src/model/usage.rs VIOLATION logic + calls  in UsageCache::read
+src/model/usage.rs VIOLATION logic + calls  in observe
+src/model/view.rs DUPLICATE similar  in visible_len
+src/model/view.rs FRAGMENT 3 stmts  in visible_len
+src/native/boot/instructions.rs VIOLATION logic + calls  in Instructions::about
+src/native/boot/instructions.rs VIOLATION logic + calls  in Instructions::read
+src/native/boot/instructions.rs imports: cognitive = 22.0
+src/native/boot/mod.rs ARCHITECTURE layer native ↛ accounts via crate::accounts::paths::config_file_path: layer import rule
+src/native/boot/mod.rs ARCHITECTURE layer native ↛ accounts via crate::accounts::paths::default_config_dir: layer import rule
+src/native/boot/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::slug_of: layer import rule
+src/native/boot/mod.rs DEAD_CODE Boot::skill  in Boot::skill
+src/native/boot/mod.rs VIOLATION logic + calls  in Boot::read
+src/native/boot/servers.rs read: abc = 50.4
+src/native/boot/servers.rs read: cognitive = 26.0
+src/native/boot/servers.rs read: halstead.effort = 145387.2
+src/native/boot/settings.rs Settings: nom = 21.0
+src/native/boot/skills.rs plugins: nexits = 7.0
+src/native/command.rs only_answers: halstead.effort = 60743.1
+src/native/command.rs scan: abc = 60.2
+src/native/command.rs scan: cognitive = 17.0
+src/native/command.rs scan: cyclomatic = 24.0
+src/native/command.rs scan: halstead.effort = 224637.3
+src/native/compact.rs standing: abc = 43.7
+src/native/compact.rs standing: halstead.effort = 91224.6
+src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
+src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
+src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
+src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan::PlanProgram: layer import rule
+src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan::Reach: layer import rule
+src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan::Wanted: layer import rule
+src/native/drive.rs Drive::ask: cognitive = 16.0
+src/native/drive.rs Drive::ask: halstead.effort = 76094.5
+src/native/drive.rs VIOLATION logic + calls  in Asker::once
+src/native/drive.rs content: abc = 42.8
+src/native/drive.rs content: cognitive = 17.0
+src/native/drive.rs content: cyclomatic = 16.0
+src/native/drive.rs content: halstead.effort = 89452.1
+src/native/facts.rs SRP_STRUCTURAL SLM  in Leave::mode
+src/native/facts.rs VIOLATION logic + calls  in Git::first
+src/native/facts.rs VIOLATION logic + calls  in Roles::changed
+src/native/facts.rs VIOLATION logic + calls  in Sources::read
+src/native/facts.rs news: halstead.effort = 74852.1
+src/native/fence/landlock.rs restrict: nexits = 6.0
+src/native/fence/mod.rs Fence: nom = 23.0
+src/native/fence/mod.rs Fence: wmc = 44.0
+src/native/fence/mod.rs Fence::new: halstead.effort = 94958.6
+src/native/fence/mod.rs Fence::new: nargs = 6.0
+src/native/fence/mod.rs SRP_MODULE 415 lines
+src/native/fence/mod.rs ask_theirs: halstead.effort = 58711.0
+src/native/files.rs Files: nom = 23.0
+src/native/files.rs VIOLATION logic + calls  in differs
+src/native/files.rs VIOLATION logic + calls  in folder_of
+src/native/files.rs VIOLATION logic + calls  in write
+src/native/gate/act.rs edits: halstead.effort = 83014.6
+src/native/gate/act.rs looks: halstead.effort = 61054.2
+src/native/gate/act.rs looks::<anon@L152>: cognitive = 22.0
+src/native/gate/check.rs ARCHITECTURE layer native ↛ router via crate::router::safeguard::ToolCall: layer import rule
+src/native/gate/check.rs ARCHITECTURE layer native ↛ router via crate::router::safeguard::self: layer import rule
+src/native/gate/check.rs judge: halstead.effort = 67586.8
+src/native/gate/hooks.rs Hooks: nom = 26.0
+src/native/gate/hooks.rs Hooks: wmc = 72.0
+src/native/gate/hooks.rs Hooks::add_one: halstead.effort = 64780.2
+src/native/gate/hooks.rs Hooks::read: halstead.effort = 63419.0
+src/native/gate/hooks.rs Hooks::read: nargs = 6.0
+src/native/gate/hooks.rs Hooks::run: abc = 55.0
+src/native/gate/hooks.rs Hooks::run: cognitive = 21.0
+src/native/gate/hooks.rs Hooks::run: cyclomatic = 21.0
+src/native/gate/hooks.rs Hooks::run: halstead.effort = 102317.6
+src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::fire
+src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::read
+src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::run
+src/native/gate/hooks.rs VIOLATION logic + calls  in said
+src/native/gate/hooks.rs said: abc = 48.1
+src/native/gate/hooks.rs said: halstead.effort = 79533.8
+src/native/gate/mod.rs <file>: loc.ploc = 656.0
+src/native/gate/mod.rs Gate: nom = 41.0
+src/native/gate/mod.rs Gate: wmc = 127.0
+src/native/gate/mod.rs Gate::ask: halstead.effort = 70751.8
+src/native/gate/mod.rs Gate::ask: nargs = 6.0
+src/native/gate/mod.rs Gate::by_mode: cognitive = 20.0
+src/native/gate/mod.rs Gate::by_mode: cyclomatic = 25.0
+src/native/gate/mod.rs Gate::by_mode: halstead.effort = 61730.4
+src/native/gate/mod.rs Gate::by_mode: nexits = 11.0
+src/native/gate/mod.rs Gate::judge: halstead.effort = 149449.2
+src/native/gate/mod.rs Gate::question: halstead.effort = 56803.8
+src/native/gate/mod.rs Gate::settle: halstead.effort = 69768.9
+src/native/gate/mod.rs Gate::settle: nargs = 7.0
+src/native/gate/mod.rs SRP_STRUCT Gate: LCOM4=1
+src/native/gate/mod.rs VIOLATION logic + calls  in laws
+src/native/gate/mod.rs laws: nargs = 7.0
+src/native/gate/mode.rs REPEATED_MATCH Self
+src/native/gate/mode.rs REPEATED_MATCH Self
+src/native/gate/mode.rs VIOLATION logic + calls  in Mode::at_start
+src/native/gate/rules.rs Rule: wmc = 43.0
+src/native/gate/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
+src/native/gate/trust.rs question: halstead.effort = 61511.6
+src/native/heavy.rs turn: nexits = 6.0
+src/native/keep.rs VIOLATION logic + calls  in keep
+src/native/keep.rs keep: abc = 44.0
+src/native/keep.rs keep: halstead.effort = 74585.9
+src/native/keep.rs keep: nexits = 7.0
+src/native/mcp.rs <file>: loc.ploc = 609.0
+src/native/mcp.rs Client: nom = 21.0
+src/native/mcp.rs Client: wmc = 66.0
+src/native/mcp.rs Client::post: abc = 47.8
+src/native/mcp.rs Client::post: cognitive = 19.0
+src/native/mcp.rs Client::post: cyclomatic = 20.0
+src/native/mcp.rs Client::post: halstead.effort = 129039.7
+src/native/mcp.rs Client::post: nexits = 6.0
+src/native/mcp.rs Pipes::open: halstead.effort = 92548.8
+src/native/mcp.rs Pipes::open::<anon@L593>: cognitive = 16.0
+src/native/mcp.rs SRP_STRUCT Client: LCOM4=2
+src/native/mcp.rs SRP_STRUCT Server: LCOM4=2
+src/native/mcp.rs VIOLATION logic + calls  in Client::greet
+src/native/mcp.rs VIOLATION logic + calls  in Client::offers
+src/native/mcp.rs VIOLATION logic + calls  in Client::start
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Asks: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Can: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Command: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::GateBy: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Harness: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Place: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Ready: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Rewind: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Running: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Start: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Steer: layer import rule
+src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan: layer import rule
+src/native/mod.rs AtWork::order: halstead.effort = 63872.6
+src/native/mod.rs AtWork::rewind: abc = 50.0
+src/native/mod.rs AtWork::rewind: halstead.effort = 110083.0
+src/native/mod.rs AtWork::rewind: nexits = 6.0
+src/native/mod.rs VIOLATION logic + calls  in begin
+src/native/mod.rs VIOLATION logic + calls  in prepare
+src/native/mod.rs VIOLATION logic + calls  in work
+src/native/mod.rs begin: abc = 52.1
+src/native/mod.rs begin: halstead.effort = 113968.9
+src/native/mod.rs begin: nexits = 6.0
+src/native/mod.rs prepare: abc = 101.8
+src/native/mod.rs prepare: halstead.effort = 263763.7
+src/native/mod.rs recover: abc = 48.5
+src/native/mod.rs recover: halstead.effort = 73934.2
+src/native/mod.rs recover: nexits = 11.0
+src/native/mod.rs work: nargs = 6.0
+src/native/mod.rs work: nexits = 6.0
+src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
+src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
+src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
+src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
+src/native/model.rs Model::ask: halstead.effort = 150574.3
+src/native/model.rs Model::one: abc = 55.0
+src/native/model.rs Model::one: halstead.effort = 106940.8
+src/native/model.rs Model::one: nexits = 11.0
+src/native/model.rs Reader: wmc = 50.0
+src/native/model.rs Reader::end: cyclomatic = 21.0
+src/native/model.rs Reader::end: halstead.effort = 85653.3
+src/native/model.rs Reader::take: abc = 53.7
+src/native/model.rs Reader::take: halstead.effort = 68371.8
+src/native/model.rs SRP_STRUCT Model: LCOM4=2
+src/native/model.rs VIOLATION logic + calls  in Model::ask
+src/native/model.rs VIOLATION logic + calls  in Model::one
+src/native/opinion/builtin.rs entries: nexits = 9.0
+src/native/opinion/builtin.rs hooks: halstead.effort = 64683.0
+src/native/opinion/builtin.rs install_from: halstead.effort = 85230.6
+src/native/opinion/builtin.rs install_from: nexits = 6.0
+src/native/opinion/builtin.rs unpack: nexits = 7.0
+src/native/opinion/checks.rs SRP_MODULE 385 lines
+src/native/opinion/checks.rs test_never_red: nexits = 7.0
+src/native/opinion/checks/loosened.rs words: halstead.effort = 62333.1
+src/native/opinion/checks/same.rs Check: wmc = 42.0
+src/native/opinion/checks/same.rs Check::of: halstead.effort = 86396.4
+src/native/opinion/checks/same.rs VIOLATION logic + calls  in Check::all
+src/native/opinion/checks/same.rs VIOLATION logic + calls  in Red::is_over
+src/native/opinion/checks/tests.rs call: nargs = 6.0
+src/native/opinion/claims.rs diff: halstead.effort = 51381.0
+src/native/opinion/claims.rs request: halstead.effort = 52790.5
+src/native/opinion/gates.rs SRP_MODULE 438 lines
+src/native/opinion/gates.rs VIOLATION logic + calls  in deletion
+src/native/opinion/gates.rs VIOLATION logic + calls  in references
+src/native/opinion/gates.rs git_is_the_parents: halstead.effort = 59716.3
+src/native/opinion/gates.rs references: cognitive = 21.0
+src/native/opinion/gates.rs references: halstead.effort = 56822.3
+src/native/opinion/gates/signals.rs VIOLATION logic + calls  in named
+src/native/opinion/gates/signals.rs named: cognitive = 20.0
+src/native/opinion/gates/signals.rs named: cyclomatic = 17.0
+src/native/opinion/gates/signals.rs named: halstead.effort = 76413.1
+src/native/opinion/gates/signals.rs named: nexits = 6.0
+src/native/opinion/mod.rs VIOLATION logic + calls  in Past::with
+src/native/opinion/mod.rs shows: abc = 64.7
+src/native/opinion/mod.rs shows: cyclomatic = 54.0
+src/native/opinion/mod.rs shows: halstead.effort = 147716.0
+src/native/opinion/playbook.rs Playbook: nom = 39.0
+src/native/opinion/playbook.rs Playbook: wmc = 52.0
+src/native/opinion/playbook.rs Playbook::unmet: halstead.effort = 74204.0
+src/native/opinion/playbook.rs SRP_MODULE 395 lines
+src/native/opinion/playbook.rs next: halstead.effort = 69077.2
+src/native/opinion/playbook.rs reads: halstead.effort = 69544.6
+src/native/opinion/playbook.rs reads: nexits = 6.0
+src/native/opinion/prose.rs commit_message: nexits = 6.0
+src/native/opinion/rules.rs Area::read: halstead.effort = 56331.4
+src/native/opinion/rules.rs Book: nom = 21.0
+src/native/opinion/rules.rs Book::told: halstead.effort = 52522.5
+src/native/opinion/rules.rs VIOLATION logic + calls  in Area::read
+src/native/opinion/rules.rs VIOLATION logic + calls  in When::read
+src/native/opinion/tally.rs Tally::ran: halstead.effort = 51220.5
+src/native/prompt.rs attached: cognitive = 16.0
+src/native/prompt.rs attached: halstead.effort = 62483.0
+src/native/shell_env.rs VIOLATION logic + calls  in ask
+src/native/shell_env.rs VIOLATION logic + calls  in command
+src/native/team.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
+src/native/team.rs SRP_MODULE 461 lines
+src/native/team.rs SRP_STRUCT Team: LCOM4=2
+src/native/team.rs VIOLATION logic + calls  in logs_since
+src/native/team.rs answer: halstead.effort = 58010.1
+src/native/team.rs did: halstead.effort = 85324.5
+src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
+src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
+src/native/tests.rs Rig: nom = 22.0
+src/native/tests.rs Rig::born: abc = 41.1
+src/native/tests.rs Rig::born: halstead.effort = 62914.3
+src/native/tests/plan.rs put_out: halstead.effort = 53746.3
+src/native/tools/ask.rs made: halstead.effort = 51031.0
+src/native/tools/edit.rs Draft::make: abc = 51.9
+src/native/tools/edit.rs Draft::make: cognitive = 17.0
+src/native/tools/edit.rs Draft::make: cyclomatic = 17.0
+src/native/tools/edit.rs Draft::make: halstead.effort = 142083.2
+src/native/tools/edit.rs Draft::make: nexits = 12.0
+src/native/tools/edit.rs SRP_MODULE 532 lines
+src/native/tools/edit.rs VIOLATION logic + calls  in Edit::run
+src/native/tools/edit.rs VIOLATION logic + calls  in drafted
+src/native/tools/edit.rs nearest: halstead.effort = 55127.0
+src/native/tools/edit.rs replace: abc = 41.8
+src/native/tools/edit.rs replace: halstead.effort = 111970.6
+src/native/tools/edit.rs write: halstead.effort = 54278.1
+src/native/tools/later.rs set: halstead.effort = 52932.4
+src/native/tools/list.rs REPEATED_MATCH Self
+src/native/tools/list.rs SRP_MODULE 412 lines
+src/native/tools/list.rs VIOLATION logic + calls  in change
+src/native/tools/list.rs shown_by: halstead.effort = 117052.9
+src/native/tools/list.rs shown_by: nexits = 9.0
+src/native/tools/look.rs <file>: loc.ploc = 679.0
+src/native/tools/look.rs SRP_MODULE 679 lines
+src/native/tools/look.rs VIOLATION logic + calls  in apart
+src/native/tools/look.rs VIOLATION logic + calls  in read
+src/native/tools/look.rs apart: cognitive = 22.0
+src/native/tools/look.rs apart: cyclomatic = 19.0
+src/native/tools/look.rs apart: halstead.effort = 69177.4
+src/native/tools/look.rs matching: abc = 49.5
+src/native/tools/look.rs matching: cognitive = 20.0
+src/native/tools/look.rs matching: halstead.effort = 156931.9
+src/native/tools/look.rs read: abc = 56.4
+src/native/tools/look.rs read: halstead.effort = 121691.6
+src/native/tools/look.rs read: nexits = 12.0
+src/native/tools/look.rs say_found: cognitive = 16.0
+src/native/tools/look.rs search: halstead.effort = 88499.1
+src/native/tools/look.rs search: nargs = 6.0
+src/native/tools/look.rs search: nexits = 9.0
+src/native/tools/look.rs with_lines_around: halstead.effort = 53084.4
+src/native/tools/more.rs Shelf: nom = 40.0
+src/native/tools/more.rs Shelf: wmc = 64.0
+src/native/tools/more.rs Shelf::call: halstead.effort = 69018.4
+src/native/tools/more.rs Shelf::find: halstead.effort = 132637.9
+src/native/tools/more.rs Shelf::new: nargs = 6.0
+src/native/tools/more.rs VIOLATION logic + calls  in Slot::client
+src/native/tools/more.rs VIOLATION logic + calls  in Way::command
+src/native/tools/more.rs shown: cognitive = 16.0
+src/native/tools/more.rs shown: halstead.effort = 53758.6
+src/native/tools/shell.rs Jobs::start: abc = 60.6
+src/native/tools/shell.rs Jobs::start: halstead.effort = 183991.5
+src/native/tools/shell.rs SRP_MODULE 547 lines
+src/native/tools/shell.rs Shell::run: halstead.effort = 69160.8
+src/native/tools/shell.rs Shell::run: nexits = 6.0
+src/native/tools/shell.rs clean: cognitive = 21.0
+src/native/tools/shell.rs finished: halstead.effort = 56339.4
+src/native/tools/task.rs VIOLATION logic + calls  in known
+src/native/tools/task.rs VIOLATION logic + calls  in start
+src/native/tools/task.rs start: abc = 42.4
+src/native/tools/task.rs start: halstead.effort = 82451.0
+src/native/tools/task.rs start: nexits = 9.0
+src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
+src/native/tools/web.rs SRP_MODULE 268 lines
+src/native/tools/web.rs fetch: abc = 61.3
+src/native/tools/web.rs fetch: halstead.effort = 115851.5
+src/native/tools/web.rs fetch: nexits = 8.0
+src/native/turn.rs <file>: loc.ploc = 921.0
+src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
+src/native/turn.rs ARCHITECTURE layer native ↛ house via crate::house: layer import rule
+src/native/turn.rs Loop: nom = 62.0
+src/native/turn.rs Loop: wmc = 190.0
+src/native/turn.rs Loop::after: nexits = 6.0
+src/native/turn.rs Loop::before: nexits = 6.0
+src/native/turn.rs Loop::finish: nexits = 6.0
+src/native/turn.rs Loop::roll: halstead.effort = 75855.7
+src/native/turn.rs Loop::roll: nexits = 8.0
+src/native/turn.rs Loop::run: cognitive = 17.0
+src/native/turn.rs Loop::run: halstead.effort = 101849.7
+src/native/turn.rs Loop::run: nexits = 7.0
+src/native/turn.rs Loop::step: abc = 65.2
+src/native/turn.rs Loop::step: cognitive = 16.0
+src/native/turn.rs Loop::step: cyclomatic = 18.0
+src/native/turn.rs Loop::step: halstead.effort = 165980.1
+src/native/turn.rs Loop::step: nexits = 16.0
+src/native/turn.rs Loop::tell_facts: halstead.effort = 68958.7
+src/native/turn.rs Loop::turn: cognitive = 16.0
+src/native/turn.rs Loop::turn: nexits = 9.0
+src/native/turn.rs SRP_STRUCT Loop: LCOM4=1
+src/native/turn.rs VIOLATION logic + calls  in Loop::hear_children
+src/native/turn.rs VIOLATION logic + calls  in Loop::hear_of_jobs
+src/native/turn.rs VIOLATION logic + calls  in Loop::house_hears
+src/native/turn.rs VIOLATION logic + calls  in Loop::moment
+src/native/turn.rs VIOLATION logic + calls  in Loop::reread
+src/native/turn.rs VIOLATION logic + calls  in Loop::roll
+src/native/turn.rs VIOLATION logic + calls  in Loop::step
+src/native/turn.rs VIOLATION logic + calls  in Loop::submit
+src/native/turn.rs VIOLATION logic + calls  in Loop::turn
+src/native/undo.rs Undo::since: abc = 42.9
+src/native/undo.rs Undo::since: cyclomatic = 18.0
+src/native/undo.rs Undo::since: halstead.effort = 172685.0
+src/native/undo.rs VIOLATION logic + calls  in back
+src/native/undo.rs back: halstead.effort = 101609.0
+src/native/wake.rs VIOLATION logic + calls  in Wakes::check
+src/native/window.rs Window: nom = 41.0
+src/native/window.rs Window: wmc = 88.0
+src/native/window.rs Window::request_with: abc = 46.3
+src/native/window.rs Window::request_with: cognitive = 24.0
+src/native/window.rs Window::request_with: halstead.effort = 118121.3
+src/native/window.rs Window::take: abc = 43.7
+src/native/window.rs Window::take: cognitive = 16.0
+src/native/window.rs Window::take: halstead.effort = 79093.7
+src/native/z.rs TQ_UNTESTED is_meant  in is_meant
+src/ops/choice.rs VIOLATION logic + calls  in pin
+src/ops/choice.rs VIOLATION logic + calls  in require_account
+src/ops/choice.rs VIOLATION logic + calls  in set_active
+src/ops/commands/accounts.rs SRP_MODULE 254 lines
+src/ops/commands/accounts.rs pin_command: nexits = 9.0
+src/ops/commands/accounts.rs show_overview: abc = 60.7
+src/ops/commands/accounts.rs show_overview: cognitive = 19.0
+src/ops/commands/accounts.rs show_overview: halstead.effort = 90648.5
+src/ops/commands/accounts.rs use_command: nexits = 10.0
+src/ops/commands/machines.rs SRP_MODULE 141 lines
+src/ops/commands/machines.rs line: abc = 40.8
+src/ops/commands/machines.rs line: halstead.effort = 75754.0
+src/ops/commands/mod.rs VIOLATION logic + calls  in session_of
+src/ops/commands/mod.rs run: cyclomatic = 17.0
+src/ops/commands/moving.rs VIOLATION logic + calls  in run
+src/ops/commands/moving.rs run: nexits = 6.0
+src/ops/commands/one_session.rs SRP_MODULE 127 lines
+src/ops/commands/one_session.rs run: nexits = 9.0
+src/ops/commands/run.rs VIOLATION logic + calls  in parse
+src/ops/commands/run.rs VIOLATION logic + calls  in session
+src/ops/commands/run.rs Watch::take: cyclomatic = 18.0
+src/ops/commands/run.rs Watch::take: halstead.effort = 51739.3
+src/ops/commands/run.rs parse: cyclomatic = 17.0
+src/ops/commands/run.rs run: abc = 57.2
+src/ops/commands/run.rs run: cyclomatic = 19.0
+src/ops/commands/run.rs run: halstead.effort = 90368.0
+src/ops/commands/run.rs run: nexits = 7.0
+src/ops/commands/run.rs session: nexits = 8.0
+src/ops/commands/sessions.rs REPEATED_MATCH (unknown)
+src/ops/commands/sessions.rs SRP_MODULE 195 lines
+src/ops/commands/sessions.rs sessions: abc = 44.2
+src/ops/commands/sessions.rs sessions: halstead.effort = 52439.3
+src/ops/commands/sessions.rs sessions: nexits = 11.0
+src/ops/commands/state.rs mode: nexits = 7.0
+src/ops/commands/stats.rs run: abc = 40.3
+src/ops/commands/stats.rs run: nexits = 6.0
+src/ops/commands/usage.rs render_table: halstead.effort = 101042.5
+src/ops/live.rs DUPLICATE similar  in record
+src/ops/live.rs count_by: halstead.effort = 77610.4
+src/ops/stats.rs REPEATED_MATCH Self
+src/ops/stats.rs SRP_MODULE 526 lines
+src/ops/stats.rs VIOLATION logic + calls  in Worked::read
+src/ops/stats.rs VIOLATION logic + calls  in get
+src/ops/stats.rs VIOLATION logic + calls  in used
+src/ops/stats.rs Worked::read: halstead.effort = 88774.7
+src/ops/stats.rs misses: halstead.effort = 75109.0
+src/ops/stats.rs waited: halstead.effort = 51547.0
+src/ops/switch.rs VIOLATION logic + calls  in off
+src/ops/table.rs DUPLICATE similar  in pad_visible
+src/ops/table.rs FRAGMENT 3 stmts  in pad_visible
+src/ops/table.rs REPEATED_MATCH (unknown)
+src/ops/table.rs lay_row: halstead.effort = 60881.1
+src/ops/table.rs lay_row: nargs = 6.0
+src/ops/table.rs layout: halstead.effort = 61765.1
+src/ops/usage/lookup.rs SRP_MODULE 473 lines
+src/ops/usage/lookup.rs VIOLATION logic + calls  in claim_lookups
+src/ops/usage/lookup.rs VIOLATION logic + calls  in for_all
+src/ops/usage/lookup.rs VIOLATION logic + calls  in persist
+src/ops/usage/lookup.rs for_all: halstead.effort = 131619.8
+src/ops/usage/lookup.rs usage_for: nargs = 7.0
+src/ops/usage/tests.rs DUPLICATE similar  in a_signed_out_slot_says_so_and_one_without_a_file_is_unauthorized
+src/ops/usage/tests.rs DUPLICATE similar  in an_expired_token_is_reported_not_refreshed
+src/ops/usage/tests.rs FRAGMENT 3 stmts  in an_account_is_read_by_the_login_that_still_serves
+src/ops/usage/tests.rs FRAGMENT 3 stmts  in two_names_on_one_account_share_one_lookup
+src/phone/devices.rs Devices: nom = 53.0
+src/phone/devices.rs Devices: wmc = 70.0
+src/phone/devices.rs VIOLATION logic + calls  in Devices::at
+src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::control::Principal: layer import rule
+src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::control::cookies: layer import rule
+src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::control::page_id: layer import rule
+src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::control::send: layer import rule
+src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::server::Body: layer import rule
+src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::server::Router: layer import rule
+src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::server::json_body: layer import rule
+src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::server::said: layer import rule
+src/phone/mod.rs answer: abc = 60.2
+src/phone/mod.rs answer: cognitive = 16.0
+src/phone/mod.rs answer: cyclomatic = 27.0
+src/phone/mod.rs answer: halstead.effort = 158004.1
+src/phone/notices.rs VIOLATION logic + calls  in read
+src/phone/notices.rs read_row: halstead.effort = 75770.3
+src/phone/push.rs send: abc = 44.7
+src/phone/push.rs send: halstead.effort = 62817.5
+src/phone/push.rs send: nexits = 6.0
+src/providers/anthropic/classify.rs classify: nexits = 6.0
+src/providers/anthropic/classify.rs classify_throttle: halstead.effort = 50937.2
+src/providers/anthropic/classify.rs classify_throttle: nexits = 7.0
+src/providers/anthropic/launch.rs VIOLATION logic + calls  in pairs_from
+src/providers/anthropic/usage.rs poll: abc = 50.5
+src/providers/anthropic/usage.rs poll: halstead.effort = 85135.3
+src/providers/anthropic/usage.rs poll: nexits = 9.0
+src/providers/body.rs Edits::apply: halstead.effort = 71603.2
+src/providers/body.rs REPEATED_MATCH Self
+src/providers/body.rs ReadsBlock::visit_map: abc = 40.5
+src/providers/body.rs ReadsBlock::visit_map: halstead.effort = 56140.0
+src/providers/body.rs ReadsBlock::visit_map: nexits = 10.0
+src/providers/body.rs Top<'_>::visit_map: abc = 51.7
+src/providers/body.rs Top<'_>::visit_map: halstead.effort = 98001.8
+src/providers/body.rs Top<'_>::visit_map: nexits = 10.0
+src/providers/body.rs VIOLATION logic + calls  in ReadsBlock::visit_map
+src/providers/body.rs VIOLATION logic + calls  in ReadsList::visit_seq
+src/providers/body_tests.rs from_tree: halstead.effort = 85421.1
+src/providers/counted.rs ARCHITECTURE layer providers ↛ router via crate::router::ledger::Follower: layer import rule
+src/providers/counted.rs FRAGMENT 3 stmts  in a_metered_account_spends_a_pacific_day_against_its_budget
+src/providers/counted.rs FRAGMENT 3 stmts  in credits_are_spent_against_the_monthly_credit_priced_from_the_table
+src/providers/counted.rs VIOLATION logic + calls  in Counter::read_on
+src/providers/counted.rs windows_from: halstead.effort = 117505.2
+src/providers/golden.rs decision_cases: halstead.effort = 57915.8
+src/providers/golden.rs decision_cases::<anon@L266>: nargs = 6.0
+src/providers/golden_tests.rs ARCHITECTURE layer providers ↛ router via crate::router::attempt::REFUSED_LOGIN_MS: layer import rule
+src/providers/golden_tests.rs ARCHITECTURE layer providers ↛ router via crate::router::attempt::after_refused_login: layer import rule
+src/providers/golden_tests.rs ARCHITECTURE layer providers ↛ router via crate::router::classify::Request: layer import rule
+src/providers/google/request.rs prepare: abc = 46.2
+src/providers/google/request.rs prepare: halstead.effort = 73291.9
+src/providers/google/rule.rs DUPLICATE similar  in texts
+src/providers/google/tests.rs Fake::answering: halstead.effort = 103872.2
+src/providers/google/tests.rs Fake::answering::<anon@L57>: cognitive = 23.0
+src/providers/google/tests.rs Fake::answering::<anon@L57>: halstead.effort = 73554.8
+src/providers/google/tests.rs classify_with: nargs = 8.0
+src/providers/google/verdict.rs Facts::of: halstead.effort = 50257.6
+src/providers/google/verdict.rs VIOLATION logic + calls  in Facts::of
+src/providers/google/verdict.rs VIOLATION logic + calls  in classify
+src/providers/google/verdict.rs classify: cognitive = 16.0
+src/providers/google/verdict.rs classify: cyclomatic = 25.0
+src/providers/google/verdict.rs classify: halstead.effort = 73370.8
+src/providers/keyed/command.rs VIOLATION logic + calls  in run
+src/providers/keyed/command.rs exchange: abc = 57.7
+src/providers/keyed/command.rs exchange: halstead.effort = 128558.2
+src/providers/keyed/command.rs exchange: nexits = 7.0
+src/providers/keyed/command.rs read: halstead.effort = 56095.9
+src/providers/keyed/command.rs read: nexits = 7.0
+src/providers/keyed/mod.rs <file>: loc.ploc = 890.0
+src/providers/keyed/mod.rs FRAGMENT 3 stmts  in models_are_asked_of_the_provider_first_and_filled_from_the_file
+src/providers/keyed/mod.rs FRAGMENT 3 stmts  in the_billing_is_what_the_profile_declares_and_the_caps_come_from_the_file
+src/providers/keyed/mod.rs Keyed: nom = 23.0
+src/providers/keyed/mod.rs Keyed: nom = 33.0
+src/providers/keyed/mod.rs Keyed: wmc = 47.0
+src/providers/keyed/mod.rs Keyed: wmc = 78.0
+src/providers/keyed/mod.rs Keyed::catalog: halstead.effort = 58590.3
+src/providers/keyed/mod.rs Keyed::messages: halstead.effort = 54195.5
+src/providers/keyed/mod.rs Keyed::place: abc = 53.1
+src/providers/keyed/mod.rs Keyed::place: halstead.effort = 110891.1
+src/providers/keyed/mod.rs Keyed::sign: nargs = 6.0
+src/providers/keyed/mod.rs Keyed::translated: halstead.effort = 54167.4
+src/providers/keyed/mod.rs Keyed::translated: nexits = 6.0
+src/providers/keyed/mod.rs SRP_MODULE 890 lines
+src/providers/keyed/mod.rs listed: halstead.effort = 51206.6
+src/providers/keyed/models.rs VIOLATION logic + calls  in compile
+src/providers/keyed/plan_limits.rs VIOLATION logic + calls  in classify
+src/providers/keyed/plan_limits.rs limited: cyclomatic = 17.0
+src/providers/keyed/quota.rs go_duration_ms: nexits = 8.0
+src/providers/keyed/sigv4.rs canonical: halstead.effort = 59028.8
+src/providers/keyed/sigv4.rs region_of: nexits = 6.0
+src/providers/keyed/sigv4.rs sign: nargs = 7.0
+src/providers/keyed/table.rs <file>: loc.ploc = 870.0
+src/providers/keyed/table.rs REPEATED_MATCH Self
+src/providers/keyed/table.rs Row: nom = 39.0
+src/providers/keyed/table.rs Row: wmc = 62.0
+src/providers/keyed/table.rs Row::built: abc = 41.4
+src/providers/keyed/table.rs Row::built: halstead.effort = 82694.0
+src/providers/keyed/table.rs Row::built: nexits = 8.0
+src/providers/keyed/table.rs SRP_STRUCT FileRow: LCOM4=2
+src/providers/keyed/table.rs SRP_STRUCT Quirks: LCOM4=3
+src/providers/keyed/table.rs find: halstead.effort = 140131.5
+src/providers/limits.rs Limits::check: nexits = 8.0
+src/providers/limits.rs VIOLATION logic + calls  in Limits::check
+src/providers/messages.rs adapt_for_endpoint: abc = 56.9
+src/providers/messages.rs adapt_for_endpoint: cognitive = 27.0
+src/providers/messages.rs adapt_for_endpoint: cyclomatic = 16.0
+src/providers/messages.rs adapt_for_endpoint: halstead.effort = 125944.0
+src/providers/messages.rs prepare_with: nargs = 6.0
+src/providers/mod.rs <file>: loc.ploc = 662.0
+src/providers/mod.rs REPEATED_MATCH Self
+src/providers/mod.rs REPEATED_MATCH Self
+src/providers/poll.rs parse_iso: nexits = 10.0
+src/providers/translate/gemini.rs <file>: loc.ploc = 1123.0
+src/providers/translate/gemini.rs <file>: loc.sloc = 1317.0
+src/providers/translate/gemini.rs Cleaner<'_>: nom = 30.0
+src/providers/translate/gemini.rs Cleaner<'_>: wmc = 70.0
+src/providers/translate/gemini.rs Cleaner<'_>::build: abc = 48.6
+src/providers/translate/gemini.rs Cleaner<'_>::build: halstead.effort = 70084.1
+src/providers/translate/gemini.rs DUPLICATE exact  in declarations
+src/providers/translate/gemini.rs DUPLICATE exact  in streamed
+src/providers/translate/gemini.rs DUPLICATE similar  in tool_config
+src/providers/translate/gemini.rs FRAGMENT 3 stmts  in assert_calls_reported_whole
+src/providers/translate/gemini.rs FRAGMENT 3 stmts  in streamed
+src/providers/translate/gemini.rs FRAGMENT 4 stmts  in assert_calls_reported_whole
+src/providers/translate/gemini.rs FRAGMENT 4 stmts  in declarations
+src/providers/translate/gemini.rs FRAGMENT 4 stmts  in the_stream_survives_every_split_and_the_crlf_of_google
+src/providers/translate/gemini.rs GeminiStream::chunk: cyclomatic = 16.0
+src/providers/translate/gemini.rs GeminiStream::chunk: halstead.effort = 78395.3
+src/providers/translate/gemini.rs SRP_MODULE 1123 lines
+src/providers/translate/gemini.rs VIOLATION logic + calls  in Cleaner<'_>::build
+src/providers/translate/gemini.rs error_message: cognitive = 19.0
+src/providers/translate/gemini.rs error_message: cyclomatic = 17.0
+src/providers/translate/gemini.rs error_message: halstead.effort = 59248.3
+src/providers/translate/gemini.rs fold_object: cognitive = 28.0
+src/providers/translate/gemini.rs fold_object: halstead.effort = 64867.5
+src/providers/translate/gemini.rs pieces: abc = 47.5
+src/providers/translate/gemini.rs pieces: cognitive = 22.0
+src/providers/translate/gemini.rs pieces: cyclomatic = 17.0
+src/providers/translate/gemini.rs pieces: halstead.effort = 101549.4
+src/providers/translate/gemini.rs request: abc = 67.7
+src/providers/translate/gemini.rs request: halstead.effort = 124187.7
+src/providers/translate/gemini.rs request: nexits = 9.0
+src/providers/translate/google_interactions.rs <file>: loc.ploc = 662.0
+src/providers/translate/google_interactions.rs Reader: wmc = 64.0
+src/providers/translate/google_interactions.rs SRP_MODULE 662 lines
+src/providers/translate/google_interactions.rs VIOLATION logic + calls  in whole
+src/providers/translate/google_interactions.rs assistant: halstead.effort = 54648.8
+src/providers/translate/google_interactions.rs generation: halstead.effort = 54524.1
+src/providers/translate/google_interactions.rs request: abc = 44.5
+src/providers/translate/google_interactions.rs request: nexits = 8.0
+src/providers/translate/mod.rs DUPLICATE similar  in text_content
+src/providers/translate/mod.rs VIOLATION logic + calls  in Blocks::end
+src/providers/translate/mod.rs VIOLATION logic + calls  in Blocks::ensure_started
+src/providers/translate/mod.rs VIOLATION logic + calls  in Blocks::text
+src/providers/translate/mod.rs VIOLATION logic + calls  in Blocks::thinking
+src/providers/translate/mod.rs blob: nexits = 8.0
+src/providers/translate/mod.rs system_text: cognitive = 18.0
+src/providers/translate/openai_chat.rs <file>: loc.ploc = 617.0
+src/providers/translate/openai_chat.rs ChatStream::data: abc = 62.8
+src/providers/translate/openai_chat.rs ChatStream::data: cognitive = 22.0
+src/providers/translate/openai_chat.rs ChatStream::data: halstead.effort = 125829.0
+src/providers/translate/openai_chat.rs ChatStream::data: nexits = 6.0
+src/providers/translate/openai_chat.rs DUPLICATE exact  in streamed
+src/providers/translate/openai_chat.rs DUPLICATE exact  in tools
+src/providers/translate/openai_chat.rs DUPLICATE similar  in tool_choice
+src/providers/translate/openai_chat.rs FRAGMENT 3 stmts  in streamed
+src/providers/translate/openai_chat.rs FRAGMENT 3 stmts  in streamed_calls_accumulate_whole_across_a_usage_only_chunk
+src/providers/translate/openai_chat.rs FRAGMENT 4 stmts  in a_stream_survives_every_split_of_its_bytes
+src/providers/translate/openai_chat.rs FRAGMENT 4 stmts  in streamed_calls_accumulate_whole_across_a_usage_only_chunk
+src/providers/translate/openai_chat.rs FRAGMENT 4 stmts  in tools
+src/providers/translate/openai_chat.rs SRP_MODULE 617 lines
+src/providers/translate/openai_chat.rs assistant_turn: abc = 53.9
+src/providers/translate/openai_chat.rs assistant_turn: cognitive = 30.0
+src/providers/translate/openai_chat.rs assistant_turn: cyclomatic = 19.0
+src/providers/translate/openai_chat.rs assistant_turn: halstead.effort = 88640.2
+src/providers/translate/openai_chat.rs error_message: cyclomatic = 18.0
+src/providers/translate/openai_chat.rs error_message: halstead.effort = 58960.4
+src/providers/translate/openai_chat.rs request: abc = 49.5
+src/providers/translate/openai_chat.rs request: halstead.effort = 68011.9
+src/providers/translate/openai_chat.rs request: nexits = 9.0
+src/providers/translate/openai_responses.rs <file>: loc.ploc = 1160.0
+src/providers/translate/openai_responses.rs <file>: loc.sloc = 1356.0
+src/providers/translate/openai_responses.rs History<'a>: wmc = 51.0
+src/providers/translate/openai_responses.rs Patch::body: cognitive = 16.0
+src/providers/translate/openai_responses.rs Patch::body: halstead.effort = 61265.6
+src/providers/translate/openai_responses.rs Patch::body: nexits = 6.0
+src/providers/translate/openai_responses.rs Patch::close: cognitive = 17.0
+src/providers/translate/openai_responses.rs ResponsesStream: wmc = 49.0
+src/providers/translate/openai_responses.rs ResponsesStream::data: abc = 40.5
+src/providers/translate/openai_responses.rs ResponsesStream::data: cyclomatic = 16.0
+src/providers/translate/openai_responses.rs ResponsesStream::data: halstead.effort = 54832.0
+src/providers/translate/openai_responses.rs SRP_MODULE 1155 lines
+src/providers/translate/openai_responses.rs VIOLATION logic + calls  in Patch::body
+src/providers/translate/openai_responses.rs VIOLATION logic + calls  in request
+src/providers/translate/openai_responses.rs content_block: halstead.effort = 55687.8
+src/providers/translate/openai_responses.rs request: abc = 55.8
+src/providers/translate/openai_responses.rs request: halstead.effort = 82282.3
+src/providers/translate/openai_responses.rs request: nexits = 8.0
+src/providers/wire.rs upstream_headers: halstead.effort = 62857.8
+src/providers/zai/launch.rs build: halstead.effort = 51210.1
+src/router/attempt.rs Attempts<'_>: wmc = 61.0
+src/router/attempt.rs Attempts<'_>::judge: abc = 47.0
+src/router/attempt.rs Attempts<'_>::judge: cognitive = 20.0
+src/router/attempt.rs Attempts<'_>::judge: cyclomatic = 20.0
+src/router/attempt.rs Attempts<'_>::judge: halstead.effort = 108046.1
+src/router/attempt.rs Attempts<'_>::once: halstead.effort = 77864.1
+src/router/attempt.rs Attempts<'_>::resolve: halstead.effort = 50961.4
+src/router/attempt.rs Attempts<'_>::run: cognitive = 16.0
+src/router/attempt.rs Attempts<'_>::run: halstead.effort = 87591.0
+src/router/attribution.rs Attribution::agent_of: halstead.effort = 64297.2
+src/router/check.rs Checker: wmc = 41.0
+src/router/check.rs Checker::check: halstead.effort = 52257.2
+src/router/check.rs Checker::judge: abc = 47.5
+src/router/check.rs Checker::judge: halstead.effort = 65116.9
+src/router/check.rs Checker::judge: nexits = 7.0
+src/router/check.rs VIOLATION logic + calls  in Checker::judge
+src/router/check.rs VIOLATION logic + calls  in Checker::model
+src/router/check.rs checked_stream: abc = 45.3
+src/router/check.rs checked_stream: cognitive = 26.0
+src/router/check.rs checked_stream: cyclomatic = 17.0
+src/router/check.rs checked_stream: halstead.effort = 104245.9
+src/router/check.rs renewed: nexits = 6.0
+src/router/classify.rs VIOLATION logic + calls  in Request::read
+src/router/control.rs Control: nom = 31.0
+src/router/control.rs Control: wmc = 63.0
+src/router/control.rs Control::admit: nexits = 6.0
+src/router/control.rs Control::handle: abc = 51.1
+src/router/control.rs Control::handle: cognitive = 16.0
+src/router/control.rs Control::handle: cyclomatic = 19.0
+src/router/control.rs Control::handle: halstead.effort = 116968.4
+src/router/control.rs Control::handle: nexits = 6.0
+src/router/control.rs FRAGMENT 4 stmts  in a_link_minted_for_the_editor_sets_cookies_a_frame_sends_and_only_the_app_page_may_be_framed
+src/router/control.rs FRAGMENT 4 stmts  in node_s_page_is_gone_and_the_app_serves_its_own_favicon
+src/router/control.rs FRAGMENT 4 stmts  in opens_the_page_from_a_one_time_ticket_only_the_cli_can_mint
+src/router/control.rs VIOLATION logic + calls  in reply
+src/router/harness.rs Host::serve: abc = 50.4
+src/router/harness.rs Host::serve: halstead.effort = 97761.0
+src/router/harness.rs Host::serve: nexits = 8.0
+src/router/harness.rs VIOLATION logic + calls  in Refused::failed
+src/router/harness.rs answer: halstead.effort = 65827.8
+src/router/ledger.rs Row::to_value: abc = 78.7
+src/router/ledger.rs Row::to_value: halstead.effort = 98534.2
+src/router/machine.rs <file>: loc.ploc = 984.0
+src/router/machine.rs Machine: nom = 22.0
+src/router/machine.rs Machine: nom = 38.0
+src/router/machine.rs Machine: nom = 76.0
+src/router/machine.rs Machine: wmc = 102.0
+src/router/machine.rs Machine: wmc = 52.0
+src/router/machine.rs Machine::accounts: abc = 67.4
+src/router/machine.rs Machine::accounts: halstead.effort = 187271.8
+src/router/machine.rs Machine::other_account: halstead.effort = 54903.9
+src/router/machine.rs Machine::other_account: nargs = 6.0
+src/router/machine.rs Machine::read_token: nexits = 6.0
+src/router/machine.rs Machine::snapshot: abc = 51.0
+src/router/machine.rs Machine::snapshot: halstead.effort = 156434.3
+src/router/machine.rs SRP_STRUCT Machine: LCOM4=1
+src/router/machine.rs VIOLATION logic + calls  in Machine::accounts
+src/router/machine.rs VIOLATION logic + calls  in Machine::other_account
+src/router/machine.rs VIOLATION logic + calls  in Machine::profile_of
+src/router/machine.rs signed_in_as: nexits = 7.0
+src/router/machine.rs standing: halstead.effort = 62508.8
+src/router/machine.rs standing: nargs = 6.0
+src/router/pace.rs Pace: nom = 25.0
+src/router/pace.rs Pace: wmc = 52.0
+src/router/pace.rs Pace::learn: halstead.effort = 80301.4
+src/router/pace.rs Pace::load: halstead.effort = 69511.7
+src/router/pace.rs VIOLATION logic + calls  in Pace::load
+src/router/rank.rs deadline: halstead.effort = 68153.9
+src/router/rank_tests.rs conversation_week: cognitive = 26.0
+src/router/rank_tests.rs conversation_week: halstead.effort = 142579.8
+src/router/rank_tests.rs lapsed_pro_weekly: cognitive = 25.0
+src/router/rank_tests.rs lapsed_pro_weekly: halstead.effort = 88197.7
+src/router/rank_tests.rs random_week: halstead.effort = 68791.2
+src/router/rank_tests.rs stalled_minutes: cognitive = 16.0
+src/router/rank_tests.rs stalled_minutes: halstead.effort = 53077.9
+src/router/rank_tests.rs tournament: halstead.effort = 211373.4
+src/router/ranker.rs run: halstead.effort = 59449.0
+src/router/safeguard.rs REPEATED_MATCH Self
+src/router/safeguard.rs render: halstead.effort = 60865.2
+src/router/safeguard.rs verdicts_in: nexits = 10.0
+src/router/select.rs <file>: loc.ploc = 879.0
+src/router/select.rs FRAGMENT 3 stmts  in follows_the_default_routes_in_sticky_mode
+src/router/select.rs FRAGMENT 3 stmts  in moves_the_conversations_target_to_the_front_when_still_allowed
+src/router/select.rs Penalties::penalise: nargs = 6.0
+src/router/select.rs Picker<'_>: nom = 78.0
+src/router/select.rs Picker<'_>: wmc = 196.0
+src/router/select.rs Picker<'_>::choose: halstead.effort = 113175.7
+src/router/select.rs Picker<'_>::expand: cognitive = 21.0
+src/router/select.rs Picker<'_>::expand: cyclomatic = 18.0
+src/router/select.rs Picker<'_>::expand: halstead.effort = 110779.3
+src/router/select.rs Picker<'_>::helpers: halstead.effort = 66208.3
+src/router/select.rs Picker<'_>::model_targets: cognitive = 16.0
+src/router/select.rs Picker<'_>::model_targets: halstead.effort = 75575.7
+src/router/select.rs Picker<'_>::place_by_role: halstead.effort = 86117.1
+src/router/select.rs Picker<'_>::plan_for_native: halstead.effort = 57222.1
+src/router/select.rs SRP_STRUCT ModelAccount: LCOM4=2
+src/router/select.rs SRP_STRUCT Penalties: LCOM4=2
+src/router/server.rs <file>: loc.ploc = 1511.0
+src/router/server.rs <file>: loc.sloc = 1753.0
+src/router/server.rs SRP_MODULE 1511 lines
+src/router/server.rs VIOLATION logic + calls  in commit
+src/router/server.rs api: halstead.effort = 55427.0
+src/router/server.rs commit: abc = 57.4
+src/router/server.rs commit: halstead.effort = 123819.8
+src/router/server.rs commit_whole: nargs = 6.0
+src/router/server.rs control: abc = 42.8
+src/router/server.rs control: halstead.effort = 122704.7
+src/router/server.rs control: nexits = 8.0
+src/router/server.rs handle: abc = 42.8
+src/router/server.rs handle: cyclomatic = 18.0
+src/router/server.rs handle: halstead.effort = 69965.3
+src/router/server.rs handle: nexits = 6.0
+src/router/server.rs relay: abc = 56.8
+src/router/server.rs relay: halstead.effort = 146424.5
+src/router/server.rs state_of: abc = 42.1
+src/router/server.rs state_of: halstead.effort = 88245.1
+src/router/sessions/children.rs Sessions: nom = 23.0
+src/router/sessions/children.rs Sessions: wmc = 42.0
+src/router/sessions/children.rs Sessions::try_report: nexits = 7.0
+src/router/sessions/children.rs VIOLATION logic + calls  in Sessions::pass_on
+src/router/sessions/door.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Facts: layer import rule
+src/router/sessions/door.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule
+src/router/sessions/door.rs Sessions: wmc = 48.0
+src/router/sessions/door.rs Sessions::ensure_worker: halstead.effort = 61898.1
+src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::busy_but
+src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::ensure_worker
+src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::mind_the_door
+src/router/sessions/http.rs Asked::of: cyclomatic = 16.0
+src/router/sessions/http.rs Asked::of: halstead.effort = 61735.5
+src/router/sessions/http.rs SRP_MODULE 292 lines
+src/router/sessions/http.rs VIOLATION logic + calls  in piece
+src/router/sessions/http.rs answer: halstead.effort = 73015.0
+src/router/sessions/http.rs whole: halstead.effort = 54431.2
+src/router/sessions/http.rs write: nexits = 8.0
+src/router/sessions/mod.rs <file>: loc.ploc = 775.0
+src/router/sessions/mod.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule
+src/router/sessions/mod.rs Following::next: halstead.effort = 66366.7
+src/router/sessions/mod.rs Sessions: nom = 53.0
+src/router/sessions/mod.rs Sessions: wmc = 116.0
+src/router/sessions/mod.rs Sessions::open: abc = 56.4
+src/router/sessions/mod.rs Sessions::open: cyclomatic = 16.0
+src/router/sessions/mod.rs Sessions::open: halstead.effort = 150202.4
+src/router/sessions/mod.rs Sessions::open: nexits = 10.0
+src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::check_account
+src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::go_on
+src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::holder
+src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::mind
+src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::open
+src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::order
+src/router/sessions/moving.rs Sessions::begin: halstead.effort = 51663.1
+src/router/sessions/moving.rs Sessions::begin: nexits = 6.0
+src/router/sessions/moving.rs Sessions::go_elsewhere: halstead.effort = 51403.5
+src/router/sessions/moving.rs Sessions::go_elsewhere: nexits = 6.0
+src/router/sessions/moving.rs Sessions::opened_for: halstead.effort = 55105.1
+src/router/sessions/moving.rs VIOLATION logic + calls  in Sessions::begin
+src/router/sessions/moving.rs VIOLATION logic + calls  in Sessions::go_elsewhere
+src/router/sessions/moving.rs VIOLATION logic + calls  in Sessions::opened_for
+src/router/sessions/projects.rs VIOLATION logic + calls  in clone
+src/router/sessions/projects.rs clone: abc = 43.5
+src/router/sessions/projects.rs clone: halstead.effort = 57243.1
+src/router/sessions/projects.rs clone: nexits = 8.0
+src/router/sessions/shelf.rs FRAGMENT 3 stmts  in a_long_log_keeps_its_title_and_shows_its_end_until_it_was_read
+src/router/sessions/shelf.rs FRAGMENT 3 stmts  in one_session_is_read_to_its_end_at_once_however_long_it_is
+src/router/sessions/shelf.rs VIOLATION logic + calls  in at_hand
+src/router/sessions/shelf.rs VIOLATION logic + calls  in read_on
+src/router/sessions/shelf.rs VIOLATION logic + calls  in row
+src/router/sessions/shelf.rs VIOLATION logic + calls  in whole
+src/router/sessions/shelf.rs read_on: halstead.effort = 53268.1
+src/router/sessions/testkit.rs on_threads: nargs = 6.0
+src/router/sse.rs Tap: nom = 21.0
+src/router/sse.rs Tap: wmc = 55.0
+src/router/sse.rs Tap::agent_event: halstead.effort = 58774.7
+src/router/sse.rs Tap::dispatch: abc = 42.3
+src/router/sse.rs Tap::dispatch: halstead.effort = 75036.0
+src/router/tests/attempts.rs fake: halstead.effort = 52713.3
+src/router/tests/command_check.rs DUPLICATE similar  in a_check_without_the_sessions_identity_is_refused_as_the_subscription_does
+src/router/tests/command_check.rs DUPLICATE similar  in a_login_renewed_while_the_reply_streamed_checks_on_its_new_token
+src/router/tests/command_check.rs FRAGMENT 5 stmts  in a_check_without_the_sessions_identity_is_refused_as_the_subscription_does
+src/router/tests/command_check.rs FRAGMENT 5 stmts  in a_login_renewed_while_the_reply_streamed_checks_on_its_new_token
+src/router/tests/command_check.rs fake_claude: halstead.effort = 136333.3
+src/router/tests/command_check.rs fake_claude::<anon@L45>: abc = 67.0
+src/router/tests/command_check.rs fake_claude::<anon@L45>: halstead.effort = 86861.1
+src/router/tests/deck_contract.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule
+src/router/tests/deck_contract.rs ARCHITECTURE layer router ↛ link via crate::link::keeper: layer import rule
+src/router/tests/deck_contract.rs Machine::linked: abc = 63.6
+src/router/tests/deck_contract.rs Machine::linked: halstead.effort = 95615.0
+src/router/tests/goldens_node.rs row_from: abc = 44.2
+src/router/tests/helpers_route.rs REPEATED_MATCH (unknown)
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::Pace: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::Book: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::Here: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::exchange: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::names_of: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::path: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::was_removed: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::crypto::create_device_key: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::crypto::encode_key: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::crypto::seal: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::drive::Drive: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::drive::memory::MemoryDrive: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::error::SyncError: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::ops: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::secrets::Secret: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::secrets::Secrets: layer import rule
+src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::state: layer import rule
+src/router/tests/phone.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule
+src/router/tests/phone.rs ARCHITECTURE layer router ↛ link via crate::link::Pace: layer import rule
+src/router/tests/relay.rs fake_anthropic: halstead.effort = 70978.6
+src/router/tests/research.rs DUPLICATE similar  in a_client_that_goes_away_stops_the_task_without_waiting_for_the_next_event
+src/router/tests/research.rs DUPLICATE similar  in a_quiet_task_is_kept_alive_with_pings_and_a_closed_client_stops_it
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_daily_quota_refusal_moves_on_and_the_profile_sits_out
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_free_key_takes_research_without_repository_content_and_is_refused_it_with
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_login_that_needs_a_sign_in_hands_the_task_to_the_next_target_and_sits_out
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_quiet_task_is_kept_alive_with_pings_and_a_closed_client_stops_it
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_research_subagent_is_translated_to_gemini_whole_and_back
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_research_subagent_is_translated_to_gemini_whole_and_back
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_streamed_gemini_reply_reaches_claude_code_as_anthropic_sse_with_its_usage_in_the_ledger
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_streamed_gemini_reply_reaches_claude_code_as_anthropic_sse_with_its_usage_in_the_ledger
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_subagent_may_only_read
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_surfaced_gemini_error_reaches_the_client_in_anthropics_shape
+src/router/tests/research.rs FRAGMENT 3 stmts  in a_tool_call_comes_back_whole_and_its_signature_goes_with_the_next_turn
+src/router/tests/research.rs FRAGMENT 3 stmts  in an_agent_that_is_not_there_falls_through_and_one_that_dies_after_output_is_not_handed_off
+src/router/tests/research.rs FRAGMENT 3 stmts  in nothing_but_a_research_subagent_ever_reaches_google_or_a_harness
+src/router/tests/research.rs FRAGMENT 4 stmts  in a_daily_quota_refusal_moves_on_and_the_profile_sits_out
+src/router/tests/research.rs FRAGMENT 4 stmts  in a_follow_up_from_the_same_subagent_goes_on_in_the_same_session
+src/router/tests/research.rs FRAGMENT 4 stmts  in a_research_subagent_runs_as_one_session_and_its_text_streams_back_as_sse
+src/router/tests/research.rs FRAGMENT 4 stmts  in a_streamed_gemini_reply_reaches_claude_code_as_anthropic_sse_with_its_usage_in_the_ledger
+src/router/tests/research.rs FRAGMENT 4 stmts  in a_surfaced_gemini_error_reaches_the_client_in_anthropics_shape
+src/router/tests/research.rs rig_at: abc = 45.3
+src/router/tests/research.rs rig_at: halstead.effort = 51813.6
+src/router/tests/routing_golden.rs machine: halstead.effort = 111156.8
+src/router/tests/routing_research.rs lines: halstead.effort = 54939.0
+src/router/translated.rs into_anthropic: halstead.effort = 54107.7
+src/service/api.rs VIOLATION logic + calls  in api
+src/service/api.rs VIOLATION logic + calls  in router_config
+src/service/api.rs api: cyclomatic = 27.0
+src/service/api.rs api: halstead.effort = 64027.8
+src/service/api.rs services: halstead.effort = 71106.1
+src/service/busy.rs busy_profiles: halstead.effort = 56568.1
+src/service/lineage.rs SRP_STRUCT Machine: LCOM4=2
+src/service/lineage.rs refresh_credential: abc = 42.0
+src/service/lineage.rs refresh_credential: halstead.effort = 79925.8
+src/service/lineage.rs refresh_credential: nexits = 6.0
+src/service/manager.rs Manager<'_>: nom = 51.0
+src/service/manager.rs Manager<'_>: wmc = 120.0
+src/service/manager.rs Manager<'_>::status: halstead.effort = 53845.4
+src/service/manager.rs VIOLATION logic + calls  in Manager<'_>::running
+src/service/manager.rs VIOLATION logic + calls  in Manager<'_>::status
+src/service/manager.rs VIOLATION logic + calls  in SystemRun::run
+src/service/models.rs Lister<'_>: nom = 21.0
+src/service/models.rs Lister<'_>: wmc = 41.0
+src/service/models.rs REPEATED_MATCH Self
+src/service/models.rs SRP_STRUCT Catalogue: LCOM4=2
+src/service/models.rs SRP_STRUCT Model: LCOM4=2
+src/service/models.rs VIOLATION logic + calls  in limits
+src/service/models.rs resolve_model: halstead.effort = 63441.2
+src/service/phone.rs VIOLATION logic + calls  in remove
+src/service/phone.rs VIOLATION logic + calls  in run
+src/service/phone.rs VIOLATION logic + calls  in set_up
+src/service/phone.rs VIOLATION logic + calls  in take_back
+src/service/phone.rs set_up: nexits = 6.0
+src/service/renew.rs TQ_UNTESTED renew_now  in renew_now
+src/service/renew.rs run: halstead.effort = 65745.1
+src/service/router_cmd.rs <file>: loc.ploc = 674.0
+src/service/router_cmd.rs FRAGMENT 3 stmts  in accept_risk
+src/service/router_cmd.rs SRP_MODULE 674 lines
+src/service/router_cmd.rs ask: nargs = 6.0
+src/service/router_cmd.rs ranking_lines: abc = 49.2
+src/service/router_cmd.rs ranking_lines: halstead.effort = 158627.1
+src/service/router_cmd.rs serving_lines: halstead.effort = 65753.3
+src/service/router_cmd.rs status: abc = 74.3
+src/service/router_cmd.rs status: cognitive = 26.0
+src/service/router_cmd.rs status: cyclomatic = 16.0
+src/service/router_cmd.rs status: halstead.effort = 115571.2
+src/service/routing.rs VIOLATION logic + calls  in set_route
+src/service/routing.rs VIOLATION logic + calls  in turn_on
+src/service/routing.rs alternates: halstead.effort = 60653.1
+src/service/routing.rs health: nexits = 8.0
+src/service/routing.rs probe_up: halstead.effort = 50520.6
+src/service/routing.rs serving: halstead.effort = 112617.5
+src/service/routing.rs validate: cognitive = 21.0
+src/service/routing.rs validate: cyclomatic = 18.0
+src/service/routing.rs validate: halstead.effort = 69428.3
+src/service/schedule.rs Manager<'_>: nom = 29.0
+src/service/schedule.rs Manager<'_>: wmc = 57.0
+src/service/schedule.rs Manager<'_>::remove_schedule: halstead.effort = 72493.8
+src/service/schedule.rs Manager<'_>::renewal_status: halstead.effort = 89723.5
+src/service/setup_cmd.rs SRP_MODULE 318 lines
+src/service/setup_cmd.rs print_renewal: abc = 46.2
+src/service/setup_cmd.rs print_renewal: halstead.effort = 64607.7
+src/service/setup_cmd.rs renewal: abc = 45.7
+src/service/setup_cmd.rs renewal: halstead.effort = 56932.3
+src/service/setup_cmd.rs renewal: nexits = 6.0
+src/service/setup_cmd.rs services: cognitive = 21.0
+src/service/setup_cmd.rs services: cyclomatic = 16.0
+src/service/setup_cmd.rs services: halstead.effort = 63281.0
+src/service/system.rs VIOLATION logic + calls  in remove_all
+src/service/wsl/hold.rs VIOLATION logic + calls  in Line::tend
+src/service/wsl/hold.rs VIOLATION logic + calls  in run
+src/service/wsl/ini.rs put: cognitive = 16.0
+src/service/wsl/ini.rs put: cyclomatic = 17.0
+src/service/wsl/ini.rs put: halstead.effort = 73722.9
+src/service/wsl/look.rs VIOLATION logic + calls  in Facts::of
+src/service/wsl/mod.rs SRP_STRUCT Kept: LCOM4=2
+src/service/wsl/mod.rs VIOLATION logic + calls  in Patient::run
+src/service/wsl/mod.rs Windows<'_>::bring_up: halstead.effort = 51359.9
+src/service/wsl/mod.rs Windows<'_>::bring_up: nexits = 9.0
+src/service/wsl/mod.rs run: nexits = 6.0
+src/service/wsl/usb.rs command: abc = 51.6
+src/service/wsl/usb.rs command: halstead.effort = 98709.2
+src/service/wsl/usb.rs command: nexits = 13.0
+src/session/ask.rs Ask: wmc = 49.0
+src/session/ask.rs check_field: halstead.effort = 52259.4
+src/session/ask.rs check_field: nexits = 11.0
+src/session/block.rs Block::say: cyclomatic = 21.0
+src/session/block.rs Block::say: halstead.effort = 86105.8
+src/session/block.rs REPEATED_MATCH Self
+src/session/container/gives.rs ARCHITECTURE layer session ↛ native via crate::native::boot::Places: layer import rule
+src/session/container/gives.rs VIOLATION logic + calls  in hardware
+src/session/container/gives.rs of_the_person: halstead.effort = 72007.7
+src/session/container/image.rs ready: halstead.effort = 60582.4
+src/session/container/image.rs ready: nexits = 7.0
+src/session/container/mod.rs ARCHITECTURE layer session ↛ harness via crate::harness::plan: layer import rule
+src/session/container/mod.rs ARCHITECTURE layer session ↛ native via crate::native::boot::Places: layer import rule
+src/session/container/mod.rs ARCHITECTURE layer session ↛ native via crate::native::gate::trust: layer import rule
+src/session/container/mod.rs ARCHITECTURE layer session ↛ native via crate::native::tools::shell::ShellEnv: layer import rule
+src/session/container/mod.rs Rig<'_>: nom = 25.0
+src/session/container/mod.rs Rig<'_>: wmc = 48.0
+src/session/container/mod.rs Rig<'_>::arguments: abc = 48.4
+src/session/container/mod.rs Rig<'_>::arguments: halstead.effort = 73997.3
+src/session/container/mod.rs Rig<'_>::folders: abc = 56.7
+src/session/container/mod.rs Rig<'_>::folders: halstead.effort = 130636.0
+src/session/container/mod.rs Rig<'_>::podman: halstead.effort = 54126.1
+src/session/container/mod.rs lead: abc = 42.8
+src/session/container/mod.rs lead: halstead.effort = 73957.3
+src/session/container/mod.rs lead: nexits = 6.0
+src/session/container/wants.rs ARCHITECTURE layer session ↛ native via crate::native::boot::Places: layer import rule
+src/session/container/wants.rs ARCHITECTURE layer session ↛ native via crate::native::boot::project: layer import rule
+src/session/container/wants.rs Room::of: halstead.effort = 53841.9
+src/session/container/wants.rs SRP_STRUCT Room: LCOM4=2
+src/session/container/wants.rs Told::take: abc = 41.1
+src/session/container/wants.rs Told::take: halstead.effort = 59580.7
+src/session/container/wants.rs Told::take: nexits = 11.0
+src/session/container/wants.rs VIOLATION logic + calls  in told
+src/session/container/wire.rs ARCHITECTURE layer session ↛ harness via crate::harness::plan::Place: layer import rule
+src/session/container/wire.rs ARCHITECTURE layer session ↛ harness via crate::harness::plan::Wanted: layer import rule
+src/session/container/wire.rs ARCHITECTURE layer session ↛ harness via crate::harness::plan::command_for: layer import rule
+src/session/container/wire.rs ARCHITECTURE layer session ↛ harness via crate::harness::program::LastWords: layer import rule
+src/session/container/wire.rs ARCHITECTURE layer session ↛ harness via crate::harness::program::Program: layer import rule
+src/session/handoff.rs step: cyclomatic = 22.0
+src/session/journal.rs ARCHITECTURE layer session ↛ harness via crate::harness::Place: layer import rule
+src/session/journal.rs Journal: nom = 42.0
+src/session/journal.rs Journal: wmc = 76.0
+src/session/journal.rs Journal::take: abc = 57.8
+src/session/journal.rs Journal::take: cognitive = 16.0
+src/session/journal.rs Journal::take: cyclomatic = 18.0
+src/session/journal.rs Journal::take: halstead.effort = 113855.4
+src/session/journal.rs Journal::take: nexits = 11.0
+src/session/log.rs ARCHITECTURE layer session ↛ harness via crate::harness::Place: layer import rule
+src/session/log.rs VIOLATION logic + calls  in Tail::after
+src/session/log.rs VIOLATION logic + calls  in Tail::from
+src/session/log.rs VIOLATION logic + calls  in Tail::of
+src/session/log.rs VIOLATION logic + calls  in Writer::open
+src/session/log.rs VIOLATION logic + calls  in Writer::resume
+src/session/log.rs VIOLATION logic + calls  in ends
+src/session/log.rs VIOLATION logic + calls  in read
+src/session/log.rs VIOLATION logic + calls  in read_file
+src/session/log.rs Writer::attach: nexits = 8.0
+src/session/log.rs ends: nexits = 7.0
+src/session/reading.rs Glance: nom = 25.0
+src/session/reading.rs Glance: wmc = 41.0
+src/session/reading.rs Glance: wmc = 49.0
+src/session/reading.rs Glance::take: abc = 63.3
+src/session/reading.rs Glance::take: cognitive = 19.0
+src/session/reading.rs Glance::take: cyclomatic = 32.0
+src/session/reading.rs Glance::take: halstead.effort = 144935.8
+src/session/reading.rs VIOLATION logic + calls  in Glance::take
+src/session/reading.rs VIOLATION logic + calls  in Glance::take_child
+src/session/retain.rs VIOLATION logic + calls  in prune
+src/session/talk.rs VIOLATION logic + calls  in Talk::open
+src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Delta: layer import rule
+src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Live: layer import rule
+src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Models: layer import rule
+src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Place: layer import rule
+src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Running: layer import rule
+src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Start: layer import rule
+src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::self: layer import rule
+src/session/worker.rs VIOLATION logic + calls  in feed
+src/session/worker.rs VIOLATION logic + calls  in serve
+src/session/worker.rs start: nexits = 10.0
+src/session/worker.rs work: halstead.effort = 61940.4
+src/session/worker.rs work: nargs = 6.0
+src/sync/add.rs VIOLATION logic + calls  in find
+src/sync/add.rs VIOLATION logic + calls  in join
+src/sync/add.rs command: nexits = 8.0
+src/sync/add.rs let_in: nexits = 6.0
+src/sync/apply.rs Local<'_>: nom = 22.0
+src/sync/apply.rs Local<'_>: wmc = 49.0
+src/sync/apply.rs Local<'_>::apply_profile: abc = 41.9
+src/sync/apply.rs Local<'_>::apply_profile: halstead.effort = 50457.7
+src/sync/apply.rs Local<'_>::apply_profile: nexits = 8.0
+src/sync/apply.rs Local<'_>::apply_secret: nexits = 6.0
+src/sync/ask.rs VIOLATION logic + calls  in unlock_with
+src/sync/commands.rs SRP_MODULE 417 lines
+src/sync/commands.rs approve: halstead.effort = 77148.2
+src/sync/commands.rs approve: nexits = 7.0
+src/sync/commands.rs print_view: halstead.effort = 60182.2
+src/sync/config/files.rs SRP_MODULE 416 lines
+src/sync/config/files.rs VIOLATION logic + calls  in fingerprint
+src/sync/config/files.rs VIOLATION logic + calls  in scan
+src/sync/config/files.rs VIOLATION logic + calls  in stamp_tree
+src/sync/config/files.rs scan: abc = 42.0
+src/sync/config/files.rs scan: cognitive = 16.0
+src/sync/config/files.rs scan: halstead.effort = 75158.4
+src/sync/config/files.rs walk: nargs = 6.0
+src/sync/config/manifest.rs DUPLICATE similar  in Manifest::set
+src/sync/config/manifest.rs Manifest::from_value: nexits = 6.0
+src/sync/config/manifest.rs SRP_STRUCT Manifest: LCOM4=2
+src/sync/config/manifest.rs VIOLATION logic + calls  in Record::read
+src/sync/config/merge.rs merge_index: halstead.effort = 58740.1
+src/sync/config/merge.rs three: abc = 47.6
+src/sync/config/merge.rs three: cognitive = 29.0
+src/sync/config/merge.rs three: cyclomatic = 21.0
+src/sync/config/merge.rs three: halstead.effort = 122368.4
+src/sync/config/merge.rs three: nargs = 6.0
+src/sync/config/mod.rs <file>: loc.ploc = 756.0
+src/sync/config/mod.rs VIOLATION logic + calls  in run_locked_at
+src/sync/config/mod.rs Work<'_>: nom = 63.0
+src/sync/config/mod.rs Work<'_>: wmc = 137.0
+src/sync/config/mod.rs Work<'_>::both_changed: abc = 54.9
+src/sync/config/mod.rs Work<'_>::both_changed: halstead.effort = 142577.1
+src/sync/config/mod.rs Work<'_>::both_changed: nargs = 6.0
+src/sync/config/mod.rs Work<'_>::both_changed: nexits = 7.0
+src/sync/config/mod.rs Work<'_>::collect: halstead.effort = 106453.9
+src/sync/config/mod.rs Work<'_>::fetch_ahead: halstead.effort = 78375.8
+src/sync/config/mod.rs Work<'_>::merged_index: nargs = 8.0
+src/sync/config/mod.rs Work<'_>::merged_settings: halstead.effort = 65249.3
+src/sync/config/mod.rs Work<'_>::merged_settings: nargs = 8.0
+src/sync/config/mod.rs Work<'_>::merged_settings: nexits = 6.0
+src/sync/config/mod.rs Work<'_>::settle: abc = 52.5
+src/sync/config/mod.rs Work<'_>::settle: cognitive = 28.0
+src/sync/config/mod.rs Work<'_>::settle: cyclomatic = 29.0
+src/sync/config/mod.rs Work<'_>::settle: halstead.effort = 244498.7
+src/sync/config/mod.rs Work<'_>::settle: nexits = 11.0
+src/sync/config/mod.rs run_locked_at: abc = 76.2
+src/sync/config/mod.rs run_locked_at: halstead.effort = 206769.1
+src/sync/config/mod.rs run_locked_at: nexits = 8.0
+src/sync/config/paths.rs DUPLICATE similar  in expand_json
+src/sync/config/paths.rs DUPLICATE similar  in tokenise_json
+src/sync/crypto.rs FRAGMENT 3 stmts  in random_uuid
+src/sync/crypto.rs VIOLATION logic + calls  in unlock_keyring
+src/sync/crypto.rs seal_to_device: nexits = 6.0
+src/sync/crypto.rs unlock_keyring: nexits = 8.0
+src/sync/devices.rs approve: halstead.effort = 62911.2
+src/sync/devices.rs approve: nexits = 7.0
+src/sync/devices.rs pending_requests: halstead.effort = 89593.3
+src/sync/devices.rs wait_for_grant: cognitive = 17.0
+src/sync/devices.rs wait_for_grant: halstead.effort = 61909.1
+src/sync/devices.rs wait_for_grant: nexits = 8.0
+src/sync/devices/devices_tests.rs FRAGMENT 3 stmts  in a_grant_for_another_request_or_another_device_is_removed_but_not_taken
+src/sync/devices/devices_tests.rs FRAGMENT 3 stmts  in a_request_that_runs_out_is_removed_by_the_waiter
+src/sync/devices/devices_tests.rs FRAGMENT 3 stmts  in the_whole_join_works_between_two_rust_machines_and_the_code_agrees
+src/sync/devices/devices_tests.rs FRAGMENT 3 stmts  in waiting_ends_refused_only_after_two_looks_without_the_request
+src/sync/devices/devices_tests.rs FRAGMENT 3 stmts  in waiting_polls_three_seconds_doubling_to_thirty_and_can_be_aborted
+src/sync/devices/devices_tests.rs FRAGMENT 4 stmts  in waiting_ends_refused_only_after_two_looks_without_the_request
+src/sync/devices/devices_tests.rs FRAGMENT 4 stmts  in waiting_polls_three_seconds_doubling_to_thirty_and_can_be_aborted
+src/sync/drive/memory.rs SRP_STRUCT MemoryDrive: LCOM4=2
+src/sync/engine.rs VIOLATION logic + calls  in finish_round
+src/sync/engine.rs VIOLATION logic + calls  in sync_round
+src/sync/engine.rs Work<'_>::settle: abc = 41.7
+src/sync/engine.rs Work<'_>::settle: halstead.effort = 119830.1
+src/sync/engine.rs decide: nexits = 6.0
+src/sync/engine.rs finish_round: abc = 49.0
+src/sync/engine.rs finish_round: halstead.effort = 208210.9
+src/sync/engine.rs finish_round: nargs = 7.0
+src/sync/engine.rs finish_round: nexits = 7.0
+src/sync/engine.rs push_journal: nargs = 6.0
+src/sync/engine.rs sync_round: abc = 45.1
+src/sync/engine.rs sync_round: halstead.effort = 87303.4
+src/sync/engine.rs sync_round: nexits = 9.0
+src/sync/engine/engine_tests.rs DUPLICATE similar  in add_google
+src/sync/google.rs <file>: loc.ploc = 663.0
+src/sync/google.rs load_client: halstead.effort = 52052.4
+src/sync/google.rs sign_in: abc = 65.4
+src/sync/google.rs sign_in: halstead.effort = 77899.1
+src/sync/google.rs sign_in: nexits = 12.0
+src/sync/journal.rs Journal::from_value: nexits = 7.0
+src/sync/keys_agent.rs ask: nargs = 6.0
+src/sync/keys_agent.rs serve: nexits = 6.0
+src/sync/local.rs VIOLATION logic + calls  in Local<'a>::registry
+src/sync/local/local_tests.rs DUPLICATE similar  in add_google
+src/sync/local/local_tests.rs FRAGMENT 4 stmts  in a_profile_travels_without_its_directory_or_its_dates
+src/sync/local/local_tests.rs FRAGMENT 4 stmts  in a_zai_key_travels_with_its_email_and_other_providers_send_none
+src/sync/login.rs VIOLATION logic + calls  in lan_hosts
+src/sync/login.rs VIOLATION logic + calls  in sign_in_machine
+src/sync/login.rs VIOLATION logic + calls  in sign_in_with
+src/sync/login.rs sign_in_machine: nargs = 6.0
+src/sync/login.rs sign_in_with: abc = 51.1
+src/sync/login.rs sign_in_with: halstead.effort = 164258.9
+src/sync/login.rs sign_in_with: nargs = 8.0
+src/sync/login.rs sign_in_with: nexits = 8.0
+src/sync/login/login_tests.rs login: halstead.effort = 56354.0
+src/sync/login_api.rs start: halstead.effort = 88960.1
+src/sync/login_cmd.rs VIOLATION logic + calls  in command
+src/sync/login_cmd.rs command: halstead.effort = 91654.6
+src/sync/mint.rs <file>: loc.ploc = 820.0
+src/sync/mint.rs REPEATED_MATCH Self
+src/sync/mint.rs SRP_MODULE 820 lines
+src/sync/mint.rs Shared<'_>: nom = 28.0
+src/sync/mint.rs Shared<'_>: wmc = 45.0
+src/sync/mint.rs Shared<'_>::conclude: halstead.effort = 57465.6
+src/sync/mint.rs Shared<'_>::settle: halstead.effort = 67427.5
+src/sync/mint.rs Shared<'a>::new: nargs = 6.0
+src/sync/mint.rs VIOLATION logic + calls  in Shared<'_>::settle
+src/sync/mint.rs VIOLATION logic + calls  in begin
+src/sync/mint.rs begin: abc = 43.9
+src/sync/mint.rs begin: halstead.effort = 62170.4
+src/sync/mint.rs mint_logins: halstead.effort = 67747.3
+src/sync/mint.rs read_request: halstead.effort = 50658.1
+src/sync/mint/mint_tests.rs FRAGMENT 3 stmts  in a_bare_pasted_code_takes_the_newest_paste_attempt_and_oversized_ones_are_refused
+src/sync/mint/mint_tests.rs FRAGMENT 3 stmts  in a_browser_on_another_device_is_sent_to_claude_for_a_code_to_paste
+src/sync/mint/mint_tests.rs batch: halstead.effort = 50383.0
+src/sync/on.rs REPEATED_MATCH Self
+src/sync/on.rs SRP_MODULE 235 lines
+src/sync/on.rs VIOLATION logic + calls  in join_vault
+src/sync/on.rs command: abc = 58.7
+src/sync/on.rs command: halstead.effort = 100110.9
+src/sync/on.rs command: nexits = 13.0
+src/sync/on.rs finish: nargs = 6.0
+src/sync/ops.rs VIOLATION logic + calls  in now_with
+src/sync/ops.rs VIOLATION logic + calls  in off_with
+src/sync/ops.rs VIOLATION logic + calls  in round_on
+src/sync/ops.rs connect: nexits = 6.0
+src/sync/ops.rs now_with: nexits = 6.0
+src/sync/ops.rs off_with: halstead.effort = 61190.0
+src/sync/ops.rs off_with: nexits = 8.0
+src/sync/ops.rs remove_machine_with: nexits = 8.0
+src/sync/remote_login.rs Local<'_>::write_profile_login: nexits = 7.0
+src/sync/remote_login.rs VIOLATION logic + calls  in check_owner
+src/sync/remote_login.rs VIOLATION logic + calls  in receive_logins
+src/sync/remote_login.rs login_blob: nargs = 6.0
+src/sync/remote_login.rs receive_logins: abc = 41.1
+src/sync/remote_login.rs receive_logins: halstead.effort = 116431.1
+src/sync/remote_login.rs receive_logins: nargs = 6.0
+src/sync/run.rs VIOLATION logic + calls  in run_watch
+src/sync/run.rs run_watch: cognitive = 17.0
+src/sync/run.rs run_watch: halstead.effort = 99422.8
+src/sync/secrets.rs REPEATED_MATCH Self
+src/sync/secrets.rs REPEATED_MATCH Self
+src/sync/secrets.rs Secrets<'_>: nom = 21.0
+src/sync/secrets.rs Secrets<'_>: wmc = 41.0
+src/sync/state.rs DUPLICATE similar  in SyncState::set_agreed
+src/sync/state.rs REPEATED_MATCH Self
+src/sync/state.rs SRP_STRUCT Fsm: LCOM4=2
+src/sync/terminal.rs Input::secret: cognitive = 22.0
+src/sync/terminal.rs Input::secret: cyclomatic = 18.0
+src/sync/terminal.rs Input::secret: halstead.effort = 67289.4
+src/sync/vault.rs join_vault: halstead.effort = 115544.9
+src/sync/vault.rs join_vault: nexits = 8.0
+src/sync/vault.rs obtain_vault_key: nexits = 13.0
+src/sync/watch.rs Ctx<'_>: wmc = 43.0
+src/sync/watch.rs Ctx<'_>::connect: nexits = 6.0
+src/sync/watch.rs Ctx<'_>::persist: halstead.effort = 52576.2
+src/sync/watch/watch_tests.rs Bench::new: halstead.effort = 53312.2
+src/ui/ansi.rs hard_wrap: cognitive = 16.0
+src/ui/ansi.rs hard_wrap: halstead.effort = 81050.8
+src/ui/ansi.rs strip_vt: cognitive = 21.0
+src/ui/ansi.rs wrap_word: cognitive = 20.0
+src/ui/banner.rs layout: cognitive = 30.0
+src/ui/banner.rs layout: halstead.effort = 104863.8
+src/ui/blocks.rs SRP_MODULE 344 lines
+src/ui/blocks.rs measure: halstead.effort = 87167.6
+src/ui/blocks.rs render: halstead.effort = 92285.3
+src/ui/blocks.rs series: halstead.effort = 53246.2
+src/ui/browser.rs VIOLATION logic + calls  in open
+src/ui/goldens_tests.rs ARCHITECTURE layer ui ↛ ops via crate::ops::table::Counts: layer import rule
+src/ui/goldens_tests.rs choice_run: abc = 46.1
+src/ui/goldens_tests.rs choice_run: halstead.effort = 70299.9
+src/ui/goldens_tests.rs text_run: halstead.effort = 84983.9
+src/ui/input.rs DUPLICATE similar  in a_password_shows_asterisks_and_its_keys
+src/ui/input.rs DUPLICATE similar  in a_valid_answer_settles_and_an_invalid_one_stays_to_be_corrected
+src/ui/input.rs Input<'_>::after_draw: halstead.effort = 50777.4
+src/ui/keys.rs <file>: loc.ploc = 621.0
+src/ui/keys.rs DUPLICATE similar  in control_c_and_an_empty_control_d_signal
+src/ui/keys.rs DUPLICATE similar  in enter_reports_the_submission_and_a_following_newline_is_swallowed
+src/ui/keys.rs Line: nom = 22.0
+src/ui/keys.rs Line: wmc = 77.0
+src/ui/keys.rs Line::write: abc = 56.9
+src/ui/keys.rs Line::write: cognitive = 28.0
+src/ui/keys.rs Line::write: cyclomatic = 41.0
+src/ui/keys.rs Line::write: halstead.effort = 150790.8
+src/ui/keys.rs Line::write: nexits = 7.0
+src/ui/keys.rs SRP_MODULE 621 lines
+src/ui/keys.rs parse: abc = 56.9
+src/ui/keys.rs parse: cognitive = 48.0
+src/ui/keys.rs parse: cyclomatic = 21.0
+src/ui/keys.rs parse: halstead.effort = 181003.0
+src/ui/markdown.rs Filling<'_>::word: halstead.effort = 62524.0
+src/ui/markdown.rs Page: wmc = 64.0
+src/ui/markdown.rs Page::end: cognitive = 20.0
+src/ui/markdown.rs Page::end: cyclomatic = 21.0
+src/ui/markdown.rs Page::end: halstead.effort = 72414.9
+src/ui/markdown.rs VIOLATION logic + calls  in Page::start
+src/ui/markdown.rs VIOLATION logic + calls  in render
+src/ui/markdown.rs grid: halstead.effort = 116991.6
+src/ui/markdown.rs wrap: cognitive = 22.0
+src/ui/markdown.rs wrap: halstead.effort = 56100.6
+src/ui/menu.rs ARCHITECTURE layer ui ↛ ops via crate::ops::table::Counts: layer import rule
+src/ui/menu.rs ARCHITECTURE layer ui ↛ ops via crate::ops::table::Options: layer import rule
+src/ui/menu.rs ARCHITECTURE layer ui ↛ ops via crate::ops::table::Reading: layer import rule
+src/ui/menu.rs ARCHITECTURE layer ui ↛ ops via crate::ops::table::Row: layer import rule
+src/ui/menu.rs ARCHITECTURE layer ui ↛ ops via crate::ops::table::self: layer import rule
+src/ui/menu.rs ARCHITECTURE layer ui ↛ ops via crate::ops::text::sign_in_hint: layer import rule
+src/ui/menu.rs Menu<'_>: nom = 26.0
+src/ui/menu.rs Menu<'_>: wmc = 45.0
+src/ui/menu.rs Menu<'_>::frame: abc = 59.0
+src/ui/menu.rs Menu<'_>::frame: halstead.effort = 143288.9
+src/ui/menu.rs Menu<'_>::key: abc = 40.0
+src/ui/menu.rs Menu<'_>::key: cognitive = 16.0
+src/ui/menu.rs Menu<'_>::key: halstead.effort = 112327.9
+src/ui/menu.rs render_footer: nargs = 7.0
+src/ui/prompt.rs Terminal::read: nexits = 6.0
+src/ui/prompt.rs VIOLATION logic + calls  in Terminal::read
+src/ui/prompt.rs VIOLATION logic + calls  in Terminal::read
+src/ui/prompt.rs VIOLATION logic + calls  in run
+src/ui/prompt.rs run: cognitive = 25.0
+src/ui/prompt.rs run: halstead.effort = 70882.5
+src/ui/prompt.rs run: nexits = 8.0
+src/ui/screen.rs Screen::render: abc = 45.5
+src/ui/screen.rs Screen::render: halstead.effort = 65907.8
+src/ui/select.rs Select: wmc = 42.0
+src/ui/select.rs Select: wmc = 42.0
+src/ui/select.rs Select::frame: halstead.effort = 51977.7
+src/ui/select.rs Select::key: abc = 48.1
+src/ui/select.rs Select::key: cognitive = 32.0
+src/ui/select.rs Select::key: cyclomatic = 23.0
+src/ui/select.rs Select::key: halstead.effort = 167101.7
+src/ui/select.rs Select::page: abc = 90.4
+src/ui/select.rs Select::page: cognitive = 26.0
+src/ui/select.rs Select::page: cyclomatic = 18.0
+src/ui/select.rs Select::page: halstead.effort = 363871.8
+src/ui/wizard.rs COUPLING_STRUCTURAL IET

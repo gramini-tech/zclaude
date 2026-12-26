@@ -42,14 +42,6 @@ pub use run::exit_code;
 #[cfg(windows)]
 pub use shims::{Shim, forward_as_shim, started_as_shim};
 
-/// The environment a profile's Claude Code runs with: `base` plus the profile's
-/// `extra` lines, the config directory last. The one home of that environment;
-/// `account shell` and `account env` take it from here.
-#[must_use]
-pub fn profile_env(base: &Vars, config_dir: &str, extra: &crate::model::pairs::Pairs) -> Vars {
-    crate::providers::anthropic::build_profile_env(base, config_dir, extra)
-}
-
 /// The API calls this area answers; `None` when the path is not this area's.
 #[must_use]
 pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {

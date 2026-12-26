@@ -1560,7 +1560,10 @@ in about 30 seconds, and runs no tests: rustfmt on the staged Rust files; clippy
 errors on the crate, which denies `unsafe` code and warns, as errors, on `unwrap`, `expect`, `panic`,
 unchecked indexing, stray printing and `todo!` outside tests; `scripts/one-test-binary.sh`, which
 holds that the whole application has exactly one test binary; `scripts/vscode-js.sh check` on
-staged JavaScript; `scripts/no-node.sh`; ShellCheck on staged shell scripts. `CDECK_SKIP_HOOKS=1` bypasses it.
+staged JavaScript; `scripts/no-node.sh`; ShellCheck on staged shell scripts; `scripts/quality.py`, which refuses a
+function that is more complex, larger or more entangled than the limits allow, and lets the list of old breaches only
+shrink. A push that touches a proof or the `unsafe` code runs `scripts/proofs.py` (Kani and Miri).
+[docs/performance.md](docs/performance.md) has the tools and their versions. `CDECK_SKIP_HOOKS=1` bypasses both.
 
 Tests run once, on a finished batch, chosen by impact: a test runs when one of its inputs changed,
 and a new test is shown to fail when the change it guards is reverted. Before a release come the

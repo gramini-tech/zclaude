@@ -33,7 +33,8 @@ use crate::model::store;
 use crate::providers::ProviderId;
 use serde_json::{Value, json};
 
-use crate::service::busy::{self, Ps};
+use crate::harness::processes::Ps;
+use crate::service::busy;
 use crate::service::keychain::Keychain;
 
 pub const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";

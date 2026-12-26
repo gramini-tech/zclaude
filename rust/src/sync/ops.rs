@@ -12,7 +12,7 @@ use crate::model::lock::{Lock, Policy};
 use crate::model::time::now_ms;
 use crate::sync::crypto::{Key, decode_key};
 use crate::sync::devices::{
-    Approval, Pending, approve, deny, device_key, leave_vault, list_devices, pending_requests,
+    Approval, Pending, approve, deny, leave_vault, list_devices, pending_requests,
 };
 use crate::sync::drive::Drive;
 use crate::sync::engine::{Outcome, Round, sync_round};
@@ -424,11 +424,6 @@ pub fn vault_devices(
         .filter(|d| d.machine != record.machine)
         .collect();
     Ok((connection, devices))
-}
-
-/// This machine's device key (made on first use).
-pub fn this_machine_key(home: &Home, env: &Env) -> Result<crate::sync::crypto::DeviceKey> {
-    device_key(&Secrets { home, env })
 }
 
 #[cfg(test)]

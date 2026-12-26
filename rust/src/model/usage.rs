@@ -209,33 +209,6 @@ pub fn observe(home: &Home, key: &str, observed: &Observed) -> Option<Map<String
     Some(merged)
 }
 
-/// Epoch ms from an ISO-8601 UTC time as `Date.prototype.toISOString` writes
-/// it (`YYYY-MM-DDTHH:MM:SS.sssZ`, the fraction optional).
-#[must_use]
-#[allow(clippy::many_single_char_names)] // the names of the published algorithm
-pub fn iso_ms(iso: &str) -> Option<f64> {
-    let iso = iso.strip_suffix('Z')?;
-    let (date, time) = iso.split_once('T')?;
-    let mut d = date.splitn(3, '-').map(str::parse::<i64>);
-    let (y, m, day) = (d.next()?.ok()?, d.next()?.ok()?, d.next()?.ok()?);
-    let (hms, frac) = time.split_once('.').unwrap_or((time, "0"));
-    let mut t = hms.splitn(3, ':').map(str::parse::<i64>);
-    let (h, min, sec) = (t.next()?.ok()?, t.next()?.ok()?, t.next()?.ok()?);
-    let millis: i64 = format!("{frac:0<3}").get(..3)?.parse().ok()?;
-    if !(1..=12).contains(&m) || !(1..=31).contains(&day) || h > 23 || min > 59 || sec > 60 {
-        return None;
-    }
-    // Days from the civil date (Howard Hinnant's algorithm).
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    #[allow(clippy::cast_precision_loss)]
-    Some((((days * 24 + h) * 60 + min) * 60 + sec) as f64 * 1000.0 + millis as f64)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,23 +268,11 @@ mod tests {
             4_102_444_800_000.0,
         ] {
             assert_eq!(
-                iso_ms(&crate::model::time::iso_js(ms)),
+                crate::model::time::iso_ms(&crate::model::time::iso_js(ms)),
                 Some(ms),
                 "round trip {ms}"
             );
         }
-    }
-
-    #[test]
-    fn reads_iso_times_as_javascript_does() {
-        assert_eq!(iso_ms("1970-01-01T00:00:00.000Z"), Some(0.0));
-        assert_eq!(
-            iso_ms("2026-12-20T14:00:00.000Z"),
-            Some(1_797_775_200_000.0)
-        );
-        assert_eq!(iso_ms("2000-02-29T23:59:59.5Z"), Some(951_868_799_500.0));
-        assert_eq!(iso_ms("2026-13-01T00:00:00Z"), None);
-        assert_eq!(iso_ms("nonsense"), None);
     }
 
     fn home_with(text: Option<&str>) -> (tempfile::TempDir, Home) {

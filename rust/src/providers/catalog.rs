@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::ModelEntry;
 use crate::model::tiers::Tiers;
-use crate::model::usage::iso_ms;
+use crate::model::time::iso_ms;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 

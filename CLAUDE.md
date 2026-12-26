@@ -13,4 +13,6 @@ that it serves.
   carries (`sh scripts/vscode-js.sh check|test`).
 - The commit hook (`git config core.hooksPath .githooks`) holds the static rules.
   Tests run once, by impact, when a batch is finished.
+- `rust/quality.ledger` lists the breaches that were there before the complexity gate, and only shrinks: in a function
+  that you touch, fix its lines and run `python3 scripts/quality.py less`. Never raise a limit to pass.
 - This repository is public. No private project, machine, account or usage figure goes into a tracked file.

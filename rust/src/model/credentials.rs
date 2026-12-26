@@ -163,6 +163,7 @@ pub fn read_keychain(
         .stdout
         .strip_suffix('\n')
         .map_or(ran.stdout.as_str(), |s| s.strip_suffix('\r').unwrap_or(s));
+    crate::model::logger::keep_out(secret);
     Ok((!secret.is_empty()).then(|| secret.to_owned()))
 }
 
@@ -181,7 +182,10 @@ pub fn read_login(
         );
     }
     match std::fs::read_to_string(login.file()) {
-        Ok(text) => Ok(Some(text)),
+        Ok(text) => {
+            crate::model::logger::keep_out(&text);
+            Ok(Some(text))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(ReadError::Failed {
             service: login.file().display().to_string(),
@@ -371,5 +375,17 @@ mod tests {
         assert!(parse_login("not json").is_none());
         let no_expiry = parse_login(r#"{"claudeAiOauth":{"accessToken":"a"}}"#).unwrap();
         assert!(no_expiry.needs_refresh(0.0));
+    }
+
+    #[test]
+    fn a_login_that_was_read_is_never_shown() {
+        let store = answering(
+            0,
+            r#"{"claudeAiOauth":{"accessToken":"a-made-up-access-token"}}"#,
+            "",
+        );
+        read_keychain(&store, "service", "account").unwrap();
+        let shown = crate::model::logger::redact("refused: a-made-up-access-token");
+        assert_eq!(shown, "refused: ****oken");
     }
 }

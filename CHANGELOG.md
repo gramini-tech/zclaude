@@ -276,6 +276,15 @@ The program, its folder, its variables, its services and its extension are calle
 - The check at the end of a turn asks your own model server last: nobody knows how fast it answers, and the turn waits. A
   slow one cost each turn 30 seconds and gave nothing. A session started on that server still asks it first.
 - What a project brings along is asked about once: a child no longer repeats the question that its session has asked.
+- On Windows the Claude logins of idle profiles are renewed. Windows has no `ps`, so whether a session was running was
+  unknown, and an unknown one is never renewed under: each login ran out within hours.
+- A session started by hand as `claude -p "... auth ..."` keeps its profile's login from being renewed under it. The word in
+  its prompt was taken for a `claude auth` command, which is no session.
+- The log hides every key and token that is read from a credential store, a plain key too. It knew them by their shape
+  alone, so a key without a known one would have been written out if an error text had named it.
+- A provider's reset time with an impossible year or a negative hour is no time. It overflowed.
+- Development: complexity, size and structure are judged at every commit, and Kani and Miri before a push that touches what
+  they prove ([docs/performance.md](docs/performance.md)).
 
 ## 0.7.0: zclaude in Rust
 

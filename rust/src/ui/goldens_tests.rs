@@ -12,11 +12,11 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::banner::{self, Mode};
-use super::input::{Input, Password};
+use super::input::Password;
 use super::menu::{Menu, MenuProfile, Store};
 use super::prompt::{Interrupted, Io, View, run};
 use super::theme::Theme;
-use super::wizard::{self, ModelChoice, ModelEntry};
+use super::wizard;
 use crate::ops::table::Counts;
 
 const BANNER_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/goldens/ui/banner.json");
@@ -290,18 +290,6 @@ fn menu_run(file: &Value, name: &str, keys: &[String], columns: usize, colour: b
     })
 }
 
-fn models_of(file: &Value) -> Vec<ModelEntry> {
-    file["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|m| ModelEntry {
-            id: m["id"].as_str().unwrap().to_owned(),
-            context_window: m["contextWindow"].as_u64().unwrap(),
-        })
-        .collect()
-}
-
 /// What a sharing choice means, as the add flow reads it.
 fn sharing_answer(choice: &str) -> Value {
     let (config, history) = match choice {
@@ -314,7 +302,7 @@ fn sharing_answer(choice: &str) -> Value {
 }
 
 /// The recorded cases that are questions with choices.
-fn choice_run(file: &Value, case: &Value, colour: bool) -> Option<Run> {
+fn choice_run(case: &Value, colour: bool) -> Option<Run> {
     let name = case["name"].as_str().unwrap();
     let keys = strings(&case["keys"]);
     let columns = usize::try_from(case["columns"].as_u64().unwrap()).unwrap();
@@ -380,13 +368,6 @@ fn choice_run(file: &Value, case: &Value, colour: bool) -> Option<Run> {
             colour,
             pick,
         ),
-        "save-location" => run_view(
-            &mut wizard::save_location("/work/app/.cdeck/env", "/h/.cdeck/settings", true),
-            &keys,
-            columns,
-            colour,
-            pick,
-        ),
         "launch-menu" => run_view(
             &mut wizard::launch_menu(
                 &[
@@ -409,14 +390,13 @@ fn choice_run(file: &Value, case: &Value, colour: bool) -> Option<Run> {
             colour,
             pick,
         ),
-        "model-wizard" => model_wizard_run(file, &keys, columns, colour),
         _ => return None,
     })
 }
 
 /// One recorded case, run in Rust.
 fn rust_run(file: &Value, case: &Value, colour: bool) -> Run {
-    choice_run(file, case, colour).unwrap_or_else(|| text_run(file, case, colour))
+    choice_run(case, colour).unwrap_or_else(|| text_run(file, case, colour))
 }
 
 /// The recorded cases that are typed text, secrets and the menu.
@@ -485,46 +465,6 @@ fn text_run(file: &Value, case: &Value, colour: bool) -> Run {
         n if n.starts_with("menu-") => menu_run(file, n, &keys, columns, colour),
         other => panic!("no Rust run for the recorded case {other}"),
     }
-}
-
-/// The model wizard, run on a scripted terminal and answered as JSON.
-fn model_wizard_run(file: &Value, keys: &[String], columns: usize, colour: bool) -> Run {
-    let models = models_of(file);
-    let (steps, outcome) = scripted(keys, columns, colour, |io| model_wizard(io, &models));
-    Run {
-        steps,
-        outcome: outcome.map(
-            |m| serde_json::json!({"primary": m.primary, "subagent": m.subagent, "fast": m.fast}),
-        ),
-    }
-}
-
-/// The model wizard on a scripted terminal: three pickers and, when asked, a typed model id.
-fn model_wizard(io: &mut Io<'_>, models: &[ModelEntry]) -> Result<ModelChoice, Interrupted> {
-    let pick = |io: &mut Io<'_>, message: &str, current: &str| -> Result<String, Interrupted> {
-        let value = run(&mut wizard::model_picker(message, models, current), io)?;
-        if value != wizard::CUSTOM_MODEL {
-            return Ok(value);
-        }
-        let mut input: Input<'_> = wizard::model_id(current, &wizard::check_model_id);
-        Ok(run(&mut input, io)?.trim().to_owned())
-    };
-    let primary = pick(io, "Primary model (what you talk to):", "glm-5.3")?;
-    let subagent = pick(
-        io,
-        "Subagent model (background agents, Task tool):",
-        "glm-5.2",
-    )?;
-    let flash = models
-        .iter()
-        .find(|m| m.id.to_lowercase().contains("flash"))
-        .map_or(subagent.as_str(), |m| m.id.as_str());
-    let fast = pick(io, "Fast model (haiku-class helpers, summaries):", flash)?;
-    Ok(ModelChoice {
-        primary,
-        subagent,
-        fast,
-    })
 }
 
 fn expected(case: &Value) -> Result<Value, Interrupted> {
