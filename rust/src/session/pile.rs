@@ -34,6 +34,12 @@ impl Piles {
         }
     }
 
+    /// The folder of the session that they belong to.
+    #[must_use]
+    pub fn session(&self) -> Option<&Path> {
+        self.dir.parent()
+    }
+
     /// The file a pile is kept in; `None` for a name that could leave the folder.
     #[must_use]
     pub fn path(&self, pile: &PileId) -> Option<PathBuf> {

@@ -131,32 +131,6 @@ fn a_file_that_others_name_or_that_is_marked_is_not_deleted_unasked() {
 }
 
 #[test]
-fn only_what_this_session_started_is_signalled() {
-    let mut log = Log::new();
-    log.shell("sleep 60 & echo $!", 0, "4242");
-    log.shell("echo 77", 0, "77");
-    assert_eq!(started(&log.work()), ["4242"]);
-    for breach in [
-        "pkill node",
-        "killall -9 node",
-        "kill 77",
-        "ls && kill -9 4242 99",
-    ] {
-        let held = signals(&log.work(), breach);
-        assert_eq!(rule(held), Some(("06.10", true)), "{breach}");
-    }
-    for lawful in [
-        "kill 4242",
-        "kill -s TERM 4242",
-        "kill %1",
-        "kill $PID",
-        "echo pkill",
-    ] {
-        assert_eq!(signals(&log.work(), lawful), None, "{lawful}");
-    }
-}
-
-#[test]
 fn what_a_running_job_may_read_is_not_edited_under_it() {
     let mut log = Log::new();
     let background = |log: &mut Log, command: &str, pile: &str| {

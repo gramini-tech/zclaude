@@ -195,6 +195,8 @@ The program, its folder, its variables, its services and its extension are calle
   model.
 - The console's Overview lists every ranked account under Accounts, whoever its provider is.
 - [docs/harness.md](docs/harness.md) says what is in a session's log and what the daemon's session API takes.
+- `pkill`, `killall` and `kill` stop what the session itself started without asking you. The question remains for a
+  process that something else started, and names it.
 - A model that writes its tool calls out as text is asked to make them. Such a reply used to count as the final answer,
   and the work ended with nothing done.
 - Inside the write fence, tools reach the caches that your environment names (`UV_CACHE_DIR`, `npm_config_cache`,

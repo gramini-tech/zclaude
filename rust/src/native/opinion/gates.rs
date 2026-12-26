@@ -16,6 +16,7 @@ use crate::session::event::{Author, Body, Event, RunEnd, Was};
 use crate::session::ids::SessionId;
 
 mod outside;
+mod signals;
 
 /// How long a question to git may take.
 const GIT_LIMIT: Duration = Duration::from_secs(2);
@@ -85,7 +86,7 @@ pub fn gate(work: &Work<'_>, root: &Path, act: &Act) -> Option<Held> {
         }
         Kind::Run { command, .. } => {
             of_a_child(work, |_| git_is_the_parents(root, work.cwd, command))
-                .or_else(|| signals(work, command))
+                .or_else(|| signals::signals(work, command))
                 .or_else(|| outside::drops_a_store(command))
                 .or_else(|| outside::takes_a_login(command))
                 .or_else(|| outside::is_for_another_machine(root, command))
@@ -427,55 +428,6 @@ fn removed(command: &str) -> Vec<String> {
         files.filter(|a| !a.starts_with('-')).collect()
     };
     parts(command).iter().flat_map(of).collect()
-}
-
-/// 06.10: only processes that this session started are signalled.
-fn signals(work: &Work<'_>, command: &str) -> Option<Held> {
-    let ask = |what: &str| {
-        Held::ask(
-            "06.10",
-            format!(
-                "{what} may stop a process that this session did not start; its own it stops by number (`shell` with `job` and `stop`)"
-            ),
-        )
-    };
-    for part in parts(command) {
-        let all = words(&part);
-        let mut all = all.iter().map(String::as_str);
-        match all.next() {
-            Some(program @ ("pkill" | "killall")) => return Some(ask(program)),
-            Some("kill") => {}
-            _ => continue,
-        }
-        let started = started(work);
-        while let Some(target) = all.next() {
-            if matches!(target, "-s" | "-n" | "--signal") {
-                all.next();
-            } else if !target.starts_with(['-', '$', '%', '`'])
-                && !started.iter().any(|s| s == target)
-            {
-                return Some(ask(&format!("kill {target}")));
-            }
-        }
-    }
-    None
-}
-
-/// The process numbers that commands printed as they started something.
-fn started(work: &Work<'_>) -> Vec<String> {
-    let commands = work.steps().iter().filter(|s| {
-        s.name == "shell"
-            && s.command()
-                .is_some_and(|c| c.contains("$!") || c.contains("$$"))
-    });
-    commands
-        .flat_map(|s| {
-            let said = s.said();
-            let numbers = said.split(|c: char| !c.is_ascii_digit());
-            let numbers = numbers.filter(|w| w.len() >= 2).map(str::to_owned);
-            numbers.collect::<Vec<_>>()
-        })
-        .collect()
 }
 
 /// The ask whether a project is production has the same number in every session (00.7).
