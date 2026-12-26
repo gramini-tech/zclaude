@@ -12,6 +12,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -224,9 +225,19 @@ pub fn restore<K: Keychain>(home: &Home, machine: &Machine<'_, K>) -> io::Result
     Ok(moved)
 }
 
-/// The daemon's part: secrets a move over SSH could not reach. Whether all are moved.
+/// What a program in the desktop session does before it reads a secret of cdeck's: move those
+/// that a move over SSH could not reach. Whether all are moved. The services start at the same
+/// moment and each would take a secret still on its way for a missing one, so the note is locked
+/// and the second to come waits for the first.
 pub fn finish_secrets(home: &Home, env: &Env, keychain: &impl Keychain) -> bool {
-    if !home.root().join(SECRETS_LEFT).exists() {
+    let note = home.root().join(SECRETS_LEFT);
+    let Ok(turn) = fs::File::open(&note) else {
+        return true;
+    };
+    if let Err(error) = turn.lock() {
+        tracing::warn!(%error, "no lock on the note about secrets; going on without");
+    }
+    if !note.exists() {
         return true;
     }
     let done = move_secrets(home, env, keychain, &OLD, &NEW);
@@ -235,6 +246,14 @@ pub fn finish_secrets(home: &Home, env: &Env, keychain: &impl Keychain) -> bool 
     }
     settle_secrets(home, keychain.is_there(env), &done);
     done.left.is_empty()
+}
+
+/// Return once [`finish_secrets`] has moved all, asking again after each `pause`: a Keychain that
+/// is locked now is opened when the person signs in.
+pub fn await_secrets(home: &Home, env: &Env, keychain: &impl Keychain, pause: Duration) {
+    while !finish_secrets(home, env, keychain) {
+        std::thread::sleep(pause);
+    }
 }
 
 /// Drop the note that secrets are left once none is.

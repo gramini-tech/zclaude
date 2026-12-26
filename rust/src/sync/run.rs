@@ -5,6 +5,7 @@
 
 use crate::model::api::Client;
 use crate::model::env::Env;
+use crate::model::keychain::SystemKeychain;
 use crate::model::paths::Home;
 
 use crate::sync::config::watch::Watcher;
@@ -13,6 +14,9 @@ use crate::sync::error::Result;
 use crate::sync::ops::{connect, round_on};
 use crate::sync::watch::{Deps, TICK_MS, Watch, notify_join};
 
+/// How long the watch waits before it asks a shut secure store again.
+const SECRETS_PAUSE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Run the watch until sync is turned off (`cdeck sync watch`). Ends with `Ok` when sync is off,
 /// so the service manager leaves the job down until `sync on` starts it again.
 pub fn run_watch(home: &Home, env: &Env) -> Result<()> {
@@ -20,6 +24,7 @@ pub fn run_watch(home: &Home, env: &Env) -> Result<()> {
     if !crate::sync::state::read(home, &label)?.is_on() {
         return Ok(());
     }
+    crate::former::adopt::await_secrets(home, env, &SystemKeychain, SECRETS_PAUSE);
     let connect_now = || -> Result<Option<Box<dyn Drive>>> {
         Ok(connect(home, env)?.map(|c| Box::new(c.drive) as Box<dyn Drive>))
     };

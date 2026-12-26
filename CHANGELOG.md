@@ -6,7 +6,8 @@ The program, its folder, its variables, its services and its extension are calle
 
 - `cdeck self install` moves a machine from 0.7.0: `~/.zclaude` becomes `~/.cdeck` by one rename and stays as a link, so
   every profile keeps its login and an open session goes on. Services, the renewal schedule, shims, secrets, the MCP
-  entry and the VS Code item move to the new name. An interrupted move is finished by running it again. An open editor
+  entry and the VS Code item move to the new name. Over SSH, where the Keychain is shut, the services move the secrets
+  when they start. An interrupted move is finished by running it again. An open editor
   window gets the new item at once and its Claude Code sessions go on; the old item leaves at the window's next reload.
 - `cdeck self restore-home` gives the machine back to 0.7.0. Accounts of a kind that 0.7.0 does not know, which it would
   delete, are set aside and come back with the next move.

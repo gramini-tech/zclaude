@@ -2,9 +2,9 @@
 //
 // The daemon mints a one-time link for it (the same call `cdeck open --print` makes,
 // marked for a frame), and the webview holds nothing but an iframe on that link. The
-// webview's own policy lets the frame reach the daemon's origin and nothing else, and
-// allows one nonce'd style rule and one nonce'd script, which passes on a link the page wants opened; the page inside is the daemon's
-// and talks to the daemon only. The link may end in the page's own hash (`#session/<id>`), which
+// webview's own policy lets the frame reach the daemon's origin and nothing else, and allows one
+// nonce'd style rule and one nonce'd script, which passes on a link the page wants opened; the
+// page inside is the daemon's and talks to the daemon only. The link may end in the page's own hash (`#session/<id>`), which
 // the browser carries through the ticket's redirect: the page then opens on that team. One panel
 // at a time: the command again mints a fresh link and reloads it, which is also how a daemon that
 // restarted is picked up.

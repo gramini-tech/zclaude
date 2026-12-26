@@ -158,6 +158,29 @@ fn a_store_that_refuses_keeps_its_secrets_and_the_daemon_moves_them_later() {
 }
 
 #[test]
+fn a_service_that_starts_beside_the_daemon_waits_until_the_secrets_are_moved() {
+    let w = World::new();
+    *w.keychain.shut_out.lock().unwrap() = true;
+    w.adopt();
+    let pause = Duration::from_millis(5);
+    let (home, env, keychain) = (w.home(), &w.env, &w.keychain);
+    std::thread::scope(|s| {
+        let service = s.spawn(|| await_secrets(&home, env, keychain, pause));
+        std::thread::sleep(pause * 10);
+        assert!(!service.is_finished(), "went on without its secrets");
+        // The daemon's turn: the service comes second.
+        let turn = fs::File::open(w.path(".cdeck").join(SECRETS_LEFT)).unwrap();
+        turn.lock().unwrap();
+        *w.keychain.shut_out.lock().unwrap() = false;
+        std::thread::sleep(pause * 10);
+        assert!(!service.is_finished(), "took no notice of the daemon");
+        drop(turn);
+        service.join().unwrap();
+    });
+    assert!(w.item("cdeck", "zai:work") && !pending(&w.home()));
+}
+
+#[test]
 fn a_store_that_loses_writes_keeps_the_old_item() {
     let w = World::new();
     *w.keychain.loses_writes.lock().unwrap() = true;
