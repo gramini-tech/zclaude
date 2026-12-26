@@ -53,6 +53,8 @@ OUT="${OUT:-$ROOT/tmp/release-rust/$TAG}"
 mkdir -p "$OUT"
 
 command -v cargo >/dev/null 2>&1 || die "cargo is required"
+command -v node >/dev/null 2>&1 || die "node is required to check the packaged extension"
+node "$ROOT/scripts/build-extension.js" --check >&2 || die "the packaged extension is not the one in extension/"
 HOST="$(rustc -vV | sed -n 's/^host: //p')"
 INSTALLED="$(rustup target list --installed 2>/dev/null || printf '%s\n' "$HOST")"
 

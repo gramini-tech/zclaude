@@ -24,6 +24,10 @@ fi
 if printf '%s\n' "$staged" | grep -qE '\.sh$|^\.githooks/|^install$'; then
   sh scripts/lint-shell.sh
 fi
+# The packaged extension is built into the binary: it holds what extension/ holds (stale from 25 to 26 Dec 2026).
+if git diff --cached --name-only | grep -q '^extension/'; then
+  node scripts/build-extension.js --check >/dev/null
+fi
 # No leftover of the name the program had until 0.7.0.
 sh scripts/old-name.sh
 # Which harness it is stays inside harness/.
