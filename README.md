@@ -1490,16 +1490,16 @@ profile in needs a browser and so a terminal.
 cdeck sits in the path of every request on a machine, so it is built to cost nothing
 you notice. `rust/bench/gate10.py` measures it against a fake Anthropic API that streams replies in
 chunks, comparing requests through the daemon with requests made directly. Measured on an
-Apple-silicon MacBook Pro, 25 Dec 2026:
+Apple-silicon MacBook Pro, 26 Dec 2026:
 
 | Measure                         | Result                                                  |
 | ------------------------------- | ------------------------------------------------------- |
-| Added latency to the first byte | 0.124 ms median, 1.577 ms at the 99th percentile        |
-| Resident memory                 | 11.4 MB idle, 15.3 MB with 20 replies streaming at once |
+| Added latency to the first byte | 0.159 ms median, 0.791 ms at the 99th percentile        |
+| Resident memory                 | 11.9 MB idle, 15.9 MB with 20 replies streaming at once |
 | CPU while idle                  | 0.00 s in a 30 s window                                 |
-| Start to listening              | 7.0 ms                                                  |
-| Release binary                  | 11.6 MB, one file                                       |
-| A session's own process         | 32.5 ms to its first request, 13 MB                     |
+| Start to listening              | 7 ms                                                    |
+| Release binary                  | 12.3 MB on macOS, 16.1 on Linux, 19.4 on Windows        |
+| A session's own process         | 19.5 ms to its first request, 16 MB                     |
 
 For comparison, the router this one replaced held about 155 MB resident.
 

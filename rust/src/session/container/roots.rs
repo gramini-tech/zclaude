@@ -12,6 +12,7 @@ pub const INSIDE: &str = "/usr/local/share/cdeck/certificates.pem";
 /// The command that a box starts everything with.
 pub const VERB: &str = "inside";
 /// Named by the person, or read by what they start: these are then used, whatever is in them.
+#[cfg(any(unix, test))]
 const NAMED: [&str; 2] = ["SSL_CERT_FILE", "SSL_CERT_DIR"];
 /// Where systems keep them in one file.
 const PLACES: [&str; 5] = [
@@ -41,6 +42,7 @@ pub fn of_the_machine(env: &Env, own: &Path) -> Option<PathBuf> {
 }
 
 /// Whether what is started here needs the ones that were lent.
+#[cfg(any(unix, test))]
 fn is_without(env: &Env, lent: &Path, finds_its_own: &dyn Fn() -> bool) -> bool {
     let is_named = NAMED
         .iter()

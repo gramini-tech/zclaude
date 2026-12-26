@@ -17,6 +17,7 @@ for name in clang-cl llvm-lib; do
 done
 export CC_x86_64_pc_windows_msvc="$tools/clang-cl" CXX_x86_64_pc_windows_msvc="$tools/clang-cl"
 export AR_x86_64_pc_windows_msvc="$tools/llvm-lib" AWS_LC_SYS_PREBUILT_NASM=1
+cargo clippy --manifest-path rust/Cargo.toml --target "$target" --lib --bins --quiet -- -D warnings
 # Helpers of tests that run on Unix alone are no finding here.
 cargo clippy --manifest-path rust/Cargo.toml --target "$target" --all-targets --quiet -- \
   -D warnings -A dead_code -A unused_imports

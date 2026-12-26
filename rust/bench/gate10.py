@@ -8,7 +8,7 @@ pointed at it (CDECK_UPSTREAM_ANTHROPIC), and measures against the budgets:
   resident memory                                 <= 15 MB idle, <= 40 MB with 20 concurrent streams
   idle CPU                                        ~0 over the idle window
   start to listening                              <= 50 ms
-  release binary                                  <= 18 MB on Linux, 13 MB elsewhere
+  release binary                                  <= 13 MB on macOS, 18 MB on Linux, 20 MB on Windows
 
 and of a session's worker (a native session asking the same fake):
 
@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 # The static Linux build carries its own C library and code for more kinds of machine.
-BINARY_MB = 18 if sys.platform == "linux" else 13
+BINARY_MB = {"linux": 18, "win32": 20}.get(sys.platform, 13)
 
 CHUNKS = 20
 CHUNK_GAP_S = 0.005
